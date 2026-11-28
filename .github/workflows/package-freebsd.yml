@@ -92,8 +92,23 @@ jobs:
 
             # rustup rather than the ports rust: rust-toolchain.toml pins
             # the toolchain, and rustup honors the pin on first cargo use.
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-              | sh -s -- -y --default-toolchain none --profile minimal
+            # rustup-init comes from rustup's versioned archive, checked
+            # against a pinned SHA-256 (the .sha256 static.rust-lang.org
+            # publishes beside it, matched against a download on
+            # 2026-11-28), not piped from sh.rustup.rs, which serves
+            # whatever installer is current. Change the version and the hash
+            # together, as packaging/debian/Dockerfile.build does.
+            curl --retry 3 --retry-connrefused --proto '=https' --tlsv1.2 -sSf \
+              -o /tmp/rustup-init \
+              https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-freebsd/rustup-init
+            RUSTUP_INIT_SHA256=6c2fd1ace77dae186d34ad7b59d848d37d48f447cfc02c60c211e3503dc789cf
+            if [ "$(sha256 -q /tmp/rustup-init)" != "$RUSTUP_INIT_SHA256" ]; then
+              echo "rustup-init does not match its pinned SHA-256" >&2
+              exit 1
+            fi
+            chmod +x /tmp/rustup-init
+            /tmp/rustup-init -y --default-toolchain none --profile minimal
+            rm -f /tmp/rustup-init
             . "$HOME/.cargo/env"
 
             cargo build --release

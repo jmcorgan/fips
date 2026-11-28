@@ -1,11 +1,17 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=fips
-PKG_VERSION:=0.1.0
+# The release this branch builds toward: the version in Cargo.toml without its
+# -dev suffix. Update it with that version. It labels the package correctly
+# only once PKG_SOURCE_VERSION below is pinned to a commit on this branch.
+PKG_VERSION:=0.5.4
 PKG_RELEASE:=1
 
-# Pin to a specific commit for reproducible builds.
-# Update PKG_SOURCE_VERSION and PKG_MIRROR_HASH when upgrading.
+# Development default: build the tip of master with the download hash check
+# skipped. A branch tip moves, so this build is not reproducible. For a
+# production build, set PKG_SOURCE_VERSION to a full 40-character commit SHA
+# and PKG_MIRROR_HASH to that source's hash, as README.md ("Pin the source
+# version") describes.
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/jmcorgan/fips.git
 PKG_SOURCE_VERSION:=master

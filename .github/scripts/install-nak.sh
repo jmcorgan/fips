@@ -1,9 +1,11 @@
 #!/bin/bash
 # ── Install nak, checksum-verified ──────────────────────────────────────────
 # nak signs the release announcement events, and the jobs that call this script
-# hand it the publishing nsec on argv. An unverified download therefore runs
-# with the signing key in reach, so the binary is staged, checked against a
-# pinned SHA-256, and only then installed.
+# hand it the publishing key in NOSTR_SECRET_KEY. An unverified download
+# therefore runs with the signing key in reach, so the binary is staged, checked
+# against a pinned SHA-256, and only then installed. Any new NAK_VERSION must
+# still read NOSTR_SECRET_KEY for `nak event` and `nak blossom` (check
+# `nak event --help`): run with no key, nak signs with a fixed default key.
 #
 # Called from .github/workflows/package-openwrt.yml by both the .ipk (`build`)
 # and .apk (`build-apk`) jobs, which is why it lives here rather than under

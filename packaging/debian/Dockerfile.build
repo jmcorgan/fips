@@ -55,14 +55,36 @@ RUN git config --system --add safe.directory /src
 # registry is fetched cold on every CI runner and has failed mid-download.
 # CARGO_HTTP_MULTIPLEXING is left at its default: turn it off only if HTTP/2
 # framing errors from the registry still occur with the higher retry count.
+#
+# rustup-init is fetched from rustup's versioned archive and checked against a
+# SHA-256 pinned here for each architecture the release builds on, rather than
+# piped from sh.rustup.rs, which serves whatever installer is current. The
+# toolchain it then installs is checked by rustup against rust-lang's signed
+# manifest. The hashes are the .sha256 files static.rust-lang.org publishes
+# beside each binary, matched against a download on 2026-11-28. To move to a
+# new rustup, change rustup_version and both hashes together; an architecture
+# with no hash fails the build.
 ARG RUST_TOOLCHAIN
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     CARGO_NET_RETRY=10 \
     PATH=/usr/local/cargo/bin:$PATH
 RUN test -n "${RUST_TOOLCHAIN}" \
-    && curl --retry 3 --retry-connrefused --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
+    && rustup_version=1.29.3 \
+    && case "$(uname -m)" in \
+         x86_64) triple=x86_64-unknown-linux-gnu \
+           sha=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;; \
+         aarch64) triple=aarch64-unknown-linux-gnu \
+           sha=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;; \
+         *) echo "no rustup-init SHA-256 pinned for $(uname -m)" >&2; exit 1 ;; \
+       esac \
+    && curl --retry 3 --retry-connrefused --proto '=https' --tlsv1.2 -sSf \
+         -o /tmp/rustup-init \
+         "https://static.rust-lang.org/rustup/archive/${rustup_version}/${triple}/rustup-init" \
+    && echo "${sha}  /tmp/rustup-init" | sha256sum -c - \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
+    && rm -f /tmp/rustup-init \
     && chmod -R a+w "$RUSTUP_HOME" "$CARGO_HOME"
 
 ARG CARGO_DEB_VERSION=3.6.3
