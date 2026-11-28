@@ -39,12 +39,13 @@ deployments override specific values in `./fips.yaml`.
 
 On macOS and FreeBSD both directories are probed: `/etc/fips` first,
 then `/usr/local/etc/fips`, so the packaged file wins over a leftover
-`/etc/fips` copy from an earlier install. Windows likewise probes
-`\etc\fips` on the current drive, then `C:\ProgramData\fips`, which is
-the only directory the Windows service reads. The `\etc\fips` probe is
-deprecated: any local user can create that file, so the daemon warns when
-it loads a config from there, and from v0.6.0 the search no longer looks
-there. Move the settings you need into `C:\ProgramData\fips\fips.yaml`.
+`/etc/fips` copy from an earlier install. Windows probes only
+`C:\ProgramData\fips`, the directory the Windows service reads. Releases
+before v0.6.0 also probed `\etc\fips` on the current drive, where any
+local user can create files; nothing there is read now, and the daemon
+warns at start about a `fips.yaml`, `fips.key`, `peers.allow` or
+`peers.deny` it finds there. Move the settings you need into
+`C:\ProgramData\fips\fips.yaml`.
 
 On Unix, a daemon or gateway running as root without `-c` still reads
 priorities 2 to 4: root's user config, `~/.fips.yaml` and `./fips.yaml`

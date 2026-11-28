@@ -115,33 +115,38 @@ pub fn key_file_path(config_path: &Path) -> PathBuf {
 /// outside `/etc`, which makes [`legacy_key_fallback`] inert on those
 /// platforms without needing a `cfg` of its own. On Windows the previous
 /// default was the per-user `%APPDATA%\fips` instead; [`legacy_dir`] gives
-/// the directory that applies on the running platform.
+/// the directory that applies on the running platform. On Windows this path
+/// is the drive-relative `\etc\fips`, which is never read and is named only
+/// to report the files left there.
 const LEGACY_SYSTEM_CONFIG_DIR: &str = "/etc/fips";
 
 /// The previous default config directory, with the per-user config directory
-/// passed in rather than looked up, so the Windows rule can be tested on any
-/// platform.
+/// and the system config directory passed in rather than looked up, so the
+/// Windows rule can be tested on any platform.
 ///
 /// `user` is the per-user config directory (`%APPDATA%` on Windows). Without
-/// one there is nothing per-user to fall back to, and the historic system
-/// directory stands in.
+/// one there is no earlier location distinct from the current one, so
+/// `system` itself is returned: the fallback and the warning that
+/// compare the two are then inert. Nothing under the drive-relative
+/// `\etc\fips` is read.
 #[cfg(any(windows, test))]
-fn legacy_from(user: Option<&Path>) -> PathBuf {
+fn legacy_from(user: Option<&Path>, system: &Path) -> PathBuf {
     match user {
         Some(dir) => dir.join("fips"),
-        None => PathBuf::from(LEGACY_SYSTEM_CONFIG_DIR),
+        None => system.to_path_buf(),
     }
 }
 
 /// The directory an identity key lived in before the current default.
 ///
 /// On Windows that is the per-user `%APPDATA%\fips`, which `fipsctl keygen`
-/// wrote to before the move to [`SYSTEM_CONFIG_DIR`]. Everywhere else it is
-/// the historic `/etc/fips`.
+/// wrote to before the move to [`SYSTEM_CONFIG_DIR`], or `SYSTEM_CONFIG_DIR`
+/// itself when there is no per-user directory, so that nothing is taken from
+/// anywhere else. Everywhere else it is the historic `/etc/fips`.
 pub fn legacy_dir() -> PathBuf {
     #[cfg(windows)]
     {
-        legacy_from(dirs::config_dir().as_deref())
+        legacy_from(dirs::config_dir().as_deref(), Path::new(SYSTEM_CONFIG_DIR))
     }
     #[cfg(not(windows))]
     {
@@ -165,9 +170,11 @@ fn stranded_config(loaded: &[PathBuf], system: &Path, legacy: &Path) -> Option<P
 /// Warn about a config loaded from the location Windows used before
 /// [`SYSTEM_CONFIG_DIR`] became `C:\ProgramData\fips`.
 ///
-/// `loaded` is the list of config files the daemon loaded, in order. ACL
-/// files left at their old location are reported, and still enforced for
-/// now, by the peer ACL reloader.
+/// `loaded` is the list of config files the daemon loaded, in order. This
+/// reports only a config stranded in `%APPDATA%\fips`. The config, key and
+/// peer lists left in the drive-relative `\etc\fips` are reported by
+/// [`warn_legacy_etc_unused`] after identity resolution; none of them is
+/// read.
 #[cfg(windows)]
 pub fn warn_legacy(loaded: &[PathBuf]) {
     let system = Path::new(SYSTEM_CONFIG_DIR);
@@ -182,21 +189,15 @@ pub fn warn_legacy(loaded: &[PathBuf]) {
     }
 }
 
-/// A file in the drive-relative `\etc\fips` that a Windows run reports.
+/// The files a Windows run reports when it finds them in the drive-relative
+/// `\etc\fips` and does not use them.
 ///
 /// Earlier releases could run a Windows node from `\etc\fips`, a directory
-/// any local user can create files in, and the config search still probes
-/// `fips.yaml` there.
+/// any local user can create files in, and read its peer lists from there.
+/// None of these is read from there now, unless `-c` or `FIPS_CONFIG` names
+/// the config itself.
 #[cfg(any(windows, test))]
-#[derive(Debug, PartialEq, Eq)]
-enum EtcFile {
-    /// `fips.yaml` there was loaded, found by the config search or named
-    /// with `-c` or `FIPS_CONFIG`.
-    Loaded(PathBuf),
-    /// `fips.yaml` or `fips.key` is there and this run did not use it, so a
-    /// node that used to run from it now runs on another config or identity.
-    Unused(PathBuf),
-}
+const ETC_FILES: [&str; 4] = [CONFIG_FILENAME, KEY_FILENAME, "peers.allow", "peers.deny"];
 
 /// Whether two paths name the same file in the way Windows compares them:
 /// either separator, any case, and with any drive prefix ignored.
@@ -220,31 +221,27 @@ fn same_windows_path(a: &Path, b: &Path) -> bool {
     key(a) == key(b)
 }
 
-/// Decide what to report about `fips.yaml` and `fips.key` in `etc`.
+/// The files in `etc` that this run found and does not use.
 ///
 /// `loaded` is the list of config files the daemon loaded, and `key_used`
-/// the key file its identity came from, if any. `present` reports whether a
-/// file exists; nothing else about the files is looked at, and the key is
-/// never read.
+/// the key file its identity came from, if any; a config named explicitly
+/// from `etc`, and the key beside it in use, are not reported. `present`
+/// reports whether a file exists; nothing else about the files is looked
+/// at, and none is read.
 #[cfg(any(windows, test))]
 fn etc_files(
     loaded: &[PathBuf],
     key_used: Option<&Path>,
     etc: &Path,
     present: impl Fn(&Path) -> bool,
-) -> Vec<EtcFile> {
-    let config = etc.join(CONFIG_FILENAME);
-    let key = etc.join(KEY_FILENAME);
-    let mut found = Vec::new();
-    if let Some(path) = loaded.iter().find(|p| same_windows_path(p, &config)) {
-        found.push(EtcFile::Loaded(path.clone()));
-    } else if present(config.as_path()) {
-        found.push(EtcFile::Unused(config));
-    }
-    if !key_used.is_some_and(|k| same_windows_path(k, &key)) && present(key.as_path()) {
-        found.push(EtcFile::Unused(key));
-    }
-    found
+) -> Vec<PathBuf> {
+    ETC_FILES
+        .iter()
+        .map(|name| etc.join(name))
+        .filter(|file| !loaded.iter().any(|p| same_windows_path(p, file)))
+        .filter(|file| !key_used.is_some_and(|k| same_windows_path(k, file)))
+        .filter(|file| present(file))
+        .collect()
 }
 
 /// The key file this run's identity is held in: the one it loaded, or the one
@@ -257,49 +254,25 @@ fn key_in_use(identity: &IdentitySource) -> Option<&Path> {
     }
 }
 
-/// Warn about a config loaded from the drive-relative `\etc\fips`.
+/// Warn about `fips.yaml`, `fips.key`, `peers.allow` or `peers.deny` left in
+/// the drive-relative `\etc\fips` and not used by this run.
 ///
-/// Any local user may have written it, whether the config search found it or
-/// it was named explicitly, and from v0.6.0 the search no longer looks
-/// there. Called before identity resolution, so the warning is logged even
-/// when a key the file supplies fails to resolve.
-#[cfg(windows)]
-pub fn warn_legacy_etc_config(loaded: &[PathBuf]) {
-    let etc = Path::new(LEGACY_SYSTEM_CONFIG_DIR);
-    // With nothing reported present, only a loaded config can be found.
-    for file in etc_files(loaded, None, etc, |_| false) {
-        if let EtcFile::Loaded(path) = file {
-            tracing::warn!(
-                path = %path.display(),
-                current = %Path::new(SYSTEM_CONFIG_DIR).join(CONFIG_FILENAME).display(),
-                "Config loaded from \\etc\\fips, where any local user can create files; \
-                 from v0.6.0 the config search no longer looks there. Move the settings \
-                 this node needs into C:\\ProgramData\\fips\\fips.yaml and delete the file"
-            );
-        }
-    }
-}
-
-/// Warn about `fips.yaml` or `fips.key` left in the drive-relative
-/// `\etc\fips` and not used by this run.
-///
-/// A node that ran from them before an upgrade now has a different config,
-/// and possibly a different identity. Called after identity resolution,
-/// which decides which key file the run uses.
+/// None of them is read from there: a node that ran from them before an
+/// upgrade now has a different config, possibly a different identity, and
+/// no longer applies the peer lists there. Called after identity
+/// resolution, which decides which key file the run uses.
 #[cfg(windows)]
 pub fn warn_legacy_etc_unused(loaded: &[PathBuf], identity: &IdentitySource) {
     let etc = Path::new(LEGACY_SYSTEM_CONFIG_DIR);
-    for file in etc_files(loaded, key_in_use(identity), etc, Path::exists) {
-        if let EtcFile::Unused(path) = file {
-            tracing::warn!(
-                path = %path.display(),
-                current = %Path::new(SYSTEM_CONFIG_DIR).display(),
-                "File in \\etc\\fips is not used by this run; a node that ran from it \
-                 before now runs on another config or identity. If it is this node's, \
-                 move fips.yaml and fips.key into C:\\ProgramData\\fips and run \
-                 install-service.ps1 again; if not, delete it"
-            );
-        }
+    for path in etc_files(loaded, key_in_use(identity), etc, Path::exists) {
+        tracing::warn!(
+            path = %path.display(),
+            current = %Path::new(SYSTEM_CONFIG_DIR).display(),
+            "File in \\etc\\fips is not read: a node that ran from it or applied it before \
+             now runs without it, on another config, identity or peer list. If it is this \
+             node's, review it, move it into C:\\ProgramData\\fips and run \
+             install-service.ps1 again; if not, delete it"
+        );
     }
 }
 
@@ -2038,9 +2011,14 @@ impl Config {
     /// The system config files [`Config::search_paths`] probes first, lowest
     /// priority first.
     fn system_paths() -> Vec<PathBuf> {
-        // System config — /etc/fips is always probed so existing installs
-        // keep working after an upgrade.
-        let mut paths = vec![PathBuf::from(LEGACY_SYSTEM_CONFIG_DIR).join(CONFIG_FILENAME)];
+        let mut paths = Vec::new();
+
+        // System config: /etc/fips is probed on Unix so existing installs
+        // keep working after an upgrade. Not on Windows, where it is the
+        // drive-relative \etc\fips any local user can create files in.
+        if !cfg!(windows) {
+            paths.push(PathBuf::from(LEGACY_SYSTEM_CONFIG_DIR).join(CONFIG_FILENAME));
+        }
 
         // macOS and FreeBSD packaging install config under /usr/local/etc/fips,
         // and the Windows service installer under C:\ProgramData\fips; probe
@@ -2710,6 +2688,10 @@ mod removed_nsec;
 #[cfg(test)]
 #[path = "tests/ephemeral_refusal.rs"]
 mod ephemeral_refusal;
+
+#[cfg(test)]
+#[path = "tests/windows_legacy.rs"]
+mod windows_legacy;
 
 /// Refuse a `node.native_api.grants` list that names no single principal
 /// for an entry, grants nothing in one, grants a port outside 256 to 1023,
@@ -3450,11 +3432,19 @@ node:
         // Should include current directory
         assert!(paths.iter().any(|p| p.ends_with("fips.yaml")));
 
-        // Should always include /etc/fips as a system config path
+        // Unix always includes /etc/fips as a system config path
+        #[cfg(not(windows))]
         assert!(
             paths
                 .iter()
                 .any(|p| p.starts_with("/etc/fips") && p.ends_with("fips.yaml"))
+        );
+
+        // Windows never probes the drive-relative \etc\fips
+        #[cfg(windows)]
+        assert!(
+            !paths.iter().any(|p| p.starts_with("/etc/fips")),
+            "{paths:?} probes \\etc\\fips"
         );
 
         // macOS and FreeBSD should also include /usr/local/etc/fips
@@ -3620,21 +3610,10 @@ node:
     }
 
     #[test]
-    fn etc_files_reports_a_config_the_search_loaded_from_etc_fips() {
+    fn etc_files_does_not_report_a_config_named_from_etc_fips_or_the_key_it_uses() {
         let etc = Path::new("/etc-legacy/fips");
         let planted = etc.join(CONFIG_FILENAME);
-        let system = Path::new("/sys-cfg/fips").join(CONFIG_FILENAME);
 
-        assert_eq!(
-            etc_files(
-                &[planted.clone(), system.clone()],
-                None,
-                etc,
-                only(&[&planted])
-            ),
-            [EtcFile::Loaded(planted.clone())],
-            "a config loaded from \\etc\\fips under the real one must be reported as loaded"
-        );
         assert_eq!(
             etc_files(
                 std::slice::from_ref(&planted),
@@ -3642,9 +3621,9 @@ node:
                 etc,
                 only(&[&planted, &etc.join(KEY_FILENAME)])
             ),
-            [EtcFile::Loaded(planted)],
-            "a node running from \\etc\\fips is told the config goes away, and its key, \
-             which it uses, is not reported"
+            Vec::<PathBuf>::new(),
+            "a config named with -c from \\etc\\fips, and the key beside it in use, are this \
+             run's own files"
         );
     }
 
@@ -3658,10 +3637,7 @@ node:
 
         assert_eq!(
             etc_files(&loaded, None, etc, only(&[&old_config, &old_key])),
-            [
-                EtcFile::Unused(old_config.clone()),
-                EtcFile::Unused(old_key.clone())
-            ],
+            [old_config.clone(), old_key.clone()],
             "after an upgrade to FIPS_CONFIG the old config and key must both be reported"
         );
         assert_eq!(
@@ -3671,13 +3647,13 @@ node:
                 etc,
                 only(&[&old_key])
             ),
-            [EtcFile::Unused(old_key)],
+            [old_key],
             "a key left in \\etc\\fips while the identity comes from another key file \
              must be reported"
         );
         assert_eq!(
             etc_files(&loaded, None, etc, only(&[&old_config])),
-            [EtcFile::Unused(old_config)],
+            [old_config],
             "a config left in \\etc\\fips and not loaded must be reported"
         );
     }
@@ -3711,16 +3687,16 @@ node:
     }
 
     #[test]
-    fn etc_files_reports_an_explicit_drive_path_to_etc_fips_as_loaded_and_its_key_as_used() {
+    fn etc_files_takes_an_explicit_drive_path_to_etc_fips_as_the_config_and_key_in_use() {
         let etc = PathBuf::from("/etc/fips");
         let explicit = PathBuf::from(r"C:\etc\fips\fips.yaml");
         let key = PathBuf::from(r"C:\etc\fips\fips.key");
 
         assert_eq!(
             etc_files(std::slice::from_ref(&explicit), Some(&key), &etc, |_| true),
-            [EtcFile::Loaded(explicit)],
-            "a config named as C:\\etc\\fips\\fips.yaml is the legacy file, loaded, and \
-             the key beside it is in use"
+            [etc.join("peers.allow"), etc.join("peers.deny")],
+            "a config named as C:\\etc\\fips\\fips.yaml is the probed file, loaded, and the \
+             key beside it is in use; only the peer lists there go unread"
         );
     }
 
@@ -3753,10 +3729,10 @@ node:
                 etc,
                 only(&[&config, &key])
             ),
-            Vec::new(),
+            Vec::<PathBuf>::new(),
             "files present only in the current directory must not be reported"
         );
-        assert_eq!(etc_files(&[], None, etc, only(&[])), Vec::new());
+        assert_eq!(etc_files(&[], None, etc, only(&[])), Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -3775,13 +3751,17 @@ node:
             legacy_key_fallback(
                 &system.join(KEY_FILENAME),
                 &system,
-                &legacy_from(Some(&appdata))
+                &legacy_from(Some(&appdata), &system)
             )
             .unwrap(),
             Some(legacy_key),
             "a key left in the per-user directory must be found, not regenerated"
         );
-        assert_eq!(legacy_from(None), PathBuf::from("/etc/fips"));
+        assert_eq!(
+            legacy_from(None, &system),
+            system,
+            "with no per-user directory there is no separate legacy directory"
+        );
     }
 
     #[cfg(windows)]

@@ -38,6 +38,11 @@ that file and can reach its private items.
   `key_file_npub`, which names a key an earlier release set aside: it reads
   an ordinary key file and nothing from a symlink, a non-key or an
   oversized file.
+- `windows_legacy.rs`: tests for what Windows no longer reads from the
+  drive-relative `\etc\fips`: `etc_files` (`mod.rs`) reports the peer lists
+  left there as well as the config and key; the config search does not
+  probe it (`cfg(windows)`, so GitHub CI's Windows job only); and a start
+  that loads no config keeps its key in `SYSTEM_CONFIG_DIR`.
 - `buffers.rs`: tests for the internal buffer sizes in `Config::validate`
   (`mod.rs`): the floor of 1 on `node.buffers.host_channel`, and its default
   for a file that does not name it.

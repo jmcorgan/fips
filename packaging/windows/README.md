@@ -16,17 +16,17 @@ beside `fips.exe`.
   text of the shipped `README.txt`, the user's install, upgrade and
   configuration notes, is a here-string in this script; edit it there.
 - `install-service.ps1`: run elevated from the unpacked zip. Creates
-  `C:\ProgramData\fips` with an ACL limited to SYSTEM and Administrators,
-  or restricts an existing one, before writing anything into it, and
-  refuses a link, a directory owned by another account, or a link or
-  folder inside it; the only recovery it offers for a refused directory is
-  deleting it. It refuses a `peers.allow`, `peers.deny` or `fips.key` left
-  under `\etc\fips` by earlier releases when there is none in
-  `C:\ProgramData\fips`, creates empty `peers.allow` and `peers.deny`,
-  copies the binaries (and `wintun.dll` if present) to
-  `C:\Program Files\fips`, copies `fips.yaml` and `hosts` only if absent,
-  sets the machine-wide `FIPS_CONFIG`, adds the install directory to
-  `PATH`, and registers the service with `fips.exe --install-service`.
+  `C:\ProgramData\fips` with an ACL limited to SYSTEM and Administrators, or
+  restricts an existing one, before writing anything into it, and refuses a
+  link, a directory owned by another account, or a link or folder inside it; the
+  only recovery it offers for a refused directory is deleting it. It refuses a
+  `peers.allow`, `peers.deny` or `fips.key` left under `\etc\fips` by earlier
+  releases when there is none in `C:\ProgramData\fips`, since the service does
+  not read them there, creates empty `peers.allow` and `peers.deny`, copies the
+  binaries (and `wintun.dll` if present) to `C:\Program Files\fips`, copies
+  `fips.yaml` and `hosts` only if absent, sets the machine-wide `FIPS_CONFIG`,
+  adds the install directory to `PATH`, and registers the service with
+  `fips.exe --install-service`.
 - `uninstall-service.ps1`: run elevated. Stops the service, unregisters it
   with `fips.exe --uninstall-service`, removes `C:\Program Files\fips`,
   its `PATH` entry and `FIPS_CONFIG`. `-RemoveAll` also removes

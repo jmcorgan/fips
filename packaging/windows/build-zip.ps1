@@ -114,14 +114,13 @@ Configuration:
 
   install-service.ps1 creates empty peers.allow and peers.deny
   there, which allow every peer until you add entries. To clear
-  a list, empty the file; do not delete it. While either file
-  is missing from C:\ProgramData\fips, the service still reads
-  that file from \etc\fips on the system drive, where earlier
-  releases kept it and any local user can create it. The
-  installer stops if it finds a file there with none in
-  C:\ProgramData\fips: review that file, move it into
-  C:\ProgramData\fips or delete it, and run install-service.ps1
-  again.
+  a list, empty the file. Earlier releases read either file from
+  \etc\fips on the system drive, where any local user can create
+  it, when it was missing from C:\ProgramData\fips; the service
+  no longer reads it there. The installer stops if it finds a
+  file there with none in C:\ProgramData\fips: review that
+  file, move it into C:\ProgramData\fips or delete it, and run
+  install-service.ps1 again.
 
   install-service.ps1 restricts C:\ProgramData\fips to SYSTEM
   and Administrators before writing into it. Reading or editing
@@ -132,15 +131,14 @@ Configuration:
   saying so, or may fail with an access error.
 
   A foreground run takes -c <file>, or reads
-  \etc\fips\fips.yaml on the current drive, then
   C:\ProgramData\fips\fips.yaml and then, as per-user overrides
   the service does not read, %APPDATA%\fips\fips.yaml,
   %USERPROFILE%\.fips.yaml and .\fips.yaml. The key file sits
   beside the last config loaded. \etc\fips\fips.yaml was the
   system config of earlier releases, and any local user can
-  create it; the daemon warns when it loads it, and from v0.6.0
-  the search no longer looks there. Move what you need from it
-  into C:\ProgramData\fips\fips.yaml and delete it.
+  create it; it is no longer read, and the daemon warns at
+  start while it is there. Move what you need from it into
+  C:\ProgramData\fips\fips.yaml and delete it.
 
   A service that earlier releases ran from \etc\fips reads
   only C:\ProgramData\fips once install-service.ps1 has run,

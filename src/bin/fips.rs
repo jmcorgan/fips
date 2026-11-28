@@ -319,15 +319,11 @@ async fn run_daemon(
     fips::node::warn_on_legacy_config_paths();
 
     // Windows moved its config, key and ACL files from %APPDATA%\fips and
-    // /etc/fips to C:\ProgramData\fips; flag a config left behind. The peer
-    // ACL reloader reports ACL files left at the old location.
+    // /etc/fips to C:\ProgramData\fips; flag a config left in %APPDATA%\fips.
+    // Files left in \etc\fips, none of which is read, are reported after
+    // identity resolution.
     #[cfg(windows)]
     fips::config::warn_legacy(&loaded_paths);
-
-    // Earlier releases could run a Windows node from \etc\fips, where any
-    // local user can create files; flag a config the search loaded there.
-    #[cfg(windows)]
-    fips::config::warn_legacy_etc_config(&loaded_paths);
 
     // Identity provisioning: key file when persistent, else ephemeral
     let resolved = match resolve_identity(&config, &loaded_paths) {
@@ -347,8 +343,9 @@ async fn run_daemon(
         IdentitySource::Ephemeral => info!("Using ephemeral identity (new keypair each start)"),
     }
 
-    // Flag a config or key left in \etc\fips that this run did not use. After
-    // identity resolution, which decides whether that key was used.
+    // Flag a config, key or peer list left in \etc\fips, none of which is
+    // read from there. After identity resolution, which decides whether that
+    // key was used.
     #[cfg(windows)]
     fips::config::warn_legacy_etc_unused(&loaded_paths, &resolved.source);
 
