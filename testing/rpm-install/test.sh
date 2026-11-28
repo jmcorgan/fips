@@ -181,16 +181,12 @@ start_budget() {
 
 # Record a setup step's failure. When the budget is spent, or too nearly spent
 # for a retry, that is the cause, and the FAIL line says so and names the
-# step; dnf-bounded's own report, printed above it, names the mirrors.
+# step (budget_fail_line, in testing/lib/image-build.sh); dnf-bounded's own
+# report, printed above it, names the mirrors.
 #
 # Args: <step> <message>
 setup_fail() {
-    local step="$1" message="$2"
-    if [ -n "${FIPS_CI_DEADLINE:-}" ] && [ $((FIPS_CI_DEADLINE - $(date +%s))) -lt 30 ]; then
-        fail "${step}: the suite's ${DNF_BUDGET} s network budget ran out; dnf-bounded's report above names the mirrors (${message})"
-    else
-        fail "$message"
-    fi
+    fail "$(budget_fail_line "$1" "$2" "$DNF_BUDGET")"
     return 0
 }
 

@@ -44,7 +44,8 @@ declares `Conflicts: fips`.
   wall-clock bound per attempt, retries, an optional job-wide deadline, an
   optional shared cache, and a report of the time, transfer rates and
   mirrors of each attempt; a retry after a repository's metadata failed
-  leaves out the mirror it came from. `build-rpm-container.sh` uses it to
+  leaves out the mirror it came from, for every repository, and a seeded
+  cache that dnf would not read is reported. `build-rpm-container.sh` uses it to
   install `rpm-build` and `systemd-rpm-macros`, and `testing/rpm-install/`
   and `testing/ci-local.sh` use it too.
 

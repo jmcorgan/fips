@@ -220,22 +220,29 @@ whole setup also runs inside one network budget, `DNF_BUDGET` (1800 s by
 default; the GitHub job sets 1800 s under a 40-minute step, `ci-local.sh` 1200
 s under its 1800 s limit). The clock starts at the first step that reaches a
 mirror and is handed down as `FIPS_CI_DEADLINE`: every attempt is bounded by
-the time left, no retry starts that cannot finish, and a setup that runs out
-fails with a line naming the step and the budget, above dnf-bounded's report
-of the mirrors, while the CI step still has time to report it. The image
-build receives the deadline as a build secret, so it does not change the
-image's cache key.
+the time left, the packaging image's pull included, no retry starts that
+cannot finish, and a setup that runs out, or stops with under 50 s left, when
+a refused retry may have stopped it, fails with a line naming the step and
+the budget, below dnf-bounded's report of the mirrors, while the CI step
+still has time to report it. A failure that is not the network's keeps its
+own exit status. The image build receives the deadline as a build secret, so
+it does not change the image's cache key, and reports a repository whose
+metadata the seed it starts from does not hold.
 
 A retry after a repository's metadata failed to load leaves out the mirror
-that served it: dnf 4 does not move on to another mirror when `repomd.xml`
-fails to parse, so without that one broken mirror at the top of the list fails
-every attempt within seconds. dnf-bounded fetches the repository's mirror list
-inside the budget, drops every mirror that has failed for it, and points the
-remaining attempts at the rest; a repository it cannot do that for (a metalink,
-or a list it cannot fetch) is retried as it is, and its report says why.
-`budget-test.sh` tests the budget and the mirror exclusion with dnf stubbed, in
-about forty seconds. Both CI runners run it: GitHub's ci-parity job, and
-`ci-local.sh` just before rpm-install, at tier 2 and up.
+that served it, for every repository: dnf 4 does not move on to another mirror
+when `repomd.xml` fails to parse, so without that one broken mirror at the top
+of the list fails every attempt within seconds, and a mirror serving empty
+metadata for one repository does for the others, so leaving it out of one at a
+time spent an attempt on each. dnf-bounded fetches each repository's mirror
+list once, inside the budget, drops every mirror that has failed so far, and
+points the remaining attempts at the rest; a repository it cannot do that for
+(a metalink, or a list it cannot fetch) is retried as it is, and for the one
+that failed its report says why. `budget-test.sh` tests the budget, the mirror
+exclusion, the cache copy-back's failure path, the seed check and the pull's
+bound with dnf and docker stubbed, in under a minute. Both CI runners run it:
+GitHub's ci-parity job, and `ci-local.sh` just before rpm-install, at tier 2
+and up.
 
 ### [boringtun/](boringtun/) -- WireGuard Throughput Baseline
 

@@ -15,7 +15,10 @@ context of the CI pipeline.
   success and print everything it said on failure; `build_inline`, a build
   from a Dockerfile on stdin; `retry_build`, which runs a whole image build
   again after a registry or mirror failure, within the time
-  `FIPS_CI_DEADLINE` leaves (`budget_allows_retry`); `shared_tmpdir`, the
+  `FIPS_CI_DEADLINE` leaves (`budget_allows_retry`); `within_budget`, which
+  bounds a network step with no bound of its own, such as a `docker pull`,
+  by that time; `budget_fail_line`, the RPM suite's FAIL line for a setup
+  step the budget may have stopped; `shared_tmpdir`, the
   temporary directory a `docker run -v` source must be made with (under a
   private `/tmp` the Docker daemon cannot see a `mktemp -d` path); and
   `CI_BUILD_PROXY`, by sourcing `build-proxy.sh`.

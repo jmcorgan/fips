@@ -24,11 +24,15 @@ other branch), so this suite is where it is exercised.
   Each scenario image is built with the repository root as its context,
   copying `packaging/rpm/dnf-bounded.sh` and files from `.cache/`. It prints
   a passed, failed and skipped count and exits non-zero on any failure.
-- `budget-test.sh`: unit tests for the network budget, run with dnf replaced
-  by a stand-in script and no containers or network, in about forty seconds.
-  It covers the `--deadline` and `--label` handling and the failed-mirror
-  retry in `packaging/rpm/dnf-bounded.sh`, and `retry_build`'s refusal of a
-  late retry in `testing/lib/image-build.sh`.
+- `budget-test.sh`: unit tests for the network budget, run with dnf and
+  docker replaced by stand-in scripts and no containers or network, in under
+  a minute. It covers the `--deadline` and `--label` handling, the exit
+  status after a refused retry, the failed-mirror retry across repositories,
+  the `--cache` copy-back's failure path and the seed check in
+  `packaging/rpm/dnf-bounded.sh`; `retry_build`'s refusal of a late retry,
+  `within_budget` and `budget_fail_line` in `testing/lib/image-build.sh`;
+  that `test.sh`'s `setup_fail` uses `budget_fail_line`; and the bound on
+  `build-rpm-container.sh`'s pull of the packaging image.
 - `.gitignore`: ignores `.cache/`.
 - `.cache/` (not committed): the run's working files. `deb/`, `bin/` and
   `rpm/` hold the `.deb`, the binaries recovered from it and the package
