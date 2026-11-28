@@ -2919,6 +2919,10 @@ mod socket_path;
 mod root_search;
 
 #[cfg(test)]
+#[path = "tests/defaults.rs"]
+mod defaults;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
@@ -5505,7 +5509,7 @@ node:
     /// results. `cargo test` runs tests on multiple threads in the same
     /// process, and env mutation is process-global, so concurrent
     /// env-touching tests would race.
-    static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[cfg(unix)]
     #[test]

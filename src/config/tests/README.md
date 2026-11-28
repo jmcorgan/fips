@@ -83,23 +83,23 @@ that file and can reach its private items.
   sample count, more than 255 samples and a margin under 1.0 or not a
   number with a message naming the key, and the section layers per key
   across files through `Config::load_from_paths`.
-- `floors.rs`: tests for `Config::apply_floors` (`floors.rs`): a value
-  outside its protocol bound runs at the bound with one warning, target
+- `floors.rs`: tests for `Config::apply_floors` (`floors.rs`): a value outside
+  its protocol bound runs at the bound with one warning, target
   `fips::config`, naming the key, the configured value and the value used,
   among them an MMP one-way delay window (`node.mmp.owd_window_size`,
   `node.session_mmp.owd_window_size`) below 2, which runs at 2, and above
   4096, which runs at 4096; a value inside it, and every shipped default, is
   kept without a warning; a second call changes nothing; and
-  `Node::with_identity` applies the bounds as `Node::new` does. The bloom acceptance cap, a float, has its own tests:
-  a cap outside `[0.20, 1.0)` (below 0.20, 1.0 or more, or NaN) runs at
-  0.20 with one warning, and a cap inside it is left alone with none. So
-  does the lookup retry ladder (`node.lookup.attempt_timeouts_secs`), a
-  list: an empty ladder runs as the default ladder, and a ladder over 255
-  entries runs its first 255, each with one warning; the default ladder and
-  a 255-entry ladder are left alone, and a second call changes neither. Also
-  the test-only `node.cache.test_coord_ttl_secs`:
-  it is written back only when set, survives layering through
-  `load_from_paths` and loads through `load_file`, is used by
+  `Node::with_identity` applies the bounds as `Node::new` does. The bloom
+  acceptance cap, a float, has its own tests: a cap outside `[0.20, 1.0)`
+  (below 0.20, 1.0 or more, or NaN) runs at 0.20 with one warning, and a cap
+  inside it is left alone with none. So does the lookup retry ladder
+  (`node.lookup.attempt_timeouts_secs`), a list: an empty ladder runs as the
+  default ladder, and a ladder over 255 entries runs its first 255, each with
+  one warning; the default ladder and a 255-entry ladder are left alone, and a
+  second call changes neither. Also the test-only
+  `node.cache.test_coord_ttl_secs`: it is written back only when set, survives
+  layering through `load_from_paths` and loads through `load_file`, is used by
   `CacheConfig::coord_ttl` only in a `test-overrides` build, and is kept with
   its warning on every `apply_floors` call. `floors.rs` has no inline test
   block, so it declares this file as its `mod tests`, and the tests are
@@ -143,14 +143,28 @@ that file and can reach its private items.
   and the file lookup are parameters, since the tests neither run as root
   nor write the system paths; the one line in `Config::load` passing the
   real ones is not exercised. Unix only.
+- `defaults.rs`: one test per configuration section with a hand-written
+  `Default` (the `node.*` sections in `node.rs`, `PeerConfig` in `peer.rs`,
+  `DnsConfig` in `src/ipv6tun/config.rs`, `LanRendezvousConfig` in
+  `src/mdns/mod.rs`): `Default::default()` equals what serde fills in for a
+  file that names none of the section's keys, compared by `Debug` output so
+  fields that are never written back are covered too. `NodeConfig` and
+  `Config` are also parsed from a file that names every nested section with
+  nothing under it, because a section a file leaves out comes from its
+  `Default` on both paths and so compares nothing. Each `Default` builds its
+  values from the serde default functions, so a value is defined once; these
+  tests catch a `Default` that writes a literal again and gets it wrong. They
+  hold `mod.rs`'s `ENV_MUTEX`, because the default socket paths read
+  `XDG_RUNTIME_DIR`, and release it before asserting, so a failure does not
+  poison it for the tests in `mod.rs` that take it.
 
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,
 `mod tick_setting`, `mod removed_nsec`, `mod ephemeral_refusal`,
 `mod windows_legacy`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,
 `mod signal_ttl_floor`, `mod attempt_timeout_floor`, `mod offer_limit_floors`,
-`mod path_tests`, `mod native_flows`, `mod tor_auth`, `mod socket_path` and
-`mod root_search`, not as `mod tests`, because `mod.rs` still carries an
-inline `mod tests` block of that name. That block, and the inline blocks in
-the other files here, predate the rule that unit tests live in this
-directory; moving them is a separate change. Once `mod.rs`'s block has
-moved, its tests and these can share the usual `mod tests;` declaration.
+`mod path_tests`, `mod native_flows`, `mod tor_auth`, `mod socket_path`,
+`mod root_search` and `mod defaults`, not as `mod tests`, because `mod.rs`
+still carries an inline `mod tests` block of that name. That block, and the
+inline blocks in the other files here, predate the rule that unit tests live
+in this directory; moving them is a separate change. Once `mod.rs`'s block
+has moved, its tests and these can share the usual `mod tests;` declaration.

@@ -48,11 +48,11 @@ pub struct LimitsConfig {
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
-            max_connections: 256,
-            max_peers: 128,
-            max_links: 256,
-            max_pending_inbound: 1000,
-            max_sessions: 1024,
+            max_connections: Self::default_max_connections(),
+            max_peers: Self::default_max_peers(),
+            max_links: Self::default_max_links(),
+            max_pending_inbound: Self::default_max_pending_inbound(),
+            max_sessions: Self::default_max_sessions(),
         }
     }
 }
@@ -142,16 +142,16 @@ pub struct RateLimitConfig {
 impl Default for RateLimitConfig {
     fn default() -> Self {
         Self {
-            handshake_burst: 100,
-            handshake_rate: 10.0,
-            handshake_timeout_secs: 30,
-            handshake_resend_interval_ms: 1000,
-            handshake_resend_backoff: 2.0,
-            handshake_max_resends: 5,
+            handshake_burst: Self::default_handshake_burst(),
+            handshake_rate: Self::default_handshake_rate(),
+            handshake_timeout_secs: Self::default_handshake_timeout_secs(),
+            handshake_resend_interval_ms: Self::default_handshake_resend_interval_ms(),
+            handshake_resend_backoff: Self::default_handshake_resend_backoff(),
+            handshake_max_resends: Self::default_handshake_max_resends(),
             established_handshake_burst: None,
             established_handshake_rate: None,
-            session_setup_burst: 64,
-            session_setup_rate: 16.0,
+            session_setup_burst: Self::default_session_setup_burst(),
+            session_setup_rate: Self::default_session_setup_rate(),
         }
     }
 }
@@ -200,9 +200,9 @@ pub struct RetryConfig {
 impl Default for RetryConfig {
     fn default() -> Self {
         Self {
-            max_retries: 5,
-            base_interval_secs: 5,
-            max_backoff_secs: 300,
+            max_retries: Self::default_max_retries(),
+            base_interval_secs: Self::default_base_interval_secs(),
+            max_backoff_secs: Self::default_max_backoff_secs(),
         }
     }
 }
@@ -258,9 +258,9 @@ pub struct NetmonConfig {
 impl Default for NetmonConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
-            poll_interval_secs: 5,
-            debounce_ms: 250,
+            enabled: Self::default_enabled(),
+            poll_interval_secs: Self::default_poll_interval_secs(),
+            debounce_ms: Self::default_debounce_ms(),
         }
     }
 }
@@ -313,10 +313,10 @@ pub struct CacheConfig {
 impl Default for CacheConfig {
     fn default() -> Self {
         Self {
-            coord_size: 50_000,
-            coord_ttl_secs: 300,
+            coord_size: Self::default_coord_size(),
+            coord_ttl_secs: Self::default_coord_ttl_secs(),
             test_ttl: None,
-            identity_size: 10_000,
+            identity_size: Self::default_identity_size(),
         }
     }
 }
@@ -380,12 +380,12 @@ pub struct LookupConfig {
 impl Default for LookupConfig {
     fn default() -> Self {
         Self {
-            ttl: 64,
-            attempt_timeouts_secs: vec![1, 2, 4, 8],
-            recent_expiry_secs: 10,
-            backoff_base_secs: 0,
-            backoff_max_secs: 0,
-            forward_min_interval_secs: 2,
+            ttl: Self::default_ttl(),
+            attempt_timeouts_secs: Self::default_attempt_timeouts_secs(),
+            recent_expiry_secs: Self::default_recent_expiry_secs(),
+            backoff_base_secs: Self::default_backoff_base_secs(),
+            backoff_max_secs: Self::default_backoff_max_secs(),
+            forward_min_interval_secs: Self::default_forward_min_interval_secs(),
         }
     }
 }
@@ -802,13 +802,13 @@ pub struct TreeConfig {
 impl Default for TreeConfig {
     fn default() -> Self {
         Self {
-            announce_min_interval_ms: 500,
-            parent_hysteresis: 0.2,
-            hold_down_secs: 30,
-            reeval_interval_secs: 60,
-            flap_threshold: 4,
-            flap_window_secs: 60,
-            flap_dampening_secs: 120,
+            announce_min_interval_ms: Self::default_announce_min_interval_ms(),
+            parent_hysteresis: Self::default_parent_hysteresis(),
+            hold_down_secs: Self::default_hold_down_secs(),
+            reeval_interval_secs: Self::default_reeval_interval_secs(),
+            flap_threshold: Self::default_flap_threshold(),
+            flap_window_secs: Self::default_flap_window_secs(),
+            flap_dampening_secs: Self::default_flap_dampening_secs(),
         }
     }
 }
@@ -921,12 +921,12 @@ pub struct SessionConfig {
 impl Default for SessionConfig {
     fn default() -> Self {
         Self {
-            default_ttl: 64,
-            pending_packets_per_dest: 16,
-            pending_max_destinations: 256,
-            idle_timeout_secs: 90,
-            coords_warmup_packets: 5,
-            coords_response_interval_ms: 2000,
+            default_ttl: Self::default_ttl(),
+            pending_packets_per_dest: Self::default_pending_packets_per_dest(),
+            pending_max_destinations: Self::default_pending_max_destinations(),
+            idle_timeout_secs: Self::default_idle_timeout_secs(),
+            coords_warmup_packets: Self::default_coords_warmup_packets(),
+            coords_response_interval_ms: Self::default_coords_response_interval_ms(),
         }
     }
 }
@@ -972,8 +972,8 @@ impl Default for MmpConfig {
     fn default() -> Self {
         Self {
             mode: MmpMode::default(),
-            log_interval_secs: DEFAULT_LOG_INTERVAL_SECS,
-            owd_window_size: DEFAULT_OWD_WINDOW_SIZE,
+            log_interval_secs: Self::default_log_interval_secs(),
+            owd_window_size: Self::default_owd_window_size(),
         }
     }
 }
@@ -1012,8 +1012,8 @@ impl Default for SessionMmpConfig {
     fn default() -> Self {
         Self {
             mode: MmpMode::default(),
-            log_interval_secs: DEFAULT_LOG_INTERVAL_SECS,
-            owd_window_size: DEFAULT_OWD_WINDOW_SIZE,
+            log_interval_secs: Self::default_log_interval_secs(),
+            owd_window_size: Self::default_owd_window_size(),
         }
     }
 }
@@ -1041,7 +1041,7 @@ pub struct ControlConfig {
 impl Default for ControlConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: Self::default_enabled(),
             socket_path: Self::default_socket_path(),
         }
     }
@@ -1344,10 +1344,10 @@ pub struct BuffersConfig {
 impl Default for BuffersConfig {
     fn default() -> Self {
         Self {
-            packet_channel: 1024,
-            tun_channel: 1024,
-            dns_channel: 64,
-            host_channel: 4096,
+            packet_channel: Self::default_packet_channel(),
+            tun_channel: Self::default_tun_channel(),
+            dns_channel: Self::default_dns_channel(),
+            host_channel: Self::host_default(),
         }
     }
 }
@@ -1401,8 +1401,8 @@ impl Default for RekeyConfig {
     fn default() -> Self {
         Self {
             legacy_enabled: None,
-            after_secs: 120,
-            after_messages: 1 << 16, // 65536
+            after_secs: Self::default_after_secs(),
+            after_messages: Self::default_after_messages(),
         }
     }
 }
@@ -1443,9 +1443,9 @@ pub struct EcnConfig {
 impl Default for EcnConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
-            loss_threshold: 0.05,
-            etx_threshold: 3.0,
+            enabled: Self::default_enabled(),
+            loss_threshold: Self::default_loss_threshold(),
+            etx_threshold: Self::default_etx_threshold(),
         }
     }
 }
@@ -1736,9 +1736,9 @@ impl Default for NodeConfig {
             identity: IdentityConfig::default(),
             leaf_only: false,
             legacy_tick: None,
-            base_rtt_ms: 100,
-            heartbeat_interval_secs: 10,
-            link_dead_timeout_secs: 30,
+            base_rtt_ms: Self::default_base_rtt_ms(),
+            heartbeat_interval_secs: Self::default_heartbeat_interval_secs(),
+            link_dead_timeout_secs: Self::default_link_dead_timeout_secs(),
             drain_timeout_secs: None,
             limits: LimitsConfig::default(),
             rate_limit: RateLimitConfig::default(),

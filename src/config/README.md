@@ -101,6 +101,13 @@ their bounds.
   `NodeConfig` does not, which is how the deprecated `node.discovery`
   block still parses. A new `NodeConfig` field that must not be written
   back when unset is an `Option`, for the same reason.
+- **A default value is written once.** A field's default lives in the
+  serde default function its `#[serde(default = "...")]` names, and the
+  section's hand-written `Default` calls that function rather than
+  repeating the literal, so `Config::default()` and a file that leaves the
+  key out cannot disagree. A section with a container `#[serde(default)]`
+  (`PathConfig`, `SwitchConfig`, `ProbeConfig`) has only its `Default`.
+  `tests/defaults.rs` checks each section.
 - **Losing an identity is not recoverable.** A node's npub, address and
   IPv6 address all derive from its key. `resolve_identity` aborts when a
   key file exists but cannot be read rather than generating a new one,

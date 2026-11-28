@@ -67,7 +67,7 @@ pub struct DnsConfig {
 impl Default for DnsConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: default_true(),
             bind_addr: None,
             port: None,
             ttl: None,
