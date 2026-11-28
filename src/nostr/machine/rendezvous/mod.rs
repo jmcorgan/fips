@@ -166,6 +166,13 @@ pub struct Rendezvous<I: Instant, E: EntropySource> {
     admission: Admission,
     /// One suspicious-offer warning a minute.
     refusal: RefusalWarnGate<I>,
+    /// The configured peers whose offers are answered under
+    /// [`Offers::Configured`](super::params::Offers::Configured).
+    offer_peers: BTreeSet<String>,
+    /// One warning a minute for offers dropped because their sender is not
+    /// in `offer_peers`; its own gate, so a stream of them cannot hide a
+    /// suspicious-offer warning, or the reverse.
+    strangers: RefusalWarnGate<I>,
     /// Whether the node has room for another peer.
     capacity: bool,
     /// The relays the client holds: the configured advert and DM relays.
@@ -214,6 +221,8 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 KeyedHasher::new::<E>(),
             ),
             refusal: RefusalWarnGate::default(),
+            offer_peers: BTreeSet::new(),
+            strangers: RefusalWarnGate::default(),
             capacity: true,
             pool: Self::pool_of(&params.advert_relays, &params.dm_relays),
             sessions: Sessions::new(),
@@ -349,6 +358,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 self.cache.set_protected(npubs);
                 self.prune(now.unix_ms);
             }
+            Input::OfferPeers(npubs) => self.offer_peers = npubs,
             Input::Endpoints { key, reply } => self.resolve(key, reply, now),
             Input::CachedEndpoints { npub, reply } => {
                 let endpoints = self
@@ -396,6 +406,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 let inspection = io::Inspection {
                     created_at: self.cache.cached_created_at(&npub),
                     protected: self.cache.protected().clone(),
+                    offers: self.offer_peers.clone(),
                     transports: self.transports_taken,
                     capacity: self.capacity_taken,
                 };

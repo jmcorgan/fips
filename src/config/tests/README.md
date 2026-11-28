@@ -158,6 +158,15 @@ that file and can reach its private items.
   `XDG_RUNTIME_DIR`, and release it before asserting, so a failure does not
   poison it for the tests in `mod.rs` that take it.
 
+- `nostr_peers.rs`: tests for which configured peers use Nostr traversal
+  (`peer.rs`): `PeerAddress::is_nat` holds for a `udp` address of `nat` in
+  any letter case and on a named UDP instance, and not for a dialled address
+  or another transport; `PeerConfig::uses_nostr` holds for a `via_nostr`
+  peer and for a peer with a `nat` address, and not for a peer with only
+  dialled addresses. The node answers offers only from these peers under
+  the `configured_only` and `disabled` policies. `peer.rs` still carries an
+  inline test block, so it declares this file as `mod nostr_peers`.
+
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,
 `mod tick_setting`, `mod removed_nsec`, `mod ephemeral_refusal`,
 `mod windows_legacy`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,

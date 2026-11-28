@@ -10,11 +10,11 @@ loop. The module is `node::peering`, private to `node` (`mod peering;` in
 The level follows the node's sans-IO split. `reconcile.rs` and `lan.rs`
 decide and do no I/O: time, randomness and the live maps enter as inputs.
 The I/O around them is in two places. `driver.rs` here holds the reflexes,
-the retry-dial cadence and the advert protection push. The builders of the
-reconciler's inputs (`build_peering_policy`, `observe_peering`,
-`build_peering_budget`) and the other cadence call sites (the startup
-connect, the overlay sweep, transport-neighbour and LAN discovery) are in
-`../lifecycle/mod.rs`.
+the retry-dial cadence and the advert protection and offer peer pushes.
+The builders of the reconciler's inputs (`build_peering_policy`,
+`observe_peering`, `build_peering_budget`) and the other cadence call
+sites (the startup connect, the overlay sweep, transport-neighbour and LAN
+discovery) are in `../lifecycle/mod.rs`.
 
 ## State
 
@@ -22,7 +22,8 @@ connect, the overlay sweep, transport-neighbour and LAN discovery) are in
 `PeeringReconciler` with its durable retry schedule (`retry_pending`), the
 links waiting for a transport-level connect before their handshake
 (`pending_connects`), the advert authors last pushed to the Nostr engine
-(`advert_protected`) and the held LAN candidates (`lan`).
+(`advert_protected`), the offer peer set last pushed to it (`offer_peers`)
+and the held LAN candidates (`lan`).
 
 ## Files
 
@@ -64,7 +65,13 @@ links waiting for a transport-level connect before their handshake
   and drop a timeout for a peer already connected; `process_pending_retries`,
   the retry-dial cadence; and `push_advert_protection` and
   `install_advert_protection`, which tell the Nostr engine which advert
-  authors (configured and connected peers) survive a full advert cache.
+  authors (configured and connected peers) survive a full advert cache;
+  and `push_offer_peers` and `install_offer_peers`, which tell it the
+  configured peers that use Nostr traversal (`PeerConfig::uses_nostr`),
+  the only senders whose traversal offers it answers under the
+  `configured_only` and `disabled` policies. The per-tick push sends a
+  changed set; `update_peers` pushes at once; a started engine is given the
+  set before its first await.
 - `tests/`: unit tests for `reconcile.rs` declared as its child module
   `claim_tests`; its own README describes them. `reconcile.rs` still
   carries an older inline `mod tests` block as well.

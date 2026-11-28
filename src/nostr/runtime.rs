@@ -432,6 +432,20 @@ impl NostrRendezvous {
             .send(Msg::Input(Input::Protection(npubs.into_iter().collect())));
     }
 
+    /// Replace the set of npubs whose traversal offers are answered when the
+    /// policy answers only configured peers: the configured peers that use
+    /// Nostr traversal, each as its canonical npub.
+    ///
+    /// The engine starts with an empty set, so under `configured_only` or
+    /// `disabled` it answers no offer until this is called. A `Node` calls
+    /// it when the engine starts and whenever its peers change; an embedder
+    /// running the engine on its own must call it, or run with `open`.
+    pub fn set_offer_peers(&self, npubs: HashSet<String>) {
+        let _ = self
+            .inbox
+            .send(Msg::Input(Input::OfferPeers(npubs.into_iter().collect())));
+    }
+
     /// The cached adverts the open-discovery sweep should consider: the
     /// protected entries not in `skip`, plus up to `max` unprotected entries
     /// not in `skip`, drawn at random on each call.
@@ -796,6 +810,16 @@ impl NostrRendezvous {
         ask(&self.inbox, |tx| Msg::Inspect { npub, tx })
             .await
             .map(|inspection| inspection.protected.into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// The npubs whose offers the machine currently answers under a gating
+    /// policy.
+    pub(crate) async fn offer_peers_for_test(&self) -> HashSet<String> {
+        let npub = String::new();
+        ask(&self.inbox, |tx| Msg::Inspect { npub, tx })
+            .await
+            .map(|inspection| inspection.offers.into_iter().collect())
             .unwrap_or_default()
     }
 

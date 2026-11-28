@@ -59,8 +59,9 @@ pub(super) fn key(hex: &str) -> PeerKey {
 }
 
 /// The settings the tests run with: two DM relays, two advert relays, one
-/// STUN server, a 100 s advert refresh, a 3600 s advert lifetime and room
-/// for `cap` cached adverts.
+/// STUN server, a 100 s advert refresh, a 3600 s advert lifetime, room for
+/// `cap` cached adverts, and offers answered from any npub, so the checks
+/// after the policy's are reached without naming the senders.
 pub(super) fn params(cap: usize) -> Params {
     Params {
         failure_streak_threshold: 3,
@@ -92,6 +93,7 @@ pub(super) fn params(cap: usize) -> Params {
         protocol_mismatch_cooldown_secs: 86_400,
         max_concurrent_incoming_offers: 16,
         max_concurrent_offers_per_npub: 4,
+        offers: super::super::params::Offers::Any,
     }
 }
 

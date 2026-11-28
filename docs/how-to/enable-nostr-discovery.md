@@ -207,6 +207,13 @@ responder at the time its answer names, the initiator on its local
 the punch socket is adopted as an FMP UDP transport and Noise IK
 proceeds normally.
 
+The answering side must list the initiator too, with `via_nostr: true`
+or a `udp` address of `nat`, as above. Under the default
+`policy: configured_only` (and under `disabled`), a node drops a
+traversal offer from any npub it has not configured that way, and logs
+a warning naming the sender at most once a minute. A node meant to
+answer offers from peers it does not list sets `policy: open`.
+
 > **Validation:** `advertise_on_nostr: true` with `public: false` on
 > UDP requires `dm_relays` and `stun_servers` to be non-empty. Both
 > ship with non-empty defaults (three relays and three STUN servers

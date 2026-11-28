@@ -1,4 +1,5 @@
 //! The traversal half: the responder's checks on an offer and their order,
+//! the policy's check of the sender ahead of them,
 //! the admission slot an offer gives back however its session ends, the
 //! socket a failed session closes, the one
 //! re-send of our offer a dual initiation allows, the initiator's offer,
@@ -12,6 +13,7 @@ use std::net::SocketAddr;
 use fips_core::utils::onlink::OnLinkPrefixes;
 
 use super::super::super::event::signal::{open_signal, rumor, seal_and_wrap};
+use super::super::super::params::Offers;
 use super::super::super::signal::{create_traversal_answer, create_traversal_offer};
 use super::super::super::traversal::rules::short_npub;
 use super::super::super::types::{
@@ -310,6 +312,167 @@ fn capacity_off_drops_the_next_offer_and_capacity_on_admits_it() {
     assert_eq!(
         handled(&deliver(&mut h, NODE_B_SECRET, &offer)),
         Handled::PastTheReplayCheck
+    );
+}
+
+// --- the policy's check of the sender -----------------------------------
+
+/// A machine for node A that answers offers only from the senders whose
+/// secret keys are `peers`, as the node names its configured peers that
+/// use Nostr traversal.
+fn gated(mut p: Params, peers: &[&str]) -> Harness {
+    p.offers = Offers::Configured;
+    let mut h = Harness::new(p);
+    h.input(Input::OfferPeers(
+        peers.iter().map(|hex| npub(hex)).collect(),
+    ));
+    h
+}
+
+/// The stranger-offer lines among `actions`, as their sender and the count
+/// of warnings held back.
+fn strangers(actions: &[Action]) -> Vec<(String, Option<u64>)> {
+    logs(actions)
+        .into_iter()
+        .filter_map(|line| match line {
+            Log::OfferFromStranger {
+                sender_npub,
+                suppressed,
+            } => Some((sender_npub, suppressed)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn under_configured_offers_an_offer_from_a_sender_outside_the_set_is_dropped_with_only_its_line() {
+    let mut h = gated(params(10), &[NODE_B_SECRET]);
+    let offer = offer_from(&h, NODE_C_SECRET, "stranger");
+    let actions = deliver(&mut h, NODE_C_SECRET, &offer);
+    assert_eq!(
+        strangers(&actions),
+        vec![(npub(NODE_C_SECRET), Some(0))],
+        "{actions:?}"
+    );
+    // No answer, socket, lookup or offer line: the line is all it queued.
+    assert_eq!(actions.len(), 1, "{actions:?}");
+}
+
+#[test]
+fn under_configured_offers_an_offer_from_a_sender_in_the_set_is_taken_in() {
+    let mut h = gated(params(10), &[NODE_B_SECRET]);
+    let offer = offer_from(&h, NODE_B_SECRET, "configured");
+    let actions = deliver(&mut h, NODE_B_SECRET, &offer);
+    assert_eq!(handled(&actions), Handled::PastTheReplayCheck);
+    assert!(strangers(&actions).is_empty());
+}
+
+#[test]
+fn under_configured_offers_a_machine_given_no_set_yet_drops_every_offer() {
+    let mut p = params(10);
+    p.offers = Offers::Configured;
+    let mut h = Harness::new(p);
+    let offer = offer_from(&h, NODE_B_SECRET, "too-early");
+    let actions = deliver(&mut h, NODE_B_SECRET, &offer);
+    assert_eq!(handled(&actions), Handled::Nothing);
+    assert_eq!(strangers(&actions).len(), 1, "{actions:?}");
+}
+
+#[test]
+fn a_dropped_stranger_offer_takes_no_admission_slot_and_its_session_is_not_remembered() {
+    let mut p = params(10);
+    p.max_concurrent_incoming_offers = 1;
+    p.max_concurrent_offers_per_npub = 1;
+    let mut h = gated(p, &[NODE_B_SECRET]);
+    let first = offer_from(&h, NODE_C_SECRET, "stranger-0");
+    assert_eq!(strangers(&deliver(&mut h, NODE_C_SECRET, &first)).len(), 1);
+    // More drops than the one slot there is. Spaced so the signal gate
+    // sheds none.
+    for i in 1..4 {
+        h.advance(200);
+        let offer = offer_from(&h, NODE_C_SECRET, &format!("stranger-{i}"));
+        assert_eq!(strangers(&deliver(&mut h, NODE_C_SECRET, &offer)).len(), 1);
+    }
+    // Once the sender is configured, its first offer is taken in: no slot
+    // was held by the drops, and its session id is not taken for a replay.
+    h.input(Input::OfferPeers(
+        [npub(NODE_B_SECRET), npub(NODE_C_SECRET)].into(),
+    ));
+    h.advance(200);
+    let actions = deliver(&mut h, NODE_C_SECRET, &first);
+    assert_eq!(
+        handled(&actions),
+        Handled::PastTheReplayCheck,
+        "{:?}",
+        logs(&actions)
+    );
+}
+
+#[test]
+fn a_replaced_offer_peer_set_governs_the_next_offer() {
+    let mut h = gated(params(10), &[]);
+    let offer = offer_from(&h, NODE_B_SECRET, "before-added");
+    assert_eq!(strangers(&deliver(&mut h, NODE_B_SECRET, &offer)).len(), 1);
+
+    h.input(Input::OfferPeers([npub(NODE_B_SECRET)].into()));
+    h.advance(200);
+    let offer = offer_from(&h, NODE_B_SECRET, "after-added");
+    assert_eq!(
+        handled(&deliver(&mut h, NODE_B_SECRET, &offer)),
+        Handled::PastTheReplayCheck,
+        "a peer added to the set is answered"
+    );
+
+    h.input(Input::OfferPeers(BTreeSet::new()));
+    h.advance(200);
+    let offer = offer_from(&h, NODE_B_SECRET, "after-removed");
+    let actions = deliver(&mut h, NODE_B_SECRET, &offer);
+    assert_eq!(handled(&actions), Handled::Nothing);
+    assert_eq!(
+        strangers(&actions).len(),
+        1,
+        "a peer removed from the set is dropped: {actions:?}"
+    );
+}
+
+#[test]
+fn under_any_offers_an_offer_from_an_unconfigured_sender_is_taken_in() {
+    let mut p = params(10);
+    p.offers = Offers::Any;
+    let mut h = Harness::new(p);
+    h.input(Input::OfferPeers([npub(NODE_B_SECRET)].into()));
+    let offer = offer_from(&h, NODE_C_SECRET, "open");
+    let actions = deliver(&mut h, NODE_C_SECRET, &offer);
+    assert_eq!(handled(&actions), Handled::PastTheReplayCheck);
+    assert!(strangers(&actions).is_empty());
+}
+
+#[test]
+fn the_stranger_warning_is_given_once_a_minute_with_the_count_held_back() {
+    let mut h = gated(params(10), &[]);
+    let mut seen = Vec::new();
+    for (i, wait) in [0, 200, 200, 60_000].into_iter().enumerate() {
+        h.advance(wait);
+        let offer = offer_from(&h, NODE_C_SECRET, &format!("stranger-{i}"));
+        seen.extend(strangers(&deliver(&mut h, NODE_C_SECRET, &offer)));
+    }
+    let suppressed: Vec<_> = seen.into_iter().map(|(_, s)| s).collect();
+    assert_eq!(suppressed, vec![Some(0), None, None, Some(2)]);
+}
+
+#[test]
+fn a_stranger_warning_does_not_spend_the_suspicious_offer_warning() {
+    let mut h = gated(params(10), &[]);
+    let offer = offer_from(&h, NODE_C_SECRET, "stranger");
+    assert_eq!(
+        strangers(&deliver(&mut h, NODE_C_SECRET, &offer)),
+        vec![(npub(NODE_C_SECRET), Some(0))]
+    );
+    let now = h.now().mono;
+    assert_eq!(
+        h.m.refusal.admit(now),
+        Some(0),
+        "the suspicious-offer gate still has this minute's warning"
     );
 }
 

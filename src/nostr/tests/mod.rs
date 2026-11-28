@@ -2700,6 +2700,7 @@ mod fixtures;
 mod inbox_read;
 mod notify_channels;
 mod npub_spelling;
+mod offer_policy;
 mod punch_recv_error;
 mod seen_session_cap;
 mod seen_session_floor;

@@ -6,7 +6,7 @@ use crate::config::{TransportInstances, UdpConfig};
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2};
 use crate::transport::udp::UdpTransport;
 use crate::utils::index::IndexAllocator;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio::time::{Duration, timeout, timeout_at};
 
 /// How long [`run_until_peered`] waits for two nodes to promote each other.
@@ -608,6 +608,111 @@ async fn a_restarted_nostr_engine_receives_the_configured_set_before_any_tick() 
             .advert_protection_for_test()
             .await
             .contains(&configured.npub())
+    );
+}
+
+/// A configuration with Nostr rendezvous on, as a `via_nostr` peer needs.
+fn nostr_config() -> Config {
+    let mut config = Config::new();
+    config.node.rendezvous.nostr.enabled = true;
+    config
+}
+
+/// An on-demand configured peer with no address, reached through its Nostr
+/// advert.
+fn via_nostr_peer(npub: String) -> crate::config::PeerConfig {
+    crate::config::PeerConfig {
+        addresses: Vec::new(),
+        via_nostr: true,
+        ..on_demand_peer(npub)
+    }
+}
+
+/// An on-demand configured peer whose one address is `udp` `nat`, without
+/// `via_nostr`.
+fn nat_peer(npub: String) -> crate::config::PeerConfig {
+    crate::config::PeerConfig {
+        addresses: vec![crate::config::PeerAddress::new("udp", "nat")],
+        ..on_demand_peer(npub)
+    }
+}
+
+/// The node tick gives the Nostr engine the configured peers whose offers
+/// it answers under a gating policy: those with `via_nostr` and those with
+/// a `udp` `nat` address, in canonical form whatever case the configuration
+/// wrote, and not a peer reached only on dialled addresses.
+#[tokio::test]
+async fn the_tick_pushes_the_configured_peers_that_use_nostr_as_the_offer_peer_set() {
+    let via = make_peer_identity();
+    let nat = make_peer_identity();
+    let dialled = make_peer_identity();
+    let mut config = nostr_config();
+    config.peers = vec![
+        via_nostr_peer(via.npub().to_uppercase()),
+        nat_peer(nat.npub()),
+        on_demand_peer(dialled.npub()),
+    ];
+    let mut node = make_node_with(config);
+    let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        engine.offer_peers_for_test().await,
+        HashSet::from([via.npub(), nat.npub()])
+    );
+}
+
+/// `update_peers` hands the engine the new offer peer set itself, before
+/// any tick: an added peer that uses Nostr is in it and a removed one is
+/// not, so the engine answers the one and drops the other from then on.
+#[tokio::test]
+async fn update_peers_pushes_the_offer_peer_set_without_waiting_for_a_tick() {
+    let removed = make_peer_identity();
+    let mut config = nostr_config();
+    config.peers = vec![via_nostr_peer(removed.npub())];
+    let mut node = make_node_with(config);
+    let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        engine.offer_peers_for_test().await,
+        HashSet::from([removed.npub()]),
+        "precondition: the tick pushed the configured peer"
+    );
+
+    let added = make_peer_identity();
+    node.update_peers(vec![via_nostr_peer(added.npub())])
+        .await
+        .unwrap();
+    assert_eq!(
+        engine.offer_peers_for_test().await,
+        HashSet::from([added.npub()])
+    );
+}
+
+/// A Nostr engine started again on the same node gets the offer peer set
+/// at once, before any tick, even though the set has not changed since the
+/// last push to the previous engine.
+#[tokio::test]
+async fn a_restarted_nostr_engine_receives_the_offer_peer_set_before_any_tick() {
+    let configured = make_peer_identity();
+    let mut config = nostr_config();
+    config.peers = vec![via_nostr_peer(configured.npub())];
+    let mut node = make_node_with(config);
+
+    let engine_a = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.install_offer_peers(&engine_a);
+    node.supervisor
+        .nostr_rendezvous
+        .set_engine(engine_a.clone());
+    node.poll_nostr_rendezvous().await;
+
+    let engine_b = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.install_offer_peers(&engine_b);
+    assert_eq!(
+        engine_b.offer_peers_for_test().await,
+        HashSet::from([configured.npub()])
     );
 }
 

@@ -85,7 +85,8 @@ it holds the node to. In outline:
   `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `bootstrap.rs` (the
-  hole-punched traversal hand-over), `startup_sweep_clock.rs`,
+  hole-punched traversal hand-over and its adopted transports, the inputs
+  the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs` and `task_wait.rs`.
 - **Link handshake and admission:** `handshake.rs`,
   `establish_chartests.rs` (characterization of the inbound msg1
@@ -135,3 +136,13 @@ it holds the node to. In outline:
   call `Node::tick` to run its timers in the daemon's order.
 - Keep the shared fixtures in `mod.rs` and `spanning_tree.rs` rather than
   copying them into a new file.
+
+## Known gaps
+
+- No node test drives the Nostr engine start (`Child::Nostr` in
+  `lifecycle/mod.rs`) through the node's start sequence. The restart tests in
+  `bootstrap.rs` call `install_advert_protection` and
+  `install_offer_peers` themselves, so nothing fails if the start path
+  stops calling either one. Without the offer peer set, a node under
+  `configured_only` or `disabled` drops every traversal offer, configured
+  peers included, until its first tick pushes the set.

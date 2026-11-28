@@ -1016,6 +1016,9 @@ pub(crate) struct Peering {
     /// The protected advert authors last pushed to the Nostr engine, so the
     /// per-tick push sends only changes.
     pub(in crate::node) advert_protected: HashSet<String>,
+    /// The offer peer set last pushed to the Nostr engine, so the per-tick
+    /// push sends only changes.
+    pub(in crate::node) offer_peers: HashSet<String>,
     /// Held LAN discovery candidates awaiting a dial.
     pub(in crate::node) lan: super::lan::PendingLan,
 }
@@ -1027,6 +1030,7 @@ impl Peering {
             reconciler: PeeringReconciler::default(),
             pending_connects: Vec::new(),
             advert_protected: HashSet::new(),
+            offer_peers: HashSet::new(),
             lan: super::lan::PendingLan::default(),
         }
     }

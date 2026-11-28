@@ -74,7 +74,10 @@ their bounds.
   which lets each transport be configured as one unnamed instance or as
   a map of named ones.
 - `peer.rs`: `PeerConfig`, `PeerAddress`, `ConnectPolicy` and
-  `TransportSpec`, the static peers.
+  `TransportSpec`, the static peers. `PeerConfig::uses_nostr` names the
+  peers reached by Nostr traversal (`via_nostr`, or a `udp` address of
+  `nat`), whose offers the node answers under the `configured_only` and
+  `disabled` policies.
 - `gateway.rs`: `GatewayConfig`, `GatewayDnsConfig`, `PortForward`,
   `Proto` and `ConntrackConfig`, the `gateway` section. Compiled on Linux
   only. `testing/openwrt/scenarios.sh` reads this file's text.

@@ -40,7 +40,8 @@ key signs only in the machine.
 All of rendezvous (the peer advert cache, this node's advert and the
 transports it is assembled from, the relay subscriptions and the inbox relay
 list, and every traversal: the sessions, the dual-initiation election and seen
-sessions, the signal gate, the offer admission and the per-peer failure state)
+sessions, the signal gate, the offer policy's check of the sender, the offer
+admission and the per-peer failure state)
 is owned by one task, the pump (`pump.rs`), which steps
 `machine::rendezvous::Rendezvous`. The pump reads its inbox, the relay
 client's notification stream, the signal router's channel (which only

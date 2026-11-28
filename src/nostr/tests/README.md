@@ -66,6 +66,12 @@ Child modules of `mod.rs`:
   checksum, non-zero padding bits) finds no advert. The offer's recipient
   and the initiator set are the machine's
   (`machine/rendezvous/tests/traversal.rs`).
+- `offer_policy.rs`: the offer setting the machine is built with
+  (`Params::from` in `types.rs`): the `open` policy answers offers from any
+  npub, and `configured_only` (the default) and `disabled` answer only the
+  configured peers that use Nostr traversal. The gate itself is tested in
+  `machine/rendezvous/tests/traversal.rs`, and the set the node pushes in
+  `src/node/tests/bootstrap.rs`.
 - `punch_recv_error.rs`: a punch attempt (the machine's `Attempt`, run on a
   real socket as the pump runs it) is not ended early by a receive error on
   its socket. An attempt whose only target is a closed port runs to its
@@ -130,8 +136,10 @@ Tests of one file, each named `nostr::<file>::tests::...`:
 - `log.rs`, of `log.rs`: the golden list of the lines the rendezvous machine
   asks the shell to log, and the pump's three notify-loop lines, each with
   the level, text, fields and target it was logged with before the code
-  moved, and the two lines added since for a peer event whose signature
-  does not verify; and the protocol-mismatch warning, which keeps the
+  moved, the two lines added since for a peer event whose signature
+  does not verify, and the two for an offer dropped because its sender is
+  not a configured Nostr peer (warn once a minute with the count held back,
+  debug otherwise); and the protocol-mismatch warning, which keeps the
   receive loop's target, text and fields now that the engine's handle logs
   it, once per cooldown.
 - `pump.rs`, of `pump.rs`: the pump against nostr-sdk's in-process relay. It

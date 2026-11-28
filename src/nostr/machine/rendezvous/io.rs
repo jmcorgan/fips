@@ -166,6 +166,13 @@ pub enum Input {
     },
     /// The authors whose cached adverts survive a full cache.
     Protection(BTreeSet<String>),
+    /// The canonical npubs of the configured peers that use Nostr
+    /// traversal, whose offers are answered under [`Offers::Configured`].
+    /// Replaces the set the machine held; until the first one arrives it
+    /// holds none.
+    ///
+    /// [`Offers::Configured`]: super::super::params::Offers::Configured
+    OfferPeers(BTreeSet<String>),
     /// A peer's advert endpoints, from the cache or else the relays.
     Endpoints { key: PeerKey, reply: ReplyId },
     /// A peer's advert endpoints from the cache alone. `npub` is canonical.
@@ -285,6 +292,8 @@ pub enum Action {
 pub struct Inspection {
     pub created_at: Option<u64>,
     pub protected: BTreeSet<String>,
+    /// The npubs whose offers are answered under a gating policy.
+    pub offers: BTreeSet<String>,
     /// How many `Transports` inputs the machine has taken.
     pub transports: u64,
     /// How many `Capacity` inputs the machine has taken.

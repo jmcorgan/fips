@@ -217,6 +217,9 @@ impl Node {
         let mut new_config = (*self.context.config).clone();
         new_config.peers = new_by_addr.into_values().collect();
         self.replace_context(|ctx| ctx.config = std::sync::Arc::new(new_config));
+        // At once rather than on the next tick, so an offer from an added
+        // peer is answered, and one from a removed peer dropped, from here on.
+        self.push_offer_peers();
         self.rebase_aliases().await;
         self.offer_configs().await;
 
@@ -1148,6 +1151,7 @@ impl Node {
             .nostr_rendezvous
             .send_capacity(&bootstrap, capacity);
         self.push_advert_protection();
+        self.push_offer_peers();
         let peers = &self.peers;
         self.supervisor
             .nostr_rendezvous
@@ -2065,6 +2069,7 @@ impl Node {
                             // adverts, which a full cache would refuse for
                             // configured peers it did not know were protected.
                             self.install_advert_protection(&runtime);
+                            self.install_offer_peers(&runtime);
                             if let Err(err) = self.publish_initial_advert(&runtime).await {
                                 warn!(error = %err, "Failed to publish initial Nostr overlay advert");
                             }
@@ -2796,9 +2801,7 @@ impl Node {
             // The transport field may name a specific instance
             // (`"udp/aware"`); everything below dispatches on the type half
             // and hands the instance half to whichever resolver can honour it.
-            let spec = addr.spec();
-
-            if spec.kind == "udp" && addr.addr.eq_ignore_ascii_case("nat") {
+            if addr.is_nat() {
                 if !allow_bootstrap_nat {
                     continue;
                 }

@@ -330,7 +330,9 @@ endpoint along with the daemon's signaling-relay and STUN-server
 lists, and performs UDP hole-punching at dial time. Hole-punching
 is best-effort — it works reliably when both sides are full-cone
 or port-restricted, and symmetric NAT on either side typically
-defeats it. Both sides need matching configs.
+defeats it. Both sides need matching configs: under the default
+`policy: configured_only`, a node answers a traversal offer only from a
+peer it lists with `via_nostr: true` or a `udp` address of `nat`.
 
 The minimal config switch:
 

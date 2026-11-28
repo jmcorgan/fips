@@ -8,9 +8,10 @@
 //! candidates and the STUN observation, the offer, the wait for the answer
 //! (the skew noted before the answer is checked), the on-link prefixes,
 //! the plan and the punch. The responder: the signal gate (before any
-//! decryption), the offer admission, the offer's bounds, capacity,
-//! freshness, the dual-initiation election, the replay check, then the
-//! same inbox, socket and observation steps, the answer, and the punch.
+//! decryption), the policy's check of the sender, the offer admission, the
+//! offer's bounds, capacity, freshness, the dual-initiation election, the
+//! replay check, then the same inbox, socket and observation steps, the
+//! answer, and the punch.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -29,7 +30,7 @@ use nostr::types::{RelayUrl, Timestamp};
 
 use super::super::error::Error;
 use super::super::event::signal::{open_signal, rumor, seal_and_wrap};
-use super::super::params::TRAVERSAL_STUN_TIMEOUT;
+use super::super::params::{Offers, TRAVERSAL_STUN_TIMEOUT};
 use super::super::punch::attempt::{Attempt, PunchOut};
 use super::super::punch::plan::planned_remote_endpoints;
 use super::super::signal::{
@@ -313,7 +314,8 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         }
     }
 
-    /// An offer from `sender`: take an admission slot, then check it.
+    /// An offer from `sender`: drop it if the policy does not answer its
+    /// sender, else take an admission slot, then check it.
     fn offer(
         &mut self,
         offer: TraversalOffer,
@@ -321,6 +323,16 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         sender_npub: String,
         now: Now<I>,
     ) {
+        // Ahead of the admission slot, so a stranger cannot spend the
+        // configured peers' allowance, and ahead of every check that reads
+        // the offer, so nothing of it is logged or remembered.
+        if !self.answers(&sender_npub) {
+            let suppressed = self.strangers.admit(now.mono);
+            return self.log(Log::OfferFromStranger {
+                sender_npub,
+                suppressed,
+            });
+        }
         let slot = match self.admission.try_admit(&sender_npub) {
             Ok(slot) => slot,
             Err(AdmissionReject::GlobalFull) => {
@@ -437,6 +449,15 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         // observes, and an offer from a peer we share no relay with cannot
         // be answered at all.
         self.lookup_inbox(session, now);
+    }
+
+    /// Whether the policy answers an offer from `sender_npub`, which is
+    /// canonical, as the sender's key gives it.
+    fn answers(&self, sender_npub: &str) -> bool {
+        match self.params.offers {
+            Offers::Any => true,
+            Offers::Configured => self.offer_peers.contains(sender_npub),
+        }
     }
 
     /// Log a refused offer: at warn when relay lag cannot explain it.

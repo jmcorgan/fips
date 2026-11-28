@@ -60,7 +60,10 @@ host, under the `#[cfg(test)]` the guard requires, and may use `std`.
 - `params.rs`: `Params`, the configuration values the machine's pieces read,
   and the fixed waits of its relay operations and schedules. The machine
   cannot name the node's configuration, so the shell's `types.rs` converts
-  `NostrRendezvousConfig` into it, one field per key.
+  `NostrRendezvousConfig` into it, one field per key. `Offers` is the
+  policy's part the machine reads: `Any` under `open`, `Configured` under
+  `configured_only` and `disabled`, where only the senders the node names in
+  the `OfferPeers` input are answered.
 - `signal.rs`: the traversal offer and answer bodies and their checks:
   freshness against the caller's wall-clock reading, with
   `FRESHNESS_SKEW_TOLERANCE_MS` of grace (configuration validation reads the

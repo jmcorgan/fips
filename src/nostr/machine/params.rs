@@ -38,6 +38,18 @@ pub const TRAVERSAL_STUN_TIMEOUT: Duration = Duration::from_secs(2);
 /// `max(advert_refresh_secs, 60)` seconds.
 pub const PUBLIC_ADDR_FAILURE_TTL: Duration = Duration::from_secs(60);
 
+/// Whose traversal offers the node answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offers {
+    /// Only offers from the configured peers that use Nostr traversal, the
+    /// set the shell names in the `OfferPeers` input. Every other offer is
+    /// dropped before it takes an admission slot. The `configured_only` and
+    /// `disabled` policies.
+    Configured,
+    /// Offers from any npub. The `open` policy.
+    Any,
+}
+
 /// The configuration values the machine's pieces read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params {
@@ -95,4 +107,6 @@ pub struct Params {
     pub max_concurrent_incoming_offers: usize,
     /// The bound on inbound offers handled at once from one sender.
     pub max_concurrent_offers_per_npub: usize,
+    /// Whose offers are answered.
+    pub offers: Offers,
 }
