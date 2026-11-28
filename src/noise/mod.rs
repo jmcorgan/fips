@@ -183,10 +183,12 @@ impl fmt::Display for HandshakeProgress {
 /// Symmetric cipher state for post-handshake encryption.
 ///
 /// AEAD is `ring`'s ChaCha20-Poly1305 (BoringSSL backend), which dispatches
-/// to NEON on aarch64 and AVX2/AVX-512 on x86_64. The 32-byte key is
-/// retained alongside a cached `LessSafeKey` so the per-packet AEAD skips
-/// rebuilding the keyed cipher. (It does not skip Poly1305 key derivation,
-/// which is nonce-dependent and happens per message inside seal and open.)
+/// to a combined NEON routine on aarch64 and a combined AVX2 or SSE4.1
+/// routine on x86_64, and to separate ChaCha20 and Poly1305 code on other
+/// CPUs and architectures. The 32-byte key is retained alongside a cached
+/// `LessSafeKey` so the per-packet AEAD skips rebuilding the keyed cipher.
+/// (It does not skip Poly1305 key derivation, which is nonce-dependent and
+/// happens per message inside seal and open.)
 /// `CipherState`'s manual `Clone` impl rebuilds the keyed AEAD from those
 /// retained bytes, and so does `cipher_clone` for each off-task AEAD worker;
 /// those two are why the bytes are kept. The rebuild is cheap for
