@@ -1082,12 +1082,6 @@ const INPUTS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "node/mod.rs",
-        "new",
-        false,
-        "the node's one copy of the settlement core, built with its legs' parameters",
-    ),
-    (
-        "node/mod.rs",
         "with_identity",
         false,
         "the node's one copy of the settlement core, built with its legs' parameters",

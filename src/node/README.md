@@ -54,13 +54,14 @@ here re-export with the host clock.
 ## Files
 
 - `mod.rs`: `Node` and its fields, `NodeError`, `NodeState`, `TICK` and
-  `REKEY_JITTER_SECS`, the constructors (`new`, `with_identity`,
-  `leaf_only`), accessors and counters, link, handshake, peer and session
-  bookkeeping entry points, the identity cache and pending-packet
-  accessors, routing reads (`find_next_hop`, the `NodeRoutingView` seam
-  handed to the routing core), snapshot publication, the app-owned TUN,
-  UDP socket and BLE radio seams, and the link send path (`send_via`,
-  `send_path`, `send_nowait`). Its inline `bound_log_tests` cover
+  `REKEY_JITTER_SECS`, the constructors (`with_identity`, which builds every
+  node and takes every setting from the config; `new`, which takes the identity
+  from `Config::create_identity`; and `leaf_only`), accessors and counters,
+  link, handshake, peer and session bookkeeping entry points, the identity cache
+  and pending-packet accessors, routing reads (`find_next_hop`, the
+  `NodeRoutingView` seam handed to the routing core), snapshot publication, the
+  app-owned TUN, UDP socket and BLE radio seams, and the link send path
+  (`send_via`, `send_path`, `send_nowait`). Its inline `bound_log_tests` cover
   `BoundLog`.
 - `context.rs`: `NodeContext`, the effectively immutable fields
   (configuration, identity, startup epoch, limits) behind one `Arc`. It is

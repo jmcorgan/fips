@@ -119,7 +119,8 @@ key when the identity is dropped, the static and ephemeral keypairs a
 Noise handshake holds, the chaining key and handshake hash, the
 per-message Diffie-Hellman results, the key-derivation outputs and the
 two session keys derived from them, the bech32 and hex encodings of a
-secret, and the configuration text that carries `node.identity.nsec`.
+secret, and the configuration text, which in a file written for an
+earlier release may still carry the removed `node.identity.nsec`.
 The SHA-256 state that hashes
 each Diffie-Hellman result and the HMAC states inside HKDF clear
 themselves on drop, through the opt-in `zeroize` features of `sha2`
@@ -155,7 +156,7 @@ reach:
   cross-connection, or reaped as stale. In each case the slot is
   overwritten as the value leaves. Other moves are not.
 - **Loading the identity from a secret string.** Building the node's
-  identity from its key file or from `node.identity.nsec` leaves
+  identity from its key file leaves
   copies of the private key, among them a whole intermediate identity,
   in that constructor's stack frame, and they are not cleared.
 - **Registers and spilled temporaries**, which no code in the daemon

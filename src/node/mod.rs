@@ -1026,15 +1026,26 @@ pub(crate) fn adapter_settings(config: &Config) -> crate::ipv6tun::config::Setti
 impl Node {
     /// Create a new node from configuration.
     ///
+    /// The node's identity comes from [`Config::create_identity`]; to run a
+    /// node as an identity held elsewhere, such as one a key file holds, use
+    /// [`Node::with_identity`]. Otherwise the same as that constructor.
+    pub fn new(config: Config) -> Result<Self, NodeError> {
+        let identity = config.create_identity()?;
+        Self::with_identity(identity, config)
+    }
+
+    /// Create a node that runs as `identity`, configured by `config`.
+    ///
     /// Values outside their protocol bounds are brought to them first, with
     /// a warning, so validation sees the values the node runs with; see
     /// `Config::apply_floors`. Each configured peer's npub is then held in
-    /// canonical form; see `PeerConfig::canonicalize_npub`.
-    pub fn new(mut config: Config) -> Result<Self, NodeError> {
+    /// canonical form; see `PeerConfig::canonicalize_npub`. Every other
+    /// setting, `node.leaf_only` and the lookup limits among them, is read
+    /// from `config`.
+    pub fn with_identity(identity: Identity, mut config: Config) -> Result<Self, NodeError> {
         config.apply_floors();
         config.canonicalize_peer_npubs();
         config.validate()?;
-        let identity = config.create_identity()?;
         let node_addr = *identity.node_addr();
         let is_leaf_only = config.is_leaf_only();
 
@@ -1192,190 +1203,6 @@ impl Node {
                 LookupBackoff::with_params(backoff_base_secs, backoff_max_secs),
                 LookupForwardRateLimiter::with_interval_ms(forward_min_interval_secs * 1000),
             ),
-            discovery_sign_limiter: LookupSignRateLimiter::new(),
-            backoff_bound_log: BoundLog::default(),
-            forward_bound_log: BoundLog::default(),
-            peering: peering::reconcile::Peering::new(),
-            last_parent_reeval: None,
-            last_congestion_log: None,
-            estimated_mesh_size: None,
-            last_mesh_size_log: None,
-            seq_origin: bloom::new_seq_origin(),
-            peer_aliases: HashMap::new(),
-            peer_acl,
-            host_map,
-            path_mtu_lookup: Default::default(),
-            // Seeded at the IPv6 minimum, which is what `transport_mtu()`
-            // itself falls back to when nothing is bound. Refreshed before
-            // the TUN threads start and on every change to the bound set.
-            node_mtu: handlers::host_link::NodeMtuFeed::new(),
-            path_mtu_seeded_by: HashMap::new(),
-            netmon_trigger: netmon::NetmonTrigger::new(),
-            #[cfg(unix)]
-            decrypt_registered_sessions: std::collections::HashSet::new(),
-            #[cfg(unix)]
-            decrypt_fallback_rx: Some(decrypt_fallback_rx),
-            #[cfg(unix)]
-            decrypt_fallback_tx,
-        })
-    }
-
-    /// Create a node with a specific identity.
-    ///
-    /// This constructor brings values to their protocol bounds, with a
-    /// warning, holds configured peer npubs in canonical form, and then
-    /// validates cross-field config invariants before constructing the node,
-    /// same as [`Node::new`]; see `Config::apply_floors`.
-    pub fn with_identity(identity: Identity, mut config: Config) -> Result<Self, NodeError> {
-        config.apply_floors();
-        config.canonicalize_peer_npubs();
-        config.validate()?;
-        let node_addr = *identity.node_addr();
-
-        let mut startup_epoch = [0u8; 8];
-        rand::rng().fill_bytes(&mut startup_epoch);
-
-        // Initialize tree state with signed self-declaration
-        let tree_now_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let mut tree_state = TreeState::new(node_addr, tree_now_secs);
-        tree_state.set_parent_hysteresis(config.node.tree.parent_hysteresis);
-        tree_state.set_hold_down(config.node.tree.hold_down_secs);
-        tree_state.set_flap_dampening(
-            config.node.tree.flap_threshold,
-            config.node.tree.flap_window_secs,
-            config.node.tree.flap_dampening_secs,
-        );
-        tree::sign_declaration(tree_state.my_declaration_mut(), &identity)
-            .expect("signing own declaration should never fail");
-
-        let mut bloom_state = BloomState::new(node_addr);
-        bloom_state.set_update_debounce_ms(config.node.bloom.update_debounce_ms);
-
-        let coord_cache = CoordCache::new(
-            config.node.cache.coord_size,
-            config.node.cache.coord_ttl() * 1000,
-        );
-        let msg1_rate_limiter = build_msg1_rate_limiter(&config);
-        let setup_rate_limiter = build_setup_rate_limiter(&config);
-
-        let max_connections = config.node.limits.max_connections;
-        let max_peers = config.node.limits.max_peers;
-        let max_links = config.node.limits.max_links;
-        let coords_response_interval_ms = config.node.session.coords_response_interval_ms;
-
-        let base_host_map = HostMap::from_peer_configs(config.peers());
-        let hosts_path = std::path::PathBuf::from(crate::hosts::DEFAULT_HOSTS_PATH);
-        let host_map =
-            reloadable::HostMapReloadable::new(base_host_map.clone(), hosts_path.clone());
-        let peer_acl = acl::PeerAclReloader::with_default_paths(base_host_map, hosts_path);
-
-        #[cfg(unix)]
-        let (decrypt_fallback_tx, decrypt_fallback_rx) =
-            tokio::sync::mpsc::unbounded_channel::<decrypt_worker::DecryptWorkerEvent>();
-
-        let started_at = std::time::Instant::now();
-        let context = Arc::new(context::NodeContext::new(
-            Arc::new(config.clone()),
-            identity.clone(),
-            startup_epoch,
-            started_at,
-            false,
-            max_connections,
-            max_peers,
-            max_links,
-        ));
-
-        Ok(Self {
-            context,
-            supervisor: lifecycle::supervisor::Supervisor::new(
-                crate::ipv6tun::lifecycle::Handles::new(
-                    identity.address().to_ipv6(),
-                    adapter_settings(&config),
-                ),
-            ),
-            tree_state,
-            bloom_state,
-            coord_cache,
-            transports: HashMap::new(),
-            transport_drops: HashMap::new(),
-            links: settle::LinkTable::default(),
-            packet_rx: None,
-            child_exit_tx: None,
-            child_exit_rx: None,
-            transport_presence_tx: None,
-            transport_presence_rx: None,
-            handshakes: settle::HandshakeMap::default(),
-            peers: settle::PeerMap::default(),
-            sessions: HashMap::new(),
-            identity_cache: identities::IdentityCache::new(),
-            pending_tun_packets: HashMap::new(),
-            pending_tun_since: HashMap::new(),
-            routing_hold: handlers::session::RoutingHold::default(),
-            pending_tun_bound_log: BoundLog::default(),
-            pending_native: HashMap::new(),
-            native: crate::native::registry::Registry::new(crate::native::registry::Limits {
-                per_flow: config.node.native_api.pending_per_flow,
-                backlog: config.node.native_api.backlog,
-                max_flows: config.node.native_api.max_flows,
-            }),
-            next_link_id: 1,
-            next_transport_id: 1,
-            stats: stats::NodeStats::new(),
-            metrics: std::sync::Arc::new(metrics::MetricsRegistry::new()),
-            stats_history: stats_history::StatsHistory::new(),
-            stats_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::StatsSnapshot::empty(),
-            )),
-            routing_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::RoutingSnapshot::empty(),
-            )),
-            entities_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::EntitySnapshot::empty(),
-            )),
-            native_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::NativeSnapshot::empty(),
-            )),
-            #[cfg(all(ble_available, any(target_os = "android", test)))]
-            ble_radio: None,
-            index_allocator: IndexAllocator::new(),
-            peers_by_index: settle::BindMap::default(),
-            // Raw clock on purpose: these budgets gate only log lines and are read
-            // with raw instants too.
-            index_budget: diag::LogBudget::new(std::time::Instant::now()),
-            version_budget: diag::LogBudget::new(std::time::Instant::now()),
-            length_budget: diag::LogBudget::new(std::time::Instant::now()),
-            msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
-            core: settle::Core::new(node_addr, settle::leg_params(&config.node)),
-            redials: Default::default(),
-            tree_carry: None,
-            #[cfg(test)]
-            inputs: std::collections::BTreeMap::new(),
-            link_records: handlers::rekey::link_records(&config.node.limits),
-            paths: handlers::path::PathDriver::default(),
-            msg1_rate_limiter,
-            setup_rate_limiter,
-            #[cfg(test)]
-            setup_clock: None,
-            #[cfg(test)]
-            test_tick: None,
-            peer_error_budget: PeerBudget::new(),
-            coord_hint_budget: PeerBudget::coord_hints(),
-            routing: Router::new(),
-            fmp: Fmp::new(),
-            fsp: Fsp::new(),
-            mmp: Mmp::new(),
-            coords_response_rate_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                coords_response_interval_ms,
-            ),
-            path_mtu_release_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                handlers::session::PATH_MTU_RELEASE_MIN_INTERVAL.as_millis() as u64,
-            ),
-            broken_quorum: LinkQuorum::new(),
-            probes: handlers::probe::ProbeRegistry::new(),
-            lookup: Lookup::new(LookupBackoff::new(), LookupForwardRateLimiter::new()),
             discovery_sign_limiter: LookupSignRateLimiter::new(),
             backoff_bound_log: BoundLog::default(),
             forward_bound_log: BoundLog::default(),

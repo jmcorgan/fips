@@ -248,8 +248,9 @@ jobs:
             # samples into place (install-if-absent semantics).
             test -f /usr/local/etc/fips/fips.yaml
             test -f /usr/local/etc/fips/hosts
-            # fips.yaml may hold a node private key (nsec:); it must not
-            # be world-readable — Debian and macOS both install it 0600.
+            # An older fips.yaml may still hold a node private key (nsec:);
+            # it must not be world-readable. Debian and macOS both install
+            # it 0600.
             for f in /usr/local/etc/fips/fips.yaml /usr/local/etc/fips/fips.yaml.sample; do
               mode=$(stat -f %Lp "$f")
               if [ "$mode" != "600" ]; then

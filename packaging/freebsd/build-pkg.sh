@@ -57,8 +57,9 @@ pkg_stage_binaries "$BINARY_DIR" "$STAGE" fips fipsctl fipstop
 
 # Config ships sample-style: copied into place on install if absent,
 # removed on deinstall only if unmodified (see the manifest scripts).
-# fips.yaml may hold a node private key (nsec:), so it is never
-# world-readable — 0600 like the Debian and macOS packages.
+# A fips.yaml written for a release before v0.6.0 may still hold a node
+# private key (nsec:), so it is never world-readable: 0600 like the Debian
+# and macOS packages.
 install -m 0600 "${PROJECT_ROOT}/packaging/common/fips.yaml" \
                 "${STAGE}/usr/local/etc/fips/fips.yaml.sample"
 install -m 0644 "${PROJECT_ROOT}/packaging/common/hosts" \
@@ -89,8 +90,9 @@ scripts: {
 # Control-socket access group: the rc script creates /var/run/fips as
 # root:fips 0750, so members can use fipsctl/fipstop without root.
 $(pkg_group_script)
-# Install-if-absent config. fips.yaml may hold a node private key
-# (nsec:), so it is 0600; FreeBSD has no "root" group, wheel is gid 0.
+# Install-if-absent config. An older fips.yaml may still hold a node
+# private key (nsec:), so it is 0600; FreeBSD has no "root" group, wheel is
+# gid 0.
 $(pkg_sample_seed_script fips.yaml:0600 hosts:0644)
 EOD
   pre-deinstall: <<EOD

@@ -65,12 +65,11 @@ When `-c` is specified, only that file is loaded (search paths are skipped).
 ### Empty Configuration
 
 `fips` refuses to start when the configuration it loaded configures nothing:
-no `node.identity.nsec`, `node.identity.persistent` off, no `transports`, no
-`peers` and no `gateway` section. With `-c` the check applies to that file;
+`node.identity.persistent` off, no `transports`, no `peers` and no `gateway`
+section. With `-c` the check applies to that file;
 without it, to the files found on the search path merged together. Such a
 config is almost always one emptied or truncated by accident, and starting on
-it would run an ephemeral node with nothing to talk over, moving an existing
-`fips.key` aside to `fips.key.unused` on the way. The check covers a file
+it would run an ephemeral node with nothing to talk over. The check covers a file
 that is empty or holds only comments, a byte-order mark, document markers,
 `{}` or an empty `node:` section, and also one that sets only other settings,
 such as `node.log_level`, which no node can start on without a transport.
@@ -148,21 +147,32 @@ handle infrastructure concerns only.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `node.identity.nsec` | string | *(none)* | Secret key in nsec (bech32) or hex format. If omitted, behavior depends on `persistent`. |
 | `node.identity.persistent` | bool | `false` | Persist identity across restarts via key file. |
 
-Identity resolution follows a three-tier priority:
+The config never holds the node's key. Identity resolution:
 
-1. **Explicit `nsec`** in config — always used when present, regardless of `persistent`
-2. **Persistent key file** — when `persistent: true` and no `nsec`, loads from `fips.key`
-   adjacent to the config file; if no key file exists, generates a new keypair and saves it
-3. **Ephemeral** — when `persistent: false` (default) and no `nsec`, generates a fresh
-   keypair on each start
+1. **Persistent key file**: when `persistent: true`, the key is loaded from
+   `fips.key` adjacent to the config file; if no key file exists, a new keypair
+   is generated and saved there
+2. **Ephemeral**: when `persistent: false` (default), a fresh keypair is
+   generated on each start
+
+`node.identity.nsec` was removed in v0.6.0. A config file that still sets it
+is refused at start, by `fips` and by `fips-gateway`, with an error naming
+the file and the key file the key belongs in. To migrate, put the key alone
+on one line in `fips.key` beside the config, mode 0600, set
+`node.identity.persistent: true`, and delete the `nsec` line. A null
+`nsec:` set no key and is still accepted.
 
 `fips.pub` (mode 0644) is written adjacent to the highest-priority config file
 on every start. `fips.key` (mode 0600) is written only in persistent mode. In
-ephemeral mode a `fips.key` found at startup is moved aside to
-`fips.key.unused` with a warning.
+ephemeral mode a `fips.key` found at startup refuses the start, naming its
+path and `node.identity.persistent`, and is left as it is: running ephemeral
+beside it would silently give the node a new identity. Set
+`node.identity.persistent: true` to use the key, or move the file away to run
+ephemeral. Releases before v0.6.0 moved such a key aside to
+`fips.key.unused` instead; a persistent start that finds one there, and no
+`fips.key`, still warns and names the npub it holds.
 
 ### General
 
@@ -1397,12 +1407,13 @@ gateway:
 
 ## Minimal Example
 
-A typical node configuration enabling TUN, DNS, and a single peer:
+A typical node configuration enabling TUN, DNS, and a single peer. Its key
+is in `fips.key` beside the config:
 
 ```yaml
 node:
   identity:
-    nsec: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    persistent: true
 
 tun:
   enabled: true
@@ -1436,7 +1447,7 @@ neighbor beacons:
 ```yaml
 node:
   identity:
-    nsec: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    persistent: true
 
 tun:
   enabled: true
@@ -1471,7 +1482,7 @@ only the relevant sections:
 ```yaml
 node:
   identity:
-    nsec: "..."
+    persistent: true
   limits:
     max_peers: 64
   retry:
@@ -1535,7 +1546,6 @@ The full YAML structure with all defaults:
 ```yaml
 node:
   identity:
-    nsec: null                       # secret key in nsec or hex (null = depends on persistent)
     persistent: false                # true = load/save fips.key; false = ephemeral each start
   leaf_only: false
   base_rtt_ms: 100

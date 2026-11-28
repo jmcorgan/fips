@@ -96,7 +96,7 @@ daemon.
 
 `fips.key` is written with mode `0600` and `fips.pub` with mode `0644`
 on Unix. After running `keygen`, set `node.identity.persistent: true`
-in `fips.yaml` or the daemon will overwrite the keys on next start.
+in `fips.yaml`: an ephemeral start refuses to run beside a `fips.key`.
 
 ### `address [identity] [options]`
 

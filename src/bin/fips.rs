@@ -7,7 +7,7 @@ use clap::Parser;
 use fips::config::{IdentitySource, LoadLog, resolve_identity};
 use fips::utils::logfile::{ROLL_BYTES, ROLL_KEEP, RollingFile, SharedLog};
 use fips::version;
-use fips::{Config, Node};
+use fips::{Config, Identity, Node};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -329,8 +329,8 @@ async fn run_daemon(
     #[cfg(windows)]
     fips::config::warn_legacy_etc_config(&loaded_paths);
 
-    // Identity provisioning: config nsec > key file > generate ephemeral
-    let mut resolved = match resolve_identity(&config, &loaded_paths) {
+    // Identity provisioning: key file when persistent, else ephemeral
+    let resolved = match resolve_identity(&config, &loaded_paths) {
         Ok(r) => r,
         Err(e) => {
             error!("Failed to resolve identity: {}", e);
@@ -338,7 +338,6 @@ async fn run_daemon(
         }
     };
     match &resolved.source {
-        IdentitySource::Config => info!("Using identity from configuration"),
         IdentitySource::KeyFile(p) => {
             info!(path = %p.display(), "Loaded persistent identity from key file")
         }
@@ -353,19 +352,20 @@ async fn run_daemon(
     #[cfg(windows)]
     fips::config::warn_legacy_etc_unused(&loaded_paths, &resolved.source);
 
-    // Create node with resolved identity
-    let mut config = config;
-    // Take the nsec rather than move it: `ResolvedIdentity` clears its copy
-    // on drop, so it cannot be left partially moved. Clear whatever the field
-    // already held first — assigning over it drops the old `String` in place,
-    // which does not run `Drop for IdentityConfig`, so a key that came from
-    // the config file would be freed uncleared.
-    if let Some(mut old) = config.node.identity.nsec.take() {
-        old.zeroize();
-    }
-    config.node.identity.nsec = Some(std::mem::take(&mut resolved.nsec));
+    // Create the node as the resolved identity. The key is handed over
+    // directly, never written into the config, so the config the node holds
+    // and reports describes only what was configured.
+    let identity = match Identity::from_secret_str(&resolved.nsec) {
+        Ok(identity) => identity,
+        Err(e) => {
+            error!("Failed to create identity: {}", e);
+            std::process::exit(1);
+        }
+    };
+    // The resolved key is cleared as it drops; nothing needs it now.
+    drop(resolved);
     debug!("Creating node");
-    let mut node = match Node::new(config) {
+    let mut node = match Node::with_identity(identity, config) {
         Ok(node) => node,
         Err(e) => {
             error!("Failed to create node: {}", e);

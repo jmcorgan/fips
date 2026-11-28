@@ -24,6 +24,20 @@ that file and can reach its private items.
   written back, and one warning names it and says the tick runs once a
   second. A layered load whose first file sets it also loads, and the later
   file's values apply.
+- `removed_nsec.rs`: tests for the removed `node.identity.nsec` key: both
+  `Config::load_file` and `Config::load_from_paths` refuse a file that still
+  sets it, before the empty-config check, so a file whose only setting is the
+  key is refused for the key; the error names the file and the key file the
+  node would read (beside the last config loaded), the mode and
+  `node.identity.persistent: true`, and never the key. A null value loads.
+- `ephemeral_refusal.rs`: tests for an ephemeral start over an existing
+  key file in `resolve_identity` (`mod.rs`): refused before anything is
+  written or moved, naming the key path and `node.identity.persistent`, a
+  dangling symlink included; repeated clean ephemeral starts are not refused
+  and leave no key; a persistent start still uses the key. Also
+  `key_file_npub`, which names a key an earlier release set aside: it reads
+  an ordinary key file and nothing from a symlink, a non-key or an
+  oversized file.
 - `buffers.rs`: tests for the internal buffer sizes in `Config::validate`
   (`mod.rs`): the floor of 1 on `node.buffers.host_channel`, and its default
   for a file that does not name it.

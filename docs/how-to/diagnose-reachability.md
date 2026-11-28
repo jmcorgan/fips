@@ -107,21 +107,22 @@ fipsctl show status | jq '{npub, persistent}'
 ```
 
 `persistent: false` means every restart rerolls the npub. Set
-`node.identity.persistent: true` to keep the identity from the next
-start on; see [persistent-identity.md](persistent-identity.md). An
-ephemeral node never writes its private key, so an identity it has
-already lost cannot be recovered and the other nodes have to be told
-the new npub. (`persistent` also reads `true` when the config sets an
-`nsec`, since that identity survives a restart too. It reflects the
-config, not the outcome: a node set to `persistent: true` that cannot
-write its key file runs ephemeral anyway and says so in a warning that
-its npub "will change on every start".)
+`node.identity.persistent: true` to keep the identity from the next start on;
+see [persistent-identity.md](persistent-identity.md). An ephemeral node never
+writes its private key, so an identity it has already lost cannot be recovered
+and the other nodes have to be told the new npub. (`persistent` reflects the
+config, not the outcome: a node set to `persistent: true` that cannot write its
+key file runs ephemeral anyway and says so in a warning that its npub "will
+change on every start".)
 
-One case can be recovered. A node that had a `fips.key` and was
-started ephemeral logs a warning that an identity key file "was found
-in ephemeral mode and moved aside", and leaves `fips.key.unused`
-beside the config. Set `node.identity.persistent: true` and move the
-file back to `fips.key` to get the old identity back.
+One case can be recovered. From v0.6.0 a node that has a `fips.key`
+and is started ephemeral does not start: the error names the key file
+and `node.identity.persistent`, and the key is left in place. Releases
+before v0.6.0 started it ephemeral, logged that an identity key file
+"was found in ephemeral mode and moved aside", and left
+`fips.key.unused` beside the config. Either way, set
+`node.identity.persistent: true` (and move a `fips.key.unused` back to
+`fips.key`) to get the old identity back.
 
 On every other node, the npub to check is the one in the hosts file
 (`/etc/fips/hosts`, `/usr/local/etc/fips/hosts` on macOS and FreeBSD, or

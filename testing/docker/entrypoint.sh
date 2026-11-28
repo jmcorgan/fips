@@ -5,8 +5,7 @@
 #   default        — dnsmasq + sshd + iperf3 + http server + fips
 #   chaos          — above + TCP ECN + ethernet interface wait + a second
 #                    iperf3 server (port 5202) for UDP streams
-#   sidecar        — generate config and key file from env + iptables
-#                    isolation + fips
+#   sidecar        — generate config from env + iptables isolation + fips
 #   tor-socks5     — dnsmasq + sshd + fips (tor daemon is separate)
 #   tor-directory  — dnsmasq + tor + wait for .onion hostname + fips
 

@@ -82,20 +82,13 @@ pub fn show_status(node: &Node) -> Value {
         "exe_path": exe_path,
         "uptime_secs": uptime_secs,
         "estimated_mesh_size": node.estimated_mesh_size(),
-        "persistent": effective_persistent(&node.config().node.identity),
+        "persistent": node.config().node.identity.persistent,
         "root": hex::encode(tree.root().as_bytes()),
         "is_root": tree.is_root(),
         "transport_peer_counts": transport_peer_counts,
         "forwarding": serde_json::to_value(&fwd).unwrap_or_default(),
         "sparklines": sparklines,
     })
-}
-
-/// Effective identity persistence: an explicit `nsec` behaves as persistent
-/// regardless of the `persistent` flag, so the honest "survives a restart"
-/// signal is `persistent || nsec.is_some()`.
-fn effective_persistent(identity: &crate::config::IdentityConfig) -> bool {
-    identity.persistent || identity.nsec.is_some()
 }
 
 /// Per-configured-transport-type peer counts for `show_status`. Seeds every
@@ -168,7 +161,7 @@ pub(crate) fn show_status_from_handle(handle: &super::read_handle::ControlReadHa
         "exe_path": exe_path,
         "uptime_secs": uptime_secs,
         "estimated_mesh_size": stats.estimated_mesh_size,
-        "persistent": effective_persistent(&ctx.config.node.identity),
+        "persistent": ctx.config.node.identity.persistent,
         "root": hex::encode(stats.root.as_bytes()),
         "is_root": stats.is_root,
         "transport_peer_counts": serde_json::to_value(&stats.transport_peer_counts).unwrap_or_default(),

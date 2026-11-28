@@ -89,14 +89,12 @@ able to write those files. The warning is logged at ERROR, so
 name the file to use.
 
 If the file given with `-c`, or the files found on the search path taken
-together, configure nothing (no `node.identity.nsec`,
-`node.identity.persistent` off, no transports, no peers and no `gateway`
-section), `fips` refuses to start and names the file or files, rather than
-start an ephemeral node with no transports. This covers an empty or
-comments-only file, and one that sets only other settings such as
-`node.log_level`. A blank file beside one that configures the node is
-accepted. With no config file found at all, `fips` starts on the built-in
-defaults. See
+together, configure nothing (`node.identity.persistent` off, no transports, no
+peers and no `gateway` section), `fips` refuses to start and names the file or
+files, rather than start an ephemeral node with no transports. This covers an
+empty or comments-only file, and one that sets only other settings such as
+`node.log_level`. A blank file beside one that configures the node is accepted.
+With no config file found at all, `fips` starts on the built-in defaults. See
 [configuration.md](configuration.md#empty-configuration).
 
 Adjacent to the highest-priority config file the daemon keeps the
@@ -109,8 +107,8 @@ identity files:
 
 When `node.identity.persistent` is `false` (the default), a fresh
 keypair is generated on every start and only `fips.pub` is written.
-A `fips.key` found there is moved aside to `fips.key.unused` and a
-warning is logged.
+A `fips.key` found there stops the start with an error naming it and
+`node.identity.persistent`; the file is left as it is.
 
 On Windows the service writes its log to `C:\ProgramData\fips\fips.log`,
 rolled at 10 MiB with four old files kept; a foreground run logs to the

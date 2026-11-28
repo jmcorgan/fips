@@ -44,6 +44,44 @@ fn test_node_with_identity_validates_config() {
 }
 
 #[test]
+fn test_node_with_identity_runs_leaf_only_when_config_sets_leaf_only() {
+    let mut config = Config::new();
+    config.node.leaf_only = true;
+
+    let node = Node::with_identity(Identity::generate(), config).unwrap();
+
+    assert!(node.is_leaf_only());
+    assert!(node.bloom_state().is_leaf_only());
+}
+
+#[test]
+fn test_node_with_identity_takes_lookup_backoff_and_forward_interval_from_config() {
+    let mut config = Config::new();
+    config.node.lookup.backoff_base_secs = 10;
+    config.node.lookup.backoff_max_secs = 60;
+    config.node.lookup.forward_min_interval_secs = 0;
+
+    let mut node = Node::with_identity(Identity::generate(), config).unwrap();
+
+    // Backoff is off by default; configured, a failure suppresses the target.
+    let target = *Identity::generate().node_addr();
+    node.lookup.backoff.record_failure(&target, 1_000);
+    assert!(node.lookup.backoff.is_suppressed(&target, 1_000));
+    // The default two-second interval would refuse the second forward.
+    let from = *Identity::generate().node_addr();
+    assert!(
+        node.lookup
+            .forward_limiter
+            .should_forward(&from, &target, 1_000)
+    );
+    assert!(
+        node.lookup
+            .forward_limiter
+            .should_forward(&from, &target, 1_000)
+    );
+}
+
+#[test]
 fn test_node_leaf_only() {
     let config = Config::new();
     let node = Node::leaf_only(config).unwrap();

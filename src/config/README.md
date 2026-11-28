@@ -30,10 +30,13 @@ wins and a key set only earlier survives; the other sections follow
 `Config::merge`. Deprecated keys are folded while parsing (a
 `node.discovery` block into `node.lookup` and `node.rendezvous`), and
 removed keys (`node.rekey.enabled`, `node.tick_interval_secs`) are
-ignored with a warning. A file that loads to nothing reachable (no key,
-`node.identity.persistent` off, no transports, no peers, no gateway) is
-taken to be blanked by accident and refused with `EmptyConfig`, judged on
-the merged result.
+ignored with a warning. The removed `node.identity.nsec` is the exception:
+the config never holds the node's key, and a file that still sets one is
+refused with `RemovedNsec`, by both loaders and before the empty-config
+check, since ignoring it would start the node as another identity. A file
+that loads to nothing reachable (`node.identity.persistent` off, no
+transports, no peers, no gateway) is taken to be blanked by accident and
+refused with `EmptyConfig`, judged on the merged result.
 
 The daemon loads before it has a log subscriber, so it loads under
 `LoadLog::hold` and replays the held warnings once logging is set up.
@@ -97,10 +100,12 @@ their bounds.
   IPv6 address all derive from its key. `resolve_identity` aborts when a
   key file exists but cannot be read rather than generating a new one,
   `legacy_key_fallback` finds a key stranded at the legacy system
-  directory, and an ephemeral start moves an existing `fips.key` aside
-  instead of overwriting it. Key writes refuse a symlink at the path.
+  directory, and an ephemeral start beside an existing `fips.key` is
+  refused rather than run as a new identity. Key writes refuse a symlink
+  at the path.
 - **Key material is zeroized.** The nsec read from a key file and held in
-  `IdentityConfig` and `ResolvedIdentity` is cleared on drop.
+  `ResolvedIdentity` is cleared on drop. The config never holds a key: a
+  file that still sets `node.identity.nsec` is refused.
 - **A root process never takes a user-writable socket path.** The
   default socket resolver gives root `/run/fips` (or `/var/run/fips` on
   macOS and FreeBSD) only, never `XDG_RUNTIME_DIR` or `/tmp`. Other

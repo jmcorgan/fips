@@ -741,7 +741,7 @@ fn main() {
             "NOTE: Set 'node.identity.persistent: true' in fips.yaml before the next daemon start."
         );
         eprintln!(
-            "      Without it the daemon does not use this key: it moves fips.key aside to fips.key.unused."
+            "      Without it the daemon refuses to start beside this key rather than run as a new identity."
         );
         return;
     }

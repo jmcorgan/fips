@@ -18,7 +18,8 @@
 #   - the shipped config must carry the IPv4 loopback bind, because a config
 #     that kept the ::1 default resolves nothing on a firewall with "Allow
 #     IPv6" off and says nothing about why;
-#   - fips.yaml must be 0600, because it may hold a node private key (nsec:).
+#   - fips.yaml must be 0600, because one from an older release may still
+#     hold a node private key (nsec:).
 #
 # What this does NOT cover, stated so nobody reads a pass as more than it is:
 # installing on pfSense, the config.xml edit in fips-unbound-custom.php (which
@@ -135,14 +136,14 @@ perm_of() {
     return 0
 }
 
-# fips.yaml may hold a node private key (nsec:); every other platform's
-# package installs it 0600 and so must this one.
+# An older fips.yaml may still hold a node private key (nsec:); every other
+# platform's package installs it 0600 and so must this one.
 yaml_perm=$(perm_of "etc/fips/fips.yaml.sample")
 if [[ "$yaml_perm" == "0600" ]]; then
     pass "fips.yaml.sample is 0600"
 else
     fail "fips.yaml.sample is ${yaml_perm:-unknown}, expected 0600" \
-         "It may carry an nsec: private key."
+         "One from an older release may still carry an nsec: private key."
 fi
 
 abi=$(grep -o '"abi":"[^"]*"' "$MANIFEST" | head -1 | cut -d'"' -f4)
@@ -261,7 +262,7 @@ if [[ "$post_install" == *"install -m 0600"*"fips.yaml.sample"*"fips.yaml"* ]]; 
     pass "post-install seeds fips.yaml at 0600"
 else
     fail "post-install does not seed fips.yaml with install -m 0600" \
-         "It may carry an nsec: private key."
+         "One from an older release may still carry an nsec: private key."
 fi
 
 # ── 3. Shipped configuration ────────────────────────────────────────────────
