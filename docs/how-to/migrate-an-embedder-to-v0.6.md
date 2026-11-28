@@ -546,8 +546,8 @@ routing state and pending native flows measured on the monotonic clock.
 
 ## Library times are `HostInstant` where they were Unix milliseconds
 
-**What changed.** The coordinate cache now measures its expiry, last use
-and verification window on `fips::HostClock` instead of the wall clock.
+**What changed.** The coordinate cache and pending lookups now measure
+their intervals on `fips::HostClock` instead of the wall clock.
 The items below take or return a `fips::HostInstant` where they took or
 returned Unix milliseconds as a `u64`. Durations stay `u64`
 milliseconds: the cache's TTLs (`CoordCache::new`, `set_default_ttl_ms`,
@@ -562,9 +562,12 @@ milliseconds: the cache's TTLs (`CoordCache::new`, `set_default_ttl_ms`,
 | `CacheEntry::created_at`, `last_used`, `expires_at` | `u64` | the instant |
 | `CacheEntry::verified_until` | `u64`, zero for a hint | `Option` of the instant, `None` for a hint |
 | `CacheEntry::new`, `new_verified`, `is_verified`, `mark_verified`, `is_expired`, `touch`, `refresh`, `update`, `update_verified`, `age`, `idle_time`, `time_to_expiry` | `current_time_ms: u64` | `now`, the instant |
+| `Node::pending_lookups_iter` | yields `PendingLookup` with `initiated_ms` and `last_sent_ms`, `u64` | yields `fips_core::proto::lookup::PendingLookup<HostInstant>` with `initiated` and `last_sent`, `HostInstant` |
+| The core crate's lookup, routing-limit and quorum state, reached through `fips::fips_core::proto`: `Lookup`, `RecentRequest`, `PendingLookup`, `LookupBackoff` and its `BackoffEntry`, `LookupForwardRateLimiter`, `Router`, `RoutingErrorRateLimiter`, `PerAddrRateLimiter`, `LinkQuorum` and the lookup free functions | private to the crate; `PendingLookup` reached only through `Node::pending_lookups_iter`, above | generic over the instant `I`, any `fips::fips_core::time::Instant` (the node uses `HostInstant`); `now: I` where they took `now_ms: u64`, and `on_response_accepted` takes no time; `RecentRequest::timestamp` and `BackoffEntry::suppress_until` hold the instant and were `timestamp_ms` and `suppress_until_ms` |
 
 **Why.** A step of the system clock expired every cached route at once,
-or kept stale routes for as long as the step. The monotonic clock does
+retried and timed out lookups early, or kept stale routes and stalled
+lookups for as long as the step. The monotonic clock does
 not step.
 
 **What to do.** Pass a `HostInstant`, read as the previous section shows,
@@ -582,8 +585,9 @@ if let Some(entry) = node.coord_cache().get_entry(&addr) {
 }
 ```
 
-The control socket and `fipsctl` still report these times as Unix
-milliseconds.
+A pending lookup's `initiated_ms` and `last_sent_ms` fields are renamed
+`initiated` and `last_sent`. The control socket and `fipsctl` still
+report these times as Unix milliseconds.
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
 routing state and pending native flows measured on the monotonic clock.

@@ -684,7 +684,6 @@ impl Node {
                 // backlog bounds, and the held-datagram map, which
                 // `pending_max_destinations` bounds.
                 self.native_expire();
-                let now_ms = Self::now_ms();
                 let session_now = Self::session_now();
                 let peering_now = Self::peering_now();
                 instr_step!(
@@ -749,7 +748,7 @@ impl Node {
                     instr_on,
                     crate::instr::Domain::Tick,
                     crate::instr::Step::PurgeExpiredPathMtu,
-                    self.purge_expired_path_mtu(now_ms)
+                    self.purge_expired_path_mtu(Self::route_now())
                 );
                 instr_step!(
                     instr_on,
@@ -813,7 +812,7 @@ impl Node {
                     instr_on,
                     crate::instr::Domain::Tick,
                     crate::instr::Step::CheckPendingLookups,
-                    self.check_pending_lookups(now_ms).await
+                    self.check_pending_lookups(Self::route_now()).await
                 );
                 // After CheckPendingLookups so a probe's resolve stage
                 // observes this tick's lookup progress rather than the

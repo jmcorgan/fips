@@ -163,14 +163,22 @@ RouteOnWall	red	fips-mesh	node::tests::route_clock::a_cached_route_survives_a_fo
 RouteOnWall	red	fips-mesh	node::tests::route_clock::a_cached_route_expires_at_its_ttl_despite_a_backward_wall_clock_step
 RouteOnWall	red	fips-mesh	node::tests::route_clock::a_verified_entry_accepts_a_move_hint_once_its_window_has_passed_despite_a_backward_wall_clock_step
 RouteOnWall	red	fips-mesh	node::tests::route_clock::path_broken_reports_on_two_links_inside_the_window_reach_quorum_despite_a_forward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_pending_lookup_retries_on_time_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_forward_wall_clock_step_does_not_time_out_a_last_rung_lookup_early
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_transit_forwards_a_new_lookup_for_a_target_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_duplicate_lookup_request_is_still_dropped_after_a_forward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_failed_target_may_be_looked_up_again_once_its_backoff_has_passed_despite_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_path_mtu_learned_from_a_lookup_is_not_purged_by_a_forward_wall_clock_step
 RouteOnWall	red	fips-mesh	node::tests::session::a_path_mtu_release_is_admitted_after_a_backward_wall_clock_step	a release a full interval after the last must be admitted
 RouteOnWall	red	fips-mesh	node::tests::session::a_coords_response_is_admitted_after_a_backward_wall_clock_step	a response a full interval after the last must be admitted
 RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_time_out_a_fresh_dial
 RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_backward_wall_step_does_not_hold_a_tree_announce_past_its_interval
 RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_stalled_inbound_handshake_is_reaped_at_its_timeout_across_a_backward_wall_step
 ShownAgeOnSystemClock	red	fips-mesh	node::tests::route_clock::a_cache_entrys_shown_age_does_not_jump_with_a_forward_wall_clock_step
+ShownAgeOnSystemClock	red	fips-mesh	node::tests::route_clock::a_pending_lookups_shown_age_does_not_jump_with_a_forward_wall_clock_step
 ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_cache_entrys_last_use_as_unix_milliseconds
 ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_routing_snapshot_holds_a_fresh_cache_entry_unexpired
+ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_pending_lookups_times_as_unix_milliseconds
 TouchKeepsHeardInstant	red	fips-mesh	node::tests::settle::clock::a_peering_heard_just_now_after_an_old_promotion_is_not_replaced_by_a_restart_msg1
 TouchKeepsHeardInstant	red	fips-core	proto::settle::table::tests::a_frame_moves_the_instant_of_the_peerings_last_frame
 HeldCacheStale	red	fips-mesh	node::tests::handshake::heard::a_responder_peering_that_has_decrypted_a_frame_still_refuses_a_replay_inside_the_interval	"last")

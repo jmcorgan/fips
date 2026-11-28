@@ -78,7 +78,9 @@ here bind to the host clock.
   IPv6 address, which also tells the IPv6 adapter which keys the node can
   route to.
 - `path_mtu.rs`: per-destination path MTU state, each change pushed to the
-  adapter while one is attached.
+  adapter while one is attached. An entry a lookup response supplied
+  carries the route-clock instant it was learned at, and expires a cache
+  TTL later.
 - `tree.rs` and `bloom.rs`: sending and receiving TreeAnnounce and
   FilterAnnounce, with root refresh, rate-limited propagation and debounced
   filter announces.
@@ -151,7 +153,8 @@ Each has its own README.
   the peering retry schedule, held LAN candidates, the link rekey
   machines) read a monotonic clock; check which clock a timer reads before
   changing it. The routing tables (the coordinate cache, the routing-error
-  limits, the PathBroken quorum) read `Node::route_now()` (`mod.rs`), the
+  limits, the PathBroken quorum, lookups and the path MTUs learned from
+  them) read `Node::route_now()` (`mod.rs`), the
   host's monotonic clock, and the control socket shows their times as
   Unix milliseconds through `crate::time::shown_ms`.
 - Test-only switches use `node_fault!` (defined in `../lib.rs`), which is

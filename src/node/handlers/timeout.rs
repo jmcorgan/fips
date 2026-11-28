@@ -671,23 +671,24 @@ impl Node {
     /// with has no release path at all. Keep-tighter then makes one such
     /// response permanent: a `path_mtu` of 256 pins that destination's
     /// SYN-time MSS clamp at 119 bytes until the process restarts. Only those entries carry a
-    /// `learned_ms`, and only they are expired here.
+    /// `learned` instant, and only they are expired here.
     ///
     /// The deadline is the coordinate cache's own TTL, because the same
     /// `LookupResponse` writes both stores: the clamp cannot outlive the
     /// route it was learned with, and shortening the coordinate cache's
     /// lifetime (`CacheConfig::coord_ttl`) shortens this with it. A TTL of
     /// zero disables the pass, matching `purge_idle_sessions`.
-    pub(in crate::node) fn purge_expired_path_mtu(&mut self, now_ms: u64) {
+    pub(in crate::node) fn purge_expired_path_mtu(&mut self, now: crate::time::HostInstant) {
         use crate::node::path_mtu::PathMtuEntry;
 
         let ttl_ms = self.config().node.cache.coord_ttl() * 1000;
         if ttl_ms == 0 {
             return; // disabled
         }
+        let ttl = std::time::Duration::from_millis(ttl_ms);
         let stale = |e: &PathMtuEntry| {
-            e.learned_ms
-                .is_some_and(|at| now_ms.saturating_sub(at) >= ttl_ms)
+            e.learned
+                .is_some_and(|at| now.saturating_duration_since(at) >= ttl)
         };
 
         let expired: Vec<fips_core::identity::Ipv6Address> = self

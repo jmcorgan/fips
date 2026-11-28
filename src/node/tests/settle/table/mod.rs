@@ -617,7 +617,7 @@ fn read(
                     .backoff
                     .entries
                     .get(peer)
-                    .map(|e| e.suppress_until_ms),
+                    .map(|e| e.suppress_until),
             )
         ),
         Row::PathConnects => {
@@ -1015,7 +1015,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             if !node.lookup.backoff.is_enabled() {
                 node.lookup.backoff = fips_core::proto::lookup::LookupBackoff::with_params(1, 60);
             }
-            node.lookup.backoff.record_failure(peer, now_ms());
+            node.lookup.backoff.record_failure(peer, Node::route_now());
         }
         Row::PathConnects => node.paths.wait(*peer, spare),
         Row::PathCloses => {

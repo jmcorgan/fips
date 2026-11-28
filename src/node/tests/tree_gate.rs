@@ -147,7 +147,7 @@ async fn p_under_q_with_cached_descendant() -> (Vec<TestNode>, NodeAddr) {
         .node
         .lookup
         .backoff
-        .record_failure(&make_node_addr(7), crate::time::mono_ms());
+        .record_failure(&make_node_addr(7), Node::route_now());
     assert_eq!(
         nodes[p].node.lookup.backoff.entry_count(),
         1,

@@ -133,13 +133,13 @@ fn path_mtu_held_after(after_ms: u64) -> bool {
     let (mut node, _) = built_from_override(Node::new);
     let dest = fips_core::identity::Ipv6Address::from_node_addr(&make_node_addr(0x43));
     let t0 = 1_000_000;
-    node.path_mtu_lookup_learn(dest, 800, t0);
+    node.path_mtu_lookup_learn(dest, 800, at::<HostClock>(t0));
     assert_eq!(
         node.path_mtu_lookup_get(&dest),
         Some(800),
         "precondition: the entry was learned"
     );
-    node.purge_expired_path_mtu(t0 + after_ms);
+    node.purge_expired_path_mtu(at::<HostClock>(t0 + after_ms));
     node.path_mtu_lookup_get(&dest) == Some(800)
 }
 

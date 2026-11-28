@@ -700,7 +700,7 @@ pub struct Node {
     // === Discovery ===
     /// Discovery-subsystem state: recent-request dedup cache, in-flight
     /// lookups, originator-side backoff, and transit-side forward limiter.
-    lookup: Lookup,
+    lookup: Lookup<crate::time::HostInstant>,
     /// Signing budget for lookups we answer about ourselves (target-side),
     /// keyed on the link peer the request arrived over. Held here rather than
     /// inside `lookup` because it is an `Instant`-based limiter and the
@@ -2471,8 +2471,8 @@ impl Node {
             .map(|(addr, lookup)| snap::PendingLookupRow {
                 target: *addr,
                 display_name: self.peer_display_name(addr),
-                initiated_ms: lookup.initiated_ms,
-                last_sent_ms: lookup.last_sent_ms,
+                initiated_ms: crate::time::shown_ms(lookup.initiated),
+                last_sent_ms: crate::time::shown_ms(lookup.last_sent),
                 attempt: lookup.attempt,
             })
             .collect();
@@ -3822,11 +3822,11 @@ impl Node {
         &mut self,
         fips_addr: fips_core::identity::Ipv6Address,
         mtu: u16,
-        at_ms: u64,
+        at: crate::time::HostInstant,
     ) {
         self.path_mtu_lookup.insert_unkeyed(
             fips_addr,
-            crate::node::path_mtu::PathMtuEntry::learned(mtu, at_ms),
+            crate::node::path_mtu::PathMtuEntry::learned(mtu, at),
         );
     }
 
@@ -3986,7 +3986,12 @@ impl Node {
     /// Iterate over pending discovery lookups for diagnostics.
     pub fn pending_lookups_iter(
         &self,
-    ) -> impl Iterator<Item = (&NodeAddr, &crate::proto::lookup::PendingLookup)> {
+    ) -> impl Iterator<
+        Item = (
+            &NodeAddr,
+            &crate::proto::lookup::PendingLookup<crate::time::HostInstant>,
+        ),
+    > {
         self.lookup.pending_lookups.iter()
     }
 

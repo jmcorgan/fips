@@ -212,7 +212,7 @@ async fn the_adapter_copy_follows_a_link_seed_and_both_releases() {
 async fn the_adapter_copy_follows_the_expiry_pass_and_its_re_seed() {
     let mut node = attached_node();
     with_udp(&mut node, 1452).await;
-    let now = Node::now_ms();
+    let now = Node::route_now();
     let ttl = node.config().node.cache.coord_ttl_secs * 1000;
 
     // A remote-learned entry for a destination with no link: expires.
@@ -238,7 +238,10 @@ async fn the_adapter_copy_follows_the_expiry_pass_and_its_re_seed() {
         "two remote-learned entries",
     );
 
-    node.purge_expired_path_mtu(now + ttl);
+    node.purge_expired_path_mtu(
+        fips_core::time::Instant::checked_add(now, Duration::from_millis(ttl))
+            .expect("a test instant fits the clock's range"),
+    );
     assert_replica(&mut node, &far.address(), false, "the expiry pass");
     assert_eq!(
         replica(&mut node).get(&near.address()),
@@ -260,7 +263,7 @@ async fn the_adapter_copy_follows_a_discovery_response() {
     node.lookup
         .pending_lookups
         .entry(target)
-        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Node::now_ms()))
+        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Node::route_now()))
         .record(802);
     let proof = target_identity.sign(&LookupResponse::proof_bytes(802, &target, &coords));
     let mut response = LookupResponse::new(802, target, coords, proof);
@@ -875,10 +878,11 @@ async fn a_lookup_that_times_out_for_a_destination_evicted_while_it_waited_answe
     // A lookup sent at time 0 times out finally at 15 s.
     node.lookup.pending_lookups.insert(
         *target.node_addr(),
-        crate::proto::lookup::PendingLookup::new(0),
+        crate::proto::lookup::PendingLookup::new(crate::time::at::<HostClock>(0)),
     );
     for at in [1_100, 3_100, 7_100, 15_100] {
-        node.check_pending_lookups(at).await;
+        node.check_pending_lookups(crate::time::at::<HostClock>(at))
+            .await;
     }
     assert!(node.lookup.pending_lookups.is_empty(), "timed out");
 

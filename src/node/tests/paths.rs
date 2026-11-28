@@ -942,7 +942,7 @@ async fn a_switch_on_one_transport_replaces_the_value_learned_on_the_old_path() 
     assert_eq!(nodes[0].node.path_mtu_lookup_get(&fips(&b)), Some(1280));
     nodes[0]
         .node
-        .path_mtu_lookup_learn(fips(&b), 900, crate::time::mono_ms());
+        .path_mtu_lookup_learn(fips(&b), 900, Node::route_now());
     assert_eq!(nodes[0].node.path_mtu_lookup_get(&fips(&b)), Some(900));
 
     shut_p(&mut nodes, &b, &b2).await;

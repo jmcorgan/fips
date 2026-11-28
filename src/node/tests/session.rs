@@ -4923,7 +4923,7 @@ async fn test_expired_path_mtu_keeps_the_link_peer_seed() {
     );
 
     let t0 = 5_000_000u64;
-    node.path_mtu_lookup_learn(remote_fips, 800, t0);
+    node.path_mtu_lookup_learn(remote_fips, 800, crate::time::at::<HostClock>(t0));
     assert_eq!(
         node.path_mtu_lookup_get(&remote_fips),
         Some(800),
@@ -4931,7 +4931,7 @@ async fn test_expired_path_mtu_keeps_the_link_peer_seed() {
     );
 
     let ttl_ms = node.config().node.cache.coord_ttl_secs * 1000;
-    node.purge_expired_path_mtu(t0 + ttl_ms + 1);
+    node.purge_expired_path_mtu(crate::time::at::<HostClock>(t0 + ttl_ms + 1));
 
     assert_eq!(
         node.path_mtu_lookup_get(&remote_fips),
@@ -4961,13 +4961,13 @@ async fn test_local_path_mtu_seed_never_expires() {
     );
     assert_eq!(
         node.path_mtu_lookup_entry(&remote_fips)
-            .and_then(|e| e.learned_ms),
+            .and_then(|e| e.learned),
         None,
         "precondition: a locally derived seed carries no deadline"
     );
 
     let ttl_ms = node.config().node.cache.coord_ttl_secs * 1000;
-    node.purge_expired_path_mtu(10 * ttl_ms);
+    node.purge_expired_path_mtu(crate::time::at::<HostClock>(10 * ttl_ms));
 
     assert_eq!(
         node.path_mtu_lookup_get(&remote_fips),
@@ -5004,7 +5004,7 @@ async fn test_mirrored_notification_path_mtu_survives_a_purge() {
     );
 
     let ttl_ms = node.config().node.cache.coord_ttl_secs * 1000;
-    node.purge_expired_path_mtu(10 * ttl_ms);
+    node.purge_expired_path_mtu(crate::time::at::<HostClock>(10 * ttl_ms));
 
     assert_eq!(
         node.path_mtu_lookup_get(&remote_fips),

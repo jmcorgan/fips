@@ -39,8 +39,10 @@ generic over `I: Instant` and takes the instants as arguments in the
 same way, as rekey's `Ladder<I>`, `SetupFacts<I>` and `Carry<I>`,
 `proto::path::PathSet<I, D>`, `cache::CoordCache<E, I>` and
 `CacheEntry<I>`, the routing-error limits (`Router<I>`,
-`RoutingErrorRateLimiter<I>`, `rate_limit::PerAddrRateLimiter<I>`) and
-`proto::fsp::quorum::LinkQuorum<I>` are.
+`RoutingErrorRateLimiter<I>`, `rate_limit::PerAddrRateLimiter<I>`),
+`proto::fsp::quorum::LinkQuorum<I>` and the lookup state
+(`proto::lookup::Lookup<I>` and the backoff and forward limiter it holds)
+are.
 The root crate fixes `I` with an alias over its `HostClock`'s instant;
 the core's tests use `testutil::TestInstant`.
 
@@ -49,7 +51,8 @@ A limiter is a type that measures time, and a standalone one takes
 state that is generic over `I` takes `I` instead, so the state does not
 become generic over a clock that nothing in it reads: the routing-error
 limiter is the field of `Router<I>`, whose error synthesis feeds one
-`now` to the limiter and to the view's cached coordinates. Both forms
+`now` to the limiter and to the view's cached coordinates, and the lookup
+backoff and forward limiter are fields of `Lookup<I>`. Both forms
 read one clock in the root crate, since `HostClock`'s instant is
 `HostInstant`.
 

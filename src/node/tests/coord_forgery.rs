@@ -587,7 +587,7 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
     let victim = *nodes[0].node.node_addr();
     let payload = PathBroken::new(dest, p1).encode();
     let encoded = SessionDatagram::new(p1, victim, payload).encode();
-    let start = crate::time::wall_ms();
+    let start = route_now();
     nodes[0]
         .node
         .handle_session_datagram(&p1, &encoded[1..], false)
@@ -619,7 +619,10 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
     for step in 1..=6 {
         nodes[0]
             .node
-            .check_pending_lookups(start + step * 20_000)
+            .check_pending_lookups(
+                fips_core::time::Instant::checked_add(start, Duration::from_secs(step * 20))
+                    .expect("a lookup schedule fits the clock's range"),
+            )
             .await;
     }
     assert_eq!(

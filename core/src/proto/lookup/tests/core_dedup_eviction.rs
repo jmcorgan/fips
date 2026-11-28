@@ -8,14 +8,14 @@ use super::super::limits::{LookupBackoff, LookupForwardRateLimiter};
 use super::super::state::MIN_RECENT_PER_PEER;
 use super::*;
 use crate::proto::coord::TreeCoordinate;
-use crate::testutil::make_node_addr;
+use crate::testutil::{TestInstant, make_node_addr};
 
 /// The cache bound used by the behavioural tests. Smaller than the
 /// production 4096 so a saturation test stays cheap; the policy is a
 /// function of the bound, not of its value.
 const CACHE: usize = 128;
 
-fn empty() -> Lookup {
+fn empty() -> Lookup<TestInstant> {
     Lookup::new(
         LookupBackoff::default(),
         LookupForwardRateLimiter::default(),
@@ -37,7 +37,7 @@ fn request(request_id: u64, target: NodeAddr) -> LookupRequest {
 /// Deliver one transit request from `from`, discarding the route
 /// decision: these tests are about which entries survive.
 fn deliver(
-    lookup: &mut Lookup,
+    lookup: &mut Lookup<TestInstant>,
     request_id: u64,
     from: &NodeAddr,
     my_addr: &NodeAddr,
@@ -49,7 +49,7 @@ fn deliver(
         &request(request_id, target),
         from,
         my_addr,
-        1_000,
+        TestInstant(1_000),
         60_000,
         CACHE,
         peer_count,
@@ -64,7 +64,7 @@ fn a_peer_over_its_share_evicts_its_own_oldest_and_not_a_light_peers() {
     let me = make_node_addr(0x99);
     // 64 peers over a 128-entry cache: 128/64 = 2, floored to 64.
     let peer_count = 64;
-    let share = Lookup::peer_share(CACHE, peer_count);
+    let share = Lookup::<TestInstant>::peer_share(CACHE, peer_count);
 
     deliver(&mut lookup, 7, &light, &me, peer_count);
 
@@ -97,12 +97,18 @@ fn a_peer_over_its_share_evicts_its_own_oldest_and_not_a_light_peers() {
 fn the_per_peer_share_never_falls_below_the_floor_however_many_peers() {
     // A node with as many peers as cache entries would otherwise give
     // each peer a share of one, which no genuine transit burst survives.
-    assert_eq!(Lookup::peer_share(CACHE, CACHE), MIN_RECENT_PER_PEER);
-    assert_eq!(Lookup::peer_share(CACHE, usize::MAX), MIN_RECENT_PER_PEER);
+    assert_eq!(
+        Lookup::<TestInstant>::peer_share(CACHE, CACHE),
+        MIN_RECENT_PER_PEER
+    );
+    assert_eq!(
+        Lookup::<TestInstant>::peer_share(CACHE, usize::MAX),
+        MIN_RECENT_PER_PEER
+    );
     // Above the floor the share still tracks the peer count.
-    assert_eq!(Lookup::peer_share(4096, 8), 512);
+    assert_eq!(Lookup::<TestInstant>::peer_share(4096, 8), 512);
     // And a zero peer count (no links up yet) must not divide by zero.
-    assert_eq!(Lookup::peer_share(CACHE, 0), CACHE);
+    assert_eq!(Lookup::<TestInstant>::peer_share(CACHE, 0), CACHE);
 
     // Behaviourally: at the floor, entry number 64 costs the peer
     // nothing and entry number 65 costs it its oldest.
@@ -149,7 +155,7 @@ fn a_node_whose_dedup_cache_is_saturated_still_answers_a_lookup_for_itself() {
         &request(u64::MAX, me),
         &other,
         &me,
-        1_000,
+        TestInstant(1_000),
         60_000,
         CACHE,
         peer_count,
@@ -216,7 +222,7 @@ fn purging_expired_entries_leaves_the_index_level_with_the_cache() {
     );
 
     // Entries were stamped at 1_000 with a 60s window; age them out.
-    lookup.purge_recent(1_000 + 60_000 + 1, 60_000);
+    lookup.purge_recent(TestInstant(1_000 + 60_000 + 1), 60_000);
     assert!(lookup.recent_requests.is_empty());
     assert!(
         lookup.recent_by_peer.is_empty(),
@@ -227,7 +233,7 @@ fn purging_expired_entries_leaves_the_index_level_with_the_cache() {
 /// Deliver one transit request from `from` at `now_ms`, with a share at
 /// the floor (one peer per floor's worth of cache) and a long window.
 fn deliver_at(
-    lookup: &mut Lookup,
+    lookup: &mut Lookup<TestInstant>,
     request_id: u64,
     from: &NodeAddr,
     now_ms: u64,
@@ -237,7 +243,7 @@ fn deliver_at(
         &request(request_id, make_node_addr(0xBB)),
         from,
         &make_node_addr(0x99),
-        now_ms,
+        TestInstant(now_ms),
         600_000,
         CACHE,
         usize::MAX,
@@ -301,7 +307,7 @@ fn an_expiry_purge_is_not_recorded_as_an_eviction() {
     let mut lookup = empty();
     let peer = make_node_addr(0x01);
     deliver_at(&mut lookup, 7, &peer, 1_000);
-    lookup.purge_recent(1_000 + 600_001, 600_000);
+    lookup.purge_recent(TestInstant(1_000 + 600_001), 600_000);
     assert!(
         lookup.recent_requests.is_empty(),
         "setup: request 7 expired"

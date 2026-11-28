@@ -1539,10 +1539,10 @@ pub fn show_routing(node: &Node) -> Value {
             json!({
                 "target": hex::encode(addr.as_bytes()),
                 "display_name": node.peer_display_name(addr),
-                "initiated_ms": lookup.initiated_ms,
-                "last_sent_ms": lookup.last_sent_ms,
+                "initiated_ms": crate::time::shown_ms(lookup.initiated),
+                "last_sent_ms": crate::time::shown_ms(lookup.last_sent),
                 "attempt": lookup.attempt,
-                "age_ms": now.saturating_sub(lookup.initiated_ms),
+                "age_ms": now.saturating_sub(crate::time::shown_ms(lookup.initiated)),
             })
         })
         .collect();

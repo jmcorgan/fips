@@ -57,12 +57,12 @@ fn route_now() -> crate::time::HostInstant {
 
 /// The tick's pass over the pending lookups, on the tick's clock.
 async fn tick_lookups(node: &mut Node) {
-    node.check_pending_lookups(Node::now_ms()).await;
+    node.check_pending_lookups(Node::route_now()).await;
 }
 
 /// The tick's expiry pass over learned path MTUs, on the tick's clock.
 fn tick_path_mtu(node: &mut Node) {
-    node.purge_expired_path_mtu(Node::now_ms());
+    node.purge_expired_path_mtu(Node::route_now());
 }
 
 /// Time passing: both clocks move by `d`.
@@ -140,7 +140,7 @@ fn seed_pending_lookup(node: &mut Node, target: NodeAddr, request_id: u64) {
     node.lookup
         .pending_lookups
         .entry(target)
-        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Node::now_ms()))
+        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(route_now()))
         .record(request_id);
 }
 
@@ -291,7 +291,6 @@ fn native_rows(node: &mut Node) -> [Value; 2] {
 // ============================================================================
 
 #[tokio::test]
-#[ignore = "known defect: a backward wall step stalls a pending lookup's retry"]
 async fn a_pending_lookup_retries_on_time_after_a_backward_wall_clock_step() {
     let (mut control, control_target) = lookup_node(Config::new());
     let (mut node, target) = lookup_node(Config::new());
@@ -320,7 +319,6 @@ async fn a_pending_lookup_retries_on_time_after_a_backward_wall_clock_step() {
 }
 
 #[tokio::test]
-#[ignore = "known defect: a forward wall step times out a last-rung lookup early"]
 async fn a_forward_wall_clock_step_does_not_time_out_a_last_rung_lookup_early() {
     let mut config = Config::new();
     config.node.lookup.attempt_timeouts_secs = vec![600];
@@ -354,7 +352,6 @@ async fn a_forward_wall_clock_step_does_not_time_out_a_last_rung_lookup_early() 
 }
 
 #[tokio::test]
-#[ignore = "known defect: a backward wall step makes a transit refuse to forward a lookup"]
 async fn a_transit_forwards_a_new_lookup_for_a_target_after_a_backward_wall_clock_step() {
     let (mut node, target) = lookup_node(Config::new());
     let interval = Duration::from_secs(node.config().node.lookup.forward_min_interval_secs)
@@ -393,7 +390,6 @@ async fn a_transit_forwards_a_new_lookup_for_a_target_after_a_backward_wall_cloc
 }
 
 #[tokio::test]
-#[ignore = "known defect: a forward wall step expires the transit dedup cache"]
 async fn a_duplicate_lookup_request_is_still_dropped_after_a_forward_wall_clock_step() {
     let mut node = make_node();
     let from = make_node_addr(0xAA);
@@ -419,7 +415,6 @@ async fn a_duplicate_lookup_request_is_still_dropped_after_a_forward_wall_clock_
 }
 
 #[tokio::test]
-#[ignore = "known defect: a backward wall step holds a failed target's lookup backoff"]
 async fn a_failed_target_may_be_looked_up_again_once_its_backoff_has_passed_despite_a_backward_wall_clock_step()
  {
     let mut config = Config::new();
@@ -750,7 +745,6 @@ async fn path_broken_reports_on_two_links_inside_the_window_reach_quorum_despite
 // ============================================================================
 
 #[tokio::test]
-#[ignore = "known defect: a forward wall step purges a learned path MTU"]
 async fn a_path_mtu_learned_from_a_lookup_is_not_purged_by_a_forward_wall_clock_step() {
     let mut control = make_node();
     let mut node = make_node();
@@ -782,6 +776,32 @@ async fn a_path_mtu_learned_from_a_lookup_is_not_purged_by_a_forward_wall_clock_
         node.path_mtu_lookup_get(&target_fips),
         Some(1280),
         "defect: a path MTU learned just now was purged because the wall clock stepped forward"
+    );
+}
+
+/// The path MTU a lookup response supplies is stamped with the instant its
+/// coordinates are cached at, so the clamp cannot outlive the route it was
+/// learned with.
+#[tokio::test]
+async fn a_lookup_response_stamps_its_path_mtu_with_the_instant_its_coordinates_are_cached_at() {
+    let mut node = make_node();
+    let (target_fips, body) = verified_lookup_response(&mut node, 803, 1280);
+    node.handle_lookup_response(&make_node_addr(0xAA), &body)
+        .await;
+
+    let learned = node
+        .path_mtu_lookup_entry(&target_fips)
+        .and_then(|e| e.learned)
+        .expect("precondition: the response wrote an expiring path MTU");
+    let created = node
+        .coord_cache()
+        .iter(route_now())
+        .find(|(addr, _)| fips_core::identity::Ipv6Address::from_node_addr(addr) == target_fips)
+        .map(|(_, e)| e.created_at())
+        .expect("precondition: the response cached the coordinates");
+    assert_eq!(
+        learned, created,
+        "defect: the path MTU and the coordinates it came with are stamped at different instants"
     );
 }
 
@@ -869,7 +889,6 @@ async fn a_cache_entrys_shown_age_does_not_jump_with_a_forward_wall_clock_step()
 }
 
 #[tokio::test]
-#[ignore = "known defect: a pending lookup's shown age jumps with a wall step"]
 async fn a_pending_lookups_shown_age_does_not_jump_with_a_forward_wall_clock_step() {
     let (mut node, target) = lookup_node(Config::new());
     crate::time::freeze();

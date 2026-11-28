@@ -50,3 +50,10 @@ they return.
   requests cannot raise.
 - **The request and response formats are wire format** and do not
   change on the deployed lines.
+- **Time is an argument.** `Lookup<I>`, `RecentRequest<I>`,
+  `PendingLookup<I>`, `LookupBackoff<I>` and the forward rate limiter
+  hold instants of the caller's monotonic clock, and the functions that
+  need the time take `now: I`; intervals and timeouts are milliseconds
+  or seconds, and a window's end is built with `time::deadline`. The
+  actions carry no time: the shell stamps the cache and path MTU writes
+  of an accepted response with the one instant it read for it.

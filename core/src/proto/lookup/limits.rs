@@ -20,7 +20,9 @@
 //!   loses its oldest.
 
 use crate::identity::NodeAddr;
+use crate::time::{Instant, backoff, deadline};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use core::time::Duration;
 
 // ============================================================================
 // Receive-side: Request dedup cache bound
@@ -56,14 +58,15 @@ pub const MAX_BACKOFF_ENTRIES: usize = 4096;
 /// Tracks targets whose lookups have timed out and suppresses
 /// re-initiation with increasing delays. Cleared on topology changes.
 /// Records nothing while backoff is disabled (a zero base or cap), and
-/// holds at most [`MAX_BACKOFF_ENTRIES`] targets.
-pub struct LookupBackoff {
+/// holds at most [`MAX_BACKOFF_ENTRIES`] targets. Its times are instants of
+/// type `I`, of the caller's monotonic clock.
+pub struct LookupBackoff<I> {
     /// Maps target → (suppress_until, consecutive_failures).
-    pub entries: BTreeMap<NodeAddr, BackoffEntry>,
+    pub entries: BTreeMap<NodeAddr, BackoffEntry<I>>,
     /// The same targets ordered by when their windows end, so the entry
     /// nearest expiry and the forgettable ones are found without scanning
-    /// the table. Holds exactly one `(suppress_until_ms, target)` per entry.
-    by_expiry: BTreeSet<(u64, NodeAddr)>,
+    /// the table. Holds exactly one `(suppress_until, target)` per entry.
+    by_expiry: BTreeSet<(I, NodeAddr)>,
     /// Base backoff in milliseconds (first failure).
     base_ms: u64,
     /// Maximum backoff cap in milliseconds.
@@ -72,14 +75,14 @@ pub struct LookupBackoff {
     evicted: u64,
 }
 
-pub struct BackoffEntry {
-    /// Don't re-initiate until this time (injected `now_ms`).
-    pub suppress_until_ms: u64,
+pub struct BackoffEntry<I> {
+    /// Don't re-initiate until this instant.
+    pub suppress_until: I,
     /// Consecutive failures (drives exponential backoff).
     failures: u32,
 }
 
-impl LookupBackoff {
+impl<I: Instant> LookupBackoff<I> {
     /// Create with default parameters (disabled — base/cap = 0).
     pub fn new() -> Self {
         Self::with_params(DEFAULT_BACKOFF_BASE_SECS, DEFAULT_BACKOFF_MAX_SECS)
@@ -108,9 +111,9 @@ impl LookupBackoff {
     ///
     /// Returns true if the target is in backoff and should not be
     /// looked up yet.
-    pub fn is_suppressed(&self, target: &NodeAddr, now_ms: u64) -> bool {
+    pub fn is_suppressed(&self, target: &NodeAddr, now: I) -> bool {
         if let Some(e) = self.entries.get(target) {
-            now_ms < e.suppress_until_ms
+            now < e.suppress_until
         } else {
             false
         }
@@ -123,12 +126,12 @@ impl LookupBackoff {
     /// disabled. A new target arriving at [`MAX_BACKOFF_ENTRIES`] first
     /// prunes forgotten entries and, if the table is still full, evicts the
     /// entry nearest expiry.
-    pub fn record_failure(&mut self, target: &NodeAddr, now_ms: u64) {
+    pub fn record_failure(&mut self, target: &NodeAddr, now: I) {
         if !self.is_enabled() {
             return;
         }
         if !self.entries.contains_key(target) && self.entries.len() >= MAX_BACKOFF_ENTRIES {
-            self.prune(now_ms);
+            self.prune(now);
             if self.entries.len() >= MAX_BACKOFF_ENTRIES {
                 self.evict_nearest_expiry();
             }
@@ -136,23 +139,23 @@ impl LookupBackoff {
 
         let failures = self.entries.get(target).map_or(0, |e| e.failures) + 1;
 
-        let backoff_ms = crate::proto::rate_limit::backoff_ms(
+        let wait = backoff(
             failures.saturating_sub(1),
-            self.base_ms,
-            self.max_ms,
+            Duration::from_millis(self.base_ms),
+            Duration::from_millis(self.max_ms),
         );
 
-        let suppress_until_ms = now_ms + backoff_ms;
+        let suppress_until = deadline(now, wait);
         if let Some(old) = self.entries.insert(
             *target,
             BackoffEntry {
-                suppress_until_ms,
+                suppress_until,
                 failures,
             },
         ) {
-            self.by_expiry.remove(&(old.suppress_until_ms, *target));
+            self.by_expiry.remove(&(old.suppress_until, *target));
         }
-        self.by_expiry.insert((suppress_until_ms, *target));
+        self.by_expiry.insert((suppress_until, *target));
     }
 
     /// Forget entries whose window ended more than one maximum backoff
@@ -161,10 +164,10 @@ impl LookupBackoff {
     /// The grace keeps a target that fails again soon after its window
     /// escalating; once it has passed, the target's count starts over,
     /// which can only shorten its next window.
-    pub fn prune(&mut self, now_ms: u64) {
-        let grace_ms = self.max_ms;
+    pub fn prune(&mut self, now: I) {
+        let grace = Duration::from_millis(self.max_ms);
         while let Some(&(until, target)) = self.by_expiry.first() {
-            if now_ms < until.saturating_add(grace_ms) {
+            if now < deadline(until, grace) {
                 break;
             }
             self.by_expiry.pop_first();
@@ -189,7 +192,7 @@ impl LookupBackoff {
     /// Record a successful lookup — remove backoff for this target.
     pub fn record_success(&mut self, target: &NodeAddr) {
         if let Some(old) = self.entries.remove(target) {
-            self.by_expiry.remove(&(old.suppress_until_ms, *target));
+            self.by_expiry.remove(&(old.suppress_until, *target));
         }
     }
 
@@ -223,7 +226,7 @@ impl LookupBackoff {
     }
 }
 
-impl Default for LookupBackoff {
+impl<I: Instant> Default for LookupBackoff<I> {
     fn default() -> Self {
         Self::new()
     }
@@ -261,8 +264,8 @@ pub const MAX_FORWARD_ENTRIES: usize = 4096;
 
 /// When an entry was recorded, and its limiter-wide insertion number.
 #[derive(Clone, Copy)]
-struct Stamp {
-    at_ms: u64,
+struct Stamp<I> {
+    at: I,
     seq: u64,
 }
 
@@ -292,17 +295,20 @@ struct PeerQueue {
 /// The map is bounded at [`MAX_FORWARD_ENTRIES`] and evicts rather than
 /// failing open; a per-peer index in insertion order, kept level with the
 /// map, finds the heaviest peer's oldest entry without scanning entries.
-pub struct LookupForwardRateLimiter {
-    entries: BTreeMap<(NodeAddr, NodeAddr), Stamp>,
+///
+/// Its times are instants of type `I`, of the caller's monotonic clock; the
+/// interval is milliseconds.
+pub struct LookupForwardRateLimiter<I> {
+    entries: BTreeMap<(NodeAddr, NodeAddr), Stamp<I>>,
     by_peer: BTreeMap<NodeAddr, PeerQueue>,
     min_interval_ms: u64,
     next_seq: u64,
-    last_sweep_ms: Option<u64>,
+    last_sweep: Option<I>,
     /// Entries evicted at the bound since the shell last took the count.
     evicted: u64,
 }
 
-impl LookupForwardRateLimiter {
+impl<I: Instant> LookupForwardRateLimiter<I> {
     /// Create with default parameters (2s interval).
     pub fn new() -> Self {
         Self::with_interval_ms(DEFAULT_FORWARD_MIN_INTERVAL_MS)
@@ -315,7 +321,7 @@ impl LookupForwardRateLimiter {
             by_peer: BTreeMap::new(),
             min_interval_ms,
             next_seq: 0,
-            last_sweep_ms: None,
+            last_sweep: None,
             evicted: 0,
         }
     }
@@ -327,14 +333,14 @@ impl LookupForwardRateLimiter {
     /// Otherwise records the pair and returns true; at
     /// [`MAX_FORWARD_ENTRIES`] the recording evicts the oldest entry of the
     /// peer holding the most, and is counted for [`Self::take_evicted`].
-    pub fn should_forward(&mut self, from: &NodeAddr, target: &NodeAddr, now_ms: u64) -> bool {
+    pub fn should_forward(&mut self, from: &NodeAddr, target: &NodeAddr, now: I) -> bool {
         let key = (*from, *target);
         if let Some(stamp) = self.entries.get(&key)
-            && !self.is_expired(stamp, now_ms)
+            && !self.is_expired(stamp, now)
         {
             return false;
         }
-        self.prune(now_ms);
+        self.prune(now);
         // An expired entry for the same pair is replaced, not kept beside
         // the new one; its queue element goes stale and the purge drops it.
         if self.entries.remove(&key).is_some()
@@ -342,13 +348,13 @@ impl LookupForwardRateLimiter {
         {
             queue.live -= 1;
         }
-        self.purge_front(from, now_ms);
+        self.purge_front(from, now);
         if self.entries.len() >= MAX_FORWARD_ENTRIES {
             self.evict_from_heaviest();
         }
         let seq = self.next_seq;
         self.next_seq += 1;
-        self.entries.insert(key, Stamp { at_ms: now_ms, seq });
+        self.entries.insert(key, Stamp { at: now, seq });
         let queue = self.by_peer.entry(*from).or_default();
         queue.live += 1;
         queue.order.push_back((seq, *target));
@@ -363,21 +369,22 @@ impl LookupForwardRateLimiter {
     /// keeps the index level with the map, as the dedup cache's
     /// `purge_recent` does: an element survives only if its entry does.
     ///
-    /// A clock that has stepped back makes a sweep due at once. Entries
-    /// stamped before the step read as unexpired and stop the front purge,
-    /// so without the sweep a peer's queue would grow until the clock caught
-    /// up with the last sweep.
-    pub fn prune(&mut self, now_ms: u64) {
-        if let Some(last) = self.last_sweep_ms
-            && now_ms >= last
-            && now_ms - last < FORWARD_SWEEP_INTERVAL_MS
+    /// An instant before the last sweep, which a monotonic clock does not
+    /// give, makes a sweep due at once. Entries stamped after it would read
+    /// as unexpired and stop the front purge, so without the sweep a peer's
+    /// queue would grow until the clock caught up with the last sweep.
+    pub fn prune(&mut self, now: I) {
+        if let Some(last) = self.last_sweep
+            && now >= last
+            && now.saturating_duration_since(last)
+                < Duration::from_millis(FORWARD_SWEEP_INTERVAL_MS)
         {
             return;
         }
-        self.last_sweep_ms = Some(now_ms);
-        let interval = self.min_interval_ms;
+        self.last_sweep = Some(now);
+        let interval = Duration::from_millis(self.min_interval_ms);
         self.entries
-            .retain(|_, stamp| now_ms.saturating_sub(stamp.at_ms) < interval);
+            .retain(|_, stamp| now.saturating_duration_since(stamp.at) < interval);
         let entries = &self.entries;
         self.by_peer.retain(|peer, queue| {
             queue.order.retain(|(seq, target)| {
@@ -401,21 +408,23 @@ impl LookupForwardRateLimiter {
     }
 
     /// An entry older than the interval cannot suppress anything.
-    fn is_expired(&self, stamp: &Stamp, now_ms: u64) -> bool {
-        now_ms.saturating_sub(stamp.at_ms) >= self.min_interval_ms
+    fn is_expired(&self, stamp: &Stamp<I>, now: I) -> bool {
+        now.saturating_duration_since(stamp.at) >= Duration::from_millis(self.min_interval_ms)
     }
 
     /// Drop from the front of `peer`'s queue every element that is stale or
     /// whose entry has expired, removing those entries, and forget the peer
     /// once its queue is empty.
-    fn purge_front(&mut self, peer: &NodeAddr, now_ms: u64) {
+    fn purge_front(&mut self, peer: &NodeAddr, now: I) {
         let Some(queue) = self.by_peer.get_mut(peer) else {
             return;
         };
         while let Some(&(seq, target)) = queue.order.front() {
             match self.entries.get(&(*peer, target)) {
                 Some(stamp) if stamp.seq == seq => {
-                    if now_ms.saturating_sub(stamp.at_ms) < self.min_interval_ms {
+                    if now.saturating_duration_since(stamp.at)
+                        < Duration::from_millis(self.min_interval_ms)
+                    {
                         break;
                     }
                     self.entries.remove(&(*peer, target));
@@ -497,7 +506,7 @@ impl LookupForwardRateLimiter {
     }
 }
 
-impl Default for LookupForwardRateLimiter {
+impl<I: Instant> Default for LookupForwardRateLimiter<I> {
     fn default() -> Self {
         Self::new()
     }

@@ -555,47 +555,12 @@ pub(super) const PINS: &[(&str, bool, Reach)] = &[
         ),
     ),
     (
-        "node::tests::route_clock::a_pending_lookup_retries_on_time_after_a_backward_wall_clock_step",
-        false,
-        Reach::None(ROUTE_CLOCK),
-    ),
-    (
-        "node::tests::route_clock::a_forward_wall_clock_step_does_not_time_out_a_last_rung_lookup_early",
-        false,
-        Reach::None(ROUTE_CLOCK),
-    ),
-    (
-        "node::tests::route_clock::a_transit_forwards_a_new_lookup_for_a_target_after_a_backward_wall_clock_step",
-        false,
-        Reach::None(ROUTE_CLOCK),
-    ),
-    (
-        "node::tests::route_clock::a_duplicate_lookup_request_is_still_dropped_after_a_forward_wall_clock_step",
-        false,
-        Reach::None(ROUTE_CLOCK),
-    ),
-    (
-        "node::tests::route_clock::a_failed_target_may_be_looked_up_again_once_its_backoff_has_passed_despite_a_backward_wall_clock_step",
-        false,
-        Reach::None(ROUTE_CLOCK),
-    ),
-    (
-        "node::tests::route_clock::a_path_mtu_learned_from_a_lookup_is_not_purged_by_a_forward_wall_clock_step",
-        false,
-        Reach::None(ROUTE_CLOCK),
-    ),
-    (
         "node::tests::route_clock::a_pending_native_flow_is_not_expired_early_by_a_forward_wall_clock_step",
         false,
         Reach::None(ROUTE_CLOCK),
     ),
     (
         "node::tests::route_clock::a_pending_native_flow_expires_at_its_deadline_despite_a_backward_wall_clock_step",
-        false,
-        Reach::None(ROUTE_CLOCK),
-    ),
-    (
-        "node::tests::route_clock::a_pending_lookups_shown_age_does_not_jump_with_a_forward_wall_clock_step",
         false,
         Reach::None(ROUTE_CLOCK),
     ),

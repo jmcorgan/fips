@@ -7,7 +7,7 @@ use super::util::{
 use crate::identity::NodeAddr;
 use crate::proto::coord::TreeCoordinate;
 use crate::proto::lookup::*;
-use crate::testutil::make_node_addr;
+use crate::testutil::{TestInstant, make_node_addr};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -23,8 +23,8 @@ fn responder() -> NodeAddr {
 
 /// A recent-request entry for a request from `from_peer` naming `target`,
 /// forwarded to [`responder`].
-fn transited(from_peer: NodeAddr, target: NodeAddr) -> RecentRequest {
-    let mut recent = RecentRequest::new(from_peer, target, 1000);
+fn transited(from_peer: NodeAddr, target: NodeAddr) -> RecentRequest<TestInstant> {
+    let mut recent = RecentRequest::new(from_peer, target, TestInstant(1000));
     recent.forwarded_to.push(responder());
     recent
 }
@@ -196,7 +196,7 @@ fn classify_response_originator_wins_over_a_transit_dedup_record() {
     lookup
         .recent_requests
         .insert(4242, transited(looping_peer, target));
-    let mut pending = PendingLookup::new(1000);
+    let mut pending = PendingLookup::new(TestInstant(1000));
     pending.record(4242);
     lookup.pending_lookups.insert(target, pending);
 
@@ -222,7 +222,7 @@ fn classify_response_originator_when_a_pending_lookup_issued_the_id() {
     // the very request_id the response carries.
     let target = make_node_addr(0x51);
     let mut lookup = empty_lookup();
-    let mut pending = PendingLookup::new(1000);
+    let mut pending = PendingLookup::new(TestInstant(1000));
     pending.record(999);
     lookup.pending_lookups.insert(target, pending);
 
@@ -249,7 +249,7 @@ fn classify_response_unsolicited_when_nothing_correlates_the_id() {
 
     // 2. A lookup is outstanding for the target, but it never issued this id:
     //    a harvested response cannot be replayed against a live lookup.
-    let mut pending = PendingLookup::new(1000);
+    let mut pending = PendingLookup::new(TestInstant(1000));
     pending.record(1);
     lookup.pending_lookups.insert(target, pending);
     assert!(matches!(
@@ -279,17 +279,16 @@ fn on_response_accepted_clears_state_and_emits_effects() {
     let mut lookup = suppressing_lookup();
 
     // Seed a backoff entry and a pending lookup for the target.
-    lookup.backoff.record_failure(&target, 1000);
+    lookup.backoff.record_failure(&target, TestInstant(1000));
     assert!(!lookup.backoff.is_empty(), "precondition: backoff seeded");
     lookup
         .pending_lookups
-        .insert(target, PendingLookup::new(1000));
+        .insert(target, PendingLookup::new(TestInstant(1000)));
     assert!(lookup.pending_lookups.contains_key(&target));
 
     let coords = TreeCoordinate::root(target);
-    let now_ms = 12_345u64;
     let path_mtu = 1400u16;
-    let actions = on_response_accepted(&mut lookup, 7, &target, coords, now_ms, path_mtu);
+    let actions = on_response_accepted(&mut lookup, 7, &target, coords, path_mtu);
 
     // Success state must be cleared.
     assert!(
@@ -306,12 +305,10 @@ fn on_response_accepted_clears_state_and_emits_effects() {
     match &actions[0] {
         LookupAction::CacheCoords {
             target: t,
-            now_ms: n,
             path_mtu: p,
             ..
         } => {
             assert_eq!(*t, target);
-            assert_eq!(*n, now_ms);
             assert_eq!(*p, path_mtu);
         }
         _ => panic!("action[0] must be CacheCoords"),
@@ -319,15 +316,9 @@ fn on_response_accepted_clears_state_and_emits_effects() {
     match &actions[1] {
         LookupAction::WritePathMtu {
             target: t,
-            now_ms: n,
             path_mtu: p,
         } => {
             assert_eq!(*t, target);
-            assert_eq!(
-                *n, now_ms,
-                "the path-MTU entry must be stamped with the same instant the \
-                 coordinates are cached at, or the clamp outlives its route"
-            );
             assert_eq!(*p, path_mtu);
         }
         _ => panic!("action[1] must be WritePathMtu"),
@@ -347,17 +338,15 @@ fn cache_coords_action_carries_the_request_id_the_response_arrived_with() {
     let target = make_node_addr(0x5A);
     let mut lookup = empty_lookup();
 
-    // Distinct from now_ms and path_mtu below, so substituting either for the
-    // correlator fails rather than coincidentally matching.
+    // Distinct from path_mtu below, so substituting it for the correlator
+    // fails rather than coincidentally matching.
     let request_id = 0xDEAD_BEEF_0000_0001u64;
-    let now_ms = 12_345u64;
     let path_mtu = 1400u16;
     let actions = on_response_accepted(
         &mut lookup,
         request_id,
         &target,
         TreeCoordinate::root(target),
-        now_ms,
         path_mtu,
     );
 
@@ -379,17 +368,17 @@ fn poll_pending_no_action_before_first_deadline() {
     let t0 = 10_000u64;
     lookup
         .pending_lookups
-        .insert(target, PendingLookup::new(t0));
+        .insert(target, PendingLookup::new(TestInstant(t0)));
 
     // Just before the attempt-1 deadline (1s): nothing fires.
-    let outcome = poll_pending(&mut lookup, t0 + 999, &[1, 2, 4, 8]);
+    let outcome = poll_pending(&mut lookup, TestInstant(t0 + 999), &[1, 2, 4, 8]);
     assert!(outcome.retries.is_empty(), "no retry before deadline");
     assert!(outcome.timeouts.is_empty(), "no timeout before deadline");
 
     // Entry unchanged.
     let entry = lookup.pending_lookups.get(&target).unwrap();
     assert_eq!(entry.attempt, 1);
-    assert_eq!(entry.last_sent_ms, t0);
+    assert_eq!(entry.last_sent, TestInstant(t0));
 }
 
 #[test]
@@ -399,17 +388,17 @@ fn poll_pending_retries_at_first_deadline() {
     let t0 = 10_000u64;
     lookup
         .pending_lookups
-        .insert(target, PendingLookup::new(t0));
+        .insert(target, PendingLookup::new(TestInstant(t0)));
 
     // At the attempt-1 deadline (t0 + 1000): one retry to attempt 2.
-    let outcome = poll_pending(&mut lookup, t0 + 1000, &[1, 2, 4, 8]);
+    let outcome = poll_pending(&mut lookup, TestInstant(t0 + 1000), &[1, 2, 4, 8]);
     assert_eq!(outcome.retries, vec![(target, 2)]);
     assert!(outcome.timeouts.is_empty());
 
     // Entry mutated: attempt bumped, last_sent refreshed.
     let entry = lookup.pending_lookups.get(&target).unwrap();
     assert_eq!(entry.attempt, 2);
-    assert_eq!(entry.last_sent_ms, t0 + 1000);
+    assert_eq!(entry.last_sent, TestInstant(t0 + 1000));
 }
 
 #[test]
@@ -419,13 +408,13 @@ fn poll_pending_final_timeout_at_max_attempt() {
 
     // Drive the entry to attempt == max (4) with a known last_sent.
     let tn = 50_000u64;
-    let mut entry = PendingLookup::new(tn);
+    let mut entry = PendingLookup::new(TestInstant(tn));
     entry.attempt = 4;
-    entry.last_sent_ms = tn;
+    entry.last_sent = TestInstant(tn);
     lookup.pending_lookups.insert(target, entry);
 
     // attempt_timeouts_secs[3] == 8 → deadline at tn + 8000.
-    let outcome = poll_pending(&mut lookup, tn + 8000, &[1, 2, 4, 8]);
+    let outcome = poll_pending(&mut lookup, TestInstant(tn + 8000), &[1, 2, 4, 8]);
     assert!(outcome.retries.is_empty(), "max attempt cannot retry");
     assert_eq!(
         outcome.timeouts,
@@ -447,12 +436,12 @@ fn poll_pending_final_timeout_at_max_attempt_records_a_failure_with_backoff_enab
     let mut lookup = suppressing_lookup();
 
     let tn = 50_000u64;
-    let mut entry = PendingLookup::new(tn);
+    let mut entry = PendingLookup::new(TestInstant(tn));
     entry.attempt = 4;
-    entry.last_sent_ms = tn;
+    entry.last_sent = TestInstant(tn);
     lookup.pending_lookups.insert(target, entry);
 
-    let outcome = poll_pending(&mut lookup, tn + 8000, &[1, 2, 4, 8]);
+    let outcome = poll_pending(&mut lookup, TestInstant(tn + 8000), &[1, 2, 4, 8]);
     assert_eq!(
         outcome.timeouts,
         vec![(target, Some(1))],
@@ -470,20 +459,20 @@ fn with_backoff_enabled_an_entry_is_forgotten_once_its_window_and_one_cap_interv
     let mut lookup = suppressing_lookup();
     let t = 1_000u64;
     assert!(matches!(
-        initiate_gate(&mut lookup, &target, t, false),
+        initiate_gate(&mut lookup, &target, TestInstant(t), false),
         InitiateDecision::BloomMiss
     ));
     assert_eq!(lookup.backoff.entry_count(), 1, "precondition: recorded");
 
     let forget_at = t + 30_000 + 300_000;
-    poll_pending(&mut lookup, forget_at - 1, &[1, 2, 4, 8]);
+    poll_pending(&mut lookup, TestInstant(forget_at - 1), &[1, 2, 4, 8]);
     assert_eq!(
         lookup.backoff.entry_count(),
         1,
         "one millisecond before the forget time the entry must be kept"
     );
 
-    poll_pending(&mut lookup, forget_at, &[1, 2, 4, 8]);
+    poll_pending(&mut lookup, TestInstant(forget_at), &[1, 2, 4, 8]);
     assert_eq!(
         lookup.backoff.entry_count(),
         0,
@@ -498,7 +487,12 @@ fn a_bloom_miss_under_the_default_disabled_backoff_records_nothing_so_ten_thousa
     let mut misses = 0u32;
     for i in 0..10_000u32 {
         if matches!(
-            initiate_gate(&mut lookup, &distinct_addr(i), 1_000 + u64::from(i), false),
+            initiate_gate(
+                &mut lookup,
+                &distinct_addr(i),
+                TestInstant(1_000 + u64::from(i)),
+                false
+            ),
             InitiateDecision::BloomMiss
         ) {
             misses += 1;
@@ -523,27 +517,33 @@ fn with_backoff_enabled_a_failed_target_is_suppressed_inside_its_window_allowed_
     let mut lookup = suppressing_lookup();
     let t = 1_000u64;
     assert!(matches!(
-        initiate_gate(&mut lookup, &target, t, false),
+        initiate_gate(&mut lookup, &target, TestInstant(t), false),
         InitiateDecision::BloomMiss
     ));
 
-    match initiate_gate(&mut lookup, &target, t + 29_999, true) {
+    match initiate_gate(&mut lookup, &target, TestInstant(t + 29_999), true) {
         InitiateDecision::Suppressed { failures } => assert_eq!(failures, 1),
         _ => panic!("expected Suppressed inside the 30 s window"),
     }
 
     // The lookup tick at the window's end must keep the count.
-    poll_pending(&mut lookup, t + 30_000, &[1, 2, 4, 8]);
+    poll_pending(&mut lookup, TestInstant(t + 30_000), &[1, 2, 4, 8]);
     assert_eq!(lookup.backoff.failure_count(&target), 1);
 
     assert!(matches!(
-        initiate_gate(&mut lookup, &target, t + 30_000, false),
+        initiate_gate(&mut lookup, &target, TestInstant(t + 30_000), false),
         InitiateDecision::BloomMiss
     ));
     assert_eq!(lookup.backoff.failure_count(&target), 2, "escalates");
-    assert!(lookup.backoff.is_suppressed(&target, t + 30_000 + 59_999));
     assert!(
-        !lookup.backoff.is_suppressed(&target, t + 30_000 + 60_000),
+        lookup
+            .backoff
+            .is_suppressed(&target, TestInstant(t + 30_000 + 59_999))
+    );
+    assert!(
+        !lookup
+            .backoff
+            .is_suppressed(&target, TestInstant(t + 30_000 + 60_000)),
         "the second window is 60 s"
     );
 }
@@ -558,8 +558,17 @@ fn classify_request_forwards_fresh_and_records_it() {
     let target = make_node_addr(0xAA);
     let request = make_request_id(1, target, 3);
 
-    let outcome =
-        classify_request(&mut lookup, &request, &from, &my_addr, 1000, 5000, 4096, 1).outcome;
+    let outcome = classify_request(
+        &mut lookup,
+        &request,
+        &from,
+        &my_addr,
+        TestInstant(1000),
+        5000,
+        4096,
+        1,
+    )
+    .outcome;
     assert!(matches!(outcome, RequestOutcome::Forward));
     // Recorded for reverse-path forwarding.
     assert!(lookup.recent_requests.contains_key(&1));
@@ -575,11 +584,31 @@ fn classify_request_duplicate_on_second_call() {
     let request = make_request_id(1, target, 3);
 
     assert!(matches!(
-        classify_request(&mut lookup, &request, &from, &my_addr, 1000, 5000, 4096, 1).outcome,
+        classify_request(
+            &mut lookup,
+            &request,
+            &from,
+            &my_addr,
+            TestInstant(1000),
+            5000,
+            4096,
+            1
+        )
+        .outcome,
         RequestOutcome::Forward
     ));
     assert!(matches!(
-        classify_request(&mut lookup, &request, &from, &my_addr, 1000, 5000, 4096, 1).outcome,
+        classify_request(
+            &mut lookup,
+            &request,
+            &from,
+            &my_addr,
+            TestInstant(1000),
+            5000,
+            4096,
+            1
+        )
+        .outcome,
         RequestOutcome::Duplicate
     ));
 }
@@ -597,7 +626,7 @@ fn classify_request_drops_our_own_request_looped_back_to_us() {
     let looping_peer = make_node_addr(0x01);
     let my_addr = make_node_addr(0x99);
     let target = make_node_addr(0xAA);
-    let mut pending = PendingLookup::new(1000);
+    let mut pending = PendingLookup::new(TestInstant(1000));
     pending.record(77);
     lookup.pending_lookups.insert(target, pending);
 
@@ -612,7 +641,7 @@ fn classify_request_drops_our_own_request_looped_back_to_us() {
         &request,
         &looping_peer,
         &my_addr,
-        1000,
+        TestInstant(1000),
         5000,
         4096,
         1,
@@ -632,14 +661,7 @@ fn classify_request_drops_our_own_request_looped_back_to_us() {
     ));
     // Once the lookup completes, a later response for the same id finds no
     // pending lookup and no transit record, so nothing relays it anywhere.
-    on_response_accepted(
-        &mut lookup,
-        77,
-        &target,
-        TreeCoordinate::root(target),
-        2000,
-        1280,
-    );
+    on_response_accepted(&mut lookup, 77, &target, TreeCoordinate::root(target), 1280);
     assert!(matches!(
         classify_response(&mut lookup, 77, &target, &responder(), DIGEST),
         ResponseRoute::Unsolicited
@@ -657,13 +679,13 @@ fn classify_request_records_our_own_id_as_transit_once_its_lookup_has_timed_out(
     let my_addr = make_node_addr(0x99);
     let target = make_node_addr(0xAA);
     let t0 = 1000u64;
-    let mut pending = PendingLookup::new(t0);
+    let mut pending = PendingLookup::new(TestInstant(t0));
     pending.record(77);
     lookup.pending_lookups.insert(target, pending);
 
     // A one-rung ladder of 1s: the entry times out at t0 + 1000.
     let now = t0 + 1000;
-    let outcome = poll_pending(&mut lookup, now, &[1]);
+    let outcome = poll_pending(&mut lookup, TestInstant(now), &[1]);
     assert_eq!(outcome.timeouts.len(), 1, "the lookup must time out");
 
     let request = make_request_id(77, target, 3);
@@ -672,7 +694,7 @@ fn classify_request_records_our_own_id_as_transit_once_its_lookup_has_timed_out(
         &request,
         &looping_peer,
         &my_addr,
-        now,
+        TestInstant(now),
         5000,
         4096,
         1,
@@ -685,7 +707,7 @@ fn classify_request_records_our_own_id_as_transit_once_its_lookup_has_timed_out(
         &request,
         &looping_peer,
         &my_addr,
-        now,
+        TestInstant(now),
         5000,
         4096,
         1,
@@ -702,7 +724,7 @@ fn classify_request_records_an_own_id_older_than_the_recorded_window_as_transit(
     let looping_peer = make_node_addr(0x01);
     let my_addr = make_node_addr(0x99);
     let target = make_node_addr(0xAA);
-    let mut pending = PendingLookup::new(1000);
+    let mut pending = PendingLookup::new(TestInstant(1000));
     for id in 1..=9 {
         pending.record(id);
     }
@@ -713,7 +735,7 @@ fn classify_request_records_an_own_id_older_than_the_recorded_window_as_transit(
         &make_request_id(1, target, 3),
         &looping_peer,
         &my_addr,
-        1000,
+        TestInstant(1000),
         5000,
         4096,
         1,
@@ -726,7 +748,7 @@ fn classify_request_records_an_own_id_older_than_the_recorded_window_as_transit(
         &make_request_id(9, target, 3),
         &looping_peer,
         &my_addr,
-        1000,
+        TestInstant(1000),
         5000,
         4096,
         1,
@@ -743,13 +765,22 @@ fn classify_request_still_transits_a_foreign_id_for_a_target_we_are_looking_up()
     let from = make_node_addr(0x01);
     let my_addr = make_node_addr(0x99);
     let target = make_node_addr(0xAA);
-    let mut pending = PendingLookup::new(1000);
+    let mut pending = PendingLookup::new(TestInstant(1000));
     pending.record(77);
     lookup.pending_lookups.insert(target, pending);
 
     let request = make_request_id(88, target, 3);
-    let outcome =
-        classify_request(&mut lookup, &request, &from, &my_addr, 1000, 5000, 4096, 1).outcome;
+    let outcome = classify_request(
+        &mut lookup,
+        &request,
+        &from,
+        &my_addr,
+        TestInstant(1000),
+        5000,
+        4096,
+        1,
+    )
+    .outcome;
     assert!(matches!(outcome, RequestOutcome::Forward));
     assert_eq!(lookup.recent_requests.get(&88).unwrap().from_peer, from);
 }
@@ -772,7 +803,7 @@ fn classify_request_evicts_rather_than_refusing_a_full_dedup_cache() {
     // exercising it.
     let max_recent = 3usize;
     for id in 100..(100 + max_recent as u64) {
-        lookup.record_recent(id, from, make_node_addr(0xF0), 1000);
+        lookup.record_recent(id, from, make_node_addr(0xF0), TestInstant(1000));
     }
     assert_eq!(lookup.recent_requests.len(), max_recent);
 
@@ -782,7 +813,7 @@ fn classify_request_evicts_rather_than_refusing_a_full_dedup_cache() {
         &request,
         &from,
         &my_addr,
-        1000,
+        TestInstant(1000),
         5000,
         max_recent,
         1,
@@ -815,7 +846,17 @@ fn classify_request_respond_as_target() {
     let request = make_request_id(1, my_addr, 3);
 
     assert!(matches!(
-        classify_request(&mut lookup, &request, &from, &my_addr, 1000, 5000, 4096, 1).outcome,
+        classify_request(
+            &mut lookup,
+            &request,
+            &from,
+            &my_addr,
+            TestInstant(1000),
+            5000,
+            4096,
+            1
+        )
+        .outcome,
         RequestOutcome::RespondAsTarget
     ));
     // Recorded before the target decision.
@@ -832,7 +873,17 @@ fn classify_request_ttl_exhausted_for_non_target() {
     let request = make_request_id(1, target, 0);
 
     assert!(matches!(
-        classify_request(&mut lookup, &request, &from, &my_addr, 1000, 5000, 4096, 1).outcome,
+        classify_request(
+            &mut lookup,
+            &request,
+            &from,
+            &my_addr,
+            TestInstant(1000),
+            5000,
+            4096,
+            1
+        )
+        .outcome,
         RequestOutcome::TtlExhausted
     ));
 }
@@ -845,18 +896,32 @@ fn plan_transit_forward_rate_limited() {
     let target = make_node_addr(0xAA);
     // Pre-seed the forward limiter so should_forward(from, target) returns
     // false on the next call within the (default 2s) min interval.
-    assert!(lookup.forward_limiter.should_forward(&from, &target, 1000));
+    assert!(
+        lookup
+            .forward_limiter
+            .should_forward(&from, &target, TestInstant(1000))
+    );
 
     let mut request = make_request_id(1, target, 3);
     assert!(matches!(
-        classify_request(&mut lookup, &request, &from, &my_addr, 1000, 5000, 4096, 1).outcome,
+        classify_request(
+            &mut lookup,
+            &request,
+            &from,
+            &my_addr,
+            TestInstant(1000),
+            5000,
+            4096,
+            1
+        )
+        .outcome,
         RequestOutcome::Forward
     ));
     let rv = MockRoutingView {
         peers: vec![(make_node_addr(0x02), true, true)],
     };
     assert!(matches!(
-        plan_transit_forward(&mut lookup, &mut request, &from, &rv, 1000),
+        plan_transit_forward(&mut lookup, &mut request, &from, &rv, TestInstant(1000)),
         ForwardOutcome::RateLimited
     ));
     assert!(
@@ -873,7 +938,7 @@ fn classify_request_purges_expired_entries() {
     let target = make_node_addr(0xAA);
     // Seed an entry that is expired at now_ms with the given expiry window.
     // is_expired: now - timestamp > expiry_ms → expired.
-    lookup.record_recent(55, from, target, 1000);
+    lookup.record_recent(55, from, target, TestInstant(1000));
     // now_ms = 10_000, expiry_ms = 5000 → 9000 > 5000 → expired.
     let request = make_request_id(1, target, 3);
     let outcome = classify_request(
@@ -881,7 +946,7 @@ fn classify_request_purges_expired_entries() {
         &request,
         &from,
         &my_addr,
-        10_000,
+        TestInstant(10_000),
         5000,
         4096,
         1,
@@ -901,21 +966,21 @@ fn poll_pending_full_ladder_end_to_end() {
     let t0 = 0u64;
     lookup
         .pending_lookups
-        .insert(target, PendingLookup::new(t0));
+        .insert(target, PendingLookup::new(TestInstant(t0)));
     let ladder = [1u64, 2, 4, 8];
 
     // attempt 1 → 2 at deadline 1s
-    let o = poll_pending(&mut lookup, t0 + 1000, &ladder);
+    let o = poll_pending(&mut lookup, TestInstant(t0 + 1000), &ladder);
     assert_eq!(o.retries, vec![(target, 2)]);
     // attempt 2 → 3 at deadline 2s after last send
-    let o = poll_pending(&mut lookup, t0 + 1000 + 2000, &ladder);
+    let o = poll_pending(&mut lookup, TestInstant(t0 + 1000 + 2000), &ladder);
     assert_eq!(o.retries, vec![(target, 3)]);
     // attempt 3 → 4 at deadline 4s after last send
-    let o = poll_pending(&mut lookup, t0 + 1000 + 2000 + 4000, &ladder);
+    let o = poll_pending(&mut lookup, TestInstant(t0 + 1000 + 2000 + 4000), &ladder);
     assert_eq!(o.retries, vec![(target, 4)]);
     // attempt 4 is max → final timeout at deadline 8s after last send
     let last = t0 + 1000 + 2000 + 4000;
-    let o = poll_pending(&mut lookup, last + 8000, &ladder);
+    let o = poll_pending(&mut lookup, TestInstant(last + 8000), &ladder);
     assert!(o.retries.is_empty());
     assert_eq!(o.timeouts, vec![(target, None)]);
     assert!(!lookup.pending_lookups.contains_key(&target));
@@ -928,11 +993,13 @@ fn poll_pending_full_ladder_end_to_end() {
 fn initiate_gate_deduplicated_when_pending() {
     let dest = make_node_addr(0x40);
     let mut lookup = empty_lookup();
-    lookup.pending_lookups.insert(dest, PendingLookup::new(500));
+    lookup
+        .pending_lookups
+        .insert(dest, PendingLookup::new(TestInstant(500)));
 
     // reachable=true would otherwise Proceed, but the pending entry wins.
     assert!(matches!(
-        initiate_gate(&mut lookup, &dest, 1000, true),
+        initiate_gate(&mut lookup, &dest, TestInstant(1000), true),
         InitiateDecision::Deduplicated
     ));
 }
@@ -942,13 +1009,13 @@ fn initiate_gate_suppressed_by_backoff() {
     let dest = make_node_addr(0x41);
     let mut lookup = suppressing_lookup();
     // One failure arms suppression under with_params(30, 300).
-    lookup.backoff.record_failure(&dest, 1000);
+    lookup.backoff.record_failure(&dest, TestInstant(1000));
     assert!(
-        lookup.backoff.is_suppressed(&dest, 1000),
+        lookup.backoff.is_suppressed(&dest, TestInstant(1000)),
         "precondition: suppressed"
     );
 
-    match initiate_gate(&mut lookup, &dest, 1000, true) {
+    match initiate_gate(&mut lookup, &dest, TestInstant(1000), true) {
         InitiateDecision::Suppressed { failures } => assert_eq!(failures, 1),
         _ => panic!("expected Suppressed"),
     }
@@ -963,7 +1030,7 @@ fn initiate_gate_bloom_miss_records_failure() {
     // Default (disabled) backoff: nothing recorded.
     let mut lookup = empty_lookup();
     assert!(matches!(
-        initiate_gate(&mut lookup, &dest, 1000, false),
+        initiate_gate(&mut lookup, &dest, TestInstant(1000), false),
         InitiateDecision::BloomMiss
     ));
     assert_eq!(lookup.backoff.entry_count(), 0);
@@ -972,7 +1039,7 @@ fn initiate_gate_bloom_miss_records_failure() {
     // Enabled backoff: a failure was recorded, and no pending entry created.
     let mut lookup = suppressing_lookup();
     assert!(matches!(
-        initiate_gate(&mut lookup, &dest, 1000, false),
+        initiate_gate(&mut lookup, &dest, TestInstant(1000), false),
         InitiateDecision::BloomMiss
     ));
     assert_eq!(lookup.backoff.failure_count(&dest), 1);
@@ -986,7 +1053,7 @@ fn initiate_gate_proceed_inserts_pending() {
     let now_ms = 7_777u64;
 
     assert!(matches!(
-        initiate_gate(&mut lookup, &dest, now_ms, true),
+        initiate_gate(&mut lookup, &dest, TestInstant(now_ms), true),
         InitiateDecision::Proceed
     ));
     // The pending entry now exists, stamped with now_ms.
@@ -994,7 +1061,7 @@ fn initiate_gate_proceed_inserts_pending() {
         .pending_lookups
         .get(&dest)
         .expect("Proceed must insert a pending lookup");
-    assert_eq!(entry.last_sent_ms, now_ms);
+    assert_eq!(entry.last_sent, TestInstant(now_ms));
     assert_eq!(entry.attempt, 1);
 }
 
@@ -1006,8 +1073,8 @@ fn initiate_failed_drops_pending_and_records_failure() {
     let mut lookup = empty_lookup();
     lookup
         .pending_lookups
-        .insert(dest, PendingLookup::new(1000));
-    initiate_failed(&mut lookup, &dest, 1000);
+        .insert(dest, PendingLookup::new(TestInstant(1000)));
+    initiate_failed(&mut lookup, &dest, TestInstant(1000));
     assert!(
         !lookup.pending_lookups.contains_key(&dest),
         "pending entry must be dropped"
@@ -1018,8 +1085,8 @@ fn initiate_failed_drops_pending_and_records_failure() {
     let mut lookup = suppressing_lookup();
     lookup
         .pending_lookups
-        .insert(dest, PendingLookup::new(1000));
-    initiate_failed(&mut lookup, &dest, 1000);
+        .insert(dest, PendingLookup::new(TestInstant(1000)));
+    initiate_failed(&mut lookup, &dest, TestInstant(1000));
     assert!(!lookup.pending_lookups.contains_key(&dest));
     assert_eq!(lookup.backoff.failure_count(&dest), 1);
 }
@@ -1036,7 +1103,7 @@ fn digest(n: u8) -> [u8; 8] {
 /// peer's filter also reaches the target, so the record shows the planner
 /// leaving it out rather than the view never offering it.
 fn forwarded(
-    lookup: &mut Lookup,
+    lookup: &mut Lookup<TestInstant>,
     request_id: u64,
     target: NodeAddr,
     upstream: NodeAddr,
@@ -1044,7 +1111,16 @@ fn forwarded(
 ) {
     let me = make_node_addr(0x99);
     let mut request = make_request_id(request_id, target, 5);
-    let classification = classify_request(lookup, &request, &upstream, &me, 1000, 60_000, 4096, 4);
+    let classification = classify_request(
+        lookup,
+        &request,
+        &upstream,
+        &me,
+        TestInstant(1000),
+        60_000,
+        4096,
+        4,
+    );
     assert!(
         matches!(classification.outcome, RequestOutcome::Forward),
         "precondition: the request is to be forwarded"
@@ -1053,7 +1129,7 @@ fn forwarded(
         downstream.iter().map(|peer| (*peer, true, true)).collect();
     peers.push((upstream, true, true));
     let rv = MockRoutingView { peers };
-    match plan_transit_forward(lookup, &mut request, &upstream, &rv, 1000) {
+    match plan_transit_forward(lookup, &mut request, &upstream, &rv, TestInstant(1000)) {
         ForwardOutcome::Forward { actions, .. } => {
             assert_eq!(action_peers(&actions), downstream, "precondition: sent on")
         }
@@ -1121,13 +1197,22 @@ fn a_response_to_a_request_this_node_did_not_forward_is_ineligible() {
     let target = make_node_addr(0xAA);
     let me = make_node_addr(0x99);
     let mut request = make_request_id(7, target, 5);
-    classify_request(&mut lookup, &request, &upstream, &me, 1000, 60_000, 4096, 4);
+    classify_request(
+        &mut lookup,
+        &request,
+        &upstream,
+        &me,
+        TestInstant(1000),
+        60_000,
+        4096,
+        4,
+    );
     let rv = MockRoutingView {
         peers: vec![(responder(), true, false)],
     };
     assert!(
         matches!(
-            plan_transit_forward(&mut lookup, &mut request, &upstream, &rv, 1000),
+            plan_transit_forward(&mut lookup, &mut request, &upstream, &rv, TestInstant(1000)),
             ForwardOutcome::NoPeers
         ),
         "precondition: no peer reaches the target"
@@ -1187,7 +1272,7 @@ fn a_reverse_path_cycle_stops_after_one_circuit() {
         make_node_addr(0x0B),
         make_node_addr(0x0C),
     ];
-    let mut nodes: Vec<Lookup> = (0..3).map(|_| empty_lookup()).collect();
+    let mut nodes: Vec<Lookup<TestInstant>> = (0..3).map(|_| empty_lookup()).collect();
     for (i, node) in nodes.iter_mut().enumerate() {
         let upstream = addrs[(i + 2) % 3];
         let downstream = addrs[(i + 1) % 3];
@@ -1268,7 +1353,7 @@ fn a_ninth_distinct_response_is_still_relayed() {
 /// that its own eviction policy never interferes and one tree peer that
 /// reaches every target.
 fn transit_request(
-    lookup: &mut Lookup,
+    lookup: &mut Lookup<TestInstant>,
     request_id: u64,
     target: NodeAddr,
     from: &NodeAddr,
@@ -1276,8 +1361,16 @@ fn transit_request(
 ) -> ForwardOutcome {
     let my_addr = make_node_addr(0x99);
     let mut request = make_request_id(request_id, target, 5);
-    let classification =
-        classify_request(lookup, &request, from, &my_addr, now_ms, 60_000, 1 << 20, 2);
+    let classification = classify_request(
+        lookup,
+        &request,
+        from,
+        &my_addr,
+        TestInstant(now_ms),
+        60_000,
+        1 << 20,
+        2,
+    );
     assert!(
         matches!(classification.outcome, RequestOutcome::Forward),
         "precondition: a fresh transit request is to be forwarded"
@@ -1285,7 +1378,7 @@ fn transit_request(
     let rv = MockRoutingView {
         peers: vec![(make_node_addr(0x77), true, true)],
     };
-    plan_transit_forward(lookup, &mut request, from, &rv, now_ms)
+    plan_transit_forward(lookup, &mut request, from, &rv, TestInstant(now_ms))
 }
 
 #[test]
@@ -1337,7 +1430,7 @@ fn a_target_no_peer_reaches_takes_no_limiter_entry() {
         &request,
         &from,
         &my_addr,
-        1_000,
+        TestInstant(1_000),
         60_000,
         4096,
         2,
@@ -1349,7 +1442,7 @@ fn a_target_no_peer_reaches_takes_no_limiter_entry() {
 
     assert!(
         matches!(
-            plan_transit_forward(&mut lookup, &mut request, &from, &rv, 1_000),
+            plan_transit_forward(&mut lookup, &mut request, &from, &rv, TestInstant(1_000)),
             ForwardOutcome::NoPeers
         ),
         "precondition: no peer can carry the request"
@@ -1372,13 +1465,13 @@ fn a_target_no_peer_reaches_takes_no_limiter_entry() {
         &request,
         &from,
         &my_addr,
-        1_100,
+        TestInstant(1_100),
         60_000,
         4096,
         2,
     );
     assert!(matches!(
-        plan_transit_forward(&mut lookup, &mut request, &from, &rv, 1_100),
+        plan_transit_forward(&mut lookup, &mut request, &from, &rv, TestInstant(1_100)),
         ForwardOutcome::Forward { .. }
     ));
     assert_eq!(lookup.forward_limiter.len(), 1);
@@ -1388,13 +1481,13 @@ fn a_target_no_peer_reaches_takes_no_limiter_entry() {
         &request,
         &from,
         &my_addr,
-        1_200,
+        TestInstant(1_200),
         60_000,
         4096,
         2,
     );
     assert!(matches!(
-        plan_transit_forward(&mut lookup, &mut request, &from, &rv, 1_200),
+        plan_transit_forward(&mut lookup, &mut request, &from, &rv, TestInstant(1_200)),
         ForwardOutcome::RateLimited
     ));
 }
@@ -1445,10 +1538,10 @@ fn poll_pending_retries_rather_than_times_out_under_a_ladder_of_256_entries() {
     let t0 = 10_000u64;
     lookup
         .pending_lookups
-        .insert(target, PendingLookup::new(t0));
+        .insert(target, PendingLookup::new(TestInstant(t0)));
 
     let ladder = [1u64; 256];
-    let outcome = poll_pending(&mut lookup, t0 + 1000, &ladder);
+    let outcome = poll_pending(&mut lookup, TestInstant(t0 + 1000), &ladder);
     assert!(
         outcome.timeouts.is_empty(),
         "a 256-entry ladder timed out at attempt 1"
@@ -1463,9 +1556,9 @@ fn poll_pending_neither_overflows_nor_times_out_on_a_huge_ladder_entry() {
     let t0 = 10_000u64;
     lookup
         .pending_lookups
-        .insert(target, PendingLookup::new(t0));
+        .insert(target, PendingLookup::new(TestInstant(t0)));
 
-    let outcome = poll_pending(&mut lookup, t0 + 3_600_000, &[u64::MAX]);
+    let outcome = poll_pending(&mut lookup, TestInstant(t0 + 3_600_000), &[u64::MAX]);
     assert!(outcome.retries.is_empty());
     assert!(outcome.timeouts.is_empty());
     assert!(lookup.pending_lookups.contains_key(&target));

@@ -528,9 +528,10 @@ async fn removing_an_unfinished_probe_session_releases_its_clamp_entry() {
     );
 
     // Nothing else releases a held entry: the expiry pass skips it.
-    nodes[0]
-        .node
-        .purge_expired_path_mtu(Node::now_ms() + 86_400_000);
+    nodes[0].node.purge_expired_path_mtu(
+        fips_core::time::Instant::checked_add(Node::route_now(), Duration::from_millis(86_400_000))
+            .expect("a test instant fits the clock's range"),
+    );
     assert_eq!(
         nodes[0].node.path_mtu_lookup_get(&node1_fips),
         seed,
@@ -655,9 +656,10 @@ async fn the_clamp_entry_a_probes_session_tightened_goes_with_the_session() {
     );
 
     // Nothing else releases a held entry: the expiry pass skips it.
-    nodes[0]
-        .node
-        .purge_expired_path_mtu(Node::now_ms() + 86_400_000);
+    nodes[0].node.purge_expired_path_mtu(
+        fips_core::time::Instant::checked_add(Node::route_now(), Duration::from_millis(86_400_000))
+            .expect("a test instant fits the clock's range"),
+    );
     assert_eq!(
         nodes[0].node.path_mtu_lookup_get(&node1_fips),
         seed,

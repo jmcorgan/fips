@@ -9,6 +9,7 @@ use crate::native::link::NativeMessage;
 use crate::native::registry::FlowKey;
 use crate::proto::lookup::{LookupRequest, LookupResponse, RecentRequest};
 use crate::proto::stp::TreeCoordinate;
+use crate::time::at;
 use spanning_tree::{
     cleanup_nodes, generate_random_edges, lock_large_network_test, process_available_packets,
     run_tree_test, verify_tree_convergence,
@@ -95,7 +96,7 @@ fn seed_pending_lookup(node: &mut Node, target: fips_core::identity::NodeAddr, r
     node.lookup
         .pending_lookups
         .entry(target)
-        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Node::now_ms()))
+        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(route_now()))
         .record(request_id);
 }
 
@@ -159,11 +160,7 @@ async fn test_response_transit_needs_recent_request() {
     let payload = &response.encode()[1..];
 
     // Simulate being a transit node: record a recent_request for this ID
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    let mut recent = RecentRequest::new(make_node_addr(0xDD), target, now_ms);
+    let mut recent = RecentRequest::new(make_node_addr(0xDD), target, route_now());
     recent.forwarded_to.push(from);
     node.lookup.recent_requests.insert(444, recent);
 
@@ -333,9 +330,16 @@ fn register_lookup_target(node: &mut Node, target_identity: &Identity) -> TreeCo
     TreeCoordinate::from_addrs(vec![target, make_node_addr(0xF0)]).unwrap()
 }
 
-/// Now on the route clock, the clock the coordinate cache is read on.
+/// Now on the route clock, the clock the coordinate cache and the lookups
+/// are measured on.
 fn route_now() -> crate::time::HostInstant {
     Node::route_now()
+}
+
+/// The instant `ms` milliseconds after `from`.
+fn route_after(from: crate::time::HostInstant, ms: u64) -> crate::time::HostInstant {
+    fips_core::time::Instant::checked_add(from, Duration::from_millis(ms))
+        .expect("a test instant fits the clock's range")
 }
 
 #[tokio::test]
@@ -534,10 +538,10 @@ async fn test_a_validly_signed_response_for_a_retired_lookup_is_dropped() {
     let issued = node.lookup.pending_lookups.get(&target).unwrap().ids[0];
 
     // Drive the whole ladder: three retries, then the final timeout.
-    let mut now_ms = Node::now_ms();
+    let mut now = route_now();
     for _ in 0..4 {
-        now_ms += 100_000;
-        node.check_pending_lookups(now_ms).await;
+        now = route_after(now, 100_000);
+        node.check_pending_lookups(now).await;
     }
     assert!(
         !node.lookup.pending_lookups.contains_key(&target),
@@ -559,7 +563,7 @@ fn pending_lookup_id_set_evicts_the_oldest_id_rather_than_refusing_the_newest() 
     // The retry ladder is operator configuration and can be longer than the
     // recorded-id cap. Refusing the newest id would discard the attempt most
     // likely to be answered and fail a healthy lookup.
-    let mut pending = crate::proto::lookup::PendingLookup::new(0);
+    let mut pending = crate::proto::lookup::PendingLookup::new(at::<HostClock>(0));
     for id in 0..12u64 {
         pending.record(id);
     }
@@ -579,21 +583,20 @@ fn pending_lookup_id_set_evicts_the_oldest_id_rather_than_refusing_the_newest() 
 async fn test_recent_request_expiry() {
     let mut node = make_node();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = route_now();
+    let ago = fips_core::time::Instant::checked_sub(now, Duration::from_millis(11_000))
+        .expect("precondition: the host clock reaches back eleven seconds");
 
     // Insert an old request (11 seconds ago)
     node.lookup.recent_requests.insert(
         123,
-        RecentRequest::new(make_node_addr(1), make_node_addr(0xF0), now_ms - 11_000),
+        RecentRequest::new(make_node_addr(1), make_node_addr(0xF0), ago),
     );
 
     // Insert a recent request
     node.lookup.recent_requests.insert(
         456,
-        RecentRequest::new(make_node_addr(2), make_node_addr(0xF0), now_ms),
+        RecentRequest::new(make_node_addr(2), make_node_addr(0xF0), now),
     );
 
     assert_eq!(node.lookup.recent_requests.len(), 2);
@@ -800,7 +803,7 @@ async fn test_the_dedup_index_stays_level_with_the_cache_across_insert_duplicate
 
     // Age everything out and purge through the ordinary request path.
     let expiry_ms = node.config().node.lookup.recent_expiry_secs * 1000;
-    let future = Node::now_ms() + expiry_ms + 1;
+    let future = route_after(route_now(), expiry_ms + 1);
     node.purge_expired_requests(future);
 
     assert!(
@@ -1594,8 +1597,8 @@ async fn test_lookup_response_path_mtu_expires_without_a_session() {
         .path_mtu_lookup_entry(&target_fips)
         .expect("precondition: the response wrote an entry, or the rest observes nothing");
     assert_eq!(entry.mtu, 256, "precondition: the annotation was stored");
-    let learned_ms = entry
-        .learned_ms
+    let learned = entry
+        .learned
         .expect("the discovery carrier has no release path, so its entry must carry a learn time");
     assert_eq!(
         node.session_count(),
@@ -1608,14 +1611,14 @@ async fn test_lookup_response_path_mtu_expires_without_a_session() {
 
     // The healthy half: an entry inside its lifetime must survive an
     // ordinary tick, or the clamp loses a value it is entitled to.
-    node.purge_expired_path_mtu(learned_ms + ttl_ms - 1);
+    node.purge_expired_path_mtu(route_after(learned, ttl_ms - 1));
     assert_eq!(
         node.path_mtu_lookup_get(&target_fips),
         Some(256),
         "an entry inside its lifetime must survive the expiry pass"
     );
 
-    node.purge_expired_path_mtu(learned_ms + ttl_ms + 1);
+    node.purge_expired_path_mtu(route_after(learned, ttl_ms + 1));
     assert_eq!(
         node.path_mtu_lookup_get(&target_fips),
         None,
@@ -1639,8 +1642,8 @@ async fn test_replayed_lookup_response_does_not_extend_the_path_mtu_deadline() {
     let first = node
         .path_mtu_lookup_entry(&target_fips)
         .expect("precondition: the first response wrote an entry");
-    let learned_ms = first
-        .learned_ms
+    let learned = first
+        .learned
         .expect("precondition: the entry carries a learn time");
 
     // Real elapsed wall-clock between replays. The handler stamps its own
@@ -1659,7 +1662,7 @@ async fn test_replayed_lookup_response_does_not_extend_the_path_mtu_deadline() {
     );
 
     let ttl_ms = node.config().node.cache.coord_ttl_secs * 1000;
-    node.purge_expired_path_mtu(learned_ms + ttl_ms + 1);
+    node.purge_expired_path_mtu(route_after(learned, ttl_ms + 1));
     assert_eq!(
         node.path_mtu_lookup_get(&target_fips),
         None,
@@ -1698,7 +1701,7 @@ async fn test_a_later_solicited_response_of_the_same_path_mtu_keeps_the_learn_ti
         .path_mtu_lookup_entry(&target_fips)
         .expect("precondition: the first response wrote an entry");
     assert!(
-        first.learned_ms.is_some(),
+        first.learned.is_some(),
         "precondition: the entry carries a learn time"
     );
 
@@ -2090,13 +2093,13 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // at t=0 without depending on wall-clock-derived `Self::now_ms()`.
     node.lookup
         .pending_lookups
-        .insert(target_addr, PendingLookup::new(0));
+        .insert(target_addr, PendingLookup::new(at::<HostClock>(0)));
 
     let baseline_initiated = node.metrics().lookup.req_initiated.get();
     let baseline_timed_out = node.metrics().lookup.resp_timed_out.get();
 
     // --- t = 1100ms: first retry deadline (1*1000) ---
-    node.check_pending_lookups(1100).await;
+    node.check_pending_lookups(at::<HostClock>(1100)).await;
     {
         let entry = node
             .lookup
@@ -2104,7 +2107,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 2, "after retry #1, attempt should be 2");
-        assert_eq!(entry.last_sent_ms, 1100);
+        assert_eq!(entry.last_sent, at::<HostClock>(1100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2113,7 +2116,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     );
 
     // --- t = 3100ms: second retry deadline (cumulative 1+2 = 3s) ---
-    node.check_pending_lookups(3100).await;
+    node.check_pending_lookups(at::<HostClock>(3100)).await;
     {
         let entry = node
             .lookup
@@ -2121,7 +2124,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 3, "after retry #2, attempt should be 3");
-        assert_eq!(entry.last_sent_ms, 3100);
+        assert_eq!(entry.last_sent, at::<HostClock>(3100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2130,7 +2133,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     );
 
     // --- t = 7100ms: third retry deadline (cumulative 1+2+4 = 7s) ---
-    node.check_pending_lookups(7100).await;
+    node.check_pending_lookups(at::<HostClock>(7100)).await;
     {
         let entry = node
             .lookup
@@ -2138,7 +2141,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 4, "after retry #3, attempt should be 4");
-        assert_eq!(entry.last_sent_ms, 7100);
+        assert_eq!(entry.last_sent, at::<HostClock>(7100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2147,7 +2150,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     );
 
     // --- Just-before-final: at t=15099ms the 8s window is not yet reached ---
-    node.check_pending_lookups(15_099).await;
+    node.check_pending_lookups(at::<HostClock>(15_099)).await;
     assert!(
         node.lookup.pending_lookups.contains_key(&target_addr),
         "8s window not yet expired: pending_lookup must persist"
@@ -2168,7 +2171,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // post-final-timeout drain observes only the unreachable-emission output.
     while tun_rx.try_recv().is_ok() {}
 
-    node.check_pending_lookups(15_100).await;
+    node.check_pending_lookups(at::<HostClock>(15_100)).await;
 
     // Pending lookup is dropped.
     assert!(
@@ -2472,9 +2475,10 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
 
     // A lookup in flight, as a successful `maybe_initiate_lookup` at t=0
     // leaves it; the send below is then deduplicated against it.
-    node.lookup
-        .pending_lookups
-        .insert(dest_addr, crate::proto::lookup::PendingLookup::new(0));
+    node.lookup.pending_lookups.insert(
+        dest_addr,
+        crate::proto::lookup::PendingLookup::new(at::<HostClock>(0)),
+    );
     let flow = FlowKey {
         peer: dest_addr,
         remote: NATIVE_PORT,
@@ -2500,7 +2504,7 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
     let mut now_ms = 100;
     for secs in ladder {
         now_ms += secs * 1000;
-        node.check_pending_lookups(now_ms).await;
+        node.check_pending_lookups(at::<HostClock>(now_ms)).await;
     }
     assert!(
         !node.lookup.pending_lookups.contains_key(&dest_addr),
@@ -3171,10 +3175,9 @@ async fn a_destination_first_held_inside_the_hold_whose_lookup_starts_later_is_a
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     node.backdate_held_for_test(&dest, backdate);
     let first = node.pending_tun_since[&dest].since;
-    node.lookup.pending_lookups.insert(
-        dest,
-        crate::proto::lookup::PendingLookup::new(Node::now_ms()),
-    );
+    node.lookup
+        .pending_lookups
+        .insert(dest, crate::proto::lookup::PendingLookup::new(route_now()));
     let deduplicated = node.metrics().lookup.req_deduplicated.get();
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     assert_eq!(
@@ -3248,9 +3251,9 @@ async fn a_stale_first_held_stamp_left_by_a_removal_site_that_does_not_clear_it_
         "precondition: a lookup was sent"
     );
 
-    let t0 = node.lookup.pending_lookups[&dest].initiated_ms;
-    for at in [1_000, 3_000, 7_000, 15_000] {
-        node.check_pending_lookups(t0 + at).await;
+    let t0 = node.lookup.pending_lookups[&dest].initiated;
+    for step in [1_000, 3_000, 7_000, 15_000] {
+        node.check_pending_lookups(route_after(t0, step)).await;
     }
     assert_eq!(
         node.pending_tun_destinations(),
@@ -3288,7 +3291,7 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
         let dest = registered_destination(&mut node);
         node.lookup
             .pending_lookups
-            .insert(dest, PendingLookup::new(0));
+            .insert(dest, PendingLookup::new(at::<HostClock>(0)));
         node.handle_tun_outbound(tun_packet(&node, &dest)).await;
         held.push(dest);
     }
@@ -3297,7 +3300,7 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
     let late = registered_destination(&mut node);
     node.lookup
         .pending_lookups
-        .insert(late, PendingLookup::new(0));
+        .insert(late, PendingLookup::new(at::<HostClock>(0)));
     node.handle_tun_outbound(tun_packet(&node, &late)).await;
 
     assert!(
@@ -3404,12 +3407,11 @@ async fn retransmits_riding_a_lookup_frozen_by_a_backward_clock_step_do_not_keep
     leave_hold(&mut node);
 
     // A lookup on its last rung whose last send is stamped ten minutes ahead
-    // of the wall clock, as after the clock steps back ten minutes: its
-    // ladder cannot end it for those ten minutes.
-    let ahead = Node::now_ms() + 600_000;
+    // of the route clock: its ladder cannot end it for those ten minutes.
+    let ahead = route_after(route_now(), 600_000);
     let mut frozen = crate::proto::lookup::PendingLookup::new(ahead);
     frozen.attempt = 4;
-    frozen.last_sent_ms = ahead;
+    frozen.last_sent = ahead;
     node.lookup.pending_lookups.insert(dest, frozen);
 
     let deduplicated = node.metrics().lookup.req_deduplicated.get();
@@ -3437,7 +3439,7 @@ async fn retransmits_riding_a_lookup_frozen_by_a_backward_clock_step_do_not_keep
         if !node.pending_tun_since.contains_key(&dest) {
             stamped = None;
         }
-        node.check_pending_lookups(Node::now_ms()).await;
+        node.check_pending_lookups(route_now()).await;
         let answers = drain_tun(&rx);
         for answer in &answers {
             assert_no_route(answer);
