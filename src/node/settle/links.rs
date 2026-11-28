@@ -57,9 +57,13 @@ use crate::transport::{Link, LinkDirection, LinkId};
 /// and the index, and each writer takes the records. The table keeps the
 /// index as a cache, rebuilt by every writer and after every step of the
 /// core over the records, since every change to them goes through one: the
-/// feed reaches them through [`LinkTable::mirror`] and [`LinkTable::hold`],
-/// and the legs' resends and reaps through [`LinkTable::poll`] and
-/// [`LinkTable::reap`]. The live audit's `index-cache` clause holds the
+/// feed reaches them through [`Node::feed`](crate::node::Node::feed), and the
+/// legs' resends and reaps through
+/// [`Node::core_tick`](crate::node::Node::core_tick) and
+/// [`Node::reap`](crate::node::Node::reap), each of which rebuilds it through
+/// [`LinkTable::stepped`] after the core runs. A test that drives the table
+/// alone uses `LinkTable::mirror` and `LinkTable::hold` (test builds only),
+/// which rebuild it too. The live audit's `index-cache` clause holds the
 /// cache to the records.
 ///
 /// The links are reached by `Deref` for reads, and by `get_mut` for a change

@@ -1,6 +1,9 @@
 #!/bin/bash
 # ── Cases for check-glibc-floor.sh ──────────────────────────────────────────
-# The floor check runs at release time, on artifacts nobody re-reads, so how it
+# packaging/debian/build-deb-container.sh runs the floor check on every .deb it
+# builds (GitHub CI's deb-package job, local CI's .deb build and the release
+# build), and package-linux.yml runs it again on the release tarball's
+# binaries. The release run checks artifacts nobody reads again, so how it
 # reports matters as much as what it finds. An input it cannot examine (a
 # missing path, a file that is not an ELF object such as an unextracted
 # tarball, a corrupt or binary-less .deb) must come out as "could not check"

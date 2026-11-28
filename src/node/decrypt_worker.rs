@@ -30,9 +30,9 @@
 //! continue to work.
 
 // **Unix only at the call sites.** On Windows nothing constructs an
-// `OwnedSessionState` or spawns the pool (see `lifecycle.rs`), so
-// every field + function in here becomes dead. Silence the warnings
-// rather than gate them individually.
+// `OwnedSessionState` or spawns the pool (see `lifecycle/mod.rs` and
+// `handlers/rekey.rs`), so every field + function in here becomes dead.
+// Silence the warnings rather than gate them individually.
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::NodeAddr;

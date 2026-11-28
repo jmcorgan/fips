@@ -3,7 +3,7 @@
 //! **Unix only** — the per-worker send loop issues direct
 //! `sendmmsg(2)` / `sendmsg(2)+UDP_GSO` calls on raw file descriptors
 //! via `AsRawFd`. On Windows the worker pool isn't spawned (see
-//! `lifecycle.rs`) and the rx_loop's tokio-based send path remains
+//! `lifecycle/mod.rs`) and the rx_loop's tokio-based send path remains
 //! the canonical outbound route.
 //!
 //! The sender hot path of FIPS used to do every step of an outbound
@@ -46,8 +46,8 @@
 //! single skb walk through the TX stack lands the expected win.
 
 // On Windows nothing inside this module is called (the pool isn't
-// spawned in lifecycle::start). Silence the cascade of dead-code
-// warnings rather than gate every function individually.
+// spawned by `Node::start` in `lifecycle/mod.rs`). Silence the cascade of
+// dead-code warnings rather than gate every function individually.
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::node::handlers::path::SendReport;
@@ -1488,7 +1488,7 @@ fn flush_batch_sync(
         #[cfg(not(unix))]
         {
             // Windows: encrypt worker pool isn't spawned (see
-            // lifecycle.rs); this function is unreachable. Drop
+            // lifecycle/mod.rs); this function is unreachable. Drop
             // values explicitly so the compiler sees them as used.
             let _ = (socket, dest_addr, transport, stats, wire_buf);
         }
@@ -1647,7 +1647,7 @@ fn flush_batch_sync(
         }
     }
     // Windows: encrypt worker pool isn't spawned at all (see
-    // lifecycle.rs), so this function is never reached. The
+    // lifecycle/mod.rs), so this function is never reached. The
     // tokio-backed `AsyncUdpSocket::send_to` path on the rx_loop
     // remains the only outbound path on that platform.
     Ok(())
@@ -3098,7 +3098,7 @@ mod tests {
 
 /// Direct `sendto(2)` for non-Linux unix (macOS / BSD). Windows
 /// doesn't reach this — encrypt_worker is gated to `unix` in
-/// `lifecycle.rs` (the per-worker raw-fd send loop only applies on
+/// `lifecycle/mod.rs` (the per-worker raw-fd send loop only applies on
 /// unix; on Windows the rx_loop fallback path takes outbound packets
 /// through tokio's `AsyncUdpSocket::send_to`).
 #[cfg(all(unix, not(target_os = "linux")))]

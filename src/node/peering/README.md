@@ -14,8 +14,7 @@ the retry-dial cadence and the advert protection push. The builders of the
 reconciler's inputs (`build_peering_policy`, `observe_peering`,
 `build_peering_budget`) and the other cadence call sites (the startup
 connect, the overlay sweep, transport-neighbour and LAN discovery) are in
-`../lifecycle/mod.rs`. Some module docs here still describe the driver as
-living in `lifecycle`; both places are current.
+`../lifecycle/mod.rs`.
 
 ## State
 

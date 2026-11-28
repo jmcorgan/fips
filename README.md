@@ -143,8 +143,8 @@ sudo systemctl start fips fips-dns
 The package is `fips-mesh` because Fedora's `fips` is an unrelated FITS image
 viewer that owns `/usr/bin/fips`; the two conflict and dnf will say so.
 
-It carries the same binaries as the `.deb` — built in the same pinned
-container, checked against the same glibc floor — and leaves the same
+It carries the same binaries as the `.deb` (built in the same pinned
+container, checked against the same glibc floor) and leaves the same
 post-install state. The `rpm-install` suite installs the x86_64 package
 on AlmaLinux 9 and Fedora on every push and pull request; the aarch64
 package is not install-tested. It does not delete `/etc/fips` when

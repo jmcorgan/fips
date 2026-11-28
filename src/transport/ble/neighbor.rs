@@ -2,8 +2,8 @@
 //!
 //! BLE advertisements carry a 128-bit FIPS service UUID for identification,
 //! and optionally the advertiser's L2CAP listener PSM (see `super::psm`).
-//! Post-forklift they carry no identity material; identity is exchanged
-//! during the Noise handshake.
+//! They carry no identity material; identity is exchanged during the Noise
+//! handshake.
 
 use crate::transport::{DiscoveredPeer, TransportId};
 use secp256k1::XOnlyPublicKey;

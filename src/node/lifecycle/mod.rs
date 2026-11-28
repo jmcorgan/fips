@@ -2527,10 +2527,12 @@ impl Node {
     ///
     /// Seeds the FSM at `Running` from observed presence (same pattern as
     /// [`Self::stop`]), steps it into `Draining`, and executes the entry
-    /// actions: broadcast a single shutdown `Disconnect`, and no-op the
-    /// reconciler-gate actions (the reconciler that consumes them is not yet
-    /// built; the `SetTimer` is likewise a no-op — the bounded wait is the rx
-    /// loop's deadline arm). Teardown is deferred to [`Self::finish_shutdown`].
+    /// actions: broadcast a single shutdown `Disconnect`, and for
+    /// `SetPeeringDesired(Empty)` clear the reconciler's retry schedule.
+    /// `SuspendReplenish` needs no action, because `Gate::from_state` already
+    /// suspends the reconciler for the whole `Draining` state, and `SetTimer`
+    /// is ignored, because the bounded wait is the rx loop's deadline arm.
+    /// Teardown is deferred to [`Self::finish_shutdown`].
     ///
     /// Called from an rx-loop `select!` arm body: the channel receivers are
     /// already moved into the loop's locals, so borrowing `self` here is sound.
@@ -2548,8 +2550,8 @@ impl Node {
         // Publish the operator-visible `Draining` state (a direct write, like
         // the other `self.state` transitions this module uses). The
         // FSM-owned `PublishState` *action* is not needed for this single
-        // transition; it arrives with the Full/Degraded health split (c), which
-        // a direct write cannot express.
+        // transition; it carries only health outcomes, which a direct write
+        // cannot express.
         self.supervisor.state = NodeState::Draining;
         info!(state = %self.supervisor.state, "Node draining");
 
