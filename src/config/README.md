@@ -19,11 +19,16 @@ functions. Nearly every subsystem reads its section from the loaded
 ## Loading
 
 `Config::load` reads the files `Config::search_paths` lists, lowest
-priority first: `/etc/fips/fips.yaml`, always probed so existing
+priority first: on Unix `/etc/fips/fips.yaml`, probed so existing
 installs keep working; then on macOS, FreeBSD and Windows the packaged
 system directory (`SYSTEM_CONFIG_DIR`: `/usr/local/etc/fips` or
-`C:\ProgramData\fips`); the user config directory; the legacy
-`~/.fips.yaml`; and `./fips.yaml`.
+`C:\ProgramData\fips`, the only system path on Windows); the user config
+directory; the legacy `~/.fips.yaml`; and `./fips.yaml`. On Unix a
+process running as root reads only the system paths, and refuses a file
+there that root does not own or that is group- or world-writable
+(`search_for`, which takes the owner and mode from `stat_of`, following a
+symlink to the file it names); `load_as` names in a warning each config it
+finds at a user location and does not read.
 `load_from_paths` layers them: in `node`, and for `tun.enabled`,
 `dns.enabled` and `node.identity.persistent`, a key a later file sets
 wins and a key set only earlier survives; the other sections follow
@@ -50,8 +55,8 @@ their bounds.
   `ConfigError`; `IdentityConfig`, `resolve_identity` and the key file
   functions (`read_key_file`, `write_key_file`, `write_pub_file`,
   `key_file_path`, `pub_file_path`, `legacy_key_fallback`); the warnings
-  about configs read from legacy or user-writable locations
-  (`warn_legacy*`, `warn_reads`); and the socket path resolvers
+  about configs left in or loaded from legacy locations (`warn_legacy*`);
+  the root search rule (`search_for`, `load_as`); and the socket path resolvers
   (`resolve_default_socket`, `default_control_path`,
   `default_gateway_path`, `ipv6tun_socket`, `ipv6tun_client`,
   `is_managed_socket_parent`). Re-exports the section types from the

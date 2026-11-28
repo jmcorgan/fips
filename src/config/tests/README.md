@@ -121,18 +121,32 @@ that file and can reach its private items.
   directory present, and never a `/tmp` path. A non-root process keeps the
   XDG and `/tmp` fallbacks. The older resolver tests stay in `mod.rs`'s
   inline `tests` module. Unix only.
-- `root_search.rs`: tests for the warning a root start gives for the user
-  configs it read (`warn_for`, `mod.rs`). A root process that took its
-  config from the search warns once for each file it read outside the
-  system config paths (the user config directory, `~/.fips.yaml`,
-  `./fips.yaml`), naming the file and `--config`. It does not warn for the
-  system config, when `--config` named the file, or when not running as
-  root. Every search path after the system paths draws the warning. It is
-  logged at ERROR, which no `node.log_level` value filters out, so a
-  planted file cannot hide the warning about itself. Unix only.
+- `root_search.rs`: tests for the search a start without `--config` makes
+  (`search_for`, `mod.rs`). A root start reads only the system config paths,
+  never the user config directory, `~/.fips.yaml` or `./fips.yaml`, and
+  refuses a file there that root does not own, naming the file, its owner
+  and `--config`, or whose owner cannot be read; a system path with nothing
+  there is passed over. A root-owned system file that is group- or
+  world-writable is refused too, naming the file, which write bit is set,
+  its mode and the `chmod 600` or `chmod 640` that fixes it; modes 0600,
+  0640, 0644 and 0400 are read, a file root does not own is refused for its
+  owner first, and a writable user file is only skipped. `stat_of` reports a
+  file's owner and permission bits, following a symlink to its target. The
+  user files a root start finds present are listed as skipped. Any other
+  start reads every search path and skips nothing. `load_as`, which
+  `Config::load` calls with the running uid, is tested end to end on files
+  in a temporary directory: under root a user file's settings do not apply
+  and a warning names the file, a system file of mode 0664 or 0646 is
+  refused and one of 0600 or 0640 is read; under any other uid the user file
+  layers over the system file, writable or not. `Config::load_file`, which
+  `--config` uses, reads a world-writable file as given. The effective uid
+  and the file lookup are parameters, since the tests neither run as root
+  nor write the system paths; the one line in `Config::load` passing the
+  real ones is not exercised. Unix only.
 
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,
-`mod tick_setting`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,
+`mod tick_setting`, `mod removed_nsec`, `mod ephemeral_refusal`,
+`mod windows_legacy`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,
 `mod signal_ttl_floor`, `mod attempt_timeout_floor`, `mod offer_limit_floors`,
 `mod path_tests`, `mod native_flows`, `mod tor_auth`, `mod socket_path` and
 `mod root_search`, not as `mod tests`, because `mod.rs` still carries an

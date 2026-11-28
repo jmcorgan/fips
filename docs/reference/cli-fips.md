@@ -82,11 +82,15 @@ is read now, and the daemon warns at start about a `fips.yaml`,
 `fips.key`, `peers.allow` or `peers.deny` it finds there. Move the
 settings you need into `C:\ProgramData\fips\fips.yaml`.
 
-On Unix, when `fips` runs as root without `-c`, it logs a warning for
-each config it read from priorities 2 to 4, since another account may be
-able to write those files. The warning is logged at ERROR, so
-`node.log_level` set in one of those files cannot hide it. Pass `-c` to
-name the file to use.
+On Unix, when `fips` runs as root without `-c`, it reads only priority
+1, the system config, and never priorities 2 to 4, since another account
+may be able to write those files. Each such file it finds is named in a
+warning saying it was not read. It refuses to start when a config file
+at priority 1 is not owned by root, naming the file and its owner, or
+when its group or any user can write it, naming the file and its mode;
+`chmod 600` or `chmod 640` fixes the second. A symlink there is judged
+by the file it points to. Pass `-c` to name the file to use; a file
+named with `-c` is read as given.
 
 If the file given with `-c`, or the files found on the search path taken
 together, configure nothing (`node.identity.persistent` off, no transports, no

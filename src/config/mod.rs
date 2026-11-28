@@ -7,6 +7,9 @@
 //!    `/usr/local/etc/fips/fips.yaml` is also probed, after `/etc/fips/`)
 //!
 //! Values from higher priority files override those from lower priority files.
+//! On Unix a process running as root reads only the system files, and only
+//! ones root owns that are not group- or world-writable. On Windows the system
+//! file is `C:\ProgramData\fips\fips.yaml`.
 //!
 //! # YAML Structure
 //!
@@ -276,41 +279,113 @@ pub fn warn_legacy_etc_unused(loaded: &[PathBuf], identity: &IdentitySource) {
     }
 }
 
-/// Warn about each config file a root start read from a user location.
-///
-/// `explicit` is whether `--config` named the file; `loaded` is the list of
-/// config files the start read. This only warns: the search still reads
-/// those files. Packaged starts pass `--config` and see no warning.
+/// What a start without `--config` reads, and what a root start passed over.
 #[cfg(unix)]
-pub fn warn_reads(explicit: bool, loaded: &[PathBuf]) {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    warn_for(unsafe { libc::geteuid() }, explicit, loaded);
+#[derive(Debug, PartialEq)]
+struct Search {
+    /// The config files to read, lowest priority first.
+    read: Vec<PathBuf>,
+    /// Files present at a user location that a root start does not read.
+    skipped: Vec<PathBuf>,
 }
 
-/// Warn about each file among `loaded` outside the system config paths: the
-/// user config directory, `~/.fips.yaml` or the working directory.
-///
-/// Silent unless `euid` is root and the config came from the search rather
-/// than from `--config` (`explicit`). A root process reading those places
-/// takes settings, the node identity included, from files another account
-/// may be able to write.
-///
-/// Logged at ERROR because the daemon's log filter comes from the merged
-/// config: a file planted in one of those places could set
-/// `node.log_level: error` and hide a WARN about itself.
+/// What the root search needs to know of a config file: its owner and
+/// permission bits.
 #[cfg(unix)]
-fn warn_for(euid: libc::uid_t, explicit: bool, loaded: &[PathBuf]) {
-    if explicit || euid != 0 {
-        return;
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FileStat {
+    /// The owning uid.
+    uid: libc::uid_t,
+    /// The permission bits (`mode & 0o7777`), without the file type.
+    mode: u32,
+}
+
+/// The config files a start without `--config` reads, given the effective
+/// uid, the search paths, the system ones among them and a file lookup.
+///
+/// A start that is not root reads every search path. A root start reads only
+/// the system paths: the user config directory, `~/.fips.yaml` and
+/// `./fips.yaml` may be writable by another account, and would hand it the
+/// settings of a root process. Those it finds present are listed as skipped,
+/// so the start can name them. A file at a system path that root does not own,
+/// or that its group or any user can write, refuses the start, for the same
+/// reason; ownership is checked first. `stat` gives a file's owner and mode,
+/// or `None` when nothing is there; a system file it cannot look up refuses
+/// the start too, rather than being skipped.
+#[cfg(unix)]
+fn search_for(
+    euid: libc::uid_t,
+    paths: Vec<PathBuf>,
+    system: &[PathBuf],
+    stat: impl Fn(&Path) -> std::io::Result<Option<FileStat>>,
+) -> Result<Search, ConfigError> {
+    if euid != 0 {
+        return Ok(Search {
+            read: paths,
+            skipped: Vec::new(),
+        });
     }
-    let system = Config::system_paths();
-    for path in loaded.iter().filter(|path| !system.contains(path)) {
-        tracing::error!(
-            path = %path.display(),
-            "Config read from the user config directory, HOME or the working directory \
-             while running as root; another account may be able to change it. Pass \
-             --config to name the file to use"
-        );
+    let (read, user): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|p| system.contains(p));
+    for path in &read {
+        match stat(path) {
+            Ok(None) => {}
+            Ok(Some(FileStat { uid: 0, mode })) => {
+                if let Some(kind) = writable_by(mode) {
+                    return Err(ConfigError::Writable {
+                        path: path.clone(),
+                        mode,
+                        kind,
+                    });
+                }
+            }
+            Ok(Some(FileStat { uid, .. })) => {
+                return Err(ConfigError::NotRootOwned {
+                    path: path.clone(),
+                    uid,
+                });
+            }
+            Err(e) => {
+                return Err(ConfigError::ReadFile {
+                    path: path.clone(),
+                    source: e,
+                });
+            }
+        }
+    }
+    let skipped = user
+        .into_iter()
+        .filter(|p| matches!(stat(p), Ok(Some(_))))
+        .collect();
+    Ok(Search { read, skipped })
+}
+
+/// Which write bits other than the owner's are set in `mode`, as the refusal
+/// names them: group write (0o020), other write (0o002), or both. `None` when
+/// only the owner can write.
+#[cfg(unix)]
+fn writable_by(mode: u32) -> Option<&'static str> {
+    match (mode & 0o020 != 0, mode & 0o002 != 0) {
+        (true, true) => Some("group- and world-writable"),
+        (true, false) => Some("group-writable"),
+        (false, true) => Some("world-writable"),
+        (false, false) => None,
+    }
+}
+
+/// The owner and permission bits of the file at `path`, or `None` when
+/// nothing is there. A symlink is followed, so both describe its target: the
+/// file that would be read.
+#[cfg(unix)]
+fn stat_of(path: &Path) -> std::io::Result<Option<FileStat>> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(Some(FileStat {
+            uid: meta.uid(),
+            mode: meta.mode() & 0o7777,
+        })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -1281,6 +1356,24 @@ pub enum ConfigError {
 
     #[error("invalid configuration: {0}")]
     Validation(String),
+
+    #[error(
+        "{path} is owned by uid {uid}, not root: a process running as root without --config \
+         reads only config files root owns. Make root its owner, or name the file to use with \
+         --config"
+    )]
+    NotRootOwned { path: PathBuf, uid: u32 },
+
+    #[error(
+        "{path} is {kind} (mode {mode:04o}): a process running as root without --config reads \
+         only config files that only root can write. Remove the write bit with chmod 600 or \
+         chmod 640, or name the file to use with --config"
+    )]
+    Writable {
+        path: PathBuf,
+        mode: u32,
+        kind: &'static str,
+    },
 }
 
 /// Identity configuration (`node.identity.*`).
@@ -1786,11 +1879,53 @@ impl Config {
     /// 2. `~/.config/fips/fips.yaml` (user config)
     /// 3. `./fips.yaml` (loaded last, highest priority)
     ///
+    /// On Unix a process running as root reads only the system paths, and
+    /// refuses a file there that root does not own or that its group or any
+    /// user can write; see `search_for`.
+    ///
     /// Returns a tuple of (config, paths_loaded) where paths_loaded contains
     /// the paths that were successfully loaded.
     pub fn load() -> Result<(Self, Vec<PathBuf>), ConfigError> {
-        let search_paths = Self::search_paths();
-        Self::load_from_paths(&search_paths)
+        #[cfg(unix)]
+        {
+            Self::load_as(
+                // SAFETY: geteuid has no preconditions and cannot fail.
+                unsafe { libc::geteuid() },
+                Self::search_paths(),
+                &Self::system_paths(),
+                stat_of,
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            Self::load_from_paths(&Self::search_paths())
+        }
+    }
+
+    /// Load from `paths` as [`Config::load`] does for a process running
+    /// under `euid`, with `system` the system paths among them and `stat`
+    /// the file lookup `search_for` takes.
+    ///
+    /// Each config file a root start finds at a user location and does not
+    /// read is named in a warning, so a file that used to configure the node
+    /// is not dropped without a word.
+    #[cfg(unix)]
+    fn load_as(
+        euid: libc::uid_t,
+        paths: Vec<PathBuf>,
+        system: &[PathBuf],
+        stat: impl Fn(&Path) -> std::io::Result<Option<FileStat>>,
+    ) -> Result<(Self, Vec<PathBuf>), ConfigError> {
+        let search = search_for(euid, paths, system, stat)?;
+        for path in &search.skipped {
+            tracing::warn!(
+                target: "fips::config",
+                path = %path.display(),
+                "Config file not read: a root start without --config reads only \
+                 the system config. Pass this file with --config to use it"
+            );
+        }
+        Self::load_from_paths(&search.read)
     }
 
     /// Load configuration from specific paths.

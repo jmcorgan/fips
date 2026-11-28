@@ -47,13 +47,18 @@ warns at start about a `fips.yaml`, `fips.key`, `peers.allow` or
 `peers.deny` it finds there. Move the settings you need into
 `C:\ProgramData\fips\fips.yaml`.
 
-On Unix, a daemon or gateway running as root without `-c` still reads
-priorities 2 to 4: root's user config, `~/.fips.yaml` and `./fips.yaml`
-in whatever directory it was started from. Another account may be able to
-write those files, so it logs a warning naming each one it read. The
-warning is logged at ERROR, so `node.log_level` set in one of those files
-cannot hide it. The packaged services pass `-c` and are not affected. To
-start a root node by hand, pass `-c` with the config file to use.
+On Unix, a daemon or gateway running as root without `-c` reads only
+priority 1, the system config. It never reads priorities 2 to 4 (root's
+user config, `~/.fips.yaml` and `./fips.yaml` in whatever directory it was
+started from), since another account may be able to write those files,
+and names each one it finds in a warning saying it was not read. It
+refuses to start when a config file at priority 1 is not owned by
+root, naming the file and its owner, or when it is group- or
+world-writable, naming the file and its mode (`chmod 600` or `chmod 640`
+fixes it). A symlink there is judged by the file it points to. The
+packaged services pass `-c` and are not affected. To start a root node
+by hand from another file, pass `-c` with the config file to use; it is
+read as given.
 
 ### CLI Option
 
