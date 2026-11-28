@@ -74,6 +74,34 @@ pub fn truncate_name(s: &str, width: usize) -> String {
     }
 }
 
+/// Format a count to fit six cells: the plain number below a million, else
+/// three significant digits with an SI suffix (`12.3M`, `4.29G`, `18.4E` for
+/// `u64::MAX`). For a table column, where a cell clips what does not fit and a
+/// long count would read as its first few digits; a detail view shows the
+/// whole number.
+pub fn format_count(n: u64) -> String {
+    if n < 1_000_000 {
+        return n.to_string();
+    }
+    const UNITS: [&str; 5] = ["M", "G", "T", "P", "E"];
+    let mut scaled = n as f64 / 1_000_000.0;
+    let mut unit = 0;
+    // A value that rounds to 1000 at no decimals moves to the next unit, so
+    // the number before the suffix never takes four digits.
+    while scaled >= 999.5 && unit + 1 < UNITS.len() {
+        scaled /= 1000.0;
+        unit += 1;
+    }
+    let decimals = if scaled >= 99.95 {
+        0
+    } else if scaled >= 9.995 {
+        1
+    } else {
+        2
+    };
+    format!("{scaled:.decimals$}{}", UNITS[unit])
+}
+
 /// Format bytes-per-second with engineering units (B/s, KB/s, MB/s, GB/s) and 3 significant digits.
 pub fn format_throughput(bytes_per_sec: f64) -> String {
     if bytes_per_sec < 0.0 {
@@ -301,6 +329,17 @@ pub fn enrich_role(
         obj.insert("is_child".into(), Value::Bool(is_child));
     }
     peer
+}
+
+/// The first of `fields` that `entry` carries as a non-empty string, as a
+/// stable key for the entry; empty when it carries none of them.
+pub fn entry_key(entry: &Value, fields: &[&str]) -> String {
+    fields
+        .iter()
+        .filter_map(|f| entry.get(*f).and_then(|v| v.as_str()))
+        .find(|v| !v.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Tree-role group rank for a peer JSON object: parent first (0), then STP

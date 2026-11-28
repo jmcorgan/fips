@@ -11,6 +11,8 @@ mod <name>;`, so it can reach the source file's private items. They run with
   whole rather than split (which panicked), an ASCII string longer than the
   field is cut to the field width with `...`, and a string that fits the
   field by characters is returned unchanged even when it is longer in bytes.
+  `format_count` keeps every `u64` within six cells, switching from the
+  plain number to an SI suffix at a million.
 
 ## Rules
 

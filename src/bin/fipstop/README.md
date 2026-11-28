@@ -26,9 +26,12 @@ leaves them out, and for `show_listening_sockets` on the Node tab, which
 falls back to the node's control socket when the adapter does not answer;
 when the adapter cannot be reached it is skipped for the next 10 fetches.
 
-Replies are stored as JSON on `App` and drawn by `ui::draw`. Key events
-come from an input thread (`event.rs`); the one command `fipstop` sends
-that changes the daemon is `disconnect`, behind a confirmation modal.
+Replies are stored as JSON on `App` and drawn by `ui::draw`. After each
+refresh, `App::follow_selection` moves the active tab's selection back onto
+the entry it was on, by the stable key `ui::row_keys` gives each row, and
+closes the detail when that entry is gone. Key events come from an input
+thread (`event.rs`); the one command `fipstop` sends that changes the
+daemon is `disconnect`, behind a confirmation modal.
 
 ## Files
 
@@ -38,10 +41,18 @@ that changes the daemon is `disconnect`, behind a confirmation modal.
   hook that restores the terminal).
 - `app.rs`: `App`, the whole UI state: the active `Tab`, stored replies,
   selection, sort, scroll and pane focus, detail views, the disconnect
-  confirmation and the Graphs tab's mode and selection. `Tab` maps each
-  tab to its label, its group, its control command and the reply key
-  holding its rows. `Links` and `Cache` are `Tab` variants that are not in
-  `Tab::ALL`: their data is fetched for cross-references only.
+  confirmation and the Graphs tab's mode and selection. A selection is kept
+  as a row index for drawing, plus the selected entry's stable key
+  (`selected_keys`, `graph_key`), from which the index is re-derived
+  after each refresh and each change of the Transports tab's expanded
+  rows. Collapsing every transport (`c`) moves a link selection to its
+  transport. The Graphs by-peer views key a peer on its node address, not
+  its npub, because the daemon reports a disconnected peer's node address
+  in place of its npub. The peer view has no detail to close, so when its
+  peer leaves the stats history it shows the peer now at that position.
+  `Tab` maps each tab to its label, its group, its control command and the
+  reply key holding its rows. `Links` and `Cache` are `Tab` variants that
+  are not in `Tab::ALL`: their data is fetched for cross-references only.
 - `client.rs`: `ControlClient`, one request and one reply line per
   connection to a control-style socket (a Unix socket, or a TCP port on
   Windows). It checks who serves the socket before sending anything
@@ -51,8 +62,9 @@ that changes the daemon is `disconnect`, behind a confirmation modal.
   and the refresh tick into `Event`s. Its poll is bounded so `stop` can
   join it at quit before the terminal is restored.
 - `tests.rs`: tests of how `fetch_data` composes the IPv6 adapter's
-  answers, against fake Unix sockets in a temporary directory (Unix
-  only).
+  answers, and of each tab's selection and detail following its entry
+  across refreshes, against fake Unix sockets in a temporary directory
+  (Unix only).
 - `ui/`: the drawing code, one file per tab plus shared helpers and the
   render snapshot tests; its README describes it.
 
@@ -66,6 +78,10 @@ that changes the daemon is `disconnect`, behind a confirmation modal.
   root, the user's own or `fips`.
 - **Restore the terminal on every exit.** Stop the input thread before
   leaving raw mode, or stray input bytes echo onto the restored screen.
+- **A selection follows its entry, not its row.** A refresh can reorder,
+  insert or remove rows, so anything that acts on the selected entry (the
+  detail pane, the disconnect confirmation) reads it through the key
+  `ui::row_keys` gives it. A new selectable table adds its key there.
 - **Fetch failures are not fatal.** A failed `show_status` marks the
   connection disconnected in the status bar, and a failed panel or
   cross-reference query leaves that panel empty or ungrouped; the loop

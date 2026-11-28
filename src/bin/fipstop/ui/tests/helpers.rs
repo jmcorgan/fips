@@ -25,3 +25,20 @@ fn truncate_hex_leaves_a_string_that_fits_the_field_by_characters_unchanged() {
     let s = format!("{}\u{e9}", "a".repeat(23));
     assert_eq!(truncate_hex(&s, 24), s);
 }
+
+#[test]
+fn format_count_keeps_every_u64_within_six_cells() {
+    assert_eq!(format_count(0), "0");
+    assert_eq!(format_count(999_999), "999999");
+    assert_eq!(format_count(1_000_000), "1.00M");
+    assert_eq!(format_count(12_345_678), "12.3M");
+    assert_eq!(format_count(123_456_789), "123M");
+    assert_eq!(format_count(999_999_999), "1.00G");
+    assert_eq!(format_count(4_294_967_296), "4.29G");
+    assert_eq!(format_count(u64::MAX), "18.4E");
+    for shift in 0..64 {
+        for n in [1u64 << shift, (1u64 << shift) - 1, u64::MAX >> shift] {
+            assert!(format_count(n).len() <= 6, "{n} -> {}", format_count(n));
+        }
+    }
+}

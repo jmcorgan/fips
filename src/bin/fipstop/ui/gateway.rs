@@ -152,14 +152,34 @@ fn draw_summary(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(gauge, chunks[1]);
 }
 
-fn draw_mappings(frame: &mut Frame, app: &mut App, area: Rect) {
-    let mappings = app
-        .gateway_mappings
+/// The gateway's mappings, in the order the table shows them.
+fn get_mappings(app: &App) -> Vec<serde_json::Value> {
+    app.gateway_mappings
         .as_ref()
         .and_then(|v| v.get("mappings"))
         .and_then(|v| v.as_array())
         .cloned()
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The stable key of each mapping row, in display order: its virtual IP and
+/// the node it maps to, since a released virtual IP can be handed to another
+/// node.
+pub(super) fn row_keys(app: &App) -> Vec<String> {
+    get_mappings(app)
+        .iter()
+        .map(|m| {
+            format!(
+                "{} {}",
+                helpers::str_field(m, "virtual_ip"),
+                helpers::str_field(m, "node_addr")
+            )
+        })
+        .collect()
+}
+
+fn draw_mappings(frame: &mut Frame, app: &mut App, area: Rect) {
+    let mappings = get_mappings(app);
 
     let row_count = mappings.len();
 

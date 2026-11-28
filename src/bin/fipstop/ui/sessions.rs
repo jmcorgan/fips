@@ -25,6 +25,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// The stable key of each session row, in display order: its remote
+/// address.
+pub(super) fn row_keys(app: &App) -> Vec<String> {
+    get_sessions(app)
+        .iter()
+        .map(|s| helpers::entry_key(s, &["remote_addr"]))
+        .collect()
+}
+
 fn get_sessions(app: &App) -> Vec<serde_json::Value> {
     app.data
         .get(&Tab::Sessions)

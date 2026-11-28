@@ -2022,3 +2022,101 @@ fn the_state_column_is_right_aligned() {
     assert_eq!(end_of("up"), end_of("absent"));
     assert_eq!(end_of("up"), end_of("State"));
 }
+
+/// The Transports table's Tx and Rx columns show a packet count past seven
+/// digits as a whole value.
+///
+/// The columns are seven cells wide, and a table cell clips what does not
+/// fit, so a busy transport's ten-millionth packet used to read as its first
+/// seven digits: 123456789 showed as `1234567`, a number a hundred times too
+/// small. Counts that large are routine for a node that has been up a day.
+#[test]
+fn transports_tx_and_rx_show_a_large_packet_count_whole() {
+    let data = json!({
+        "transports": [{
+            "transport_id": 1, "type": "udp", "state": "up", "mtu": 1472,
+            "local_addr": "0.0.0.0:2121",
+            "stats": { "packets_sent": 123456789u64, "packets_recv": 4294967296u64 }
+        }]
+    });
+    let mut app = app_with(Tab::Transports, data);
+    let buf = testkit::render(120, 20, |frame, area| {
+        super::transports::draw(frame, &mut app, area);
+    });
+
+    let rows = testkit::lines(&buf);
+    let row = rows.iter().find(|r| r.contains("0.0.0.0:2121")).unwrap();
+    assert!(
+        !row.contains("1234567"),
+        "Tx clipped to its first digits: {row:?}"
+    );
+    assert!(
+        !row.contains("4294967"),
+        "Rx clipped to its first digits: {row:?}"
+    );
+    assert!(row.contains("123M"), "Tx: {row:?}");
+    assert!(row.contains("4.29G"), "Rx: {row:?}");
+    // Each value still sits under its header.
+    let col_of = |needle: &str| testkit::find(&buf, needle).map(|(x, _)| x);
+    assert_eq!(col_of("Tx"), col_of("123M"));
+    assert_eq!(col_of("Rx"), col_of("4.29G"));
+}
+
+/// The Peers table's packet columns show a count past nine digits as a whole
+/// value, rather than clipping it to its first nine digits.
+#[test]
+fn peers_packet_columns_show_a_large_count_whole() {
+    let data = json!({
+        "peers": [{
+            "display_name": "alice", "npub": "npub1alice",
+            "is_parent": false, "is_child": false,
+            "transport_type": "udp", "transport_addr": "10.0.0.2:2121",
+            "mmp": { "srtt_ms": 12.0, "lqi": 1.10 },
+            "stats": { "packets_sent": 1234567890u64, "packets_recv": u64::MAX }
+        }]
+    });
+    let buf = peers_buf(data, None);
+
+    let rows = testkit::lines(&buf);
+    let row = rows.iter().find(|r| r.contains("alice")).unwrap();
+    assert!(!row.contains("123456789"), "Pkts Tx clipped: {row:?}");
+    assert!(!row.contains("184467440"), "Pkts Rx clipped: {row:?}");
+    assert!(row.contains("1.23G"), "Pkts Tx: {row:?}");
+    assert!(row.contains("18.4E"), "Pkts Rx: {row:?}");
+    let col_of = |needle: &str| testkit::find(&buf, needle).map(|(x, _)| x);
+    assert_eq!(col_of("Pkts Tx"), col_of("1.23G"));
+    assert_eq!(col_of("Pkts Rx"), col_of("18.4E"));
+}
+
+/// The Graphs by-peer list keeps its columns when a peer's name is longer
+/// than the name field.
+///
+/// A host-map hostname or a configured alias can run past the 18-column
+/// name field; padded with a bare `{:<18}` it pushed that row's unit, min,
+/// max, last and n columns right of everyone else's.
+#[test]
+fn graphs_by_peer_columns_stay_aligned_with_a_long_peer_name() {
+    let data = json!({
+        "metric": "srtt_ms",
+        "peers": [
+            { "display_name": "gateway-west-lab-01.home", "values": [1.0, 2.0, 3.0] },
+            { "display_name": "bob", "values": [1.0, 2.0, 3.0] }
+        ]
+    });
+    let mut app = app_with(Tab::Graphs, data);
+    app.graphs_mode = crate::app::GraphsMode::MetricByPeer;
+    let buf = testkit::render(120, 24, |frame, area| {
+        super::graphs::draw(frame, &mut app, area);
+    });
+
+    // The selected row carries a one-cell multibyte cursor glyph, so count
+    // characters, not bytes, to get a cell column.
+    let rows = testkit::lines(&buf);
+    let col = |name: &str, label: &str| {
+        let row = rows.iter().find(|r| r.contains(name)).unwrap();
+        let byte = row.find(label).unwrap();
+        row[..byte].chars().count()
+    };
+    assert_eq!(col("gateway-west", "min "), col("bob", "min "));
+    assert_eq!(col("gateway-west", "n="), col("bob", "n="));
+}

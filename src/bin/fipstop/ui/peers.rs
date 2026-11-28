@@ -12,7 +12,7 @@ use crate::app::{App, Tab};
 use super::helpers;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    let peers = get_peers_sorted(app);
+    let peers = sorted(app);
     let row_count = peers.len();
 
     if app.detail_view.is_some() {
@@ -27,10 +27,20 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// The stable key of each peer row, in display order: its npub, or its node
+/// address when the row has no npub.
+pub(super) fn row_keys(app: &App) -> Vec<String> {
+    sorted(app)
+        .iter()
+        .map(|p| helpers::entry_key(p, &["npub", "node_addr"]))
+        .collect()
+}
+
 /// Get peers grouped by role (parent -> STP children -> other), and within
 /// each group sorted by LQI ascending (best first). Peers without LQI sort
-/// last within their group.
-fn get_peers_sorted(app: &App) -> Vec<serde_json::Value> {
+/// last within their group. This is the displayed order the Peers
+/// selection indexes, which the disconnect confirmation also reads.
+pub(crate) fn sorted(app: &App) -> Vec<serde_json::Value> {
     let mut peers = app
         .data
         .get(&Tab::Peers)
@@ -152,8 +162,8 @@ fn draw_table(
         let lqi = helpers::nested_f64(peer, "mmp", "lqi", 2);
         let eff_depth = helpers::opt_f64_field(peer, "effective_depth", 2);
         let goodput = helpers::nested_throughput(peer, "mmp", "goodput_bps");
-        let pkts_tx = helpers::nested_u64(peer, "stats", "packets_sent");
-        let pkts_rx = helpers::nested_u64(peer, "stats", "packets_recv");
+        let pkts_tx = nested_count(peer, "packets_sent");
+        let pkts_rx = nested_count(peer, "packets_recv");
 
         // Tree role colorization
         let row_style = if is_parent {
@@ -216,7 +226,7 @@ fn draw_table(
         Constraint::Length(6),  // LQI
         Constraint::Length(6),  // EffD
         Constraint::Length(10), // Goodput
-        Constraint::Length(9),  // Pkts Tx
+        Constraint::Length(9),  // Pkts Tx: at most six cells (`format_count`)
         Constraint::Length(9),  // Pkts Rx
     ];
 
@@ -258,6 +268,15 @@ fn draw_table(
             &mut scrollbar_state,
         );
     }
+}
+
+/// A `stats` counter of a peer row, compacted to fit its column, or `-`.
+fn nested_count(peer: &serde_json::Value, key: &str) -> String {
+    peer.get("stats")
+        .and_then(|s| s.get(key))
+        .and_then(|v| v.as_u64())
+        .map(helpers::format_count)
+        .unwrap_or_else(|| "-".into())
 }
 
 /// `type/addr` from the two keys of `value`, either alone when the other is

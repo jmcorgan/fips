@@ -68,6 +68,34 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// The stable key of each tree row, in display order: `transport <id>` for
+/// a transport and `link <id>` for a link nested under one.
+pub(super) fn row_keys(app: &App) -> Vec<String> {
+    let transports = get_transports(app);
+    let links = get_links(app);
+    build_tree_rows(&transports, &links, app)
+        .iter()
+        .map(|row| match row {
+            TreeRow::Transport { transport_id, .. } => format!("transport {transport_id}"),
+            TreeRow::Link { index, .. } => {
+                format!("link {}", helpers::u64_field(&links[*index], "link_id"))
+            }
+        })
+        .collect()
+}
+
+/// The row key of the transport a `link <id>` row key sits under, or `None`
+/// when `key` is not a link's or that link is no longer listed.
+pub(super) fn parent_key(app: &App, key: &str) -> Option<String> {
+    let id = key.strip_prefix("link ")?;
+    let tid = get_links(app)
+        .iter()
+        .find(|l| helpers::u64_field(l, "link_id") == id)?
+        .get("transport_id")?
+        .as_u64()?;
+    Some(format!("transport {tid}"))
+}
+
 fn get_transports(app: &App) -> Vec<serde_json::Value> {
     app.data
         .get(&Tab::Transports)
@@ -271,13 +299,13 @@ fn draw_table(
                     .get("stats")
                     .and_then(|s| s.get("packets_sent").or_else(|| s.get("frames_sent")))
                     .and_then(|v| v.as_u64())
-                    .map(|n| n.to_string())
+                    .map(helpers::format_count)
                     .unwrap_or_else(|| "-".into());
                 let rx = t
                     .get("stats")
                     .and_then(|s| s.get("packets_recv").or_else(|| s.get("frames_recv")))
                     .and_then(|v| v.as_u64())
-                    .map(|n| n.to_string())
+                    .map(helpers::format_count)
                     .unwrap_or_else(|| "-".into());
 
                 // Colour follows bindability, not lifecycle: an absent
@@ -420,7 +448,7 @@ fn draw_table(
         // so an overflow reads as `onnected` rather than as a truncation.
         Constraint::Length(10), // State, right-aligned
         Constraint::Min(10),    // Peer — takes the slack
-        Constraint::Length(7),  // Tx
+        Constraint::Length(7),  // Tx: a packet count, at most six cells (`format_count`)
         Constraint::Length(7),  // Rx
     ];
 
