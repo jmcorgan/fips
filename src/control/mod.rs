@@ -20,7 +20,7 @@ pub mod snapshot;
 use crate::config::ControlConfig;
 use protocol::{Request, Response};
 use read_handle::{ControlReadHandle, snapshot_dispatch};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, info, warn};
 
@@ -53,7 +53,10 @@ where
     let read_result = tokio::time::timeout(IO_TIMEOUT, async {
         let mut total = 0usize;
         loop {
-            let n = buf_reader.read_line(&mut line).await?;
+            // Bound each read so a request with no newline is never buffered
+            // past one byte over the cap.
+            let limit = (MAX_REQUEST_SIZE + 1 - total) as u64;
+            let n = (&mut buf_reader).take(limit).read_line(&mut line).await?;
             if n == 0 {
                 break; // EOF
             }
@@ -344,3 +347,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/request_bound.rs"]
+mod bound_tests;

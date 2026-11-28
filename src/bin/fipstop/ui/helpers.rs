@@ -46,11 +46,14 @@ pub fn u64_field(data: &Value, key: &str) -> String {
 }
 
 /// Truncate a hex string to the given length, adding "..." if truncated.
+/// Counts and cuts by `char`, as `truncate_name` does, so a non-ASCII
+/// character at the cut is kept whole rather than split.
 pub fn truncate_hex(s: &str, max_len: usize) -> String {
-    if s.len() <= max_len {
+    if s.chars().count() <= max_len {
         s.to_string()
     } else {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
+        let head: String = s.chars().take(max_len.saturating_sub(3)).collect();
+        format!("{head}...")
     }
 }
 
@@ -410,3 +413,7 @@ pub fn nested_f64_array(data: &Value, outer: &str, inner: &str) -> Vec<f64> {
         .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "tests/helpers.rs"]
+mod tests;

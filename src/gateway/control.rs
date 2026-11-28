@@ -9,7 +9,7 @@ use crate::control::protocol::{Request, Response};
 use crate::gateway::pool::{MappingInfo, MappingState, PoolStatus};
 use std::path::PathBuf;
 use std::time::Instant;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
@@ -106,7 +106,10 @@ impl GatewayControlSocket {
         let read_result = tokio::time::timeout(IO_TIMEOUT, async {
             let mut total = 0usize;
             loop {
-                let n = buf_reader.read_line(&mut line).await?;
+                // Bound each read so a request with no newline is never buffered
+                // past one byte over the cap.
+                let limit = (MAX_REQUEST_SIZE + 1 - total) as u64;
+                let n = (&mut buf_reader).take(limit).read_line(&mut line).await?;
                 if n == 0 {
                     break;
                 }
@@ -393,3 +396,7 @@ mod tests {
         assert!(mappings.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "tests/control.rs"]
+mod bound_tests;
