@@ -12,7 +12,12 @@ mod <name>;`, so it can reach the source file's private items. They run with
   field is cut to the field width with `...`, and a string that fits the
   field by characters is returned unchanged even when it is longer in bytes.
   `format_count` keeps every `u64` within six cells, switching from the
-  plain number to an SI suffix at a million.
+  plain number to an SI suffix at a million, and `format_quality` keeps a
+  quality index within six cells, with two decimals below 1000 and a
+  rounded whole number from there. `fit_columns` keeps every column that
+  fits, takes the rest by rank, passing over one that does not fit, and
+  always keeps rank 0. `ellipsize` marks a cut value with an ellipsis and
+  leaves one that fits unchanged.
 
 ## Rules
 

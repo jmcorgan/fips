@@ -192,6 +192,54 @@ fn draw_table(
     // to find, and the detail pane carries them in full.
     let narrow = area.width < NARROW_TABLE_WIDTH;
 
+    // Every identifying column is fixed-width and packed against the left
+    // edge; `Peer` takes the slack. The first column used to be `Min`, which
+    // meant it absorbed all spare width and shoved Instance and Bound-to into
+    // the middle of the terminal, away from the names an operator is scanning.
+    //
+    // It is sized for the widest label that lives in it — a link's
+    // `  └─ Out` — rather than for a full MAC, because the address moved to
+    // `Bound to` where it belongs. `Bound to` is sized for a MAC (17), which
+    // also covers every netdev name and socket address that shares it.
+    // Narrow: the same columns, sized down to what still reads. The first
+    // keeps 16, its header's width, which also holds `▶ tor(socks5)`;
+    // Instance keeps 18 because `mesh0 (optional)` is 16 and the marker is
+    // the point; `Bound to` keeps 17 because that is a full MAC.
+    let widths: &[Constraint] = if narrow {
+        &[
+            Constraint::Length(16), // Transport / Link
+            Constraint::Length(18), // Instance, plus "(optional)"
+            Constraint::Length(17), // Bound to: a full MAC
+            Constraint::Length(9),  // State, right-aligned
+            Constraint::Min(6),     // Peer — takes the slack
+        ]
+    } else {
+        &FULL_WIDTHS
+    };
+
+    const FULL_WIDTHS: [Constraint; 7] = [
+        Constraint::Length(18), // Transport / Link
+        Constraint::Length(20), // Instance, plus "(optional)" where it applies
+        Constraint::Length(18), // Bound to: netdev, socket addr, onion, MAC
+        // Wide enough for the longest value that lands here — `connected` (9)
+        // and `binding` — because a right-aligned cell clips from the LEFT,
+        // so an overflow reads as `onnected` rather than as a truncation.
+        Constraint::Length(10), // State, right-aligned
+        Constraint::Min(10),    // Peer — takes the slack
+        Constraint::Length(7),  // Tx: a packet count, at most six cells (`format_count`)
+        Constraint::Length(7),  // Rx
+    ];
+
+    // The width each column gets, so a value longer than its column is cut
+    // with an ellipsis rather than clipped without a sign. The selection
+    // column is counted only when a row is selected, as the table counts it.
+    let selected = app
+        .table_states
+        .get(&Tab::Transports)
+        .and_then(|s| s.selected());
+    let chrome = if selected.is_some() { 4 } else { 2 };
+    let cells = helpers::column_widths(widths, area.width.saturating_sub(chrome));
+
     let mut header_cells = vec![
         Cell::from("Transport / Link"),
         Cell::from("Instance"),
@@ -336,9 +384,9 @@ fn draw_table(
 
                 table_row(
                     vec![
-                        Cell::from(label),
-                        Cell::from(instance),
-                        Cell::from(bound_to),
+                        Cell::from(helpers::ellipsize(&label, cells[0])),
+                        Cell::from(helpers::ellipsize(&instance, cells[1])),
+                        Cell::from(helpers::ellipsize(&bound_to, cells[2])),
                         Cell::from(Line::from(state.to_string()).alignment(Alignment::Right)),
                         Cell::from(""),
                         Cell::from(tx),
@@ -361,16 +409,16 @@ fn draw_table(
                     "Inbound" => "In",
                     other => other,
                 };
-                // Wide enough to render a full MAC (~17) or `hci0/MAC`
-                // (~22) without chopping mid-octet; the link detail view
-                // shows the untruncated address.
+                // Cut with `...` to the `Bound to` column, which holds a
+                // full MAC (17); a longer address such as `hci0/MAC` shows
+                // that it was cut, and the link detail view shows it whole.
                 // The remote address goes in `Bound to`, not in the label. A
                 // link is bound to a remote endpoint exactly as a transport is
                 // bound to a netdev or a socket — same question, same column —
                 // and keeping a full MAC out of the first column is what lets
                 // the three left columns sit against the left edge instead of
                 // being pushed right by the widest link row.
-                let addr = helpers::truncate_hex(helpers::str_field(link, "remote_addr"), 24);
+                let addr = helpers::truncate_hex(helpers::str_field(link, "remote_addr"), cells[2]);
                 let label = format!("  {tree_char} {dir_short}");
 
                 let state = helpers::str_field(link, "state");
@@ -394,7 +442,7 @@ fn draw_table(
                         Cell::from(""),
                         Cell::from(addr),
                         Cell::from(Line::from(state.to_string()).alignment(Alignment::Right)),
-                        Cell::from(peer_name),
+                        Cell::from(helpers::ellipsize(&peer_name, cells[4])),
                         Cell::from(""),
                         Cell::from(""),
                     ],
@@ -414,43 +462,6 @@ fn draw_table(
     } else {
         format!(" Transports ({transport_count}) ")
     };
-
-    // Every identifying column is fixed-width and packed against the left
-    // edge; `Peer` takes the slack. The first column used to be `Min`, which
-    // meant it absorbed all spare width and shoved Instance and Bound-to into
-    // the middle of the terminal, away from the names an operator is scanning.
-    //
-    // It is sized for the widest label that lives in it — a link's
-    // `  └─ Out` — rather than for a full MAC, because the address moved to
-    // `Bound to` where it belongs. `Bound to` is sized for a MAC (17), which
-    // also covers every netdev name and socket address that shares it.
-    // Narrow: the same columns, sized down to what still reads. Instance keeps
-    // 18 because `mesh0 (optional)` is 16 and the marker is the point; `Bound
-    // to` keeps 17 because that is a full MAC.
-    let widths: &[Constraint] = if narrow {
-        &[
-            Constraint::Length(12), // Transport / Link
-            Constraint::Length(18), // Instance, plus "(optional)"
-            Constraint::Length(17), // Bound to: a full MAC
-            Constraint::Length(9),  // State, right-aligned
-            Constraint::Min(6),     // Peer — takes the slack
-        ]
-    } else {
-        &FULL_WIDTHS
-    };
-
-    const FULL_WIDTHS: [Constraint; 7] = [
-        Constraint::Length(18), // Transport / Link
-        Constraint::Length(20), // Instance, plus "(optional)" where it applies
-        Constraint::Length(18), // Bound to: netdev, socket addr, onion, MAC
-        // Wide enough for the longest value that lands here — `connected` (9)
-        // and `binding` — because a right-aligned cell clips from the LEFT,
-        // so an overflow reads as `onnected` rather than as a truncation.
-        Constraint::Length(10), // State, right-aligned
-        Constraint::Min(10),    // Peer — takes the slack
-        Constraint::Length(7),  // Tx: a packet count, at most six cells (`format_count`)
-        Constraint::Length(7),  // Rx
-    ];
 
     let table = Table::new(rows, widths.to_vec())
         .header(header)

@@ -550,6 +550,40 @@ fn the_gateway_selection_follows_its_mapping_when_one_is_inserted_above_it() {
     assert!(selected(&rows), "{}", rows.join("\n"));
 }
 
+#[test]
+fn the_gateway_detail_shows_its_mapping_and_closes_when_the_mapping_goes_away() {
+    let rt = runtime();
+    let node = json!({"show_status": {"npub": "npub1node"}});
+    let before = Snapshot::new(
+        &rt,
+        node.clone(),
+        json!({
+            "show_gateway": {"pool_total": 10, "pool_allocated": 2},
+            "show_mappings": {"mappings": [mapping("100.64.0.1", "a1"), mapping("100.64.0.2", "b2")]},
+        }),
+    );
+    let after = Snapshot::new(
+        &rt,
+        node,
+        json!({
+            "show_gateway": {"pool_total": 10, "pool_allocated": 1},
+            "show_mappings": {"mappings": [mapping("100.64.0.2", "b2")]},
+        }),
+    );
+
+    let mut app = opened(&rt, Tab::Gateway, &before);
+    app.select_next();
+    app.open_detail();
+    let rows = screen(&mut app);
+    assert!(shows(&rows, "Mapping Detail"), "{}", rows.join("\n"));
+    assert!(shows(&rows, "Node Addr: a1"), "{}", rows.join("\n"));
+
+    after.refresh(&rt, &mut app);
+    let rows = screen(&mut app);
+    assert!(app.detail_view.is_none(), "{}", rows.join("\n"));
+    assert!(!shows(&rows, "Mapping Detail"), "{}", rows.join("\n"));
+}
+
 /// A `show_stats_history_all_peers` row for the peer at `node_addr`.
 fn peer_series(name: &str, node_addr: &str) -> Value {
     json!({"node_addr": node_addr, "display_name": name, "is_active": true, "values": [1.0, 2.0, 3.0]})

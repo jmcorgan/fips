@@ -1,3 +1,4 @@
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders};
@@ -63,14 +64,91 @@ pub fn truncate_hex(s: &str, max_len: usize) -> String {
 /// name can't push past its column and butt against the next label. Counts and
 /// pads by `char`, which is correct for the ASCII/BMP names the daemon emits.
 pub fn truncate_name(s: &str, width: usize) -> String {
-    let len = s.chars().count();
-    if len <= width {
-        format!("{s:<width$}")
+    format!("{:<width$}", ellipsize(s, width))
+}
+
+/// `s` cut to at most `width` characters, its last kept character replaced
+/// by an ellipsis when it was cut, and not padded. For a table cell, which
+/// would otherwise clip a long value without showing that it did.
+pub fn ellipsize(s: &str, width: usize) -> String {
+    if s.chars().count() <= width {
+        s.to_string()
     } else if width <= 1 {
         "\u{2026}".chars().take(width).collect()
     } else {
         let head: String = s.chars().take(width - 1).collect();
         format!("{head}\u{2026}")
+    }
+}
+
+/// The cells a bordered table loses to its frame: a border on each side and
+/// the two-cell `▶ ` selection column. The selection column is counted
+/// whether or not a row is selected, so the columns `fit_columns` keeps do not
+/// change when the user selects a row.
+pub const TABLE_CHROME: u16 = 4;
+
+/// The indices, in order, of the columns of a table that fit in `width`
+/// cells. Columns are taken in `ranks` order, lowest rank first, and each is
+/// kept if its minimum width and a one-cell gap still fit; a column of rank 0
+/// is always kept. When every column fits, every column is kept, so a wide
+/// terminal shows the full table, and a narrow one keeps the columns that
+/// matter most whole rather than letting the layout shrink and clip all of
+/// them.
+pub fn fit_columns(widths: &[Constraint], ranks: &[u8], width: u16) -> Vec<usize> {
+    let min = |c: &Constraint| match *c {
+        Constraint::Length(n) | Constraint::Min(n) => n,
+        _ => 0,
+    };
+    let mut order: Vec<usize> = (0..widths.len()).collect();
+    order.sort_by_key(|&i| ranks[i]);
+    let mut kept: Vec<usize> = Vec::new();
+    let mut used: u16 = 0;
+    for i in order {
+        let gap = u16::from(!kept.is_empty());
+        let need = used.saturating_add(gap).saturating_add(min(&widths[i]));
+        if ranks[i] == 0 || need <= width {
+            kept.push(i);
+            used = need;
+        }
+    }
+    kept.sort_unstable();
+    kept
+}
+
+/// The items of `items` at the indices in `kept`, in order: a row's cells,
+/// or a table's widths, cut to the columns `fit_columns` kept.
+pub fn pick<T>(items: Vec<T>, kept: &[usize]) -> Vec<T> {
+    items
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| kept.contains(i))
+        .map(|(_, item)| item)
+        .collect()
+}
+
+/// The width each column of a table gets in `width` cells, laid out as
+/// `ratatui`'s `Table` lays them out (start-aligned, one-cell gaps), so a
+/// cell's value can be cut to its column with an ellipsis rather than
+/// clipped.
+pub fn column_widths(widths: &[Constraint], width: u16) -> Vec<usize> {
+    Layout::horizontal(widths.to_vec())
+        .flex(Flex::Start)
+        .spacing(1)
+        .split(Rect::new(0, 0, width, 1))
+        .iter()
+        .map(|r| usize::from(r.width))
+        .collect()
+}
+
+/// A quality index (LQI or SQI) for a six-cell table column: two decimals
+/// below 1000, then the value rounded to a whole number, with an SI suffix
+/// from a million (`format_count`). A cell clips what does not fit, so two
+/// decimals at 1000 or more lost the last digit without showing it.
+pub fn format_quality(v: f64) -> String {
+    if v < 999.995 {
+        format!("{v:.2}")
+    } else {
+        format_count(v.round() as u64)
     }
 }
 
@@ -193,6 +271,16 @@ pub fn nested_f64(data: &Value, outer: &str, inner: &str, decimals: usize) -> St
         .and_then(|o| o.get(inner))
         .and_then(|v| v.as_f64())
         .map(|n| format!("{:.prec$}", n, prec = decimals))
+        .unwrap_or_else(|| "-".into())
+}
+
+/// Get a nested quality index (LQI or SQI) formatted for a table column by
+/// `format_quality`, or `-` when absent.
+pub fn nested_quality(data: &Value, outer: &str, inner: &str) -> String {
+    data.get(outer)
+        .and_then(|o| o.get(inner))
+        .and_then(|v| v.as_f64())
+        .map(format_quality)
         .unwrap_or_else(|| "-".into())
 }
 

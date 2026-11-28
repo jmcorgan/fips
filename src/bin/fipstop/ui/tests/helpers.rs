@@ -42,3 +42,50 @@ fn format_count_keeps_every_u64_within_six_cells() {
         }
     }
 }
+
+#[test]
+fn format_quality_keeps_two_decimals_below_1000_and_rounds_from_there() {
+    assert_eq!(format_quality(1.05), "1.05");
+    assert_eq!(format_quality(999.99), "999.99");
+    assert_eq!(format_quality(999.995), "1000");
+    assert_eq!(format_quality(1000.0), "1000");
+    assert_eq!(format_quality(2100.75), "2101");
+    assert_eq!(format_quality(999_999.0), "999999");
+    assert_eq!(format_quality(1.0e9), "1.00G");
+    for v in [
+        0.0,
+        99.99,
+        999.99,
+        1000.0,
+        10_100.0,
+        999_999.4,
+        1.0e12,
+        f64::MAX,
+    ] {
+        assert!(format_quality(v).len() <= 6, "{v} -> {}", format_quality(v));
+    }
+}
+
+#[test]
+fn fit_columns_keeps_every_column_that_fits_and_drops_by_rank_otherwise() {
+    use ratatui::layout::Constraint::{Length, Min};
+    let widths = [Min(10), Length(5), Length(9), Length(3)];
+    let ranks = [0, 1, 2, 3];
+    // 10 + 5 + 9 + 3 and three gaps.
+    assert_eq!(fit_columns(&widths, &ranks, 30), vec![0, 1, 2, 3]);
+    // Rank 3 is the first to go.
+    assert_eq!(fit_columns(&widths, &ranks, 29), vec![0, 1, 2]);
+    // Rank 2 does not fit; rank 3, after it, still does.
+    assert_eq!(fit_columns(&widths, &ranks, 20), vec![0, 1, 3]);
+    assert_eq!(fit_columns(&widths, &ranks, 16), vec![0, 1]);
+    // A rank 0 column is kept even where it does not fit.
+    assert_eq!(fit_columns(&widths, &ranks, 4), vec![0]);
+}
+
+#[test]
+fn ellipsize_marks_a_cut_and_leaves_a_value_that_fits() {
+    assert_eq!(ellipsize("alice", 5), "alice");
+    assert_eq!(ellipsize("alice", 4), "ali\u{2026}");
+    assert_eq!(ellipsize("alice", 1), "\u{2026}");
+    assert_eq!(ellipsize("alice", 0), "");
+}

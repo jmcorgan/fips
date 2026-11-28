@@ -74,6 +74,47 @@ pub(crate) fn sorted(app: &App) -> Vec<serde_json::Value> {
     peers
 }
 
+/// The table's columns, in order.
+const HEADERS: [&str; 11] = [
+    "Name",
+    "Npub",
+    "Transport",
+    "Dir",
+    "SRTT",
+    "Loss",
+    "LQI",
+    "EffD",
+    "Goodput",
+    "Pkts Tx",
+    "Pkts Rx",
+];
+
+const WIDTHS: [Constraint; 11] = [
+    Constraint::Min(20),    // Name (wide enough for the group labels)
+    Constraint::Length(20), // Npub (truncated; full form in the detail view)
+    Constraint::Min(20),    // Transport
+    Constraint::Length(4),  // Dir
+    Constraint::Length(8),  // SRTT
+    Constraint::Length(7),  // Loss
+    Constraint::Length(6),  // LQI: at most six cells (`format_quality`)
+    Constraint::Length(6),  // EffD
+    Constraint::Length(10), // Goodput
+    Constraint::Length(9),  // Pkts Tx: at most six cells (`format_count`)
+    Constraint::Length(9),  // Pkts Rx
+];
+
+/// The order columns are kept in when the table is narrower than all of
+/// them (`helpers::fit_columns`), lowest first. The name identifies the
+/// peer. LQI is the order the table is sorted in and sums up the link,
+/// then come the metrics it is made of and goodput. Direction and
+/// effective depth are short. The transport's address rarely fits a narrow
+/// column, and the packet counts and the npub repeat what the detail pane
+/// shows whole, the npub naming the same peer the name does.
+const RANKS: [u8; 11] = [0, 10, 7, 5, 2, 3, 1, 6, 4, 8, 9];
+
+/// Index of the Npub column in `HEADERS`.
+const NPUB: usize = 1;
+
 fn draw_table(
     frame: &mut Frame,
     app: &mut App,
@@ -81,20 +122,24 @@ fn draw_table(
     peers: &[serde_json::Value],
     row_count: usize,
 ) {
-    let header = Row::new(vec![
-        Cell::from("Name"),
-        Cell::from("Npub"),
-        Cell::from("Transport"),
-        Cell::from("Dir"),
-        Cell::from("SRTT"),
-        Cell::from("Loss"),
-        Cell::from("LQI"),
-        Cell::from("EffD"),
-        Cell::from("Goodput"),
-        Cell::from("Pkts Tx"),
-        Cell::from("Pkts Rx"),
-    ])
-    .style(
+    let kept = helpers::fit_columns(
+        &WIDTHS,
+        &RANKS,
+        area.width.saturating_sub(helpers::TABLE_CHROME),
+    );
+    let widths = helpers::pick(WIDTHS.to_vec(), &kept);
+    // A name or transport longer than its column is cut with an ellipsis,
+    // rather than clipped without a sign. The selection column is counted
+    // only when a row is selected, as the table counts it.
+    let peer_sel = app.table_states.get(&Tab::Peers).and_then(|s| s.selected());
+    let chrome = if peer_sel.is_some() { 4 } else { 2 };
+    let cells = helpers::column_widths(&widths, area.width.saturating_sub(chrome));
+    let cell_width = |col: usize| kept.iter().position(|&k| k == col).map_or(0, |i| cells[i]);
+    let (name_width, transport_width) = (cell_width(0), cell_width(2));
+    let path_widths = (name_width, cell_width(NPUB), transport_width);
+    let show_npub = kept.contains(&NPUB);
+
+    let header = Row::new(helpers::pick(HEADERS.map(Cell::from).to_vec(), &kept)).style(
         Style::default()
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD),
@@ -159,7 +204,7 @@ fn draw_table(
             .unwrap_or("-");
         let srtt = helpers::nested_f64(peer, "mmp", "srtt_ms", 1);
         let loss = helpers::nested_f64_prefer(peer, "mmp", "smoothed_loss", "loss_rate", 3);
-        let lqi = helpers::nested_f64(peer, "mmp", "lqi", 2);
+        let lqi = helpers::nested_quality(peer, "mmp", "lqi");
         let eff_depth = helpers::opt_f64_field(peer, "effective_depth", 2);
         let goodput = helpers::nested_throughput(peer, "mmp", "goodput_bps");
         let pkts_tx = nested_count(peer, "packets_sent");
@@ -184,19 +229,22 @@ fn draw_table(
 
         peer_display_idx.push(rows.len());
         rows.push(
-            Row::new(vec![
-                Cell::from(name.to_string()),
-                Cell::from(helpers::truncate_hex(npub, 18)),
-                Cell::from(transport),
-                Cell::from(dir.to_string()),
-                Cell::from(srtt),
-                Cell::from(loss),
-                Cell::from(lqi),
-                Cell::from(eff_depth),
-                Cell::from(goodput),
-                Cell::from(pkts_tx),
-                Cell::from(pkts_rx),
-            ])
+            Row::new(helpers::pick(
+                vec![
+                    Cell::from(helpers::ellipsize(name, name_width)),
+                    Cell::from(helpers::truncate_hex(npub, 18)),
+                    Cell::from(helpers::ellipsize(&transport, transport_width)),
+                    Cell::from(dir.to_string()),
+                    Cell::from(srtt),
+                    Cell::from(loss),
+                    Cell::from(lqi),
+                    Cell::from(eff_depth),
+                    Cell::from(goodput),
+                    Cell::from(pkts_tx),
+                    Cell::from(pkts_rx),
+                ],
+                &kept,
+            ))
             .style(row_style),
         );
 
@@ -211,24 +259,10 @@ fn draw_table(
                 } else {
                     "├─"
                 };
-                rows.push(path_row(path, branch));
+                rows.push(path_row(path, branch, &kept, show_npub, path_widths));
             }
         }
     }
-
-    let widths = [
-        Constraint::Min(20),    // Name (wide enough for the group labels)
-        Constraint::Length(20), // Npub (truncated; full form in the detail view)
-        Constraint::Min(20),    // Transport
-        Constraint::Length(4),  // Dir
-        Constraint::Length(8),  // SRTT
-        Constraint::Length(7),  // Loss
-        Constraint::Length(6),  // LQI
-        Constraint::Length(6),  // EffD
-        Constraint::Length(10), // Goodput
-        Constraint::Length(9),  // Pkts Tx: at most six cells (`format_count`)
-        Constraint::Length(9),  // Pkts Rx
-    ];
 
     let table = Table::new(rows, widths)
         .header(header)
@@ -247,7 +281,6 @@ fn draw_table(
     // The stored selection is the *peer* index (used by detail + navigation);
     // translate it to the display row so the highlight lands on the peer's row
     // and the cursor never sits on a label or blank separator.
-    let peer_sel = app.table_states.get(&Tab::Peers).and_then(|s| s.selected());
     let mut display_state = TableState::default();
     if let Some(p) = peer_sel
         && let Some(&disp) = peer_display_idx.get(p)
@@ -339,11 +372,21 @@ fn state_label(path: &serde_json::Value) -> String {
     label
 }
 
-/// A path's child row under its peer. The path's own round trip and score
-/// fill the SRTT and LQI columns; the link-level columns stay blank here,
-/// since the peer row above carries them. The active path is green, a live
-/// standby dim, an unproven (probing) one yellow and a failing one red.
-fn path_row(path: &serde_json::Value, branch: &str) -> Row<'static> {
+/// A path's child row under its peer, cut to the `kept` columns. The path's
+/// own round trip and score fill the SRTT and LQI columns; the link-level
+/// columns stay blank here, since the peer row above carries them. The
+/// path's state sits in the Npub column, or after its label in the name
+/// column when the Npub column is dropped. The label, the state and the
+/// address are cut with an ellipsis to the column widths given. The active
+/// path is green, a live standby dim, an unproven (probing) one yellow and a
+/// failing one red.
+fn path_row(
+    path: &serde_json::Value,
+    branch: &str,
+    kept: &[usize],
+    show_npub: bool,
+    (name_width, npub_width, transport_width): (usize, usize, usize),
+) -> Row<'static> {
     let active = path
         .get("active")
         .and_then(|v| v.as_bool())
@@ -363,20 +406,33 @@ fn path_row(path: &serde_json::Value, branch: &str) -> Row<'static> {
         .and_then(|v| v.as_u64())
         .map(|ms| ms.to_string())
         .unwrap_or_else(|| "-".to_string());
-    Row::new(vec![
-        Cell::from(format!(" {branch} {}", path_label(path))),
-        Cell::from(state_label(path)),
-        Cell::from(type_addr(path, "transport_type", "addr")),
+    let label = if show_npub {
+        format!(" {branch} {}", path_label(path))
+    } else {
+        format!(" {branch} {} {}", path_label(path), state_label(path))
+    };
+    let score = path
+        .get("score")
+        .and_then(|v| v.as_f64())
+        .map(helpers::format_quality)
+        .unwrap_or_else(|| "\u{2014}".into());
+    let cells = vec![
+        Cell::from(helpers::ellipsize(&label, name_width)),
+        Cell::from(helpers::ellipsize(&state_label(path), npub_width)),
+        Cell::from(helpers::ellipsize(
+            &type_addr(path, "transport_type", "addr"),
+            transport_width,
+        )),
         Cell::from(""),
         Cell::from(rtt),
         Cell::from(""),
-        Cell::from(helpers::opt_f64_field(path, "score", 2)),
+        Cell::from(score),
         Cell::from(""),
         Cell::from(""),
         Cell::from(""),
         Cell::from(""),
-    ])
-    .style(style)
+    ];
+    Row::new(helpers::pick(cells, kept)).style(style)
 }
 
 fn draw_detail(frame: &mut Frame, app: &App, area: Rect, peers: &[serde_json::Value]) {
