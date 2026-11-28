@@ -509,6 +509,40 @@ adapter's status socket reports them.
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on the
 control socket no longer answering the TUN fields.
 
+## `fips::HostClock` and `fips::HostInstant` are new
+
+**What changed.** The crate root exports two new types. `fips::HostClock`
+is the host's monotonic clock: a step of the system clock, from an NTP
+correction or a manual change, does not move it. `fips::HostInstant` is
+an instant of that clock. The library's routing state is measured on it.
+
+**What to do.** Nothing, unless the code names a type or calls a method
+that takes or returns a `HostInstant`. To get the current instant, read
+the clock through the core's `Clock` trait:
+
+```rust
+use fips::fips_core::time::Clock as _;
+
+let now: fips::HostInstant = fips::HostClock.now();
+```
+
+or convert a `std::time::Instant`, which gives the same value:
+
+```rust
+let now = fips::HostInstant::from(std::time::Instant::now());
+```
+
+`HostClock` has no `now` method of its own, so the first form needs the
+trait in scope. A `HostInstant` converts back with
+`std::time::Instant::from(instant)`, and the core's
+`fips::fips_core::time::Instant` trait gives it
+`saturating_duration_since`, `checked_add` and `checked_sub`. It is not a
+time of day: to show one as a date, subtract its age from
+`std::time::SystemTime::now()`.
+
+**Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
+routing state and pending native flows measured on the monotonic clock.
+
 ## Public enums gained variants
 
 **What changed.** These public enums have variants they did not have in

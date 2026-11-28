@@ -89,6 +89,10 @@ pub use transport::{
 // Re-export cache types
 pub use cache::CoordCache;
 
+// The host's monotonic clock and its instant, which the library's
+// time-taking types are measured on.
+pub use time::{HostClock, HostInstant};
+
 // Re-export peer types
 pub use peer::{ActivePeer, ConnectivityState, PeerError};
 

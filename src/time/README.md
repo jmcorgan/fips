@@ -9,7 +9,10 @@ traits, is `fips_core::time` (`core/src/time/`).
 - `mod.rs`:
   - `HostClock` and `HostInstant`: the process's monotonic clock as the
     core's `Clock`, over `std::time::Instant`. `HostInstant` converts to
-    and from `std::time::Instant` for code that still holds those.
+    and from `std::time::Instant` for code that still holds those. Both
+    are public, re-exported at the crate root, because the library's
+    types that take instants name them; the rest of this module is
+    crate-private.
   - `mono_ms()`: the same monotonic clock as `u64` milliseconds from the
     process's first read, for the cores that still take milliseconds.
     `mono_ms_at(instant)` reads a `HostInstant` on that scale, so a time

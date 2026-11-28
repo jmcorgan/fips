@@ -69,9 +69,12 @@ pub(crate) fn wall_ms() -> u64 {
     ms
 }
 
-/// The process's monotonic clock.
+/// The host's monotonic clock: the clock the library's types that take
+/// instants are measured on, such as the coordinate cache. A step of the
+/// system clock does not move it. It reads the core's
+/// [`fips_core::time::Clock`].
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct HostClock;
+pub struct HostClock;
 
 impl Clock for HostClock {
     type Instant = HostInstant;
@@ -89,9 +92,11 @@ impl Clock for HostClock {
 }
 
 /// An instant of [`HostClock`]: a `std::time::Instant`, wrapped so it can
-/// implement the core's trait.
+/// implement the core's trait. A caller builds one from a
+/// `std::time::Instant` with `From`, which outside tests is the value
+/// `HostClock` reads at the same moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct HostInstant(StdInstant);
+pub struct HostInstant(StdInstant);
 
 impl Instant for HostInstant {
     fn saturating_duration_since(self, earlier: Self) -> Duration {
