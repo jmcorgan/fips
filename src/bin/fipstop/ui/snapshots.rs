@@ -112,6 +112,54 @@ fn bloom_peer_filters_alignment() {
     assert_eq!(cols[0], cols[1], "fill: columns align across rows");
 }
 
+/// Peer Filters: filter sequences start at a random origin below 2^62, so a
+/// real sequence has 18 or 19 digits. A row with such a sequence, one with
+/// the `u64` maximum and one with a short sequence all put `fill:` at the
+/// same column, with a separator after the longest value.
+#[test]
+fn bloom_peer_filters_align_with_random_origin_and_maximum_sequences() {
+    let peer = |name: &str, seq: u64| {
+        json!({
+            "display_name": name,
+            "filter_sequence": seq,
+            "has_filter": true,
+            "fill_ratio": 0.139,
+            "estimated_count": 1182.0
+        })
+    };
+    let data = json!({
+        "is_leaf_only": false,
+        "leaf_dependent_count": 0,
+        "own_node_addr": "1b4788b7ab7a436a611fc59fb1e34c6e",
+        "sequence": 4611686018427375559u64,
+        "peer_filters": [
+            peer("alice", 4611686018427375559),
+            peer("bob", 50677047),
+            peer("carol", u64::MAX)
+        ],
+        "stats": {
+            "received": 0, "accepted": 0, "decode_error": 0, "invalid": 0,
+            "non_v1": 0, "unknown_peer": 0, "stale": 0,
+            "sent": 0, "debounce_suppressed": 0, "send_failed": 0
+        }
+    });
+    let app = app_with(Tab::Bloom, data);
+    let buf = testkit::render(100, 30, |frame, area| {
+        super::bloom::draw(frame, &app, area);
+    });
+
+    assert!(!testkit::contains_row(&buf, &format!("{}fill", u64::MAX)));
+    // The rows are ASCII, so a byte offset is a cell column.
+    let rows = testkit::lines(&buf);
+    let col = |name: &str| {
+        let y = testkit::find(&buf, name).map(|(_, y)| y).unwrap() as usize;
+        rows[y].find("fill:").unwrap()
+    };
+    let (alice, bob, carol) = (col("alice"), col("bob"), col("carol"));
+    assert_eq!(alice, bob, "a random-origin sequence shifts fill:");
+    assert_eq!(carol, bob, "the u64 maximum shifts fill:");
+}
+
 /// Peers group-sort: the comparator orders parent before STP children
 /// before other peers, regardless of LQI, while preserving within-group
 /// LQI order.
