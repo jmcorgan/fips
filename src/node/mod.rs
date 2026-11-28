@@ -2244,7 +2244,7 @@ impl Node {
                 remote_port: view.key.remote,
                 established: view.established,
                 queued: view.queued,
-                since_ms: view.at,
+                since_ms: crate::time::shown_ms(view.at),
             })
             .collect();
 

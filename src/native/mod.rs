@@ -1471,6 +1471,7 @@ mod tests {
     use super::link::{self, NativeMessage, Outbound};
     use super::registry::{Limits, Registry};
     use super::unix_impl::Connection;
+    use crate::time::{HostClock, at};
     use std::io::{Read, Write};
     use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::net::UnixStream as StdUnixStream;
@@ -1519,7 +1520,7 @@ mod tests {
             let mut registry = Registry::new(limits());
             let mut now = 0u64;
             while let Some(message) = rx.recv().await {
-                link::serve(&mut registry, message, now, MAX_PAYLOAD);
+                link::serve(&mut registry, message, at::<HostClock>(now), MAX_PAYLOAD);
                 now += 1;
             }
         });
@@ -2597,7 +2598,7 @@ mod tests {
         tokio::spawn(async move {
             while let Some(message) = rx.recv().await {
                 let mut held = serving.lock().unwrap();
-                link::serve(&mut held, message, 0, MAX_PAYLOAD);
+                link::serve(&mut held, message, at::<HostClock>(0), MAX_PAYLOAD);
             }
         });
 
@@ -2638,12 +2639,12 @@ mod tests {
 
         let peer = fips_core::identity::decode_npub(PEER).unwrap();
         let addr = fips_core::identity::NodeAddr::from_pubkey(&peer);
-        let flow = match registry.deliver(addr, peer, 5000, 4242, 0) {
+        let flow = match registry.deliver(addr, peer, 5000, 4242, at::<HostClock>(0)) {
             super::registry::Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
         let (sink, _sink_rx) = mpsc::channel(4);
-        let (key, _peer, _held) = registry.accept(flow, sink, 0).unwrap();
+        let (key, _peer, _held) = registry.accept(flow, sink, at::<HostClock>(0)).unwrap();
         assert_eq!(registry.flow_count(), 1);
 
         let served = link::serve(
@@ -2652,7 +2653,7 @@ mod tests {
                 key,
                 reason: super::link::DropReason::ListenerNotReading,
             },
-            0,
+            at::<HostClock>(0),
             MAX_PAYLOAD,
         );
         assert_eq!(

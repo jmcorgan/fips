@@ -12,7 +12,7 @@
 //! each asserts fewer than four matches, so a correct allocator fails one of
 //! them about once in 2e12 runs.
 
-use super::tests::{arrivals, key, limits, peer, sink};
+use super::tests::{HostClock, arrivals, at, key, limits, peer, sink};
 use super::*;
 
 /// The size of the ephemeral range, as the modulus a port difference is read in.
@@ -32,10 +32,14 @@ fn the_gap_between_two_ephemeral_ports_given_to_one_peer_does_not_count_the_allo
     let mut matches = 0;
     for _ in 0..TRIALS {
         let (tx, _rx) = sink();
-        let (a, _) = registry.connect(key(1), 5000, None, tx, 0).unwrap();
+        let (a, _) = registry
+            .connect(key(1), 5000, None, tx, at::<HostClock>(0))
+            .unwrap();
         for _ in 0..BETWEEN {
             let (tx, _rx) = sink();
-            let (other, _) = registry.connect(key(2), 5000, None, tx, 0).unwrap();
+            let (other, _) = registry
+                .connect(key(2), 5000, None, tx, at::<HostClock>(0))
+                .unwrap();
             registry.release(&FlowKey {
                 peer: peer(2),
                 remote: 5000,
@@ -43,7 +47,9 @@ fn the_gap_between_two_ephemeral_ports_given_to_one_peer_does_not_count_the_allo
             });
         }
         let (tx, _rx) = sink();
-        let (b, _) = registry.connect(key(1), 5001, None, tx, 0).unwrap();
+        let (b, _) = registry
+            .connect(key(1), 5001, None, tx, at::<HostClock>(0))
+            .unwrap();
         if gap(a, b) == BETWEEN + 1 {
             matches += 1;
         }

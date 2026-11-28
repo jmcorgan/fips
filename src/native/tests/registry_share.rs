@@ -10,7 +10,7 @@
 //!
 //! The suite's limits allow eight flows, so a quarter of the table is two.
 
-use super::tests::{arrivals, key, limits, peer, sink};
+use super::tests::{HostClock, arrivals, at, key, limits, peer, sink};
 use super::*;
 
 /// A peer's share of the flow table under the suite's limits.
@@ -20,12 +20,12 @@ const SHARE: usize = 2;
 /// task does, so the backlog never holds more than the one being delivered.
 /// `None` when the delivery did not announce a flow.
 fn arrive_and_accept(registry: &mut Registry, who: u8, src: u16) -> Option<FlowKey> {
-    let flow = match registry.deliver(peer(who), key(who), src, 4242, 0) {
+    let flow = match registry.deliver(peer(who), key(who), src, 4242, at::<HostClock>(0)) {
         Delivery::Arrived(_, arrival) => arrival.flow,
         _ => return None,
     };
     let (tx, _rx) = sink();
-    let (key, _, _) = registry.accept(flow, tx, 0).unwrap();
+    let (key, _, _) = registry.accept(flow, tx, at::<HostClock>(0)).unwrap();
     Some(key)
 }
 
@@ -43,7 +43,7 @@ fn one_peer_cannot_take_the_whole_flow_table_and_a_local_connect_still_succeeds(
     }
 
     let (tx, _rx) = sink();
-    let connected = registry.connect(key(1), 6000, None, tx, 0);
+    let connected = registry.connect(key(1), 6000, None, tx, at::<HostClock>(0));
     assert!(
         connected.is_ok(),
         "one peer took {accepted} of {} flows and a local connect was refused: {connected:?}",
@@ -51,7 +51,7 @@ fn one_peer_cannot_take_the_whole_flow_table_and_a_local_connect_still_succeeds(
     );
     assert!(
         matches!(
-            registry.deliver(peer(8), key(8), 5000, 4242, 0),
+            registry.deliver(peer(8), key(8), 5000, 4242, at::<HostClock>(0)),
             Delivery::Arrived(..)
         ),
         "a second peer could not reach the listener after the first took {accepted} flows"
@@ -71,11 +71,17 @@ fn a_pending_arrival_counts_against_its_peers_share() {
 
     for src in 5000..5000 + SHARE as u16 {
         assert!(matches!(
-            registry.deliver(peer(7), key(7), src, 4242, 0),
+            registry.deliver(peer(7), key(7), src, 4242, at::<HostClock>(0)),
             Delivery::Arrived(..)
         ));
     }
-    let over = registry.deliver(peer(7), key(7), 5000 + SHARE as u16, 4242, 0);
+    let over = registry.deliver(
+        peer(7),
+        key(7),
+        5000 + SHARE as u16,
+        4242,
+        at::<HostClock>(0),
+    );
     assert!(
         matches!(over, Delivery::Drop(DropCause::PeerShare)),
         "a peer with {SHARE} arrivals pending was not refused for its share: {over:?}"
@@ -95,7 +101,7 @@ fn a_peer_at_its_share_is_refused_until_one_of_its_flows_is_released() {
         );
     }
 
-    let over = registry.deliver(peer(7), key(7), 6000, 4242, 0);
+    let over = registry.deliver(peer(7), key(7), 6000, 4242, at::<HostClock>(0));
     assert!(
         matches!(over, Delivery::Drop(DropCause::PeerShare)),
         "a peer holding {SHARE} flows was not refused for its share: {over:?}"
@@ -104,7 +110,7 @@ fn a_peer_at_its_share_is_refused_until_one_of_its_flows_is_released() {
     assert!(registry.release(&held[0]));
     assert!(
         matches!(
-            registry.deliver(peer(7), key(7), 6000, 4242, 0),
+            registry.deliver(peer(7), key(7), 6000, 4242, at::<HostClock>(0)),
             Delivery::Arrived(..)
         ),
         "a peer that let one flow go is still refused"
@@ -119,10 +125,12 @@ fn flows_this_node_opened_to_a_peer_do_not_count_against_that_peers_inbound_shar
 
     for _ in 0..=SHARE {
         let (tx, _rx) = sink();
-        registry.connect(key(7), 5000, None, tx, 0).unwrap();
+        registry
+            .connect(key(7), 5000, None, tx, at::<HostClock>(0))
+            .unwrap();
     }
     assert!(matches!(
-        registry.deliver(peer(7), key(7), 5000, 4242, 0),
+        registry.deliver(peer(7), key(7), 5000, 4242, at::<HostClock>(0)),
         Delivery::Arrived(..)
     ));
 }
@@ -138,7 +146,7 @@ fn a_peer_over_its_share_is_dropped_for_its_share_and_not_for_the_node_ceiling()
         arrive_and_accept(&mut registry, 7, src).expect("under its share, a peer arrives");
     }
     assert!(matches!(
-        registry.deliver(peer(7), key(7), 6000, 4242, 0),
+        registry.deliver(peer(7), key(7), 6000, 4242, at::<HostClock>(0)),
         Delivery::Drop(DropCause::PeerShare)
     ));
 
@@ -149,7 +157,7 @@ fn a_peer_over_its_share_is_dropped_for_its_share_and_not_for_the_node_ceiling()
         who += 1;
     }
     assert!(matches!(
-        registry.deliver(peer(who), key(who), 5000, 4242, 0),
+        registry.deliver(peer(who), key(who), 5000, 4242, at::<HostClock>(0)),
         Delivery::Drop(DropCause::TooManyFlows)
     ));
 }

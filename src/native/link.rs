@@ -259,7 +259,12 @@ pub enum Served {
 /// supplies only `now`, and everything else here is a decision plus the sends
 /// that decision names. That is what lets this be driven in a test without
 /// building a node, and it is the same code the running daemon executes.
-pub fn serve(registry: &mut Registry, message: NativeMessage, now: u64, max: u16) -> Served {
+pub fn serve(
+    registry: &mut Registry,
+    message: NativeMessage,
+    now: crate::time::HostInstant,
+    max: u16,
+) -> Served {
     match message {
         NativeMessage::Listen {
             port,
@@ -353,7 +358,7 @@ pub fn deliver(
     src: u16,
     dst: u16,
     data: Datagram,
-    now: u64,
+    now: crate::time::HostInstant,
 ) -> Outcome {
     match registry.deliver(peer, pubkey, src, dst, now) {
         Delivery::Flow(sink) => {

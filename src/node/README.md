@@ -154,7 +154,7 @@ Each has its own README.
   machines) read a monotonic clock; check which clock a timer reads before
   changing it. The routing tables (the coordinate cache, the routing-error
   limits, the PathBroken quorum, lookups and the path MTUs learned from
-  them) read `Node::route_now()` (`mod.rs`), the
+  them) and the native API's pending flows read `Node::route_now()` (`mod.rs`), the
   host's monotonic clock, and the control socket shows their times as
   Unix milliseconds through `crate::time::shown_ms`.
 - Test-only switches use `node_fault!` (defined in `../lib.rs`), which is

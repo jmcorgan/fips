@@ -41,7 +41,10 @@ socket's `show_native_flows` (`../control/`).
   no I/O, no node state. It reuses the control socket's `Request` and
   `Response` envelope.
 - `registry.rs`: `Registry`, which ports are held and where an inbound
-  datagram goes. Decisions over maps only; the caller passes time in.
+  datagram goes. Decisions over maps only; the caller passes time in, as
+  an instant of the host's monotonic clock (`HostInstant`, which the node
+  reads as `Node::route_now`), so a step of the system clock neither
+  expires a pending flow nor holds one.
   One peer may hold at most a quarter of `max_flows` (`PEER_SHARE`), and
   a flow stays pending between its announcement and the listener task
   wiring it for at most `PENDING_DEADLINE_MS` (5 seconds).

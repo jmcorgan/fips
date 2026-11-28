@@ -35,7 +35,7 @@ impl Node {
     /// nothing about counters.
     pub(in crate::node) fn handle_native(&mut self, message: NativeMessage) {
         let max = self.native_max_payload();
-        let served = link::serve(&mut self.native, message, Self::now_ms(), max);
+        let served = link::serve(&mut self.native, message, Self::route_now(), max);
         let native = &self.metrics.native;
         match served {
             Served::Opened => native.flows_opened.inc(),
@@ -83,7 +83,7 @@ impl Node {
             src,
             dst,
             data,
-            Self::now_ms(),
+            Self::route_now(),
         );
         self.count_native_delivery(outcome, bytes);
         outcome
@@ -249,7 +249,7 @@ impl Node {
     /// function also cover the tick's wiring, which no unit test can reach
     /// inside the rx_loop.
     pub(in crate::node) fn native_expire(&mut self) {
-        let expired = self.native.expire(Self::now_ms());
+        let expired = self.native.expire(Self::route_now());
         self.metrics.native.flows_expired.add(expired.len() as u64);
         if !expired.is_empty() {
             debug!(

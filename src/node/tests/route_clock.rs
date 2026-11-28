@@ -810,7 +810,6 @@ async fn a_lookup_response_stamps_its_path_mtu_with_the_instant_its_coordinates_
 // ============================================================================
 
 #[tokio::test]
-#[ignore = "known defect: a forward wall step expires a pending native flow early"]
 async fn a_pending_native_flow_is_not_expired_early_by_a_forward_wall_clock_step() {
     let mut node = make_node();
     let _arrivals = listen_native(&mut node);
@@ -833,7 +832,6 @@ async fn a_pending_native_flow_is_not_expired_early_by_a_forward_wall_clock_step
 }
 
 #[tokio::test]
-#[ignore = "known defect: a backward wall step holds a pending native flow past its deadline"]
 async fn a_pending_native_flow_expires_at_its_deadline_despite_a_backward_wall_clock_step() {
     let mut control = make_node();
     let mut node = make_node();
@@ -912,7 +910,6 @@ async fn a_pending_lookups_shown_age_does_not_jump_with_a_forward_wall_clock_ste
 }
 
 #[tokio::test]
-#[ignore = "known defect: a native flow's shown age jumps with a wall step"]
 async fn a_native_flows_shown_age_does_not_jump_with_a_forward_wall_clock_step() {
     let mut node = make_node();
     let _arrivals = listen_native(&mut node);

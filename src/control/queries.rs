@@ -1745,7 +1745,7 @@ pub fn show_native_flows(node: &Node) -> Value {
                 "remote_port": view.key.remote,
                 "state": native_flow_state(view.established),
                 "queued": view.queued,
-                "age_ms": now.saturating_sub(view.at),
+                "age_ms": now.saturating_sub(crate::time::shown_ms(view.at)),
             })
         })
         .collect();
@@ -2584,6 +2584,7 @@ mod tests {
     use crate::config::Config;
     use crate::identity::Identity;
     use crate::node::Node;
+    use crate::time::at;
     use serde_json::{Map, Value, json};
     use std::path::PathBuf;
 
@@ -3720,7 +3721,13 @@ mod tests {
 
         let (sink, _sink_rx) = tokio::sync::mpsc::channel(8);
         node.native_registry_for_test()
-            .connect(known.pubkey(), 5000, Some(6000), sink, 1_000)
+            .connect(
+                known.pubkey(),
+                5000,
+                Some(6000),
+                sink,
+                at::<HostClock>(1_000),
+            )
             .expect("a fresh node holds no flows");
         let (arrivals, _arrivals_rx) = tokio::sync::mpsc::channel(8);
         node.native_registry_for_test()
@@ -3728,7 +3735,13 @@ mod tests {
             .expect("port 4242 is free on a fresh node");
 
         let registry = node.native_registry_for_test();
-        let announced = match registry.deliver(unknown_addr, stranger.pubkey(), 5001, 4242, 2_000) {
+        let announced = match registry.deliver(
+            unknown_addr,
+            stranger.pubkey(),
+            5001,
+            4242,
+            at::<HostClock>(2_000),
+        ) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
@@ -3778,17 +3791,16 @@ mod tests {
 
         // `age_ms` is derived from `since_ms` and is redacted by `render`, so the
         // parity assertion below cannot see the publisher dropping the flow
-        // timestamp. Pin the captured absolute times against the ones the
-        // registry was given.
-        assert_eq!(
-            handle.native().flows[0].since_ms,
-            1_000,
-            "the publisher carries the connect time the registry recorded"
-        );
-        assert_eq!(
-            handle.native().flows[1].since_ms,
-            2_000,
-            "the publisher carries the announce time the registry recorded"
+        // timestamp. The registry was given instants a second apart, and the
+        // publisher converts each to Unix milliseconds against the clocks as
+        // they read at publish time, so pin the difference between the two
+        // captured times, within the millisecond a conversion can lose.
+        let connected = handle.native().flows[0].since_ms;
+        let announced = handle.native().flows[1].since_ms;
+        assert!(
+            announced.abs_diff(connected).abs_diff(1_000) <= 1,
+            "the publisher carries the connect and announce times the registry \
+             recorded, a second apart: {connected} and {announced}"
         );
 
         // And the published snapshot renders the same thing.
