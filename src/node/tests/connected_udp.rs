@@ -606,7 +606,7 @@ async fn a_peers_connected_socket_applies_its_udp_transports_classifier() {
 /// address, the UDP transport's stats, and the plain socket standing in
 /// for the peer.
 #[cfg(unix)]
-async fn peer_behind_the_encrypt_workers() -> (
+pub(super) async fn peer_behind_the_encrypt_workers() -> (
     Node,
     NodeAddr,
     std::sync::Arc<crate::transport::udp::UdpStats>,

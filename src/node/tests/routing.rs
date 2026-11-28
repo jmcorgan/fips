@@ -6,6 +6,7 @@
 use super::*;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::stp::{ParentDeclaration, TreeCoordinate};
+use crate::time::at;
 use spanning_tree::{
     TestNode, cleanup_nodes, drain_all_packets, generate_random_edges, initiate_handshake,
     lock_large_network_test, make_test_node, run_tree_test, verify_tree_convergence,
@@ -85,11 +86,8 @@ fn test_routing_bloom_filter_hit() {
     // Destination not directly connected — placed under peer1 in the tree
     let dest = make_node_addr(99);
     let dest_coords = TreeCoordinate::from_addrs(vec![dest, peer1_addr, my_addr]).unwrap();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let _ = node.coord_cache_mut().insert(dest, dest_coords, now_ms);
+    let now = Node::route_now();
+    let _ = node.coord_cache_mut().insert(dest, dest_coords, now);
 
     // Add dest to peer1's bloom filter only
     let peer1 = node.get_peer_mut(&peer1_addr).unwrap();
@@ -136,11 +134,8 @@ fn test_routing_bloom_filter_multiple_hits_tiebreak() {
     // equidistant from dest since dest is 2 hops from root via any child)
     let dest = make_node_addr(99);
     let dest_coords = TreeCoordinate::from_addrs(vec![dest, peer_addrs[0], my_addr]).unwrap();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let _ = node.coord_cache_mut().insert(dest, dest_coords, now_ms);
+    let now = Node::route_now();
+    let _ = node.coord_cache_mut().insert(dest, dest_coords, now);
 
     // Add dest to ALL peers' bloom filters
     for &addr in &peer_addrs {
@@ -188,11 +183,8 @@ fn test_routing_tree_fallback() {
     let dest_coords = TreeCoordinate::from_addrs(vec![dest, peer_addr, my_addr]).unwrap();
 
     // Put dest coords in the cache
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let _ = node.coord_cache_mut().insert(dest, dest_coords, now_ms);
+    let now = Node::route_now();
+    let _ = node.coord_cache_mut().insert(dest, dest_coords, now);
 
     // No bloom filter hit — should fall back to tree routing.
     // Our distance to dest: 2 (root → peer → dest)
@@ -264,11 +256,8 @@ fn test_routing_bloom_hit_not_closer_falls_through_to_tree() {
     // Destination is a child of tree_peer in the tree.
     let dest = make_node_addr(99);
     let dest_coords = TreeCoordinate::from_addrs(vec![dest, tree_peer_addr, my_addr]).unwrap();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let _ = node.coord_cache_mut().insert(dest, dest_coords, now_ms);
+    let now = Node::route_now();
+    let _ = node.coord_cache_mut().insert(dest, dest_coords, now);
 
     // dest is in bloom_peer's filter only (the "bloom hit" candidate),
     // but bloom_peer's tree distance (3) is NOT strictly less than our
@@ -337,14 +326,10 @@ fn test_routing_refreshes_coord_cache_ttl() {
     );
 
     // Insert with a short TTL (10s) — enough to survive until find_next_hop runs
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
     let short_ttl = 10_000; // 10 seconds
     let _ = node
         .coord_cache_mut()
-        .insert_with_ttl(dest, dest_coords, now_ms, short_ttl);
+        .insert_with_ttl(dest, dest_coords, route_now(), short_ttl);
     let original_expiry = node.coord_cache().get_entry(&dest).unwrap().expires_at();
 
     // find_next_hop should succeed and refresh TTL to now + default_ttl (300s)
@@ -354,7 +339,7 @@ fn test_routing_refreshes_coord_cache_ttl() {
     let new_expiry = node.coord_cache().get_entry(&dest).unwrap().expires_at();
     assert!(
         new_expiry > original_expiry,
-        "find_next_hop should refresh the coord_cache TTL: original={}, new={}",
+        "find_next_hop should refresh the coord_cache TTL: original={:?}, new={:?}",
         original_expiry,
         new_expiry,
     );
@@ -429,17 +414,14 @@ fn test_routing_discovery_coord_cache() {
     peer.update_filter(filter, 1, 3000);
 
     // Verify: coord_cache has nothing for dest
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    assert!(node.coord_cache().get(&dest, now_ms).is_none());
+    let now = Node::route_now();
+    assert!(node.coord_cache().get(&dest, now).is_none());
 
     // Without coord_cache entry, should return None
     assert!(node.find_next_hop(&dest).is_none());
 
     // Now populate coord_cache (as discovery would do)
-    let _ = node.coord_cache_mut().insert(dest, dest_coords, now_ms);
+    let _ = node.coord_cache_mut().insert(dest, dest_coords, now);
 
     // find_next_hop should succeed via coord_cache
     let result = node.find_next_hop(&dest);
@@ -478,24 +460,21 @@ async fn test_routing_chain_topology() {
     }
 
     // Populate coord caches: each node caches the far-end node's coords
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     let node3_addr = *nodes[3].node.node_addr();
     let node3_coords = nodes[3].node.tree_state().my_coords().clone();
     let _ = nodes[0]
         .node
         .coord_cache_mut()
-        .insert(node3_addr, node3_coords, now_ms);
+        .insert(node3_addr, node3_coords, now);
 
     let node0_addr = *nodes[0].node.node_addr();
     let node0_coords = nodes[0].node.tree_state().my_coords().clone();
     let _ = nodes[3]
         .node
         .coord_cache_mut()
-        .insert(node0_addr, node0_coords, now_ms);
+        .insert(node0_addr, node0_coords, now);
 
     // Node 0 should be able to route toward node 3.
     // The next hop should be node 1 (only peer of node 0).
@@ -548,14 +527,11 @@ async fn test_routing_bloom_preferred_over_tree() {
         .collect();
     dest_path.insert(0, dest);
     let dest_coords = TreeCoordinate::from_addrs(dest_path).unwrap();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     let _ = nodes[0]
         .node
         .coord_cache_mut()
-        .insert(dest, dest_coords, now_ms);
+        .insert(dest, dest_coords, now);
 
     // Add dest to peer 2's bloom filter (from node 0's perspective)
     let peer2 = nodes[0].node.get_peer_mut(&peer2_addr).unwrap();
@@ -687,10 +663,7 @@ async fn test_routing_reachability_100_nodes() {
     // In production this happens via SessionSetup/LookupResponse; here we
     // inject them directly. Bloom filter routing requires cached dest_coords
     // for the self-distance check — without coords, find_next_hop returns None.
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     // Collect all (addr, coords) pairs first to avoid borrow issues
     let all_coords: Vec<(NodeAddr, TreeCoordinate)> = nodes
@@ -709,7 +682,7 @@ async fn test_routing_reachability_100_nodes() {
                 let _ = node
                     .node
                     .coord_cache_mut()
-                    .insert(*addr, coords.clone(), now_ms);
+                    .insert(*addr, coords.clone(), now);
             }
         }
     }
@@ -824,10 +797,7 @@ async fn test_routing_stops_after_peer_removal() {
     let node3_addr = *nodes[3].node.node_addr();
 
     // Inject coordinates so routing works before removal
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let cached_at = Node::route_now();
 
     let all_coords: Vec<(NodeAddr, crate::proto::stp::TreeCoordinate)> = nodes
         .iter()
@@ -845,7 +815,7 @@ async fn test_routing_stops_after_peer_removal() {
                 let _ = node
                     .node
                     .coord_cache_mut()
-                    .insert(*addr, coords.clone(), now_ms);
+                    .insert(*addr, coords.clone(), cached_at);
             }
         }
     }
@@ -945,14 +915,11 @@ async fn test_routing_bloom_only_transit() {
 
     // Only inject node 3's coords at node 0 (the source).
     // Transit nodes (1, 2) have NO coords for node 3 in their caches.
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     let _ = nodes[0]
         .node
         .coord_cache_mut()
-        .insert(node3_addr, node3_coords, now_ms);
+        .insert(node3_addr, node3_coords, now);
 
     // Node 0 should find a next hop (bloom filter hit at peer node 1,
     // with coords available for tie-breaking at the source)
@@ -1014,10 +981,7 @@ async fn test_routing_source_only_coords_100_nodes() {
     let mut nodes = run_tree_test(NUM_NODES, &edges, false).await;
     verify_tree_convergence(&nodes);
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     // Collect all coords for injection
     let all_coords: Vec<(NodeAddr, crate::proto::stp::TreeCoordinate)> = nodes
@@ -1062,7 +1026,7 @@ async fn test_routing_source_only_coords_100_nodes() {
         let _ = nodes[src]
             .node
             .coord_cache_mut()
-            .insert(*dest_addr, dest_coords.clone(), now_ms);
+            .insert(*dest_addr, dest_coords.clone(), now);
 
         match simulate_forwarding(&mut nodes, &addr_index, src, dst) {
             ForwardResult::Delivered(_) => source_only_delivered += 1,
@@ -1105,7 +1069,7 @@ async fn test_routing_source_only_coords_100_nodes() {
                 let _ = node
                     .node
                     .coord_cache_mut()
-                    .insert(*addr, coords.clone(), now_ms);
+                    .insert(*addr, coords.clone(), now);
             }
         }
     }
@@ -1129,14 +1093,6 @@ async fn test_routing_source_only_coords_100_nodes() {
 
 use crate::node::metrics::{ForwardingMetrics, RouteClass};
 
-/// Current epoch millis, matching the cache-insert idiom used above.
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 #[test]
 fn test_classify_forward_tree_up() {
     // my_coords = [me, parent, root]; the chosen peer is our parent (an
@@ -1153,7 +1109,7 @@ fn test_classify_forward_tree_up() {
     let _ = node.coord_cache_mut().insert(
         dest,
         TreeCoordinate::from_addrs(vec![dest, root]).unwrap(),
-        now_ms(),
+        route_now(),
     );
 
     assert_eq!(
@@ -1183,7 +1139,7 @@ fn test_classify_forward_tree_down() {
     let _ = node.coord_cache_mut().insert(
         dest,
         TreeCoordinate::from_addrs(vec![dest, child, me, root]).unwrap(),
-        now_ms(),
+        route_now(),
     );
 
     assert_eq!(
@@ -1217,7 +1173,7 @@ fn test_classify_forward_tree_down_cross() {
     let _ = node.coord_cache_mut().insert(
         dest,
         TreeCoordinate::from_addrs(vec![dest, root]).unwrap(),
-        now_ms(),
+        route_now(),
     );
 
     assert_eq!(
@@ -1249,7 +1205,7 @@ fn test_classify_forward_crosslink_descend() {
     let _ = node.coord_cache_mut().insert(
         dest,
         TreeCoordinate::from_addrs(vec![dest, peer, sibling_parent, root]).unwrap(),
-        now_ms(),
+        route_now(),
     );
 
     assert_eq!(
@@ -1281,7 +1237,7 @@ fn test_classify_forward_crosslink_ascend() {
     let _ = node.coord_cache_mut().insert(
         dest,
         TreeCoordinate::from_addrs(vec![dest, root]).unwrap(),
-        now_ms(),
+        route_now(),
     );
 
     assert_eq!(
@@ -1380,24 +1336,21 @@ fn test_parent_loss_reparent_invalidates_coord_cache() {
     assert!(!node.tree_state().is_root());
     assert_eq!(node.tree_state().root(), &root);
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     // via-node class: a downstream destination that routes through us.
     let downstream = make_node_addr(10);
     let _ = node.coord_cache_mut().insert(
         downstream,
         TreeCoordinate::from_addrs(vec![downstream, my_addr, root]).unwrap(),
-        now_ms,
+        now,
     );
     // survivor: same root, does not route through us.
     let sibling_dest = make_node_addr(11);
     let _ = node.coord_cache_mut().insert(
         sibling_dest,
         TreeCoordinate::from_addrs(vec![sibling_dest, alt, root]).unwrap(),
-        now_ms,
+        now,
     );
 
     // Parent link drops; node reparents onto `alt` (still rooted at `root`).
@@ -1407,11 +1360,11 @@ fn test_parent_loss_reparent_invalidates_coord_cache() {
     assert_eq!(node.tree_state().root(), &root);
 
     assert!(
-        !node.coord_cache().contains(&downstream, now_ms),
+        !node.coord_cache().contains(&downstream, now),
         "entry routing through us must be invalidated after reparent"
     );
     assert!(
-        node.coord_cache().contains(&sibling_dest, now_ms),
+        node.coord_cache().contains(&sibling_dest, now),
         "same-root entry not routing through us must survive (surgical, not a flush)"
     );
 }
@@ -1434,24 +1387,21 @@ fn test_parent_loss_selfroot_invalidates_coord_cache() {
     node.tree_state_mut().recompute_coords();
     assert!(!node.tree_state().is_root());
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     // via-node class: routes through us.
     let downstream = make_node_addr(10);
     let _ = node.coord_cache_mut().insert(
         downstream,
         TreeCoordinate::from_addrs(vec![downstream, my_addr, old_root]).unwrap(),
-        now_ms,
+        now,
     );
     // other-roots class: on the old root, does not route through us.
     let foreign = make_node_addr(11);
     let _ = node.coord_cache_mut().insert(
         foreign,
         TreeCoordinate::from_addrs(vec![foreign, parent, old_root]).unwrap(),
-        now_ms,
+        now,
     );
 
     // Parent link drops; no alternative parent → node self-roots.
@@ -1461,11 +1411,11 @@ fn test_parent_loss_selfroot_invalidates_coord_cache() {
     assert_eq!(node.tree_state().root(), &my_addr);
 
     assert!(
-        !node.coord_cache().contains(&downstream, now_ms),
+        !node.coord_cache().contains(&downstream, now),
         "via-node entry must be invalidated after self-root"
     );
     assert!(
-        !node.coord_cache().contains(&foreign, now_ms),
+        !node.coord_cache().contains(&foreign, now),
         "stale old-root entry must be invalidated after self-root"
     );
 }
@@ -1490,11 +1440,9 @@ fn test_parent_loss_selfroot_invalidates_coord_cache() {
 // goes through the real `Node::find_next_hop`, which constructs the real
 // `NodeRoutingView` internally and cannot be handed a mock.
 
-fn seam_now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+/// Now on the route clock, the clock `find_next_hop` reads the cache on.
+fn route_now() -> crate::time::HostInstant {
+    Node::route_now()
 }
 
 fn seam_add_peer(node: &mut Node, link_num: u64, transport_id: TransportId) -> NodeAddr {
@@ -1556,7 +1504,7 @@ fn seam_two_equidistant_peers(node: &mut Node) -> (NodeAddr, NodeAddr, NodeAddr)
     let dest_coords = TreeCoordinate::from_addrs(vec![dest, near, my_addr]).unwrap();
     let _ = node
         .coord_cache_mut()
-        .insert(dest, dest_coords, seam_now_ms());
+        .insert(dest, dest_coords, route_now());
 
     (near, far, dest)
 }
@@ -1601,7 +1549,7 @@ fn seam_distance_ladder(node: &mut Node) -> (NodeAddr, NodeAddr, NodeAddr, NodeA
     let dest_coords = TreeCoordinate::from_addrs(vec![dest, rung1, rung2, rung3, my_addr]).unwrap();
     let _ = node
         .coord_cache_mut()
-        .insert(dest, dest_coords, seam_now_ms());
+        .insert(dest, dest_coords, route_now());
 
     (rung1, rung2, rung3, dest)
 }
@@ -1870,9 +1818,9 @@ fn test_seam_routing_view_reads_match_live_peer_state() {
     // not only the present/absent arms.
     let stale = make_node_addr(201);
     let stale_coords = TreeCoordinate::from_addrs(vec![stale, near, my_addr]).unwrap();
-    let _ = node
-        .coord_cache_mut()
-        .insert_with_ttl(stale, stale_coords, 1_000_000, 10);
+    let _ =
+        node.coord_cache_mut()
+            .insert_with_ttl(stale, stale_coords, at::<HostClock>(1_000_000), 10);
 
     let unknown = make_node_addr(202);
     let near_coords = TreeCoordinate::from_addrs(vec![near, my_addr]).unwrap();
@@ -1935,17 +1883,22 @@ fn test_seam_routing_view_reads_match_live_peer_state() {
 
     // cached_coords: present, absent, and expired. The expiry arm is what
     // decides PathBroken-vs-CoordsRequired for a route that has gone away.
-    let now_ms = seam_now_ms();
+    let now = route_now();
     assert_eq!(
-        view.cached_coords(&dest, now_ms).as_ref(),
-        node.coord_cache().get(&dest, now_ms)
+        view.cached_coords(&dest, now).as_ref(),
+        node.coord_cache().get(&dest, now)
     );
-    assert!(view.cached_coords(&unknown, now_ms).is_none());
+    assert!(view.cached_coords(&unknown, now).is_none());
     assert!(
-        view.cached_coords(&stale, 1_000_005).is_some(),
+        view.cached_coords(&stale, at::<HostClock>(1_000_005))
+            .is_some(),
         "within TTL"
     );
-    assert!(view.cached_coords(&stale, 1_000_100).is_none(), "past TTL");
+    assert!(
+        view.cached_coords(&stale, at::<HostClock>(1_000_100))
+            .is_none(),
+        "past TTL"
+    );
 
     // Secondary parity sweep over the live peer map.
     for peer in &handles {

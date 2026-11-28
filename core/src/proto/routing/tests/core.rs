@@ -8,7 +8,7 @@ use crate::proto::routing::RoutingSignalType;
 use crate::proto::routing::{
     DropReason, LimitVerdict, RouteAction, RouteOutcome, Router, RoutingView, select_best_candidate,
 };
-use crate::testutil::make_node_addr;
+use crate::testutil::{TestInstant, make_node_addr};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -47,7 +47,7 @@ fn mock_peer(
 /// TTL gate rather than of an absent route.
 #[test]
 fn ttl_zero_drops_as_exhausted() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let dg = make_datagram_ref(0, make_node_addr(0x20));
     let rv = MockRoutingView::new(false);
@@ -72,7 +72,7 @@ fn ttl_zero_drops_as_exhausted() {
 /// not charged for a delivered datagram.
 #[test]
 fn ttl_zero_to_self_delivers_local() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let dg = make_datagram_ref(0, my_addr);
     let rv = MockRoutingView::new(false);
@@ -88,7 +88,7 @@ fn ttl_zero_to_self_delivers_local() {
 /// a `Forward` outcome would mean it had been put on the wire at ttl=0.
 #[test]
 fn ttl_one_transit_drops_before_forwarding() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let dg = make_datagram_ref(1, make_node_addr(0x20));
     let rv = MockRoutingView::new(false);
@@ -114,7 +114,7 @@ fn ttl_one_transit_drops_before_forwarding() {
 /// arriving with ttl=2 clears the gate and leaves with ttl=1.
 #[test]
 fn ttl_two_transit_forwards_at_one() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let nh_addr = make_node_addr(0x30);
     let dg = make_datagram_ref(2, make_node_addr(0x20));
@@ -140,7 +140,7 @@ fn ttl_two_transit_forwards_at_one() {
 
 #[test]
 fn destination_is_self_delivers_local() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let dg = make_datagram_ref(5, my_addr);
     let rv = MockRoutingView::new(false);
@@ -151,7 +151,7 @@ fn destination_is_self_delivers_local() {
 
 #[test]
 fn transit_without_next_hop_is_no_route() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let dg = make_datagram_ref(5, make_node_addr(0x20));
     let rv = MockRoutingView::new(false);
@@ -161,7 +161,7 @@ fn transit_without_next_hop_is_no_route() {
 
 #[test]
 fn forward_decrements_ttl_and_folds_link_mtu() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let nh_addr = make_node_addr(0x30);
     let dg = make_datagram_ref(5, make_node_addr(0x20));
@@ -191,7 +191,7 @@ fn forward_decrements_ttl_and_folds_link_mtu() {
 
 #[test]
 fn forward_keeps_smaller_datagram_path_mtu() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let nh_addr = make_node_addr(0x30);
     let mut dg = make_datagram_ref(5, make_node_addr(0x20));
@@ -215,7 +215,7 @@ fn forward_keeps_smaller_datagram_path_mtu() {
 
 #[test]
 fn outgoing_ce_set_by_incoming_ce() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let nh_addr = make_node_addr(0x30);
     let dg = make_datagram_ref(5, make_node_addr(0x20));
@@ -229,7 +229,7 @@ fn outgoing_ce_set_by_incoming_ce() {
 
 #[test]
 fn outgoing_ce_set_by_local_congestion() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let nh_addr = make_node_addr(0x30);
     let dg = make_datagram_ref(5, make_node_addr(0x20));
@@ -249,7 +249,7 @@ fn outgoing_ce_set_by_local_congestion() {
 
 #[test]
 fn outgoing_ce_clear_when_neither_signal() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let my_addr = make_node_addr(0x10);
     let nh_addr = make_node_addr(0x30);
     let dg = make_datagram_ref(5, make_node_addr(0x20));
@@ -275,8 +275,11 @@ fn cached_coords_reads_the_view_table() {
         coords: vec![(target, TreeCoordinate::root(target))],
         peers: Vec::new(),
     };
-    assert!(rv.cached_coords(&target, 0).is_some());
-    assert!(rv.cached_coords(&make_node_addr(0x41), 0).is_none());
+    assert!(rv.cached_coords(&target, TestInstant(0)).is_some());
+    assert!(
+        rv.cached_coords(&make_node_addr(0x41), TestInstant(0))
+            .is_none()
+    );
 }
 
 #[test]
@@ -385,7 +388,7 @@ fn error_pdu_type(action: &RouteAction) -> u8 {
 
 #[test]
 fn synth_uses_pathbroken_when_coords_cached() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let dest = make_node_addr(0x20);
     let source = make_node_addr(0x21);
     let my_addr = make_node_addr(0x10);
@@ -395,7 +398,7 @@ fn synth_uses_pathbroken_when_coords_cached() {
         peers: Vec::new(),
     };
     let action = router
-        .synth_routing_error(&dest, &source, &my_addr, &rv, 0, 64)
+        .synth_routing_error(&dest, &source, &my_addr, &rv, TestInstant(0), 64)
         .action
         .expect("gate passes on first call");
     let RouteAction::SendError { toward, .. } = &action;
@@ -412,13 +415,13 @@ fn synth_uses_pathbroken_when_coords_cached() {
 
 #[test]
 fn synth_uses_coords_required_when_not_cached() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let dest = make_node_addr(0x20);
     let source = make_node_addr(0x21);
     let my_addr = make_node_addr(0x10);
     let rv = MockRoutingView::new(false); // empty coord table
     let action = router
-        .synth_routing_error(&dest, &source, &my_addr, &rv, 0, 64)
+        .synth_routing_error(&dest, &source, &my_addr, &rv, TestInstant(0), 64)
         .action
         .expect("gate passes on first call");
     assert_eq!(
@@ -430,19 +433,19 @@ fn synth_uses_coords_required_when_not_cached() {
 
 #[test]
 fn synth_rate_limit_gate_suppresses_second_call() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let dest = make_node_addr(0x20);
     let source = make_node_addr(0x21);
     let my_addr = make_node_addr(0x10);
     let rv = MockRoutingView::new(false);
     // First call for this destination passes the gate.
-    let first = router.synth_routing_error(&dest, &source, &my_addr, &rv, 0, 64);
+    let first = router.synth_routing_error(&dest, &source, &my_addr, &rv, TestInstant(0), 64);
     assert!(first.action.is_some());
     assert_eq!(first.verdict, LimitVerdict::Admit);
     // An immediate second call for the same destination is within the
     // rate-limit window and is suppressed (no sleeps needed — the two calls
     // are microseconds apart, well under the 100 ms interval).
-    let second = router.synth_routing_error(&dest, &source, &my_addr, &rv, 0, 64);
+    let second = router.synth_routing_error(&dest, &source, &my_addr, &rv, TestInstant(0), 64);
     assert!(second.action.is_none());
     assert_eq!(
         second.verdict,
@@ -451,7 +454,7 @@ fn synth_rate_limit_gate_suppresses_second_call() {
     );
     // A different destination is independent and still allowed.
     let other = make_node_addr(0x22);
-    let third = router.synth_routing_error(&other, &source, &my_addr, &rv, 0, 64);
+    let third = router.synth_routing_error(&other, &source, &my_addr, &rv, TestInstant(0), 64);
     assert!(third.action.is_some());
     assert_eq!(third.verdict, LimitVerdict::Admit);
 }
@@ -468,12 +471,12 @@ fn mtu_exceeded_bottleneck(action: &RouteAction) -> u16 {
 
 #[test]
 fn synth_mtu_exceeded_carries_bottleneck_and_targets_source() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let dest = make_node_addr(0x20);
     let source = make_node_addr(0x21);
     let my_addr = make_node_addr(0x10);
     let action = router
-        .synth_mtu_exceeded(&dest, &source, &my_addr, 1280, 0, 64)
+        .synth_mtu_exceeded(&dest, &source, &my_addr, 1280, TestInstant(0), 64)
         .action
         .expect("gate passes on first call");
     let RouteAction::SendError { toward, .. } = &action;
@@ -495,16 +498,16 @@ fn synth_mtu_exceeded_carries_bottleneck_and_targets_source() {
 
 #[test]
 fn synth_mtu_exceeded_rate_limit_gate_suppresses_second_call() {
-    let mut router = Router::new();
+    let mut router = Router::<TestInstant>::new();
     let dest = make_node_addr(0x20);
     let source = make_node_addr(0x21);
     let my_addr = make_node_addr(0x10);
     // First call for this destination passes the gate.
-    let first = router.synth_mtu_exceeded(&dest, &source, &my_addr, 1280, 0, 64);
+    let first = router.synth_mtu_exceeded(&dest, &source, &my_addr, 1280, TestInstant(0), 64);
     assert!(first.action.is_some());
     assert_eq!(first.verdict, LimitVerdict::Admit);
     // Immediate second call for the same destination is suppressed.
-    let second = router.synth_mtu_exceeded(&dest, &source, &my_addr, 1280, 0, 64);
+    let second = router.synth_mtu_exceeded(&dest, &source, &my_addr, 1280, TestInstant(0), 64);
     assert!(second.action.is_none());
     assert_eq!(
         second.verdict,
@@ -513,7 +516,7 @@ fn synth_mtu_exceeded_rate_limit_gate_suppresses_second_call() {
     );
     // A different destination is independent and still allowed.
     let other = make_node_addr(0x22);
-    let third = router.synth_mtu_exceeded(&other, &source, &my_addr, 1280, 0, 64);
+    let third = router.synth_mtu_exceeded(&other, &source, &my_addr, 1280, TestInstant(0), 64);
     assert!(third.action.is_some());
     assert_eq!(third.verdict, LimitVerdict::Admit);
 }
@@ -528,7 +531,7 @@ fn route_drops_for_hop_limit_exactly_when_can_forward_is_false() {
     let nh_addr = make_node_addr(0x30);
     let rv = MockRoutingView::new(false);
     for ttl in 0..=u8::MAX {
-        let mut router = Router::new();
+        let mut router = Router::<TestInstant>::new();
         let dg = make_datagram_ref(ttl, make_node_addr(0x20));
         let out = router.route(
             &dg,

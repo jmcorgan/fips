@@ -9,8 +9,8 @@
 
 use thiserror::Error;
 
-use super::ladder::{Schedule, millis};
-use crate::time::Duration;
+use super::ladder::Schedule;
+use crate::time::{Duration, millis};
 
 /// The first interval of every fixed resend ladder.
 const RUNG: Duration = Duration::from_secs(1);

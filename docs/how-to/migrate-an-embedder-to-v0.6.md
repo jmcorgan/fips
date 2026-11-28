@@ -29,8 +29,8 @@ transport types (`Transport`, `TransportHandle`, `TransportError`,
 `UdpTransport`, `packet_channel` and the rest), the Nostr rendezvous
 under `fips::nostr`, and the aliases that bind a core type to the host's
 random source: `fips::Identity`, `fips::AuthChallenge`,
-`fips::cache::CoordCache`, `fips::noise::HandshakeState` and
-`fips::utils::index::IndexAllocator`.
+`fips::cache::CoordCache` (which also binds the host's clock),
+`fips::noise::HandshakeState` and `fips::utils::index::IndexAllocator`.
 
 **Why.** Two public paths for one type let the same type appear under
 different names in an embedder's code and in the documentation, and every
@@ -46,12 +46,13 @@ builds `fips` from a checkout may depend on that checkout's `core/`
 directly, with no features: `fips` turns on the `ring` feature it needs,
 and `test-hooks` is for the project's own tests.
 
-The aliases above keep their paths and types, so code that names
-`fips::Identity` needs no change. Code that uses a generic core type
-directly, such as `fips_core::identity::Identity<E>`, supplies an
-`E: fips_core::entropy::EntropySource`, which must fill its buffer from a
-cryptographically secure source; `fips::identity::OsEntropy` is the one
-the `fips` crate uses.
+The aliases above keep their paths, and all but `CoordCache` keep their
+types, so code that names `fips::Identity` needs no change; the section
+on `HostInstant` below describes `CoordCache`'s change. Code that uses a
+generic core type directly, such as `fips_core::identity::Identity<E>`,
+supplies an `E: fips_core::entropy::EntropySource`, which must fill its
+buffer from a cryptographically secure source;
+`fips::identity::OsEntropy` is the one the `fips` crate uses.
 
 The table lists every removed path. Where an item was reachable both at
 the crate root and in its module, both rows are listed.
@@ -63,7 +64,7 @@ the crate root and in its module, both rows are listed.
 | `fips::BloomFilter` | `fips_core::proto::bloom::BloomFilter` |
 | `fips::BloomState` | `fips_core::proto::bloom::BloomState` |
 | `fips::COORDS_REQUIRED_SIZE` | `fips_core::proto::routing::COORDS_REQUIRED_SIZE` |
-| `fips::CacheEntry` | `fips_core::cache::CacheEntry` |
+| `fips::CacheEntry` | `fips_core::cache::CacheEntry` (now generic) |
 | `fips::CacheError` | `fips_core::cache::CacheError` |
 | `fips::CacheStats` | `fips_core::cache::CacheStats` |
 | `fips::CoordEntry` | `fips_core::proto::stp::CoordEntry` |
@@ -103,7 +104,7 @@ the crate root and in its module, both rows are listed.
 | `fips::TreeError` | `fips_core::proto::stp::TreeError` |
 | `fips::TreeState` | `fips_core::proto::stp::TreeState` |
 | `fips::cache::ADDRS_PER_ENTRY` | `fips_core::cache::ADDRS_PER_ENTRY` |
-| `fips::cache::CacheEntry` | `fips_core::cache::CacheEntry` |
+| `fips::cache::CacheEntry` | `fips_core::cache::CacheEntry` (now generic) |
 | `fips::cache::CacheError` | `fips_core::cache::CacheError` |
 | `fips::cache::CacheStats` | `fips_core::cache::CacheStats` |
 | `fips::cache::CoordSource` | `fips_core::cache::CoordSource` |
@@ -539,6 +540,50 @@ trait in scope. A `HostInstant` converts back with
 `saturating_duration_since`, `checked_add` and `checked_sub`. It is not a
 time of day: to show one as a date, subtract its age from
 `std::time::SystemTime::now()`.
+
+**Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
+routing state and pending native flows measured on the monotonic clock.
+
+## Library times are `HostInstant` where they were Unix milliseconds
+
+**What changed.** The coordinate cache now measures its expiry, last use
+and verification window on `fips::HostClock` instead of the wall clock.
+The items below take or return a `fips::HostInstant` where they took or
+returned Unix milliseconds as a `u64`. Durations stay `u64`
+milliseconds: the cache's TTLs (`CoordCache::new`, `set_default_ttl_ms`,
+`insert_with_ttl`), and an entry's `age`, `idle_time` and
+`time_to_expiry`.
+
+| Item | v0.5 | v0.6 |
+| ---- | ---- | ---- |
+| `fips::CoordCache`, also `fips::cache::CoordCache`, which `Node::coord_cache` and `Node::coord_cache_mut` return | `fips_core::cache::CoordCache<OsEntropy>` | `fips_core::cache::CoordCache<OsEntropy, HostInstant>` |
+| `CoordCache::insert`, `insert_funded`, `insert_stated`, `insert_verified`, `insert_verified_with_path_mtu`, `insert_with_ttl`, `get`, `get_and_touch`, `contains`, `iter`, `purge_expired`, `stats` | `now: u64` | `now: HostInstant` |
+| `fips_core::cache::CacheEntry` | `CacheEntry` | `CacheEntry<I>`; the cache holds `CacheEntry<HostInstant>` |
+| `CacheEntry::created_at`, `last_used`, `expires_at` | `u64` | the instant |
+| `CacheEntry::verified_until` | `u64`, zero for a hint | `Option` of the instant, `None` for a hint |
+| `CacheEntry::new`, `new_verified`, `is_verified`, `mark_verified`, `is_expired`, `touch`, `refresh`, `update`, `update_verified`, `age`, `idle_time`, `time_to_expiry` | `current_time_ms: u64` | `now`, the instant |
+
+**Why.** A step of the system clock expired every cached route at once,
+or kept stale routes for as long as the step. The monotonic clock does
+not step.
+
+**What to do.** Pass a `HostInstant`, read as the previous section shows,
+where the code passed a `u64` time, and compute ages as durations rather
+than by subtracting stamps:
+
+```rust
+use fips::fips_core::time::{Clock as _, Instant as _};
+
+let now = fips::HostClock.now();
+let coords = node.coord_cache().get(&addr, now);
+if let Some(entry) = node.coord_cache().get_entry(&addr) {
+    let age = now.saturating_duration_since(entry.created_at());
+    let age_ms = entry.age(now); // the same age, in milliseconds
+}
+```
+
+The control socket and `fipsctl` still report these times as Unix
+milliseconds.
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
 routing state and pending native flows measured on the monotonic clock.

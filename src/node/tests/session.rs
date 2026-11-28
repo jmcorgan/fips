@@ -5173,14 +5173,18 @@ async fn test_path_broken_naming_a_dest_with_no_session_does_not_flush_cached_co
     let dest = NodeAddr::from_bytes([0xCC; 16]);
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
     let coords = node.tree_state().my_coords().clone();
-    let _ = node.coord_cache_mut().insert(dest, coords, 1000);
+    let _ = node
+        .coord_cache_mut()
+        .insert(dest, coords, crate::time::at::<HostClock>(1000));
 
     let encoded = PathBroken::new(dest, reporter).encode();
     node.handle_path_broken(&reporter, &reporter, &encoded[5..])
         .await;
 
     assert!(
-        node.coord_cache().get(&dest, 1000).is_some(),
+        node.coord_cache()
+            .get(&dest, crate::time::at::<HostClock>(1000))
+            .is_some(),
         "a signal naming an address with no session must not flush its coords"
     );
     assert_eq!(node.stats().session.unknown_session, 1);
@@ -5224,7 +5228,9 @@ async fn test_path_broken_naming_a_dest_whose_entry_is_an_unauthenticated_respon
     let dest = NodeAddr::from_bytes([0xCC; 16]);
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
     let coords = node.tree_state().my_coords().clone();
-    let _ = node.coord_cache_mut().insert(dest, coords, 1000);
+    let _ = node
+        .coord_cache_mut()
+        .insert(dest, coords, crate::time::at::<HostClock>(1000));
 
     // One forged SessionSetup naming `dest` would leave exactly this entry.
     install_halfopen(&mut node, dest);
@@ -5235,7 +5241,9 @@ async fn test_path_broken_naming_a_dest_whose_entry_is_an_unauthenticated_respon
         .await;
 
     assert!(
-        node.coord_cache().get(&dest, 1000).is_some(),
+        node.coord_cache()
+            .get(&dest, crate::time::at::<HostClock>(1000))
+            .is_some(),
         "a half-open entry keyed on a claimed address must not admit the signal"
     );
     assert!(
@@ -5268,14 +5276,18 @@ async fn test_path_broken_for_a_session_we_initiated_still_flushes_cached_coords
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
     let coords = node.tree_state().my_coords().clone();
-    let _ = node.coord_cache_mut().insert(dest, coords, 1000);
+    let _ = node
+        .coord_cache_mut()
+        .insert(dest, coords, crate::time::at::<HostClock>(1000));
 
     let encoded = PathBroken::new(dest, reporter).encode();
     node.handle_path_broken(&reporter, &reporter, &encoded[5..])
         .await;
 
     assert!(
-        node.coord_cache().get(&dest, 1000).is_none(),
+        node.coord_cache()
+            .get(&dest, crate::time::at::<HostClock>(1000))
+            .is_none(),
         "handshake-time recovery must still flush coords for an address we chose"
     );
 }
@@ -7486,7 +7498,7 @@ async fn make_warmup_pair(warmup: u8) -> Vec<TestNode> {
 fn cached_path(node: &TestNode, addr: &NodeAddr) -> Option<Vec<NodeAddr>> {
     node.node
         .coord_cache()
-        .get(addr, wall_clock_ms())
+        .get(addr, route_now())
         .map(addr_path)
 }
 
@@ -7546,7 +7558,7 @@ async fn test_a_data_frame_to_a_destination_with_no_cached_coordinates_carries_n
         nodes[0]
             .node
             .coord_cache()
-            .get(&node1_addr, wall_clock_ms())
+            .get(&node1_addr, route_now())
             .is_none(),
         "precondition: the PathBroken must have removed node 0's entry for node 1"
     );
@@ -7619,11 +7631,10 @@ async fn test_a_data_frame_to_a_destination_with_no_cached_coordinates_carries_n
     // budget left to spend is the one the miss preserved. node 1's entry for
     // node 0 is removed first, so the only way node 1 can learn node 0's
     // coordinates again is from a frame that carries them.
-    let now_ms = wall_clock_ms();
     let _ = nodes[0].node.insert_coord_hint(
         node1_addr,
         node1_coords,
-        now_ms,
+        route_now(),
         fips_core::cache::Funding::Uncharged,
     );
     nodes[1].node.coord_cache.remove(&node0_addr);
@@ -7827,7 +7838,7 @@ async fn test_a_transit_router_does_not_learn_the_source_coordinates_as_the_dest
         nodes[0]
             .node
             .coord_cache()
-            .get(&b_addr, wall_clock_ms())
+            .get(&b_addr, route_now())
             .is_none(),
         "precondition: A's entry for B must be gone"
     );
@@ -7916,9 +7927,9 @@ fn peer_identity_sorting_above(node_addr: &fips_core::identity::NodeAddr) -> Ide
     }
 }
 
-/// Wall-clock milliseconds, matching the clock the tick loop reads.
-fn wall_clock_ms() -> u64 {
-    crate::time::wall_ms()
+/// Now on the route clock, the clock the coordinate cache is read on.
+fn route_now() -> crate::time::HostInstant {
+    Node::route_now()
 }
 
 #[tokio::test]
@@ -8583,7 +8594,7 @@ async fn a_rekey_whose_session_ack_was_lost_completes_on_the_stored_ack_its_rese
     let _ = nodes[0]
         .node
         .coord_cache_mut()
-        .insert(node1_addr, moved.clone(), Node::now_ms());
+        .insert(node1_addr, moved.clone(), Node::route_now());
 
     crate::time::advance(Duration::from_secs(1));
     nodes[0].node.poll_session_rekeys(Node::session_now()).await;

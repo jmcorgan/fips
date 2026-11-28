@@ -5,21 +5,22 @@
 //! threading the limiter field through `Node`.
 
 use super::limits::RoutingErrorRateLimiter;
+use crate::time::Instant;
 
-/// Routing-subsystem state.
-pub struct Router {
+/// Routing-subsystem state, measured on instants of type `I`.
+pub struct Router<I> {
     /// Rate limiter for routing error signals (CoordsRequired / PathBroken).
-    pub error_limiter: RoutingErrorRateLimiter,
+    pub error_limiter: RoutingErrorRateLimiter<I>,
 }
 
 /// The same as `Router::new`.
-impl Default for Router {
+impl<I: Instant> Default for Router<I> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Router {
+impl<I: Instant> Router<I> {
     /// Create routing state with a default error-signal rate limiter,
     /// matching the pre-refactor initialization exactly.
     pub fn new() -> Self {

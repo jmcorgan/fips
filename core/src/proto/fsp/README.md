@@ -18,8 +18,10 @@ profile; outside `rekey/` this module has no cryptography.
   handshake, with its resends and the decision between crossing
   handshakes, and every rekey, with its handshake messages, cutovers and
   drains, are the rekey machine's.
-- `quorum.rs`: `LinkQuorum`, the distinct-link count that must report a
-  broken path before verified coordinates are demoted.
+- `quorum.rs`: `LinkQuorum<I>`, the distinct-link count that must report
+  a broken path before verified coordinates are demoted, inside a window
+  measured on instants of the caller's monotonic clock (the same instant
+  type as the coordinate cache).
 - `rekey/`: the session's profile of the shared rekey machine
   (`proto::rekey`) over Noise XK. Hidden from the docs; the root crate's
   session table holds one machine per session, from its first handshake.

@@ -12,6 +12,7 @@ use crate::proto::link::SessionDatagram;
 use crate::proto::stp::TreeCoordinate;
 use crate::proto::stp::encode_coords;
 use fips_core::cache::Funding;
+use fips_core::time::Instant as _;
 
 use spanning_tree::{
     TestNode, cleanup_nodes, populate_all_coord_caches, process_available_packets, run_tree_test,
@@ -169,17 +170,17 @@ async fn test_forwarding_last_hop_transit_does_not_refresh_destination_coords() 
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![dest, root]).unwrap();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    let stamped_ms = now_ms - node.coord_cache().default_ttl_ms() / 2;
+    let stamped = Node::route_now()
+        .checked_sub(Duration::from_millis(
+            node.coord_cache().default_ttl_ms() / 2,
+        ))
+        .expect("precondition: the host clock reaches back half a TTL");
     node.coord_cache_mut()
-        .insert_verified(dest, coords, stamped_ms);
+        .insert_verified(dest, coords, stamped);
     let last_used = |node: &Node| node.coord_cache().get_entry(&dest).unwrap().last_used();
     assert_eq!(
         last_used(&node),
-        stamped_ms,
+        stamped,
         "precondition: the entry carries the past stamp"
     );
 
@@ -191,12 +192,12 @@ async fn test_forwarding_last_hop_transit_does_not_refresh_destination_coords() 
         if ttl == 1 {
             assert_eq!(
                 last_used(&node),
-                stamped_ms,
+                stamped,
                 "a transit ttl=1 datagram is dropped, so it must not refresh the destination's coords"
             );
         } else {
             assert!(
-                last_used(&node) > stamped_ms,
+                last_used(&node) > stamped,
                 "a transit ttl=2 datagram reaches next-hop resolution, which refreshes the coords"
             );
         }
@@ -261,12 +262,9 @@ async fn a_forged_warm_cannot_displace_a_coordinate_established_by_a_verified_lo
 
     // The state a completed lookup leaves behind.
     let real_coords = TreeCoordinate::from_addrs(vec![victim_dest, root_addr]).unwrap();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
     node.coord_cache_mut()
-        .insert_verified(victim_dest, real_coords.clone(), now_ms);
+        .insert_verified(victim_dest, real_coords.clone(), now);
 
     // One packet, claiming to be from the destination, carrying a different
     // position for it under the same root. This is the whole attack.
@@ -281,7 +279,7 @@ async fn a_forged_warm_cannot_displace_a_coordinate_established_by_a_verified_lo
         .await;
 
     assert_eq!(
-        node.coord_cache().get(&victim_dest, now_ms),
+        node.coord_cache().get(&victim_dest, now),
         Some(&real_coords),
         "a forged warm displaced a verified coordinate"
     );
@@ -317,16 +315,13 @@ async fn warming_refuses_a_coordinate_rooted_in_a_tree_this_node_is_not_in() {
     node.handle_session_datagram(&from, &encoded[1..], false)
         .await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
     assert!(
-        node.coord_cache().get(&src_addr, now_ms).is_none(),
+        node.coord_cache().get(&src_addr, now).is_none(),
         "a foreign-root src coordinate was cached"
     );
     assert!(
-        node.coord_cache().get(&dest_addr, now_ms).is_none(),
+        node.coord_cache().get(&dest_addr, now).is_none(),
         "a foreign-root dest coordinate was cached"
     );
     assert_eq!(
@@ -358,12 +353,9 @@ async fn warming_counts_but_still_caches_a_coordinate_that_does_not_name_its_own
     node.handle_session_datagram(&from, &encoded[1..], false)
         .await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
     assert!(
-        node.coord_cache().get(&dest_addr, now_ms).is_some(),
+        node.coord_cache().get(&dest_addr, now).is_some(),
         "the mismatching entry should still be cached; this check counts only"
     );
     assert_eq!(
@@ -404,7 +396,7 @@ async fn a_session_setup_or_ack_addressed_to_this_node_writes_nothing_under_its_
 
         let kind = if ack { "SessionAck" } else { "SessionSetup" };
         assert!(
-            node.coord_cache().get(&src_addr, wall_ms()).is_some(),
+            node.coord_cache().get(&src_addr, route_now()).is_some(),
             "{kind}: the source coordinates must still be warmed"
         );
         assert!(
@@ -479,14 +471,11 @@ async fn test_coord_cache_warming_session_setup() {
     let dg = SessionDatagram::new(src_addr, dest_addr, setup_payload);
     let encoded = dg.encode();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
 
     // Before: cache is empty
-    assert!(node.coord_cache().get(&src_addr, now_ms).is_none());
-    assert!(node.coord_cache().get(&dest_addr, now_ms).is_none());
+    assert!(node.coord_cache().get(&src_addr, now).is_none());
+    assert!(node.coord_cache().get(&dest_addr, now).is_none());
 
     // Handle the datagram (will be local delivery or no-route, but cache warming
     // happens before routing decision)
@@ -494,8 +483,8 @@ async fn test_coord_cache_warming_session_setup() {
         .await;
 
     // After: both src and dest coords should be cached
-    let cached_src = node.coord_cache().get(&src_addr, now_ms);
-    let cached_dest = node.coord_cache().get(&dest_addr, now_ms);
+    let cached_src = node.coord_cache().get(&src_addr, now);
+    let cached_dest = node.coord_cache().get(&dest_addr, now);
     assert!(cached_src.is_some(), "src_addr coords not cached");
     assert!(cached_dest.is_some(), "dest_addr coords not cached");
 
@@ -526,26 +515,23 @@ async fn test_coord_cache_warming_session_ack() {
     let dg = SessionDatagram::new(src_addr, dest_addr, ack_payload);
     let encoded = dg.encode();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
 
-    assert!(node.coord_cache().get(&src_addr, now_ms).is_none());
-    assert!(node.coord_cache().get(&dest_addr, now_ms).is_none());
+    assert!(node.coord_cache().get(&src_addr, now).is_none());
+    assert!(node.coord_cache().get(&dest_addr, now).is_none());
 
     node.handle_session_datagram(&from, &encoded[1..], false)
         .await;
 
     // SessionAck caches both src_coords and dest_coords
-    let cached_src = node.coord_cache().get(&src_addr, now_ms);
+    let cached_src = node.coord_cache().get(&src_addr, now);
     assert!(
         cached_src.is_some(),
         "src_addr coords not cached from SessionAck"
     );
     assert_eq!(cached_src.unwrap().root_id(), &root_addr);
 
-    let cached_dest = node.coord_cache().get(&dest_addr, now_ms);
+    let cached_dest = node.coord_cache().get(&dest_addr, now);
     assert!(
         cached_dest.is_some(),
         "dest_addr coords not cached from SessionAck"
@@ -578,23 +564,20 @@ async fn test_coord_cache_warming_encrypted_msg_with_coords() {
     let dg = SessionDatagram::new(src_addr, dest_addr, data_payload);
     let encoded = dg.encode();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
 
-    assert!(node.coord_cache().get(&src_addr, now_ms).is_none());
-    assert!(node.coord_cache().get(&dest_addr, now_ms).is_none());
+    assert!(node.coord_cache().get(&src_addr, now).is_none());
+    assert!(node.coord_cache().get(&dest_addr, now).is_none());
 
     node.handle_session_datagram(&from, &encoded[1..], false)
         .await;
 
     assert!(
-        node.coord_cache().get(&src_addr, now_ms).is_some(),
+        node.coord_cache().get(&src_addr, now).is_some(),
         "src coords not cached from encrypted message"
     );
     assert!(
-        node.coord_cache().get(&dest_addr, now_ms).is_some(),
+        node.coord_cache().get(&dest_addr, now).is_some(),
         "dest coords not cached from encrypted message"
     );
     // Changing what the malformed counter charges is close enough to changing
@@ -622,20 +605,17 @@ async fn test_coord_cache_warming_encrypted_msg_no_coords() {
     let dg = SessionDatagram::new(src_addr, dest_addr, data_payload);
     let encoded = dg.encode();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
 
     node.handle_session_datagram(&from, &encoded[1..], false)
         .await;
 
     assert!(
-        node.coord_cache().get(&src_addr, now_ms).is_none(),
+        node.coord_cache().get(&src_addr, now).is_none(),
         "Should not cache coords from message without CP flag"
     );
     assert!(
-        node.coord_cache().get(&dest_addr, now_ms).is_none(),
+        node.coord_cache().get(&dest_addr, now).is_none(),
         "Should not cache coords from message without CP flag"
     );
 }
@@ -668,11 +648,8 @@ async fn test_coord_cache_warming_ttl_zero_local_delivery() {
     let dg = SessionDatagram::new(src_addr, my_addr, setup.encode()).with_ttl(0);
     let encoded = dg.encode();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    assert!(node.coord_cache().get(&src_addr, now_ms).is_none());
+    let now = Node::route_now();
+    assert!(node.coord_cache().get(&src_addr, now).is_none());
 
     node.handle_session_datagram(&from, &encoded[1..], false)
         .await;
@@ -682,7 +659,7 @@ async fn test_coord_cache_warming_ttl_zero_local_delivery() {
         1,
         "ttl=0 addressed to this node must be delivered, not dropped"
     );
-    let cached = node.coord_cache().get(&src_addr, now_ms);
+    let cached = node.coord_cache().get(&src_addr, now);
     assert!(
         cached.is_some(),
         "warming must not be gated on the TTL: a delivered ttl=0 datagram \
@@ -717,12 +694,9 @@ async fn test_coord_cache_warming_ttl_zero_transit_drop() {
     let dg = SessionDatagram::new(src_addr, dest_addr, setup.encode()).with_ttl(0);
     let encoded = dg.encode();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    assert!(node.coord_cache().get(&src_addr, now_ms).is_none());
-    assert!(node.coord_cache().get(&dest_addr, now_ms).is_none());
+    let now = Node::route_now();
+    assert!(node.coord_cache().get(&src_addr, now).is_none());
+    assert!(node.coord_cache().get(&dest_addr, now).is_none());
 
     node.handle_session_datagram(&from, &encoded[1..], false)
         .await;
@@ -733,12 +707,12 @@ async fn test_coord_cache_warming_ttl_zero_transit_drop() {
         "the transit datagram should have been dropped for hop limit"
     );
     assert!(
-        node.coord_cache().get(&src_addr, now_ms).is_some(),
+        node.coord_cache().get(&src_addr, now).is_some(),
         "a transit datagram dropped for hop limit must still warm the cache \
          with its source coords"
     );
     assert!(
-        node.coord_cache().get(&dest_addr, now_ms).is_some(),
+        node.coord_cache().get(&dest_addr, now).is_some(),
         "a transit datagram dropped for hop limit must still warm the cache \
          with its destination coords"
     );
@@ -1046,10 +1020,7 @@ async fn test_forwarding_with_cache_warming_enables_routing() {
     let _node2_addr = *nodes[2].node.node_addr();
     let node3_addr = *nodes[3].node.node_addr();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let cached_at = Node::route_now();
 
     // Only populate node 0's cache with all coords (the source knows where to send)
     let all_coords: Vec<(NodeAddr, TreeCoordinate)> = nodes
@@ -1068,7 +1039,7 @@ async fn test_forwarding_with_cache_warming_enables_routing() {
             let _ = nodes[0]
                 .node
                 .coord_cache_mut()
-                .insert(*addr, coords.clone(), now_ms);
+                .insert(*addr, coords.clone(), cached_at);
         }
     }
 
@@ -1098,7 +1069,7 @@ async fn test_forwarding_with_cache_warming_enables_routing() {
                     let _ = nodes[i]
                         .node
                         .coord_cache_mut()
-                        .insert(j_addr, coords, now_ms);
+                        .insert(j_addr, coords, cached_at);
                 }
             }
         }
@@ -1128,8 +1099,8 @@ async fn test_forwarding_with_cache_warming_enables_routing() {
 
     // Verify cache warming: nodes 1 and 2 should now have cached coords
     // for both node 0 and node 3 (from the SessionSetup)
-    let cached_0_at_1 = nodes[1].node.coord_cache().get(&node0_addr, now_ms);
-    let cached_3_at_1 = nodes[1].node.coord_cache().get(&node3_addr, now_ms);
+    let cached_0_at_1 = nodes[1].node.coord_cache().get(&node0_addr, cached_at);
+    let cached_3_at_1 = nodes[1].node.coord_cache().get(&node3_addr, cached_at);
     assert!(
         cached_0_at_1.is_some(),
         "Node 1 should have cached node 0's coords from SessionSetup"
@@ -1139,8 +1110,8 @@ async fn test_forwarding_with_cache_warming_enables_routing() {
         "Node 1 should have cached node 3's coords from SessionSetup"
     );
 
-    let cached_0_at_2 = nodes[2].node.coord_cache().get(&node0_addr, now_ms);
-    let cached_3_at_2 = nodes[2].node.coord_cache().get(&node3_addr, now_ms);
+    let cached_0_at_2 = nodes[2].node.coord_cache().get(&node0_addr, cached_at);
+    let cached_3_at_2 = nodes[2].node.coord_cache().get(&node3_addr, cached_at);
     assert!(
         cached_0_at_2.is_some(),
         "Node 2 should have cached node 0's coords from SessionSetup"
@@ -1451,10 +1422,7 @@ async fn test_coord_cache_warming_short_inner_payload_is_dropped_not_panic() {
     let src_addr = make_node_addr(0x01);
     let dest_addr = make_node_addr(0x02);
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
 
     for extra in 0..=7 {
         let mut data_payload = vec![0x00, FSP_FLAG_CP, 0x00, 0x00];
@@ -1467,11 +1435,11 @@ async fn test_coord_cache_warming_short_inner_payload_is_dropped_not_panic() {
     }
 
     assert!(
-        node.coord_cache().get(&src_addr, now_ms).is_none(),
+        node.coord_cache().get(&src_addr, now).is_none(),
         "Short inner payload must not warm src coords"
     );
     assert!(
-        node.coord_cache().get(&dest_addr, now_ms).is_none(),
+        node.coord_cache().get(&dest_addr, now).is_none(),
         "Short inner payload must not warm dest coords"
     );
     // Anti-vacuity: only a datagram that ran past the warm call reaches the
@@ -1503,11 +1471,11 @@ async fn test_coord_cache_warming_short_inner_payload_is_dropped_not_panic() {
     }
 
     assert!(
-        node.coord_cache().get(&src_addr, now_ms).is_none(),
+        node.coord_cache().get(&src_addr, now).is_none(),
         "Payload below the encrypted minimum must not warm src coords"
     );
     assert!(
-        node.coord_cache().get(&dest_addr, now_ms).is_none(),
+        node.coord_cache().get(&dest_addr, now).is_none(),
         "Payload below the encrypted minimum must not warm dest coords"
     );
     assert_eq!(
@@ -1635,9 +1603,9 @@ async fn a_single_unroutable_datagram_still_produces_its_error() {
 
 // --- Coordinate cache bounds under transit warming ---
 
-/// Wall-clock milliseconds, the clock the warm path stamps entries with.
-fn wall_ms() -> u64 {
-    crate::time::wall_ms()
+/// Now on the route clock, the clock the warm path stamps entries with.
+fn route_now() -> crate::time::HostInstant {
+    Node::route_now()
 }
 
 /// Coordinates for `addr` carrying `len` addresses in all: `addr`, then
@@ -1688,7 +1656,7 @@ async fn one_link_peer_cannot_put_more_new_destinations_in_the_cache_than_its_bu
     let dest_coords = coords_of_len(dest, root, 2);
     let _ = node
         .coord_cache_mut()
-        .insert(dest, dest_coords.clone(), wall_ms());
+        .insert(dest, dest_coords.clone(), route_now());
 
     let sent = 5_000u32;
     let started = crate::time::mono_now();
@@ -1712,7 +1680,7 @@ async fn one_link_peer_cannot_put_more_new_destinations_in_the_cache_than_its_bu
         "the run took {elapsed_ms} ms, too long for the bound to discriminate"
     );
 
-    let now = wall_ms();
+    let now = route_now();
     let present = (0..sent)
         .filter(|&i| node.coord_cache().get(&minted_dest(i), now).is_some())
         .count() as u64;
@@ -1801,7 +1769,7 @@ async fn a_session_setup_at_a_full_cache_examines_a_bounded_number_of_entries() 
     let from = make_node_addr(0xAA);
     let root = *node.tree_state.my_coords().root_id();
     let capacity = node.coord_cache().max_entries() as u32;
-    let start = wall_ms();
+    let start = route_now();
     let dest = make_node_addr(0x02);
     let dest_coords = coords_of_len(dest, root, 2);
     let _ = node
@@ -1830,7 +1798,7 @@ async fn a_session_setup_at_a_full_cache_examines_a_bounded_number_of_entries() 
     }
     assert!(
         node.coord_cache()
-            .get(&minted_dest(frames - 1), wall_ms())
+            .get(&minted_dest(frames - 1), route_now())
             .is_some(),
         "the last frame's source must have been cached"
     );
@@ -1849,7 +1817,7 @@ async fn a_session_setup_at_a_full_cache_examines_a_bounded_number_of_entries() 
     // Sources the link peer cannot pay for go to probation, so fill that too
     // and check its eviction is as cheap.
     node.coord_hint_budget = PeerBudget::coord_hints();
-    let now = wall_ms();
+    let now = route_now();
     // Each unpaid new key below the segment's bound adds one probation entry,
     // so the bound is reached in at most UNPAID_HINT_ENTRIES writes. A cache
     // that refuses unpaid new keys must fail here, not loop forever.
@@ -1911,7 +1879,7 @@ async fn a_link_peer_cannot_fill_the_cache_with_deep_coordinates_past_the_addres
     let dest_coords = coords_of_len(dest, root, 2);
     let _ = node
         .coord_cache_mut()
-        .insert(dest, dest_coords.clone(), wall_ms());
+        .insert(dest, dest_coords.clone(), route_now());
 
     // The deepest source coordinate a SessionSetup carries on a 1280-byte link.
     let depth_len = 71;
@@ -1943,7 +1911,7 @@ async fn a_link_peer_cannot_fill_the_cache_with_deep_coordinates_past_the_addres
     }
     assert!(
         node.coord_cache()
-            .get(&minted_dest(capacity as u32 - 2), wall_ms())
+            .get(&minted_dest(capacity as u32 - 2), route_now())
             .is_some(),
         "the last deep source must have been cached"
     );
@@ -2005,7 +1973,7 @@ async fn an_established_frame_with_foreign_root_source_coords_caches_nothing() {
     );
 
     assert!(
-        node.coord_cache().get(&src_addr, wall_ms()).is_none(),
+        node.coord_cache().get(&src_addr, route_now()).is_none(),
         "a CP frame to this node cached a source coordinate under a foreign root"
     );
 }
@@ -2056,7 +2024,7 @@ async fn a_hint_write_under_a_foreign_root_is_refused_at_insert_coord_hint() {
     assert_ne!(&foreign_root, node.tree_state.my_coords().root_id());
     let coords = TreeCoordinate::from_addrs(vec![addr, foreign_root]).unwrap();
 
-    let now = wall_ms();
+    let now = route_now();
     let _ = node.insert_coord_hint(addr, coords, now, Funding::Uncharged);
     assert!(
         node.coord_cache().get(&addr, now).is_none(),
@@ -2111,7 +2079,7 @@ fn node_with_cached_dest() -> Node {
     let dest = make_node_addr(0x02);
     let _ = node
         .coord_cache_mut()
-        .insert(dest, coords_of_len(dest, root, 2), wall_ms());
+        .insert(dest, coords_of_len(dest, root, 2), route_now());
     node
 }
 
@@ -2230,7 +2198,7 @@ async fn a_hint_refused_for_a_verified_entry_costs_its_link_peer_nothing() {
     let from = make_node_addr(0xAA);
     let src = minted_dest(0);
     node.coord_cache_mut()
-        .insert_verified(src, coords_of_len(src, root, 2), wall_ms());
+        .insert_verified(src, coords_of_len(src, root, 2), route_now());
 
     // A deeper rewrite of the verified source would cost 24 if it were made.
     let refused = node.metrics().forwarding.coord_hint_rejected.get();
@@ -2422,22 +2390,22 @@ async fn an_honest_rewrite_corrects_a_shallow_forgery_of_a_deep_destination() {
     // and a key the hub's own traffic deepens by one address at a time.
     let d = make_node_addr(0x42);
     let real = coords_of_len(d, root, 20);
-    let _ = node.coord_cache_mut().insert(d, real.clone(), wall_ms());
+    let _ = node.coord_cache_mut().insert(d, real.clone(), route_now());
     let sink = make_node_addr(0x02);
     let sink_coords = coords_of_len(sink, root, 2);
     let _ = node
         .coord_cache_mut()
-        .insert(sink, sink_coords.clone(), wall_ms());
+        .insert(sink, sink_coords.clone(), route_now());
     let k = make_node_addr(0x43);
     let _ = node
         .coord_cache_mut()
-        .insert(k, coords_of_len(k, root, 16), wall_ms());
+        .insert(k, coords_of_len(k, root, 16), route_now());
 
     // The forgery: shallow coordinates for d from another link peer, unpaid.
     let forged = coords_of_len(d, root, 3);
     let frame = setup_frame(d, forged.clone(), sink, sink_coords.clone(), 1);
     node.handle_session_datagram(&attacker, &frame, false).await;
-    assert_eq!(node.coord_cache().get(&d, wall_ms()), Some(&forged));
+    assert_eq!(node.coord_cache().get(&d, route_now()), Some(&forged));
 
     // Traffic through the honest hub spends its budget.
     for i in 0..64u32 {
@@ -2456,7 +2424,7 @@ async fn an_honest_rewrite_corrects_a_shallow_forgery_of_a_deep_destination() {
     let frame = setup_frame(d, real.clone(), sink, sink_coords.clone(), 1);
     node.handle_session_datagram(&honest, &frame, false).await;
     assert_eq!(
-        node.coord_cache().get(&d, wall_ms()),
+        node.coord_cache().get(&d, route_now()),
         Some(&real),
         "the honest rewrite did not replace the forged shallow coordinates"
     );
@@ -2474,7 +2442,7 @@ async fn a_paid_shallow_write_cannot_promote_a_deep_destination_past_its_honest_
     let sink_coords = coords_of_len(sink, root, 2);
     let _ = node
         .coord_cache_mut()
-        .insert(sink, sink_coords.clone(), wall_ms());
+        .insert(sink, sink_coords.clone(), route_now());
 
     // The honest hub spends its 16 units on one ordinary new destination.
     let x = minted_dest(1);
@@ -2505,7 +2473,7 @@ async fn a_paid_shallow_write_cannot_promote_a_deep_destination_past_its_honest_
     let frame = setup_frame(d, real.clone(), sink, sink_coords.clone(), 1);
     node.handle_session_datagram(&honest, &frame, false).await;
     assert_eq!(
-        node.coord_cache().get(&d, wall_ms()),
+        node.coord_cache().get(&d, route_now()),
         Some(&real),
         "the honest rewrite did not replace the forged coordinates"
     );
@@ -2549,7 +2517,11 @@ async fn setup_for_an_expired_destination(deepen: bool) -> (u64, u64) {
     assert!(!deepen || new.entries().len() == old.entries().len() + 1);
 
     // Cached long enough ago that its TTL has lapsed, and never used since.
-    let long_ago = wall_ms() - 2 * fips_core::cache::DEFAULT_COORD_CACHE_TTL_MS;
+    let long_ago = route_now()
+        .checked_sub(Duration::from_millis(
+            2 * fips_core::cache::DEFAULT_COORD_CACHE_TTL_MS,
+        ))
+        .expect("precondition: the host clock reaches back two TTLs");
     let _ = nodes[1].node.coord_cache_mut().insert(dest, old, long_ago);
 
     let src = make_node_addr(0x66);
@@ -2605,7 +2577,7 @@ async fn setup_through_a_transit_full_of_verified_entries(paid: bool) -> (u64, u
         nodes[1]
             .node
             .coord_cache_mut()
-            .insert_verified(a, coords_of_len(a, root, 2), wall_ms());
+            .insert_verified(a, coords_of_len(a, root, 2), route_now());
     }
     nodes[1].node.coord_hint_budget = if paid {
         PeerBudget::with_initial(0, 4_096, 4_096)

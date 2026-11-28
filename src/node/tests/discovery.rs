@@ -137,12 +137,9 @@ async fn test_response_originator_caches_route() {
     node.handle_lookup_response(&from, payload).await;
 
     // Route should be cached in coord_cache
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    assert!(node.coord_cache().contains(&target, now_ms));
-    assert_eq!(node.coord_cache().get(&target, now_ms).unwrap(), &coords);
+    let now = Node::route_now();
+    assert!(node.coord_cache().contains(&target, now));
+    assert_eq!(node.coord_cache().get(&target, now).unwrap(), &coords);
 }
 
 #[tokio::test]
@@ -175,11 +172,7 @@ async fn test_response_transit_needs_recent_request() {
     node.handle_lookup_response(&from, payload).await;
 
     // Should NOT cache in coord_cache (we're transit, not originator)
-    let now_ms2 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    assert!(!node.coord_cache().contains(&target, now_ms2));
+    assert!(!node.coord_cache().contains(&target, route_now()));
 }
 
 // ============================================================================
@@ -212,15 +205,12 @@ async fn test_response_proof_verification_success() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        node.coord_cache().contains(&target, now_ms),
+        node.coord_cache().contains(&target, now),
         "Valid proof should result in cached coords"
     );
-    assert_eq!(node.coord_cache().get(&target, now_ms).unwrap(), &coords);
+    assert_eq!(node.coord_cache().get(&target, now).unwrap(), &coords);
 }
 
 #[tokio::test]
@@ -249,12 +239,9 @@ async fn test_response_proof_verification_failure() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        !node.coord_cache().contains(&target, now_ms),
+        !node.coord_cache().contains(&target, now),
         "Bad signature should NOT result in cached coords"
     );
 }
@@ -283,12 +270,9 @@ async fn test_response_identity_cache_miss() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        !node.coord_cache().contains(&target, now_ms),
+        !node.coord_cache().contains(&target, now),
         "identity_cache miss should discard the response"
     );
 }
@@ -321,12 +305,9 @@ async fn test_response_coord_substitution_detected() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        !node.coord_cache().contains(&target, now_ms),
+        !node.coord_cache().contains(&target, now),
         "Substituted coords should be detected and response discarded"
     );
 }
@@ -352,11 +333,9 @@ fn register_lookup_target(node: &mut Node, target_identity: &Identity) -> TreeCo
     TreeCoordinate::from_addrs(vec![target, make_node_addr(0xF0)]).unwrap()
 }
 
-fn wall_clock_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+/// Now on the route clock, the clock the coordinate cache is read on.
+fn route_now() -> crate::time::HostInstant {
+    Node::route_now()
 }
 
 #[tokio::test]
@@ -381,7 +360,7 @@ async fn test_unsolicited_lookup_response_is_dropped_before_proof_verification()
     node.handle_lookup_response(&from, &body).await;
 
     assert!(
-        !node.coord_cache().contains(&target, wall_clock_ms()),
+        !node.coord_cache().contains(&target, route_now()),
         "a response answering no request of ours must not reach the coordinate cache"
     );
     assert_eq!(
@@ -428,7 +407,7 @@ async fn test_lookup_response_with_a_request_id_we_never_issued_is_dropped() {
     node.handle_lookup_response(&from, &body).await;
 
     assert!(
-        !node.coord_cache().contains(&target, wall_clock_ms()),
+        !node.coord_cache().contains(&target, route_now()),
         "a response bearing an id we never issued must not reach the coordinate cache"
     );
     assert!(
@@ -456,7 +435,7 @@ async fn test_a_response_matching_a_pending_attempt_is_accepted_and_clears_the_p
     node.handle_lookup_response(&from, &body).await;
 
     assert_eq!(
-        node.coord_cache().get(&target, wall_clock_ms()),
+        node.coord_cache().get(&target, route_now()),
         Some(&coords),
         "a response to our own outstanding request must be cached"
     );
@@ -495,7 +474,7 @@ async fn test_a_late_response_for_an_earlier_retry_attempt_is_still_accepted() {
     node.handle_lookup_response(&from, &body).await;
 
     assert_eq!(
-        node.coord_cache().get(&target, wall_clock_ms()),
+        node.coord_cache().get(&target, route_now()),
         Some(&coords),
         "the first attempt's id is still ours and its answer must be accepted"
     );
@@ -522,7 +501,7 @@ async fn test_a_second_genuine_response_after_the_first_is_accepted_is_dropped()
     node.handle_lookup_response(&from, &body).await;
 
     assert_eq!(
-        node.coord_cache().get(&target, wall_clock_ms()),
+        node.coord_cache().get(&target, route_now()),
         Some(&coords),
         "the value written by the first response must still be there"
     );
@@ -569,7 +548,7 @@ async fn test_a_validly_signed_response_for_a_retired_lookup_is_dropped() {
     node.handle_lookup_response(&from, &body).await;
 
     assert!(
-        !node.coord_cache().contains(&target, wall_clock_ms()),
+        !node.coord_cache().contains(&target, route_now()),
         "a reply to a retired lookup must not install a coordinate"
     );
     assert_eq!(node.metrics().lookup.resp_unsolicited.get(), 1);
@@ -930,12 +909,9 @@ async fn test_request_target_found_generates_response() {
     }
 
     // Node0 should have cached node1's route (it originated the request)
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        nodes[0].node.coord_cache().contains(&node1_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node1_addr, now),
         "Node 0 should have cached node 1's route from LookupResponse"
     );
 
@@ -981,12 +957,9 @@ async fn test_request_three_node_chain() {
     );
 
     // Node0 should have cached node2's route
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node2_addr, now),
         "Node 0 should have cached node 2's route through 3-node chain"
     );
 
@@ -1133,20 +1106,13 @@ async fn test_discovery_100_nodes() {
     }
 
     // Verify: each originator should have the target's coords in coord_cache
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     let mut resolved = 0usize;
     let mut failed = 0usize;
     let mut failed_pairs: Vec<(usize, usize)> = Vec::new();
 
     for &(src, dst) in &lookup_pairs {
-        if nodes[src]
-            .node
-            .coord_cache()
-            .contains(&all_addrs[dst], now_ms)
-        {
+        if nodes[src].node.coord_cache().contains(&all_addrs[dst], now) {
             resolved += 1;
         } else {
             failed += 1;
@@ -1195,10 +1161,7 @@ async fn test_discovery_100_nodes() {
             let src_coords = nodes[src].node.tree_state().my_coords().clone();
             let dst_coords = nodes[dst].node.tree_state().my_coords().clone();
             let tree_dist = src_coords.distance_to(&dst_coords);
-            let reverse_cached = nodes[dst]
-                .node
-                .coord_cache()
-                .contains(&all_addrs[src], now_ms);
+            let reverse_cached = nodes[dst].node.coord_cache().contains(&all_addrs[src], now);
             let src_peers = nodes[src].node.peers.len();
             let dst_peers = nodes[dst].node.peers.len();
 
@@ -1252,13 +1215,10 @@ async fn test_response_path_mtu_two_node() {
         process_available_packets(&mut nodes).await;
     }
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        nodes[0].node.coord_cache().contains(&node1_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node1_addr, now),
         "Node 0 should have cached node 1's route"
     );
 
@@ -1317,13 +1277,10 @@ async fn test_response_path_mtu_three_node_chain() {
         process_available_packets(&mut nodes).await;
     }
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node2_addr, now),
         "Node 0 should have cached node 2's route"
     );
 
@@ -1352,9 +1309,12 @@ async fn test_cache_entry_path_mtu_stored() {
 
     let coords = TreeCoordinate::from_addrs(vec![target, make_node_addr(0)]).unwrap();
 
-    let now_ms = 1000u64;
-    node.coord_cache_mut()
-        .insert_verified_with_path_mtu(target, coords, now_ms, 1280);
+    node.coord_cache_mut().insert_verified_with_path_mtu(
+        target,
+        coords,
+        crate::time::at::<HostClock>(1000),
+        1280,
+    );
 
     let entry = node.coord_cache().get_entry(&target).unwrap();
     assert_eq!(entry.path_mtu(), Some(1280));
@@ -1368,8 +1328,9 @@ async fn test_cache_entry_no_path_mtu_from_regular_insert() {
 
     let coords = TreeCoordinate::from_addrs(vec![target, make_node_addr(0)]).unwrap();
 
-    let now_ms = 1000u64;
-    let _ = node.coord_cache_mut().insert(target, coords, now_ms);
+    let _ = node
+        .coord_cache_mut()
+        .insert(target, coords, crate::time::at::<HostClock>(1000));
 
     let entry = node.coord_cache().get_entry(&target).unwrap();
     assert_eq!(entry.path_mtu(), None);
@@ -1422,12 +1383,9 @@ async fn test_originator_stores_path_mtu_in_cache() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
-    assert!(node.coord_cache().contains(&target, now_ms));
+    assert!(node.coord_cache().contains(&target, now));
 
     let entry = node.coord_cache().get_entry(&target).unwrap();
     assert_eq!(
@@ -1468,13 +1426,10 @@ async fn test_originator_ignores_sub_floor_path_mtu_but_still_caches_coords() {
     node.handle_lookup_response(&from, payload).await;
     drop(guard);
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        node.coord_cache().contains(&target, now_ms),
+        node.coord_cache().contains(&target, now),
         "coordinates must still be cached; the proof covers them"
     );
     assert_eq!(
@@ -2331,10 +2286,7 @@ async fn a_native_first_send_to_an_uncached_unrouted_key_is_delivered_after_disc
     let node0_xonly = nodes[0].node.identity().pubkey();
     let node2_addr = *nodes[2].node.node_addr();
     let node2_xonly = nodes[2].node.identity().pubkey();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
         nodes[0].node.get_peer(&node2_addr).is_none(),
         "precondition: node 2 must not be a peer of node 0"
@@ -2344,7 +2296,7 @@ async fn a_native_first_send_to_an_uncached_unrouted_key_is_delivered_after_disc
         "precondition: node 0 must not have node 2's key cached"
     );
     assert!(
-        !nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        !nodes[0].node.coord_cache().contains(&node2_addr, now),
         "precondition: node 0 must not have node 2's coordinates cached"
     );
     assert!(
@@ -3709,10 +3661,7 @@ async fn a_forged_response_does_not_stop_the_genuine_response_being_relayed() {
         "precondition: the target received the request and answered it"
     );
     assert!(
-        nodes[O]
-            .node
-            .coord_cache()
-            .contains(&d_addr, wall_clock_ms()),
+        nodes[O].node.coord_cache().contains(&d_addr, route_now()),
         "the target's genuine response must still reach the origin after a forgery \
          was relayed for the same request (transit T dropped it as already forwarded)"
     );
@@ -3753,10 +3702,7 @@ async fn the_genuine_response_survives_a_forgery_two_hops_up() {
         "precondition: the target received the request and answered it"
     );
     assert!(
-        nodes[O]
-            .node
-            .coord_cache()
-            .contains(&d_addr, wall_clock_ms()),
+        nodes[O].node.coord_cache().contains(&d_addr, route_now()),
         "the target's genuine response must still reach the origin after a forgery \
          was relayed two hops up the reverse path"
     );
@@ -3800,10 +3746,7 @@ async fn the_genuine_response_is_still_accepted_after_eight_forgeries_through_th
         "precondition: the target received the request and answered it"
     );
     assert!(
-        nodes[O]
-            .node
-            .coord_cache()
-            .contains(&d_addr, wall_clock_ms()),
+        nodes[O].node.coord_cache().contains(&d_addr, route_now()),
         "the genuine response, arriving through the same link peer as eight \
          forgeries, must still be accepted at the origin"
     );

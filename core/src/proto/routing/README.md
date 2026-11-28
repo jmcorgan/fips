@@ -27,5 +27,10 @@ the outcome.
 - **Error signals are rate-limited** per destination at transit nodes,
   and the limiter's map stays bounded however many destinations a sender
   names.
+- **Time is an argument.** `Router<I>`, `RoutingErrorRateLimiter<I>` and
+  the `PerAddrRateLimiter<I>` under it take instants of the host's
+  monotonic clock, and `RoutingView::Instant` names the instant the
+  view's cached coordinates are judged on, which the error synthesis
+  requires to be the router's. The intervals are milliseconds.
 - **The signal formats are wire format** and do not change on the
   deployed lines.

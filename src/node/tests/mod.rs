@@ -86,6 +86,7 @@ mod roam_gates;
 mod roam_redial;
 mod roam_rekey_unseen;
 mod roam_replay;
+mod route_clock;
 mod routing;
 mod rx_stall;
 mod second_path_msg1;

@@ -150,7 +150,10 @@ Each has its own README.
 - Timers that must not move with a system clock step (handshake legs,
   the peering retry schedule, held LAN candidates, the link rekey
   machines) read a monotonic clock; check which clock a timer reads before
-  changing it.
+  changing it. The routing tables (the coordinate cache, the routing-error
+  limits, the PathBroken quorum) read `Node::route_now()` (`mod.rs`), the
+  host's monotonic clock, and the control socket shows their times as
+  Unix milliseconds through `crate::time::shown_ms`.
 - Test-only switches use `node_fault!` (defined in `../lib.rs`), which is
   the literal `false` outside test builds and the `test-hooks` feature.
 - New unit tests go in a `tests/` file or a module's own test file, never

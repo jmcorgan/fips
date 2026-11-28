@@ -111,7 +111,10 @@ it holds the node to. In outline:
   `tree_gate.rs`, `tree_send_failure.rs`, `bloom.rs`, `bloom_echo.rs`,
   `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
   `bloom_send.rs`, `routing.rs`, `forwarding.rs`, `coord_forgery.rs`,
-  `coord_ttl_floor.rs`, `discovery.rs` and `lookup_echo.rs`.
+  `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs` and
+  `route_clock.rs` (the routing tables and pending native flows against
+  steps of the wall clock, and the Unix-millisecond times the control
+  socket shows for them).
 - **End-to-end sessions:** `session.rs` (the largest file),
   `session_peer_coords.rs` and `fsp_envelope.rs`.
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,

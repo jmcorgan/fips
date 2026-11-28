@@ -257,6 +257,7 @@ impl Node {
         };
 
         let now_ms = Self::now_ms();
+        let now = Self::route_now();
 
         // Check if we forwarded this request (transit node) or originated it
         match crate::proto::lookup::classify_response(
@@ -407,7 +408,7 @@ impl Node {
                     now_ms,
                     path_mtu,
                 );
-                self.drive_response_actions(actions, PeerKey::from_xonly(&xonly))
+                self.drive_response_actions(actions, PeerKey::from_xonly(&xonly), now)
                     .await;
             }
         }
@@ -416,15 +417,22 @@ impl Node {
     /// Drive the cross-subsystem effects returned by the discovery core's
     /// accept-side planning. Each arm reproduces the original inline effect
     /// exactly (same metrics/logs/writes, same order). `target_key` is the
-    /// key the response's proof was verified against.
-    async fn drive_response_actions(&mut self, actions: Vec<LookupAction>, target_key: PeerKey) {
+    /// key the response's proof was verified against, and `now` the instant
+    /// the response was accepted at, on the route clock, which the cache
+    /// write is stamped with.
+    async fn drive_response_actions(
+        &mut self,
+        actions: Vec<LookupAction>,
+        target_key: PeerKey,
+        now: crate::time::HostInstant,
+    ) {
         for action in actions {
             match action {
                 LookupAction::CacheCoords {
                     request_id,
                     target,
                     coords,
-                    now_ms,
+                    now_ms: _,
                     path_mtu,
                 } => {
                     // Reports about the path this verified value replaces are
@@ -446,10 +454,10 @@ impl Node {
                              caching coordinates without it"
                         );
                         self.metrics().errors.lookup_resp_mtu_below_floor.inc();
-                        self.coord_cache.insert_verified(target, coords, now_ms);
+                        self.coord_cache.insert_verified(target, coords, now);
                     } else {
                         self.coord_cache
-                            .insert_verified_with_path_mtu(target, coords, now_ms, path_mtu);
+                            .insert_verified_with_path_mtu(target, coords, now, path_mtu);
                     }
                 }
                 LookupAction::WritePathMtu {

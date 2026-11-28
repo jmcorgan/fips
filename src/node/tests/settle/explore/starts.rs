@@ -542,10 +542,66 @@ pub(super) enum Reach {
 /// its defect. The first entries were written before the explorer's first
 /// run, so a miss cannot be reclassified afterwards; later ones name where
 /// the explorer found the defect their test reproduces.
-pub(super) const PINS: &[(&str, bool, Reach)] = &[(
-    "transport::ethernet::io::tests::blocking_send_parks_past_a_shutdown_request_when_the_channel_is_full",
-    false,
-    Reach::None(
-        "a defect of the Ethernet transport's blocking send, not of settlement: no start runs that transport",
+/// Why no start reaches a wall-clock defect of the routing tables or the
+/// native API's pending flows.
+const ROUTE_CLOCK: &str = "a defect of the routing tables' or native flows' clock, not of settlement: no start steps the wall clock";
+
+pub(super) const PINS: &[(&str, bool, Reach)] = &[
+    (
+        "transport::ethernet::io::tests::blocking_send_parks_past_a_shutdown_request_when_the_channel_is_full",
+        false,
+        Reach::None(
+            "a defect of the Ethernet transport's blocking send, not of settlement: no start runs that transport",
+        ),
     ),
-)];
+    (
+        "node::tests::route_clock::a_pending_lookup_retries_on_time_after_a_backward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_forward_wall_clock_step_does_not_time_out_a_last_rung_lookup_early",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_transit_forwards_a_new_lookup_for_a_target_after_a_backward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_duplicate_lookup_request_is_still_dropped_after_a_forward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_failed_target_may_be_looked_up_again_once_its_backoff_has_passed_despite_a_backward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_path_mtu_learned_from_a_lookup_is_not_purged_by_a_forward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_pending_native_flow_is_not_expired_early_by_a_forward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_pending_native_flow_expires_at_its_deadline_despite_a_backward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_pending_lookups_shown_age_does_not_jump_with_a_forward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+    (
+        "node::tests::route_clock::a_native_flows_shown_age_does_not_jump_with_a_forward_wall_clock_step",
+        false,
+        Reach::None(ROUTE_CLOCK),
+    ),
+];

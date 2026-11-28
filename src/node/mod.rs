@@ -854,7 +854,7 @@ pub struct Node {
     /// the frame carrying it is routed.
     coord_hint_budget: PeerBudget,
     /// Routing-subsystem state (routing error-signal rate limiter).
-    routing: Router,
+    routing: Router<crate::time::HostInstant>,
     /// FMP connection-lifecycle decision anchor (stateless; drives the
     /// tick-poll maintain/teardown decisions).
     fmp: Fmp,
@@ -865,18 +865,18 @@ pub struct Node {
     /// liveness / heartbeat decisions).
     mmp: Mmp,
     /// Rate limiter for source-side CoordsRequired/PathBroken responses.
-    coords_response_rate_limiter: RoutingErrorRateLimiter,
+    coords_response_rate_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
     /// Rate limiter for PathBroken-driven path-MTU releases, per destination.
     /// Deliberately its own instance rather than a share of
     /// `coords_response_rate_limiter`: a budget another signal can spend is
     /// not a bound on this one, and one PathBroken drives both responses, so
     /// a shared limiter would let the coord-warmup arm pay for the release.
-    path_mtu_release_limiter: RoutingErrorRateLimiter,
+    path_mtu_release_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
     /// Distinct links that recently delivered a PathBroken naming a
     /// destination whose coordinates a lookup verified. A verified entry is
     /// demoted only when this reaches its quorum; any number of reports over
     /// one link leave it in place while the lookup re-validates it.
-    broken_quorum: LinkQuorum,
+    broken_quorum: LinkQuorum<crate::time::HostInstant>,
 
     // === Peering Homeostasis ===
     /// Owner of the peering-reconciler state relocated off `Node`: the sans-IO
@@ -2003,6 +2003,26 @@ impl Node {
 
     // === Coord Cache ===
 
+    /// Now on the clock the routing tables are measured on: the coordinate
+    /// cache, the routing-error limits, the PathBroken quorum, lookups, the
+    /// path MTUs learned from them, and the native API's pending flows. It is
+    /// [`HostClock`], so a step of the system clock does not move it.
+    pub(crate) fn route_now() -> crate::time::HostInstant {
+        let now = HostClock.now();
+        if node_fault!(RouteOnWall) {
+            // However far a test has stepped the wall clock; 0 outside tests.
+            let step = i128::from(crate::time::wall_ms()) - i128::from(crate::time::system_ms());
+            let by = std::time::Duration::from_millis(step.unsigned_abs() as u64);
+            let shifted = if step >= 0 {
+                fips_core::time::Instant::checked_add(now, by)
+            } else {
+                fips_core::time::Instant::checked_sub(now, by)
+            };
+            return shifted.unwrap_or(now);
+        }
+        now
+    }
+
     /// Get the coordinate cache.
     pub fn coord_cache(&self) -> &CoordCache {
         &self.coord_cache
@@ -2326,7 +2346,7 @@ impl Node {
     fn publish_routing_snapshot(&self) {
         use crate::control::snapshot as snap;
 
-        let now = Self::now_ms();
+        let now = Self::route_now();
 
         // --- tree (show_tree) ---
         let tree = self.tree_state();
@@ -2430,8 +2450,8 @@ impl Node {
                     .iter()
                     .map(|e| e.node_addr)
                     .collect(),
-                created_at: entry.created_at(),
-                last_used_ms: entry.last_used(),
+                created_at: crate::time::shown_ms(entry.created_at()),
+                last_used_ms: crate::time::shown_ms(entry.last_used()),
                 path_mtu: entry.path_mtu(),
             })
             .collect();
@@ -4132,10 +4152,10 @@ impl Node {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        now_ms: u64,
+        now: crate::time::HostInstant,
         funding: Funding,
     ) -> Option<Placed> {
-        self.write_hint(addr, coords, now_ms, funding, false)
+        self.write_hint(addr, coords, now, funding, false)
     }
 
     /// Write the coordinates a session peer states for itself, under its
@@ -4156,9 +4176,9 @@ impl Node {
         &mut self,
         peer: NodeAddr,
         coords: TreeCoordinate,
-        now_ms: u64,
+        now: crate::time::HostInstant,
     ) -> Option<Placed> {
-        self.write_hint(peer, coords, now_ms, Funding::Uncharged, true)
+        self.write_hint(peer, coords, now, Funding::Uncharged, true)
     }
 
     /// The one write path for hints: the foreign-root refusal, the cache
@@ -4168,7 +4188,7 @@ impl Node {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        now_ms: u64,
+        now: crate::time::HostInstant,
         funding: Funding,
         stated: bool,
     ) -> Option<Placed> {
@@ -4177,11 +4197,9 @@ impl Node {
             return None;
         }
         let placed = if stated {
-            self.coord_cache
-                .insert_stated(addr, coords, now_ms, funding)
+            self.coord_cache.insert_stated(addr, coords, now, funding)
         } else {
-            self.coord_cache
-                .insert_funded(addr, coords, now_ms, funding)
+            self.coord_cache.insert_funded(addr, coords, now, funding)
         };
         if placed.unfunded {
             self.metrics().forwarding.record_hint_unfunded();
@@ -4228,10 +4246,9 @@ impl Node {
         }
 
         // Look up cached destination coordinates (required by both bloom and tree paths).
-        let now_ms = Self::now_ms();
         let dest_coords = self
             .coord_cache
-            .get_and_touch(dest_node_addr, now_ms)?
+            .get_and_touch(dest_node_addr, Self::route_now())?
             .clone();
 
         // 3. Bloom filter candidates — requires dest_coords for the
@@ -4279,8 +4296,7 @@ impl Node {
         dest: &NodeAddr,
         chosen_peer: &NodeAddr,
     ) -> metrics::RouteClass {
-        let now_ms = Self::now_ms();
-        let dest_coords = self.coord_cache.get(dest, now_ms).cloned();
+        let dest_coords = self.coord_cache.get(dest, Self::route_now()).cloned();
         routing::classify_forward(
             dest,
             chosen_peer,
@@ -5036,8 +5052,14 @@ impl routing::RoutingView for NodeRoutingView<'_> {
         self.congested
     }
 
-    fn cached_coords(&self, dest: &NodeAddr, now_ms: u64) -> Option<TreeCoordinate> {
-        self.coord_cache.get(dest, now_ms).cloned()
+    type Instant = crate::time::HostInstant;
+
+    fn cached_coords(
+        &self,
+        dest: &NodeAddr,
+        now: crate::time::HostInstant,
+    ) -> Option<TreeCoordinate> {
+        self.coord_cache.get(dest, now).cloned()
     }
 
     fn for_each_peer<'a>(&'a self, mut visitor: impl FnMut(Self::Peer<'a>)) {

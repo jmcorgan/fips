@@ -1251,11 +1251,14 @@ pub(crate) fn show_mmp_from_handle(handle: &super::read_handle::ControlReadHandl
 pub fn show_cache(node: &Node) -> Value {
     let cache = node.coord_cache();
     let now = now_ms();
-    let stats = cache.stats(now);
+    let route_now = Node::route_now();
+    let stats = cache.stats(route_now);
 
-    // Include individual entries for route debugging
+    // Include individual entries for route debugging. Times are shown as
+    // Unix milliseconds, and an age is the wall clock now less the created
+    // stamp so converted, which is the entry's time on the route clock.
     let entries: Vec<Value> = cache
-        .iter(now)
+        .iter(route_now)
         .map(|(addr, entry)| {
             let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(addr);
             let coord_path: Vec<String> = entry
@@ -1270,8 +1273,8 @@ pub fn show_cache(node: &Node) -> Value {
                 "ipv6_addr": format!("{}", fips_addr),
                 "depth": entry.coords().depth(),
                 "coords": coord_path,
-                "age_ms": now.saturating_sub(entry.created_at()),
-                "last_used_ms": entry.last_used(),
+                "age_ms": now.saturating_sub(crate::time::shown_ms(entry.created_at())),
+                "last_used_ms": crate::time::shown_ms(entry.last_used()),
             });
             if let Some(mtu) = entry.path_mtu() {
                 entry_json["path_mtu"] = json!(mtu);
@@ -1526,7 +1529,7 @@ pub(crate) fn show_transports_from_handle(handle: &super::read_handle::ControlRe
 pub fn show_routing(node: &Node) -> Value {
     let cache = node.coord_cache();
     let now = now_ms();
-    let cache_stats = cache.stats(now);
+    let cache_stats = cache.stats(Node::route_now());
     let metrics = node.metrics();
 
     // Pending discovery lookups (individual targets)

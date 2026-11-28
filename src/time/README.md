@@ -23,6 +23,13 @@ traits, is `fips_core::time` (`core/src/time/`).
     tests it is `std::time::Instant::now()`.
   - `wall_ms()`: Unix time in milliseconds. `Node::now_ms` delegates to
     it, and so does the receive stamp on every `ReceivedPacket`.
+    `system_ms()` is the same reading without a test's step.
+  - `shown_ms(instant)`: Unix milliseconds of a routing-table instant as
+    the control socket and its snapshots show it, through `WallStamp`.
+    Two test switches (`core/src/faults.rs`) sit in it
+    (`ShownAgeOnSystemClock`, `ShownOnMonoScale`), and `Node::route_now`'s
+    switch, `RouteOnWall`, reads the step as `wall_ms()` less
+    `system_ms()`, which is 0 outside tests.
   - `WallStamp`: Unix milliseconds of an instant, for the control API
     and logs. For a `HostInstant` it is the wall clock now less the
     instant's monotonic age.

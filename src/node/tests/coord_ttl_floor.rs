@@ -18,6 +18,7 @@ use super::*;
 use crate::config::Config;
 use crate::proto::coord::TreeCoordinate;
 use crate::testutil::{LogCapture, capture_logs, log_field};
+use crate::time::at;
 
 /// `COORD_CACHE_TTL` in milliseconds.
 const FLOOR_MS: u64 = 300_000;
@@ -57,12 +58,15 @@ fn live_just_short_of_the_floor(node: &mut Node) -> bool {
     let target = make_node_addr(0x42);
     let coords = TreeCoordinate::from_addrs(vec![target, *node.node_addr()]).unwrap();
     let t0 = 1_000_000;
-    let _ = node.coord_cache_mut().insert(target, coords, t0);
+    let _ = node
+        .coord_cache_mut()
+        .insert(target, coords, at::<HostClock>(t0));
     assert!(
-        node.coord_cache().contains(&target, t0),
+        node.coord_cache().contains(&target, at::<HostClock>(t0)),
         "precondition: the entry was written"
     );
-    node.coord_cache().contains(&target, t0 + FLOOR_MS - 1)
+    node.coord_cache()
+        .contains(&target, at::<HostClock>(t0 + FLOOR_MS - 1))
 }
 
 #[test]
@@ -177,13 +181,18 @@ fn a_test_only_coord_ttl_key_sets_the_coordinate_cache_lifetime_in_a_test_overri
     let target = make_node_addr(0x42);
     let coords = TreeCoordinate::from_addrs(vec![target, *node.node_addr()]).unwrap();
     let t0 = 1_000_000;
-    let _ = node.coord_cache_mut().insert(target, coords, t0);
+    let _ = node
+        .coord_cache_mut()
+        .insert(target, coords, at::<HostClock>(t0));
     assert!(
-        node.coord_cache().contains(&target, t0 + OVERRIDE_MS),
+        node.coord_cache()
+            .contains(&target, at::<HostClock>(t0 + OVERRIDE_MS)),
         "an entry expired before the 10 s test_coord_ttl_secs set"
     );
     assert!(
-        !node.coord_cache().contains(&target, t0 + OVERRIDE_MS + 1),
+        !node
+            .coord_cache()
+            .contains(&target, at::<HostClock>(t0 + OVERRIDE_MS + 1)),
         "an entry outlived the 10 s test_coord_ttl_secs set"
     );
     assert_override_warning(&logs);

@@ -60,13 +60,42 @@ pub(crate) fn mono_now() -> StdInstant {
 /// Current Unix time in milliseconds, or 0 if the system clock reads before
 /// the epoch.
 pub(crate) fn wall_ms() -> u64 {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let ms = system_ms();
     #[cfg(test)]
     let ms = ms.saturating_add_signed(hooks::WALL_STEP.with(|s| s.get()));
     ms
+}
+
+/// The system clock in Unix milliseconds, without a test's step: what
+/// [`wall_ms`] reads outside tests.
+pub(crate) fn system_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Unix milliseconds of a routing-table or native-flow instant, as the
+/// control socket and its snapshots show it: [`WallStamp::wall_ms`].
+pub(crate) fn shown_ms(instant: HostInstant) -> u64 {
+    if node_fault!(ShownOnMonoScale) {
+        return mono_ms_at(instant);
+    }
+    if node_fault!(ShownAgeOnSystemClock) {
+        return wall_at(system_ms(), instant);
+    }
+    instant.wall_ms()
+}
+
+/// `wall`, a reading of the wall clock taken now, less the monotonic time
+/// since `instant` (or plus the time until it).
+fn wall_at(wall: u64, instant: HostInstant) -> u64 {
+    let now = HostClock.now();
+    if instant <= now {
+        wall.saturating_sub(now.saturating_duration_since(instant).as_millis() as u64)
+    } else {
+        wall.saturating_add(instant.saturating_duration_since(now).as_millis() as u64)
+    }
 }
 
 /// The host's monotonic clock: the clock the library's types that take
@@ -136,13 +165,7 @@ impl WallStamp for HostInstant {
     /// time until it). Two clock reads, so the value can be off by the time
     /// between them.
     fn wall_ms(self) -> u64 {
-        let wall = wall_ms();
-        let now = HostClock.now();
-        if self <= now {
-            wall.saturating_sub(now.saturating_duration_since(self).as_millis() as u64)
-        } else {
-            wall.saturating_add(self.saturating_duration_since(now).as_millis() as u64)
-        }
+        wall_at(wall_ms(), self)
     }
 }
 

@@ -1157,7 +1157,10 @@ impl Node {
     /// message of the session that has authenticated, under its address
     /// ([`Node::insert_stated`]), logging a foreign-root refusal.
     fn write_stated(&mut self, peer: &NodeAddr, coords: TreeCoordinate) {
-        if self.insert_stated(*peer, coords, Self::now_ms()).is_none() {
+        if self
+            .insert_stated(*peer, coords, Self::route_now())
+            .is_none()
+        {
             debug!(
                 src = %self.peer_display_name(peer),
                 reason = "foreign-root",
@@ -1801,7 +1804,7 @@ impl Node {
         // Send standalone CoordsWarmup immediately (rate-limited)
         if self
             .coords_response_rate_limiter
-            .should_send(&msg.dest_addr, crate::time::mono_ms())
+            .should_send(&msg.dest_addr, Self::route_now())
         {
             if let Some(entry) = self.sessions.get(&msg.dest_addr)
                 && entry.is_established()
@@ -1908,7 +1911,7 @@ impl Node {
         // Send standalone CoordsWarmup immediately (rate-limited)
         if self
             .coords_response_rate_limiter
-            .should_send(&msg.dest_addr, crate::time::mono_ms())
+            .should_send(&msg.dest_addr, Self::route_now())
         {
             if let Some(entry) = self.sessions.get(&msg.dest_addr)
                 && entry.is_established()
@@ -1927,7 +1930,7 @@ impl Node {
         // quorum's keys by the destinations this node has looked up. The vote
         // is the link the report arrived over, so a sender on one link counts
         // once however many reporters it names.
-        let now = Self::now_ms();
+        let now = Self::route_now();
         let verified = self
             .coord_cache
             .get_entry(&msg.dest_addr)
@@ -1976,7 +1979,7 @@ impl Node {
         // the two do not disagree.
         if self
             .path_mtu_release_limiter
-            .should_send(&msg.dest_addr, crate::time::mono_ms())
+            .should_send(&msg.dest_addr, Self::route_now())
         {
             self.path_mtu_lookup_release(&msg.dest_addr);
             self.coord_cache.clear_path_mtu(&msg.dest_addr);
@@ -2056,7 +2059,7 @@ impl Node {
     ///   too. A reporter's coordinates are rarely known unless it is a direct
     ///   peer, so this mostly reads as unknown and is not counted.
     fn count_path_broken_mismatches(&self, link_peer: &NodeAddr, msg: &PathBroken) {
-        let now = Self::now_ms();
+        let now = Self::route_now();
         let dest = &msg.dest_addr;
         let reporter = &msg.reporter;
 
@@ -3085,7 +3088,7 @@ impl Node {
         &self,
         dest: &NodeAddr,
     ) -> Option<crate::proto::stp::TreeCoordinate> {
-        self.coord_cache.get(dest, Self::now_ms()).cloned()
+        self.coord_cache.get(dest, Self::route_now()).cloned()
     }
 
     /// Current Unix time in milliseconds.

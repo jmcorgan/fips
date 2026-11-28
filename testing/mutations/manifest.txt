@@ -155,6 +155,22 @@ IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_st
 IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_let_a_msg1_replace_a_peering_heard_just_now	defect: a peering heard just now was replaced because the system clock jumped ahead
 IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_heard_peering_quiet_past_the_restart_interval_is_replaced_by_a_restart_msg1	defect: a peering quiet past the restart interval was not replaced by a restart msg1
 IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_let_a_msg1_replace_an_unheard_peering_promoted_just_now	defect: an unheard peering promoted just now was replaced because the wall clock stepped forward
+IntervalOnWall	pass	fips-mesh	node::tests::route_clock::a_transit_routing_error_is_emitted_after_a_backward_wall_clock_step
+IntervalOnWall	pass	fips-mesh	node::tests::route_clock::a_cached_route_survives_a_forward_wall_clock_step_past_the_cache_ttl
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_transit_routing_error_is_emitted_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_transit_mtu_exceeded_is_emitted_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_cached_route_survives_a_forward_wall_clock_step_past_the_cache_ttl
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_cached_route_expires_at_its_ttl_despite_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_verified_entry_accepts_a_move_hint_once_its_window_has_passed_despite_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::path_broken_reports_on_two_links_inside_the_window_reach_quorum_despite_a_forward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::session::a_path_mtu_release_is_admitted_after_a_backward_wall_clock_step	a release a full interval after the last must be admitted
+RouteOnWall	red	fips-mesh	node::tests::session::a_coords_response_is_admitted_after_a_backward_wall_clock_step	a response a full interval after the last must be admitted
+RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_time_out_a_fresh_dial
+RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_backward_wall_step_does_not_hold_a_tree_announce_past_its_interval
+RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_stalled_inbound_handshake_is_reaped_at_its_timeout_across_a_backward_wall_step
+ShownAgeOnSystemClock	red	fips-mesh	node::tests::route_clock::a_cache_entrys_shown_age_does_not_jump_with_a_forward_wall_clock_step
+ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_cache_entrys_last_use_as_unix_milliseconds
+ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_routing_snapshot_holds_a_fresh_cache_entry_unexpired
 TouchKeepsHeardInstant	red	fips-mesh	node::tests::settle::clock::a_peering_heard_just_now_after_an_old_promotion_is_not_replaced_by_a_restart_msg1
 TouchKeepsHeardInstant	red	fips-core	proto::settle::table::tests::a_frame_moves_the_instant_of_the_peerings_last_frame
 HeldCacheStale	red	fips-mesh	node::tests::handshake::heard::a_responder_peering_that_has_decrypted_a_frame_still_refuses_a_replay_inside_the_interval	"last")

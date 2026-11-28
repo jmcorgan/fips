@@ -1,8 +1,8 @@
 //! Tests for the clock traits: the arithmetic contract on the millisecond
 //! test instant and on a tick-count instant shaped like an embedded timer's,
-//! and the deadline and backoff helpers.
+//! and the deadline, backoff and millis helpers.
 
-use super::{CEILING, Clock, Duration, Instant, backoff, deadline};
+use super::{CEILING, Clock, Duration, Instant, backoff, deadline, millis};
 use crate::testutil::{TestClock, TestInstant};
 
 /// Ticks per second of [`TickInstant`]: a 32 768 Hz crystal, the rate of a
@@ -212,4 +212,11 @@ fn a_backoff_saturates_rather_than_wrapping_for_any_exponent_and_base() {
     );
     assert_eq!(backoff(u32::MAX, base, cap), backoff(32, base, cap));
     assert_eq!(backoff(3, Duration::MAX, cap), Duration::MAX);
+}
+
+#[test]
+fn millis_truncates_to_whole_milliseconds_and_saturates_past_u64_max() {
+    assert_eq!(millis(Duration::from_micros(2_999)), 2);
+    assert_eq!(millis(Duration::from_millis(u64::MAX)), u64::MAX);
+    assert_eq!(millis(Duration::MAX), u64::MAX);
 }

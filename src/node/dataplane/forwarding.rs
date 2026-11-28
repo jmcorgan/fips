@@ -235,7 +235,13 @@ impl Node {
     /// under its own address. Such a write is still counted as it would have
     /// been, as a foreign-root refusal or a key mismatch, since the
     /// destination is where a sender's misfiled coordinate shows.
-    fn warm_coord(&mut self, from: &NodeAddr, key: NodeAddr, coords: TreeCoordinate, now_ms: u64) {
+    fn warm_coord(
+        &mut self,
+        from: &NodeAddr,
+        key: NodeAddr,
+        coords: TreeCoordinate,
+        route_now: crate::time::HostInstant,
+    ) {
         let mismatch = *coords.node_addr() != key;
         if key == *self.node_addr() {
             if coords.root_id() != self.tree_state.my_coords().root_id() {
@@ -250,7 +256,7 @@ impl Node {
         self.coord_hint_budget
             .sweep_departed(now, |peer| peers.contains_key(peer));
         let funding = Funding::Upto(self.coord_hint_budget.available(from, now));
-        let Some(placed) = self.insert_coord_hint(key, coords, now_ms, funding) else {
+        let Some(placed) = self.insert_coord_hint(key, coords, route_now, funding) else {
             debug!(
                 peer = %self.peer_display_name(from),
                 addr = %key,
@@ -310,13 +316,13 @@ impl Node {
 
         let inner = &datagram.payload[FSP_COMMON_PREFIX_SIZE..];
 
-        let now_ms = Self::now_ms();
+        let route_now = Self::route_now();
 
         match prefix.phase {
             FSP_PHASE_MSG1 => match SessionSetup::decode(inner) {
                 Ok(setup) => {
-                    self.warm_coord(from, datagram.src_addr, setup.src_coords, now_ms);
-                    self.warm_coord(from, datagram.dest_addr, setup.dest_coords, now_ms);
+                    self.warm_coord(from, datagram.src_addr, setup.src_coords, route_now);
+                    self.warm_coord(from, datagram.dest_addr, setup.dest_coords, route_now);
                     debug!(
                         src = %datagram.src_addr,
                         dest = %datagram.dest_addr,
@@ -329,8 +335,8 @@ impl Node {
             },
             FSP_PHASE_MSG2 => match SessionAck::decode(inner) {
                 Ok(ack) => {
-                    self.warm_coord(from, datagram.src_addr, ack.src_coords, now_ms);
-                    self.warm_coord(from, datagram.dest_addr, ack.dest_coords, now_ms);
+                    self.warm_coord(from, datagram.src_addr, ack.src_coords, route_now);
+                    self.warm_coord(from, datagram.dest_addr, ack.dest_coords, route_now);
                     debug!(
                         src = %datagram.src_addr,
                         dest = %datagram.dest_addr,
@@ -371,10 +377,10 @@ impl Node {
                 match parse_encrypted_coords(coord_data) {
                     Ok((src_coords, dest_coords, _bytes_consumed)) => {
                         if let Some(coords) = src_coords {
-                            self.warm_coord(from, datagram.src_addr, coords, now_ms);
+                            self.warm_coord(from, datagram.src_addr, coords, route_now);
                         }
                         if let Some(coords) = dest_coords {
-                            self.warm_coord(from, datagram.dest_addr, coords, now_ms);
+                            self.warm_coord(from, datagram.dest_addr, coords, route_now);
                         }
                         debug!(
                             src = %datagram.src_addr,
@@ -452,7 +458,7 @@ impl Node {
         }
 
         let my_addr = *self.node_addr();
-        let now_ms = Self::now_ms();
+        let route_now = Self::route_now();
         let default_ttl = self.config().node.session.default_ttl;
 
         // Pure decision: rate-limit gate + PathBroken/CoordsRequired choice +
@@ -470,7 +476,7 @@ impl Node {
                 &original.src_addr,
                 &my_addr,
                 &view,
-                now_ms,
+                route_now,
                 default_ttl,
             )
         };
@@ -556,7 +562,7 @@ impl Node {
         }
 
         let my_addr = *self.node_addr();
-        let now_ms = Self::now_ms();
+        let route_now = Self::route_now();
         let default_ttl = self.config().node.session.default_ttl;
 
         // Pure decision: rate-limit gate + MtuExceeded PDU + encode.
@@ -565,7 +571,7 @@ impl Node {
             &toward,
             &my_addr,
             bottleneck_mtu,
-            now_ms,
+            route_now,
             default_ttl,
         );
         self.record_error_verdict(action.verdict);

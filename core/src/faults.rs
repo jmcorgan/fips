@@ -117,6 +117,19 @@ faults! {
     MoveKeepsReplayMemory,
     /// The node's interval clock reads the wall clock.
     IntervalOnWall,
+    /// The clock the node's routing tables and the native API's pending
+    /// flows are measured on moves with every step of the wall clock, as it
+    /// did when they were stamped in wall-clock milliseconds.
+    RouteOnWall,
+    /// A routing-table or native-flow time the control socket shows is
+    /// converted to Unix milliseconds from the system clock as it reads
+    /// without a test's wall-clock step, so a step shows in the age the
+    /// socket derives from it, as it did when these tables were stamped on
+    /// the wall clock.
+    ShownAgeOnSystemClock,
+    /// A routing-table or native-flow time the control socket shows is the
+    /// instant's monotonic milliseconds instead of Unix milliseconds.
+    ShownOnMonoScale,
     /// An authenticated frame marks the peer heard without moving the
     /// instant it was last heard.
     TouchKeepsHeardInstant,

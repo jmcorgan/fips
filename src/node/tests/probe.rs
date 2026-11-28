@@ -338,8 +338,8 @@ async fn probe_names_a_tree_next_hop_for_a_target_two_hops_away() {
 
     let node1_addr = *nodes[1].node.node_addr();
     let node2_addr = *nodes[2].node.node_addr();
-    let wall_ms = Node::now_ms();
-    let (hop, reason) = nodes[0].node.preview_next_hop(&node2_addr, wall_ms);
+    let route_now = Node::route_now();
+    let (hop, reason) = nodes[0].node.preview_next_hop(&node2_addr, route_now);
 
     let hop = hop.unwrap_or_else(|| panic!("no next hop toward a two-hop target: {reason:?}"));
     assert_eq!(reason, None);
@@ -353,16 +353,16 @@ async fn probe_names_a_tree_next_hop_for_a_target_two_hops_away() {
 async fn preview_next_hop_reports_why_it_could_name_no_hop() {
     let mut nodes = two_peered_nodes().await;
     let node0_addr = *nodes[0].node.node_addr();
-    let wall_ms = Node::now_ms();
+    let route_now = Node::route_now();
 
     // The local address routes nowhere.
-    let (hop, reason) = nodes[0].node.preview_next_hop(&node0_addr, wall_ms);
+    let (hop, reason) = nodes[0].node.preview_next_hop(&node0_addr, route_now);
     assert!(hop.is_none());
     assert_eq!(reason.map(|r| r.name()), Some("local"));
 
     // An address that is neither a peer nor in the coord cache.
     let stranger = fips_core::identity::NodeAddr::from_bytes([0x5a; 16]);
-    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, wall_ms);
+    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, route_now);
     assert!(hop.is_none());
     assert_eq!(reason.map(|r| r.name()), Some("no_coords"));
 
@@ -373,8 +373,8 @@ async fn preview_next_hop_reports_why_it_could_name_no_hop() {
     let _ = nodes[0]
         .node
         .coord_cache_mut()
-        .insert(stranger, coords, wall_ms);
-    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, wall_ms);
+        .insert(stranger, coords, route_now);
+    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, route_now);
     assert!(hop.is_none(), "no peer makes progress toward another tree");
     assert_eq!(reason.map(|r| r.name()), Some("no_closer_peer"));
 
