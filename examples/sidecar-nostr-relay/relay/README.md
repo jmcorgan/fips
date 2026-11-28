@@ -15,7 +15,10 @@ What the file sets that the rest of the example depends on:
   (`../Dockerfile.app`), and port 80 is what other mesh nodes reach at this
   node's `.fips` name. The port here and nginx's `proxy_pass` change
   together.
-- `relay.bind = "0.0.0.0"`.
+- `relay.bind = "127.0.0.1"`: strfry is reached only through nginx, never
+  directly over the mesh.
+- `dbParams.mapsize`, 1 GiB: the largest the database may grow. The relay
+  accepts writes from any mesh peer, so this bounds the disk they can fill.
 
 The rest are strfry's own settings: the relay information document (`info`,
 whose `pubkey` and `contact` are empty), message and subscription limits,

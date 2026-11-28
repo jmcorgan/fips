@@ -11,6 +11,14 @@
 # and .apk (`build-apk`) jobs, which is why it lives here rather than under
 # packaging/openwrt-ipk/ — that directory is the .ipk payload tree.
 #
+# Also run outside GitHub Actions: the Dockerfiles of
+# examples/sidecar-nostr-relay/ and examples/sidecar-nostr-mixnet-relay/ copy
+# it in by this path (each Dockerfile.dockerignore lets it through) and run it
+# during a Debian image build. There it has only bash, curl and coreutils
+# (sha256sum, install, mktemp and the like), and no runner tools or variables.
+# No CI job builds those images, so a rename, a move or a runner-only
+# dependency here breaks them without any check going red.
+#
 # Exit 0 = installed and verified. Any non-zero exit means nothing was
 # installed.
 # ─────────────────────────────────────────────────────────────────────────────

@@ -96,6 +96,12 @@ This means the app container treats the FIPS mesh as its sole network. Even
 if the application is compromised, it cannot bypass the mesh or communicate
 with the transport layer directly.
 
+The relay itself is open: it accepts events from any mesh peer that reaches
+port 80 at this node's `.fips` name, with no allowlist or write policy.
+strfry listens on loopback only, behind nginx, and its database is capped at
+1 GiB (`relay/strfry.conf`). Add a write policy there before running it
+anywhere others can reach.
+
 ## Architecture
 
 ```text

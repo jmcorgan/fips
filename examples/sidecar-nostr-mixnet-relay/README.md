@@ -172,6 +172,10 @@ all** and FIPS connects directly — useful as a baseline comparison.
 - Tools like `tcpdump`, `nak` and `iperf3` are inside the image for poking
   around with `docker exec` — this is a demo image, do not expose it beyond
   your machine.
+- The relay accepts events from any mesh peer that reaches port 80 at this
+  node's `.fips` name, with no allowlist or write policy. strfry listens on
+  loopback only, behind nginx, and its database is capped at 1 GiB
+  (`relay/strfry.conf`).
 
 ## Files
 

@@ -1,10 +1,11 @@
 # .github/scripts
 
-Shell scripts that the GitHub workflows in `../workflows/` call and that
-nothing outside GitHub Actions needs. A script lives here rather than inline
-in a workflow when more than one job runs it or when it has a test of its
-own. Scripts shared with local CI live under `testing/` instead, and package
-build scripts under `packaging/`.
+Shell scripts that the GitHub workflows in `../workflows/` call. A script
+lives here rather than inline in a workflow when more than one job runs it or
+when it has a test of its own. Scripts shared with local CI live under
+`testing/` instead, and package build scripts under `packaging/`. One
+exception runs outside GitHub Actions as well: the two Nostr relay examples
+run `install-nak.sh` in their image builds (see its entry below).
 
 (`.github` itself has no README, because GitHub would show a
 `.github/README.md` as the repository's front page in place of the root
@@ -30,7 +31,13 @@ build scripts under `packaging/`.
   file: they detect an asset changing under a fixed tag or a damaged
   download, not whether the bytes are what upstream intended. Changing
   `NAK_VERSION` means deriving every hash again. Called from both the `.ipk`
-  (`build`) and `.apk` (`build-apk`) jobs of `package-openwrt.yml`.
+  (`build`) and `.apk` (`build-apk`) jobs of `package-openwrt.yml`, and from
+  the Dockerfiles of `examples/sidecar-nostr-relay/` and
+  `examples/sidecar-nostr-mixnet-relay/`, which copy it in by this path and
+  run it during a Debian image build. There it relies only on bash, curl
+  and coreutils (`sha256sum`, `install`, `mktemp`). No CI job builds those
+  images, so renaming or moving it, or making it depend on something only a
+  runner has, breaks the examples silently.
 - `blossom-upload.sh <server> <file>`: uploads one package to a Blossom server
   with `nak blossom upload`, signing with the nsec in `NSEC`, in up to three
   attempts, and writes `url=` and `hash=` to `GITHUB_OUTPUT` for the NIP-94
@@ -51,8 +58,8 @@ build scripts under `packaging/`.
 
 - All four are linted with shellcheck as bash by `testing/check-shellcheck.sh`,
   which lists them by name. A new script here goes on that list.
-- Each script's header states which workflow and job calls it. Keep that
-  true when a call moves.
+- Each script's header states which workflow and job calls it, and names
+  any caller outside the workflows. Keep that true when a call moves.
 - Some of these scripts run in jobs that hold release secrets (the signing
   nsec in the OpenWrt jobs). That is why `install-nak.sh`, the one script
   here that downloads a binary, checks it against a pinned hash before

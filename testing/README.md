@@ -508,7 +508,10 @@ one; the Dockerfiles carry the same pins literally. The guard
 [`check-base-pins.sh`](check-base-pins.sh) (`base-pins`, every tier, and
 GitHub's ci-parity job) fails on a base without a digest, after showing on
 planted fixtures that it can; `check-base-pins.sh --current` prints each
-pin beside the digest the registry serves now.
+pin beside the digest the registry serves now. It also covers the two
+sidecar examples, `examples/sidecar-nostr-relay/` and
+`examples/sidecar-nostr-mixnet-relay/`, including the default of an `ARG`
+a `FROM` takes its image from: users build those as published.
 
 ### An apt proxy for image builds (`FIPS_CI_APT_PROXY`)
 

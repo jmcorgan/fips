@@ -9,12 +9,14 @@
 # scripts use and says how to move one.
 #
 # What counts as a violation, in the Dockerfiles, shell and Python scripts, env
-# files and compose files under testing/ and packaging/, and in
-# examples/sidecar-nostr-relay/Dockerfile.app, which the NAT lab builds its
-# relay from:
+# files and compose files under testing/, packaging/,
+# examples/sidecar-nostr-relay/ and examples/sidecar-nostr-mixnet-relay/:
 #   * a FROM whose image has no @sha256: digest, unless it is a variable
 #     (FROM ${BASE}, whose value is checked where it is set), a local fips-*
 #     image, scratch, or a stage named earlier in the same file;
+#   * an ARG default, in a Dockerfile whose FROM names that ARG, with no
+#     digest: ARG STRFRY_IMAGE=ghcr.io/hoytech/strfry:latest builds from
+#     whatever upstream last published whenever a build passes no value;
 #   * an assignment in testing/base-images.env, or of a *_IMAGE variable in
 #     packaging/build-floor.env, whose value has no digest;
 #   * a compose `image:` naming a registry image without a digest (a
@@ -25,12 +27,17 @@
 #     only in a `docker run` is not seen; add its name when one is used;
 # unless it is one of the individually justified references below.
 #
+# The two sidecar examples are scanned although no CI image is built from them
+# (but for Dockerfile.app, which the NAT lab builds its relay from): users
+# build them as published, and an unpinned base changes underneath them.
+#
 # Not scanned, each with its reason: testing/boringtun/ and testing/interop/
 # (run by hand, never by CI), testing/acl-allowlist/ (retired from CI), the
-# rest of examples/ (example deployments for users, not CI images), and the
-# workflows: the only images they name are the archlinux containers of the
-# AUR publish jobs, which build no test image. This file is not scanned
-# either: its fixtures name unpinned images on purpose.
+# rest of examples/ (example deployments for users that nothing here builds,
+# not yet pinned), and the workflows: the only images they name are the
+# archlinux containers of the AUR publish jobs, which build no test image.
+# This file is not scanned either: its fixtures name unpinned images on
+# purpose.
 #
 # --current prints, for each pinned name:tag, the digest it is pinned to and
 # the one the registry serves now, read with `docker buildx imagetools
@@ -65,8 +72,8 @@ import tempfile
 
 root, mode = sys.argv[1], sys.argv[2]
 
-SCAN_DIRS = ["testing", "packaging"]
-EXTRA_FILES = ["examples/sidecar-nostr-relay/Dockerfile.app"]
+SCAN_DIRS = ["testing", "packaging", "examples/sidecar-nostr-relay",
+             "examples/sidecar-nostr-mixnet-relay"]
 EXCLUDED = ["testing/boringtun/", "testing/interop/", "testing/acl-allowlist/",
             "testing/check-base-pins.sh"]
 # path::text, each a line the scan would flag that is no image anyone builds
@@ -88,6 +95,8 @@ TOKEN = re.compile(r"(?<![\w./-])(" + NAMES + r":[A-Za-z0-9._-]+)(@sha256:[0-9a-
 FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+(?:AS|as)\s+(\S+))?")
 IMAGE_KEY = re.compile(r"^\s*image:\s*['\"]?([^'\"\s#]+)")
 ASSIGN = re.compile(r"^([A-Z][A-Z0-9_]*)=\"([^\"]*)\"")
+ARG = re.compile(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=['\"]?([^'\"\s]+)")
+FROM_VAR = re.compile(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def wanted(rel):
@@ -111,8 +120,18 @@ def files(top):
                 rel = os.path.relpath(os.path.join(dirpath, n), top)
                 if wanted(rel):
                     out.append(rel)
-    out += [f for f in EXTRA_FILES if os.path.isfile(os.path.join(top, f))]
     return sorted(set(out))
+
+
+def from_vars(text):
+    """The ARG names the FROM lines of a Dockerfile's text take their image from."""
+    names = set()
+    for line in text.splitlines():
+        m = FROM.match(line)
+        v = FROM_VAR.match(m.group(1)) if m else None
+        if v:
+            names.add(v.group(1))
+    return names
 
 
 def scan(top, allowed):
@@ -126,6 +145,7 @@ def scan(top, allowed):
             continue
         stages = set()
         base = os.path.basename(rel)
+        images = from_vars(text) if base.startswith("Dockerfile") else set()
         for n, line in enumerate(text.splitlines(), 1):
             if line.strip().startswith("#"):
                 continue
@@ -138,6 +158,9 @@ def scan(top, allowed):
                 if not (img.startswith("$") or img == "scratch" or img.startswith("fips-")
                         or img.lower() in stages or PIN in img):
                     hit = f"FROM {img} has no digest"
+            m = ARG.match(line)
+            if not hit and m and m.group(1) in images and PIN not in m.group(2):
+                hit = f"ARG {m.group(1)} defaults to {m.group(2)}, which has no digest"
             m = IMAGE_KEY.match(line)
             if not hit and m and base.endswith((".yml", ".yaml")):
                 img = m.group(1)
@@ -180,6 +203,12 @@ def self_test():
         "testing/boringtun/Dockerfile": ("FROM debian:12\n", 0),
         "testing/i/sim.py": ('IMAGE = "alpine:3.20"\nfrom os import path\n', 1),
         "testing/j/test.sh": ("docker run --rm nginx:1.27 true\n", 1),
+        # The shape of examples/sidecar-nostr-relay/Dockerfile.app.
+        "testing/k/Dockerfile.app": ("ARG STRFRY_IMAGE=ghcr.io/hoytech/strfry:latest\n"
+                                     "FROM ${STRFRY_IMAGE} AS strfry\n", 1),
+        "testing/l/Dockerfile": ('ARG BASE_IMAGE="ghcr.io/x/y:1@sha256:' + "d" * 64 + '"\n'
+                                 "FROM $BASE_IMAGE\n", 0),
+        "testing/m/Dockerfile": ("ARG VERSION=1.2\nFROM debian:12@sha256:" + "e" * 64 + "\n", 0),
     }
     bad = []
     with tempfile.TemporaryDirectory() as tmp:

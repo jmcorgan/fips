@@ -57,3 +57,9 @@ name it), so the examples build only from a checkout.
 - `native-echo` and `native-surface` are copied into the test image by
   name (`testing/docker/Dockerfile`), so renaming either means changing the
   build scripts, the Dockerfile and `testing/native-api/` together.
+- Every base image in `sidecar-nostr-relay/` and
+  `sidecar-nostr-mixnet-relay/`, an `ARG` default a `FROM` takes included, is
+  pinned by digest, and `testing/check-base-pins.sh` fails one that is not;
+  `testing/base-images.env` says how to move a pin. Both install nak with
+  `.github/scripts/install-nak.sh`, so its version and checksums are the
+  release workflows' own.

@@ -1,9 +1,15 @@
 # ── Build stage: compile FIPS from source ──
-FROM rust:1.94-slim-trixie AS builder
+# Every base is pinned by digest, so a build of this example does not move
+# when a tag is republished upstream; testing/base-images.env says how to
+# move a pin, and testing/check-base-pins.sh checks them.
+FROM rust:1.94-slim-trixie@sha256:cf09adf8c3ebaba10779e5c23ff7fe4df4cccdab8a91f199b0c142c53fef3e1a AS builder
 
+# bluer (BLE) and rustables (nftables) are unconditional dependencies on
+# glibc Linux: bluer needs the dbus headers, rustables runs bindgen
+# (libclang) against the libnftnl headers.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        pkg-config && \
+        pkg-config libdbus-1-dev libnftnl-dev libclang-dev clang && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -15,7 +21,7 @@ RUN cargo build --release && \
     cp target/release/fips target/release/fipsctl target/release/fipstop /usr/local/bin/
 
 # ── Runtime stage ──
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -25,24 +31,10 @@ RUN apt-get update && \
         tcpdump netcat-openbsd curl iperf3 && \
     rm -rf /var/lib/apt/lists/*
 
-# Install nak (Nostr Army Knife) — detect arch and download the correct binary.
-# Asset naming: nak-<version>-linux-<arch>
-RUN ARCH=$(dpkg --print-architecture) && \
-    case "$ARCH" in \
-        amd64)   NAK_ARCH="linux-amd64" ;; \
-        arm64)   NAK_ARCH="linux-arm64" ;; \
-        armhf)   NAK_ARCH="linux-arm" ;; \
-        *)       echo "Unsupported arch: $ARCH" && exit 1 ;; \
-    esac && \
-    NAK_VERSION=$(curl -sSL --retry 3 \
-        "https://api.github.com/repos/fiatjaf/nak/releases/latest" \
-        | grep '"tag_name"' | head -1 | sed 's/.*"tag_name": *"\(.*\)".*/\1/') && \
-    echo "Installing nak ${NAK_VERSION} for ${NAK_ARCH}" && \
-    curl -sSL --retry 3 \
-        "https://github.com/fiatjaf/nak/releases/download/${NAK_VERSION}/nak-${NAK_VERSION}-${NAK_ARCH}" \
-        -o /usr/local/bin/nak && \
-    chmod +x /usr/local/bin/nak && \
-    nak --version
+# nak (Nostr Army Knife), at the version and SHA-256 the release workflows
+# pin, by the script they install it with (amd64 and arm64 only).
+COPY .github/scripts/install-nak.sh /tmp/install-nak.sh
+RUN /tmp/install-nak.sh && rm /tmp/install-nak.sh && nak --version
 
 # dnsmasq: forward .fips to FIPS daemon, everything else to Docker DNS
 RUN printf '%s\n' \
