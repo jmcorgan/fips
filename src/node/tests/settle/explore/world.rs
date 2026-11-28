@@ -118,16 +118,13 @@ pub(super) struct World {
 
 impl World {
     /// `count` nodes on `medium`, each with one transport, or two in a
-    /// mixed world, with multipath set as `on`. On the loopback the
-    /// thread's monotonic clock is frozen first, so from here on only
-    /// `advance` moves it: real time, a wait for a decrypt worker or a
-    /// stalled host among it, does not reach the nodes' timers. A TCP, BLE
-    /// or mixed world's clock is left running: the TCP crossing with
-    /// multipath on does not heal on a frozen clock.
+    /// mixed world, with multipath set as `on`. The thread's monotonic
+    /// clock is frozen first, on every medium, so from here on only
+    /// `advance` moves it: real time, a wait for a frame on a connection, a
+    /// decrypt worker or a stalled host among it, does not reach the nodes'
+    /// timers.
     pub(super) async fn new(medium: Medium, count: usize, on: bool) -> World {
-        if medium == Medium::Loopback {
-            crate::time::freeze();
-        }
+        crate::time::freeze();
         let config = with_path(Config::new(), on);
         #[cfg(ble_available)]
         let radio = ble::Radio::default();
@@ -1022,7 +1019,6 @@ fn one_session(world: &World) -> bool {
 /// with a heal after each second: each node's heartbeats fall due on the
 /// clock its link-dead check reads, so each hears the other in time.
 async fn held_past_dead(on: bool) {
-    crate::time::freeze();
     let mut world = World::new(Medium::Loopback, 2, on).await;
     let dial = Step::Dial {
         from: 0,
@@ -1057,6 +1053,67 @@ async fn a_pair_in_a_world_holds_one_session_through_time_past_the_link_dead_tim
 async fn a_pair_in_a_world_holds_one_session_through_time_past_the_link_dead_timeout_with_multipath_on()
  {
     held_past_dead(true).await;
+}
+
+/// A world's nodes read a monotonic clock that real time does not move, on
+/// every medium: across 200 ms of real time spent waiting, with the nodes'
+/// transport tasks running, the clock reads as it did, and only `advance`
+/// moves it.
+async fn frozen(medium: Medium, on: bool) {
+    let mut world = World::new(medium, 2, on).await;
+    let before = crate::time::mono_ms();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let waited = crate::time::mono_ms();
+    world.advance(1_000).await;
+    let advanced = crate::time::mono_ms();
+    cleanup_nodes(&mut world.nodes).await;
+    assert_eq!(
+        (waited - before, advanced - before),
+        (0, 1_000),
+        "defect: on {medium:?}, real time moved the world's clock (ms moved by the wait, ms moved by the wait and a 1 s advance)"
+    );
+}
+
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_loopback() {
+    frozen(Medium::Loopback, false).await;
+}
+
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_loopback_with_multipath_on() {
+    frozen(Medium::Loopback, true).await;
+}
+
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_tcp() {
+    frozen(Medium::Tcp, false).await;
+}
+
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_tcp_with_multipath_on() {
+    frozen(Medium::Tcp, true).await;
+}
+
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_mixed_transports() {
+    frozen(Medium::Mixed, false).await;
+}
+
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_mixed_transports_with_multipath_on() {
+    frozen(Medium::Mixed, true).await;
+}
+
+#[cfg(ble_available)]
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_ble() {
+    frozen(Medium::Ble, false).await;
+}
+
+#[cfg(ble_available)]
+#[tokio::test]
+async fn real_time_does_not_move_the_clock_of_a_world_on_ble_with_multipath_on() {
+    frozen(Medium::Ble, true).await;
 }
 
 /// Whether `world`'s node `at` holds node `peer` as a peer.

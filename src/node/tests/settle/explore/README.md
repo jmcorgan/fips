@@ -66,12 +66,13 @@ helper that seeds a handshake machine by hand.
     restart and a redial each do what their step says; a dial on a second
     loopback transport runs on it; a pair on a frozen clock holds one
     session while time passes a second at a time past the 30 s link-dead
-    timeout, a heal after each second; a dial on a mixed world's TCP
-    transport runs on it, each handshake packet handed over only at its
-    step; and in a mixed world a held TCP msg1 holds back only frames from
-    its own source, so the loopback's heartbeats keep the pair on its
-    session past link-dead. Each runs with multipath off and, as its
-    `_with_multipath_on` sibling, on.
+    timeout, a heal after each second; real time spent waiting does not
+    move a world's clock on any medium, and an `advance` does; a dial on a
+    mixed world's TCP transport runs on it, each handshake packet handed
+    over only at its step; and in a mixed world a held TCP msg1 holds back
+    only frames from its own source, so the loopback's heartbeats keep the
+    pair on its session past link-dead. Each runs with multipath off and,
+    as its `_with_multipath_on` sibling, on.
   - For the shared schedules: `packets` gives what a node holds of one
     class, so a step can name a packet by what it carries; `clear` loses
     everything in flight; `hold` keeps established frames held too, until
@@ -407,18 +408,17 @@ the property tests', on start 1 with no pool.
 ## What the world does not model
 
 - Time is the node's monotonic clock as `crate::time` serves it to the test
-  thread. `World::new` freezes that clock in a loopback world, so only
-  `advance` moves it, and real time spent waiting, for a decrypt worker or
-  on a loaded host, does not. A TCP or BLE world's clock still runs with
-  real time: frozen, the TCP crossing with multipath on does not heal its
-  dropped-msg1 paths, which end with a connection open and unused. A timer
-  that reads another clock does not move with `advance`, and the receive
-  loop's own tick does not run: a node runs its timers only at an
-  `advance`.
+  thread. `World::new` freezes that clock on every medium, so only
+  `advance` moves it, and real time spent waiting, for a frame on a TCP or
+  BLE connection, for a decrypt worker or on a loaded host, does not. A
+  timer that reads another clock does not move with `advance`, and the
+  receive loop's own tick does not run: a node runs its timers only at an
+  `advance`. A transport's own timers, such as a TCP connect timeout, run
+  on tokio's clock, which the freeze does not stop.
 - A node's receive loop, its periodic announces and its path tick between
   steps do not run. The world drives the node; it does not start it.
-- A mixed world's clock runs with real time, as a TCP world's does, and no
-  step restarts one of its nodes: no start that runs on it restarts.
+- No step restarts a node of a mixed world: no start that runs on it
+  restarts.
 - A restart over TCP or BLE closes the old run's connections and waits until
   no other node holds one at the restarted node's address. A connection the
   other node accepted from the old run is keyed by the old run's port and is
