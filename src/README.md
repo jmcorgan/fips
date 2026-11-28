@@ -8,11 +8,13 @@ cores of the `fips-core` crate (`core/`, whose README states its rules)
 with what arrives and the current time, carrying out the actions they
 return.
 
-Code moves from here into `fips-core` one module at a time. Where a type
-has moved, the file here re-exports it at its old path and binds its
-host parameters (an entropy source, a clock), so the rest of this crate
-names it as before. `crate::proto` is `fips_core::proto`, brought in by
-`pub(crate) use` in `lib.rs`.
+Code moves from here into `fips-core` one module at a time. A moved type
+has one public home, its `fips_core` path: this crate imports it from
+there, and a library user reaches it as `fips::fips_core::...` through the
+`pub use fips_core;` in `lib.rs`. Where a moved type takes host parameters
+(an entropy source, a clock), the file here binds them in an alias such as
+`CoordCache` or `Identity`. `crate::proto` is `fips_core::proto`, brought
+in by `pub(crate) use` in `lib.rs`.
 
 ## Module map
 
@@ -50,18 +52,18 @@ Each directory has its own README.
 
 ## Files at this level
 
-- `lib.rs`: the crate root. Declares the modules, re-exports the types a
-  library user names at the crate root (identity, config, transport,
-  node, and protocol wire types from `fips-core`), and defines the
+- `lib.rs`: the crate root. Declares the modules, re-exports `fips_core`
+  itself and the types this crate defines that a library user names at
+  the crate root (the identity aliases, config, transport, peer and node
+  types), and defines the
   `node_fault!` macro before every module so all of them see it. Outside
   test builds and the `test-hooks` feature `node_fault!` expands to the
   literal `false`, so production code has no fault switch to turn.
-- `cache.rs`: re-exports the coordinate cache from `fips-core`, with
-  `CoordCache` keyed from `OsEntropy`.
-- `noise.rs`: re-exports the Noise handshakes, sessions and replay window
-  from `fips-core`, with `HandshakeState` drawing from `OsEntropy`, and a
-  compile-time tie that fails the build if the core's AEAD is not
-  `ring`'s.
+- `cache.rs`: `CoordCache`, the core's coordinate cache keyed from
+  `OsEntropy`.
+- `noise.rs`: `HandshakeState`, the core's Noise handshake drawing from
+  `OsEntropy`, and a compile-time tie that fails the build if the core's
+  AEAD is not `ring`'s.
 - `dnsmsg.rs`: DNS message screening (`screen`) and reply building
   (`reply`) shared by the daemon's `.fips` responder (`ipv6tun/dns.rs`)
   and the gateway's forwarder (`gateway/dns.rs`). Pure: a reply carries
@@ -93,7 +95,8 @@ Each directory has its own README.
 - **Decisions belong in `fips-core`, I/O here.** New protocol logic goes
   into the core's sans-IO modules; this crate reads sockets and clocks,
   holds state and acts on what the core returns. A type moved to the core
-  keeps its old path here through a re-export.
+  is named by its `fips_core` path, here and by library users; no public
+  re-export is left at its old path.
 - **Randomness and time come from the host bindings.** Core types that
   need them take `OsEntropy` (`identity/`) and `HostClock` (`time/`)
   through aliases defined here, not sources of their own.

@@ -527,7 +527,7 @@ async fn a_switch_to_an_acked_path_is_recorded_acked_and_the_mirror_holds_with_m
     cleanup_nodes(&mut nodes).await;
     assert_eq!(
         p_lost,
-        Some(crate::peer::PathState::Suspect),
+        Some(fips_core::proto::path::PathState::Suspect),
         "precondition: p turned Suspect"
     );
     assert_eq!(
@@ -552,7 +552,7 @@ async fn a_switch_to_an_acked_path_is_recorded_acked_and_the_mirror_holds_with_m
     );
     assert_eq!(
         p_back,
-        Some(crate::peer::PathState::Suspect),
+        Some(fips_core::proto::path::PathState::Suspect),
         "precondition: p is still Suspect"
     );
     assert_eq!(

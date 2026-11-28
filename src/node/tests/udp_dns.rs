@@ -15,7 +15,8 @@ use crate::config::UdpConfig;
 
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1};
 use crate::transport::udp::{TestResolver, UdpTransport};
-use crate::transport::{TransportError, TransportHandle, TransportId};
+use crate::transport::{TransportError, TransportHandle};
+use fips_core::transport::TransportId;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::Notify;

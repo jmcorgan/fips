@@ -11,13 +11,14 @@
 //! entry is made at a dial or an answered msg1, and goes when the handshake
 //! is promoted, given up or reaped.
 
-use crate::PeerIdentity;
 use crate::identity::ErasingKeypair;
-use crate::noise::{self, NoiseError, NoiseSession};
+use crate::noise;
 use crate::proto::fmp::{ConnectionState, LegStamp, Msg1Digest};
-use crate::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
-use crate::utils::index::SessionIndex;
+use fips_core::identity::PeerIdentity;
+use fips_core::noise::{NoiseError, NoiseSession};
 use fips_core::proto::rekey::IndexLease;
+use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
+use fips_core::utils::index::SessionIndex;
 use secp256k1::Keypair;
 
 /// The handshake operations are only reachable while a pending connection is

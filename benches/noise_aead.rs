@@ -20,7 +20,8 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use fips::Identity;
-use fips::noise::{HandshakeState, NoiseSession};
+use fips::noise::HandshakeState;
+use fips_core::noise::NoiseSession;
 use ring::aead::{Aad, Nonce};
 
 const HEADER: usize = 16;

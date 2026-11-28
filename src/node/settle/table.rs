@@ -16,7 +16,7 @@
 
 use crate::proto::rekey::Role;
 use crate::proto::settle::output::Why;
-use crate::transport::LinkId;
+use fips_core::transport::LinkId;
 
 /// An enum whose `ALL`, in test builds, lists its variants, so that a variant
 /// cannot be left off the list.

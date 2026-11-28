@@ -5,13 +5,13 @@
 //! multi-hop forwarding through live node topologies.
 
 use super::*;
-use crate::cache::Funding;
 use crate::node::peer_budget::{PEER_ERROR_BURST, PeerBudget};
 use crate::proto::fsp::wire::{FSP_FLAG_CP, build_fsp_header};
 use crate::proto::fsp::{SessionAck, SessionSetup};
 use crate::proto::link::SessionDatagram;
 use crate::proto::stp::TreeCoordinate;
 use crate::proto::stp::encode_coords;
+use fips_core::cache::Funding;
 
 use spanning_tree::{
     TestNode, cleanup_nodes, populate_all_coord_caches, process_available_packets, run_tree_test,
@@ -1159,7 +1159,7 @@ async fn test_forwarding_with_cache_warming_enables_routing() {
 
 use crate::ipv6tun::inbound::mark_ce as mark_ipv6_ecn_ce;
 use crate::node::TransportDropState;
-use crate::transport::TransportId;
+use fips_core::transport::TransportId;
 
 /// Build a minimal IPv6 header (40 bytes) with specified ECN bits.
 fn make_ipv6_packet_with_ecn(ecn: u8) -> Vec<u8> {
@@ -1674,9 +1674,9 @@ fn setup_frame(
 /// spent, and the entries the probation segment holds whatever their depth, at the
 /// default cache size.
 const HINT_KEYS_PER_SEC: u64 = crate::node::peer_budget::COORD_HINT_WEIGHT_PER_SEC as u64
-    / crate::cache::ADDRS_PER_ENTRY as u64;
+    / fips_core::cache::ADDRS_PER_ENTRY as u64;
 const UNPAID_HINT_ENTRIES: u64 =
-    (crate::cache::DEFAULT_COORD_CACHE_SIZE / crate::cache::PROBATION_SHARE_DIVISOR) as u64;
+    (fips_core::cache::DEFAULT_COORD_CACHE_SIZE / fips_core::cache::PROBATION_SHARE_DIVISOR) as u64;
 
 #[tokio::test]
 async fn one_link_peer_cannot_put_more_new_destinations_in_the_cache_than_its_budget_and_probation_allow()
@@ -1923,7 +1923,7 @@ async fn a_link_peer_cannot_fill_the_cache_with_deep_coordinates_past_the_addres
         8,
     );
     let link_overhead =
-        1 + crate::proto::fmp::wire::ESTABLISHED_HEADER_SIZE + 4 + crate::noise::TAG_SIZE;
+        1 + crate::proto::fmp::wire::ESTABLISHED_HEADER_SIZE + 4 + fips_core::noise::TAG_SIZE;
     assert!(
         probe.len() + link_overhead <= 1280,
         "a {}-byte frame does not fit a 1280-byte link",
@@ -2077,8 +2077,8 @@ fn placements(node: &Node, first: u32, count: u32) -> (u64, u64) {
     let (mut main, mut probation) = (0, 0);
     for i in first..first + count {
         match node.coord_cache().segment_of(&minted_dest(i)) {
-            Some(crate::cache::Segment::Main) => main += 1,
-            Some(crate::cache::Segment::Probation) => probation += 1,
+            Some(fips_core::cache::Segment::Main) => main += 1,
+            Some(fips_core::cache::Segment::Probation) => probation += 1,
             None => {}
         }
     }
@@ -2183,7 +2183,7 @@ async fn a_peer_holding_fifteen_units_places_a_depth_sixteen_key_in_probation() 
     send_fresh_sources(&mut node, &from, 0, 1, 16).await;
     assert_eq!(
         node.coord_cache().segment_of(&minted_dest(0)),
-        Some(crate::cache::Segment::Probation),
+        Some(fips_core::cache::Segment::Probation),
         "fifteen units do not pay for a key of weight sixteen"
     );
 
@@ -2193,7 +2193,7 @@ async fn a_peer_holding_fifteen_units_places_a_depth_sixteen_key_in_probation() 
     send_fresh_sources(&mut node, &from, 0, 1, 16).await;
     assert_eq!(
         node.coord_cache().segment_of(&minted_dest(0)),
-        Some(crate::cache::Segment::Main)
+        Some(fips_core::cache::Segment::Main)
     );
     assert_eq!(
         node.coord_hint_budget
@@ -2217,7 +2217,7 @@ async fn a_second_link_peer_is_still_paid_for() {
     send_fresh_sources(&mut node, &quiet, 100, 1, 2).await;
     assert_eq!(
         node.coord_cache().segment_of(&minted_dest(100)),
-        Some(crate::cache::Segment::Main),
+        Some(fips_core::cache::Segment::Main),
         "another link peer's budget is its own"
     );
 }
@@ -2285,7 +2285,7 @@ async fn session_through_drained_transit(flood: u32, touch: bool) -> (Vec<TestNo
     );
     assert_eq!(
         nodes[1].node.coord_cache().segment_of(&node3),
-        Some(crate::cache::Segment::Probation),
+        Some(fips_core::cache::Segment::Probation),
         "the responder's entry at the transit must be unpaid"
     );
 
@@ -2482,7 +2482,7 @@ async fn a_paid_shallow_write_cannot_promote_a_deep_destination_past_its_honest_
     node.handle_session_datagram(&honest, &frame, false).await;
     assert_eq!(
         node.coord_cache().segment_of(&x),
-        Some(crate::cache::Segment::Main)
+        Some(fips_core::cache::Segment::Main)
     );
 
     // d, twenty addresses deep, first appears through the drained hub, so it
@@ -2493,7 +2493,7 @@ async fn a_paid_shallow_write_cannot_promote_a_deep_destination_past_its_honest_
     node.handle_session_datagram(&honest, &frame, false).await;
     assert_eq!(
         node.coord_cache().segment_of(&d),
-        Some(crate::cache::Segment::Probation)
+        Some(fips_core::cache::Segment::Probation)
     );
 
     // Another link peer, holding 16 units, names d with shallow coordinates.
@@ -2549,7 +2549,7 @@ async fn setup_for_an_expired_destination(deepen: bool) -> (u64, u64) {
     assert!(!deepen || new.entries().len() == old.entries().len() + 1);
 
     // Cached long enough ago that its TTL has lapsed, and never used since.
-    let long_ago = wall_ms() - 2 * crate::cache::DEFAULT_COORD_CACHE_TTL_MS;
+    let long_ago = wall_ms() - 2 * fips_core::cache::DEFAULT_COORD_CACHE_TTL_MS;
     let _ = nodes[1].node.coord_cache_mut().insert(dest, old, long_ago);
 
     let src = make_node_addr(0x66);

@@ -23,14 +23,13 @@ use fips_core::proto::settle::join::Step;
 use tokio::sync::mpsc;
 use tracing::{debug, info, trace, warn};
 
-use crate::NodeAddr;
 use crate::config::{NodeConfig, PathKind, TransportRole};
 use crate::node::settle::exec::{PathSteps, Run, pathed};
 use crate::node::{Node, TICK};
 use crate::peer::{PeerBundle, PeerInstant, UdpSlot, peer_now};
-use crate::transport::{
-    ConnectionState, LinkId, TransportAddr, TransportHandle, TransportId, TransportType,
-};
+use crate::transport::{ConnectionState, TransportHandle, TransportType};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
 
 /// How often the event loop runs the links' path machines while some link
 /// has work: the probes due, their timeouts, the connections a candidate
@@ -587,7 +586,7 @@ impl Node {
         let held = peer.is_some_and(|p| {
             !matches!(
                 p.path_match(to.transport, &to.addr),
-                crate::peer::Match::None
+                fips_core::proto::path::Match::None
             )
         });
         if node_fault!(ConnectLeftOpen) {

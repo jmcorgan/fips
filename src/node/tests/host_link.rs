@@ -11,12 +11,12 @@ use super::spanning_tree::{
     verify_tree_convergence,
 };
 use super::*;
-use crate::LookupResponse;
 use crate::ipv6tun::icmp::{effective_ipv6_mtu, mss_ceiling};
 use crate::ipv6tun::link::{PeerKey, any_key};
 use crate::node::path_mtu::{PathMtuEntry, payload_limit};
 use crate::node::session::session_at;
 use crate::proto::stp::TreeCoordinate;
+use fips_core::proto::lookup::LookupResponse;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
@@ -36,12 +36,12 @@ fn attached_node() -> Node {
 }
 
 /// The adapter's per-peer limits once it has applied everything queued.
-fn replica(node: &mut Node) -> HashMap<crate::Ipv6Address, u16> {
+fn replica(node: &mut Node) -> HashMap<fips_core::identity::Ipv6Address, u16> {
     node.supervisor.ipv6tun.applied().2.read().unwrap().clone()
 }
 
 /// The node's own map in the terms the adapter holds it.
-fn published(node: &Node) -> HashMap<crate::Ipv6Address, u16> {
+fn published(node: &Node) -> HashMap<fips_core::identity::Ipv6Address, u16> {
     node.path_mtu_lookup
         .iter()
         .map(|(addr, e)| (*addr, payload_limit(e.mtu)))
@@ -50,7 +50,12 @@ fn published(node: &Node) -> HashMap<crate::Ipv6Address, u16> {
 
 /// The adapter's copy must equal the node's map, and `addr` must be in both
 /// or neither as `present` says.
-fn assert_replica(node: &mut Node, addr: &crate::Ipv6Address, present: bool, after: &str) {
+fn assert_replica(
+    node: &mut Node,
+    addr: &fips_core::identity::Ipv6Address,
+    present: bool,
+    after: &str,
+) {
     let replica = replica(node);
     assert_eq!(replica, published(node), "after {after}");
     assert_eq!(replica.contains_key(addr), present, "after {after}");
@@ -63,7 +68,7 @@ async fn with_udp(node: &mut Node, mtu: u16) {
     node.packet_rx = Some(packet_rx);
     let (tx, _rx) = packet_channel(64);
     let mut udp = crate::transport::udp::UdpTransport::new(
-        crate::transport::TransportId::new(1),
+        fips_core::transport::TransportId::new(1),
         Some("udp1".to_string()),
         crate::config::UdpConfig {
             bind_addr: Some("127.0.0.1:0".to_string()),
@@ -74,7 +79,7 @@ async fn with_udp(node: &mut Node, mtu: u16) {
     );
     udp.start_async().await.unwrap();
     node.transports.insert(
-        crate::transport::TransportId::new(1),
+        fips_core::transport::TransportId::new(1),
         crate::transport::TransportHandle::Udp(udp),
     );
 }
@@ -175,10 +180,10 @@ async fn the_adapter_copy_follows_a_link_seed_and_both_releases() {
 
     let identity = make_peer_identity();
     let peer_addr = *identity.node_addr();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let key = PeerKey::from_xonly(&identity.pubkey());
     let transport_addr = TransportAddr::from_string("10.0.0.12:2121");
-    let tid = crate::transport::TransportId::new(1);
+    let tid = fips_core::transport::TransportId::new(1);
 
     node.seed_path_mtu_for_link_peer(&peer_addr, key, tid, &transport_addr);
     assert_replica(&mut node, &fips_addr, true, "a link seed");
@@ -219,7 +224,7 @@ async fn the_adapter_copy_follows_the_expiry_pass_and_its_re_seed() {
     let identity = make_peer_identity();
     let peer_addr = *identity.node_addr();
     let near = PeerKey::from_xonly(&identity.pubkey());
-    let tid = crate::transport::TransportId::new(1);
+    let tid = fips_core::transport::TransportId::new(1);
     let transport_addr = TransportAddr::from_string("10.0.0.13:2121");
     let mut peer = crate::peer::ActivePeer::new(identity, LinkId::new(1), 0);
     peer.set_current_addr(tid, transport_addr);
@@ -249,7 +254,7 @@ async fn the_adapter_copy_follows_a_discovery_response() {
     let from = make_node_addr(0xAA);
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let coords = TreeCoordinate::from_addrs(vec![target, make_node_addr(0xF0)]).unwrap();
     node.register_identity(target, target_identity.pubkey_full());
     node.lookup
@@ -272,7 +277,7 @@ async fn the_adapter_copy_follows_a_path_mtu_notification() {
     let mut node = attached_node();
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
     install_established(&mut node, &remote);
 
     node.handle_session_path_mtu_notification(&remote_addr, &1280u16.to_le_bytes());
@@ -286,7 +291,7 @@ async fn the_adapter_copy_follows_mtu_exceeded_on_an_established_and_an_initiati
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
     for (remote, established) in [(Identity::generate(), true), (Identity::generate(), false)] {
         let dest = *remote.node_addr();
-        let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+        let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
         if established {
             install_established(&mut node, &remote);
         } else {
@@ -439,7 +444,7 @@ async fn a_restart_applies_no_node_limit_the_previous_start_left_queued_on_its_l
     node.detach_host().await;
     let udp = node
         .transports
-        .remove(&crate::transport::TransportId::new(1))
+        .remove(&fips_core::transport::TransportId::new(1))
         .unwrap();
     node.publish_mtu();
     let expected = effective_ipv6_mtu(node.transport_mtu());
@@ -454,7 +459,7 @@ async fn a_restart_applies_no_node_limit_the_previous_start_left_queued_on_its_l
         "the adapter holds the limit the second attach carried"
     );
     node.transports
-        .insert(crate::transport::TransportId::new(1), udp);
+        .insert(fips_core::transport::TransportId::new(1), udp);
     stop_transports(&mut node).await;
 }
 
@@ -464,7 +469,7 @@ async fn a_restart_applies_no_node_limit_the_previous_start_left_queued_on_its_l
 
 /// An IPv6 packet of `len` bytes from our address to `dst`, with a payload
 /// that differs per byte.
-fn host_packet(node: &Node, dst: &crate::Ipv6Address, len: usize) -> Vec<u8> {
+fn host_packet(node: &Node, dst: &fips_core::identity::Ipv6Address, len: usize) -> Vec<u8> {
     let mut p = vec![0u8; len];
     p[0] = 0x60;
     p[4..6].copy_from_slice(&((len - 40) as u16).to_be_bytes());
@@ -984,9 +989,12 @@ async fn a_send_to_a_cached_key_initiates_with_the_parity_the_cache_holds() {
     // registers the key it is given before it opens the session (with no
     // route it fails before registering anything). The open itself fails
     // here, with no transport, which does not matter.
-    let link = crate::transport::LinkId::new(1);
-    let mut peer =
-        crate::peer::ActivePeer::new(crate::PeerIdentity::from_pubkey(dest.pubkey()), link, 0);
+    let link = fips_core::transport::LinkId::new(1);
+    let mut peer = crate::peer::ActivePeer::new(
+        fips_core::identity::PeerIdentity::from_pubkey(dest.pubkey()),
+        link,
+        0,
+    );
     peer.touch(1);
     node.peers.raw().insert(*dest.node_addr(), peer);
     node.handle_tun_outbound(host_packet(&node, dest.address(), 80))
@@ -1266,7 +1274,7 @@ async fn chain_with_session(n: usize) -> Vec<TestNode> {
 async fn congested_chain() -> Vec<TestNode> {
     let mut nodes = chain_with_session(3).await;
     nodes[1].node.transport_drops.insert(
-        crate::transport::TransportId::new(1),
+        fips_core::transport::TransportId::new(1),
         crate::node::TransportDropState {
             prev_drops: 100,
             dropping: true,
@@ -1276,7 +1284,10 @@ async fn congested_chain() -> Vec<TestNode> {
 }
 
 /// An ECT(0) IPv6 packet from `src` to `dst` with a 16-byte payload.
-fn ect_packet(src: &crate::Ipv6Address, dst: &crate::Ipv6Address) -> Vec<u8> {
+fn ect_packet(
+    src: &fips_core::identity::Ipv6Address,
+    dst: &fips_core::identity::Ipv6Address,
+) -> Vec<u8> {
     let mut packet = vec![0u8; 56];
     packet[0] = 0x60;
     packet[1] = 0x20;
@@ -1314,8 +1325,8 @@ async fn a_datagram_marked_congestion_experienced_reaches_the_host_marked_and_is
     let before = nodes[2].node.metrics().congestion.ce_received.get();
 
     let sent = ect_packet(
-        &crate::Ipv6Address::from_node_addr(&a_addr),
-        &crate::Ipv6Address::from_node_addr(&c_addr),
+        &fips_core::identity::Ipv6Address::from_node_addr(&a_addr),
+        &fips_core::identity::Ipv6Address::from_node_addr(&c_addr),
     );
     send_ipv6(&mut nodes, 0, 2, &sent).await;
     settle_all(&mut nodes).await;
@@ -1365,8 +1376,8 @@ async fn ipv6_traffic_to_a_node_with_no_tun_touches_no_native_counter_or_flow() 
     let before = nodes[2].node.metrics().congestion.ce_received.get();
 
     let sent = ect_packet(
-        &crate::Ipv6Address::from_node_addr(&a_addr),
-        &crate::Ipv6Address::from_node_addr(&c_addr),
+        &fips_core::identity::Ipv6Address::from_node_addr(&a_addr),
+        &fips_core::identity::Ipv6Address::from_node_addr(&c_addr),
     );
     send_ipv6(&mut nodes, 0, 2, &sent).await;
     settle_all(&mut nodes).await;
@@ -1393,8 +1404,8 @@ async fn a_delivery_and_then_a_refusal_reach_the_host_in_the_order_the_node_made
     // are written toward the host where they are decided, so the host reads
     // them in that order with nothing run in between.
     let mut nodes = chain_with_session(2).await;
-    let node0 = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let node1 = crate::Ipv6Address::from_node_addr(nodes[1].node.node_addr());
+    let node0 = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let node1 = fips_core::identity::Ipv6Address::from_node_addr(nodes[1].node.node_addr());
     let (tun_tx, tun_rx) = std::sync::mpsc::channel();
     nodes[1].node.install_tun(tun_tx);
     // Attach now, with the identity feed, so the refused packet below names
@@ -1442,8 +1453,8 @@ async fn a_delivery_and_then_a_refusal_reach_the_host_in_the_order_the_node_made
 #[tokio::test]
 async fn a_delivery_toward_a_host_that_has_gone_logs_the_closed_queue() {
     let mut nodes = chain_with_session(2).await;
-    let node0 = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let node1 = crate::Ipv6Address::from_node_addr(nodes[1].node.node_addr());
+    let node0 = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let node1 = fips_core::identity::Ipv6Address::from_node_addr(nodes[1].node.node_addr());
     let (tun_tx, tun_rx) = std::sync::mpsc::channel();
     nodes[1].node.install_tun(tun_tx);
     drop(tun_rx);

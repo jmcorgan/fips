@@ -1,6 +1,6 @@
 //! Crate-wide generic test helpers.
 
-use crate::NodeAddr;
+use fips_core::identity::NodeAddr;
 
 /// Build a `NodeAddr` from a single discriminating byte in position 0.
 pub(crate) fn make_node_addr(val: u8) -> NodeAddr {
@@ -372,8 +372,8 @@ impl Blackhole {
     }
 
     /// The address in the transport form.
-    pub(crate) fn transport_addr(&self) -> crate::transport::TransportAddr {
-        crate::transport::TransportAddr::from_string(&self.addr.to_string())
+    pub(crate) fn transport_addr(&self) -> fips_core::transport::TransportAddr {
+        fips_core::transport::TransportAddr::from_string(&self.addr.to_string())
     }
 }
 

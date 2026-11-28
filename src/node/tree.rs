@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use secp256k1::XOnlyPublicKey;
 use secp256k1::schnorr::Signature;
 
+use crate::Identity;
 use crate::proto::stp::{ParentDeclaration, Stp, TreeAnnounce, TreeDecision, TreeError};
-use crate::{Identity, NodeAddr};
+use fips_core::identity::NodeAddr;
 
 use super::reject::TreeReject;
 use super::{Node, NodeError};

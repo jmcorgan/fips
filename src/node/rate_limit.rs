@@ -1,7 +1,5 @@
-//! The rate limiters live in `fips-core`; this module re-exports them, with
-//! their clock fixed to [`HostClock`](crate::time::HostClock).
-
-pub use fips_core::node::rate_limit::{Msg1Class, derive_established_bucket};
+//! The rate limiters live in `fips_core::node::rate_limit`; this module binds
+//! their clock to [`HostClock`](crate::time::HostClock).
 
 /// The token bucket, on the host clock.
 pub(crate) type TokenBucket = fips_core::node::rate_limit::TokenBucket<crate::time::HostClock>;

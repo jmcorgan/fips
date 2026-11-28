@@ -59,9 +59,10 @@ use super::{alias, loopback_node, settled};
 use crate::proto::fmp::wire::{
     CommonPrefix, EncryptedHeader, Msg1Header, Msg2Header, PHASE_MSG1, PHASE_MSG2,
 };
+use crate::transport::TransportHandle;
 use crate::transport::loopback::LoopbackTransport;
-use crate::transport::{TransportHandle, TransportId};
 use fips_core::proto::rekey::Role;
+use fips_core::transport::TransportId;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

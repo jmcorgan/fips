@@ -51,8 +51,8 @@ use super::explore::spawn_walk;
 use super::script::{Kind, Step, run};
 use super::starts::Order;
 use super::world::{Medium, World};
-use crate::noise::HandshakeRole;
 use crate::proto::fmp::wire::{Msg1Header, Msg2Header};
+use fips_core::noise::HandshakeRole;
 use fips_core::proto::settle::parity::{
     self, At, Dir, Holding, Line, Mark, Packet, Place, SCRIPTS, Script, Setting, Side, Transport,
 };

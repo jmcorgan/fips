@@ -67,8 +67,9 @@ use super::{
     tcp_pair, with_path,
 };
 use crate::node::settle::audit as settle;
-use crate::transport::{TransportHandle, TransportId};
+use crate::transport::TransportHandle;
 use fips_core::proto::rekey::Role;
+use fips_core::transport::TransportId;
 use std::collections::HashSet;
 use std::fmt;
 
@@ -985,7 +986,7 @@ fn rekeyed_apart(nodes: &mut [TestNode], at: usize, peer: usize) -> ActivePeer {
         old.current_addr()
             .cloned()
             .expect("precondition: the peer has an address"),
-        crate::transport::LinkStats::new(),
+        fips_core::transport::LinkStats::new(),
         true,
         &crate::config::MmpConfig::default(),
         old.remote_epoch(),

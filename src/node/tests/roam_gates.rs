@@ -543,8 +543,9 @@ async fn a_crossed_dial_whose_msg1_arrives_off_the_link_leaves_one_session_large
 /// end on the second transport, at the addresses the dial used, on one
 /// session.
 async fn second_path_to_a_stale_peer(a_smaller: bool) {
+    use crate::transport::TransportHandle;
     use crate::transport::loopback::LoopbackTransport;
-    use crate::transport::{TransportHandle, TransportId};
+    use fips_core::transport::TransportId;
     let mut pair = Pair::new(Multipath::Off, a_smaller).await;
     pair.run(60).await;
     let (a, b) = (pair.a_addr(), pair.b_addr());

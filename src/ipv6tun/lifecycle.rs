@@ -35,7 +35,7 @@ use super::tun::{
     shutdown_tun_interface, unreachable_limiter,
 };
 use crate::hosts::{DEFAULT_HOSTS_PATH, HostMap, HostMapReloader};
-use crate::{IdentityError, Ipv6Address};
+use fips_core::identity::{IdentityError, Ipv6Address};
 
 /// What the DNS mesh filter judges by when the mesh interface's index is
 /// unknown, as the start-up warning names it.

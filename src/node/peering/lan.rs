@@ -24,10 +24,10 @@ use std::time::Duration;
 use rand::RngExt;
 use rand::seq::SliceRandom;
 
-use crate::PeerIdentity;
-use crate::identity::NodeAddr;
-use crate::transport::TransportId;
-use crate::utils::onlink::OnLinkPrefixes;
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
+use fips_core::transport::TransportId;
+use fips_core::utils::onlink::OnLinkPrefixes;
 
 /// Upper bound on held LAN candidate pairs.
 ///
@@ -393,7 +393,7 @@ mod tests {
     use crate::node::peering::reconcile::{
         Budget, Candidate, DiscoveryPools, Gate, Observed, PeeringAction, PeeringReconciler, Policy,
     };
-    use crate::transport::TransportAddr;
+    use fips_core::transport::TransportAddr;
 
     fn fresh() -> PeerIdentity {
         PeerIdentity::from_pubkey(Identity::generate().pubkey())

@@ -9,7 +9,6 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use fips_core::proto::path::PathRef;
 
-use crate::NodeAddr;
 use crate::node::AddrKey;
 #[cfg(test)]
 use crate::peer::ActivePeer;
@@ -22,9 +21,11 @@ use crate::proto::settle::links::Holder;
 #[cfg(test)]
 use crate::proto::settle::links::Proven;
 use crate::proto::settle::links::{Dir, LinkNo, Links, Pair, Placement};
+use fips_core::identity::NodeAddr;
 
 use super::Core;
-use crate::transport::{Link, LinkDirection, LinkId};
+use crate::transport::Link;
+use fips_core::transport::{LinkDirection, LinkId};
 
 /// The node's links, keyed by `LinkId`, and the index from a
 /// `(transport, address)` pair to the link at it.

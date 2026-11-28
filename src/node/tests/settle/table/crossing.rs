@@ -665,7 +665,7 @@ async fn own_dial_on_an_aged_link(on: bool) {
     use super::super::super::control::quieten;
     use super::super::super::paths::{beacon, capable_at, quiet_for, state_at};
     use super::super::super::rekey_parity::{age_link, deliver, linked_pair, pump};
-    use crate::peer::PathState;
+    use fips_core::proto::path::PathState;
     let config = || with_path(Config::new(), on);
     let mut nodes = linked_pair(config(), config()).await;
     let (s, l) = if nodes[0].node.node_addr() < nodes[1].node.node_addr() {

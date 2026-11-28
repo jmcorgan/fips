@@ -1,6 +1,7 @@
 use super::*;
+use crate::transport::packet_channel;
 use crate::transport::udp::{UdpStats, UdpTransport, udp_receive_loop};
-use crate::transport::{TransportId, packet_channel};
+use fips_core::transport::TransportId;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;

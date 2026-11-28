@@ -8,10 +8,10 @@
 //! registry. This file supplies the clock and nothing else, so the logic the
 //! daemon runs is the same logic a test drives without building a node.
 
-use crate::identity::NodeAddr;
 use crate::native::link::{self, NativeMessage, Outcome, Served};
 use crate::native::registry::FlowKey;
 use crate::node::Node;
+use fips_core::identity::NodeAddr;
 use secp256k1::XOnlyPublicKey;
 use tracing::debug;
 
@@ -69,7 +69,7 @@ impl Node {
     /// the wire carries is a truncated hash and does not invert.
     pub(in crate::node) fn native_deliver(
         &mut self,
-        peer: crate::identity::NodeAddr,
+        peer: fips_core::identity::NodeAddr,
         pubkey: XOnlyPublicKey,
         src: u16,
         dst: u16,

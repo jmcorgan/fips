@@ -10,9 +10,9 @@ the sockets, the clock, the Noise sessions and the logging, calls into
 this module with what arrived and the current time, and carries out the
 actions it returns. The root crate reaches this module as `crate::proto`
 through `pub(crate) use fips_core::proto;`, so its code names the same
-paths as before the module moved here, and re-exports the public
+paths as before the module moved here. It does not re-export the public
 protocol types (`TreeState`, `TreeCoordinate`, `BloomFilter` and the
-rest) at its own crate root.
+rest); a library user names them as `fips_core::proto::...`.
 
 ## Files
 

@@ -17,8 +17,8 @@ use crate::control::snapshot::PeerPathRow;
 use crate::node::Node;
 use crate::node::handlers::path::NodeFacts;
 use crate::peer::{ActivePeer, PeerInstant, peer_now};
-use crate::transport::{TransportAddr, TransportId};
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::transport::{TransportAddr, TransportId};
 
 impl Node {
     /// Each path of `peer`'s link as a `show_peers` row shows it at `now`,

@@ -1,7 +1,6 @@
 //! Timeout management for stale handshake connections, idle sessions, link
 //! handshake message resend scheduling, and held TUN packets.
 
-use crate::NodeAddr;
 use crate::node::Node;
 use crate::node::handlers::path_intake::Feed;
 use crate::node::session::SessionInstant;
@@ -10,9 +9,10 @@ use crate::proto::fmp::{ConnAction, ConnSnapshot, LifecycleView};
 use crate::proto::settle::input::Input as Settle;
 use crate::proto::settle::links::LinkNo;
 use crate::proto::settle::output::Output;
-use crate::transport::{LinkId, TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Input, Source};
 use fips_core::time::Instant;
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
 use std::collections::HashMap;
 use std::time::Duration;
 use tracing::{debug, info};
@@ -150,7 +150,7 @@ impl Node {
             let crate::transport::TransportHandle::Ble(ble) = transport else {
                 continue;
             };
-            let held = |addr: &crate::transport::TransportAddr| {
+            let held = |addr: &fips_core::transport::TransportAddr| {
                 self.links.index().contains_key(&(*tid, addr.clone()))
             };
             for addr in ble.close_unproven(timeout, held).await {
@@ -210,7 +210,7 @@ impl Node {
         if let Some(lease) = our_index {
             let _ = self
                 .index_allocator
-                .free(crate::utils::index::SessionIndex::new(lease.release()));
+                .free(fips_core::utils::index::SessionIndex::new(lease.release()));
         }
 
         // Tear down the transport connection, not just the node-side state.
@@ -434,7 +434,7 @@ impl Node {
     ) {
         let _ = self
             .index_allocator
-            .free(crate::utils::index::SessionIndex::new(lease.release()));
+            .free(fips_core::utils::index::SessionIndex::new(lease.release()));
         let Some(link) = self.links.id(no) else {
             return;
         };
@@ -568,7 +568,7 @@ impl Node {
             .retain(|dest, _| held.contains_key(dest));
 
         let max_age = self.pending_tun_max_age();
-        let stranded: Vec<(crate::NodeAddr, &'static str)> = self
+        let stranded: Vec<(fips_core::identity::NodeAddr, &'static str)> = self
             .pending_tun_since
             .iter()
             .filter_map(|(dest, stamp)| {
@@ -690,7 +690,7 @@ impl Node {
                 .is_some_and(|at| now_ms.saturating_sub(at) >= ttl_ms)
         };
 
-        let expired: Vec<crate::Ipv6Address> = self
+        let expired: Vec<fips_core::identity::Ipv6Address> = self
             .path_mtu_lookup
             .iter()
             .filter(|(_, e)| stale(e))
@@ -708,16 +708,19 @@ impl Node {
         // direct peer's link MTU under keep-tighter, so an expired entry may
         // be sitting on top of a seed, and a bare removal would drop that peer
         // to the conservative ceiling until its link re-handshakes.
-        let gone: std::collections::HashSet<crate::Ipv6Address> = expired.iter().copied().collect();
+        let gone: std::collections::HashSet<fips_core::identity::Ipv6Address> =
+            expired.iter().copied().collect();
         let seeds: Vec<(
-            crate::NodeAddr,
+            fips_core::identity::NodeAddr,
             crate::ipv6tun::link::PeerKey,
-            crate::transport::TransportId,
-            crate::transport::TransportAddr,
+            fips_core::transport::TransportId,
+            fips_core::transport::TransportAddr,
         )> = self
             .peers
             .iter()
-            .filter(|(addr, _)| gone.contains(&crate::Ipv6Address::from_node_addr(addr)))
+            .filter(|(addr, _)| {
+                gone.contains(&fips_core::identity::Ipv6Address::from_node_addr(addr))
+            })
             .filter_map(|(addr, p)| {
                 let key = crate::ipv6tun::link::PeerKey::from_xonly(&p.pubkey());
                 Some((*addr, key, p.transport_id()?, p.current_addr()?.clone()))

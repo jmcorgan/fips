@@ -13,11 +13,12 @@ use super::rekey_parity::linked_pair;
 use super::spanning_tree::{LOOPBACK_REGISTRY, TestNode, cleanup_nodes, process_available_packets};
 use super::*;
 use crate::config::BleConfig;
-use crate::peer::PathState;
 use crate::proto::link::LinkMessageType;
 use crate::transport::ble::BleTransport;
 use crate::transport::ble::io::{BleStream, MockBleIo, MockBleStream};
-use crate::transport::{TransportHandle, TransportId, packet_channel};
+use crate::transport::{TransportHandle, packet_channel};
+use fips_core::proto::path::PathState;
+use fips_core::transport::TransportId;
 use futures::FutureExt;
 
 /// The id of the BLE transport each node is given.

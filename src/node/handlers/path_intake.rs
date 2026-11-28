@@ -27,8 +27,9 @@ use fips_core::proto::path::{Input, Source};
 
 use crate::config::{PeerAddress, PeerConfig};
 use crate::node::Node;
-use crate::transport::{TransportAddr, TransportHandle, TransportId};
-use crate::{NodeAddr, PeerIdentity};
+use crate::transport::TransportHandle;
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::transport::{TransportAddr, TransportId};
 
 /// How long a beacon may go unheard before its pair is unlisted: four
 /// default beacon intervals (30 s), so one or two lost beacons do not
@@ -529,7 +530,10 @@ impl Node {
             .next()?;
         let held = self.peers.get(peer)?;
         let capable = held.bundle().is_some_and(|b| b.capable());
-        let path = !matches!(held.path_match(transport, &addr), crate::peer::Match::None);
+        let path = !matches!(
+            held.path_match(transport, &addr),
+            fips_core::proto::path::Match::None
+        );
         let input = Input::Candidate {
             transport,
             addr,

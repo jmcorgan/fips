@@ -95,7 +95,7 @@ mod unix_impl {
     use super::seqpacket::{Received, Seqpacket, pair, set_rcvbuf, set_sndbuf};
     use crate::config::NativeApiConfig;
     use crate::control::protocol::{Request, Response};
-    use crate::identity::{NodeAddr, decode_npub, encode_npub};
+    use fips_core::identity::{NodeAddr, decode_npub, encode_npub};
     use portable_atomic::AtomicU64;
     use secp256k1::XOnlyPublicKey;
     use std::collections::HashMap;
@@ -1910,7 +1910,7 @@ mod tests {
         assert_eq!(sent.key.local, 5000);
         assert_eq!(sent.key.remote, 4242);
         assert_eq!(
-            crate::identity::encode_npub(&sent.peer),
+            fips_core::identity::encode_npub(&sent.peer),
             PEER,
             "the flow carries the peer's address, so the node needs no lookup \
              to start a session"
@@ -2377,10 +2377,10 @@ mod tests {
 
     /// One accepted flow holding `held`, for the hand-off tests.
     fn arrived(held: Vec<Vec<u8>>) -> link::Accepted {
-        let peer = crate::identity::decode_npub(PEER).unwrap();
+        let peer = fips_core::identity::decode_npub(PEER).unwrap();
         link::Accepted {
             key: super::registry::FlowKey {
-                peer: crate::identity::NodeAddr::from_pubkey(&peer),
+                peer: fips_core::identity::NodeAddr::from_pubkey(&peer),
                 remote: 5000,
                 local: 4242,
             },
@@ -2636,8 +2636,8 @@ mod tests {
         let (arrivals, _arrivals_rx) = mpsc::channel(4);
         registry.listen(Some(4242), arrivals).unwrap();
 
-        let peer = crate::identity::decode_npub(PEER).unwrap();
-        let addr = crate::identity::NodeAddr::from_pubkey(&peer);
+        let peer = fips_core::identity::decode_npub(PEER).unwrap();
+        let addr = fips_core::identity::NodeAddr::from_pubkey(&peer);
         let flow = match registry.deliver(addr, peer, 5000, 4242, 0) {
             super::registry::Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),

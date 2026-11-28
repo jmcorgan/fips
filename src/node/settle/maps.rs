@@ -4,11 +4,11 @@
 
 use std::collections::HashMap;
 
-use crate::NodeAddr;
 use crate::peer::ActivePeer;
 use crate::peer::handshake::Handshake;
-use crate::transport::LinkId;
-use crate::utils::index::SessionIndex;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::LinkId;
+use fips_core::utils::index::SessionIndex;
 
 /// The node's entries for the handshakes in flight, keyed by the `LinkId` of
 /// each handshake's link: what the settlement core's leg for the link does

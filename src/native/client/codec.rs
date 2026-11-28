@@ -22,7 +22,7 @@
 //! constructor that leaves `raw_os_error` readable, which is what a C binding
 //! would return from the corresponding call.
 
-use crate::identity::{decode_npub, encode_npub};
+use fips_core::identity::{decode_npub, encode_npub};
 use secp256k1::XOnlyPublicKey;
 use serde_json::{Value, json};
 use std::io;

@@ -16,11 +16,11 @@ use tokio::sync::watch;
 use tracing::{debug, info, trace, warn};
 
 use super::pool::{PoolEvent, VirtualIpPool};
-use crate::NodeAddr;
 use crate::config::GatewayDnsConfig;
 use crate::dnsmsg::{
     self, CLASS_IN, Outcome, Query, RA, Rcode, Record, Screen, TYPE_AAAA, TYPE_ANY,
 };
+use fips_core::identity::NodeAddr;
 
 /// Timeout for upstream DNS queries.
 const UPSTREAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -59,7 +59,7 @@ fn extract_aaaa(packet: &Packet) -> Option<Ipv6Addr> {
 fn node_addr_from_mesh(mesh_addr: Ipv6Addr) -> Option<NodeAddr> {
     // Ipv6Address = [0xfd, node prefix], and the prefix is the node address's
     // first 15 bytes; its last byte is not in the address, so it is zero.
-    let prefix = crate::identity::Ipv6Address::from_bytes(mesh_addr.octets())
+    let prefix = fips_core::identity::Ipv6Address::from_bytes(mesh_addr.octets())
         .ok()?
         .prefix();
     Some(NodeAddr::from_prefix(prefix))

@@ -1194,13 +1194,6 @@ const INPUTS: &[(&str, &str, bool, &str)] = &[
          above 30 s",
     ),
     (
-        "lib.rs",
-        "pub use",
-        false,
-        "`cross_connection_winner` published for the crate's users, \
-         re-exported from fips-core, where the ordering is",
-    ),
-    (
         "node/lifecycle/mod.rs",
         "poll_nostr_rendezvous",
         false,

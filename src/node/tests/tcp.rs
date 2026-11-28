@@ -14,9 +14,8 @@ use super::heartbeat::set_link_dead_timeout;
 use super::*;
 use crate::config::{Config, TcpConfig};
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{
-    ConnectionState, TransportAddr, TransportHandle, TransportId, packet_channel,
-};
+use crate::transport::{ConnectionState, TransportHandle, packet_channel};
+use fips_core::transport::{TransportAddr, TransportId};
 use spanning_tree::{
     TestNode, cleanup_nodes, drain_all_packets, initiate_handshake, process_available_packets,
     verify_tree_convergence,
@@ -803,7 +802,7 @@ fn path_on(
     tn: &TestNode,
     peer: &NodeAddr,
     transport: TransportId,
-) -> Option<(TransportAddr, crate::peer::PathState)> {
+) -> Option<(TransportAddr, fips_core::proto::path::PathState)> {
     let bundle = tn.node.get_peer(peer)?.bundle()?;
     bundle
         .paths()
@@ -824,8 +823,8 @@ fn path_on(
 #[tokio::test]
 async fn a_tcp_candidate_is_connected_probed_and_its_connection_closed_with_its_path() {
     use super::paths::{enabled, exchange, hand, phase, state_at, t2, take_packets};
-    use crate::peer::PathState;
     use crate::proto::fmp::wire::PHASE_ESTABLISHED;
+    use fips_core::proto::path::PathState;
 
     let mut nodes = super::rekey_parity::linked_pair(enabled(), enabled()).await;
     let (a, b) = (*nodes[0].node.node_addr(), *nodes[1].node.node_addr());
@@ -983,7 +982,7 @@ async fn raw_msg1(
     epoch: [u8; 8],
 ) -> (tokio::net::TcpStream, ReceivedPacket) {
     use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1, build_msg1};
-    use crate::utils::index::SessionIndex;
+    use fips_core::utils::index::SessionIndex;
     use tokio::io::AsyncWriteExt;
 
     let identity = PeerIdentity::from_pubkey_full(responder.node.identity().pubkey_full());
@@ -1256,7 +1255,7 @@ async fn a_restart_msg1_over_tcp_refused_for_want_of_a_session_index_closes_its_
     let mut none = crate::utils::index::IndexAllocator::with_max_attempts(0);
     for peer in b.node.peers.values() {
         for ((_, index), _) in peer.link_bindings() {
-            none.reserve(crate::utils::index::SessionIndex::new(index))
+            none.reserve(fips_core::utils::index::SessionIndex::new(index))
                 .expect("precondition: each bound index once");
         }
     }
@@ -1352,7 +1351,7 @@ async fn msg1_on(
     sidx: u32,
 ) -> ReceivedPacket {
     use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1, build_msg1};
-    use crate::utils::index::SessionIndex;
+    use fips_core::utils::index::SessionIndex;
     use tokio::io::AsyncWriteExt;
 
     let identity = PeerIdentity::from_pubkey_full(responder.node.identity().pubkey_full());

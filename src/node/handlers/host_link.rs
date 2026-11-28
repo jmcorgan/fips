@@ -24,7 +24,6 @@ use std::sync::atomic::{AtomicU8, AtomicU16, Ordering};
 
 use secp256k1::PublicKey;
 
-use crate::NodeAddr;
 use crate::config::{ConfigError, Grant, Principal};
 use crate::ipv6tun::link::{self, Attach, Datagram, FromMesh, PeerKey, Refusal};
 use crate::ipv6tun::mtu::mss_ceiling;
@@ -32,6 +31,7 @@ use crate::ipv6tun::outbound::can_split;
 use crate::ipv6tun::tun::IPV6_MIN_MTU;
 use crate::node::path_mtu::payload_limit;
 use crate::node::{Node, NodeError};
+use fips_core::identity::NodeAddr;
 
 /// Where the warning that the bound transports cannot carry a 1280-byte
 /// IPv6 packet stands, judged each time the bound set changes.

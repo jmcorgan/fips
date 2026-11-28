@@ -7,12 +7,13 @@
 
 use super::*;
 use crate::config::BleConfig;
-use crate::identity::NodeAddr;
 use crate::testutil::wait_until;
 use crate::transport::ble::BleTransport;
 use crate::transport::ble::addr::BleAddr;
 use crate::transport::ble::io::{BleStream, MockBleIo, MockBleStream};
-use crate::transport::{TransportId, packet_channel};
+use crate::transport::packet_channel;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::TransportId;
 
 /// The link MTU both ends of a mock channel use.
 const MOCK_MTU: u16 = 2048;

@@ -3,10 +3,10 @@
 //! Handles building, sending, and receiving FilterAnnounce messages,
 //! including debounced propagation to peers.
 
-use crate::NodeAddr;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::bloom::FilterAnnounce;
 use crate::proto::mmp::delivery::{LinkEvidence, RrCounters};
+use fips_core::identity::NodeAddr;
 
 use super::reject::BloomReject;
 use super::{Node, NodeError, diag};

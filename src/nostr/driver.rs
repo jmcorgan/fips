@@ -14,9 +14,9 @@ use std::sync::Arc;
 
 use tracing::{debug, info};
 
-use crate::NodeAddr;
 use crate::config::{NostrRendezvousConfig, NostrRendezvousPolicy, PeerAddress, PeerConfig};
-use crate::transport::TransportId;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::TransportId;
 
 use super::{BootstrapError, NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind};
 

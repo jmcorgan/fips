@@ -30,11 +30,12 @@ mod node;
 mod peer;
 mod transport;
 
+use crate::Identity;
 use crate::ipv6tun::config::{DnsConfig, TunConfig};
 use crate::ipv6tun::link::IPV6_PORT;
 use crate::node::REKEY_JITTER_SECS;
 use crate::nostr::FRESHNESS_SKEW_TOLERANCE_MS;
-use crate::{Identity, IdentityError};
+use fips_core::identity::IdentityError;
 use serde::de::{
     Deserializer, EnumAccess, IgnoredAny, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
@@ -1010,7 +1011,7 @@ fn pub_file_npub(path: &Path) -> Option<String> {
     if npub.is_empty() {
         return None;
     }
-    let npub = if crate::decode_npub(npub).is_ok() {
+    let npub = if fips_core::identity::decode_npub(npub).is_ok() {
         npub
     } else {
         "unreadable"
@@ -1091,7 +1092,7 @@ pub fn resolve_identity(
     config: &Config,
     loaded_paths: &[PathBuf],
 ) -> Result<ResolvedIdentity, ConfigError> {
-    use crate::encode_nsec;
+    use fips_core::identity::encode_nsec;
 
     // Determine key file directory from loaded config paths
     let config_ref = if let Some(path) = loaded_paths.last() {
@@ -3882,7 +3883,7 @@ node:
         fs::create_dir_all(appdata.join("fips")).unwrap();
         fs::create_dir_all(&system).unwrap();
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
         let legacy_key = appdata.join("fips").join(KEY_FILENAME);
         fs::write(&legacy_key, format!("{nsec}\n")).unwrap();
 
@@ -3937,7 +3938,7 @@ node:
         let key_path = temp_dir.path().join("fips.key");
 
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
 
         write_key_file(&key_path, &nsec).unwrap();
 
@@ -4091,7 +4092,8 @@ node:
         let aside_path = temp_dir.path().join("fips.key.unused");
 
         fs::write(&config_path, "node:\n  identity:\n    persistent: true\n").unwrap();
-        let earlier = crate::encode_nsec(&crate::Identity::generate().keypair().secret_key());
+        let earlier =
+            fips_core::identity::encode_nsec(&crate::Identity::generate().keypair().secret_key());
         write_key_file(&aside_path, &earlier).unwrap();
         let aside_bytes = fs::read(&aside_path).unwrap();
 
@@ -4165,7 +4167,8 @@ node:
         let pub_path = temp_dir.path().join("fips.pub");
 
         fs::write(&config_path, "node:\n  identity:\n    persistent: true\n").unwrap();
-        let nsec = crate::encode_nsec(&crate::Identity::generate().keypair().secret_key());
+        let nsec =
+            fips_core::identity::encode_nsec(&crate::Identity::generate().keypair().secret_key());
         fs::write(&pub_path, format!("{nsec}\n")).unwrap();
 
         let config = Config::load_file(&config_path).unwrap();
@@ -4241,7 +4244,7 @@ node:
         let earlier = crate::Identity::generate();
         write_key_file(
             &aside_path,
-            &crate::encode_nsec(&earlier.keypair().secret_key()),
+            &fips_core::identity::encode_nsec(&earlier.keypair().secret_key()),
         )
         .unwrap();
         let config = Config::load_file(&config_path).unwrap();
@@ -4299,7 +4302,7 @@ node:
 
         fs::write(&config_path, "node:\n  identity:\n    persistent: true\n").unwrap();
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
         write_key_file(&key_path, &nsec).unwrap();
         fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
 
@@ -4383,7 +4386,7 @@ node:
         let key_path = temp_dir.path().join("fips.key");
 
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
 
         write_key_file(&key_path, &nsec).unwrap();
 
@@ -4448,7 +4451,7 @@ node:
 
         // Write a key file
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
         write_key_file(&key_path, &nsec).unwrap();
 
         let config = Config::load_file(&config_path).unwrap();

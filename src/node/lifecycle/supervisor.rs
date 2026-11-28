@@ -99,7 +99,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::node::NodeState;
-use crate::transport::{PacketTx, TransportId};
+use crate::transport::PacketTx;
+use fips_core::transport::TransportId;
 
 /// A supervised substrate child.
 ///

@@ -56,11 +56,11 @@ use crate::node::worker_set::{TestWorker, test_spawner};
 use crate::node::worker_set::{WorkerLiveness, WorkerSet, worth_logging};
 use crate::proto::fmp::wire::ESTABLISHED_HEADER_SIZE;
 use crate::proto::fsp::wire::FSP_HEADER_SIZE;
-use crate::transport::TransportId;
 use crate::transport::udp::UdpStats;
 use crate::transport::udp::io::AsyncUdpSocket;
 #[cfg(not(target_os = "macos"))]
 use crossbeam_channel::{Receiver, SendError, Sender, TrySendError, bounded};
+use fips_core::transport::TransportId;
 use ring::aead::{Aad, LessSafeKey, Nonce};
 #[cfg(any(target_os = "macos", test))]
 use std::collections::VecDeque;
@@ -2166,8 +2166,8 @@ mod unix_tests {
                 ESTABLISHED_HEADER_SIZE
                     + FSP_HEADER_SIZE
                     + fsp_plaintext.len()
-                    + crate::noise::TAG_SIZE
-                    + crate::noise::TAG_SIZE,
+                    + fips_core::noise::TAG_SIZE
+                    + fips_core::noise::TAG_SIZE,
             );
             wire_buf.extend_from_slice(&fmp_header);
             let fsp_aad_offset = wire_buf.len();
@@ -2178,8 +2178,8 @@ mod unix_tests {
             let expected_wire_len = ESTABLISHED_HEADER_SIZE
                 + FSP_HEADER_SIZE
                 + fsp_plaintext.len()
-                + crate::noise::TAG_SIZE
-                + crate::noise::TAG_SIZE;
+                + fips_core::noise::TAG_SIZE
+                + fips_core::noise::TAG_SIZE;
             let mut batch = vec![FmpSendJob {
                 cipher: fmp_cipher.clone(),
                 counter: fmp_counter,
@@ -2253,14 +2253,14 @@ mod unix_tests {
     /// inner-plaintext assertion fires.
     #[test]
     fn pipelined_send_wire_layout_roundtrips_canonical_decoders() {
-        use crate::NodeAddr;
-        use crate::noise::TAG_SIZE;
         use crate::proto::fmp::wire::{EncryptedHeader, FLAG_KEY_EPOCH, build_established_header};
         use crate::proto::fsp::wire::build_fsp_header;
         use crate::proto::link::{
             LinkMessageType, SESSION_DATAGRAM_HEADER_SIZE, SessionDatagramRef,
         };
-        use crate::utils::index::SessionIndex;
+        use fips_core::identity::NodeAddr;
+        use fips_core::noise::TAG_SIZE;
+        use fips_core::utils::index::SessionIndex;
 
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_io()
@@ -2404,14 +2404,14 @@ mod unix_tests {
     /// canonical receive-side decoders accept, inner FSP layer included.
     #[test]
     fn an_inline_seal_matches_the_worker_wire_layout() {
-        use crate::NodeAddr;
-        use crate::noise::TAG_SIZE;
         use crate::proto::fmp::wire::{EncryptedHeader, build_established_header};
         use crate::proto::fsp::wire::build_fsp_header;
         use crate::proto::link::{
             LinkMessageType, SESSION_DATAGRAM_HEADER_SIZE, SessionDatagramRef,
         };
-        use crate::utils::index::SessionIndex;
+        use fips_core::identity::NodeAddr;
+        use fips_core::noise::TAG_SIZE;
+        use fips_core::utils::index::SessionIndex;
 
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_io()
@@ -2558,8 +2558,9 @@ mod unix_tests {
         counter: u64,
         stats: &Arc<UdpStats>,
     ) -> FmpSendJob {
-        let mut wire_buf =
-            Vec::with_capacity(ESTABLISHED_HEADER_SIZE + plaintext_len + crate::noise::TAG_SIZE);
+        let mut wire_buf = Vec::with_capacity(
+            ESTABLISHED_HEADER_SIZE + plaintext_len + fips_core::noise::TAG_SIZE,
+        );
         wire_buf.extend_from_slice(&[0xA5; ESTABLISHED_HEADER_SIZE]);
         wire_buf.resize(ESTABLISHED_HEADER_SIZE + plaintext_len, 0);
         FmpSendJob {
@@ -2580,7 +2581,7 @@ mod unix_tests {
 
     /// The wire length of a `counted_job` carrying `plaintext_len` bytes.
     fn wire_len(plaintext_len: usize) -> u64 {
-        (ESTABLISHED_HEADER_SIZE + plaintext_len + crate::noise::TAG_SIZE) as u64
+        (ESTABLISHED_HEADER_SIZE + plaintext_len + fips_core::noise::TAG_SIZE) as u64
     }
 
     /// Receive datagrams on `sock` until it goes quiet, returning how many
@@ -3353,7 +3354,8 @@ mod mac_ordered_tests {
 
     fn job(socket: &AsyncUdpSocket, dest: SocketAddr, counter: u64) -> FmpSendJob {
         let key = UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &[7u8; 32]).expect("key");
-        let mut wire_buf = Vec::with_capacity(ESTABLISHED_HEADER_SIZE + 4 + crate::noise::TAG_SIZE);
+        let mut wire_buf =
+            Vec::with_capacity(ESTABLISHED_HEADER_SIZE + 4 + fips_core::noise::TAG_SIZE);
         wire_buf.extend_from_slice(&[0xA5; ESTABLISHED_HEADER_SIZE]);
         wire_buf.extend_from_slice(&counter.to_le_bytes()[..4]);
         FmpSendJob {
@@ -3610,7 +3612,7 @@ mod pool_tests {
         fn job(&self, dest: SocketAddr, counter: u64) -> FmpSendJob {
             let key = UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &[3u8; 32]).expect("key");
             let mut wire_buf =
-                Vec::with_capacity(ESTABLISHED_HEADER_SIZE + 8 + crate::noise::TAG_SIZE);
+                Vec::with_capacity(ESTABLISHED_HEADER_SIZE + 8 + fips_core::noise::TAG_SIZE);
             wire_buf.extend_from_slice(&[0x5A; ESTABLISHED_HEADER_SIZE]);
             wire_buf.extend_from_slice(&counter.to_le_bytes());
             FmpSendJob {

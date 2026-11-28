@@ -157,7 +157,6 @@ that file and can reach its private items.
   hold `mod.rs`'s `ENV_MUTEX`, because the default socket paths read
   `XDG_RUNTIME_DIR`, and release it before asserting, so a failure does not
   poison it for the tests in `mod.rs` that take it.
-
 - `nostr_peers.rs`: tests for which configured peers use Nostr traversal
   (`peer.rs`): `PeerAddress::is_nat` holds for a `udp` address of `nat` in
   any letter case and on a named UDP instance, and not for a dialled address

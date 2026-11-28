@@ -21,12 +21,12 @@ use std::collections::{HashMap, HashSet};
 
 use fips_core::proto::path::PathRef;
 
-#[cfg(test)]
-use crate::NodeAddr;
 use crate::node::{AddrKey, Node};
 use crate::proto::settle::join;
 use crate::proto::settle::links::{LinkNo, Pair, Proven};
-use crate::transport::LinkId;
+#[cfg(test)]
+use fips_core::identity::NodeAddr;
+use fips_core::transport::LinkId;
 
 /// `peer-link`: every peer's link is in the link map. The links of the peers
 /// that break it.
@@ -41,7 +41,7 @@ pub(in crate::node) fn peer_link(node: &Node) -> Vec<LinkId> {
 /// `link-cache`: every held peer's link, which the send path reads on every
 /// frame, is the link the settlement core holds it on. The peers that break
 /// it.
-pub(in crate::node) fn link_cache(node: &Node) -> Vec<crate::NodeAddr> {
+pub(in crate::node) fn link_cache(node: &Node) -> Vec<fips_core::identity::NodeAddr> {
     node.peers
         .iter()
         .filter(|(addr, peer)| {
@@ -56,7 +56,9 @@ pub(in crate::node) fn link_cache(node: &Node) -> Vec<crate::NodeAddr> {
 /// settlement core's record of it, which the send path and the removal
 /// read, are the core's: its epoch, whether it is heard, the pair it is at
 /// and the instant of its last frame. The peers that break it.
-pub(in crate::node) fn held_cache(node: &Node) -> Vec<(crate::NodeAddr, &'static str)> {
+pub(in crate::node) fn held_cache(
+    node: &Node,
+) -> Vec<(fips_core::identity::NodeAddr, &'static str)> {
     use super::decide::{current, last};
     node.peers
         .iter()
@@ -205,7 +207,7 @@ pub(in crate::node) fn leg_entry(node: &Node) -> Vec<LinkId> {
 /// whose identity is the redial's peer; and the node's cache of the redials
 /// holds that link and index for the peer. The identities whose mark breaks
 /// it.
-pub(in crate::node) fn redial_leg(node: &Node) -> Vec<crate::NodeAddr> {
+pub(in crate::node) fn redial_leg(node: &Node) -> Vec<fips_core::identity::NodeAddr> {
     let mut bad = Vec::new();
     for (peer, no) in node.core.redials() {
         let leg = node.core.legs().get(no).filter(|leg| {

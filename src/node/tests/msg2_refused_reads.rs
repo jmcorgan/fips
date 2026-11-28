@@ -17,10 +17,11 @@ use crate::node::tests::session::{HeldMsg2Pair, build_ipv6_packet, rekey_pair_wi
 use crate::node::tests::spanning_tree::{
     TestNode, cleanup_nodes, make_test_node, process_available_packets,
 };
-use crate::noise::{HANDSHAKE_MSG2_SIZE, dh_ops};
+use crate::noise::dh_ops;
 use crate::proto::fmp::wire::{Msg1Header, Msg2Header, build_msg2};
 use crate::transport::ReceivedPacket;
-use crate::utils::index::SessionIndex;
+use fips_core::noise::HANDSHAKE_MSG2_SIZE;
+use fips_core::utils::index::SessionIndex;
 
 /// Refused msg2s of each kind delivered per test. Large enough that a
 /// per-message regression in the DH count cannot hide in the total.

@@ -23,8 +23,8 @@ use crate::node::tests::rekey_parity::{
     trigger_age,
 };
 use crate::node::tests::spanning_tree::restarted_node;
-use crate::peer::PathState;
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_ESTABLISHED, PHASE_MSG2};
+use fips_core::proto::path::PathState;
 
 /// The rekey interval of both ends, the one `trigger_age` ages a link past.
 const REKEY_AFTER_SECS: u64 = 60;

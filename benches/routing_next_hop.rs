@@ -20,7 +20,9 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use fips::{BloomFilter, NodeAddr, TreeCoordinate};
+use fips_core::identity::NodeAddr;
+use fips_core::proto::bloom::BloomFilter;
+use fips_core::proto::stp::TreeCoordinate;
 
 // ---------------------------------------------------------------------------
 // Counting global allocator: bumps a process-global counter on every heap

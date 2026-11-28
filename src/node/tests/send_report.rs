@@ -8,7 +8,7 @@ use super::paths::{
 };
 use super::spanning_tree::{TestNode, cleanup_nodes};
 use super::*;
-use crate::peer::PathState;
+use fips_core::proto::path::PathState;
 use std::net::SocketAddr;
 
 /// Only unix starts encrypt workers, so only unix builds their reporter.

@@ -27,7 +27,8 @@ use crate::config::TcpConfig;
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1, PHASE_MSG2};
 use crate::transport::loopback::LoopbackTransport;
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{LinkState, TransportHandle, TransportId};
+use crate::transport::{LinkState, TransportHandle};
+use fips_core::transport::TransportId;
 use std::collections::VecDeque;
 
 /// The transport a world's nodes share.
@@ -696,7 +697,8 @@ mod ble {
     use crate::transport::ble::BleTransport;
     use crate::transport::ble::addr::BleAddr;
     use crate::transport::ble::io::{MockBleIo, MockBleStream};
-    use crate::transport::{TransportError, TransportHandle, TransportId};
+    use crate::transport::{TransportError, TransportHandle};
+    use fips_core::transport::TransportId;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 

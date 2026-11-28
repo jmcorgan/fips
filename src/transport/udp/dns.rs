@@ -12,7 +12,8 @@
 
 use super::io::AsyncUdpSocket;
 use super::{DNS_CACHE_MAX_ENTRIES, UdpStats, cache_lookup, cache_store};
-use crate::transport::{TransportAddr, TransportError};
+use crate::transport::TransportError;
+use fips_core::transport::TransportAddr;
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -399,9 +400,10 @@ impl super::UdpTransport {
 mod tests {
     use super::*;
     use crate::config::UdpConfig;
+    use crate::transport::packet_channel;
     use crate::transport::udp::UdpTransport;
     use crate::transport::udp::io::UdpRawSocket;
-    use crate::transport::{TransportId, packet_channel};
+    use fips_core::transport::TransportId;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::Notify;
     use tokio::time::timeout;

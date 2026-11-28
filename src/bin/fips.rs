@@ -134,7 +134,7 @@ fn seed_secp() -> Result<(), String> {
     rand::rngs::SysRng
         .try_fill_bytes(&mut seed)
         .map_err(|e| format!("Cannot read the system random source: {e}"))?;
-    let installed = fips::identity::init_secp(&seed);
+    let installed = fips_core::identity::init_secp(&seed);
     seed.zeroize();
     if installed {
         Ok(())

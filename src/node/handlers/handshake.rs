@@ -1,18 +1,15 @@
 //! Handshake handlers and connection promotion.
 
-use crate::NodeAddr;
-use crate::PeerIdentity;
 use crate::identity::OsEntropy;
 use crate::node::acl::PeerAclContext;
 use crate::node::diag::{self, HsLine, Msg1Path, OrNone, Shown, Withheld};
 use crate::node::handlers::path::NodeFacts;
-use crate::node::rate_limit::Msg1Class;
 use crate::node::reject::{HandshakeReject, RejectReason};
 use crate::node::settle::exec::{Ambient, By, Removed, Run};
 use crate::node::settle::params::settle_params;
 use crate::node::{Node, NodeError};
 use crate::peer::handshake::{Handshake, HandshakeCrypto};
-use crate::peer::{LinkCaps, Match, PathCaps};
+use crate::peer::{LinkCaps, PathCaps};
 use crate::proto::fmp::ActiveBackoff;
 use crate::proto::fmp::rekey::ik::{Arrived, read_msg1};
 use crate::proto::fmp::wire::{Msg1Header, Msg2Header, build_msg2};
@@ -25,10 +22,15 @@ use crate::proto::settle::links::{LinkNo, Pair};
 use crate::proto::settle::output::{Denial, Output, Transition, Why};
 use crate::proto::settle::params::Params;
 use crate::time::HostClock;
-use crate::transport::{Link, LinkDirection, LinkId, ReceivedPacket, TransportError, TransportId};
-use crate::utils::index::{IndexError, SessionIndex};
+use crate::transport::{Link, ReceivedPacket, TransportError};
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
+use fips_core::node::rate_limit::Msg1Class;
+use fips_core::proto::path::Match;
 use fips_core::proto::rekey::{Arrival, Input, Reason, Route, allocate};
 use fips_core::time::{Clock as _, Instant as _};
+use fips_core::transport::{LinkDirection, LinkId, TransportId};
+use fips_core::utils::index::{IndexError, SessionIndex};
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
@@ -242,8 +244,8 @@ impl Node {
     /// per dropped packet.
     pub(in crate::node) fn is_established_link_msg1(
         &self,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
     ) -> bool {
         self.placement(&(transport_id, remote_addr.clone()))
             .established()
@@ -268,8 +270,8 @@ impl Node {
     pub(in crate::node) fn msg1_waiver(
         &self,
         established: bool,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
     ) -> Msg1Waiver {
         // The carve-out only admits anything when the gate would otherwise
         // refuse, so an accepting transport has nothing to confirm.
@@ -303,8 +305,8 @@ impl Node {
     /// absence of a registered transport admits (no gate to apply).
     pub(in crate::node) fn should_admit_msg1(
         &self,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
     ) -> bool {
         if self.is_established_link_msg1(transport_id, remote_addr) {
             return true;
@@ -335,8 +337,8 @@ impl Node {
         &self,
         peer: &NodeAddr,
     ) -> Option<(
-        crate::transport::TransportId,
-        crate::transport::TransportAddr,
+        fips_core::transport::TransportId,
+        fips_core::transport::TransportAddr,
     )> {
         let p = self.peers.get(peer)?;
         Some((p.transport_id()?, p.current_addr()?.clone()))

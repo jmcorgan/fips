@@ -6,8 +6,9 @@ and bytes; it does not know sessions, routes or the handshake. The module
 is `crate::transport`, declared `pub` in `../lib.rs`. The value types a
 transport and the protocol cores both name (`TransportId`, `LinkId`,
 `LinkDirection`, `TransportAddr`, `LinkStats`) live in
-`core/src/transport/` and are re-exported here, so callers name them as
-`fips::transport::...`.
+`core/src/transport/`, and callers name them by that path,
+`fips_core::transport::...` (`fips::fips_core::transport::...` for a
+library user without its own `fips-core` dependency).
 
 The node (`../node/`) is the only owner of transports. `create_transports`
 in `src/node/mod.rs` builds one per configured instance, each from its

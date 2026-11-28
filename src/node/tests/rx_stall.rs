@@ -36,7 +36,8 @@ use crate::testutil::Blackhole;
 use crate::transport::tcp::TcpTransport;
 use crate::transport::tcp::stats::TcpStatsSnapshot;
 use crate::transport::udp::UdpTransport;
-use crate::transport::{ConnectionState, PacketTx, TransportHandle, TransportId};
+use crate::transport::{ConnectionState, PacketTx, TransportHandle};
+use fips_core::transport::TransportId;
 use std::net::SocketAddr;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -440,7 +441,7 @@ fn dial_leg(node: &mut Node, addr: &TransportAddr, now_ms: u64, due_ms: u64) -> 
     let link_id = node.allocate_link_id();
     let mut leg = outbound_leg(link_id, target, now_ms);
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let noise_msg1 = leg
         .start_handshake(
             node.identity().keypair(),
@@ -1409,7 +1410,7 @@ fn hold_probing_alias(node: &mut Node, peer: &NodeAddr, tid: TransportId, from: 
     p.admit_path(tid, from.clone());
     assert_eq!(
         p.path_match(tid, from),
-        crate::peer::Match::Unproven,
+        fips_core::proto::path::Match::Unproven,
         "precondition: the pair is held and Probing"
     );
     let link_id = p.link_id();
@@ -1424,7 +1425,7 @@ fn hold_dead(node: &mut Node, peer: &NodeAddr, tid: TransportId, from: &Transpor
     p.kill_path(tid, from);
     assert_eq!(
         p.path_match(tid, from),
-        crate::peer::Match::Unproven,
+        fips_core::proto::path::Match::Unproven,
         "precondition: the pair is held, Dead and never acked"
     );
 }
@@ -1566,7 +1567,7 @@ async fn an_answer_routed_to_the_arrival_goes_out_on_the_msg1s_connection_with_t
     let reply = build_msg2(
         SessionIndex::new(0x77),
         SessionIndex::new(0x41),
-        &[0u8; crate::noise::HANDSHAKE_MSG2_SIZE],
+        &[0u8; fips_core::noise::HANDSHAKE_MSG2_SIZE],
     );
 
     let sent = node
@@ -1623,7 +1624,7 @@ async fn an_answer_on_the_established_route_falls_back_only_when_the_route_allow
     let reply = build_msg2(
         SessionIndex::new(0x77),
         SessionIndex::new(0x41),
-        &[0u8; crate::noise::HANDSHAKE_MSG2_SIZE],
+        &[0u8; fips_core::noise::HANDSHAKE_MSG2_SIZE],
     );
 
     let plain = Route::Established { fallback: false };

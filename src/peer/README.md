@@ -20,8 +20,8 @@ nothing here decides a handshake, a restart, a crossing or a removal.
   `unbound_caps`, the path machine of a peer bound by its first frame
   rather than a promotion; `PeerError`, the public error of a peer
   operation; and the re-exports of `ActivePeer` and `ConnectivityState`
-  from `active.rs` and of the path machine's public types from
-  `fips_core::proto::path`. Compile-time assertions hold the link profile's
+  from `active.rs`. The path machine's public types are named by their
+  `fips_core::proto::path` paths. Compile-time assertions hold the link profile's
   jitter, drain window and dampening to the deployed link shell's values.
   Under `cfg(test)` it gives a test's link machine parameters
   (`test_link_params`) and path machine (`test_caps`), and the `PathSet`

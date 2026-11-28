@@ -651,8 +651,8 @@ async fn test_session_100_nodes() {
         let src_addr = all_info[src].0;
 
         // Build IPv6 packets with pair index as payload
-        let src_fips = crate::Ipv6Address::from_node_addr(&src_addr);
-        let dst_fips = crate::Ipv6Address::from_node_addr(&dest_addr);
+        let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&src_addr);
+        let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest_addr);
 
         // Forward: initiator → responder
         let fwd_payload = format!("fwd-{}", pair_idx).into_bytes();
@@ -936,8 +936,8 @@ async fn test_session_100_nodes() {
 
 /// Build a minimal valid IPv6 packet with given source and destination addresses.
 pub(super) fn build_ipv6_packet(
-    src: &crate::Ipv6Address,
-    dst: &crate::Ipv6Address,
+    src: &fips_core::identity::Ipv6Address,
+    dst: &fips_core::identity::Ipv6Address,
     payload: &[u8],
 ) -> Vec<u8> {
     let payload_len = payload.len() as u16;
@@ -1003,8 +1003,8 @@ async fn test_tun_outbound_established_session() {
     let node1_addr = *nodes[1].node.node_addr();
     let node1_pubkey = nodes[1].node.identity().pubkey_full();
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     // Establish session (XK: 3 messages — Setup, Ack, Msg3)
     nodes[0]
@@ -1106,8 +1106,8 @@ async fn a_tun_send_on_a_session_that_lost_its_route_looks_the_route_up_again() 
     let (mut nodes, node2_addr) = session_with_its_route_lost(false).await;
     let node0_addr = *nodes[0].node.node_addr();
     let (_tun_outbound, tun_rx) = nodes[2].node.enable_app_owned_tun();
-    let src = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst = crate::Ipv6Address::from_node_addr(&node2_addr);
+    let src = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst = fips_core::identity::Ipv6Address::from_node_addr(&node2_addr);
 
     // This packet finds no route and is lost, but it starts the lookup.
     nodes[0]
@@ -1232,8 +1232,8 @@ async fn rekey_cutover_preserves_data_plane() {
     // node 1's TUN receiver observes decoded plaintext.
     let (tun_tx, tun_rx) = std::sync::mpsc::channel();
     nodes[1].node.install_tun(tun_tx);
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     // Baseline: data decodes on the original session, and this send bumps the
     // counter across the rekey trigger.
@@ -1326,8 +1326,8 @@ pub(super) struct AgedLinkPair {
     pub(super) nodes: Vec<TestNode>,
     pub(super) node0_addr: NodeAddr,
     pub(super) node1_addr: NodeAddr,
-    pub(super) fips0: crate::Ipv6Address,
-    pub(super) fips1: crate::Ipv6Address,
+    pub(super) fips0: fips_core::identity::Ipv6Address,
+    pub(super) fips1: fips_core::identity::Ipv6Address,
     pub(super) tun0_rx: std::sync::mpsc::Receiver<Vec<u8>>,
     pub(super) tun1_rx: std::sync::mpsc::Receiver<Vec<u8>>,
     /// The framed link-setup msg1 node 0 sent node 1, as node 1 received it.
@@ -1388,8 +1388,8 @@ pub(super) async fn aged_link_pair(
     nodes[0].node.install_tun(tun0_tx);
     let (tun1_tx, tun1_rx) = std::sync::mpsc::channel();
     nodes[1].node.install_tun(tun1_tx);
-    let fips0 = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let fips1 = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let fips0 = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let fips1 = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     // Baseline: both directions decode before the caller's scenario, so a
     // later failure is the scenario's and not the harness's.
@@ -1433,13 +1433,13 @@ pub(super) struct HeldMsg2Pair {
     pub(super) nodes: Vec<TestNode>,
     pub(super) node0_addr: NodeAddr,
     pub(super) node1_addr: NodeAddr,
-    pub(super) fips0: crate::Ipv6Address,
-    pub(super) fips1: crate::Ipv6Address,
+    pub(super) fips0: fips_core::identity::Ipv6Address,
+    pub(super) fips1: fips_core::identity::Ipv6Address,
     pub(super) tun0_rx: std::sync::mpsc::Receiver<Vec<u8>>,
     pub(super) tun1_rx: std::sync::mpsc::Receiver<Vec<u8>>,
-    pub(super) node0_idx_before: Option<crate::utils::index::SessionIndex>,
-    pub(super) node1_idx_before: Option<crate::utils::index::SessionIndex>,
-    pub(super) rekey_idx: crate::utils::index::SessionIndex,
+    pub(super) node0_idx_before: Option<fips_core::utils::index::SessionIndex>,
+    pub(super) node1_idx_before: Option<fips_core::utils::index::SessionIndex>,
+    pub(super) rekey_idx: fips_core::utils::index::SessionIndex,
     pub(super) held_msg2: crate::transport::ReceivedPacket,
 }
 
@@ -1605,10 +1605,10 @@ async fn walk_ladder_losing_msg2s(nodes: &mut [TestNode]) -> usize {
 /// and every handshake message is delivered by hand.
 #[tokio::test]
 async fn forged_rekey_msg2_does_not_split_the_link() {
-    use crate::noise::HANDSHAKE_MSG2_SIZE;
     use crate::proto::fmp::wire::build_msg2;
     use crate::transport::ReceivedPacket;
-    use crate::utils::index::SessionIndex;
+    use fips_core::noise::HANDSHAKE_MSG2_SIZE;
+    use fips_core::utils::index::SessionIndex;
 
     let HeldMsg2Pair {
         mut nodes,
@@ -2849,7 +2849,7 @@ async fn a_rekey_msg2_answers_on_the_peers_established_link_when_the_msg1_source
 /// pooled; the mapping reaches the answer deterministically.
 #[tokio::test]
 async fn a_rekey_answered_on_the_established_link_registers_its_index() {
-    use crate::transport::TransportId;
+    use fips_core::transport::TransportId;
 
     const REKEY_AFTER_SECS: u64 = 60;
     let trigger_age =
@@ -3104,8 +3104,8 @@ async fn test_tun_outbound_triggers_session_initiation() {
     let node0_addr = *nodes[0].node.node_addr();
     let node1_addr = *nodes[1].node.node_addr();
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     // No session yet
     assert_eq!(nodes[0].node.session_count(), 0);
@@ -3165,11 +3165,11 @@ async fn test_tun_outbound_unknown_destination() {
     let (tun_tx, tun_rx) = std::sync::mpsc::channel();
     nodes[0].node.install_tun(tun_tx);
 
-    let src_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
 
     // Build a packet to an unknown IPv6 address (not in identity cache)
     let unknown_addr = NodeAddr::from_bytes([0xAA; 16]);
-    let unknown_fips = crate::Ipv6Address::from_node_addr(&unknown_addr);
+    let unknown_fips = fips_core::identity::Ipv6Address::from_node_addr(&unknown_addr);
     let ipv6_packet = build_ipv6_packet(&src_fips, &unknown_fips, b"unknown");
 
     nodes[0].node.handle_tun_outbound(ipv6_packet).await;
@@ -3206,7 +3206,7 @@ async fn an_app_owned_tun_answers_an_off_mesh_unicast_destination_with_destinati
  {
     let mut node = make_node();
     let (_app_outbound_tx, app_inbound_rx) = node.enable_app_owned_tun();
-    let our_fips = crate::Ipv6Address::from_node_addr(node.node_addr());
+    let our_fips = fips_core::identity::Ipv6Address::from_node_addr(node.node_addr());
 
     let mut packet = vec![0u8; 48];
     packet[0] = 0x60;
@@ -3216,7 +3216,7 @@ async fn an_app_owned_tun_answers_an_off_mesh_unicast_destination_with_destinati
     packet[8..24].copy_from_slice(our_fips.as_bytes());
     let off_mesh: std::net::Ipv6Addr = "2001:db8::1".parse().unwrap();
     packet[24..40].copy_from_slice(&off_mesh.octets());
-    assert_ne!(packet[24], crate::identity::IPV6_ADDRESS_PREFIX);
+    assert_ne!(packet[24], fips_core::identity::IPV6_ADDRESS_PREFIX);
 
     node.handle_tun_outbound(packet).await;
 
@@ -3264,8 +3264,8 @@ async fn test_tun_outbound_3node_forwarded() {
     let node0_addr = *nodes[0].node.node_addr();
     let node2_addr = *nodes[2].node.node_addr();
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node2_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node2_addr);
 
     // Register Node 2's identity in Node 0's cache
     // (In production, this would come from the discovery protocol or DNS priming)
@@ -3313,8 +3313,8 @@ async fn test_tun_outbound_pending_queue_flush() {
     let node0_addr = *nodes[0].node.node_addr();
     let node1_addr = *nodes[1].node.node_addr();
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     // Install TUN receiver on Node 1
     let (tun_tx, tun_rx) = std::sync::mpsc::channel();
@@ -3402,8 +3402,8 @@ async fn inside_the_hold_a_bloom_miss_packet_is_held_and_a_retransmit_after_the_
     let a = *nodes[0].node.node_addr();
     let b = *nodes[1].node.node_addr();
     let c = *nodes[2].node.node_addr();
-    let src = crate::Ipv6Address::from_node_addr(&a);
-    let dst = crate::Ipv6Address::from_node_addr(&c);
+    let src = fips_core::identity::Ipv6Address::from_node_addr(&a);
+    let dst = fips_core::identity::Ipv6Address::from_node_addr(&c);
 
     // B's filter on A, kept so it can arrive again later; meanwhile A sees an
     // empty one, as before B's filter reached it.
@@ -3492,8 +3492,8 @@ async fn outside_the_hold_a_packet_to_a_destination_a_tree_peer_filter_reaches_i
     let initiated = nodes[0].node.metrics().lookup.req_initiated.get();
 
     let packet = build_ipv6_packet(
-        &crate::Ipv6Address::from_node_addr(&a),
-        &crate::Ipv6Address::from_node_addr(&c),
+        &fips_core::identity::Ipv6Address::from_node_addr(&a),
+        &fips_core::identity::Ipv6Address::from_node_addr(&c),
         b"first",
     );
     nodes[0].node.handle_tun_outbound(packet.clone()).await;
@@ -3535,8 +3535,8 @@ async fn hold_a_bloom_miss_for_c_and_backdate_it(
     );
     let misses = nodes[0].node.metrics().lookup.req_bloom_miss.get();
     let packet = build_ipv6_packet(
-        &crate::Ipv6Address::from_node_addr(&a),
-        &crate::Ipv6Address::from_node_addr(&c),
+        &fips_core::identity::Ipv6Address::from_node_addr(&a),
+        &fips_core::identity::Ipv6Address::from_node_addr(&c),
         b"syn",
     );
     nodes[0].node.handle_tun_outbound(packet).await;
@@ -3566,8 +3566,8 @@ async fn a_destination_held_inside_the_hold_whose_session_starts_on_a_retransmit
     populate_all_coord_caches(&mut nodes);
     let initiated = nodes[0].node.metrics().lookup.req_initiated.get();
     let retransmit = build_ipv6_packet(
-        &crate::Ipv6Address::from_node_addr(&a),
-        &crate::Ipv6Address::from_node_addr(&c),
+        &fips_core::identity::Ipv6Address::from_node_addr(&a),
+        &fips_core::identity::Ipv6Address::from_node_addr(&c),
         b"syn-retransmit",
     );
     nodes[0].node.handle_tun_outbound(retransmit).await;
@@ -3667,8 +3667,8 @@ async fn with_the_held_table_full_a_destination_with_an_initiating_session_gets_
     }
     assert_eq!(nodes[0].node.pending_tun_destinations(), cap);
 
-    let src = crate::Ipv6Address::from_node_addr(&node0);
-    let dst = crate::Ipv6Address::from_node_addr(&node1);
+    let src = fips_core::identity::Ipv6Address::from_node_addr(&node0);
+    let dst = fips_core::identity::Ipv6Address::from_node_addr(&node1);
     nodes[0]
         .node
         .handle_tun_outbound(build_ipv6_packet(&src, &dst, b"first"))
@@ -3708,7 +3708,7 @@ async fn with_the_held_table_full_a_destination_with_an_initiating_session_gets_
 pub(super) fn make_noise_session(
     our_identity: &Identity,
     remote_identity: &Identity,
-) -> crate::noise::NoiseSession {
+) -> fips_core::noise::NoiseSession {
     use crate::noise::HandshakeState;
 
     let mut initiator =
@@ -4104,8 +4104,8 @@ async fn test_tun_outbound_path_mtu_generates_ptb() {
     let node1_addr = *nodes[1].node.node_addr();
     let node1_pubkey = nodes[1].node.identity().pubkey_full();
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     // Establish session (XK: 3 messages — Setup, Ack, Msg3)
     nodes[0]
@@ -4254,8 +4254,8 @@ async fn test_multihop_pmtud_heterogeneous_mtu() {
     let node0_addr = *nodes[0].node.node_addr();
     let node2_addr = *nodes[2].node.node_addr();
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node2_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node2_addr);
 
     // Register Node 2's identity in Node 0's cache
     let node2_pubkey = nodes[2].node.identity().pubkey_full();
@@ -4482,7 +4482,7 @@ async fn test_handle_mtu_exceeded_writes_path_mtu_lookup_when_empty() {
     install_established_session_with_mmp(&mut tn.node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     assert!(
         tn.node.path_mtu_lookup_get(&dest_fips).is_none(),
@@ -4510,7 +4510,7 @@ async fn test_handle_mtu_exceeded_tightens_existing_path_mtu_lookup() {
     install_established_session_with_mmp(&mut tn.node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     // Pre-seed with a generous value (e.g., from a discovery reverse-path
     // response that didn't reflect the forward-path bottleneck).
@@ -4537,7 +4537,7 @@ async fn test_handle_mtu_exceeded_keeps_tighter_existing_path_mtu_lookup() {
     install_established_session_with_mmp(&mut tn.node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     // Pre-seed with a tighter value than the incoming signal (e.g., from
     // a prior reactive event on a narrower hop). The clamp must never
@@ -4573,7 +4573,7 @@ async fn test_handle_mtu_exceeded_below_floor_leaves_path_mtu_lookup_untouched()
     install_initiating(&mut tn.node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     let inner = build_mtu_exceeded_inner(&dest, &reporter, 100);
     tn.node.handle_mtu_exceeded(&reporter, &inner).await;
@@ -4650,7 +4650,7 @@ async fn test_handle_mtu_exceeded_at_the_floor_still_writes_path_mtu_lookup() {
     install_initiating(&mut tn.node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
     let floor = crate::proto::mmp::MIN_REACTIVE_PATH_MTU;
 
     note_sent_wire_len(&mut tn.node, &dest, 1400);
@@ -4681,8 +4681,8 @@ async fn test_forged_mtu_exceeded_of_zero_does_not_blackhole_the_session() {
     let node1_addr = *nodes[1].node.node_addr();
     let node1_pubkey = nodes[1].node.identity().pubkey_full();
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     nodes[0]
         .node
@@ -4750,7 +4750,7 @@ async fn test_path_broken_releases_path_mtu_lookup_entry() {
     install_initiating(&mut tn.node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     tn.node.path_mtu_lookup_insert(dest_fips, 700);
     assert_eq!(tn.node.path_mtu_lookup_get(&dest_fips), Some(700));
@@ -4848,8 +4848,8 @@ async fn node_with_link_seed(
 ) -> (
     Node,
     Identity,
-    crate::NodeAddr,
-    crate::Ipv6Address,
+    fips_core::identity::NodeAddr,
+    fips_core::identity::Ipv6Address,
     TransportId,
     TransportAddr,
 ) {
@@ -4879,7 +4879,7 @@ async fn node_with_link_seed(
 
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
     let transport_addr = TransportAddr::from_string("127.0.0.1:2121");
 
     node.seed_path_mtu_for_link_peer(
@@ -4991,7 +4991,7 @@ async fn test_mirrored_notification_path_mtu_survives_a_purge() {
     let mut node = make_node();
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
 
     install_established_session_with_mmp(&mut node, &remote);
 
@@ -5028,7 +5028,7 @@ async fn test_mtu_exceeded_naming_a_dest_with_no_session_does_not_touch_path_mtu
 
     let dest = NodeAddr::from_bytes([0xCC; 16]);
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     assert!(
         node.path_mtu_lookup_get(&dest_fips).is_none(),
@@ -5080,7 +5080,7 @@ async fn test_mtu_exceeded_naming_a_dest_whose_entry_is_an_unauthenticated_respo
 
     let dest = NodeAddr::from_bytes([0xCC; 16]);
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     // One forged SessionSetup naming `dest` would leave exactly this entry.
     install_halfopen(&mut node, dest);
@@ -5116,7 +5116,7 @@ async fn test_mtu_exceeded_for_a_session_we_initiated_seeds_path_mtu_lookup_befo
     install_initiating(&mut node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     note_sent_wire_len(&mut node, &dest, 1400);
     let inner = build_mtu_exceeded_inner(&dest, &reporter, 1280);
@@ -5143,7 +5143,7 @@ async fn test_mtu_exceeded_from_a_third_party_forwarder_still_tightens_an_active
     let dest = *remote.node_addr();
     // A real transit reporter is neither us nor the destination.
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     note_sent_wire_len(&mut node, &dest, 1400);
     let inner = build_mtu_exceeded_inner(&dest, &reporter, 1280);
@@ -5386,7 +5386,7 @@ async fn test_mtu_exceeded_whose_claimed_source_is_the_destination_it_names_is_d
     let remote = Identity::generate();
     install_established_session_with_mmp(&mut node, &remote);
     let dest = *remote.node_addr();
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     // The emitter of a routing signal is by construction a transit node for
     // the datagram it is reporting on, so it is never that datagram's own
@@ -5485,7 +5485,7 @@ fn test_handle_path_mtu_notification_writes_path_mtu_lookup_when_empty() {
     let mut node = make_node();
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
 
     install_established_session_with_mmp(&mut node, &remote);
 
@@ -5509,7 +5509,7 @@ fn test_handle_path_mtu_notification_tightens_existing_path_mtu_lookup() {
     let mut node = make_node();
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
 
     install_established_session_with_mmp(&mut node, &remote);
 
@@ -5532,7 +5532,7 @@ fn test_handle_path_mtu_notification_keeps_tighter_existing_path_mtu_lookup() {
     let mut node = make_node();
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
 
     install_established_session_with_mmp(&mut node, &remote);
 
@@ -5556,7 +5556,7 @@ fn test_handle_path_mtu_notification_no_session_no_op() {
     let mut node = make_node();
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
 
     // No session installed. The handler should drop the notification entirely.
     let body = build_path_mtu_notification_body(1280);
@@ -5578,7 +5578,7 @@ fn test_sub_floor_path_mtu_notification_is_ignored_and_counted() {
     let mut node = make_node();
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
 
     install_established_session_with_mmp(&mut node, &remote);
 
@@ -5655,7 +5655,7 @@ async fn test_idle_session_purge_keeps_link_peer_path_mtu_seed() {
     // promotion seeds it, with an end-to-end session on top.
     let remote = Identity::generate();
     let remote_addr = *remote.node_addr();
-    let remote_fips = crate::Ipv6Address::from_node_addr(&remote_addr);
+    let remote_fips = fips_core::identity::Ipv6Address::from_node_addr(&remote_addr);
     let transport_addr = TransportAddr::from_string("127.0.0.1:2121");
 
     let peer_identity = PeerIdentity::from_pubkey_full(remote.pubkey_full());
@@ -5912,7 +5912,8 @@ async fn test_rekey_msg3_accepts_odd_parity_peer_stored_as_even() {
     // identity produces; the peer's real key has odd parity. This must
     // still be accepted, or every peer-initiated rekey against roughly
     // half of all peers would be rejected.
-    let stored_pubkey = crate::identity::PeerIdentity::from_pubkey(legit.pubkey()).pubkey_full();
+    let stored_pubkey =
+        fips_core::identity::PeerIdentity::from_pubkey(legit.pubkey()).pubkey_full();
     assert_ne!(
         stored_pubkey,
         legit.pubkey_full(),
@@ -5951,7 +5952,7 @@ async fn test_rekey_msg3_accepts_odd_parity_peer_stored_as_even() {
 fn install_a_stranger_armed_handshake(
     peer: &Identity,
     stranger: &Identity,
-) -> (Node, crate::NodeAddr, Vec<u8>) {
+) -> (Node, fips_core::identity::NodeAddr, Vec<u8>) {
     let (mut node, peer_addr) = make_node_with_established_peer(peer);
     let msg3 = arm_stranger_handshake(&mut node, &peer_addr, stranger);
     (node, peer_addr, msg3)
@@ -5962,7 +5963,7 @@ fn install_a_stranger_armed_handshake(
 /// completes it.
 fn arm_stranger_handshake(
     node: &mut Node,
-    peer_addr: &crate::NodeAddr,
+    peer_addr: &fips_core::identity::NodeAddr,
     stranger: &Identity,
 ) -> Vec<u8> {
     hold_rekey_setup(node, peer_addr, stranger)
@@ -5972,7 +5973,11 @@ fn arm_stranger_handshake(
 /// test fixtures record for a peer, beside `node`'s established session
 /// with `peer_addr`, through its rekey machine as the setup handler does,
 /// and return the msg3 that completes it.
-fn hold_rekey_setup(node: &mut Node, peer_addr: &crate::NodeAddr, initiator: &Identity) -> Vec<u8> {
+fn hold_rekey_setup(
+    node: &mut Node,
+    peer_addr: &fips_core::identity::NodeAddr,
+    initiator: &Identity,
+) -> Vec<u8> {
     use crate::noise::HandshakeState;
     use fips_core::proto::rekey::{MsgKind, Output};
 
@@ -6009,7 +6014,7 @@ async fn test_forged_msg3_against_a_peer_armed_handshake_leaves_the_session_keys
     let (mut node, peer_addr, valid_msg3) = install_a_stranger_armed_handshake(&peer, &stranger);
 
     // Garbage of the right length: `read_xk_message_3` fails on the AEAD.
-    let forged = SessionMsg3::new(vec![0u8; crate::noise::XK_HANDSHAKE_MSG3_SIZE]).encode();
+    let forged = SessionMsg3::new(vec![0u8; fips_core::noise::XK_HANDSHAKE_MSG3_SIZE]).encode();
     node.handle_session_payload(&peer_addr, &stub_link_peer(), &forged, 1280, false)
         .await;
 
@@ -6779,8 +6784,8 @@ fn test_session_entry_size_stays_within_the_budget_the_cap_is_derived_from() {
 /// fails only once the point has been mixed in.
 fn forged_session_ack(from: &TestNode) -> Vec<u8> {
     let mut payload = Identity::generate().pubkey_full().serialize().to_vec();
-    payload.extend_from_slice(&[0u8; crate::noise::EPOCH_ENCRYPTED_SIZE]);
-    assert_eq!(payload.len(), crate::noise::XK_HANDSHAKE_MSG2_SIZE);
+    payload.extend_from_slice(&[0u8; fips_core::noise::EPOCH_ENCRYPTED_SIZE]);
+    assert_eq!(payload.len(), fips_core::noise::XK_HANDSHAKE_MSG2_SIZE);
     let coords = from.node.tree_state().my_coords().clone();
     SessionAck::new(coords.clone(), coords)
         .with_handshake(payload)
@@ -6899,7 +6904,7 @@ async fn test_forged_initial_msg3_leaves_the_responder_able_to_complete_on_the_g
     tokio::time::sleep(Duration::from_millis(20)).await;
     let held: Vec<_> = std::iter::from_fn(|| nodes[1].packet_rx.try_recv().ok()).collect();
     assert!(!held.is_empty(), "node 0's msg3 must be queued at node 1");
-    let forged = SessionMsg3::new(vec![0u8; crate::noise::XK_HANDSHAKE_MSG3_SIZE]).encode();
+    let forged = SessionMsg3::new(vec![0u8; fips_core::noise::XK_HANDSHAKE_MSG3_SIZE]).encode();
     nodes[1]
         .node
         .handle_session_payload(&node0_addr, &node0_addr, &forged, 1280, false)
@@ -7031,8 +7036,8 @@ async fn lost_first_handshake_msg3_is_resent_until_heard() {
     nodes[0].node.install_tun(tun0_tx);
     let (tun1_tx, tun1_rx) = std::sync::mpsc::channel();
     nodes[1].node.install_tun(tun1_tx);
-    let fips0 = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let fips1 = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let fips0 = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let fips1 = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
 
     // The ladder's first rung, 1 s after the install.
     nodes[0]
@@ -7116,8 +7121,8 @@ async fn a_resent_msg3_reaching_an_established_responder_is_refused_and_the_sess
     nodes[0].node.install_tun(tun0_tx);
     let (tun1_tx, tun1_rx) = std::sync::mpsc::channel();
     nodes[1].node.install_tun(tun1_tx);
-    let fips0 = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let fips1 = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let fips0 = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let fips1 = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
     let before = nodes[1].node.stats().session.bad_state;
 
     nodes[0]
@@ -7619,7 +7624,7 @@ async fn test_a_data_frame_to_a_destination_with_no_cached_coordinates_carries_n
         node1_addr,
         node1_coords,
         now_ms,
-        crate::cache::Funding::Uncharged,
+        fips_core::cache::Funding::Uncharged,
     );
     nodes[1].node.coord_cache.remove(&node0_addr);
     nodes[0]
@@ -7869,7 +7874,7 @@ async fn test_a_transit_router_does_not_learn_the_source_coordinates_as_the_dest
 
 /// Build a node holding one established session with `peer`, returning the
 /// node and the peer's address.
-fn make_node_with_established_peer(peer: &Identity) -> (Node, crate::NodeAddr) {
+fn make_node_with_established_peer(peer: &Identity) -> (Node, fips_core::identity::NodeAddr) {
     let mut node = make_node_with(Config::new());
     let peer_addr = install_established_peer(&mut node, peer);
     (node, peer_addr)
@@ -7880,7 +7885,7 @@ fn make_node_with_established_peer(peer: &Identity) -> (Node, crate::NodeAddr) {
 /// Split out of `make_node_with_established_peer` for the tests that must
 /// choose the peer identity relative to the node's own address, which needs
 /// the node to exist first.
-fn install_established_peer(node: &mut Node, peer: &Identity) -> crate::NodeAddr {
+fn install_established_peer(node: &mut Node, peer: &Identity) -> fips_core::identity::NodeAddr {
     let peer_addr = *peer.node_addr();
 
     let session = make_noise_session(node.identity(), peer);
@@ -7902,7 +7907,7 @@ fn install_established_peer(node: &mut Node, peer: &Identity) -> crate::NodeAddr
 /// The dual-initiation tie-break compares the two addresses directly, so a
 /// test that wants a specific side of it has to pick the peer to match.
 /// Roughly two draws on average, as with `generate_odd_parity_identity`.
-fn peer_identity_sorting_above(node_addr: &crate::NodeAddr) -> Identity {
+fn peer_identity_sorting_above(node_addr: &fips_core::identity::NodeAddr) -> Identity {
     loop {
         let id = Identity::generate();
         if id.node_addr() > node_addr {
@@ -8011,7 +8016,7 @@ fn forge_setup_for(node: &Node) -> Vec<u8> {
 /// new keys wait for the peer to be heard under them. The machine's sends
 /// (the setup, the msg3 and the probes) are not delivered; `node` has no
 /// route to the peer.
-fn complete_own_rekey(node: &mut Node, peer_addr: &crate::NodeAddr, peer: &Identity) {
+fn complete_own_rekey(node: &mut Node, peer_addr: &fips_core::identity::NodeAddr, peer: &Identity) {
     use crate::noise::HandshakeState;
     use fips_core::proto::rekey::{MsgKind, Output};
 
@@ -8808,7 +8813,8 @@ async fn rekey_with_window_forgery(forgery: WindowForgery) -> (WindowOutcome, St
     match forgery {
         WindowForgery::Nothing => {}
         WindowForgery::Msg3 => {
-            let forged = SessionMsg3::new(vec![0u8; crate::noise::XK_HANDSHAKE_MSG3_SIZE]).encode();
+            let forged =
+                SessionMsg3::new(vec![0u8; fips_core::noise::XK_HANDSHAKE_MSG3_SIZE]).encode();
             nodes[resp]
                 .node
                 .handle_session_payload(&init_addr, &init_addr, &forged, 1280, false)
@@ -9761,7 +9767,7 @@ async fn a_reactive_mtu_exceeded_at_the_floor_no_longer_pins_a_session_this_node
     install_established_session_with_mmp(&mut node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     let before = node
         .sessions
@@ -9809,7 +9815,7 @@ async fn an_initiating_session_refuses_an_uncorroborated_report_and_accepts_a_co
     install_initiating(&mut node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     let inner = build_mtu_exceeded_inner(&dest, &reporter, 800);
     node.handle_mtu_exceeded(&reporter, &inner).await;
@@ -9993,7 +9999,7 @@ async fn a_corroborated_report_below_the_reactive_floor_is_still_refused() {
     install_established_session_with_mmp(&mut node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     note_sent_wire_len(&mut node, &dest, 1400);
     let inner = build_mtu_exceeded_inner(
@@ -10046,7 +10052,7 @@ async fn a_path_broken_flood_releases_the_stored_path_mtu_only_once_per_interval
     install_initiating(&mut node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     let encoded = PathBroken::new(dest, reporter).encode();
     let inner = &encoded[5..];
@@ -10077,7 +10083,8 @@ mod dead_encrypt_worker {
     use crate::config::UdpConfig;
     use crate::node::tests::pool_with_dead_worker_for;
     use crate::transport::udp::UdpTransport;
-    use crate::transport::{TransportAddr, TransportHandle, TransportId, packet_channel};
+    use crate::transport::{TransportHandle, packet_channel};
+    use fips_core::transport::{TransportAddr, TransportId};
 
     /// A test node on a real UDP socket: the worker path needs one.
     async fn make_test_node_udp() -> TestNode {
@@ -10339,8 +10346,8 @@ async fn outbound_traffic_behind_a_forged_half_open_session_sends_its_own_setup_
     let (tun_tx, tun_rx) = std::sync::mpsc::channel();
     nodes[0].node.install_tun(tun_tx);
 
-    let src_fips = crate::Ipv6Address::from_node_addr(&victim_addr);
-    let dst_fips = crate::Ipv6Address::from_node_addr(&owner_addr);
+    let src_fips = fips_core::identity::Ipv6Address::from_node_addr(&victim_addr);
+    let dst_fips = fips_core::identity::Ipv6Address::from_node_addr(&owner_addr);
     let ipv6_packet = build_ipv6_packet(&src_fips, &dst_fips, b"behind a forged half-open entry");
     nodes[1].node.handle_tun_outbound(ipv6_packet.clone()).await;
     assert!(
@@ -10703,7 +10710,7 @@ async fn a_signal_for_our_initiation_beside_a_forged_candidate_is_admitted() {
     );
 
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&owner_addr);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&owner_addr);
     let refused_before = nodes[1].node.metrics().errors.unbound.mtu.get();
     note_sent_wire_len(&mut nodes[1].node, &owner_addr, 1400);
     let inner = build_mtu_exceeded_inner(&owner_addr, &reporter, 1234);
@@ -10839,8 +10846,8 @@ async fn a_late_msg3_after_this_node_initiated_leaves_one_established_epoch() {
     let (tun_tx, tun_rx) = std::sync::mpsc::channel();
     nodes[initiator].node.install_tun(tun_tx);
     let packet = build_ipv6_packet(
-        &crate::Ipv6Address::from_node_addr(&responder_addr),
-        &crate::Ipv6Address::from_node_addr(&initiator_addr),
+        &fips_core::identity::Ipv6Address::from_node_addr(&responder_addr),
+        &fips_core::identity::Ipv6Address::from_node_addr(&initiator_addr),
         b"late msg3",
     );
     nodes[responder]
@@ -10949,8 +10956,8 @@ async fn outbound_traffic_behind_a_half_open_session_with_no_route_starts_a_look
 
     let initiated = nodes[0].node.metrics().lookup.req_initiated.get();
     let packet = build_ipv6_packet(
-        &crate::Ipv6Address::from_node_addr(&a),
-        &crate::Ipv6Address::from_node_addr(&c),
+        &fips_core::identity::Ipv6Address::from_node_addr(&a),
+        &fips_core::identity::Ipv6Address::from_node_addr(&c),
         b"behind a half-open session",
     );
     nodes[0].node.handle_tun_outbound(packet).await;
@@ -11100,7 +11107,7 @@ async fn a_native_send_to_an_uncached_key_behind_a_half_open_session_establishes
 // ============================================================================
 
 /// A node holding one established session, touched now.
-fn node_with_a_fresh_session(peer: &Identity) -> (Node, crate::NodeAddr) {
+fn node_with_a_fresh_session(peer: &Identity) -> (Node, fips_core::identity::NodeAddr) {
     let (mut node, peer_addr) = make_node_with_established_peer(peer);
     let entry = node.sessions.get_mut(&peer_addr).unwrap();
     entry.touch(Node::session_now());
@@ -11184,7 +11191,7 @@ async fn a_path_mtu_release_is_admitted_after_a_backward_wall_clock_step() {
     install_initiating(&mut node, &remote);
     let dest = *remote.node_addr();
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
-    let dest_fips = crate::Ipv6Address::from_node_addr(&dest);
+    let dest_fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
     let encoded = PathBroken::new(dest, reporter).encode();
     let inner = &encoded[5..];
 
@@ -11312,8 +11319,8 @@ async fn a_host_reply_to_an_established_session_peer_is_sent_after_the_identity_
     let (tun_tx, node1_tun) = std::sync::mpsc::channel();
     nodes[1].node.install_tun(tun_tx);
 
-    let src = crate::Ipv6Address::from_node_addr(&node1_addr);
-    let dst = crate::Ipv6Address::from_node_addr(&node0_addr);
+    let src = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
+    let dst = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
     let reply = build_ipv6_packet(&src, &dst, b"reply");
     nodes[1].node.handle_tun_outbound(reply.clone()).await;
     for _ in 0..3 {
@@ -11377,8 +11384,8 @@ async fn a_peer_evicted_from_the_identity_store_whose_session_keeps_delivering_i
     );
     nodes[1].node.sweep_identities();
 
-    let src = crate::Ipv6Address::from_node_addr(&node0_addr);
-    let dst = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let src = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
+    let dst = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
     let sent = build_ipv6_packet(&src, &dst, b"request");
     nodes[0]
         .node
@@ -11513,8 +11520,8 @@ async fn session_chain(mtus: [u16; 3]) -> Vec<TestNode> {
         nodes[0].node.get_session(&c_addr).unwrap().is_established(),
         "setup: session A to C established"
     );
-    let a_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let c_fips = crate::Ipv6Address::from_node_addr(&c_addr);
+    let a_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(&c_addr);
     for _ in 0..5 {
         let small = build_ipv6_packet(&a_fips, &c_fips, &[0u8; 10]);
         nodes[0].node.handle_tun_outbound(small).await;
@@ -11527,7 +11534,7 @@ async fn session_chain(mtus: [u16; 3]) -> Vec<TestNode> {
 /// lookup entry.
 fn path_state(nodes: &[TestNode]) -> (u16, Option<u16>) {
     let c_addr = *nodes[2].node.node_addr();
-    let c_fips = crate::Ipv6Address::from_node_addr(&c_addr);
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(&c_addr);
     let entry = nodes[0].node.get_session(&c_addr).unwrap();
     let session_mtu = entry.mmp().expect("MMP state").path_mtu.current_mtu();
     (session_mtu, nodes[0].node.path_mtu_lookup_get(&c_fips))
@@ -11624,8 +11631,8 @@ fn reassemble_at_host(packets: &[Vec<u8>]) -> Option<Vec<u8>> {
 /// the ICMP rate limit, and record what each produced. Also returns the TCP
 /// clamp toward C before the first packet.
 async fn send_rounds(nodes: &mut [TestNode], rounds: usize) -> (u16, Vec<Round>) {
-    let a_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let c_fips = crate::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
+    let a_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
     let c_bytes = c_fips.to_ipv6().octets();
     let taps = tun_taps(nodes);
     let global = crate::ipv6tun::icmp::mss_ceiling(nodes[0].node.transport_mtu());
@@ -11698,7 +11705,8 @@ async fn a_default_node_behind_a_1280_byte_forwarder_loses_the_first_1280_byte_p
         );
         if let Some(mtu) = learned {
             // As a discovery over an all-default path would have left it.
-            let c_fips = crate::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
+            let c_fips =
+                fips_core::identity::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
             nodes[0].node.path_mtu_lookup_insert(c_fips, mtu);
         }
 
@@ -11920,8 +11928,8 @@ async fn a_node_whose_own_transport_is_1280_fragments_a_1280_byte_packet_instead
 async fn a_packet_over_1280_on_a_path_under_1280_is_answered_with_packet_too_big_reporting_1280() {
     let mut nodes = session_chain([1280; 3]).await;
     let taps = tun_taps(&mut nodes);
-    let a_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let c_fips = crate::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
+    let a_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
     let pkt = build_ipv6_packet(&a_fips, &c_fips, &[0xAB; 1260]);
     assert_eq!(pkt.len(), 1300);
 
@@ -11939,8 +11947,8 @@ async fn a_packet_over_1280_on_a_session_whose_path_mtu_is_under_1280_is_answere
     // node-wide check and reaches the established session's, where the path
     // MTU learned from the middle node decides.
     let mut nodes = session_chain([1400, 1200, 1400]).await;
-    let a_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let c_fips = crate::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
+    let a_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
     let pkt = build_ipv6_packet(&a_fips, &c_fips, &[0xAB; 1260]);
     assert_eq!(pkt.len(), 1300);
     assert!(
@@ -11971,8 +11979,8 @@ async fn a_packet_over_1280_on_a_session_whose_path_mtu_is_under_1280_is_answere
 #[tokio::test]
 async fn a_node_whose_own_transport_and_path_are_both_narrow_splits_once_at_the_smaller_mtu() {
     let mut nodes = session_chain([1280, 1200, 1280]).await;
-    let a_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let c_fips = crate::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
+    let a_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
     // Packets of node 0's own effective MTU fit its transport but not the
     // middle link; the middle node's `MtuExceeded` teaches the session the
     // narrow path, as the first oversized packet of any flow does.
@@ -12027,8 +12035,8 @@ async fn discovery_chain(mtus: [u16; 3]) -> Vec<TestNode> {
 /// An IPv6 TCP segment from `src` to `dst` with the given flags and an MSS
 /// option of `mss`, carrying a valid checksum.
 fn build_tcp_segment(
-    src: &crate::Ipv6Address,
-    dst: &crate::Ipv6Address,
+    src: &fips_core::identity::Ipv6Address,
+    dst: &fips_core::identity::Ipv6Address,
     flags: u8,
     mss: u16,
 ) -> Vec<u8> {
@@ -12049,7 +12057,11 @@ fn build_tcp_segment(
 }
 
 /// An IPv6 TCP SYN from `src` to `dst` advertising MSS `mss`.
-fn build_tcp_syn(src: &crate::Ipv6Address, dst: &crate::Ipv6Address, mss: u16) -> Vec<u8> {
+fn build_tcp_syn(
+    src: &fips_core::identity::Ipv6Address,
+    dst: &fips_core::identity::Ipv6Address,
+    mss: u16,
+) -> Vec<u8> {
     build_tcp_segment(src, dst, 0x02, mss)
 }
 
@@ -12070,15 +12082,15 @@ fn l4_checksum_verifies(packet: &[u8]) -> bool {
 /// for the re-clamp's unit tests.
 fn reclamp_node() -> (
     Node,
-    crate::Ipv6Address,
-    crate::Ipv6Address,
+    fips_core::identity::Ipv6Address,
+    fips_core::identity::Ipv6Address,
     crate::ipv6tun::link::PeerKey,
 ) {
     let node = make_node();
-    let src = crate::Ipv6Address::from_node_addr(node.node_addr());
+    let src = fips_core::identity::Ipv6Address::from_node_addr(node.node_addr());
     let dst_identity = Identity::generate();
     let peer = crate::ipv6tun::link::PeerKey::from_xonly(&dst_identity.pubkey());
-    let dst = crate::Ipv6Address::from_node_addr(dst_identity.node_addr());
+    let dst = fips_core::identity::Ipv6Address::from_node_addr(dst_identity.node_addr());
     assert_eq!(peer.address(), dst, "setup: the key names the destination");
     (node, src, dst, peer)
 }
@@ -12089,7 +12101,7 @@ fn reclamp_node() -> (
 fn release_held(
     node: &Node,
     peer: &crate::ipv6tun::link::PeerKey,
-    src: &crate::Ipv6Address,
+    src: &fips_core::identity::Ipv6Address,
     packet: &[u8],
 ) -> (Option<u16>, Vec<u8>) {
     let mut payload = crate::ipv6tun::ipv6_shim::compress_ipv6(packet).unwrap();
@@ -12199,8 +12211,8 @@ async fn drive_until_delivered(
 async fn the_first_syn_to_a_new_destination_across_a_narrow_transit_link_arrives_with_the_mss_discovery_learned()
  {
     let mut nodes = discovery_chain([1357, 1200, 1357]).await;
-    let a_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let c_fips = crate::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
+    let a_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[2].node.node_addr());
     let (c_tx, c_rx) = std::sync::mpsc::channel();
     nodes[2].node.install_tun(c_tx);
     let initiated = nodes[0].node.metrics().lookup.req_initiated.get();
@@ -12237,8 +12249,8 @@ async fn a_1280_byte_packet_held_behind_discovery_is_fragmented_when_the_session
     let mut nodes = discovery_chain([1280; 3]).await;
     let (a_rx, c_rx) = tun_taps(&mut nodes);
     let c_addr = *nodes[2].node.node_addr();
-    let a_fips = crate::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
-    let c_fips = crate::Ipv6Address::from_node_addr(&c_addr);
+    let a_fips = fips_core::identity::Ipv6Address::from_node_addr(nodes[0].node.node_addr());
+    let c_fips = fips_core::identity::Ipv6Address::from_node_addr(&c_addr);
     let mut udp = build_ipv6_packet(&a_fips, &c_fips, &[0xCD; 1240]);
     udp[6] = 17;
     udp[44..46].copy_from_slice(&1240u16.to_be_bytes());

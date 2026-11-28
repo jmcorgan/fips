@@ -361,13 +361,13 @@ async fn preview_next_hop_reports_why_it_could_name_no_hop() {
     assert_eq!(reason.map(|r| r.name()), Some("local"));
 
     // An address that is neither a peer nor in the coord cache.
-    let stranger = crate::NodeAddr::from_bytes([0x5a; 16]);
+    let stranger = fips_core::identity::NodeAddr::from_bytes([0x5a; 16]);
     let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, wall_ms);
     assert!(hop.is_none());
     assert_eq!(reason.map(|r| r.name()), Some("no_coords"));
 
     // Coordinates under a root nobody here can reach: no peer is closer.
-    let alien_root = crate::NodeAddr::from_bytes([0x77; 16]);
+    let alien_root = fips_core::identity::NodeAddr::from_bytes([0x77; 16]);
     let coords = crate::proto::stp::TreeCoordinate::from_addrs(vec![stranger, alien_root])
         .expect("non-empty coordinate");
     let _ = nodes[0]
@@ -503,7 +503,7 @@ async fn probe_removes_its_unfinished_session_without_discarding_queued_tun_pack
 async fn removing_an_unfinished_probe_session_releases_its_clamp_entry() {
     let mut nodes = two_peered_nodes().await;
     let node1_addr = *nodes[1].node.node_addr();
-    let node1_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let node1_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
     let seed = nodes[0].node.path_mtu_lookup_get(&node1_fips);
     let id = start_probe(&mut nodes, 1).await;
     assert!(
@@ -614,7 +614,7 @@ async fn concurrent_probes_to_one_target_do_not_both_own_it() {
 async fn the_clamp_entry_a_probes_session_tightened_goes_with_the_session() {
     let mut nodes = two_peered_nodes().await;
     let node1_addr = *nodes[1].node.node_addr();
-    let node1_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let node1_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
     let seed = nodes[0].node.path_mtu_lookup_get(&node1_fips);
     let id = start_probe(&mut nodes, 1).await;
 

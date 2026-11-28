@@ -9,7 +9,8 @@
 //! it; [`BootstrapHandoffResult`] reports what the adoption allocated.
 
 use crate::config::UdpConfig;
-use crate::{NodeAddr, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::TransportId;
 use std::net::{SocketAddr, UdpSocket};
 
 /// Result of handing an established traversal session into FIPS.

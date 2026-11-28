@@ -127,7 +127,7 @@ fn assert_override_warning(logs: &LogCapture) {
 /// is still held after the expiry pass runs at `t0 + after_ms`.
 fn path_mtu_held_after(after_ms: u64) -> bool {
     let (mut node, _) = built_from_override(Node::new);
-    let dest = crate::Ipv6Address::from_node_addr(&make_node_addr(0x43));
+    let dest = fips_core::identity::Ipv6Address::from_node_addr(&make_node_addr(0x43));
     let t0 = 1_000_000;
     node.path_mtu_lookup_learn(dest, 800, t0);
     assert_eq!(

@@ -6,7 +6,7 @@ use super::*;
 use crate::proto::rekey::IndexLease;
 use crate::proto::settle::legs::{LegOut, Legs, Start};
 use crate::proto::settle::links::{Dir, Holder, Links, Pair};
-use crate::transport::{TransportAddr, TransportId};
+use fips_core::transport::{TransportAddr, TransportId};
 
 /// Milliseconds on a test clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

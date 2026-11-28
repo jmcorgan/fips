@@ -1,16 +1,18 @@
 //! Unit tests for `PeerData` (`src/peer/data.rs`).
 
 use super::*;
+use crate::Identity;
 use crate::config::MmpConfig;
 use crate::node::diag::HsLine;
-use crate::noise::{HandshakeState, NoiseSession};
+use crate::noise::HandshakeState;
 use crate::peer::{ActivePeer, LinkCaps, peer_now, test_caps, test_link_params};
 use crate::proto::mmp::MmpMode;
 use crate::testutil::with_lf;
-use crate::transport::{LinkId, TransportAddr, TransportId};
 use crate::utils::index::IndexAllocator;
-use crate::{Identity, NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::noise::NoiseSession;
 use fips_core::proto::rekey::{IndexLease, NodeKeys, Record, Role};
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
 
 const AUTHENTICATED_AT: u64 = 1000;
 

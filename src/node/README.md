@@ -11,13 +11,14 @@ cache, path MTUs, statistics), and the code that drives it. The module is
 This level is the I/O shell around protocol cores that do not perform
 I/O. The decisions about rekeys, paths, settlement, routing, MMP, lookups
 and probes are made in `fips_core::proto` (`core/src/proto/`), which the
-root crate re-exports as `crate::proto`; there is no root crate proto
-module of its own. The code here reads clocks and sockets, keeps
+root crate brings in as `crate::proto` for its own use; there is no root
+crate proto module of its own, and a library user names those types by
+their `fips_core::proto` path. The code here reads clocks and sockets, keeps
 the node's state, steps those cores and carries out what they return.
 What the node holds about one peer is `crate::peer` (`../peer/`).
 `core/src/node/` is the core crate's counterpart, holding only the rate
 limiters and the stats history that `rate_limit.rs` and `stats_history.rs`
-here re-export with the host clock.
+here bind to the host clock.
 
 ## How the node runs
 
@@ -107,8 +108,9 @@ here re-export with the host clock.
 - `peer_budget.rs`: token budgets keyed by the authenticated link peer,
   the one value a sender cannot mint, for routing-error emissions and
   coordinate-hint cache space.
-- `rate_limit.rs` and `stats_history.rs`: re-exports from
-  `fips_core::node` with the clock fixed to `HostClock`.
+- `rate_limit.rs` and `stats_history.rs`: crate-private aliases of the
+  `fips_core::node` limiters and stats history with the clock fixed to
+  `HostClock`. Their public types are named by their `fips_core` paths.
 - `handoff.rs`: `EstablishedTraversal` and `BootstrapHandoffResult`, the
   hand-over of a UDP path a rendezvous beside the node hole-punched;
   `Node::adopt_established_traversal` in `lifecycle/` adopts it.

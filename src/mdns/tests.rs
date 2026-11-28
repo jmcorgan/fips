@@ -391,7 +391,7 @@ fn an_advert_under_another_npub_sharing_a_fips_hosts_label_passes_the_host_check
             key[31] ^= flip;
             found
         })
-        .map(|pk| crate::encode_npub(&pk))
+        .map(|pk| fips_core::identity::encode_npub(&pk))
         .expect("a valid twin key");
     let target_npub = target.npub();
     assert_ne!(twin, target_npub);

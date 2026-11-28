@@ -818,37 +818,6 @@ fn test_node_transport_management() {
     assert_eq!(node.transport_ids().count(), 0);
 }
 
-#[test]
-fn test_node_sendable_peers() {
-    let mut node = make_node();
-    let transport_id = TransportId::new(1);
-
-    // Add a peer
-    let link_id1 = LinkId::new(1);
-    let identity1 = seed_completed_connection(&mut node, link_id1, transport_id, 1000);
-    let node_addr1 = *identity1.node_addr();
-    node.install_handshake(link_id1, identity1, 2000).unwrap();
-
-    // Add another peer
-    let link_id2 = LinkId::new(2);
-    let identity2 = seed_completed_connection(&mut node, link_id2, transport_id, 1000);
-    node.install_handshake(link_id2, identity2, 2000).unwrap();
-
-    // Add a third peer
-    let link_id3 = LinkId::new(3);
-    let identity3 = seed_completed_connection(&mut node, link_id3, transport_id, 1000);
-    let node_addr3 = *identity3.node_addr();
-    node.install_handshake(link_id3, identity3, 2000).unwrap();
-
-    assert_eq!(node.peer_count(), 3);
-    assert_eq!(node.sendable_peer_count(), 3);
-
-    let sendable: Vec<_> = node.sendable_peers().collect();
-    assert_eq!(sendable.len(), 3);
-    assert!(sendable.iter().any(|p| p.node_addr() == &node_addr1));
-    assert!(sendable.iter().any(|p| p.node_addr() == &node_addr3));
-}
-
 // === RX Loop Tests ===
 
 #[test]
@@ -945,7 +914,7 @@ async fn test_node_rx_loop_takes_channel() {
 
 #[test]
 fn test_rate_limiter_initialized() {
-    use crate::node::rate_limit::Msg1Class;
+    use fips_core::node::rate_limit::Msg1Class;
 
     let mut node = make_node();
 
@@ -990,7 +959,7 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
     let pending_link_id = LinkId::new(1);
     let pending_time_ms = 1000;
     let pending_index_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let pending_index = crate::utils::index::SessionIndex::new(pending_index_lease.index());
+    let pending_index = fips_core::utils::index::SessionIndex::new(pending_index_lease.index());
     let pending_addr = TransportAddr::from_string("10.0.0.2:2121");
     node.seed_handshake(
         HandshakeSeed::outbound(pending_link_id, peer_b_identity, pending_time_ms)
@@ -1688,7 +1657,7 @@ fn a_candidate_at_a_standby_paths_pair_is_an_alternative_and_one_at_the_active_p
     assert!(
         matches!(
             active_peer.path_match(TransportId::new(2), &standby),
-            crate::peer::Match::Proven { active: false, .. }
+            fips_core::proto::path::Match::Proven { active: false, .. }
         ),
         "precondition: the standby is a proven path that is not active"
     );
@@ -2749,7 +2718,7 @@ async fn test_seed_path_mtu_inserts_when_empty() {
     node.transports.insert(TransportId::new(1), udp);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.2:2121");
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
@@ -2784,7 +2753,7 @@ async fn test_seeded_narrow_link_mtu_reaches_the_clamp_as_a_tight_ceiling() {
     node.transports.insert(TransportId::new(1), udp);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.6:2121");
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
@@ -2820,7 +2789,7 @@ async fn test_seed_path_mtu_keeps_tighter_existing_value() {
     node.transports.insert(TransportId::new(1), udp);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.3:2121");
 
     // Pre-populate with a tighter value, e.g. learned from discovery's
@@ -2853,7 +2822,7 @@ async fn test_seed_path_mtu_tightens_looser_existing_value() {
     node.transports.insert(TransportId::new(1), udp);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.4:2121");
 
     // Pre-populate with a looser stale value.
@@ -2878,7 +2847,7 @@ async fn test_seed_path_mtu_tightens_looser_existing_value() {
 async fn test_seed_path_mtu_noop_for_unknown_transport() {
     let mut node = make_node();
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.5:2121");
 
     // No transport registered — call must be a no-op, not panic.
@@ -2911,7 +2880,7 @@ async fn test_seed_path_mtu_reseeds_when_peer_moves_to_wider_transport() {
     node.transports.insert(TransportId::new(2), wide);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let narrow_addr = TransportAddr::from_string("10.0.0.6:2121");
     let wide_addr = TransportAddr::from_string("10.0.0.7:2121");
 
@@ -2951,7 +2920,7 @@ async fn test_seed_path_mtu_discards_learned_value_from_abandoned_link() {
     node.transports.insert(TransportId::new(2), wide);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let narrow_addr = TransportAddr::from_string("10.0.0.8:2121");
     let wide_addr = TransportAddr::from_string("10.0.0.9:2121");
 
@@ -2986,7 +2955,7 @@ async fn test_seed_path_mtu_keeps_tighter_value_when_reseeding_same_transport() 
     node.transports.insert(TransportId::new(1), udp);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.10:2121");
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
@@ -3024,7 +2993,7 @@ async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value
     node.transports.insert(TransportId::new(1), udp);
 
     let (peer_addr, peer_key) = seed_peer();
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.11:2121");
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
@@ -3068,7 +3037,7 @@ async fn test_releasing_a_path_for_a_still_linked_peer_reseeds_both_stores() {
     let identity = make_peer_identity();
     let peer_addr = *identity.node_addr();
     let peer_key = crate::ipv6tun::link::PeerKey::from_xonly(&identity.pubkey());
-    let fips_addr = crate::Ipv6Address::from_node_addr(&peer_addr);
+    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&peer_addr);
     let transport_addr = TransportAddr::from_string("10.0.0.12:2121");
 
     let mut peer = crate::peer::ActivePeer::new(identity, LinkId::new(1), 0);
@@ -3424,7 +3393,7 @@ async fn craft_and_send_msg1_at(
     startup_epoch: [u8; 8],
 ) -> NodeAddr {
     use crate::proto::fmp::wire::build_msg1;
-    use crate::utils::index::SessionIndex;
+    use fips_core::utils::index::SessionIndex;
 
     let peer_b_identity = PeerIdentity::from_pubkey_full(node_b.identity().pubkey_full());
     let sender_pubkey_id = PeerIdentity::from_pubkey_full(sender_identity.pubkey_full());
@@ -3651,10 +3620,10 @@ async fn handle_msg1_admits_existing_peer_at_cap() {
 #[tokio::test]
 async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
     use crate::config::UdpConfig;
-    use crate::node::rate_limit::Msg1Class;
-    use crate::noise::HANDSHAKE_MSG1_SIZE;
     use crate::proto::fmp::wire::build_msg1;
-    use crate::utils::index::SessionIndex;
+    use fips_core::node::rate_limit::Msg1Class;
+    use fips_core::noise::HANDSHAKE_MSG1_SIZE;
+    use fips_core::utils::index::SessionIndex;
 
     // max_peers 2 so the early-cap arm is reachable on the *same* node the
     // foreign slot is seeded on. That would otherwise derive a 2-token
@@ -3819,9 +3788,9 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
 /// this test passing while sampling nothing.
 #[tokio::test]
 async fn msg1_handler_holds_its_pending_slot_while_the_handler_runs() {
-    use crate::noise::HANDSHAKE_MSG1_SIZE;
     use crate::proto::fmp::wire::build_msg1;
-    use crate::utils::index::SessionIndex;
+    use fips_core::noise::HANDSHAKE_MSG1_SIZE;
+    use fips_core::utils::index::SessionIndex;
 
     // No transport is registered: both arms reject before any send, and the
     // absent transport admits past the `accept_connections` gate.
@@ -3953,7 +3922,7 @@ async fn poll_for_msg2(socket: &tokio::net::UdpSocket) -> Option<usize> {
 /// on exactly the same terms as a stranger's first packet.
 #[tokio::test]
 async fn established_link_msg1_admitted_when_stranger_bucket_drained() {
-    use crate::node::rate_limit::Msg1Class;
+    use fips_core::node::rate_limit::Msg1Class;
 
     let (mut node, transport_id, wire_addr, mut packet_rx) =
         node_with_single_stranger_token().await;
@@ -4773,7 +4742,7 @@ async fn dns_responder_serves_a_proxying_embedder() {
     .expect("channel is open");
 
     assert_eq!(
-        crate::NodeAddr::from_pubkey(
+        fips_core::identity::NodeAddr::from_pubkey(
             &identity
                 .peer
                 .to_xonly()
@@ -5304,7 +5273,7 @@ async fn test_rejected_msg1_leaves_no_registry_trace() {
     // Well-formed framing, garbage Noise payload: processing fails.
     let wire_msg1 = crate::proto::fmp::wire::build_msg1(
         SessionIndex::new(7),
-        &[0u8; crate::noise::HANDSHAKE_MSG1_SIZE],
+        &[0u8; fips_core::noise::HANDSHAKE_MSG1_SIZE],
     );
     let packet = ReceivedPacket::with_timestamp(
         TransportId::new(1),

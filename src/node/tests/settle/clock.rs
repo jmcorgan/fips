@@ -42,7 +42,7 @@ use super::super::spanning_tree::{
 use super::super::*;
 use super::{PAST_THE_RESTART_INTERVAL, loopback_node, tap, with_path};
 use crate::testutil::{LogCapture, capture_logs_scoped};
-use crate::transport::TransportId;
+use fips_core::transport::TransportId;
 
 /// The restart gate's refusal line. A copy of `handshake_lines::REPLACE`,
 /// which is private.

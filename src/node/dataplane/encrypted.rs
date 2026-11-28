@@ -6,15 +6,17 @@ use crate::node::handlers::path_intake::Feed;
 use crate::node::reject::DataplaneReject;
 use crate::node::settle::exec::Run;
 use crate::node::settle::table::Transition;
-use crate::noise::{NoiseError, TAG_SIZE};
-use crate::peer::{ActivePeer, PeerBundle, Roam};
+use crate::peer::{ActivePeer, PeerBundle};
 use crate::proto::fmp::wire::{
     EncryptedHeader, FLAG_CE, FLAG_KEY_EPOCH, FLAG_SP, INNER_HEADER_SIZE, strip_inner_header,
 };
 use crate::proto::link::LinkMessageType;
-use crate::transport::{ReceivedPacket, TransportAddr, TransportId};
+use crate::transport::ReceivedPacket;
+use fips_core::noise::{NoiseError, TAG_SIZE};
+use fips_core::proto::path::Roam;
 use fips_core::proto::path::{Charge, Input as PathInput};
 use fips_core::proto::rekey::{FrameHint, Input, Reason, Slot};
+use fips_core::transport::{TransportAddr, TransportId};
 use std::time::Instant;
 use tracing::{debug, trace, warn};
 
@@ -322,7 +324,7 @@ impl Node {
     /// its source address) and its length on the wire.
     async fn dispatch_authentic(
         &mut self,
-        node_addr: &crate::NodeAddr,
+        node_addr: &fips_core::identity::NodeAddr,
         slot: LinkSlot,
         link_message: &[u8],
         ce_flag: bool,
@@ -350,7 +352,7 @@ impl Node {
     /// there (`past_threshold`).
     fn log_decrypt_failure(
         &mut self,
-        node_addr: &crate::NodeAddr,
+        node_addr: &fips_core::identity::NodeAddr,
         header: &EncryptedHeader,
         error: &NoiseError,
         transport_id: TransportId,
@@ -410,10 +412,10 @@ impl Node {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::node) async fn process_authentic_fmp_plaintext(
         &mut self,
-        node_addr: &crate::NodeAddr,
+        node_addr: &fips_core::identity::NodeAddr,
         slot: LinkSlot,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
         packet_timestamp_ms: u64,
         packet_len: usize,
         fmp_counter: u64,
@@ -476,7 +478,7 @@ impl Node {
     /// is dispatched.
     async fn account_authentic(
         &mut self,
-        node_addr: &crate::NodeAddr,
+        node_addr: &fips_core::identity::NodeAddr,
         frame: Authentic<'_>,
         link_message: &[u8],
     ) {
@@ -722,7 +724,7 @@ impl Node {
         &mut self,
         report: crate::node::decrypt_worker::DecryptFailureReport,
     ) {
-        let idx = crate::utils::index::SessionIndex::new(report.receiver_idx);
+        let idx = fips_core::utils::index::SessionIndex::new(report.receiver_idx);
         if let Some(peer) = self.peers.get_mut(&report.source_node_addr) {
             peer.record_failed(idx);
         }
@@ -809,7 +811,7 @@ impl Node {
     /// from a pair no path holds is never past it.
     fn past_threshold(
         &self,
-        node_addr: &crate::NodeAddr,
+        node_addr: &fips_core::identity::NodeAddr,
         transport_id: TransportId,
         addr: &TransportAddr,
     ) -> bool {
@@ -841,7 +843,7 @@ impl Node {
     /// Dead at its next step, which the caller makes at once.
     pub(in crate::node) fn charge_failure(
         &mut self,
-        node_addr: &crate::NodeAddr,
+        node_addr: &fips_core::identity::NodeAddr,
         transport_id: TransportId,
         addr: &TransportAddr,
     ) -> bool {

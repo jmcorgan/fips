@@ -9,9 +9,10 @@ use crate::node::Node;
 use crate::node::settle::links::Paths;
 use crate::node::settle::recorded;
 use crate::node::tests::keyed_peer;
-use crate::peer::{Medium, peer_now};
+use crate::peer::peer_now;
 use crate::proto::link::LinkMessageType;
 use crate::proto::settle::links::{Dir, Holder, Pair, Proven};
+use fips_core::proto::path::Medium;
 
 /// The core's pair for the index key at `addr` on transport 1.
 fn at(addr: &str) -> Pair {
@@ -27,8 +28,10 @@ fn at(addr: &str) -> Pair {
 fn the_core_records_a_link_from_its_open_to_its_close_or_its_forget() {
     let (one, two) = (LinkId::new(1), LinkId::new(2));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     table.open(&mut core, link(2, "10.0.0.2:2121"));
     let no = table
@@ -140,8 +143,10 @@ fn a_link_turning_capable_marks_the_nodes_record_capable() {
 fn forgetting_a_dial_leaves_the_held_links_entry() {
     let (held, dial) = (LinkId::new(1), LinkId::new(2));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     let (peer, _) = super::peer(held);
     table.hold(&mut core, &held, peer);

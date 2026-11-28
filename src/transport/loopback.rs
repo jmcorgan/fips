@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{
-    DiscoveredPeer, ReceivedPacket, Transport, TransportAddr, TransportError, TransportId,
-    TransportState, TransportType,
+    DiscoveredPeer, ReceivedPacket, Transport, TransportError, TransportState, TransportType,
 };
+use fips_core::transport::{TransportAddr, TransportId};
 
 /// Shared registry mapping each loopback address to the transport listening
 /// on it: that transport's id and the channel sender of the node it belongs

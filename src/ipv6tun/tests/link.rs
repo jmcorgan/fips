@@ -1,6 +1,6 @@
 use super::*;
 use crate::ipv6tun::tests::scan::{close, ident, literal_end};
-use crate::{Ipv6Address, NodeAddr};
+use fips_core::identity::{Ipv6Address, NodeAddr};
 
 #[test]
 fn a_peer_key_names_the_address_its_node_address_has() {
@@ -342,12 +342,15 @@ fn the_allow_list_check_refuses_a_node_address_in_a_private_item_behind_attribut
 #[test]
 fn the_allow_list_check_refuses_a_node_address_nested_in_a_generic_or_named_by_path() {
     let source = "pub(crate) struct Grant {\n    pairs: Vec<(u8, NodeAddr)>,\n    \
-                  addr: crate::NodeAddr,\n}\n";
+                  addr: fips_core::identity::NodeAddr,\n}\n";
     assert_eq!(
         refused(source),
         vec![
             ("Grant.pairs".to_string(), "Vec<(u8, NodeAddr)>".to_string()),
-            ("Grant.addr".to_string(), "crate::NodeAddr".to_string()),
+            (
+                "Grant.addr".to_string(),
+                "fips_core::identity::NodeAddr".to_string()
+            ),
         ]
     );
 }

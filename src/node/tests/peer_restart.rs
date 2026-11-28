@@ -34,7 +34,7 @@ async fn exchange_filters(nodes: &mut [TestNode]) {
 /// path MTU notification inside a session with `peer` writes. Returns the
 /// seed.
 fn tighten_clamp(node: &mut Node, peer: &NodeAddr) -> Option<u16> {
-    let fips = crate::Ipv6Address::from_node_addr(peer);
+    let fips = fips_core::identity::Ipv6Address::from_node_addr(peer);
     let seed = node.path_mtu_lookup_get(&fips);
     node.path_mtu_lookup_insert(fips, seed.map_or(1200, |s| s - 100));
     seed
@@ -42,7 +42,7 @@ fn tighten_clamp(node: &mut Node, peer: &NodeAddr) -> Option<u16> {
 
 /// `node`'s clamp entry for `peer`.
 fn clamp(node: &Node, peer: &NodeAddr) -> Option<u16> {
-    node.path_mtu_lookup_get(&crate::Ipv6Address::from_node_addr(peer))
+    node.path_mtu_lookup_get(&fips_core::identity::Ipv6Address::from_node_addr(peer))
 }
 
 /// How many pairs [`ordered_pair`] builds, at most, before it gives up. Each
@@ -167,7 +167,9 @@ async fn restart_seen_in_a_rekey_msg2(a_larger: bool) {
     r.nodes[1].node.check_bloom_state().await;
     deliver(&mut r.nodes[0]).await;
     let a = &r.nodes[0].node;
-    let declared = |d: &crate::ParentDeclaration| (*d.parent_id(), d.sequence(), d.timestamp());
+    let declared = |d: &fips_core::proto::stp::ParentDeclaration| {
+        (*d.parent_id(), d.sequence(), d.timestamp())
+    };
     let own = declared(r.nodes[1].node.tree_state().my_declaration());
     assert_eq!(
         a.tree_state().peer_declaration(&b_addr).map(declared),

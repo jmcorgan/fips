@@ -53,7 +53,6 @@
 //! [`RedialMap`](crate::node::settle::RedialMap) is a cache of them, by
 //! the index each leg's msg2 named, rebuilt after every step.
 
-use crate::NodeAddr;
 use crate::node::Node;
 use crate::node::acl::PeerAclContext;
 use crate::node::diag::{self, HsLine};
@@ -72,10 +71,12 @@ use crate::proto::settle::input::{Hello, Input as SettleInput};
 use crate::proto::settle::links::Pair;
 use crate::proto::settle::output::{Denial, Output, Why};
 use crate::proto::stp::{ParentDeclaration, TreeCoordinate};
-use crate::transport::{Link, LinkDirection, LinkId, ReceivedPacket};
-use crate::utils::index::SessionIndex;
+use crate::transport::{Link, ReceivedPacket};
+use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{PathRef, PathState};
 use fips_core::proto::rekey::allocate;
+use fips_core::transport::{LinkDirection, LinkId};
+use fips_core::utils::index::SessionIndex;
 use std::time::Duration;
 use tracing::{debug, warn};
 

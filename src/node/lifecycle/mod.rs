@@ -24,9 +24,10 @@ use crate::peer::handshake::{DialOrigin, Handshake, HandshakeCrypto};
 use crate::proto::fmp::wire::build_msg1;
 use crate::proto::fmp::{Disconnect, DisconnectReason};
 use crate::proto::settle::output::Why;
-use crate::transport::{Link, LinkDirection, LinkId, TransportAddr, TransportId, packet_channel};
-use crate::utils::onlink::OnLinkPrefixes;
-use crate::{NodeAddr, PeerIdentity};
+use crate::transport::{Link, packet_channel};
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
+use fips_core::utils::onlink::OnLinkPrefixes;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -784,11 +785,11 @@ impl Node {
                 );
                 self.remove_handshake(link_id);
                 return Err(NodeError::IndexAllocationFailed(
-                    crate::utils::index::IndexError::Exhausted.to_string(),
+                    fips_core::utils::index::IndexError::Exhausted.to_string(),
                 ));
             }
         };
-        let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+        let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
 
         // Start the Noise handshake and get message 1
         // This frame's own copy of the node's long-term private key; the
@@ -809,7 +810,9 @@ impl Node {
                 // for a dial before its msg1.
                 let _ = self
                     .index_allocator
-                    .free(crate::utils::index::SessionIndex::new(our_lease.release()));
+                    .free(fips_core::utils::index::SessionIndex::new(
+                        our_lease.release(),
+                    ));
                 let closes = self.give_up(link_id);
                 debug_assert!(
                     closes.is_empty(),
@@ -868,7 +871,9 @@ impl Node {
         let Some(no) = self.links.no(&link_id) else {
             let _ = self
                 .index_allocator
-                .free(crate::utils::index::SessionIndex::new(our_lease.release()));
+                .free(fips_core::utils::index::SessionIndex::new(
+                    our_lease.release(),
+                ));
             self.remove_handshake(link_id);
             return Err(NodeError::ConnectionNotFound(link_id));
         };
@@ -915,7 +920,7 @@ impl Node {
             .handshakes
             .get(&link_id)
             .filter(|entry| entry.leg().is_some())
-            .map(|_| crate::utils::index::SessionIndex::new(leg.index()));
+            .map(|_| fips_core::utils::index::SessionIndex::new(leg.index()));
 
         // Send the wire format handshake message. It never dials: if the
         // connection the dial resolved to has gone, the send fails at once
@@ -1448,7 +1453,7 @@ impl Node {
         self.config()
             .peers()
             .iter()
-            .filter_map(|peer| crate::PeerIdentity::from_npub(&peer.npub).ok())
+            .filter_map(|peer| fips_core::identity::PeerIdentity::from_npub(&peer.npub).ok())
             .map(|identity| *identity.node_addr())
             .collect()
     }
@@ -1457,11 +1462,11 @@ impl Node {
     /// afresh so a configuration reload or a dropped link applies on the
     /// next call. A configured npub that does not parse is left out.
     fn known_lan_labels(&self) -> KnownLabels {
-        let configured: Vec<crate::PeerIdentity> = self
+        let configured: Vec<fips_core::identity::PeerIdentity> = self
             .config()
             .peers()
             .iter()
-            .filter_map(|peer| crate::PeerIdentity::from_npub(&peer.npub).ok())
+            .filter_map(|peer| fips_core::identity::PeerIdentity::from_npub(&peer.npub).ok())
             .collect();
         KnownLabels::new(
             configured
@@ -1523,7 +1528,7 @@ impl Node {
                     }
                     continue;
                 }
-                let identity = match crate::PeerIdentity::from_npub(&peer.npub) {
+                let identity = match fips_core::identity::PeerIdentity::from_npub(&peer.npub) {
                     Ok(id) => id,
                     Err(err) => {
                         debug!(npub = %peer.npub, error = %err, "lan: skip bad npub");
@@ -3582,7 +3587,7 @@ impl Node {
             .any(|(id, _)| {
                 matches!(
                     peer.path_match(*id, &addr),
-                    crate::peer::Match::Proven { active: true, .. }
+                    fips_core::proto::path::Match::Proven { active: true, .. }
                 )
             })
     }

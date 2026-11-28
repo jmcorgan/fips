@@ -54,7 +54,7 @@ async fn test_two_node_handshake_udp() {
 
     // Allocate session index for A's outbound
     let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let our_index_a = crate::utils::index::SessionIndex::new(our_index_a_lease.index());
+    let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
 
     node_a
         .seed_handshake(
@@ -283,7 +283,7 @@ async fn test_run_rx_loop_handshake() {
     let link_id_a = node_a.allocate_link_id();
 
     let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let our_index_a = crate::utils::index::SessionIndex::new(our_index_a_lease.index());
+    let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake(
             HandshakeSeed::outbound(link_id_a, peer_b_identity, 1000)
@@ -473,7 +473,7 @@ async fn test_cross_connection_both_initiate() {
     // Node A initiates to Node B
     let link_id_a_out = node_a.allocate_link_id();
     let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let our_index_a = crate::utils::index::SessionIndex::new(our_index_a_lease.index());
+    let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake(
             HandshakeSeed::outbound(link_id_a_out, peer_b_identity, 1000)
@@ -510,7 +510,7 @@ async fn test_cross_connection_both_initiate() {
     // Node B initiates to Node A
     let link_id_b_out = node_b.allocate_link_id();
     let our_index_b_lease = fips_core::proto::rekey::allocate(&mut node_b.index_allocator).unwrap();
-    let our_index_b = crate::utils::index::SessionIndex::new(our_index_b_lease.index());
+    let our_index_b = fips_core::utils::index::SessionIndex::new(our_index_b_lease.index());
     node_b
         .seed_handshake(
             HandshakeSeed::outbound(link_id_b_out, peer_a_identity, 1000)
@@ -672,7 +672,7 @@ async fn test_stale_connection_cleanup() {
 
     // Allocate session index and set transport info
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     node.seed_handshake(
         HandshakeSeed::outbound(link_id, peer_identity, past_time_ms)
             .with_our_index(our_lease)
@@ -764,7 +764,7 @@ async fn test_failed_connection_cleanup() {
     let link_id = node.allocate_link_id();
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     node.seed_handshake(
         HandshakeSeed::outbound(link_id, peer_identity, now_ms)
             .with_our_index(our_lease)
@@ -842,7 +842,7 @@ async fn test_msg1_stored_for_resend() {
     let mut conn = outbound_leg(link_id, peer_identity, now_ms);
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let noise_msg1 = conn
         .start_handshake(our_keypair, node.startup_epoch(), LegStamp::at(now_ms))
@@ -873,7 +873,7 @@ async fn test_resend_scheduling() {
     let mut conn = outbound_leg(link_id, peer_identity, now_ms);
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let noise_msg1 = conn
         .start_handshake(our_keypair, node.startup_epoch(), LegStamp::at(now_ms))
@@ -950,7 +950,7 @@ async fn test_handshake_timeout_drive() {
     let link_id = node.allocate_link_id();
     let mut conn = outbound_leg(link_id, peer_identity, dial_ms);
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let _ = conn
         .start_handshake(our_keypair, node.startup_epoch(), LegStamp::at(dial_ms))
@@ -1290,8 +1290,8 @@ fn node_with_promoted_peer(transport_id: TransportId) -> (Node, NodeAddr, Sessio
 /// The ciphertext is filler: these tests are about the length check, and
 /// every one of them stops before or at the AEAD.
 fn established_frame_declaring_40(receiver_idx: SessionIndex) -> Vec<u8> {
-    use crate::noise::TAG_SIZE;
     use crate::proto::fmp::wire::{build_encrypted, build_established_header};
+    use fips_core::noise::TAG_SIZE;
 
     let header = build_established_header(receiver_idx, 0, 0, 40);
     build_encrypted(&header, &[0u8; 40 + TAG_SIZE])
@@ -2627,7 +2627,7 @@ mod dead_encrypt_worker {
         let peer_a = *PeerIdentity::from_pubkey_full(node_a.identity().pubkey_full()).node_addr();
         let link_id = node_a.allocate_link_id();
         let our_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-        let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+        let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
         node_a
             .seed_handshake(
                 HandshakeSeed::outbound(link_id, peer_b_identity, 1000)

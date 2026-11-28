@@ -62,14 +62,13 @@ pub mod transport;
 pub mod utils;
 pub mod version;
 
-// Re-export identity types
-pub use identity::{
-    AuthChallenge, AuthResponse, Identity, IdentityError, Ipv6Address, NodeAddr, PeerIdentity,
-    decode_npub, decode_nsec, decode_secret, encode_npub, encode_nsec,
-};
+// The core crate, so an embedder reaches its types as `fips::fips_core::...`
+// without a second dependency. Each core type has this one public home; the
+// modules below export only what this crate defines.
+pub use fips_core;
 
-#[allow(deprecated)]
-pub use identity::FipsAddress;
+// Re-export identity types
+pub use identity::{AuthChallenge, Identity};
 
 // Re-export config types
 pub use config::{Config, ConfigError, IdentityConfig, NymConfig, TorConfig, UdpConfig};
@@ -80,58 +79,15 @@ pub use ipv6tun::config::{DnsConfig, TunConfig};
 pub use node::handoff::{BootstrapHandoffResult, EstablishedTraversal};
 pub use nostr::is_punch_packet;
 
-// Re-export tree types (relocated from tree:: to proto::stp)
-pub use proto::stp::{
-    CoordEntry, CoordError, ParentDeclaration, TreeCoordinate, TreeError, TreeState,
-};
-
-// Re-export bloom filter types (relocated from bloom:: to proto::bloom)
-pub use proto::bloom::{BloomError, BloomFilter, BloomState};
-
 // Re-export transport types
 pub use transport::udp::UdpTransport;
 pub use transport::{
-    DiscoveredPeer, Link, LinkDirection, LinkId, LinkState, LinkStats, PacketRx, PacketTx,
-    ReceivedPacket, Transport, TransportAddr, TransportError, TransportHandle, TransportId,
-    TransportState, TransportType, packet_channel,
+    DiscoveredPeer, Link, LinkState, PacketRx, PacketTx, ReceivedPacket, Transport, TransportError,
+    TransportHandle, TransportState, TransportType, packet_channel,
 };
-
-// Re-export link-layer types (relocated from protocol:: to proto::link)
-pub use proto::link::{LinkMessageType, SessionDatagram};
-
-// Re-export the shared protocol error (relocated from protocol:: to proto::Error)
-pub use proto::Error;
-
-// Re-export FSP session wire types (relocated from protocol:: to proto::fsp)
-pub use proto::fsp::{SessionAck, SessionFlags, SessionMessageType, SessionSetup};
-
-// Re-export STP wire types (relocated from protocol:: to proto::stp)
-pub use proto::stp::TreeAnnounce;
-
-// Re-export bloom wire types (relocated from protocol:: to proto::bloom)
-pub use proto::bloom::FilterAnnounce;
-
-// Re-export discovery wire types (relocated from protocol:: to proto::lookup)
-pub use proto::lookup::{LookupRequest, LookupResponse};
-
-// Re-export the encapsulation overhead and path-MTU floors, which `proto` keeps
-// crate-private
-pub use proto::framing::FIPS_OVERHEAD;
-pub use proto::mmp::{MIN_ACTIONABLE_PATH_MTU, MIN_REACTIVE_PATH_MTU};
-
-// Re-export routing wire types (relocated from protocol:: to proto::routing)
-pub use proto::routing::{
-    COORDS_REQUIRED_SIZE, CoordsRequired, MTU_EXCEEDED_SIZE, MtuExceeded, PathBroken,
-};
-
-// Re-export FMP link-framing wire type (relocated from protocol:: to proto::fmp)
-pub use proto::fmp::HandshakeMessageType;
 
 // Re-export cache types
-pub use cache::{CacheEntry, CacheError, CacheStats, CoordCache};
-
-// Re-export FMP tie-break helper and promotion result (relocated from peer:: to proto::fmp)
-pub use proto::fmp::{PromotionResult, cross_connection_winner};
+pub use cache::CoordCache;
 
 // Re-export peer types
 pub use peer::{ActivePeer, ConnectivityState, PeerError};

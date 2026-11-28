@@ -11,8 +11,9 @@ use crate::proto::fmp::wire::{PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2};
 use crate::transport::ble::BleTransport;
 use crate::transport::ble::addr::BleAddr;
 use crate::transport::ble::io::{MockBleIo, MockBleStream};
-use crate::transport::{Transport, TransportHandle, TransportId, packet_channel};
+use crate::transport::{Transport, TransportHandle, packet_channel};
 use crossed_dial::{hand, phase};
+use fips_core::transport::TransportId;
 use spanning_tree::{
     TestNode, cleanup_nodes, dial_at, drain_all_packets, initiate_handshake,
     verify_tree_convergence,
@@ -450,20 +451,20 @@ fn ble_of(node: &TestNode) -> &BleTransport<MockBleIo> {
 }
 
 /// Whether the node's link at `addr` is verified; `None` when none is pooled.
-async fn verified_at(node: &TestNode, addr: &crate::transport::TransportAddr) -> Option<bool> {
+async fn verified_at(node: &TestNode, addr: &fips_core::transport::TransportAddr) -> Option<bool> {
     ble_of(node).is_verified(addr).await
 }
 
 /// Whether the node pools a link at `addr`. False while the pool lock is
 /// held, so only a wait for presence may use it.
-pub(super) fn pooled_at(node: &TestNode, addr: &crate::transport::TransportAddr) -> bool {
+pub(super) fn pooled_at(node: &TestNode, addr: &fips_core::transport::TransportAddr) -> bool {
     ble_of(node).connection_state_sync(addr) == crate::transport::ConnectionState::Connected
 }
 
 /// Let background tasks run until node `node` pools no link at `addr`, for at
 /// most about a second. The pool lock is awaited, so a held lock cannot pass
 /// for an absent link.
-async fn until_unpooled(node: &TestNode, addr: &crate::transport::TransportAddr) -> bool {
+async fn until_unpooled(node: &TestNode, addr: &fips_core::transport::TransportAddr) -> bool {
     for _ in 0..200 {
         for _ in 0..16 {
             tokio::task::yield_now().await;
@@ -741,7 +742,7 @@ async fn peered_pair() -> Vec<TestNode> {
 async fn worker_heartbeat(
     nodes: &mut [TestNode],
     slot: crate::node::dataplane::LinkSlot,
-    link: &crate::transport::TransportAddr,
+    link: &fips_core::transport::TransportAddr,
     counter: u64,
 ) {
     let tid = nodes[1].transport_id;
@@ -753,7 +754,7 @@ async fn heartbeat_on(
     nodes: &mut [TestNode],
     slot: crate::node::dataplane::LinkSlot,
     tid: TransportId,
-    link: &crate::transport::TransportAddr,
+    link: &fips_core::transport::TransportAddr,
     counter: u64,
 ) {
     let n0 = *nodes[0].node.node_addr();
@@ -945,8 +946,8 @@ async fn crossed_on_two_links(
 ) -> (
     ReceivedPacket,
     SessionIndex,
-    crate::transport::TransportAddr,
-    crate::transport::TransportAddr,
+    fips_core::transport::TransportAddr,
+    fips_core::transport::TransportAddr,
 ) {
     let (_, a1, a0x, a1x) = two_links(nodes).await;
     let (a1, a0x, a1x) = (
@@ -1013,7 +1014,12 @@ async fn crossed_on_two_links(
 }
 
 /// The transport and address node 0 holds node 1 at.
-fn held_at(nodes: &[TestNode]) -> (Option<TransportId>, Option<crate::transport::TransportAddr>) {
+fn held_at(
+    nodes: &[TestNode],
+) -> (
+    Option<TransportId>,
+    Option<fips_core::transport::TransportAddr>,
+) {
     let n1 = *nodes[1].node.node_addr();
     let peer = nodes[0].node.get_peer(&n1).expect("node 0 holds node 1");
     (peer.transport_id(), peer.current_addr().cloned())
@@ -1909,7 +1915,7 @@ async fn a_ble_transport_holds_its_paths_as_ble() {
     let loopback = TransportId::new(2);
     let lo = LoopbackTransport::new(
         loopback,
-        crate::transport::TransportAddr::from_string("loopback:ble-facts"),
+        fips_core::transport::TransportAddr::from_string("loopback:ble-facts"),
         new_registry(),
     );
     tn.node
@@ -1919,7 +1925,7 @@ async fn a_ble_transport_holds_its_paths_as_ble() {
         transports: &tn.node.transports,
         denied: false,
     };
-    let peer = crate::transport::TransportAddr::from_string("loopback:peer");
+    let peer = fips_core::transport::TransportAddr::from_string("loopback:peer");
     assert_eq!(facts.medium(ble, &peer), Medium::Ble);
     assert_eq!(facts.kind(ble), Some(Kind::Local));
     assert_eq!(facts.medium(loopback, &peer), Medium::Unknown);

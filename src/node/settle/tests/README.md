@@ -93,9 +93,9 @@ tests.
   list, each item with its reason: the configuration mappings
   (`../params.rs`, `link_params`, the session's `session_params`), the
   core built and the gates' own parameters, the configuration's checks of
-  the rekey jitter and cap, compile-time assertions, the published
-  re-export, and the address comparisons of NAT traversal and the BLE
-  transport, which choose before any handshake or below the link layer.
+  the rekey jitter and cap, compile-time assertions, and the address
+  comparisons of NAT traversal and the BLE transport, which choose before
+  any handshake or below the link layer.
   Each scan finds planted lines of every shape it reads.
 
 `remove.rs` and `scans.rs` walk the source with `src/node/tests/survivors.rs`'s

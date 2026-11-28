@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use crate::identity::NodeAddr;
-use crate::transport::TransportAddr;
 use crate::transport::stream::{ConnId, PooledConn, remove_own};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::TransportAddr;
 
 use super::addr::BleAddr;
 

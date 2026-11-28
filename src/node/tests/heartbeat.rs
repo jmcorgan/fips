@@ -439,7 +439,8 @@ async fn a_healthy_peer_is_heartbeated_on_its_configured_interval() {
 /// send fails with `NotStarted` before touching a socket.
 #[tokio::test]
 async fn a_failing_peer_is_retried_after_the_gap_and_not_before() {
-    use crate::transport::{TransportAddr, TransportHandle, TransportId, packet_channel};
+    use crate::transport::{TransportHandle, packet_channel};
+    use fips_core::transport::{TransportAddr, TransportId};
 
     let mut nodes = run_tree_test(2, &[(0, 1)], false).await;
     verify_tree_convergence(&nodes);

@@ -13,10 +13,11 @@
 use super::*;
 use crate::node::tests::session::{HeldMsg2Pair, build_ipv6_packet, held_msg2_pair};
 use crate::node::tests::spanning_tree::{TestNode, cleanup_nodes, process_available_packets};
-use crate::noise::{HANDSHAKE_MSG2_SIZE, dh_ops};
+use crate::noise::dh_ops;
 use crate::proto::fmp::wire::build_msg2;
 use crate::transport::ReceivedPacket;
-use crate::utils::index::SessionIndex;
+use fips_core::noise::HANDSHAKE_MSG2_SIZE;
+use fips_core::utils::index::SessionIndex;
 
 /// Forged msg2s in a spray.
 const SPRAY: u64 = 1000;

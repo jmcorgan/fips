@@ -12,9 +12,9 @@
 
 use crate::dnsmsg::{self, AA, Outcome, Query, Rcode, Screen, TYPE_AAAA};
 use crate::hosts::{HostMap, HostMapReloader};
-use crate::identity::IPV6_ADDRESS_PREFIX;
-use crate::utils::onlink::OnLinkPrefixes;
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::IPV6_ADDRESS_PREFIX;
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::utils::onlink::OnLinkPrefixes;
 use std::net::Ipv6Addr;
 use tracing::{debug, trace};
 

@@ -60,8 +60,9 @@ use super::{alias, with_path};
 use crate::node::stats::HandshakeStatsSnapshot;
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1};
 use crate::proto::link::LinkMessageType;
+use crate::transport::TransportHandle;
 use crate::transport::loopback::LoopbackTransport;
-use crate::transport::{TransportHandle, TransportId};
+use fips_core::transport::TransportId;
 
 /// The client: a dialer of this tree, made to send as a deployed release.
 const C: usize = 0;

@@ -220,7 +220,7 @@ pub fn build_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NodeAddr;
+    use fips_core::identity::NodeAddr;
 
     fn make_snapshot() -> GatewaySnapshot {
         GatewaySnapshot {

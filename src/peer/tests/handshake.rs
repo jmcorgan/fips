@@ -9,8 +9,9 @@
 //! it reaches the entry, so a short one cannot be delivered from the node.
 
 use super::*;
-use crate::noise::HANDSHAKE_MSG2_SIZE;
-use crate::{Identity, PeerIdentity};
+use crate::Identity;
+use fips_core::identity::PeerIdentity;
+use fips_core::noise::HANDSHAKE_MSG2_SIZE;
 
 fn make_peer_identity() -> PeerIdentity {
     let identity = Identity::generate();

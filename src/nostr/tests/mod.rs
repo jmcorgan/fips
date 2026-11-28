@@ -36,8 +36,8 @@ use super::{
     ADVERT_IDENTIFIER, ADVERT_KIND, ADVERT_VERSION, OverlayAdvert, OverlayEndpointAdvert,
     OverlayTransportKind, PunchHint, PunchPacketKind, TraversalAddress,
 };
-use crate::NodeAddr;
-use crate::utils::onlink::OnLinkPrefixes;
+use fips_core::identity::NodeAddr;
+use fips_core::utils::onlink::OnLinkPrefixes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NatType {
@@ -1286,10 +1286,10 @@ fn an_honest_dual_stack_offer_fills_no_more_than_the_target_cap() {
 
 /// A driver holding one adopted bootstrap transport (id 7) that reached
 /// `peer` at 198.51.100.7:4000.
-fn driver_with_bootstrap(peer: &crate::PeerIdentity) -> super::RendezvousDriver {
+fn driver_with_bootstrap(peer: &fips_core::identity::PeerIdentity) -> super::RendezvousDriver {
     let mut driver = super::RendezvousDriver::default();
     driver.insert_bootstrap_transport(
-        crate::transport::TransportId::new(7),
+        fips_core::transport::TransportId::new(7),
         peer.npub(),
         *peer.node_addr(),
         "198.51.100.7:4000".parse().unwrap(),
@@ -1300,15 +1300,15 @@ fn driver_with_bootstrap(peer: &crate::PeerIdentity) -> super::RendezvousDriver 
 #[test]
 fn mismatch_evidence_names_the_traversed_peer_only_for_its_own_address_before_a_link() {
     use super::MismatchEvidence;
-    let peer = crate::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
+    let peer = fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
     let driver = driver_with_bootstrap(&peer);
-    let t7 = crate::transport::TransportId::new(7);
+    let t7 = fips_core::transport::TransportId::new(7);
     let unlinked = |_: &NodeAddr| false;
     let npub = peer.npub();
 
     assert_eq!(
         driver.mismatch_evidence(
-            &crate::transport::TransportId::new(8),
+            &fips_core::transport::TransportId::new(8),
             Some(endpoint("198.51.100.7:4000")),
             unlinked
         ),
@@ -1345,10 +1345,11 @@ fn mismatch_evidence_names_the_traversed_peer_only_for_its_own_address_before_a_
 #[test]
 fn note_linked_bootstraps_keeps_refusing_after_the_link_drops() {
     use super::MismatchEvidence;
-    let peer = crate::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let other = crate::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
+    let peer = fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
+    let other =
+        fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
     let mut driver = driver_with_bootstrap(&peer);
-    let t7 = crate::transport::TransportId::new(7);
+    let t7 = fips_core::transport::TransportId::new(7);
 
     // A link to some other node latches nothing.
     driver.note_linked_bootstraps(|addr| addr == other.node_addr());
@@ -2286,7 +2287,7 @@ async fn cached_endpoints_parses_the_npub_as_the_cache_read_did() {
 #[tokio::test]
 async fn an_upper_case_configured_npub_resolves_its_cached_advert() {
     let runtime = NostrRendezvous::new_for_test();
-    let npub = crate::encode_npub(&crate::Identity::generate().pubkey());
+    let npub = fips_core::identity::encode_npub(&crate::Identity::generate().pubkey());
     let endpoint = OverlayEndpointAdvert {
         transport: OverlayTransportKind::Udp,
         addr: "203.0.113.7:2121".to_string(),

@@ -63,7 +63,7 @@ pub(crate) const REKEY_JITTER_SECS: i64 = 15;
 /// builders, the timeout and probe handlers), and the control read handle
 /// reaches it as `crate::node::TICK`.
 pub(crate) const TICK: std::time::Duration = std::time::Duration::from_secs(1);
-use crate::cache::{CoordCache, Funding, Placed};
+use crate::cache::CoordCache;
 use crate::hosts::HostMap;
 use crate::ipv6tun::tun::{TunError, TunOutboundTx, TunState, TunTx};
 use crate::node::session::SessionEntry;
@@ -88,13 +88,14 @@ use crate::transport::nym::NymTransport;
 use crate::transport::tcp::TcpTransport;
 use crate::transport::tor::TorTransport;
 use crate::transport::udp::UdpTransport;
-use crate::transport::{
-    Lane, Link, LinkDirection, LinkId, PacketRx, PacketTx, TransportAddr, TransportError,
-    TransportHandle, TransportId,
-};
+use crate::transport::{Lane, Link, PacketRx, PacketTx, TransportError, TransportHandle};
 use crate::utils::index::IndexAllocator;
-use crate::{Config, ConfigError, Identity, IdentityError, NodeAddr, PeerIdentity, TreeCoordinate};
+use crate::{Config, ConfigError, Identity};
+use fips_core::cache::{Funding, Placed};
+use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
+use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
+use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use rand::Rng;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
@@ -599,7 +600,7 @@ pub struct Node {
     /// describes: `path_mtu_lookup_release` drops both together, and peer
     /// removal is one of its callers, so a peer that never comes back leaves
     /// nothing behind.
-    path_mtu_seeded_by: HashMap<crate::Ipv6Address, TransportId>,
+    path_mtu_seeded_by: HashMap<fips_core::identity::Ipv6Address, TransportId>,
     /// The embedder's wake-up for the medium-change detector, handed out by
     /// [`Node::netmon_trigger`] and into the detector at `start()`. Always
     /// allocated so the trigger works whenever it is fetched.
@@ -954,7 +955,7 @@ pub struct Node {
 /// since both are read once here at construction.
 fn build_msg1_rate_limiter(config: &Config) -> HandshakeRateLimiter {
     let rl = &config.node.rate_limit;
-    let (derived_burst, derived_rate) = rate_limit::derive_established_bucket(
+    let (derived_burst, derived_rate) = fips_core::node::rate_limit::derive_established_bucket(
         config.node.limits.max_peers,
         config.node.rekey.after_secs,
         rl.handshake_max_resends,
@@ -982,7 +983,7 @@ fn build_msg1_rate_limiter(config: &Config) -> HandshakeRateLimiter {
 /// the per-link bucket has to cover.
 fn build_setup_rate_limiter(config: &Config) -> SessionSetupRateLimiter {
     let rl = &config.node.rate_limit;
-    let established = rate_limit::derive_established_bucket(
+    let established = fips_core::node::rate_limit::derive_established_bucket(
         config.node.limits.max_peers,
         config.node.rekey.after_secs,
         rl.handshake_max_resends,
@@ -2068,7 +2069,7 @@ impl Node {
             peers_with_mmp.iter().sum::<f64>() / peers_with_mmp.len() as f64
         };
 
-        let snap = stats_history::Snapshot {
+        let snap = fips_core::node::stats_history::Snapshot {
             mesh_size: self.estimated_mesh_size,
             tree_depth: self.tree_state.my_coords().depth() as u32,
             peer_count: self.peers.len() as u64,
@@ -2294,7 +2295,7 @@ impl Node {
         for (addr, pubkey, _last_seen) in self.identity_cache_iter() {
             if addr == root_addr {
                 let (xonly, _parity) = pubkey.x_only_public_key();
-                return Some(crate::identity::encode_npub(&xonly));
+                return Some(fips_core::identity::encode_npub(&xonly));
             }
         }
         None
@@ -2480,10 +2481,10 @@ impl Node {
             .identity_cache_iter()
             .map(|(node_addr, pubkey, last_seen_ms)| {
                 let (xonly, _parity) = pubkey.x_only_public_key();
-                let fips_addr = crate::identity::Ipv6Address::from_node_addr(node_addr);
+                let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(node_addr);
                 snap::IdentityRow {
                     node_addr: *node_addr,
-                    npub: crate::identity::encode_npub(&xonly),
+                    npub: fips_core::identity::encode_npub(&xonly),
                     display_name: self.peer_display_name(node_addr),
                     ipv6_addr: format!("{}", fips_addr),
                     last_seen_ms,
@@ -2712,7 +2713,7 @@ impl Node {
                     last_activity_ms: entry.last_activity().wall_ms(),
                     npub: entry
                         .peer_key()
-                        .map(|key| crate::identity::encode_npub(&key)),
+                        .map(|key| fips_core::identity::encode_npub(&key)),
                     identity: entry.identity_status(),
                     stats: snap::SessionStats {
                         packets_sent: pkts_tx,
@@ -3346,7 +3347,7 @@ impl Node {
     /// The data plane counts a link's authenticated traffic on the peer that
     /// owns it (`ActivePeer::link_stats_mut`), not on the `Link` record, so a
     /// link still in handshake has no entry here.
-    pub(crate) fn link_counters(&self) -> HashMap<LinkId, &crate::transport::LinkStats> {
+    pub(crate) fn link_counters(&self) -> HashMap<LinkId, &fips_core::transport::LinkStats> {
         self.peers
             .values()
             .map(|p| (p.link_id(), p.link_stats()))
@@ -3471,7 +3472,7 @@ impl Node {
             peer,
             msg1: msg1.unwrap_or_default(),
             lease: lease.unwrap_or_else(|| {
-                let index = crate::utils::index::SessionIndex::new(key.1);
+                let index = fips_core::utils::index::SessionIndex::new(key.1);
                 if !self.index_allocator.is_allocated(index) {
                     self.index_allocator
                         .reserve(index)
@@ -3708,17 +3709,6 @@ impl Node {
         self.peers.keys()
     }
 
-    /// Iterate over peers that can send traffic: every active peer, the same
-    /// peers as [`Self::peers`].
-    pub fn sendable_peers(&self) -> impl Iterator<Item = &ActivePeer> {
-        self.peers.values()
-    }
-
-    /// Number of peers that can send traffic, the same as [`Self::peer_count`].
-    pub fn sendable_peer_count(&self) -> usize {
-        self.peers.len()
-    }
-
     // === End-to-End Sessions ===
 
     /// Get a session by remote NodeAddr.
@@ -3760,7 +3750,10 @@ impl Node {
 
     /// Read the path MTU stored for a destination Ipv6Address.
     #[cfg(test)]
-    pub(crate) fn path_mtu_lookup_get(&self, fips_addr: &crate::Ipv6Address) -> Option<u16> {
+    pub(crate) fn path_mtu_lookup_get(
+        &self,
+        fips_addr: &fips_core::identity::Ipv6Address,
+    ) -> Option<u16> {
         self.path_mtu_lookup.get(fips_addr).map(|e| e.mtu)
     }
 
@@ -3768,7 +3761,7 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_entry(
         &self,
-        fips_addr: &crate::Ipv6Address,
+        fips_addr: &fips_core::identity::Ipv6Address,
     ) -> Option<crate::node::path_mtu::PathMtuEntry> {
         self.path_mtu_lookup.get(fips_addr).copied()
     }
@@ -3793,7 +3786,11 @@ impl Node {
     /// the mercy of the expiry pass. Use `path_mtu_lookup_learn` for the
     /// discovery-carrier shape.
     #[cfg(test)]
-    pub(crate) fn path_mtu_lookup_insert(&mut self, fips_addr: crate::Ipv6Address, mtu: u16) {
+    pub(crate) fn path_mtu_lookup_insert(
+        &mut self,
+        fips_addr: fips_core::identity::Ipv6Address,
+        mtu: u16,
+    ) {
         self.path_mtu_lookup
             .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(mtu));
     }
@@ -3803,7 +3800,7 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_learn(
         &mut self,
-        fips_addr: crate::Ipv6Address,
+        fips_addr: fips_core::identity::Ipv6Address,
         mtu: u16,
         at_ms: u64,
     ) {
@@ -3853,7 +3850,7 @@ impl Node {
             mmp.path_mtu.reset_source_mtu();
         }
 
-        let fips_addr = crate::Ipv6Address::from_node_addr(addr);
+        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(addr);
         if self.path_mtu_lookup.remove(&fips_addr).is_some() {
             tracing::debug!(
                 dest = %self.peer_display_name(addr),
@@ -4743,7 +4740,7 @@ impl Node {
                     // forwarding path relies on this error to signal
                     // MtuExceeded back to the source.
                     let wire_capacity =
-                        ESTABLISHED_HEADER_SIZE + inner_len + crate::noise::TAG_SIZE;
+                        ESTABLISHED_HEADER_SIZE + inner_len + fips_core::noise::TAG_SIZE;
                     let udp_mtu = transport.mtu();
                     if wire_capacity > udp_mtu as usize {
                         udp.stats().record_mtu_exceeded();
@@ -4837,14 +4834,14 @@ impl Node {
         // the link's rekey machine reserves. A plaintext too large to seal
         // is refused before a counter is taken.
         let size = inner_plaintext.len();
-        if size > crate::noise::MAX_MESSAGE_SIZE - crate::noise::TAG_SIZE {
+        if size > fips_core::noise::MAX_MESSAGE_SIZE - fips_core::noise::TAG_SIZE {
             return Err(NodeError::SendFailed {
                 node_addr: *node_addr,
                 reason: format!(
                     "encryption failed: {}",
-                    crate::noise::NoiseError::MessageTooLarge {
+                    fips_core::noise::NoiseError::MessageTooLarge {
                         size,
-                        max: crate::noise::MAX_MESSAGE_SIZE - crate::noise::TAG_SIZE,
+                        max: fips_core::noise::MAX_MESSAGE_SIZE - fips_core::noise::TAG_SIZE,
                     }
                 ),
             });
@@ -4970,8 +4967,8 @@ impl Node {
 /// refuses to seal: the send counter spent, or no session to seal under.
 pub(crate) fn link_seal_error(
     refusal: fips_core::proto::rekey::SealRefusal,
-) -> crate::noise::NoiseError {
-    use crate::noise::NoiseError;
+) -> fips_core::noise::NoiseError {
+    use fips_core::noise::NoiseError;
     match refusal {
         fips_core::proto::rekey::SealRefusal::Exhausted => NoiseError::NonceOverflow,
         fips_core::proto::rekey::SealRefusal::NotEstablished
@@ -5123,7 +5120,7 @@ pub(crate) struct HandshakeSeed {
     transport_id: Option<TransportId>,
     source_addr: Option<TransportAddr>,
     our_index: Option<fips_core::proto::rekey::IndexLease>,
-    their_index: Option<crate::utils::index::SessionIndex>,
+    their_index: Option<fips_core::utils::index::SessionIndex>,
 }
 
 #[cfg(test)]
@@ -5173,7 +5170,7 @@ impl HandshakeSeed {
         self
     }
 
-    pub(crate) fn with_their_index(mut self, index: crate::utils::index::SessionIndex) -> Self {
+    pub(crate) fn with_their_index(mut self, index: fips_core::utils::index::SessionIndex) -> Self {
         self.their_index = Some(index);
         self
     }

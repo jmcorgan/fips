@@ -349,7 +349,7 @@ async fn chartest_a_ble_peer_moved_by_its_frames_keeps_the_path_mtu_of_its_first
     drain_all_packets(&mut nodes, false).await;
     let n0 = *nodes[0].node.node_addr();
     let n1 = *nodes[1].node.node_addr();
-    let fips0 = crate::Ipv6Address::from_node_addr(&n0);
+    let fips0 = fips_core::identity::Ipv6Address::from_node_addr(&n0);
     let tid1 = nodes[1].transport_id;
     let (seeded, l1_mtu, l2_mtu) = {
         let handle = nodes[1]

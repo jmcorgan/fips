@@ -330,7 +330,7 @@ pub(super) async fn dial_at(
 
     let our_index_lease =
         fips_core::proto::rekey::allocate(&mut initiator.node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_index_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_index_lease.index());
     initiator
         .node
         .seed_handshake(

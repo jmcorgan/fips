@@ -28,7 +28,8 @@ use crate::config::{EthernetConfig, PeerConfig, UdpConfig};
 use crate::peer::ActivePeer;
 use crate::transport::ethernet::EthernetTransport;
 use crate::transport::udp::UdpTransport;
-use crate::transport::{TransportHandle, TransportId, packet_channel};
+use crate::transport::{TransportHandle, packet_channel};
+use fips_core::transport::TransportId;
 use std::time::Instant;
 
 const ETHERTYPE: u16 = 0x2121;

@@ -10,7 +10,9 @@
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use fips::{CoordCache, NodeAddr, TreeCoordinate};
+use fips::CoordCache;
+use fips_core::identity::NodeAddr;
+use fips_core::proto::stp::TreeCoordinate;
 
 fn addr(seed: &mut u64) -> NodeAddr {
     let mut bytes = [0u8; 16];

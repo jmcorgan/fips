@@ -78,7 +78,7 @@ pub(super) fn dial_of_its_own(node: &mut Node, peer: &NodeAddr) {
             id,
             spare.transport,
             TransportAddr::from_string("spare:3"),
-            crate::transport::LinkDirection::Outbound,
+            fips_core::transport::LinkDirection::Outbound,
             Duration::from_millis(50),
         ),
     );

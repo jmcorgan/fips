@@ -17,9 +17,9 @@ use crate::proto::lookup::{
 use crate::proto::probe::LookupOutcomeKind;
 use crate::proto::stp::TreeState;
 use crate::time::HostClock;
-use crate::transport::{TransportAddr, TransportId};
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
 use fips_core::time::Clock as _;
+use fips_core::transport::{TransportAddr, TransportId};
 use std::collections::HashMap;
 use tracing::{debug, info, trace, warn};
 
@@ -465,7 +465,7 @@ impl Node {
                     }
                     // Mirror path_mtu into the Ipv6Address-keyed lookup map, which
                     // publishes it to the IPv6 adapter's TCP MSS clamp.
-                    let fips_addr = crate::Ipv6Address::from_node_addr(&target);
+                    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&target);
                     match self.path_mtu_lookup.get(&fips_addr).copied() {
                         Some(existing) if !should_apply_path_mtu(Some(existing.mtu), path_mtu) => {
                             // Keep the tighter learned value; never loosen
@@ -1099,7 +1099,7 @@ impl Node {
                  will not work until the link or the transport's mtu setting changes"
             );
         }
-        let fips_addr = crate::Ipv6Address::from_node_addr(peer_addr);
+        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(peer_addr);
         // Only a *prior seed from another transport* proves the peer has
         // moved. With no prior seed the existing value came from discovery or
         // reactive learning about the path we are seeding now, so the

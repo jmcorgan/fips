@@ -25,13 +25,14 @@ pub use crate::transport::presence::{AbsencePolicy, Presence};
 pub use addr::parse_mac_string;
 
 use super::{
-    DiscoveredPeer, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportAddr, TransportError,
-    TransportId, TransportPresence, TransportState, TransportType,
+    DiscoveredPeer, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportError,
+    TransportPresence, TransportState, TransportType,
 };
 use crate::config::EthernetConfig;
 use crate::transport::medium;
 use crate::transport::presence::{ABSENCE_ERROR_AFTER, ChurnGuard, PresenceState, bind_backoff};
 use crate::transport::watcher::LinkWatcher;
+use fips_core::transport::{TransportAddr, TransportId};
 use io::{
     AsyncPacketSocket, ETHERNET_BROADCAST, PacketSocket, interface_present, interface_present_probe,
 };

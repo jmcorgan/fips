@@ -282,7 +282,7 @@ async fn reports_over_two_different_links_demote_a_verified_entry_and_a_followin
             .coord_cache()
             .get_entry(&fx.dest)
             .map(|e| e.source()),
-        Some(crate::cache::CoordSource::Hint)
+        Some(fips_core::cache::CoordSource::Hint)
     );
     assert_eq!(
         fx.next_hop(),
@@ -310,7 +310,7 @@ async fn reports_over_two_different_links_demote_a_verified_entry_and_a_followin
 /// any hint.
 #[tokio::test]
 async fn on_a_single_link_node_only_the_verification_age_bounds_a_verified_entry() {
-    use crate::cache::VERIFIED_TTL_MS;
+    use fips_core::cache::VERIFIED_TTL_MS;
 
     // V - P1, and V holds a session with a destination beyond P1.
     let mut nodes = run_tree_test(2, &[(V, P1)], false).await;
@@ -410,11 +410,11 @@ async fn a_path_broken_removes_a_verified_entry_whose_verification_has_aged_out(
     let cache = fx.nodes[V].node.coord_cache_mut();
     // A TTL long enough that the entry is still live when its verification
     // is not, so the removal below is the handler's and not expiry's.
-    cache.set_default_ttl_ms(4 * crate::cache::VERIFIED_TTL_MS);
+    cache.set_default_ttl_ms(4 * fips_core::cache::VERIFIED_TTL_MS);
     cache.insert_verified(
         dest,
         real,
-        wall_ms() - crate::cache::VERIFIED_TTL_MS - 1_000,
+        wall_ms() - fips_core::cache::VERIFIED_TTL_MS - 1_000,
     );
     assert_eq!(
         fx.entry().map(|(_, verified)| verified),
@@ -464,7 +464,7 @@ async fn a_kept_entry_keeps_its_path_mtu_when_the_release_is_rate_limited() {
     let dest = fx.dest;
     let real = fx.real.clone();
     let p2 = fx.p2;
-    let fips = crate::Ipv6Address::from_node_addr(&dest);
+    let fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     // The first report spends the release budget for this destination.
     fx.path_broken(make_node_addr(0xB1), p2).await;

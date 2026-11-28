@@ -14,11 +14,11 @@ use super::establish_chartests::{
 };
 use super::*;
 use crate::config::UdpConfig;
-use crate::noise::NoiseSession;
 use crate::proto::fmp::wire::{build_msg1, build_msg2};
 use crate::testutil::{LogCapture, capture_logs_scoped, log_field};
 use crate::transport::udp::UdpTransport;
 use crate::transport::{PacketRx, TransportHandle, packet_channel};
+use fips_core::noise::NoiseSession;
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 
@@ -655,7 +655,7 @@ async fn dial(from: &mut Side, to: &Side) -> (Vec<u8>, SessionIndex) {
     let link_id = from.node.allocate_link_id();
     let our_index_lease =
         fips_core::proto::rekey::allocate(&mut from.node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_index_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_index_lease.index());
     from.node
         .seed_handshake(
             HandshakeSeed::outbound(link_id, target, 1000)

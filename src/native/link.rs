@@ -10,7 +10,7 @@
 //! waiting.
 
 use super::registry::{Arrival, Datagram, Delivery, DropCause, FlowKey, Registry, RegistryError};
-use crate::identity::NodeAddr;
+use fips_core::identity::NodeAddr;
 use secp256k1::XOnlyPublicKey;
 use tokio::sync::{mpsc, oneshot};
 use tracing::trace;

@@ -204,7 +204,7 @@ impl NostrRendezvous {
         let signer = NodeSigner::new(SecretKey::from(secret));
         secret.non_secure_erase();
         our_keypair.non_secure_erase();
-        let npub = crate::encode_npub(&identity.pubkey());
+        let npub = fips_core::identity::encode_npub(&identity.pubkey());
 
         let (inbox, inbox_rx) = mpsc::unbounded_channel();
         let (router, signals) = SignalRouter::new();
@@ -259,7 +259,7 @@ impl NostrRendezvous {
             event_rx: Mutex::new(event_rx),
             protocol_mismatch_cooldown_secs,
             #[cfg(test)]
-            npub: crate::encode_npub(&identity.pubkey()),
+            npub: fips_core::identity::encode_npub(&identity.pubkey()),
             #[cfg(test)]
             event_tx,
             #[cfg(test)]

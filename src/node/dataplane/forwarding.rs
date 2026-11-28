@@ -7,8 +7,6 @@
 //! addressed to this node, the transit hop-limit drop, the forward, or the
 //! error signal generated on routing failure.
 
-use crate::NodeAddr;
-use crate::cache::Funding;
 use crate::node::reject::ForwardingReject;
 use crate::node::{Node, NodeError, NodeRoutingView};
 use crate::proto::fsp::wire::{
@@ -19,6 +17,8 @@ use crate::proto::fsp::{SessionAck, SessionSetup};
 use crate::proto::link::{SessionDatagram, SessionDatagramRef};
 use crate::proto::routing::{DropReason, LimitVerdict, NextHop, RouteAction, RouteOutcome};
 use crate::proto::stp::TreeCoordinate;
+use fips_core::cache::Funding;
+use fips_core::identity::NodeAddr;
 use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 

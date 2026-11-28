@@ -9,10 +9,10 @@ use super::*;
 use crate::node::tests::spanning_tree::{
     TestNode, cleanup_nodes, initiate_handshake, make_test_node, process_available_packets,
 };
-use crate::noise::HANDSHAKE_MSG2_SIZE;
 use crate::proto::fmp::wire::{Msg1Header, build_msg2};
 use crate::transport::ReceivedPacket;
-use crate::utils::index::SessionIndex;
+use fips_core::noise::HANDSHAKE_MSG2_SIZE;
+use fips_core::utils::index::SessionIndex;
 
 /// Deliver queued packets until a round moves none, at most 50 rounds.
 async fn pump_until_quiet(nodes: &mut [TestNode]) {

@@ -53,7 +53,7 @@ async fn rekey_from(mp: Multipath, workers: bool, probing: bool) {
             .get_peer(&a)
             .map(|p| p.path_match(tid, &new));
         assert!(
-            matches!(held, Some(crate::peer::Match::Unproven)),
+            matches!(held, Some(fips_core::proto::path::Match::Unproven)),
             "precondition: B holds A's next address as a path it has not proven: {held:?}"
         );
         pair.deliver_to_a(&new);

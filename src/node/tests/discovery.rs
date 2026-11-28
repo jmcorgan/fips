@@ -91,7 +91,7 @@ async fn test_request_ttl_zero_not_forwarded() {
 /// handler correlates against this, so a unit test that hands the handler a
 /// response without it is testing the correlation gate rather than whatever
 /// it names.
-fn seed_pending_lookup(node: &mut Node, target: crate::NodeAddr, request_id: u64) {
+fn seed_pending_lookup(node: &mut Node, target: fips_core::identity::NodeAddr, request_id: u64) {
     node.lookup
         .pending_lookups
         .entry(target)
@@ -643,7 +643,10 @@ use crate::proto::lookup::{MAX_RECENT_LOOKUP_REQUESTS, MIN_RECENT_PER_PEER};
 /// Encode a LookupRequest for `target` carrying `request_id`, ready for
 /// `handle_lookup_request` (which is handed the payload without the
 /// msg_type byte).
-pub(super) fn lookup_request_payload(request_id: u64, target: &crate::NodeAddr) -> Vec<u8> {
+pub(super) fn lookup_request_payload(
+    request_id: u64,
+    target: &fips_core::identity::NodeAddr,
+) -> Vec<u8> {
     let origin = make_node_addr(0xCC);
     let coords = TreeCoordinate::from_addrs(vec![origin, make_node_addr(0)]).unwrap();
     LookupRequest::new(request_id, *target, origin, coords, 5, 0).encode()[1..].to_vec()
@@ -652,7 +655,7 @@ pub(super) fn lookup_request_payload(request_id: u64, target: &crate::NodeAddr) 
 /// Deliver `count` distinct requests from `from`, ids starting at `first_id`.
 pub(super) async fn flood_requests(
     node: &mut Node,
-    from: &crate::NodeAddr,
+    from: &fips_core::identity::NodeAddr,
     first_id: u64,
     count: u64,
 ) {
@@ -665,12 +668,12 @@ pub(super) async fn flood_requests(
 
 /// Register `count` peers so the per-peer share of the dedup cache is the
 /// floor rather than the whole cache, and return their addresses.
-pub(super) fn register_peers(node: &mut Node, count: usize) -> Vec<crate::NodeAddr> {
+pub(super) fn register_peers(node: &mut Node, count: usize) -> Vec<fips_core::identity::NodeAddr> {
     (0..count)
         .map(|i| {
             let identity = Identity::generate();
             let addr = *identity.node_addr();
-            let peer_identity = crate::PeerIdentity::from_pubkey(identity.pubkey());
+            let peer_identity = fips_core::identity::PeerIdentity::from_pubkey(identity.pubkey());
             node.peers.raw().insert(
                 addr,
                 ActivePeer::new(peer_identity, LinkId::new(i as u64), 0),
@@ -1446,7 +1449,7 @@ async fn test_originator_ignores_sub_floor_path_mtu_but_still_caches_coords() {
 
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
 
@@ -1515,7 +1518,7 @@ async fn test_actionable_lookup_response_path_mtu_does_not_bump_below_floor_coun
 
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
 
@@ -1566,7 +1569,7 @@ async fn test_originator_lookup_response_keeps_tighter_path_mtu_lookup() {
     node.register_identity(target, target_identity.pubkey_full());
 
     // Pre-seed a tighter value, as if a reactive signal already narrowed it.
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     node.path_mtu_lookup_insert(target_fips, 1280);
 
     seed_pending_lookup(&mut node, target, 800);
@@ -1597,10 +1600,14 @@ fn make_verified_lookup_response(
     node: &mut Node,
     request_id: u64,
     path_mtu: u16,
-) -> (crate::NodeAddr, crate::Ipv6Address, Vec<u8>) {
+) -> (
+    fips_core::identity::NodeAddr,
+    fips_core::identity::Ipv6Address,
+    Vec<u8>,
+) {
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
 
@@ -1717,7 +1724,7 @@ async fn test_a_later_solicited_response_of_the_same_path_mtu_keeps_the_learn_ti
 
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
     node.register_identity(target, target_identity.pubkey_full());
@@ -1778,7 +1785,7 @@ async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {
     use crate::config::NostrRendezvousPolicy;
     use crate::nostr::{NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind};
     use crate::peer::ActivePeer;
-    use crate::transport::LinkId;
+    use fips_core::transport::LinkId;
     use std::sync::Arc;
 
     // Build node with open-discovery enabled.
@@ -1790,9 +1797,10 @@ async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {
     // Identity of an already-connected peer; insert into node.peers
     // so the sweep's `self.peers.contains_key(&node_addr)` filter fires.
     let connected_identity = crate::Identity::generate();
-    let connected_npub = crate::encode_npub(&connected_identity.pubkey());
+    let connected_npub = fips_core::identity::encode_npub(&connected_identity.pubkey());
     let connected_node_addr = *connected_identity.node_addr();
-    let connected_peer_identity = crate::PeerIdentity::from_pubkey(connected_identity.pubkey());
+    let connected_peer_identity =
+        fips_core::identity::PeerIdentity::from_pubkey(connected_identity.pubkey());
     node.peers.raw().insert(
         connected_node_addr,
         ActivePeer::new(connected_peer_identity, LinkId::new(1), 1_000),
@@ -1800,11 +1808,11 @@ async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {
 
     // Eligible peer: fresh identity not in node.peers / retry_pending.
     let eligible_identity = crate::Identity::generate();
-    let eligible_npub = crate::encode_npub(&eligible_identity.pubkey());
+    let eligible_npub = fips_core::identity::encode_npub(&eligible_identity.pubkey());
     let eligible_node_addr = *eligible_identity.node_addr();
 
     // Self filter: advert authored by node's own identity.
-    let self_npub = crate::encode_npub(&node.identity().pubkey());
+    let self_npub = fips_core::identity::encode_npub(&node.identity().pubkey());
     let self_node_addr = *node.identity().node_addr();
 
     // Build a NostrRendezvous test instance and inject the three adverts.
@@ -1889,7 +1897,7 @@ async fn the_open_discovery_sweep_queues_an_advert_s_addresses_in_order_from_pri
     node.supervisor.state = crate::node::NodeState::Running;
 
     let peer = crate::Identity::generate();
-    let peer_npub = crate::encode_npub(&peer.pubkey());
+    let peer_npub = fips_core::identity::encode_npub(&peer.pubkey());
     let peer_node_addr = *peer.node_addr();
     let endpoint = |transport, addr: &str| OverlayEndpointAdvert {
         transport,
@@ -1965,9 +1973,11 @@ fn the_startup_sweep_age_filter_measures_advert_age_on_the_wall_clock() {
 
     let wall_ms = crate::time::wall_ms();
     let wall_secs = wall_ms / 1000;
-    let fresh = crate::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let stale = crate::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let advert = |peer: &crate::PeerIdentity, age_secs: u64| OverlayRow {
+    let fresh =
+        fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
+    let stale =
+        fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
+    let advert = |peer: &fips_core::identity::PeerIdentity, age_secs: u64| OverlayRow {
         npub: peer.npub(),
         addresses: vec![
             PeerAddress::with_priority("udp", "203.0.113.7:2121", 120).with_seen_at_ms(wall_ms),
@@ -2054,7 +2064,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     use crate::peer::ActivePeer;
     use crate::proto::bloom::BloomFilter;
     use crate::proto::lookup::PendingLookup;
-    use crate::transport::LinkId;
+    use fips_core::transport::LinkId;
     use std::sync::mpsc;
 
     let mut node = make_node();
@@ -2084,7 +2094,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // machine bookkeeping we want to test runs to completion either way.
     let peer_identity_full = Identity::generate();
     let peer_addr = *peer_identity_full.node_addr();
-    let peer_identity = crate::PeerIdentity::from_pubkey(peer_identity_full.pubkey());
+    let peer_identity = fips_core::identity::PeerIdentity::from_pubkey(peer_identity_full.pubkey());
     let mut peer = ActivePeer::new(peer_identity, LinkId::new(1), 0);
     let mut bloom = BloomFilter::new();
     bloom.insert(&target_addr);
@@ -2112,7 +2122,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     ipv6_pkt[8] = 0xfd;
     ipv6_pkt[23] = 0x01;
     // dst = target's IPv6 representation (not strictly required, just non-multicast)
-    let target_ipv6 = crate::Ipv6Address::from_node_addr(&target_addr).to_ipv6();
+    let target_ipv6 = fips_core::identity::Ipv6Address::from_node_addr(&target_addr).to_ipv6();
     ipv6_pkt[24..40].copy_from_slice(&target_ipv6.octets());
     node.test_hold(
         target_addr,
@@ -2761,9 +2771,9 @@ pub(super) fn tun_packet(node: &Node, dest: &NodeAddr) -> Vec<u8> {
     pkt[0] = 0x60;
     pkt[6] = 17;
     pkt[7] = 64;
-    let src_ipv6 = crate::Ipv6Address::from_node_addr(node.node_addr()).to_ipv6();
+    let src_ipv6 = fips_core::identity::Ipv6Address::from_node_addr(node.node_addr()).to_ipv6();
     pkt[8..24].copy_from_slice(&src_ipv6.octets());
-    let dest_ipv6 = crate::Ipv6Address::from_node_addr(dest).to_ipv6();
+    let dest_ipv6 = fips_core::identity::Ipv6Address::from_node_addr(dest).to_ipv6();
     pkt[24..40].copy_from_slice(&dest_ipv6.octets());
     pkt
 }
@@ -2804,10 +2814,10 @@ fn insert_filter_peer_as(
 ) -> NodeAddr {
     use crate::peer::ActivePeer;
     use crate::proto::bloom::BloomFilter;
-    use crate::transport::LinkId;
+    use fips_core::transport::LinkId;
 
     let peer_addr = *identity.node_addr();
-    let peer_identity = crate::PeerIdentity::from_pubkey(identity.pubkey());
+    let peer_identity = fips_core::identity::PeerIdentity::from_pubkey(identity.pubkey());
     let link = LinkId::new(node.peers.len() as u64 + 1);
     let mut peer = ActivePeer::new(peer_identity, link, 0);
     let mut bloom = BloomFilter::new();

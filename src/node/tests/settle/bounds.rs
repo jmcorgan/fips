@@ -11,8 +11,8 @@
 use super::super::spanning_tree::{TestNode, cleanup_nodes};
 use super::super::*;
 use super::{loopback_node, pump};
-use crate::noise::HANDSHAKE_MSG2_SIZE;
 use crate::proto::fmp::wire::{Msg1Header, Msg2Header, build_msg2};
+use fips_core::noise::HANDSHAKE_MSG2_SIZE;
 
 /// How many forged msg2s each test sends.
 const SPRAY: u64 = 1000;

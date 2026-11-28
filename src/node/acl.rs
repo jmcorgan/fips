@@ -12,8 +12,8 @@
 use crate::hosts::{DEFAULT_HOSTS_PATH, HostMap, HostMapReloader, file_mtime};
 use crate::node::reloadable::Reloadable;
 use crate::node::{Node, NodeError};
-use crate::transport::{TransportAddr, TransportId};
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::transport::{TransportAddr, TransportId};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;

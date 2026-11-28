@@ -51,7 +51,7 @@ impl TunNetns {
     /// the namespace, on a current-thread runtime of its own: create spawns
     /// its netlink connection, and the device is made in the calling
     /// thread's namespace.
-    fn create_as(&self, address: crate::Ipv6Address) -> Result<TunDevice, TunError> {
+    fn create_as(&self, address: fips_core::identity::Ipv6Address) -> Result<TunDevice, TunError> {
         crate::testutil::in_netns(&self.0, move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -189,7 +189,7 @@ impl TunNetns {
     /// A persistent `fipst0` that a node configured as `old` and then left
     /// without stopping, as a crash or `kill -9` leaves it: the TUN stays,
     /// and so do the node's address and its `fd00::/8` route.
-    fn leftover_persistent_tun(&self, old: crate::Ipv6Address) -> (u64, String) {
+    fn leftover_persistent_tun(&self, old: fips_core::identity::Ipv6Address) -> (u64, String) {
         crate::testutil::run_ok("ip", &["-n", &self.0, "tuntap", "add", NAME, "mode", "tun"]);
         let before = self.link().expect("the persistent TUN exists");
         drop(
@@ -212,7 +212,11 @@ impl TunNetns {
     /// Restart on a TUN `leftover_persistent_tun` left, as `new`: the TUN is
     /// reopened with the same index and carries exactly `new`'s address and
     /// one `fd00::/8` route.
-    fn assert_restart_reconfigures(&self, before: (u64, String), new: crate::Ipv6Address) {
+    fn assert_restart_reconfigures(
+        &self,
+        before: (u64, String),
+        new: fips_core::identity::Ipv6Address,
+    ) {
         let device = match self.create_as(new) {
             Ok(device) => device,
             Err(e) => panic!("restart after an unclean exit left no TUN: {e}"),
@@ -822,7 +826,7 @@ fn the_reader_clamps_a_syn_by_the_path_to_its_destination() {
 
 /// A packet of `len` bytes from `src` to `dst` that carries nothing (next
 /// header 59), so no clamp applies to it.
-fn bare(src: &crate::Ipv6Address, dst: &[u8; 16], len: usize) -> Vec<u8> {
+fn bare(src: &fips_core::identity::Ipv6Address, dst: &[u8; 16], len: usize) -> Vec<u8> {
     let mut packet = vec![0u8; len];
     packet[0] = 0x60;
     packet[4..6].copy_from_slice(&((len - 40) as u16).to_be_bytes());
@@ -837,7 +841,7 @@ fn bare(src: &crate::Ipv6Address, dst: &[u8; 16], len: usize) -> Vec<u8> {
 /// closed and a host path that knows `known`.
 fn continues(
     packet: &mut [u8],
-    ours: crate::Ipv6Address,
+    ours: fips_core::identity::Ipv6Address,
     known: crate::ipv6tun::link::PeerKey,
 ) -> bool {
     let (host, paths, _datagrams) = reader_host(known);

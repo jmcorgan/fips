@@ -74,13 +74,13 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use crate::PeerIdentity;
 use crate::config::{ConnectPolicy, PeerAddress, PeerConfig};
-use crate::identity::NodeAddr;
 use crate::node::NodeState;
 use crate::proto::fmp::backoff_ms;
 use crate::time::deadline;
-use crate::transport::{TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
+use fips_core::transport::{TransportAddr, TransportId};
 
 use super::lan::MAX_LAN_DIALS_IN_FLIGHT;
 use super::retry::{PeeringInstant, RetryState};

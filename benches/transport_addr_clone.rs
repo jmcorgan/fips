@@ -10,7 +10,7 @@ use std::sync::{Barrier, mpsc};
 use std::time::{Duration, Instant};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use fips::TransportAddr;
+use fips_core::transport::TransportAddr;
 
 const ADDRESS_BYTES: [usize; 3] = [6, 18, 58];
 

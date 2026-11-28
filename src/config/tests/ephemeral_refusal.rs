@@ -26,7 +26,7 @@ fn resolve_ephemeral(dir: &Path) -> Result<ResolvedIdentity, ConfigError> {
 
 /// A fresh secret key in bech32.
 fn new_nsec() -> String {
-    crate::encode_nsec(&Identity::generate().keypair().secret_key())
+    fips_core::identity::encode_nsec(&Identity::generate().keypair().secret_key())
 }
 
 /// The names in `dir`, sorted.
@@ -143,7 +143,7 @@ fn key_file_npub_names_the_key_in_an_ordinary_key_file() {
     let identity = Identity::generate();
     write_key_file(
         &key_path,
-        &crate::encode_nsec(&identity.keypair().secret_key()),
+        &fips_core::identity::encode_nsec(&identity.keypair().secret_key()),
     )
     .unwrap();
 

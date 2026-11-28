@@ -682,7 +682,7 @@ fn noise_bytes(len: usize) -> Vec<u8> {
 async fn a_transit_still_warms_from_a_session_setup_the_endpoint_discards() {
     let mut c = Chain::new().await;
     let setup = SessionSetup::new(c.coords(0), c.coords(2))
-        .with_handshake(noise_bytes(crate::noise::XK_HANDSHAKE_MSG1_SIZE))
+        .with_handshake(noise_bytes(fips_core::noise::XK_HANDSHAKE_MSG1_SIZE))
         .encode();
     let faulty = with_every_handshake_fault(&setup);
     c.assert_warms_from_both(setup, faulty, "SessionSetup")
@@ -694,7 +694,7 @@ async fn a_transit_still_warms_from_a_session_setup_the_endpoint_discards() {
 async fn a_transit_still_warms_from_a_session_ack_the_endpoint_discards() {
     let mut c = Chain::new().await;
     let ack = SessionAck::new(c.coords(0), c.coords(2))
-        .with_handshake(noise_bytes(crate::noise::XK_HANDSHAKE_MSG2_SIZE))
+        .with_handshake(noise_bytes(fips_core::noise::XK_HANDSHAKE_MSG2_SIZE))
         .encode();
     let faulty = with_every_handshake_fault(&ack);
     c.assert_warms_from_both(ack, faulty, "SessionAck").await;
@@ -707,7 +707,7 @@ async fn a_transit_still_warms_from_an_established_message_the_endpoint_discards
     // The faulty message sets a reserved prefix bit and states a
     // payload_len one more than its ciphertext less the tag.
     let message = |flags: u8, payload_len: u16| {
-        let ciphertext = noise_bytes(6 + crate::noise::TAG_SIZE);
+        let ciphertext = noise_bytes(6 + fips_core::noise::TAG_SIZE);
         let mut payload = build_fsp_header(7, flags, payload_len).to_vec();
         encode_coords(&c.coords(0), &mut payload);
         encode_coords(&c.coords(2), &mut payload);

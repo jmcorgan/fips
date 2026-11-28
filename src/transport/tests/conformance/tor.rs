@@ -4,10 +4,11 @@
 use super::*;
 use crate::config::{DirectoryServiceConfig, TcpConfig, TorConfig};
 use crate::testutil::wait_until;
+use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::tcp::TcpTransport;
 use crate::transport::tor::TorTransport;
-use crate::transport::{TransportId, packet_channel};
+use fips_core::transport::TransportId;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;

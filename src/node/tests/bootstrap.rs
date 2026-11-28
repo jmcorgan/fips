@@ -845,8 +845,8 @@ fn lan_event_on(addr: &str, interface: u32) -> crate::mdns::LanEvent {
 }
 
 /// 127.0.0.1/32 on interface [`LAN_TEST_IF`].
-pub(super) fn loopback_prefix() -> crate::utils::onlink::OnLinkPrefixes {
-    crate::utils::onlink::OnLinkPrefixes::from_indexed([(
+pub(super) fn loopback_prefix() -> fips_core::utils::onlink::OnLinkPrefixes {
+    fips_core::utils::onlink::OnLinkPrefixes::from_indexed([(
         "127.0.0.1".parse().unwrap(),
         32,
         Some(LAN_TEST_IF),
@@ -884,7 +884,7 @@ async fn an_off_link_lan_advert_is_not_dialled() {
 async fn a_lan_advert_naming_another_interfaces_prefix_is_not_dialled() {
     let mut node = lan_node().await;
     let before = node.connection_count();
-    let prefixes = crate::utils::onlink::OnLinkPrefixes::from_indexed([
+    let prefixes = fips_core::utils::onlink::OnLinkPrefixes::from_indexed([
         ("127.0.0.1".parse().unwrap(), 32, Some(1)),
         ("127.0.0.2".parse().unwrap(), 32, Some(2)),
     ]);
@@ -907,8 +907,8 @@ async fn a_lan_advert_naming_another_interfaces_prefix_is_not_dialled() {
 /// 127.0.0.0/8 on interface [`LAN_TEST_IF`], for tests that dial several
 /// loopback addresses.
 #[cfg(target_os = "linux")]
-fn loopback_net() -> crate::utils::onlink::OnLinkPrefixes {
-    crate::utils::onlink::OnLinkPrefixes::from_indexed([(
+fn loopback_net() -> fips_core::utils::onlink::OnLinkPrefixes {
+    fips_core::utils::onlink::OnLinkPrefixes::from_indexed([(
         "127.0.0.0".parse().unwrap(),
         8,
         Some(LAN_TEST_IF),
@@ -1034,7 +1034,7 @@ async fn the_lan_set_full_latch_is_released_on_ticks_with_no_mdns_events() {
     assert!(node.peering.lan.is_latched());
     node.peering
         .lan
-        .retain_on_link(&crate::utils::onlink::OnLinkPrefixes::default());
+        .retain_on_link(&fips_core::utils::onlink::OnLinkPrefixes::default());
     assert!(node.peering.lan.is_empty());
 
     let t = 1_000;
@@ -1097,7 +1097,7 @@ async fn a_failed_interface_read_keeps_held_lan_candidates_for_the_next_tick() {
     };
     node.peering.lan.offer(pair, &none, 0, &mut rng);
 
-    node.dial_pending_lan(&crate::utils::onlink::OnLinkPrefixes::failed())
+    node.dial_pending_lan(&fips_core::utils::onlink::OnLinkPrefixes::failed())
         .await;
     assert_eq!(node.peering.lan.len(), 1, "held candidate discarded");
     assert_eq!(node.connection_count(), before);

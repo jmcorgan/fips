@@ -74,9 +74,10 @@ use super::{
 use super::{tcp_dial, tcp_pair};
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2};
 use crate::proto::link::LinkMessageType;
+use crate::transport::TransportHandle;
 use crate::transport::loopback::LoopbackTransport;
-use crate::transport::{TransportHandle, TransportId};
 use fips_core::proto::rekey::Role;
+use fips_core::transport::TransportId;
 
 // ---------------------------------------------------------------------------
 // Copied private helpers
@@ -2129,7 +2130,10 @@ async fn second_path(nodes: &mut Vec<TestNode>, tid: TransportId, at: &Transport
         "precondition: no test mutator touched the third node's bundle"
     );
     assert!(
-        matches!(peer.path_match(tid, at), crate::peer::Match::Proven { .. }),
+        matches!(
+            peer.path_match(tid, at),
+            fips_core::proto::path::Match::Proven { .. }
+        ),
         "precondition: the third node's link holds a proven second path at {at}"
     );
 }
@@ -2170,7 +2174,7 @@ async fn a_crossing_retires_a_link_at_a_pair_another_links_second_path_holds_wit
     assert!(retired, "precondition: the link node 0 left is retired");
     assert_eq!(
         at_home,
-        Some(crate::peer::Match::None),
+        Some(fips_core::proto::path::Match::None),
         "precondition: the moved link holds no path at the pair it left"
     );
     assert!(

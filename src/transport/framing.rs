@@ -6,8 +6,8 @@
 //! This module is deliberately separate from any single transport so it can
 //! be shared by the stream-oriented transports (TCP, Tor, Nym).
 
-use crate::noise::TAG_SIZE;
 use crate::proto::fmp::wire;
+use fips_core::noise::TAG_SIZE;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// FMP phase values (low nibble of byte 0).

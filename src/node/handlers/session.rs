@@ -5,20 +5,17 @@
 //! SessionSetup (Noise XK msg1), SessionAck (msg2), SessionMsg3 (msg3),
 //! encrypted data, and error signals (CoordsRequired, PathBroken).
 
-use crate::NodeAddr;
 use crate::ipv6tun::lifecycle::Delivery;
 use crate::ipv6tun::link::{Deliver, PeerKey, Refusal};
 use crate::ipv6tun::mtu::mss_ceiling;
 use crate::ipv6tun::outbound;
 use crate::node::handlers::mmp::format_throughput;
 use crate::node::path_mtu::payload_limit;
-use crate::node::rate_limit::Msg1Class;
 use crate::node::reject::{RejectReason, SessionReject};
 use crate::node::session::{
     SealFailure, SessionClock, SessionEntry, SessionInstant, session_params,
 };
 use crate::node::{Node, NodeError};
-use crate::noise::{XK_HANDSHAKE_MSG1_SIZE, XK_HANDSHAKE_MSG2_SIZE, XK_HANDSHAKE_MSG3_SIZE};
 #[cfg(unix)]
 use crate::proto::fmp::wire::{
     ESTABLISHED_HEADER_SIZE, FLAG_KEY_EPOCH, FLAG_SP, build_established_header,
@@ -49,6 +46,9 @@ use crate::proto::routing::{CoordsRequired, MtuExceeded, PathBroken, RoutingSign
 use crate::proto::stp::{TreeCoordinate, coords_wire_size, encode_coords};
 #[cfg(unix)]
 use crate::transport::TransportHandle;
+use fips_core::identity::NodeAddr;
+use fips_core::node::rate_limit::Msg1Class;
+use fips_core::noise::{XK_HANDSHAKE_MSG1_SIZE, XK_HANDSHAKE_MSG2_SIZE, XK_HANDSHAKE_MSG3_SIZE};
 use fips_core::proto::rekey::{EpochTag, NodeKeys, Output, Params, Reason, Role};
 use fips_core::time::Clock as _;
 use secp256k1::PublicKey;
@@ -1327,7 +1327,9 @@ impl Node {
                         self.sessions
                             .get(&dest)
                             .and_then(SessionEntry::peer_key)
-                            .map(|xonly| crate::PeerIdentity::from_pubkey(xonly).short_npub())
+                            .map(|xonly| {
+                                fips_core::identity::PeerIdentity::from_pubkey(xonly).short_npub()
+                            })
                             .unwrap_or_default()
                     });
                     if let Some(mmp) = self.sessions.get_mut(&dest).and_then(|e| e.mmp_mut()) {
@@ -1665,7 +1667,7 @@ impl Node {
         // already tightened keep getting clamped by the staler discovery-
         // time value until a reactive MtuExceeded happens to fire. Keep the
         // tighter of existing-or-new — never loosen the clamp.
-        let fips_addr = crate::Ipv6Address::from_node_addr(src_addr);
+        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(src_addr);
         // Read existing, decide, and apply the write in one step on the
         // receive loop, so the keep-tighter update stays atomic.
         let prior = self.path_mtu_lookup.get(&fips_addr).copied();
@@ -2234,7 +2236,7 @@ impl Node {
         //
         // The admission gate above, not this block, is what restricts which
         // addresses can be written here.
-        let fips_addr = crate::Ipv6Address::from_node_addr(&msg.dest_addr);
+        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&msg.dest_addr);
         // The admission gate requires a session this node opened or one a
         // completion proved, so the destination's key is known either way.
         let peer_key = self
@@ -2742,7 +2744,7 @@ impl Node {
         // fsp_payload = [fsp_header][coords][fsp_plaintext][16-byte FSP tag]
         let link_plaintext_len =
             SESSION_DATAGRAM_HEADER_SIZE + FSP_HEADER_SIZE + coords_size + fsp.plaintext.len();
-        let fmp_inner_len = 4 + link_plaintext_len + crate::noise::TAG_SIZE;
+        let fmp_inner_len = 4 + link_plaintext_len + fips_core::noise::TAG_SIZE;
 
         // FMP counter + header (the AAD for the outer AEAD seal), with the
         // send key, from the link's rekey machine, which fixes them for the
@@ -2772,7 +2774,7 @@ impl Node {
         // Build the wire buffer once, in place. The two FSP/FMP tags
         // are appended by the worker after the seals — reserve their
         // capacity here so the worker doesn't have to re-grow.
-        let wire_capacity = ESTABLISHED_HEADER_SIZE + fmp_inner_len + crate::noise::TAG_SIZE;
+        let wire_capacity = ESTABLISHED_HEADER_SIZE + fmp_inner_len + fips_core::noise::TAG_SIZE;
         let mut wire_buf = Vec::with_capacity(wire_capacity);
         wire_buf.extend_from_slice(&fmp_header);
         wire_buf.extend_from_slice(&timestamp_ms.to_le_bytes());
@@ -2804,7 +2806,7 @@ impl Node {
         }
         self.metrics()
             .forwarding
-            .record_originated(link_plaintext_len + crate::noise::TAG_SIZE);
+            .record_originated(link_plaintext_len + fips_core::noise::TAG_SIZE);
 
         if let Some(entry) = self.sessions.get_mut(dest_addr) {
             entry.record_sent(send.payload.len());
@@ -2813,7 +2815,7 @@ impl Node {
                 mmp.sender.record_sent(
                     fsp.counter,
                     fsp.timestamp,
-                    fsp.plaintext.len() + crate::noise::TAG_SIZE,
+                    fsp.plaintext.len() + fips_core::noise::TAG_SIZE,
                 );
             }
             entry.touch(send.now);
@@ -2859,8 +2861,8 @@ impl Node {
     async fn send_refused_job_inline(
         &self,
         job: crate::node::encrypt_worker::FmpSendJob,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
         next_hop_addr: NodeAddr,
     ) {
         let wire = match job.seal_inline() {

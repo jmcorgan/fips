@@ -8,7 +8,6 @@
 //! link table's index is a cache of the core's link records, so it is
 //! rebuilt after every step.
 
-use crate::NodeAddr;
 use crate::node::Node;
 use crate::node::settle::exec::{By, Removed};
 use crate::peer::{ActivePeer, PeerInstant};
@@ -17,7 +16,8 @@ use crate::proto::settle::links::{LinkNo, Pair};
 use crate::proto::settle::output::Output;
 #[cfg(test)]
 use crate::proto::settle::table::Held;
-use crate::transport::{TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{TransportAddr, TransportId};
 
 /// The pair `peer` is at, as its link's transport and current address give
 /// it, or an empty address on transport 0 for a peer that has neither.
@@ -188,7 +188,7 @@ impl Node {
     pub(in crate::node) fn free_lease(&mut self, lease: crate::proto::rekey::IndexLease) {
         let _ = self
             .index_allocator
-            .free(crate::utils::index::SessionIndex::new(lease.release()));
+            .free(fips_core::utils::index::SessionIndex::new(lease.release()));
     }
 
     /// Tell the core the node gave up unfinished the dial or leg on its
@@ -198,7 +198,7 @@ impl Node {
     /// it held one, goes back to the allocator, and the connections the
     /// link's retirement leaves unused are returned for the caller to close.
     /// Nothing when the link has no record.
-    pub(in crate::node) fn give_up(&mut self, id: crate::transport::LinkId) -> Vec<Pair> {
+    pub(in crate::node) fn give_up(&mut self, id: fips_core::transport::LinkId) -> Vec<Pair> {
         let Some(link) = self.links.no(&id) else {
             return Vec::new();
         };

@@ -3,10 +3,12 @@
 //! Each function takes `&Node` and returns a `serde_json::Value`.
 //! Query logic is kept separate from socket handling.
 
-use crate::identity::{NodeAddr, PeerIdentity, encode_npub};
 use crate::node::Node;
-use crate::node::stats_history::{ALL_METRICS, ALL_PEER_METRICS, Granularity, Metric, PeerMetric};
 use crate::time::{HostClock, WallStamp};
+use fips_core::identity::{NodeAddr, PeerIdentity, encode_npub};
+use fips_core::node::stats_history::{
+    ALL_METRICS, ALL_PEER_METRICS, Granularity, Metric, PeerMetric,
+};
 use fips_core::time::{Clock as _, Instant as _};
 use serde_json::{Value, json};
 use std::str::FromStr;
@@ -1255,7 +1257,7 @@ pub fn show_cache(node: &Node) -> Value {
     let entries: Vec<Value> = cache
         .iter(now)
         .map(|(addr, entry)| {
-            let fips_addr = crate::identity::Ipv6Address::from_node_addr(addr);
+            let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(addr);
             let coord_path: Vec<String> = entry
                 .coords()
                 .entries()
@@ -1304,7 +1306,7 @@ pub(crate) fn show_cache_from_handle(handle: &super::read_handle::ControlReadHan
         .entries
         .iter()
         .map(|entry| {
-            let fips_addr = crate::identity::Ipv6Address::from_node_addr(&entry.node_addr);
+            let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&entry.node_addr);
             let coord_path: Vec<String> = entry
                 .coord_path
                 .iter()
@@ -1647,7 +1649,7 @@ pub fn show_identity_cache(node: &Node) -> Value {
         .identity_cache_iter()
         .map(|(node_addr, pubkey, last_seen_ms)| {
             let (xonly, _parity) = pubkey.x_only_public_key();
-            let fips_addr = crate::identity::Ipv6Address::from_node_addr(node_addr);
+            let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(node_addr);
             json!({
                 "node_addr": hex::encode(node_addr.as_bytes()),
                 "npub": encode_npub(&xonly),
@@ -1734,7 +1736,7 @@ pub fn show_native_flows(node: &Node) -> Value {
         .map(|view| {
             json!({
                 "flow_id": view.flow,
-                "peer": crate::identity::encode_npub(&view.pubkey),
+                "peer": fips_core::identity::encode_npub(&view.pubkey),
                 "peer_addr": hex::encode(view.key.peer.as_bytes()),
                 "local_port": view.key.local,
                 "remote_port": view.key.remote,
@@ -1789,7 +1791,7 @@ pub(crate) fn show_native_flows_from_handle(
         .map(|row| {
             json!({
                 "flow_id": row.flow,
-                "peer": crate::identity::encode_npub(&row.peer_key),
+                "peer": fips_core::identity::encode_npub(&row.peer_key),
                 "peer_addr": hex::encode(row.peer.as_bytes()),
                 "local_port": row.local_port,
                 "remote_port": row.remote_port,
@@ -1841,9 +1843,9 @@ pub fn show_stats_list() -> Value {
         .collect();
     json!({
         "metrics": metrics,
-        "fast_ring_seconds": crate::node::stats_history::FAST_RING_CAPACITY,
-        "slow_ring_minutes": crate::node::stats_history::SLOW_RING_CAPACITY,
-        "peer_retention_seconds": crate::node::stats_history::PEER_EVICTION_SECS,
+        "fast_ring_seconds": fips_core::node::stats_history::FAST_RING_CAPACITY,
+        "slow_ring_minutes": fips_core::node::stats_history::SLOW_RING_CAPACITY,
+        "peer_retention_seconds": fips_core::node::stats_history::PEER_EVICTION_SECS,
     })
 }
 
@@ -1985,7 +1987,7 @@ pub fn show_stats_all_history(node: &Node, params: Option<&Value>) -> super::pro
                     .unwrap_or_else(|| {
                         // Unreachable: has_peer checked above, but degrade
                         // gracefully rather than panic.
-                        crate::node::stats_history::Series {
+                        fips_core::node::stats_history::Series {
                             metric: m.name(),
                             unit: m.unit(),
                             granularity_seconds: granularity.seconds(),
@@ -2146,7 +2148,7 @@ pub(crate) fn show_stats_all_history_from_handle(
             .map(|m| {
                 let s = hist
                     .peer_query(&addr, *m, window, granularity)
-                    .unwrap_or_else(|| crate::node::stats_history::Series {
+                    .unwrap_or_else(|| fips_core::node::stats_history::Series {
                         metric: m.name(),
                         unit: m.unit(),
                         granularity_seconds: granularity.seconds(),
@@ -2762,8 +2764,9 @@ mod tests {
     #[tokio::test]
     async fn snapshot_show_transports_with_interface() {
         use crate::config::EthernetConfig;
+        use crate::transport::TransportHandle;
         use crate::transport::ethernet::EthernetTransport;
-        use crate::transport::{TransportHandle, TransportId};
+        use fips_core::transport::TransportId;
 
         let mut node = build_test_node();
 
@@ -3594,7 +3597,8 @@ mod tests {
     /// the snapshot render. Guards against dropping unbound rows.
     #[test]
     fn show_links_keeps_a_link_with_no_bound_peer_and_reports_zero_counters() {
-        use crate::transport::{Link, LinkDirection, LinkId, TransportAddr, TransportId};
+        use crate::transport::Link;
+        use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 
         let mut node = build_test_node();
         let link_id = LinkId::new(7);

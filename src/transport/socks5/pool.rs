@@ -23,9 +23,9 @@ use crate::transport::framing::{RECV_CEILING, read_fmp_packet};
 use crate::transport::stream::{ConnId, PooledConn, remove_own};
 use crate::transport::tcp::InboundDeadline;
 use crate::transport::{
-    ConnectionState, Lane, PacketTx, ReceivedPacket, TransportAddr, TransportError, TransportId,
-    take_finished_connect,
+    ConnectionState, Lane, PacketTx, ReceivedPacket, TransportError, take_finished_connect,
 };
+use fips_core::transport::{TransportAddr, TransportId};
 
 /// State for a single pooled connection to a peer.
 ///

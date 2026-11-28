@@ -25,8 +25,8 @@ pub mod stats;
 mod mock_control;
 
 use super::{
-    ConnectionState, DiscoveredPeer, Lane, PacketTx, Transport, TransportAddr, TransportError,
-    TransportId, TransportState, TransportType,
+    ConnectionState, DiscoveredPeer, Lane, PacketTx, Transport, TransportError, TransportState,
+    TransportType,
 };
 use crate::config::TorConfig;
 use crate::transport::socks5::{
@@ -37,6 +37,7 @@ use crate::transport::socks5::{
 use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
 use crate::transport::tcp::{INBOUND_FIRST_FRAME_TIMEOUT, INBOUND_IDLE_TIMEOUT, InboundDeadline};
 use control::{ControlAuth, TorControlClient, TorMonitoringInfo};
+use fips_core::transport::{TransportAddr, TransportId};
 use stats::TorStats;
 
 use socket2::TcpKeepalive;

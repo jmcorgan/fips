@@ -23,9 +23,9 @@ use super::super::spanning_tree::{
 };
 use super::super::*;
 use super::{AGED, TcpConfig, TcpTransport, TransportHandle, TransportId, with_path};
-use crate::peer::PathState;
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2};
 use crate::transport::ConnectionState;
+use fips_core::proto::path::PathState;
 use fips_core::proto::path::{Input, PathRef};
 
 /// `nodes[0]` dials the peer it holds at `nodes[1]`, and `nodes[1]`, which

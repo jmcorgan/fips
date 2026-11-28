@@ -26,10 +26,10 @@ is the home that state machine moves into later.
 
 ## How the root crate uses it
 
-The root re-exports both modules from `src/node/rate_limit.rs` and
-`src/node/stats_history.rs`, with type aliases that fix the clock to its
-`HostClock`, so its callers keep their paths. The callers read the host
-clock and pass the instant in.
+The root binds the clock-generic types to its `HostClock` with
+crate-private type aliases in `src/node/rate_limit.rs` and
+`src/node/stats_history.rs`, and names the rest by their `fips_core::node`
+paths. The callers read the host clock and pass the instant in.
 
 ## Invariants
 

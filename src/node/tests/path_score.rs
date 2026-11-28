@@ -21,9 +21,9 @@ use super::spanning_tree::{
 };
 use super::*;
 use crate::config::TransportRole;
-use crate::peer::PathState;
 use crate::proto::path::Medium;
 use crate::transport::TransportType;
+use fips_core::proto::path::PathState;
 
 /// The step the clock moves by between deliveries.
 const STEP: Duration = Duration::from_micros(250);

@@ -17,7 +17,7 @@ use super::connected_udp::{
 use super::decrypt_forged::forged_frame;
 use super::*;
 use crate::node::dataplane::DECRYPT_FAILURE_THRESHOLD as THRESHOLD;
-use crate::peer::Roam;
+use fips_core::proto::path::Roam;
 
 /// Where a frame "from the wifi" claims to come from.
 const OTHER_ADDR: &str = "10.0.0.7:2121";
@@ -286,8 +286,12 @@ fn set_current_addr_roams_inside_the_bound_transport_only() {
     // new path to be probed, and moves nothing yet.
     let wifi_addr = TransportAddr::from_string("10.0.0.7:1");
     assert_eq!(
-        peer.rebind_transport(wifi, wifi_addr.clone(), crate::peer::Medium::Unknown),
-        crate::peer::Rebind::Refused
+        peer.rebind_transport(
+            wifi,
+            wifi_addr.clone(),
+            fips_core::proto::path::Medium::Unknown
+        ),
+        fips_core::proto::path::Rebind::Refused
     );
     assert_eq!(peer.transport_id(), Some(cable));
     assert_eq!(
@@ -298,21 +302,29 @@ fn set_current_addr_roams_inside_the_bound_transport_only() {
         peer.path_set()
             .find(wifi, &wifi_addr)
             .map(|i| peer.paths()[i].state()),
-        Some(crate::peer::PathState::Probing)
+        Some(fips_core::proto::path::PathState::Probing)
     );
 
     // Held but not yet acked, the pair still does not carry the link.
     assert_eq!(
-        peer.rebind_transport(wifi, wifi_addr.clone(), crate::peer::Medium::Unknown),
-        crate::peer::Rebind::Refused
+        peer.rebind_transport(
+            wifi,
+            wifi_addr.clone(),
+            fips_core::proto::path::Medium::Unknown
+        ),
+        fips_core::proto::path::Rebind::Refused
     );
     assert_eq!(peer.transport_id(), Some(cable));
 
     // Once one of our probes on it is answered, a rebind onto it crosses.
     peer.ack_path(wifi, &wifi_addr);
     assert_eq!(
-        peer.rebind_transport(wifi, wifi_addr.clone(), crate::peer::Medium::Unknown),
-        crate::peer::Rebind::Switched
+        peer.rebind_transport(
+            wifi,
+            wifi_addr.clone(),
+            fips_core::proto::path::Medium::Unknown
+        ),
+        fips_core::proto::path::Rebind::Switched
     );
     assert_eq!(peer.transport_id(), Some(wifi));
     assert_eq!(peer.current_addr(), Some(&wifi_addr));
@@ -334,12 +346,16 @@ fn a_promoted_peer_holds_one_path_and_a_rebind_admits_another_without_moving() {
     // A rebind never re-points a path: the first binds the original path,
     // and one onto a new pair adds a path beside it without moving the send
     // side.
-    use crate::peer::Rebind;
+    use fips_core::proto::path::Rebind;
     let mut peer = crate::peer::ActivePeer::new(make_peer_identity(), LinkId::new(1), 0);
     assert!(peer.paths().is_empty());
     let cable_addr = TransportAddr::from_string("10.0.0.1:1");
     assert_eq!(
-        peer.rebind_transport(cable, cable_addr.clone(), crate::peer::Medium::Unknown),
+        peer.rebind_transport(
+            cable,
+            cable_addr.clone(),
+            fips_core::proto::path::Medium::Unknown
+        ),
         Rebind::Switched
     );
     let original = peer.active_path().unwrap().path_id();
@@ -347,7 +363,7 @@ fn a_promoted_peer_holds_one_path_and_a_rebind_admits_another_without_moving() {
         peer.rebind_transport(
             wifi,
             TransportAddr::from_string("10.0.0.7:1"),
-            crate::peer::Medium::Unknown
+            fips_core::proto::path::Medium::Unknown
         ),
         Rebind::Refused
     );
@@ -355,7 +371,7 @@ fn a_promoted_peer_holds_one_path_and_a_rebind_admits_another_without_moving() {
     assert_eq!(peer.transport_id(), Some(cable));
     assert_eq!(peer.active_path().unwrap().path_id(), original);
     assert_eq!(
-        peer.rebind_transport(cable, cable_addr, crate::peer::Medium::Unknown),
+        peer.rebind_transport(cable, cable_addr, fips_core::proto::path::Medium::Unknown),
         Rebind::Unchanged
     );
 }

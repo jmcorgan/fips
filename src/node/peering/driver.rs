@@ -13,11 +13,11 @@
 
 use std::collections::HashSet;
 
-use crate::PeerIdentity;
-use crate::identity::NodeAddr;
 use crate::node::{Node, NodeError};
 use crate::nostr::NostrRendezvous;
 use crate::peer::ActivePeer;
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
 use fips_core::time::Clock;
 use tracing::warn;
 

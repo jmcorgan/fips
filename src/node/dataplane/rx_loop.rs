@@ -1022,7 +1022,7 @@ impl Node {
     /// the adapter's forgets carry keeps moving.
     pub(in crate::node) fn register_learned(&mut self, report: crate::ipv6tun::link::Learned) {
         if let Ok(key) = report.peer.to_xonly() {
-            let node_addr = crate::NodeAddr::from_pubkey(&key);
+            let node_addr = fips_core::identity::NodeAddr::from_pubkey(&key);
             debug!(
                 node_addr = %node_addr,
                 "Registering identity from DNS resolution"

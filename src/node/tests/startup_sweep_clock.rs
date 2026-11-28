@@ -18,7 +18,7 @@ async fn setup() -> (crate::Node, Arc<NostrRendezvous>) {
     let mut node = crate::Node::new(config).unwrap();
     node.supervisor.state = crate::node::NodeState::Running;
     let peer = crate::Identity::generate();
-    let npub = crate::encode_npub(&peer.pubkey());
+    let npub = fips_core::identity::encode_npub(&peer.pubkey());
     let bootstrap = Arc::new(NostrRendezvous::new_for_test());
     let endpoint = OverlayEndpointAdvert {
         transport: OverlayTransportKind::Udp,

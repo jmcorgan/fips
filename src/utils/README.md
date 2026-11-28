@@ -7,19 +7,18 @@ and control client goes through. The module is `crate::utils`, declared
 `pub` in `../lib.rs`.
 
 It mirrors `fips-core`'s `utils` module (`core/src/utils/`), which holds
-the pure value types. Where an item moved there, the file here
-re-exports it at its old path and adds only what needs the operating
-system: entropy, `getifaddrs`, logging or a socket.
+the pure value types. Where an item moved there, callers name it by its
+`fips_core::utils` path, and the file here adds only what needs the
+operating system: entropy, `getifaddrs`, logging or a socket.
 
 ## Files
 
 - `mod.rs`: declares the submodules. `sockpeer` and `sockperm` are
   compiled on Unix only; `sockbind` compiles everywhere, but every item
   in it is `cfg(unix)`.
-- `index.rs`: re-exports `SessionIndex` and `IndexError` from
-  `fips-core`, and defines `IndexAllocator` as the core allocator drawing
-  from `crate::identity::OsEntropy`. The node, peer and settlement code
-  name the index through this path.
+- `index.rs`: defines `IndexAllocator` as the core allocator drawing
+  from `crate::identity::OsEntropy`. `SessionIndex` and `IndexError` are
+  named by their `fips_core::utils::index` paths.
 - `logfile.rs`: `RollingFile`, a log file rolled by size (`ROLL_BYTES`,
   10 MiB, and `ROLL_KEEP`, 4 old files, by default), and `SharedLog`, the
   locked handle the daemon's tracing writer and its own direct lines go
@@ -30,8 +29,8 @@ system: entropy, `getifaddrs`, logging or a socket.
   `tail -F` follows it. Used by `../bin/fips.rs`; the limits come from
   the node configuration (`../config/node.rs`).
 - `onlink.rs`: `read_system`, which reads this node's interface prefixes
-  with `if_addrs`, skipping loopback and interfaces reported down, and
-  re-exports `OnLinkPrefixes` and `read_suspect` from `fips-core`. A
+  with `if_addrs`, skipping loopback and interfaces reported down, into
+  the core's `OnLinkPrefixes` (checked with its `read_suspect`). A
   failed or unusable read logs one warning per process and returns a set
   that refuses every candidate. Callers are LAN discovery (the read is in
   `../node/lifecycle/mod.rs`, which hands it to `../node/peering/lan.rs`),

@@ -4,7 +4,7 @@ use crate::hosts::HostMap;
 use crate::node::acl::PeerAclReloader;
 use crate::node::reloadable::HostMapReloadable;
 use crate::proto::fmp::wire::{build_msg1, build_msg2};
-use crate::utils::index::SessionIndex;
+use fips_core::utils::index::SessionIndex;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -101,7 +101,7 @@ async fn outbound_denied_at_msg2(
 
     let link_id_a = node_a.allocate_link_id();
     let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let our_index_a = crate::utils::index::SessionIndex::new(our_index_a_lease.index());
+    let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake(
             HandshakeSeed::outbound(link_id_a, peer_b_identity, 1000)

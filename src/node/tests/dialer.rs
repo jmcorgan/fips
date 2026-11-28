@@ -9,10 +9,10 @@
 //! with that frame.
 
 use super::*;
-use crate::noise::NoiseSession;
 use crate::proto::fmp::wire::{
     Msg2Header, build_encrypted, build_established_header, build_msg1, prepend_inner_header,
 };
+use fips_core::noise::NoiseSession;
 
 /// A dial of one node by another's identity, with its handshake state.
 pub(super) struct Dialer {

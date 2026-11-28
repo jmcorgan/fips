@@ -354,7 +354,7 @@ async fn chartest_msg1_inbound_promote_defers_pending_outbound_to_same_identity(
     let out_link = node.allocate_link_id();
     let out_addr = TransportAddr::from_string("10.0.0.9:2121");
     let out_index_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let out_index = crate::utils::index::SessionIndex::new(out_index_lease.index());
+    let out_index = fips_core::utils::index::SessionIndex::new(out_index_lease.index());
     node.seed_handshake(
         HandshakeSeed::outbound(out_link, sender_pid, 1000)
             .with_our_index(out_index_lease)
@@ -697,7 +697,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
     // A initiates to B.
     let link_a_out = node_a.allocate_link_id();
     let out_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let out_index_a = crate::utils::index::SessionIndex::new(out_index_a_lease.index());
+    let out_index_a = fips_core::utils::index::SessionIndex::new(out_index_a_lease.index());
     node_a
         .seed_handshake(
             HandshakeSeed::outbound(link_a_out, peer_b_identity, 1000)
@@ -734,7 +734,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
     // B initiates to A.
     let link_b_out = node_b.allocate_link_id();
     let out_index_b_lease = fips_core::proto::rekey::allocate(&mut node_b.index_allocator).unwrap();
-    let out_index_b = crate::utils::index::SessionIndex::new(out_index_b_lease.index());
+    let out_index_b = fips_core::utils::index::SessionIndex::new(out_index_b_lease.index());
     node_b
         .seed_handshake(
             HandshakeSeed::outbound(link_b_out, peer_a_identity, 1000)

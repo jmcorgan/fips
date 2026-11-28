@@ -15,10 +15,10 @@ use crate::node::settle::table::Transition;
 use crate::peer::{LinkOutputs, UdpSlot};
 use crate::proto::fmp::Msg1Digest;
 use crate::proto::settle::links::Pair;
-use crate::transport::{LinkId, TransportAddr, TransportId};
-use crate::utils::index::SessionIndex;
 use fips_core::proto::path::Outputs;
 use fips_core::proto::rekey::IndexLease;
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
+use fips_core::utils::index::SessionIndex;
 use tracing::debug;
 
 /// What a crossing's effects read beyond the transition, which holds the

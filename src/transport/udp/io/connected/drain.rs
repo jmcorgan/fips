@@ -24,7 +24,8 @@
 use super::socket::ConnectedPeerSocket;
 use crate::transport::udp::classify::classify;
 use crate::transport::udp::{Classifier, DatagramClass, UdpStats};
-use crate::transport::{PacketTx, ReceivedPacket, TransportAddr, TransportId};
+use crate::transport::{PacketTx, ReceivedPacket};
+use fips_core::transport::{TransportAddr, TransportId};
 use std::io;
 use std::net::SocketAddr;
 use std::os::unix::io::{AsRawFd, RawFd};

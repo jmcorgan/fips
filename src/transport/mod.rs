@@ -56,11 +56,12 @@ pub(crate) mod sockbuf;
 #[cfg(ble_available)]
 pub mod ble;
 
-use crate::identity::NodeAddr;
 #[cfg(ble_available)]
 use ble::DefaultBleTransport;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use ethernet::EthernetTransport;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
 #[cfg(test)]
 use loopback::LoopbackTransport;
 use nym::NymTransport;
@@ -82,8 +83,6 @@ pub(crate) mod stream;
 mod conformance;
 mod stats_common;
 pub(crate) use stats_common::PoolCounters;
-
-pub use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
 
 // ============================================================================
 // Packet Channel Types

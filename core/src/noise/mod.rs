@@ -7,9 +7,9 @@
 //! it was. Below the declarations are the fixed sizes of the AEAD tag, a
 //! public key, the startup epoch and the IK handshake messages, which the
 //! link-layer wire codec checks frames against. They are wire format. The
-//! root crate re-exports this module's items other than `aead` as
-//! `fips::noise`, with `HandshakeState` drawing its ephemeral keys from the
-//! host's entropy source.
+//! root crate names these items by their paths here, and binds
+//! `HandshakeState` to the host's entropy source for its ephemeral keys as
+//! `fips::noise::HandshakeState`.
 
 pub mod aead;
 mod cipher;

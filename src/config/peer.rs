@@ -300,8 +300,8 @@ impl PeerConfig {
     /// the one form those take. Text that names no key is left as written,
     /// to be refused where the peer is used.
     pub fn canonicalize_npub(&mut self) {
-        if let Ok(key) = crate::decode_npub(&self.npub) {
-            self.npub = crate::encode_npub(&key);
+        if let Ok(key) = fips_core::identity::decode_npub(&self.npub) {
+            self.npub = fips_core::identity::encode_npub(&key);
         }
     }
 }

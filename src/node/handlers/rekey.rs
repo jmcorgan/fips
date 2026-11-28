@@ -9,7 +9,6 @@
 //! rekeys: it is polled on the tick, and the outputs it returns there or
 //! from a session handshake message or frame are carried out here.
 
-use crate::NodeAddr;
 use crate::identity::OsEntropy;
 use crate::node::diag::{self, OrNone};
 use crate::node::reject::{RejectReason, SessionReject};
@@ -24,11 +23,12 @@ use crate::proto::settle::input::Input as In;
 use crate::proto::settle::join::{Event, Step, join};
 use crate::proto::settle::output::{Denial, Output as Decided};
 use crate::proto::stp::{TreeCoordinate, coords_wire_size, encode_coords};
-use crate::utils::index::SessionIndex;
+use fips_core::identity::NodeAddr;
 use fips_core::proto::rekey::{
     Abandon, Config, DEPLOYED_SESSION_FLOOR, EpochTag, Input, MAX_AFTER, MsgKind, NodeKeys, Params,
     Purpose, Reason, RecordStore, RecvCopy, Role, Route, Slot, msg1_span,
 };
+use fips_core::utils::index::SessionIndex;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

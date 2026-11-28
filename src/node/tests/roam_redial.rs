@@ -54,8 +54,9 @@ use crate::config::PeerConfig;
 use crate::node::stats::HandshakeStatsSnapshot;
 use crate::proto::fmp::wire::{CommonPrefix, Msg1Header, PHASE_MSG1, PHASE_MSG2};
 use crate::proto::link::LinkMessageType;
+use crate::transport::TransportHandle;
 use crate::transport::loopback::LoopbackTransport;
-use crate::transport::{TransportHandle, TransportId};
+use fips_core::transport::TransportId;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// How far the clocks move between two ticks of both nodes.
@@ -1249,7 +1250,7 @@ async fn swap_frees_the_old_link(workers: bool) {
                 .node
                 .get_peer(&a)
                 .map(|p| p.path_match(tid, &old_addr)),
-            Some(crate::peer::Match::Proven { .. })
+            Some(fips_core::proto::path::Match::Proven { .. })
         ),
         "precondition: B holds a proven path at A's address"
     );
@@ -1273,7 +1274,13 @@ async fn swap_frees_the_old_link(workers: bool) {
             && works
             && matches!(
                 state,
-                (Some(true), true, true, true, Some(crate::peer::Match::None))
+                (
+                    Some(true),
+                    true,
+                    true,
+                    true,
+                    Some(fips_core::proto::path::Match::None)
+                )
             ),
         "defect: (new link, old link gone, old index free, old index unmapped, old pair) {state:?} {r:?} works {works}"
     );
@@ -1383,7 +1390,7 @@ async fn a_redial_from_an_address_the_responder_learned_by_discovery_settles_bef
         .get_peer(&a)
         .map(|p| p.path_match(tid, &new));
     assert!(
-        matches!(held, Some(crate::peer::Match::Unproven)),
+        matches!(held, Some(fips_core::proto::path::Match::Unproven)),
         "precondition: B holds A's next address as a path it has not proven: {held:?}"
     );
     pair.deliver_to_a(&new);

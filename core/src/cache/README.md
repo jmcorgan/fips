@@ -6,10 +6,10 @@ coordinates. Session setup and discovery fill it; the forwarding path
 reads it for each routed packet, and session and probe handling read it
 too.
 
-The root crate re-exports it under `fips::cache` from `src/cache.rs`,
-and names the cache through a type alias,
-`fips::cache::CoordCache = fips_core::cache::CoordCache<OsEntropy>`, so
-its callers name it as before.
+The root crate names the cache through a type alias in `src/cache.rs`,
+`fips::cache::CoordCache = fips_core::cache::CoordCache<OsEntropy>`, and
+names the other types here by their `fips_core::cache` paths; it does not
+re-export them.
 
 ## Files
 

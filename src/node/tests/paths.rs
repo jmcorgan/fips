@@ -11,12 +11,13 @@ use super::spanning_tree::{
 use super::*;
 use crate::config::{PathKind, TransportRole};
 use crate::node::handlers::path::{class_of, kind_of, path_params, role_of};
-use crate::peer::{PathState, Roam, peer_now};
+use crate::peer::peer_now;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::link::LinkMessageType;
 use crate::transport::TransportType;
 use fips_core::proto::path::wire::{PathCaps, PathClose, PathCloseReason, PathFlags, PathProbe};
 use fips_core::proto::path::{Class, Input, Kind, PathRef, Role, Scope, Source};
+use fips_core::proto::path::{PathState, Roam};
 
 /// Each transport type maps to its class and the kind its medium fixes, and a
 /// configured kind wins on UDP and TCP.
@@ -869,7 +870,8 @@ async fn a_probe_from_a_peer_the_acl_denies_after_link_up_creates_no_path() {
         .node
         .isolate_peer_acl_for_test(dir.path().join("peers.allow"), deny);
     nodes[1].node.reload_peer_acl().await;
-    let a_id = crate::PeerIdentity::from_pubkey_full(nodes[0].node.identity().pubkey_full());
+    let a_id =
+        fips_core::identity::PeerIdentity::from_pubkey_full(nodes[0].node.identity().pubkey_full());
     assert!(
         nodes[1]
             .node
@@ -901,8 +903,8 @@ async fn a_probe_on_a_second_transport_from_an_allowed_peer_creates_a_probing_pa
 }
 
 /// The IPv6 address the path MTU lookup keys `node` under.
-fn fips(node: &NodeAddr) -> crate::Ipv6Address {
-    crate::Ipv6Address::from_node_addr(node)
+fn fips(node: &NodeAddr) -> fips_core::identity::Ipv6Address {
+    fips_core::identity::Ipv6Address::from_node_addr(node)
 }
 
 /// B closes A's path p, sending the `PathClose` so that it reaches A on q
@@ -2610,7 +2612,7 @@ async fn a_rekey_from_an_acked_dead_path_is_answered_on_its_pair() {
     assert!(
         matches!(
             peer.path_match(t2(), &a2),
-            crate::peer::Match::Proven { .. }
+            fips_core::proto::path::Match::Proven { .. }
         ),
         "precondition: B holds A's second pair, acked by the probe exchange"
     );
@@ -2833,7 +2835,7 @@ async fn capable_rekey() -> (bool, bool, bool, u64, bool, usize) {
                 .get_peer(&node0_addr)
                 .unwrap()
                 .path_match(t1, &setup),
-            crate::peer::Match::None
+            fips_core::proto::path::Match::None
         ),
         "precondition: node 1 holds no path at the setup address"
     );
@@ -2918,7 +2920,7 @@ async fn a_capable_links_rekey_from_a_mapped_pair_holding_no_path_arms_a_redial_
                 .get_peer(&a)
                 .unwrap()
                 .path_match(t1, &elsewhere),
-            crate::peer::Match::None
+            fips_core::proto::path::Match::None
         ),
         "precondition: B holds no path at the pair"
     );
@@ -3031,7 +3033,9 @@ async fn dead_q_probes_after(deny: bool) -> usize {
             .node
             .isolate_peer_acl_for_test(dir.path().join("peers.allow"), file);
         nodes[0].node.reload_peer_acl().await;
-        let b_id = crate::PeerIdentity::from_pubkey_full(nodes[1].node.identity().pubkey_full());
+        let b_id = fips_core::identity::PeerIdentity::from_pubkey_full(
+            nodes[1].node.identity().pubkey_full(),
+        );
         assert!(
             nodes[0]
                 .node

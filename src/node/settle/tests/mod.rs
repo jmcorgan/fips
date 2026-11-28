@@ -3,11 +3,13 @@
 //! map.
 
 use super::*;
+use crate::Identity;
 use crate::peer::ActivePeer;
 use crate::peer::handshake::Handshake;
 use crate::proto::fmp::LegStamp;
-use crate::transport::{Link, LinkDirection, LinkId, TransportAddr, TransportId};
-use crate::{Identity, NodeAddr, PeerIdentity};
+use crate::transport::Link;
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use std::time::Duration;
 
 mod census;
@@ -113,8 +115,10 @@ fn link(id: u64, addr: &str) -> Link {
 fn a_pair_two_links_are_set_up_at_names_the_newest_and_then_the_one_left() {
     let (one, two) = (LinkId::new(1), LinkId::new(2));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     assert_eq!(table.index().get(&key("10.0.0.1:2121")), Some(&one));
 
@@ -144,8 +148,10 @@ fn a_pair_two_links_are_set_up_at_names_the_newest_and_then_the_one_left() {
 fn closing_a_link_drops_every_entry_naming_it_and_leaves_other_links_entries() {
     let (one, two) = (LinkId::new(1), LinkId::new(2));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     table.open(&mut core, link(2, "10.0.0.2:2121"));
     table.claim(&mut core, one, key("10.0.0.3:2121"));
@@ -171,8 +177,10 @@ fn closing_a_link_drops_every_entry_naming_it_and_leaves_other_links_entries() {
 fn forgetting_a_link_retires_it_and_leaves_the_entry_naming_another_link() {
     let (one, two) = (LinkId::new(1), LinkId::new(2));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     table.open(&mut core, link(2, "10.0.0.1:2121"));
     table.claim(&mut core, one, key("10.0.0.3:2121"));
@@ -200,8 +208,10 @@ fn forgetting_a_link_retires_it_and_leaves_the_entry_naming_another_link() {
 fn a_moved_path_moves_the_links_entry_with_its_record_and_its_setup_pair_stays() {
     let (one, three) = (LinkId::new(1), LinkId::new(3));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     table.open(&mut core, link(2, "10.0.0.2:2121"));
     table.open(&mut core, link(3, "10.0.0.3:2121"));
@@ -254,8 +264,10 @@ fn a_moved_path_moves_the_links_entry_with_its_record_and_its_setup_pair_stays()
 fn a_claimed_path_takes_only_a_free_key() {
     let (one, two) = (LinkId::new(1), LinkId::new(2));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     table.open(&mut core, link(2, "10.0.0.2:2121"));
 
@@ -277,8 +289,10 @@ fn a_claimed_path_takes_only_a_free_key() {
 fn an_unclaimed_pair_loses_only_an_entry_naming_the_link() {
     let (one, two) = (LinkId::new(1), LinkId::new(2));
     let mut table = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     table.open(&mut core, link(1, "10.0.0.1:2121"));
     table.open(&mut core, link(2, "10.0.0.2:2121"));
     table.claim(&mut core, one, key("10.0.0.3:2121"));
@@ -317,8 +331,10 @@ fn only_the_ways_past_the_writers_mark_a_map_planted() {
     indices.bind(1, addr);
     indices.unbind(&1);
     let mut links = LinkTable::default();
-    let mut core =
-        crate::node::settle::Core::new(crate::NodeAddr::from_bytes([0; 16]), Default::default());
+    let mut core = crate::node::settle::Core::new(
+        fips_core::identity::NodeAddr::from_bytes([0; 16]),
+        Default::default(),
+    );
     links.open(&mut core, self::link(1, "10.0.0.1:2121"));
     links.claim(&mut core, link, key("10.0.0.2:2121"));
     links.follow(&mut core);

@@ -5,9 +5,9 @@
 //! every change to it is pushed to the adapter while one is attached, so the
 //! adapter's copy follows the map without reading it.
 
-use crate::Ipv6Address;
 use crate::ipv6tun::link::{FromMesh, HostLink, PeerKey};
 pub(crate) use crate::proto::framing::payload_limit;
+use fips_core::identity::Ipv6Address;
 use std::collections::HashMap;
 use std::collections::hash_map::Iter;
 

@@ -336,7 +336,7 @@ async fn two_paths(on: bool) -> TwoPaths {
         transport: t2(),
         addr: b2,
     };
-    let live = Some(crate::peer::PathState::Live);
+    let live = Some(fips_core::proto::path::PathState::Live);
     assert_eq!(
         (held(&nodes[0], &p), held(&nodes[0], &q)),
         (live, live.filter(|_| on)),

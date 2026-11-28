@@ -15,8 +15,8 @@ use super::paths::{
 use super::spanning_tree::{TestNode, cleanup_nodes, delay_loopback_delivery};
 use super::*;
 use crate::config::TransportRole;
-use crate::peer::PathState;
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2};
+use fips_core::proto::path::PathState;
 use fips_core::proto::path::wire::{PathClose, PathCloseReason};
 use fips_core::proto::path::{Config as PathConfig, PathRef};
 

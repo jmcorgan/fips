@@ -35,10 +35,10 @@
 // Silence the warnings rather than gate them individually.
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use crate::NodeAddr;
 use crate::node::worker_set::{WorkerLiveness, WorkerSet, worth_logging};
-use crate::transport::{TransportAddr, TransportId};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{TransportAddr, TransportId};
 use portable_atomic::{AtomicU64, Ordering};
 use ring::aead::{Aad, LessSafeKey, Nonce};
 use std::collections::HashMap;
@@ -58,7 +58,7 @@ use tracing::{debug, trace, warn};
 // worker for TUN-only configurations that never call
 // `endpoint_data_io()`.
 
-use crate::noise::ReplayWindow;
+use fips_core::noise::ReplayWindow;
 
 /// Slots in each decrypt worker's queue.
 ///
@@ -631,7 +631,7 @@ fn handle_job(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::noise::ReplayWindow;
+    use fips_core::noise::ReplayWindow;
     use ring::aead::{LessSafeKey, UnboundKey};
 
     /// `DecryptJob.fmp_flags` must survive the worker bounce as
@@ -699,9 +699,9 @@ mod tests {
             packet_data: wire,
             cache_key,
             _transport_id: TransportId::new(1),
-            _remote_addr: crate::transport::TransportAddr::from_string("127.0.0.1:1234"),
+            _remote_addr: fips_core::transport::TransportAddr::from_string("127.0.0.1:1234"),
             timestamp_ms: 1_000,
-            source_node_addr: crate::NodeAddr::from_bytes([0u8; 16]),
+            source_node_addr: fips_core::identity::NodeAddr::from_bytes([0u8; 16]),
             fmp_counter: counter,
             fmp_flags: flags_byte,
             fmp_header: header,
@@ -842,12 +842,12 @@ mod tests {
 
         let (fallback_tx, mut fallback_rx) =
             tokio::sync::mpsc::unbounded_channel::<DecryptWorkerEvent>();
-        let source_node_addr = crate::NodeAddr::from_bytes([9u8; 16]);
+        let source_node_addr = fips_core::identity::NodeAddr::from_bytes([9u8; 16]);
         let job = DecryptJob {
             packet_data: wire,
             cache_key,
             _transport_id: TransportId::new(1),
-            _remote_addr: crate::transport::TransportAddr::from_string("127.0.0.1:1234"),
+            _remote_addr: fips_core::transport::TransportAddr::from_string("127.0.0.1:1234"),
             timestamp_ms: 1_000,
             source_node_addr,
             fmp_counter: counter,
@@ -868,7 +868,7 @@ mod tests {
                 assert_eq!(report.transport_id, TransportId::new(1));
                 assert_eq!(
                     report.remote_addr,
-                    crate::transport::TransportAddr::from_string("127.0.0.1:1234")
+                    fips_core::transport::TransportAddr::from_string("127.0.0.1:1234")
                 );
                 assert_eq!(report.fmp_flags, 0);
             }

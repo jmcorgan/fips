@@ -263,9 +263,9 @@ async fn a_hint_from_anyone_but_the_session_peer_still_leaves_a_verified_entry_i
     let now = TreeCoordinate::from_addrs(p.b_now()).unwrap();
     let placed = p.nodes[p.a]
         .node
-        .insert_coord_hint(b, now, wall_ms(), crate::cache::Funding::Uncharged)
+        .insert_coord_hint(b, now, wall_ms(), fips_core::cache::Funding::Uncharged)
         .expect("same root");
-    assert_eq!(placed.outcome, crate::cache::HintOutcome::Rejected);
+    assert_eq!(placed.outcome, fips_core::cache::HintOutcome::Rejected);
     assert_eq!(
         p.held_at_a(),
         (p.b_before(), true),

@@ -15,7 +15,8 @@
 //! create`, and a frame from a peer. The module is Linux only.
 
 use super::*;
-use crate::transport::{PacketRx, TransportId, packet_channel};
+use crate::transport::{PacketRx, packet_channel};
+use fips_core::transport::TransportId;
 use std::time::Duration;
 
 /// The node transport's interface, recreated by the tests.

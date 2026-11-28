@@ -13,7 +13,8 @@ use super::spanning_tree::{TestNode, cleanup_nodes};
 use super::*;
 use crate::config::BleConfig;
 use crate::transport::ble::io::MockBleStream;
-use crate::transport::{TransportHandle, TransportId, packet_channel};
+use crate::transport::{TransportHandle, packet_channel};
+use fips_core::transport::TransportId;
 
 /// Node 1 (BLE `auto_connect`) and node 0, ordered so node 1 holds the larger
 /// key and admits inbound links claiming node 0. Node 1 is running, so its
@@ -186,8 +187,8 @@ const LAN_IF: u32 = 1;
 const LAN_ADDR: &str = "127.0.0.1:9";
 
 /// 127.0.0.1/32 on [`LAN_IF`].
-fn loopback_prefix() -> crate::utils::onlink::OnLinkPrefixes {
-    crate::utils::onlink::OnLinkPrefixes::from_indexed([(
+fn loopback_prefix() -> fips_core::utils::onlink::OnLinkPrefixes {
+    fips_core::utils::onlink::OnLinkPrefixes::from_indexed([(
         "127.0.0.1".parse().unwrap(),
         32,
         Some(LAN_IF),
@@ -257,7 +258,7 @@ async fn lan_setup(claims: u8) -> LanSetup {
 impl LanSetup {
     /// Whether node 1 is dialling node 0 at its advertised LAN address.
     fn lan_dialled(&self) -> bool {
-        let at = crate::transport::TransportAddr::from_string(LAN_ADDR);
+        let at = fips_core::transport::TransportAddr::from_string(LAN_ADDR);
         self.nodes[1]
             .node
             .is_connecting_to_peer_on_path(&self.n0, self.udp, &at)

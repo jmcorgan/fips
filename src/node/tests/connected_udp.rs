@@ -35,12 +35,12 @@ use super::crossed_dial::{Crossed, Dial, cross_dials, hand};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::spanning_tree::cleanup_nodes;
 use super::*;
-use crate::noise::NoiseSession;
 #[cfg(unix)]
 use crate::proto::fmp::wire::FRAME_OVERHEAD;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::proto::fmp::wire::{FLAG_CE, FLAG_SP};
 use crate::proto::fmp::wire::{build_encrypted, build_established_header, prepend_inner_header};
+use fips_core::noise::NoiseSession;
 
 /// The address `seed_completed_connection` promotes a peer on, and so
 /// the peer's `current_addr` before anything rotates it.

@@ -5,9 +5,10 @@ use super::*;
 use crate::config::{NymConfig, TcpConfig};
 use crate::testutil::wait_until;
 use crate::transport::nym::NymTransport;
+use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{TransportId, packet_channel};
+use fips_core::transport::TransportId;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

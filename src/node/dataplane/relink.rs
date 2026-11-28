@@ -2,9 +2,9 @@
 //! reads to decide which of its connections a node's claimed key was proven
 //! on.
 
-use crate::identity::NodeAddr;
 use crate::node::Node;
-use crate::transport::{TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{TransportAddr, TransportId};
 
 impl Node {
     /// The transport and address the active peer `node` sends over.

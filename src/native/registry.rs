@@ -13,7 +13,7 @@
 //! exists, the real FSP receive path. The one thing it draws from outside is
 //! where an ephemeral port search starts, which comes from the thread RNG.
 
-use crate::identity::NodeAddr;
+use fips_core::identity::NodeAddr;
 use rand::RngExt;
 use secp256k1::XOnlyPublicKey;
 use std::collections::HashMap;

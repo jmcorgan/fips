@@ -25,7 +25,7 @@ use crate::proto::probe::{
     Observation, Preflight, Probe, ProbeAction, REAP_MS, RttCounters, describe_path,
 };
 use crate::proto::routing::{self, RouteClass};
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
 
 /// Why a live session entry is not the probe's to remove.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

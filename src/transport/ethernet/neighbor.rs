@@ -5,7 +5,8 @@
 //! - `0x01` (1 byte): beacon protocol version
 //! - x-only public key (32 bytes): node's Nostr identity
 
-use crate::transport::{DiscoveredPeer, TransportAddr, TransportId};
+use crate::transport::DiscoveredPeer;
+use fips_core::transport::{TransportAddr, TransportId};
 use secp256k1::XOnlyPublicKey;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;

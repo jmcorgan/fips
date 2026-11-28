@@ -284,7 +284,7 @@ async fn redial_from_the_larger_node_answered_as_a_rekey_resends_the_filter() {
 async fn a_restart_msg1_releases_the_clamp_entry_of_the_session_it_clears() {
     let mut nodes = peered().await;
     let a1 = *nodes[1].node.node_addr();
-    let fips = crate::Ipv6Address::from_node_addr(&a1);
+    let fips = fips_core::identity::Ipv6Address::from_node_addr(&a1);
     let seed = nodes[0].node.path_mtu_lookup_get(&fips);
     let tighter = seed
         .expect("precondition: the promotion seeded the peer's path MTU from its link")

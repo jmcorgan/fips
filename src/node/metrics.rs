@@ -14,7 +14,6 @@
 
 use portable_atomic::{AtomicU64, Ordering};
 
-use crate::cache::HintOutcome;
 use crate::node::reject::{
     BloomReject, DataplaneReject, DiscoveryReject, ForwardingReject, TreeReject,
 };
@@ -22,6 +21,7 @@ use crate::node::stats::{
     BloomStatsSnapshot, CongestionStatsSnapshot, DataplaneStatsSnapshot, ErrorSignalStatsSnapshot,
     ForwardingStatsSnapshot, LookupStatsSnapshot, NativeStatsSnapshot, TreeStatsSnapshot,
 };
+use fips_core::cache::HintOutcome;
 
 /// An atomic counter.
 #[derive(Default)]

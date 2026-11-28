@@ -16,12 +16,13 @@ use super::paths::{enabled, loopback_mut, second_transport, state_at, t2};
 use super::rekey_parity::linked_pair;
 use super::spanning_tree::{TestNode, cleanup_nodes};
 use super::*;
-use crate::peer::{PathState, peer_now};
+use crate::peer::peer_now;
 use crate::proto::fmp::wire::{
     COMMON_PREFIX_SIZE, CommonPrefix, FRAME_OVERHEAD, PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2,
 };
 use crate::proto::link::SessionDatagram;
 use crate::transport::TransportType;
+use fips_core::proto::path::PathState;
 
 /// The stand-in for the narrow hop on `t2()`, with what it saw.
 struct Hop {
@@ -254,7 +255,7 @@ impl Rig {
 
 /// `nodes[0]`'s path MTU entry for `b`.
 fn entry(nodes: &[TestNode], b: &NodeAddr) -> Option<u16> {
-    let fips_b = crate::Ipv6Address::from_node_addr(b);
+    let fips_b = fips_core::identity::Ipv6Address::from_node_addr(b);
     nodes[0].node.path_mtu_lookup_get(&fips_b)
 }
 
