@@ -98,12 +98,12 @@ fn rerun_if_changed(path: &Path) {
 /// The paths come from git, because `.git` is a directory in a normal
 /// checkout but a file in a worktree. Only paths that exist are emitted:
 /// cargo counts a missing one as changed, which would rerun the script, and
-/// recompile this crate, on every build. With no git (a source tarball, or a
-/// container that cannot see a worktree's git directory) nothing is watched,
-/// since there is no commit to track.
+/// recompile this crate, on every build. When git cannot name them, the
+/// checkout's own git metadata is watched instead (`watch_dotgit`).
 fn watch_head() {
     // A detached HEAD holds the commit itself, so this file alone covers it.
     let Some(head) = git_path("HEAD").filter(|p| p.is_file()) else {
+        watch_dotgit();
         return;
     };
     rerun_if_changed(&head);
@@ -135,5 +135,44 @@ fn watch_head() {
         if let Some(path) = git_path(name).filter(|p| p.exists()) {
             rerun_if_changed(&path);
         }
+    }
+}
+
+/// Watch the checkout's git metadata when git cannot say where HEAD is:
+/// git is absent, refuses the repository (over dubious ownership, say), or
+/// predates `--git-path`. The revision is then empty, and without a watch it
+/// would stay empty in this target directory until build.rs changed,
+/// however many commits followed, because nothing would rerun the script.
+///
+/// In a normal checkout `.git` is the git directory, and cargo watches a
+/// directory by its newest file, so a commit, checkout or index write reruns
+/// the script. In a worktree `.git` is a file whose `gitdir:` line names the
+/// worktree's own git directory, which holds its HEAD, index and reflog, so
+/// that directory is watched, when it is visible. A container that mounts a
+/// worktree without its git directory sees neither, and nothing is watched:
+/// git there cannot read a revision either. With no `.git` at all (a source
+/// tarball) there is no commit to track.
+fn watch_dotgit() {
+    let Some(root) = std::env::var_os("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let root = Path::new(&root);
+    let dotgit = root.join(".git");
+    if dotgit.is_dir() {
+        rerun_if_changed(&dotgit);
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&dotgit) else {
+        return;
+    };
+    let Some(gitdir) = text
+        .lines()
+        .find_map(|line| line.strip_prefix("gitdir:"))
+        .map(|dir| root.join(dir.trim()))
+    else {
+        return;
+    };
+    if gitdir.is_dir() {
+        rerun_if_changed(&gitdir);
     }
 }
