@@ -1,0 +1,79 @@
+# src/transport/udp
+
+The UDP transport: one socket per configured instance serves every peer,
+and a link on it is the pair (transport id, remote address). The module is
+`transport::udp`; the node builds one `UdpTransport` per `transports.udp`
+entry in `create_transports` (`src/node/mod.rs`) and drives it through
+`TransportHandle::Udp` in `../mod.rs`. Received datagrams go to the node as
+`ReceivedPacket`s on the shared packet channel; sends come back through
+`send_async`. The configuration type, `UdpConfig`, is in
+`src/config/transport.rs`.
+
+Parts of the node reach past the handle into this transport. Its
+off-task send paths take a clone of the socket (`async_socket()`) and
+resolve addresses through `resolve_for_off_task()`
+(`src/node/mod.rs`, `src/node/handlers/session.rs`,
+`src/node/dataplane/connected_udp.rs`); the node lifecycle hands a NAT
+traversal socket to `adopt_socket_async` (`src/node/lifecycle/mod.rs`);
+and the path intake reads `interface()` (`src/node/handlers/path_intake.rs`).
+
+## Files
+
+- `mod.rs`: `UdpTransport`. `start_async` binds the configured address
+  (or `0.0.0.0:0` when `outbound_only` is set, ignoring `bind_addr`),
+  optionally on `udp.interface`, and spawns the receive loop.
+  `adopt_socket_async` starts the transport on a socket another subsystem
+  already bound, keeping that socket's NAT mapping. `send_async` resolves
+  the address and sends, and reports a family mismatch (an IPv4 socket
+  sending to an IPv6 address) itself rather than passing on the kernel's
+  `EAFNOSUPPORT`. The receive loop
+  reads batches of up to 32 datagrams where the platform allows (see
+  `io/`), classifies each and forwards the rest in arrival order, backing
+  off between 100 ms and 1 s on repeated receive errors. Hostname
+  addresses go through a cache (`DNS_CACHE_TTL` 60 s, at most
+  `DNS_CACHE_MAX_ENTRIES` 256 names). `congestion()` reports the kernel
+  drop counter. `accept_connections()` is false under `outbound_only`,
+  otherwise the configured value; the node's handshake handler is the
+  gate that consults it. It carries an inline `mod tests` block.
+- `classify.rs`: what happens to each received datagram before FMP sees
+  it, `Fmp` or `Discard`. A subsystem registers a `Classifier` (a plain
+  `fn`, so the receive loop and every drain thread can copy it) with
+  `set_classifier`; an instance with none uses the default filter, which
+  discards the two reserved punch-packet prefixes. The node registers
+  `crate::nostr::classify_datagram` when Nostr rendezvous is enabled.
+- `dns.rs`: hostname resolution off the caller's task. Every caller of
+  the send and resolve paths runs on the node's receive loop, so a lookup
+  runs in a spawned task and the caller that started it waits at most
+  `DNS_COLD_WAIT` (250 ms). A datagram for a name with no address yet is
+  held (at most `DNS_HOLD_MAX`, 4 per name) and sent by the lookup task
+  when the answer arrives; an expired address keeps serving while its
+  refresh runs, for up to `DNS_CACHE_STALE_LIMIT` (one hour). Under `cfg(test)`
+  it exports `TestResolver` so tests can stand in for the system resolver.
+  It carries an inline `mod tests` block.
+- `stats.rs`: `UdpStats`, atomic send, receive, error, oversize and
+  kernel-drop counters, read live by `show_transports` through
+  `LiveStats` in `../mod.rs`. The connected sockets' drain threads count
+  into the same instance.
+- `io/`: the socket layer: the Unix and Windows backends, per-OS receive
+  batching and drop counting, interface binding, and the per-peer
+  connected-socket fast path. Its README describes it.
+- `tests/`: unit tests kept out of the source files, today
+  `classify.rs`'s. Its README names each file.
+
+## Rules for this level
+
+- Every receive path applies the instance's classifier: the shared
+  receive loop, and each connected socket's drain thread. A new receive
+  path must too, or punch packets reach FMP as frames. A classifier set
+  after start takes effect only at the next start or adopt.
+- Nothing on the send or resolve path may wait on DNS for longer than
+  `DNS_COLD_WAIT`, because those paths run on the node's receive loop.
+  A lookup that needs longer finishes in its own task.
+- Name resolution prefers the socket's address family. A resolver on a
+  DNS64 network puts a synthesized IPv6 answer first, which a wildcard
+  IPv4 socket cannot send to.
+- The DNS cache is bounded because, under a rendezvous policy that accepts
+  advertised endpoints, its keys come from remote parties.
+- A transport dropped without `stop_async` aborts its receive task and
+  closes its socket in `Drop`, and logs that it did.
+- New unit tests go in `tests/`, not in a source file's inline block.

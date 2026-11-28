@@ -47,18 +47,28 @@ moves in from the root crate one module at a time. So far it holds:
   generic over the clock, the entropy source and the driver slot, which
   holds the candidates the host reports for the peer, learns whether
   the peer implements multipath by capability probes, chooses the
-  link's active path, and holds the link's cost across a change of it;
-  nothing calls it yet;
+  link's active path, and holds the link's cost across a change of it.
+  Each active peer in the root crate may hold one, as `peer::PeerBundle`,
+  fixed over its `HostClock`, `OsEntropy` and UDP slot;
 - the protocol itself, `proto`: the wire codecs and sans-IO state
   machines of every layer (link, session, spanning tree, bloom filters,
   routing, lookups, metrics, probes). The root crate reaches it as
   `crate::proto` and re-exports its public types at its crate root.
-  `proto::rekey`, the key-rotation machine both layers will share, and
-  its two production profiles, `proto::fmp::rekey` (Noise IK) and
+  `proto::rekey`, the key-rotation machine both layers share, and its
+  two production profiles, `proto::fmp::rekey` (Noise IK) and
   `proto::fsp::rekey` (Noise XK), are hidden from the docs. The root
   crate's session table holds every session in a machine on the session
-  profile, from its first handshake on; the link layer does not use the
-  machine yet.
+  profile, from its first handshake on, and each active link peer holds
+  its link in one on the link (Noise IK) profile, as `peer::LinkRekey`;
+- peer settlement, `proto::settle`: the link records, restart gates and
+  handshake legs, the table of judgements over them that decides how
+  crossed dials, restarts and rekeys settle on one session on one link,
+  and `join`, which joins a peer's rekey machine and path bundle to it.
+  It is hidden from the docs and compiled in every build; the root
+  crate's node holds the table as `node::settle::Core`;
+- `faults`, the mutation switches read from the `FIPS_NODE_FAULTS`
+  environment variable, compiled only for tests and under the
+  `test-hooks` feature and hidden from the docs.
 
 ## What belongs here
 
@@ -146,12 +156,17 @@ observability and I/O belong to the host.
 shared, lazily built value is unavoidable, `once_cell::race::OnceBox`
 works without `std`. Test builds are the exception, where `std` is
 linked (see Tests): code compiled only for tests keeps such state in
-several places, with `thread_local!` and one `OnceLock`. Among them,
-`noise/handshake.rs` keeps a `thread_local!` DH counter that tests
-read through `noise::dh_ops`. It is the only such state also compiled
-under `feature = "test-hooks"`, so the root crate's tests can read it,
-and it is per thread so that tests running in parallel do not count
-each other's DHs.
+several places, with `thread_local!` and `std::sync::OnceLock`. Two such
+globals are also compiled under `feature = "test-hooks"`, so the root
+crate's tests can reach them. `noise/handshake.rs` keeps a
+`thread_local!` DH counter that tests read through `noise::dh_ops`; it
+is per thread so that tests running in parallel do not count each
+other's DHs. `faults.rs` keeps the process-wide set of mutation switches
+in a `OnceLock`, read once from the `FIPS_NODE_FAULTS` environment
+variable. One process-wide counter is compiled into every non-test
+build: `proto/rekey/lease.rs` counts leases dropped without being
+released in a `static` `AtomicUsize`, which test builds replace with a
+per-thread counter.
 
 **No 64-bit std atomics.** `AtomicU64` and `AtomicI64` from
 `core::sync::atomic` do not exist on the 32-bit MIPS targets the
@@ -294,6 +309,7 @@ cargo clippy -p fips-core --lib -- -D warnings
 cargo clippy -p fips-core --all-targets -- -D warnings
 cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings
 cargo test -p fips-core --features slow-tests
+RUSTDOCFLAGS='-D warnings' cargo doc -p fips-core --no-deps
 ```
 
 The first lints the library with only the features its
@@ -301,18 +317,18 @@ The first lints the library with only the features its
 in doing so gives the library the dev-dependencies' features, so code
 that needs `secp256k1`'s `rand` or `std` passes it; the first does
 not. The third lints the slow test suites the `slow-tests` feature
-gates (the rekey interleaving explorer, the rekey models of the
-deployed releases with their explorer and the guard-switch meta-test,
-and the path module's day with a deployed peer and hour of the two-node
-simulator). Every platform's ordinary test run skips them;
-GitHub CI's Linux job runs them on every push, and local CI with
-`--slow-tests`. Run all four before sending a change here. The
+gates; the comment on that feature in `core/Cargo.toml` lists them.
+Every platform's ordinary test run skips them; GitHub CI's Linux job
+runs them on every push, and local CI with `--slow-tests` or at tiers
+2 and 3 (but not in a single `--part` of tier 3). The fifth builds the docs with warnings denied, so a broken
+intra-doc link fails it. Run all five before sending a change here. The
 repository guards in `testing/` (atomics, comment references, log
 strings) scan `core/src/` as well as `src/`.
 
-Settlement has no explorer: its exhaustive searches of the named
-starts were retired, and no test, here or in the root crate, runs one.
-Whether such a search returns is an open decision.
+Settlement's explorer runs only short searches, for its replay and
+digest checks: its exhaustive searches of the named starts were
+retired, and no test, here or in the root crate, runs one. Whether such
+a search returns is an open decision.
 
 These checks run on the host, where `std` exists, so they cannot catch
 a dependency that links it. A separate build of the library for two
@@ -324,8 +340,10 @@ targets with no `std` at all, `thumbv7em-none-eabihf` (Cortex-M4F) and
 testing/build-core-baremetal.sh
 ```
 
-GitHub CI runs it on every push. Local CI runs it only when asked for,
-with `testing/ci-local.sh --baremetal` or `FIPS_CI_BAREMETAL=1` in the
+GitHub CI runs it on every push. Local CI runs it in every `--tier`
+run except a single `--part` of tier 3, and otherwise only when asked
+for, with
+`testing/ci-local.sh --baremetal` or `FIPS_CI_BAREMETAL=1` in the
 environment, because of the prerequisites below; a landing or merge-up
 on a trunk path runs it explicitly.
 

@@ -46,6 +46,19 @@ genuinely disagree about — boot, DNS, linkage, ABI and naming — since
 folding those into one file behind flags would hide the differences
 this table exists to explain.
 
+## Files in this directory
+
+| File | Purpose |
+|---|---|
+| `build-pkg.sh` | Builds the package: stages the binaries and the files below, and runs `pkg create` |
+| `fips.sh` | The boot script, installed as `/usr/local/etc/rc.d/fips.sh` |
+| `fips.conf` | The boot script's knobs, installed as `/usr/local/etc/fips/fips.conf.sample` and seeded to `fips.conf` if absent |
+| `fips.yaml.dns` | The `dns:` block that replaces the common one in the shipped `fips.yaml.sample`, binding the responder on `127.0.0.1` |
+| `fips-dns-setup`, `fips-dns-teardown` | Add and remove the `.fips` block in the DNS Resolver custom options; installed in `/usr/local/libexec/fips/` |
+| `fips-unbound-custom.php` | Edits the base64-encoded custom options in `config.xml` between its own markers; called by the two scripts above |
+| `fips.newsyslog` | newsyslog rotation for `/var/log/fips.log`, which `fips.sh` copies into `/var/etc/newsyslog.conf.d/` on every start |
+| `pkg-descr` | The package description `build-pkg.sh` puts in the manifest |
+
 ## Which pfSense this matches
 
 `pkg` refuses a package whose ABI does not match the running system, in
@@ -187,7 +200,7 @@ The reason is the toolchain, not the architecture. `rust-toolchain.toml`
 pins an exact compiler, and every published artifact for every other
 platform is built with it. On aarch64 FreeBSD that is impossible:
 
-```
+```text
 $ rustup target add aarch64-unknown-freebsd
 error: toolchain '1.94.1-x86_64-unknown-freebsd' has no prebuilt
        artifacts available for target 'aarch64-unknown-freebsd'
@@ -358,11 +371,10 @@ dormant, set `fips_enable="NO"` in `/usr/local/etc/fips/fips.conf`;
 configuration**, so most installs need nothing here. The notes below are
 for a firewall where it has been turned off.
 
-
 **System > Advanced > Networking > Allow IPv6.** The mesh is IPv6
 (`fd00::/8`) end to end. With that setting off, pfSense emits
 
-```
+```text
 block in  quick inet6 all
 block out quick inet6 all
 ```
@@ -390,7 +402,7 @@ pfctl -sr | grep "let out anything IPv6"  # must be present
 Custom options**, which is the only operator-writable surface in the
 generated `unbound.conf`:
 
-```
+```text
 # BEGIN FIPS - managed by fips-dns-setup, do not edit this block
 server:
     domain-insecure: "fips."
@@ -441,7 +453,7 @@ If this firewall uses the **DNS Forwarder (dnsmasq)** rather than the
 DNS Resolver, the script says so; the equivalent single line under
 Services > DNS Forwarder > Advanced Options is:
 
-```
+```text
 server=/fips/127.0.0.1#5354
 ```
 

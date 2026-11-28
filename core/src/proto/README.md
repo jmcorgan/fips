@@ -43,21 +43,24 @@ rest) at its own crate root.
   them, generic over the host's instant type and a per-path driver slot,
   the codec of the path messages, `PathProbe`, `PathAck` and `PathClose`
   (link types `0x52` to `0x54`), in `path/wire.rs`, and `Bundle`, the
-  machine of one link's paths, which nothing calls yet.
+  machine of one link's paths, which each of the root crate's active
+  peers may hold.
 - `probe/`: the diagnostic path probe.
 - `rekey/`: the key-rotation state machine one link peer or one session
   runs, shared by the link and session layers. Each layer binds it to its
   handshake pattern in a `rekey/` subdirectory of its own (`fmp/rekey/`,
   `fsp/rekey/`). Hidden from the docs. The root crate's session table
   holds each session in one, from its first handshake on, and each active
-  link peer holds its link's keys, indices and drain in one, which the
-  deployed link rekey decisions act on through state moves; see its
-  README.
+  link peer holds its link's keys, indices and drain in one, which
+  decides every link rekey; see its README.
 - `routing/`: next-hop selection and routing error signals.
 - `settle/`: peer settlement, how crossed dials, restarts and rekeys
   settle on one session on one link. Its core is compiled in every build
-  and called by nothing yet; its reference model is compiled for tests
-  and `test-hooks` alone; hidden from the docs.
+  and driven by the root crate's node, which holds its table as
+  `node::settle::Core` and joins each peer's rekey machine and path
+  bundle to it through `join`. Its reference model is compiled for tests
+  alone, and `parity`, the schedules a real node and the joint world
+  both run, for tests and `test-hooks`. Hidden from the docs.
 - `stp/`: the spanning tree.
 
 Each subdirectory has its own README.
@@ -67,13 +70,13 @@ Each subdirectory has its own README.
 - **Sans-IO.** Inputs in, actions out. No sockets, no clock reads (time
   is a `u64` millisecond argument), no randomness of its own, no logging
   and no async. A decision that used to log returns a value the caller
-  logs. `rekey/` and `path/` take time as instants of a host clock
-  instead of milliseconds (`rekey/` and `path/`'s machine take the
-  clock, `C: time::Clock`; `path/`'s set only its instant type,
-  `I: time::Instant`), and `rekey/` is the
-  only module that holds keys: it owns its handshake states and transport
-  sessions, so that a read is a transaction and an epoch exists only for
-  the bonded peer.
+  logs. `rekey/`, `path/` and `settle/` take time as instants of a host
+  clock instead of milliseconds (`rekey/`, `path/`'s machine and
+  `settle/`'s `join` take the clock, `C: time::Clock`; `path/`'s set and
+  `settle/`'s core types only its instant type, `I: time::Instant`), and
+  `rekey/` is the only module that holds keys: it owns its handshake
+  states and transport sessions, so that a read is a transaction and an
+  epoch exists only for the bonded peer.
 - **Wire formats are protocol.** Every codec here encodes what other
   nodes decode. A change to one changes the protocol and does not happen
   on the deployed lines.

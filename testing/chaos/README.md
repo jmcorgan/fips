@@ -22,6 +22,33 @@ automatically.
 ./testing/chaos/scripts/chaos.sh churn-mixed
 ```
 
+## Files
+
+- `scripts/`: `chaos.sh`, the entry point that runs one scenario.
+- `sim/`: the Python simulator `chaos.sh` drives.
+- `scenarios/`: one YAML file per scenario.
+- `configs/node.template.yaml`: the daemon configuration every node's
+  `fips.yaml` is rendered from.
+- `agreement-break.sh`: the agreement break lane, below.
+- `ecn-ab-compare.sh`: a manual tool that runs `ecn-ab-on` and
+  `ecn-ab-off` and prints their throughput side by side; it asserts
+  nothing.
+- `veth-host-test.sh` and `veth-host-test/`: tests of the veth host
+  commands against a stand-in docker, below.
+- `sim-assert-test.py`, `sim-links-test.py`, `sim-allowance-test.py`:
+  hermetic tests of the path-line assertions, of how a link down cuts
+  both directions at once, and of the switch ceiling's allowance for the
+  probe timeout. Both CI runners run the three as one guard
+  (`sim-assertions` in local CI).
+- `sim-compose-test.py`: hermetic test that the generated compose file
+  gives every node fixed worker-pool sizes (Node worker pools, below).
+- `resolv.conf`: `nameserver 127.0.0.1`. Nothing in this directory reads
+  it; `sim/compose.py` mounts `../docker/resolv.conf`, which has the same
+  content.
+
+`sim/`, `scripts/`, `scenarios/`, `configs/` and `veth-host-test/` each
+have their own README.
+
 ## Available Scenarios
 
 ### General stress and churn

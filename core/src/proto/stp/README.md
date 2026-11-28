@@ -15,7 +15,13 @@ handlers sign declarations, send announcements and drive this state.
 - `core.rs`: `Stp`, the classification of received and periodic
   announcements.
 - `state.rs`: `TreeState`, with parent evaluation, root election and
-  next-hop lookup.
+  next-hop lookup; recovery from losing the parent (`handle_parent_lost`,
+  `recover`); a newly taken parent that has sent nothing yet and the
+  peers kept out of candidacy until heard from (`unconfirmed_parent`,
+  `heard_from`, `abandon_unconfirmed`); and delivery tracking for sent
+  TreeAnnounces, each outstanding until the peer's receiver reports show
+  it arrived, over the receiver-report rule in
+  `crate::proto::mmp::delivery` (`record_announce`, `check_announce`).
 - `declaration.rs`: `ParentDeclaration`, a node's signed announcement of
   its parent, and the bytes its signature covers.
 - `limits.rs`: the flap-dampening and hold-down state machine.

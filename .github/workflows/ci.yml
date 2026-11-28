@@ -148,6 +148,8 @@ jobs:
         run: python3 testing/check-mount-tmpdir.py
       - name: Check every CI container, network and volume carries the run label
         run: python3 testing/check-ci-labels.py
+      - name: Check every directory carries a README.md
+        run: python3 testing/check-readmes.py
       # The OpenWrt Package workflow runs this too, but only on trunk pushes,
       # tags and pull requests; here a branch push sees a finding first.
       # Kept in step with ci-local.sh's run_shellcheck by hand. The version is

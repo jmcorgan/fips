@@ -6,9 +6,11 @@ module itself and two kinds of test file beside it.
 - `mod.rs` is `nostr::tests`, declared from `src/nostr/mod.rs` as
   `#[cfg(test)] mod tests;`. It holds the tests that span several files of
   `src/nostr/` (the runtime, signalling, traversal and advert paths
-  together), and the helpers its child modules share, among them
+  together), and helpers other test modules share, among them
+  `offer_between`, which the child module `seen_session_floor.rs` uses, and
   `SignerAuthenticator`, a NIP-42 authenticator that signs with a node key
-  directly, for clients a test builds outside the pump. Among its tests:
+  directly, for clients a test builds outside the pump, which the tests of
+  `pump.rs` and `relay.rs` use. Among its tests:
   the stale-advert refetch tests, one of which finds a newer advert by the
   peer on an in-process relay and refreshes the cached entry, the only
   refetch outcome that runs the full ingest check (`ingest::check` in
@@ -23,7 +25,8 @@ module itself and two kinds of test file beside it.
   (`machine/rendezvous/tests/startup.rs`).
 - Child modules of `mod.rs`, which declares each as `mod <name>;`. Each is a
   child of `nostr::tests` and reaches the `pub(super)` items of the files in
-  `src/nostr/` and the private helpers of `mod.rs` (such as `send_probe`).
+  `src/nostr/` and the private helpers of `mod.rs` (such as
+  `offer_between`).
   Each holds one behaviour's tests.
 - The tests of one file in `src/nostr/`, declared from that file as
   `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so they are its

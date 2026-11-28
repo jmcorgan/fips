@@ -15,12 +15,19 @@ guidance on when to use a feature. The "why" lives in design/; the
 | -------- | ----- |
 | [wire-formats.md](wire-formats.md) | All FMP and FSP message byte layouts, encapsulation walkthrough |
 | [configuration.md](configuration.md) | Full YAML configuration reference for the daemon and gateway |
-| [security.md](security.md) | nftables baseline, peer ACL, cryptographic primitives, rekey defaults, threat-resistance matrix |
+| [security.md](security.md) | nftables baseline and drop-ins, cryptographic primitives, key material in memory, rekey defaults, replay window, peer ACL, filesystem permissions, native datagram API exposure, threat-resistance matrix, default network exposures by transport |
 | [nostr-events.md](nostr-events.md) | Kind 37195 advert, Kind 21059 traversal signaling, Kind 10050 inbox relays |
 | [transports.md](transports.md) | Per-transport statistics counter inventory |
-| [control-socket.md](control-socket.md) | Line-delimited JSON control protocol for the daemon and gateway |
+| [control-socket.md](control-socket.md) | Line-delimited JSON control protocol for the daemon and gateway, and the IPv6 adapter's status socket |
 | [native-api.md](native-api.md) | Native datagram API: the Rust surface, addressing and ports, errno table, ceilings, line protocol, command reference |
 | [cli-fips.md](cli-fips.md) | `fips` daemon CLI: options, exit codes, environment, files |
-| [cli-fipsctl.md](cli-fipsctl.md) | `fipsctl` control-client: subcommands, options, exit codes |
-| [cli-fipstop.md](cli-fipstop.md) | `fipstop` live-status TUI: tabs, keybindings |
-| [cli-fips-gateway.md](cli-fips-gateway.md) | `fips-gateway` service CLI: options, exit codes, files |
+| [cli-fipsctl.md](cli-fipsctl.md) | `fipsctl` control-client: subcommands, options, exit codes, environment, files |
+| [cli-fipstop.md](cli-fipstop.md) | `fipstop` live-status TUI: options, tabs, keybindings, exit codes, environment, files |
+| [cli-fips-gateway.md](cli-fips-gateway.md) | `fips-gateway` service CLI: options, configuration, exit codes, environment, files, control socket |
+
+## Figures
+
+[diagrams/](diagrams/) holds the SVG byte-layout figures for the FMP and
+FSP messages that [wire-formats.md](wire-formats.md) embeds. Its README
+lists each figure. The `fipsctl probe` figure in
+[cli-fipsctl.md](cli-fipsctl.md) lives in `../design/diagrams/`.

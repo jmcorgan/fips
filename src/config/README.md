@@ -1,0 +1,114 @@
+# src/config
+
+The YAML configuration: the types every `fips.yaml` key deserializes
+into, the search and layering of config files, validation and the
+bounds applied before a node runs, the node identity's key files, and the
+default paths of the Unix sockets. The module is `crate::config`,
+declared `pub` in `../lib.rs`, which re-exports `Config`, `ConfigError`,
+`IdentityConfig`, `NymConfig`, `TorConfig` and `UdpConfig` at the crate
+root.
+
+`Config` has six sections: `node` (`NodeConfig`), `tun` and `dns` (whose
+types, `TunConfig` and `DnsConfig`, live in `../ipv6tun/config.rs`),
+`transports`, `peers`, and on Linux `gateway`. The daemon
+(`../bin/fips.rs`) and the gateway (`../bin/fips-gateway.rs`) load it;
+`fipsctl` and `fipstop` use only the path helpers and the key file
+functions. Nearly every subsystem reads its section from the loaded
+`Config` the node holds.
+
+## Loading
+
+`Config::load` reads the files `Config::search_paths` lists, lowest
+priority first: `/etc/fips/fips.yaml`, always probed so existing
+installs keep working; then on macOS, FreeBSD and Windows the packaged
+system directory (`SYSTEM_CONFIG_DIR`: `/usr/local/etc/fips` or
+`C:\ProgramData\fips`); the user config directory; the legacy
+`~/.fips.yaml`; and `./fips.yaml`.
+`load_from_paths` layers them: in `node`, and for `tun.enabled`,
+`dns.enabled` and `node.identity.persistent`, a key a later file sets
+wins and a key set only earlier survives; the other sections follow
+`Config::merge`. Deprecated keys are folded while parsing (a
+`node.discovery` block into `node.lookup` and `node.rendezvous`), and
+removed keys (`node.rekey.enabled`, `node.tick_interval_secs`) are
+ignored with a warning. A file that loads to nothing reachable (no key,
+`node.identity.persistent` off, no transports, no peers, no gateway) is
+taken to be blanked by accident and refused with `EmptyConfig`, judged on
+the merged result.
+
+The daemon loads before it has a log subscriber, so it loads under
+`LoadLog::hold` and replays the held warnings once logging is set up.
+After loading, `validate` refuses inconsistent settings and
+`apply_floors` (in `floors.rs`) brings protocol-bounded values inside
+their bounds.
+
+## Files
+
+- `mod.rs`: `Config` and its load, merge, validate and `to_yaml`;
+  `ConfigError`; `IdentityConfig`, `resolve_identity` and the key file
+  functions (`read_key_file`, `write_key_file`, `write_pub_file`,
+  `key_file_path`, `pub_file_path`, `legacy_key_fallback`); the warnings
+  about configs read from legacy or user-writable locations
+  (`warn_legacy*`, `warn_reads`); and the socket path resolvers
+  (`resolve_default_socket`, `default_control_path`,
+  `default_gateway_path`, `ipv6tun_socket`, `ipv6tun_client`,
+  `is_managed_socket_parent`). Re-exports the section types from the
+  files below.
+- `node.rs`: every `node.*` subsection (`LimitsConfig`,
+  `RateLimitConfig`, `RetryConfig`, `NetmonConfig`, `CacheConfig`,
+  `LookupConfig`, `RendezvousConfig` with its Nostr and LAN parts,
+  `TreeConfig`, `BloomConfig`, `SessionConfig`, the MMP configs,
+  `ControlConfig`, `NativeApiConfig` and its grants, `BuffersConfig`,
+  `RekeyConfig`, `EcnConfig`, `PathConfig`, `SwitchConfig`,
+  `ProbeConfig`) and `NodeConfig` itself.
+- `transport.rs`: `TransportsConfig` and the per-transport types
+  (`UdpConfig`, `EthernetConfig`, `TcpConfig`, `TorConfig` with its
+  directory service, `BleConfig`, `NymConfig`), and `TransportInstances`,
+  which lets each transport be configured as one unnamed instance or as
+  a map of named ones.
+- `peer.rs`: `PeerConfig`, `PeerAddress`, `ConnectPolicy` and
+  `TransportSpec`, the static peers.
+- `gateway.rs`: `GatewayConfig`, `GatewayDnsConfig`, `PortForward`,
+  `Proto` and `ConntrackConfig`, the `gateway` section. Compiled on Linux
+  only. `testing/openwrt/scenarios.sh` reads this file's text.
+- `floors.rs`: the bounds and `Config::apply_floors`. A value outside its
+  bound is not refused: the node runs at the bound and logs one warning
+  naming the key, the configured value and the value used. It also warns
+  about values kept but capped where used, and about the test-only key
+  `node.cache.test_coord_ttl_secs`, which only a `test-overrides` build
+  honours.
+- `loadlog.rs`: `LoadLog`, the tracing layer that holds events raised
+  during a load and replays them later, all under target `fips::config`.
+- `tests/`: unit tests kept outside their source files; its README names
+  each.
+
+## Rules for this level
+
+- **A config written for an older release keeps loading.** Removed keys
+  are ignored with a warning naming them, deprecated keys are folded into
+  their replacements, and an out-of-bounds value runs at its bound.
+  Refusing a key that deployed configs carry stops nodes from starting on
+  upgrade.
+- **Unknown keys are refused below `node`, not in it.** The transport,
+  peer and Nostr rendezvous types carry `deny_unknown_fields`;
+  `NodeConfig` does not, which is how the deprecated `node.discovery`
+  block still parses. A new `NodeConfig` field that must not be written
+  back when unset is an `Option`, for the same reason.
+- **Losing an identity is not recoverable.** A node's npub, address and
+  IPv6 address all derive from its key. `resolve_identity` aborts when a
+  key file exists but cannot be read rather than generating a new one,
+  `legacy_key_fallback` finds a key stranded at the legacy system
+  directory, and an ephemeral start moves an existing `fips.key` aside
+  instead of overwriting it. Key writes refuse a symlink at the path.
+- **Key material is zeroized.** The nsec read from a key file and held in
+  `IdentityConfig` and `ResolvedIdentity` is cleared on drop.
+- **A root process never takes a user-writable socket path.** The
+  default socket resolver gives root `/run/fips` (or `/var/run/fips` on
+  macOS and FreeBSD) only, never `XDG_RUNTIME_DIR` or `/tmp`. Other
+  processes may fall back to those, which is safe only because the
+  clients check who serves a socket (`../utils/sockpeer.rs`).
+- **The shipped OpenWrt config must parse.** A test in `mod.rs` reads
+  the OpenWrt package's `fips.yaml` with `include_str!`, so a type change
+  that breaks it fails the unit tests. (`../packaging_tests.rs` reads the
+  packaged configs too, but checks only the Cargo features they name.)
+- New unit tests go in `tests/`. `mod.rs`, `node.rs`, `transport.rs`,
+  `gateway.rs` and `peer.rs` still carry older inline `mod tests` blocks.

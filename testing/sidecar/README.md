@@ -26,8 +26,10 @@ docker compose exec fips fipsctl show status
 docker compose exec app ip addr show fips0
 ```
 
-With the default `.env`, FIPS starts with no peers. See
-[Run with peers](#run-with-peers) to connect to an existing mesh.
+The default `.env` configures one peer, `test-us01.fips.network:2121`
+(alias `vps`). Set `FIPS_PEER_NPUB` or `FIPS_PEER_ADDR` empty to start
+with no peers, and see [Run with peers](#run-with-peers) to connect to
+another mesh.
 
 ## Security Model
 
@@ -153,6 +155,19 @@ asserts the same multi-hop path, and the isolation rules it checks are the
 test image's own (`testing/ci-local.sh`'s header records the retirement).
 It builds `fips-test:latest` and `fips-test-app:latest` first unless given
 `--skip-build`.
+
+## Files
+
+- `docker-compose.yml`: the `fips` sidecar service, the `app` service that
+  joins its network namespace, and the `fips-net` bridge they sit on.
+- `docker-compose.external-net.yml`: overlay that makes `fips-net` a
+  network created beforehand instead of one compose creates.
+  `scripts/test-sidecar.sh` applies it, so its three sidecar pairs share
+  one claimed network.
+- `.env`: the defaults `docker compose` reads: a development-only
+  `FIPS_NSEC` and one peer.
+- `scripts/`: `test-sidecar.sh`, the integration test above, with its own
+  README.
 
 ## Environment Variables
 

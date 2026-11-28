@@ -10,8 +10,11 @@ and receive the reports and hold the configuration.
 
 - `mod.rs`: declares the files, re-exports their public items and
   defines `MmpMode`, which the node configuration names.
-- `core.rs`: the snapshot read traits, `MmpAction`, and the `plan_*`
-  decisions.
+- `core.rs`: the plain-data snapshots the shell builds
+  (`PeerLivenessSnapshot`, `LinkReportSnapshot`,
+  `SessionReportSnapshot`), `SendResult` (the outcome of a session-report
+  send, which the shell feeds back to `Mmp::plan_backoff`), `MmpAction`
+  and `BackoffUpdate`, and the `plan_*` decisions on `Mmp` over them.
 - `state.rs`: `Mmp`, the reporting anchor, and the per-peer and
   per-session aggregates. Under `test` or the `test-hooks` feature, a
   link state's `fresh_diff` and `dirtied`, which a test uses to say what a

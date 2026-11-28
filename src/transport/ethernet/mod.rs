@@ -2664,8 +2664,8 @@ mod tests {
 
     #[test]
     fn detach_reason_labels_are_the_ones_greppers_expect() {
-        // These strings are an interface. `testing/iface-binding/test.sh`
-        // greps `reason="interface replaced"`, and operators grep the others.
+        // These strings are an interface: operators grep the detach log line
+        // for them.
         assert_eq!(DetachReason::Gone.as_str(), "interface down");
         assert_eq!(DetachReason::Replaced.as_str(), "interface replaced");
         assert_eq!(DetachReason::SocketDied.as_str(), "socket died");

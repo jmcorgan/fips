@@ -297,7 +297,9 @@ main() {
         echo "Usage: $0 <topology> [mesh-name]"
         echo ""
         echo "Available topologies:"
-        ls -1 "$CONFIG_DIR/topologies/" | sed 's/\.yaml$//' | sed 's/^/  - /'
+        for f in "$CONFIG_DIR"/topologies/*.yaml; do
+            echo "  - $(basename "$f" .yaml)"
+        done
         exit 1
     fi
 

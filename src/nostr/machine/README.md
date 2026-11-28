@@ -17,10 +17,10 @@ it holds a list of what may not appear, so a crate on neither list (`ring`,
 `secp256k1`) passes it and is kept out in review. What it flags:
 
 - a `std`, `tokio`, `tracing`, `nostr_sdk`, `rand`, `libc`, `if_addrs`,
-  `socket2` or `arc_swap` path, and `println!`, `dbg!`, `thread_local!` or the
-  instrumentation macro;
-- a `crate::` path outside `crate::nostr::machine`, and a `super` chain that
-  climbs out of this directory;
+  `socket2` or `arc_swap` path, and `println!`, `eprintln!`, `print!`,
+  `eprint!`, `dbg!`, `thread_local!` or the instrumentation macro;
+- a `crate::` path outside `crate::nostr::machine`, a `super` chain that
+  climbs out of this directory, and any `super` inside a `use` group;
 - `extern crate`; `include!`, bare, as a path (`core::include!`) or imported
   under another name; a `#[path]` other than one to `tests/<file>.rs`, and any
   `path =` inside `#[cfg_attr]`;
@@ -30,7 +30,8 @@ Nothing compiles this module without `std`, so the fence is a convention held
 by `testing/check-nostr-machine.py`, which reads the committed files and runs
 in local CI (`run_nostr_machine` in `testing/ci-local.sh`) and in GitHub CI's
 `ci-parity` job. Its fixtures are in `testing/nostr-machine/`. Test files
-(anything under a `tests/` directory) are not scanned: they build only for the
+(anything under a `tests/` directory, or a file named `tests.rs`) are not
+scanned: they build only for the
 host, under the `#[cfg(test)]` the guard requires, and may use `std`.
 
 ## Rules for changing it

@@ -18,7 +18,10 @@ nothing here decides a handshake, a restart, a crossing or a removal.
   `LinkCaps` and `PathCaps`, what building a link's two machines borrows
   from the node and reads of its configuration and transports; and
   `unbound_caps`, the path machine of a peer bound by its first frame
-  rather than a promotion. Compile-time assertions hold the link profile's
+  rather than a promotion; `PeerError`, the public error of a peer
+  operation; and the re-exports of `ActivePeer` and `ConnectivityState`
+  from `active.rs` and of the path machine's public types from
+  `fips_core::proto::path`. Compile-time assertions hold the link profile's
   jitter, drain window and dampening to the deployed link shell's values.
   Under `cfg(test)` it gives a test's link machine parameters
   (`test_link_params`) and path machine (`test_caps`), and the `PathSet`
@@ -54,7 +57,9 @@ nothing here decides a handshake, a restart, a crossing or a removal.
   through the settlement core's join, asked for only from `active.rs`'s
   three functions, which the node reaches only from its executor
   (`with_session`, `adopt_dial` and `stop`) but for a crossing's move at
-  its site. `../node/settle/tests/scans.rs` holds the
+  its site and a redial proven on the held link at its site
+  (`../node/handlers/redial.rs`'s `adopt_redial`).
+  `../node/settle/tests/scans.rs` holds the
   code to it, with its exemptions and their reasons.
 - The rekey machine's parameters are the core's, with the node's
   configuration mapped onto them in `../node/handlers/rekey.rs`

@@ -64,9 +64,9 @@ This is a build-time prerequisite only — it is not a runtime
 dependency, so hosts installing a pre-built `.deb` do not need it.
 
 BLE is not optional, and it is not universal either. `build.rs` sets
-`ble_available` for glibc Linux or Android, which is the set of
+`ble_available` for glibc Linux, Android or macOS, which is the set of
 platforms with a concrete backend: the transport is absent from musl
-Linux, macOS, FreeBSD and Windows builds entirely. On glibc Linux
+Linux, FreeBSD and Windows builds entirely. On glibc Linux
 `libdbus-1-dev` and `pkg-config` are hard build prerequisites: there is
 no probe that skips BLE when they are missing. The BlueZ daemon is a
 runtime dependency and is not needed to build.
@@ -75,6 +75,13 @@ runtime dependency and is not needed to build.
 
 ```text
 packaging/
+  Makefile        The make targets in Quick Start, plus deb-host, rpm-host
+                  and clean (removes deploy/)
+  build-floor.env The glibc floor for the Linux artifacts and the pinned
+                  build images, sourced by the Debian and RPM container
+                  builds and the floor checks
+  torrc.fips      Reference torrc for running Tor beside the daemon in
+                  directory mode; installed by no package
   aur/            Arch Linux AUR packaging (PKGBUILD, supporting files)
   common/         Shared assets (default config, hosts file), target-dir.sh,
                   the target-directory helper the macOS, FreeBSD, pfSense,
@@ -250,9 +257,12 @@ Three things differ from the Debian package, because the package managers do:
   either: there is one build, the glibc one, and a dist tag would name whichever
   image happened to run rpmbuild in an artifact that installs on all of them.
 
-No install-test suite covers the RPM. The `deb-install` suite exercises the
-`.deb` across five distributions on every push; the RPM is built on every push
-and installed by nobody but you.
+The `rpm-install` suite in `testing/rpm-install/` installs the x86_64 RPM,
+packaged with `build-rpm-container.sh --no-build` the way the release workflow
+packages it, on AlmaLinux 9 and Fedora (install and erase), on a stock EL9 host
+with no resolver backend, and as an in-place upgrade. GitHub CI runs it on every
+push and pull request, and local CI runs it too. The aarch64 RPM is built but
+not installed by any test.
 
 ### systemd Tarball
 
@@ -522,6 +532,14 @@ reference (`services.fips.enable`, `.package`, `.configFile`,
 - `target-dir.sh` — sourced by the macOS, FreeBSD, pfSense, RPM and tarball
   build scripts to find cargo's target directory; not installed by any
   package
+- `fips.nft`: the `fips0` nftables baseline, installed as
+  `/etc/fips/fips.nft` by the `.deb`, the RPM, both AUR PKGBUILDs and the
+  systemd tarball
+- `fips-dns-setup`, `fips-dns-teardown`: configure and remove `.fips` DNS
+  routing in the host resolver; installed to `/usr/lib/fips/` by the same
+  Linux packages
+- `pkg-lib.sh`: helpers sourced by the FreeBSD and pfSense build scripts;
+  not installed by any package
 
 ## Where the binaries come from
 

@@ -7,13 +7,17 @@ whatever was built before it or beside it in the shared target volume.
 ## What is here
 
 - `test.sh`: the test. Run it from any checkout:
-  `testing/package-isolation/test.sh [--script-dir DIR]`. It takes about ten
+  `testing/package-isolation/test.sh [--script-dir DIR] [--name-prefix P]
+  [--log-dir DIR] [--keep]`. `--script-dir` takes the package build scripts
+  from another checkout, `--name-prefix` names the run's Docker volumes and
+  run label, and `--log-dir` keeps every build's output. It takes about ten
   minutes of full CPU and needs docker.
 - The run's two scratch trees and their packages go in
   `target/package-isolation.XXXXXX` at the checkout's root, made with
   `shared_tmpdir` so they can be bind-mount sources, and removed when the test
-  exits. They stay out of `testing/` because the static checks that sweep it
-  would read the scratch trees' scripts as the repository's own.
+  exits unless `--keep` is given. They stay out of `testing/` because the
+  static checks that sweep it would read the scratch trees' scripts as the
+  repository's own.
 
 ## Why it exists
 

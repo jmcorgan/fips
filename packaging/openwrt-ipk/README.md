@@ -1,7 +1,19 @@
 # FIPS OpenWrt Package
 
-This directory is an OpenWrt feed package that builds and installs FIPS on any
-OpenWrt 22.03+ router via the standard `opkg` package system.
+This directory builds FIPS as an `.ipk` for any OpenWrt 22.03+ router, installed
+through the standard `opkg` package system. It does so two ways: as an OpenWrt
+feed package built with the OpenWrt SDK (`Makefile`), and without the SDK by
+`build-ipk.sh`, which is what `make ipk` and the `package-openwrt.yml` GitHub
+workflow use.
+
+## Files in this directory
+
+| File | Purpose |
+|---|---|
+| `Makefile` | OpenWrt SDK feed package: maps `ARCH` to a Rust target, builds the four binaries and installs the payload from `files/` |
+| `build-ipk.sh` | SDK-free build: cross-compiles with cargo-zigbuild (or takes prebuilt binaries with `--bin-dir`) and assembles the `.ipk` in `dist/`; see [Building without the SDK](#building-without-the-sdk) |
+| `files/` | Everything the package installs other than the binaries, laid out under its installed paths; shared by the SDK feed, `build-ipk.sh` and `../openwrt-apk/build-apk.sh` |
+| `scripts/` | Maintainer scripts `preinst`, `postinst` and `prerm`; `postinst` and `prerm` are shared with `build-ipk.sh` and `build-apk.sh`, and `preinst` is used only by the SDK feed |
 
 ## Package contents
 
@@ -31,7 +43,7 @@ OpenWrt 22.03+ router via the standard `opkg` package system.
 |---|---|
 | OpenWrt SDK 22.03+ | Older versions lack fw4 / nftables support |
 | Rust host toolchain | Enable in `make menuconfig` → Advanced → Rust, or install rustup |
-| Rust target for your router | Added automatically by the Makefile via `rustup target add` |
+| Rust target for your router | The Makefile does not add it: the Rust toolchain the SDK build uses (`rust/host`, or your rustup install) must already provide it. `build-ipk.sh` adds it with `rustup target add` when it is missing |
 
 ### Router
 
@@ -39,9 +51,13 @@ OpenWrt 22.03+ router via the standard `opkg` package system.
 |---|---|
 | `kmod-tun` | Required for `fips0` TUN interface |
 | `kmod-br-netfilter` | Loaded, hooks off (`fips-bridge.conf`); see notes below |
+| `kmod-nft-nat` | Package dependency |
+| `kmod-nf-conntrack` | Package dependency |
+| `ip-full` | Package dependency |
 
-Both kernel modules are listed as package dependencies (`DEPENDS`) and will be
-installed automatically by `opkg`.
+All five are listed as package dependencies (`DEPENDS` in the Makefile,
+`Depends` in the control file `build-ipk.sh` writes) and will be installed
+automatically by `opkg`.
 
 ## Target architectures
 
@@ -76,7 +92,7 @@ ln -s /path/to/fips/packaging/openwrt-ipk package/fips
 
 Or add the FIPS repository as a feed in `feeds.conf`:
 
-```
+```text
 src-git-full fips https://github.com/jmcorgan/fips.git
 ```
 
@@ -112,6 +128,24 @@ hash (or keep `skip` for development):
 PKG_SOURCE_VERSION:=bf117dfabc123...  # full 40-char SHA
 PKG_MIRROR_HASH:=skip
 ```
+
+## Building without the SDK
+
+`build-ipk.sh` cross-compiles the four binaries with
+[cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) and assembles
+the `.ipk` archive itself, with no OpenWrt SDK. Run it from the project root:
+
+```bash
+./packaging/openwrt-ipk/build-ipk.sh --arch aarch64
+```
+
+`--arch` takes `aarch64` (the default), `mipsel`, `mips`, `arm` or `x86_64`.
+`--bin-dir <dir>` packages prebuilt binaries from `<dir>` instead of compiling,
+which is how the `package-openwrt.yml` workflow uses it. The output is
+`dist/fips_<PKG_VERSION>_<openwrt-arch>.ipk` at the project root. `PKG_VERSION`
+(default: `git describe`) labels the file name, and `IPK_VERSION` (default:
+`PKG_VERSION`) sets the control file's `Version`. `make ipk` from `packaging/`
+runs this script with its defaults.
 
 ## Installing on the router
 

@@ -1,0 +1,150 @@
+# src/node/handlers
+
+Per-message and per-timer behaviour of the node, as `impl Node` methods:
+the link handshake and promotion, the end-to-end session layer, both
+layers' rekey executors, MMP, lookups, the path machines' executor and
+operator view, the IPv6 adapter link, the native API, probes, redials,
+timeouts and the reaction to a network change. The module is
+`node::handlers`, private to `node` (`mod handlers;` in `../mod.rs`, which
+re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
+
+## How this level relates to the others
+
+- **Who calls in.** The receive loop (`../dataplane/`) calls the message
+  handlers: `process_packet` sends msg1 and msg2 to `handshake.rs`,
+  `dispatch_link_message` sends MMP reports, lookups and path messages
+  here, and `handle_session_datagram` hands locally addressed datagrams to
+  `session.rs`. The loop's `tick` calls the periodic methods
+  (`check_timeouts`, `drive_peer_timers`, `poll_link_rekeys`,
+  `poll_session_rekeys`, `check_mmp_reports`, `check_link_heartbeats`,
+  `check_pending_lookups`, `poll_probes`, `publish_mtu`,
+  `sweep_identities` and others), and its other arms call `path_tick`,
+  `handle_net_change`, `handle_datagram`, `handle_native` and the control
+  requests served on the loop.
+- **Who decides.** Most decisions are not made here. The link and session
+  rekey machines (`fips_core::proto::rekey`), the link path machine
+  (`fips_core::proto::path`), the settlement core (`fips_core::proto::settle`
+  through `../settle/`), the lookup and probe cores
+  (`fips_core::proto::lookup`, `fips_core::proto::probe`; the root crate
+  names them through `crate::proto`, its re-export of `fips_core::proto`)
+  and the native registry (`crate::native::link`) decide; the files here
+  read the clocks and the node's state, step those machines, and carry out
+  the outputs they return. Per-peer map writes go through the owners in `../settle/`.
+- **What it builds on.** A peer's state is `crate::peer::ActivePeer`
+  (`src/peer/`); a session's is `../session/`'s `SessionEntry`.
+
+## Files
+
+- `mod.rs`: the declarations and their visibility, with a comment on each
+  less obvious one.
+- `handshake.rs`: the link (FMP) Noise handshake. `handle_msg1` classifies
+  the source before any crypto (established link or stranger,
+  `should_admit_msg1`, `msg1_waiver`, the rate limiter, the silent-session
+  back-off `refuse_silent`), steps the settlement core, answers on the
+  right route (`answer_msg1`, `send_answer`) and promotes
+  (`promote`, `install_handshake`). `handle_msg2` completes an outbound
+  dial. A same-epoch msg1 from a held peer off its link goes to
+  `redial.rs`. Each refusal keeps its own reject counter
+  (`msg1_reject`, `msg1_refusal`), and repeated handshake lines are logged
+  three times per session, then counted (`shown`, `log_withheld`).
+- `redial.rs`: a held peer's msg1 from another address is answered by a
+  leg beside the held peering (`arm_redial`); the first frame that
+  authenticates under the leg's session replaces the peering
+  (`redial_frame`, `settle_redial`, `swap_redial`), keeping the identity's
+  tree declaration and filter. A leg no frame proves is reaped at the
+  handshake timeout. The module doc explains why the wire cannot tell a
+  roaming peer from a replayer until a frame arrives.
+- `session.rs`: the end-to-end (FSP) layer: dispatch of locally delivered
+  session payloads by phase (SessionSetup, SessionAck, SessionMsg3, data,
+  and the CoordsRequired, PathBroken and MtuExceeded signals), session
+  admission against the table cap and its half-open share, initiation,
+  sending data, the shim port (256) used by the IPv6 adapter, session
+  messages and CoordsWarmup, datagram routing, the routing hold and the
+  held TUN packets queued while a destination is looked up, and the node's
+  clocks (`now_ms`, `session_now`, `interval_ms`, `settle_now`,
+  `leg_stamp`). Its inline `held_tests` module covers the hold logic.
+- `rekey.rs`: the executors of the link and session rekey machines:
+  `link_params` and `session_params` map the configuration onto the
+  machines' parameters; `poll_link_rekeys` and `poll_session_rekeys` poll
+  them on the tick; `run_link_step`, `run_link_outputs`,
+  `run_session_outputs` and `send_rekey_message` carry out what they ask
+  for; `poll_overdue` polls a session whose deadline has passed before a
+  setup is stepped into it. `link_silence_ms` is the longest silence the
+  node tolerates on a link, and stream transports' inbound idle timeout is
+  set from it. `REKEY_HANDSHAKE` (30 s) caps a link rekey attempt whatever
+  the configured handshake timeout says, because a peer holding a pending
+  rekey assumes an unanswered attempt is given up within it.
+- `mmp.rs`: SenderReport and ReceiverReport handling, periodic report
+  generation and operator logs, heartbeats, and the removal of a peer
+  whose link is dead or whose bundle has no path left
+  (`check_link_heartbeats`, `route_link_dead`).
+- `lookup.rs`: LookupRequest and LookupResponse, forwarded to tree peers
+  whose filter holds the target (or matching non-tree peers when no tree
+  peer does), with request-id dedup and TTL; lookup initiation, retries
+  and backoff; and the path MTU folded into responses and seeded for
+  direct peers (`seed_path_mtu_for_link_peer`, `effective_mtu`).
+- `path.rs`: the node's side of each link's path machine (multipath v1
+  draft): transport facts and parameters (`path_params`), path messages
+  (`path_message`), the executor of the machine's decisions (`step_path`,
+  `release_path`, `drain_closes`), the path tick, which runs only while
+  some link has work (`armed`), and the local transport events the
+  machines hear (carrier, interface presence, transport removal, an
+  unreachable send). With multipath disabled nothing is armed and no
+  carrier watcher is opened.
+- `path_intake.rs`: turns what the node's sources say about a linked
+  peer's addresses (beacons, configuration, Nostr adverts, mDNS) into the
+  path machine's `Candidate` and `Unlisted` inputs, tracking per feed what
+  it lists (`Listings`). Runs only with multipath enabled.
+- `path_control.rs`: the `paths` array of a `show_peers` row, built from
+  the machine's view so the loop's render and the published snapshot's
+  cannot drift, and the control socket's `path_show`, `path_pin` and
+  `path_unpin`.
+- `host_link.rs`: the node's end of the link to the IPv6 adapter
+  (`crate::ipv6tun`): the attach in `start()`, the node-wide payload limit
+  and per-peer limits it pushes, the keys it adds and removes, and
+  `handle_datagram`, which sends, queues or refuses an adapter datagram
+  in the order the TUN path always used (node-wide limit, identity, path
+  MTU, send). A packet of at most 1280 bytes on a narrower path is sent
+  as IPv6 fragments rather than refused.
+- `native.rs`: serves the native API registry from inside the loop, so the
+  registry takes no lock. The logic is in `crate::native::link`; this file
+  supplies only the clock.
+- `netmon.rs`: the reaction to a `NetChange` from `../netmon/`: drop the
+  connected UDP sockets of the peers that moved and heartbeat those on
+  connectionless transports, so the far side re-pins at once. Nothing is
+  torn down. The reaction is limited to the peers the change names, which
+  stops one roaming peer from driving every other peer's socket teardown.
+- `probe.rs`: the `probe` diagnostic as a daemon-side job driven on the
+  tick with start, poll and cancel control calls, because it outlasts one
+  control round trip. The decisions are in `fips_core::proto::probe`; the job
+  carries its own deadline, so it cleans itself up when the client goes.
+- `timeout.rs`: the stale handshake sweep (`check_timeouts`,
+  `cleanup_stale_connection`), the handshake legs' deadlines and msg1
+  resends (`drive_peer_timers`), the release of TUN packets nothing is
+  still working to deliver, the idle session purge, and the expiry of
+  path MTU entries nothing else releases. Its `stranded_tests` module is
+  inline.
+
+The tests for these handlers are in `../tests/`, largely one file per
+subject (`handshake.rs`, `session.rs`, `lookup_echo.rs`, `discovery.rs`,
+`host_link.rs`, `probe.rs`, `path_*.rs`, `rekey_*.rs`, `roam_*.rs`,
+`heartbeat.rs`, `netmon.rs` and others). Three files still carry a small
+inline test module: `mmp.rs`, `session.rs` and `timeout.rs`.
+
+## Rules for this level
+
+- A handler carries out decisions; it does not make one a core already
+  makes. Changing what a rekey, path, settlement, lookup or probe decision
+  is means changing the core in `core/src/proto/`, not adding a branch
+  here.
+- Per-peer map writes go through the named writers in `../settle/`, and
+  node entry points that can change those maps end with `audit_live`.
+- Handshake leg timeouts and resends run on the monotonic interval clock
+  (`interval_ms`, `settle_now`); the wall clock in `leg_stamp` is only
+  for what operators are shown. A system clock step must not move a
+  timer.
+- Path work happens only with `node.path.enabled`; with it off, a path
+  message is taken by the machine as a poll that answers nothing, and the
+  path tick is never armed.
+- New unit tests go in `../tests/` or a separate test file, not in a new
+  inline block.

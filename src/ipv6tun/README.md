@@ -133,8 +133,9 @@ The node's side of the run-time seam is in `src/node`:
   `path_mtu.rs` push the keys the node knows and its path MTUs
   (`FromMesh::KnownKey`, `FromMesh::PathMtu`). The node names the remote end
   of each of these, of a held packet and of a path-MTU seed by `PeerKey`, so
-  `handlers/handshake.rs`, `handlers/lookup.rs`, `handlers/timeout.rs` and
-  `mod.rs` use it too.
+  `handlers/handshake.rs`, `handlers/lookup.rs`, `handlers/path.rs`,
+  `handlers/redial.rs`, `handlers/timeout.rs`, `settle/exec/cross.rs`,
+  `settle/exec/install.rs`, `settle/exec/paths.rs` and `mod.rs` use it too.
 - **The handles** (`lifecycle.rs`). `Node::new` and `Node::with_identity` in
   `mod.rs` build `Handles` from `adapter_settings`, which turns the node's
   configuration into `config::Settings` and the peer aliases into
@@ -310,7 +311,11 @@ tests or compile-time checks.
 **What operators and other programs read:**
 
 - Log lines keep their text, level and target (`fips::ipv6tun::*`, with the
-  MSS clamp's per-destination trace lines under `fips::ipv6tun::mss`), since
+  MSS clamp's per-destination trace lines under `fips::ipv6tun::mss`, and
+  the warning that the `inet fips` firewall polices an interface other
+  than the TUN, in `firewall_state.rs`, under
+  `fips::control::firewall_state`, the target it had in the control
+  module), since
   operators filter on targets and tests match the text
   (`testing/check-log-strings.py` checks that every matched string still
   exists).

@@ -1,0 +1,137 @@
+# src/node/tests
+
+Tests of the node as a whole: real `Node` values, usually several of them
+joined over the in-process loopback transport, driven packet by packet or
+through their receive loops. The module is `node::tests`, declared
+`#[cfg(test)] mod tests;` in `../mod.rs`, so every file here is a child of
+`node` and reaches its private items. The tests run with the crate's
+library tests (`cargo test --lib`, or nextest), named
+`node::tests::<file>::<test>`.
+
+Unit tests of a single node module live beside that module instead (for
+example `../settle/tests/`, `../peering/tests/`, `../netmon/tests.rs` and
+`../session/tests.rs`). Two files here are not node-level tests but unit
+tests of a module in the parent directory, declared from that module with
+`#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
+`../decrypt_worker.rs`) and `reloadable.rs` (from `../reloadable.rs`).
+
+## How the tests run
+
+- **Declaration.** `mod.rs` declares every other file. Some are gated:
+  `ble.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and `claim_dials.rs` on
+  `cfg(ble_available)` (set by `build.rs` where a BLE backend exists),
+  `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs` on Unix, and
+  `instr_capture.rs` on the `profiling` feature.
+- **nextest groups.** `.config/nextest.toml` runs two groups one test at
+  a time. `node-synthetic` holds the modules that open a real socket (a
+  UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
+  receive loop, which binds the control socket's shared default path);
+  `node-large` holds the 100-node tests, which take
+  `lock_large_network_test()` from `spanning_tree.rs`. Everything else
+  runs in parallel. `testing/check-node-test-groups.py` recomputes the
+  membership from the modules `mod.rs` declares and fails when a socket
+  module is missing from the group list, so a module that starts opening a
+  socket must be added to the filters there.
+- **Ignored tests.** Every `#[ignore]` test is listed in
+  `testing/ignored-tests.txt` with its class, and checked against the
+  source by `testing/check-ignored-tests.py`.
+
+## Shared fixtures
+
+- `mod.rs`: besides the declarations, the helpers most files use:
+  `make_node` and its variants (`make_node_with`, `make_healthy_node`,
+  which reaches `Full` health on `start()`, and the `max_peers` and
+  `max_links` forms; the node's configuration is fixed at construction,
+  so a test sets limits on the `Config`), identities and addresses,
+  `timeline_ms` (a per-test timeline that advances the test clock), keyed
+  peers and handshake legs (`keyed_peer`, `outbound_leg`, `inbound_leg`,
+  `seed_completed_connection` and its forms), `start_link_rekey`,
+  `prove_leg`, `refusals` (every msg1 refusal counter summed), and
+  helpers for connected UDP sockets and encrypt pools with a dead worker.
+- `spanning_tree.rs`: besides its own tree convergence tests, the
+  multi-node harness the other files import: `TestNode`,
+  `make_test_node` and its MTU and config forms, the shared
+  `LOOPBACK_REGISTRY`, `initiate_handshake` and `dial_at`,
+  `process_available_packets` and `drain_all_packets`, loopback taps,
+  delays, aliases and silenced links, `restarted_node`, `run_tree_test`,
+  `converge_nodes`, `verify_tree_convergence`, `cleanup_nodes`, and
+  `lock_large_network_test`.
+- `bloom.rs` exports the P, M, C filter fixture (`flip_fixture`) that the
+  other `bloom_*.rs` files use; `paths.rs` exports the multipath helpers
+  (`enabled`, `disabled`, `second_transport`, `take_packets`, `hand`,
+  `cross_move`) that the other `path_*.rs` files use.
+- `dialer.rs`: `Dialer`, a hand-made dial from one node's identity that
+  keeps its handshake state, so a test can send frames under the session
+  it opens, which a replayer of the same msg1 could not.
+- `link_index_audit.rs`: `audit`, which checks a node's session-index map
+  and allocator against each link's rekey machine and panics on a
+  mismatch; `settle/audit.rs` runs it on every node.
+- `survivors.rs`: the scans that keep removed code out of the root crate
+  (the replaced rekey shells of both layers, and handling of the two
+  cross-connection promotion results). Its `sources` and `label` walk the
+  `.rs` files of a source tree, skipping `tests` directories and test
+  files, and are reused by `../settle/tests/scans.rs` and `remove.rs`.
+
+## Files by subject
+
+Each file's module doc states what it covers, often with the FRC section
+it holds the node to. In outline:
+
+- **Node basics, lifecycle and control:** `unit.rs` (construction, the
+  receive loop, promotion and retry, `transport_mtu`, the IPv6 minimum,
+  the outbound admission gate, the app-owned BLE radio seam, crypto worker
+  liveness),
+  `control.rs` (the control API's `connect` and `disconnect`),
+  `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
+  `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
+  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `bootstrap.rs` (the
+  hole-punched traversal hand-over), `startup_sweep_clock.rs`,
+  `instr_capture.rs` and `task_wait.rs`.
+- **Link handshake and admission:** `handshake.rs`,
+  `establish_chartests.rs` (characterization of the inbound msg1
+  branches), `handshake_lines.rs`, `forged_initial_msg2.rs`,
+  `msg2_refused_reads.rs`, `crossed_dial.rs`, `stored_msg2.rs`,
+  `stored_msg2_install.rs`, `second_path_msg1.rs`, `silent_backoff.rs`,
+  `silent_replay.rs`, `discovery_msg1_cap.rs`, `claim_dials.rs`,
+  `claim_slots.rs`, `lan_label.rs` and `link_setup_diag.rs`.
+- **Restarts, roaming and redials:** `peer_restart.rs`,
+  `restart_dial.rs`, `restart_replay.rs`, `roam_gates.rs`,
+  `roam_redial.rs`, `roam_rekey_unseen.rs` and `roam_replay.rs`.
+- **Link rekey:** `rekey_answer.rs`, `rekey_attempt_ceiling.rs`,
+  `rekey_clock.rs`, `rekey_cutover_ceiling.rs`, `rekey_cutover_index.rs`,
+  `rekey_msg2_cap.rs`, `rekey_parity.rs` and `link_session_diag.rs`.
+- **Receive path and liveness:** `decrypt_failure.rs`,
+  `decrypt_forged.rs`, `decrypt_replay.rs`, `short_plaintext.rs`,
+  `connected_udp.rs`, `rx_stall.rs`, `multi_path.rs` and
+  `multi_path_handshake.rs` (index-only demux), `heartbeat.rs`,
+  `link_dead_floor.rs`, `disconnect.rs`, `netmon.rs` (the reaction to a
+  network change), `mmp_chartests.rs` and `traffic_diag.rs`.
+- **Tree, filters, routing and lookups:** `spanning_tree.rs`,
+  `tree_gate.rs`, `tree_send_failure.rs`, `bloom.rs`, `bloom_echo.rs`,
+  `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
+  `bloom_send.rs`, `routing.rs`, `forwarding.rs`, `coord_forgery.rs`,
+  `coord_ttl_floor.rs`, `discovery.rs` and `lookup_echo.rs`.
+- **End-to-end sessions:** `session.rs` (the largest file),
+  `session_peer_coords.rs` and `fsp_envelope.rs`.
+- **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
+  `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
+  `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
+- **Transports at node level:** `tcp.rs`, `ble.rs` and
+  `ble_lifecycle.rs`.
+- **Diagnostics:** `probe.rs`.
+- `settle/`: peer settlement on real nodes (crossings, restarts, rekey
+  moves, the shell audit); its own README describes its files.
+
+## Rules for this level
+
+- A new node-level test goes in the file for its subject, or a new file
+  declared in `mod.rs`; it does not go in an inline `mod tests` block in a
+  source file.
+- A module that opens a real socket, or starts a node or its receive loop,
+  must be in the `node-synthetic` filters in `.config/nextest.toml`;
+  `testing/check-node-test-groups.py` fails until it is.
+- Prefer the loopback transport and the test clock (`crate::time`) over
+  real sockets and real time; tests that drive a node on a frozen clock
+  call `Node::tick` to run its timers in the daemon's order.
+- Keep the shared fixtures in `mod.rs` and `spanning_tree.rs` rather than
+  copying them into a new file.

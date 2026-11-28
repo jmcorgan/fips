@@ -16,6 +16,18 @@ is a libc loop over `recvmsg`, not a kernel batch, so the Linux/macOS
 batched arm would gain nothing — and the connected-UDP fast path is
 not compiled pending FreeBSD-specific `SO_REUSEPORT` validation.
 
+## Files in this directory
+
+| File | Purpose |
+|---|---|
+| `build-pkg.sh` | Builds the package: stages the binaries and the files below, and runs `pkg create` |
+| `fips.rc` | The `fips` rc.d service, installed as `/usr/local/etc/rc.d/fips` |
+| `fips-dns.rc` | The one-shot `fips_dns` rc.d service, installed as `/usr/local/etc/rc.d/fips_dns` |
+| `fips-dns-setup`, `fips-dns-teardown` | Point the system resolver's `fips.` zone at the daemon's responder, and undo it; installed in `/usr/local/libexec/fips/` |
+| `fips.newsyslog` | The log rotation entry, installed as `/usr/local/etc/newsyslog.conf.d/fips.conf` |
+| `pkg-descr` | The package description `build-pkg.sh` puts in the manifest |
+| `test-upgrade.sh` | The upgrade test described under [Upgrade test](#upgrade-test) |
+
 ## Build
 
 ```sh

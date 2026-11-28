@@ -1,0 +1,59 @@
+# .github/scripts
+
+Shell scripts that the GitHub workflows in `../workflows/` call and that
+nothing outside GitHub Actions needs. A script lives here rather than inline
+in a workflow when more than one job runs it or when it has a test of its
+own. Scripts shared with local CI live under `testing/` instead, and package
+build scripts under `packaging/`.
+
+(`.github` itself has no README, because GitHub would show a
+`.github/README.md` as the repository's front page in place of the root
+`README.md`.)
+
+## Files
+
+- `keep-pinned-toolchain.sh`: removes every Rust toolchain except the one
+  `rust-toolchain.toml` pins, after making the pinned one the default.
+  `Swatinem/rust-cache` hashes every installed toolchain's `rustc -vV` into
+  its cache key, and the runner images ship their own stable Rust, which
+  moves with each image release, so while it stays installed the key changes
+  whenever GitHub rolls a new image. `ci.yml` runs it between the toolchain
+  install and the cache step of every job that uses rust-cache. It reads the
+  channel only from a line exactly `channel = "<version>"` and fails on any
+  other spelling, and it fails if the pinned toolchain is missing or another
+  one is still installed afterwards.
+- `install-nak.sh`: downloads `nak`, which signs the release announcement
+  events, checks it against a SHA-256 pinned per architecture (amd64, arm64),
+  and only then installs it. The jobs that use it later hand nak the signing
+  nsec, so an unverified binary would run with the key in reach. The hashes
+  were computed from the release assets, since upstream publishes no checksum
+  file: they detect an asset changing under a fixed tag or a damaged
+  download, not whether the bytes are what upstream intended. Changing
+  `NAK_VERSION` means deriving every hash again. Called from both the `.ipk`
+  (`build`) and `.apk` (`build-apk`) jobs of `package-openwrt.yml`.
+- `blossom-upload.sh <server> <file>`: uploads one package to a Blossom server
+  with `nak blossom upload`, signing with the nsec in `NSEC`, in up to three
+  attempts, and writes `url=` and `hash=` to `GITHUB_OUTPUT` for the NIP-94
+  event step that follows. It uploads from a copy with no extension, because
+  nak takes the Content-Type from the extension, which maps `.apk` to
+  Android's package type, and `blossom.primal.net` refuses that with HTTP 415.
+  A failure warns and adds a run-summary line but does not fail the release,
+  which already carries the package. Both OpenWrt package jobs call it on
+  release tags. `BLOSSOM_RETRY_DELAY` scales the pause between attempts.
+- `test-blossom-upload.sh`: tests `blossom-upload.sh` against a stub Blossom
+  server on `127.0.0.1` that records each upload's Content-Type and refuses
+  Android's type, as the real server does. It first checks that nak on the
+  host really sends that type for a `.apk`, and fails saying so if not, since
+  the host could not show the defect otherwise. It needs nak, jq and python3.
+  The `build-apk` job runs it on every run, not only on tags.
+
+## Rules for changing it
+
+- All four are linted with shellcheck as bash by `testing/check-shellcheck.sh`,
+  which lists them by name. A new script here goes on that list.
+- Each script's header states which workflow and job calls it. Keep that
+  true when a call moves.
+- Some of these scripts run in jobs that hold release secrets (the signing
+  nsec in the OpenWrt jobs). That is why `install-nak.sh`, the one script
+  here that downloads a binary, checks it against a pinned hash before
+  installing it.

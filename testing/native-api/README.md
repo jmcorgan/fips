@@ -51,7 +51,7 @@ builds a minimal image from the locally compiled binary.
 
 The driver **refuses to run against a stale binary**. Three binaries are built
 or read from this tree, the daemon and the two examples, and each is probed
-against what it is actually built from: `src/` plus `Cargo.toml` for all three,
+against what it is actually built from: `src/`, `core/` and `Cargo.toml` for all three,
 this directory's `*.py` because the harness client is bind-mounted live rather
 than built in, and, for an example, its own `.rs` and no other. A guard rooted
 only at `src/` would let a stale example pass a check written about new code.

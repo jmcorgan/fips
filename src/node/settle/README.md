@@ -54,14 +54,17 @@ field, at once.
   The lookup is
   derived from the settlement core's record of each link (`Links`), kept
   under the core's number for it (`no`): opened and retired with the link,
-  held for a promoted peer (`hold`), and fed what the link's bundle reports
-  (`mirror`) from `exec/links.rs`. `poll` runs the node's handshake legs
-  (the core's `Legs` in `Node.core`, keyed by the same numbers) at the
-  peers' timers (`drive_peer_timers`): the resends due, and each leg past
-  its deadline reaped, its record retired by the close rule, which names
-  the connections to close, and the index rebuilt after. `reap` is the
-  same reap of one leg, which the stale-connection sweep
-  (`check_timeouts`) asks of each answer's leg. It names each live link at its setup
+  held for a promoted peer (`held`, from `exec/install.rs` and
+  `exec/cross.rs`), and fed what the link's bundle reports by a step of the
+  core (`pathed_core` in `exec/links.rs`), after which `stepped` rebuilds
+  it. The node's handshake legs (the core's `Legs` in `Node.core`, keyed by
+  the same numbers) are run at the peers' timers by `Node::core_tick` in
+  `decide.rs`, which `handlers/timeout.rs` calls from `run_legs` under
+  `drive_peer_timers`: the resends due, and each leg past its deadline
+  reaped, its record retired by the close rule, which names the connections
+  to close, and the index rebuilt after. `Node::reap` is the same reap of
+  one leg, which the stale-connection sweep (`check_timeouts`, through
+  `reap_answers`) asks of each answer's leg. It names each live link at its setup
   pair, unless the bundle released the path there, and at each Live or
   acknowledged path of its record, the newest link where several use a pair.
   The table keeps it as a cache that every writer rebuilds; `derived`
@@ -130,9 +133,9 @@ field, at once.
   decides (a dead link, an orphaned bundle, a `Disconnect`, an operator
   disconnect or a rekey teardown), `give_up` tells the core of a dial the
   node gave up for a cause the core has no timer for, and `close_each`
-  closes the connections a close rule named. `adopt` and `unadopt` still
-  write the core's record of a peer from the node's after an install or a
-  move the node carries out. In a test build `decide` first runs the
+  closes the connections a close rule named. `unadopt`, in test builds
+  only, stops holding a peer in the core after a test removed it by a
+  removal of its own (`exec/remove.rs`). In a test build `decide` first runs the
   node's `resync`, which writes into `Node.core` what a test wrote past
   the writers, and counts the inputs by kind (`Node::seen`).
 - `audit.rs`: the coherence of the maps, one function per clause, each

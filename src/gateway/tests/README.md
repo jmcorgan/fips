@@ -32,8 +32,9 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   still answered: an nftables counter in the gateway namespace counts UDP
   leaving by `fips0` from the listener's port
   (`GatewayNetns::forge_source`, `mesh_replies`). The reply-path
-  decision is the daemon responder's (`reply_path` in `src/upper/dns.rs`),
-  whose table is tested in `src/upper/tests/`. It also covers the
+  decision is the daemon responder's (`reply_path` in `src/ipv6tun/dns.rs`),
+  whose tables are tested in that file's own tests (with a strict pin, as on
+  Linux) and in `src/ipv6tun/tests/dns.rs` (without one). It also covers the
   gateway's startup probe of the daemon's resolver (`probe_upstream`): it
   passes on the daemon's own answer, ignores a datagram from another source
   or one that does not answer its question, and waits out its time on a

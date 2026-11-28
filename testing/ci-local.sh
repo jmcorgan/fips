@@ -589,6 +589,7 @@ GUARDS=(
     "run_nostr_machine nostr-machine"
     "run_mount_tmpdir mount-tmpdir"
     "run_ci_labels ci-labels"
+    "run_readmes readmes"
     "run_shellcheck shellcheck"
     "run_wait_converge wait-converge"
     "run_relay_verdict_test relay-verdict"
@@ -3266,6 +3267,19 @@ run_ci_labels() {
     info "[ci-labels] Checking that every CI container, network and volume carries the run label"
     python3 "$SCRIPT_DIR/check-ci-labels.py" || rc=$?
     record "ci-labels" "$rc"
+}
+
+# Every directory in the committed tree must carry a README.md saying what is
+# at that level and the rules for changing it; a directory added without one
+# is otherwise noticed by nobody. Exemptions live in the check with their
+# reasons, and one naming a directory that is gone fails. Static, about a
+# second. Mirrored in ci.yml's ci-parity job by hand.
+run_readmes() {
+    local rc=0
+    info "[readmes] Checking that every directory carries a README.md"
+    python3 "$SCRIPT_DIR/check-readmes.py" || rc=$?
+    record "readmes" "$rc"
+    return 0
 }
 
 # The shell scripts the OpenWrt packages ship, and the nak installer. The
