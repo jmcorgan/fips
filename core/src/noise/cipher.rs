@@ -180,9 +180,11 @@ impl fmt::Display for HandshakeProgress {
 /// Symmetric cipher state for post-handshake encryption.
 ///
 /// AEAD is ChaCha20-Poly1305 through [`AeadKey`], the backend this build
-/// chose: `ring`'s (BoringSSL assembly, NEON on aarch64 and AVX2/AVX-512 on
-/// x86_64) on hosted builds, RustCrypto's elsewhere. The keyed cipher is
-/// built once, when the key is set, and cached, so the per-packet AEAD skips
+/// chose: `ring`'s on hosted builds, RustCrypto's elsewhere. `ring`'s
+/// BoringSSL assembly dispatches to a combined NEON routine on aarch64 and a
+/// combined AVX2 or SSE4.1 routine on x86_64, and to separate ChaCha20 and
+/// Poly1305 code on other CPUs and architectures. The keyed cipher is built
+/// once, when the key is set, and cached, so the per-packet AEAD skips
 /// rebuilding it. (It does not skip Poly1305 key derivation, which is
 /// nonce-dependent and happens per message inside seal and open.) `Clone`
 /// and `cipher_clone`, which hands a key to each off-task AEAD worker, clone

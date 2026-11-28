@@ -199,14 +199,16 @@ fn peer_filter_line(f: &serde_json::Value) -> Line<'static> {
     // Right-justify each numeric into a fixed field wide enough for
     // realistic data, with a guaranteed trailing separator so a
     // wider-than-expected value can never touch the next label, and
-    // the digit columns line up across rows.
+    // the digit columns line up across rows. The seq field is 20 wide,
+    // the digits of `u64::MAX`: a filter sequence starts at a random
+    // origin below 2^62, so a real one has 18 or 19 digits.
     let mut spans = vec![
         Span::styled(
             format!("    {} ", helpers::truncate_name(name, 16)),
             Style::default().add_modifier(Modifier::BOLD),
         ),
         Span::styled("seq: ", Style::default().fg(Color::DarkGray)),
-        Span::raw(format!("{seq:>9}  ")),
+        Span::raw(format!("{seq:>20}  ")),
     ];
 
     if has {

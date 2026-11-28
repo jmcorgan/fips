@@ -341,3 +341,7 @@ mod tests {
         assert!(mappings.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "tests/control.rs"]
+mod bound_tests;

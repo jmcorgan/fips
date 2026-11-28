@@ -2279,6 +2279,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a long bad command no longer draws a reply so large that a macOS
   local socket splits it and the daemon drops the connection.
 
+#### Control tools
+
+- The daemon and gateway control sockets bound a request while reading it,
+  so a request over the 4 KB cap is refused as too large as soon as it
+  passes the cap. Before, the cap was checked only after a whole line had
+  arrived, so a local client sending a long request with no newline had all
+  of it held in memory until the read timed out or the client closed the
+  connection.
+- `fipstop` no longer panics when it shortens a hex field whose cut falls
+  on a non-ASCII character.
+- `fipstop`'s Bloom tab keeps its peer filter columns aligned now that each
+  peer's filter sequence starts from a random offset. Before, a row with an
+  18 or 19 digit sequence pushed its fill and estimate columns nine or ten
+  places to the right of rows with short sequences.
+
 #### Documentation
 
 - Reference and design documents that disagreed with the code are

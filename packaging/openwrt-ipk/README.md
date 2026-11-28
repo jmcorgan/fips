@@ -116,8 +116,8 @@ PKG_MIRROR_HASH:=skip
 ## Installing on the router
 
 ```bash
-scp bin/packages/<arch>/fips_0.1.0-1_<arch>.ipk root@192.168.1.1:/tmp/
-ssh root@192.168.1.1 opkg install /tmp/fips_0.1.0-1_<arch>.ipk
+scp bin/packages/<arch>/fips_<version>-1_<arch>.ipk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 opkg install /tmp/fips_<version>-1_<arch>.ipk
 ```
 
 ## First-time configuration

@@ -5,6 +5,17 @@ source file. Each file here is a child module of the source file it tests,
 declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
 <name>;`, so it can reach the source file's private items.
 
+- `control.rs` tests `../control.rs` as module `bound_tests`: the gateway
+  control socket's connection handler stops reading a request at its 4 KB
+  cap, which `crate::control::serve` takes for every control-style socket.
+  A client on a Unix socket pair sends a request with no newline and keeps
+  its write half open, so the handler never sees end of file. A request of
+  exactly one byte over the cap gets `request too large`, which pins the
+  bound: a handler that allowed more would wait for more bytes and answer
+  `read timeout`. A 16 MiB request gets `request too large` at once rather
+  than after the handler drains it. The client reads one reply line only: a
+  read past it fails with a connection reset once the handler has closed
+  with request bytes unread. Runs without root.
 - `dns.rs` tests `../dns.rs` as module `mesh_tests`: the gateway forwards
   only names whose last wire label is `fips` and refuses the rest, a single
   label holding a dot among them; and the gateway DNS
