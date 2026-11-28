@@ -87,6 +87,9 @@ services:
 {%- endif %}
     volumes:
       - ./{{ node.node_id }}.yaml:/etc/fips/fips.yaml:ro
+{%- if node.node_id not in ephemeral %}
+      - ./{{ node.node_id }}.key:/etc/fips/fips.key:ro
+{%- endif %}
       - {{ resolv_conf }}:/etc/resolv.conf:ro
     networks:
       fips-net:
@@ -120,12 +123,16 @@ def generate_compose(
     scenario: Scenario,
     output_dir: str,
     network_name: str,
+    ephemeral: set[str] | None = None,
 ) -> str:
     """Render docker-compose.yml and write to output_dir. Returns the file path.
 
     ``network_name`` is the docker network the sim has already claimed; the
     compose file refers to it as external rather than declaring a subnet, so
     that the claim and the creation are the same operation.
+
+    Every node but those in ``ephemeral`` mounts the ``<node>.key`` that
+    ``config_gen.write_configs`` wrote as its ``/etc/fips/fips.key``.
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -162,6 +169,7 @@ def generate_compose(
         topology=topology,
         laned=laned,
         workers=worker_counts(),
+        ephemeral=ephemeral or set(),
     )
 
     path = os.path.join(output_dir, "docker-compose.yml")

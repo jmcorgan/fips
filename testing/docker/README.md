@@ -39,7 +39,7 @@ Dockerfiles, the entrypoint and the resolver file.
 | ---------------- | ------ | ------- |
 | `default` | dnsmasq, sshd, iperf3 server, an HTTP server on port 8000, then `fips` | the mode when unset; firewall, iface-binding and acl-allowlist set it by name |
 | `chaos` | ECN on, the default services, a second iperf3 server on port 5202 for UDP streams, then waits for the chaos runner's ready word before `fips` | the chaos simulator |
-| `sidecar` | writes `fips.yaml` from `FIPS_NSEC` and the `FIPS_*` peer variables, applies the iptables isolation rules, dnsmasq, then `fips` | the sidecar suite |
+| `sidecar` | writes `fips.key` from `FIPS_NSEC` and `fips.yaml` from the `FIPS_*` peer variables, applies the iptables isolation rules, dnsmasq, then `fips` | the sidecar suite |
 | `tor-socks5` | dnsmasq, sshd, then `fips` | the Tor SOCKS5 suite |
 | `tor-directory` | dnsmasq, tor in directory mode, waits for the onion hostname, then `fips` | the Tor directory-mode suite |
 | `gateway` | the default services without dnsmasq, then `fips` in the background, and `fips-gateway` once `fips0` exists and the daemon's DNS answers | the gateway topology in `../static/` |

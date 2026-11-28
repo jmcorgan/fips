@@ -115,11 +115,14 @@ DOCKERFILE
 }
 
 # write_config <file> <nsec> <scope>: LAN rendezvous on, Nostr off, no peers.
+# The key goes in <file> with .key for .yaml, which start_node copies in
+# beside the config.
 write_config() {
+    ( umask 077 && echo "$2" > "${1%.yaml}.key" )
     cat > "$1" <<YAML
 node:
   identity:
-    nsec: "$2"
+    persistent: true
   rendezvous:
     nostr:
       enabled: false
@@ -140,13 +143,16 @@ transports:
 YAML
 }
 
-# start_node <container> <network> <config file>
+# start_node <container> <network> <config file>: the key file write_config
+# wrote beside the config goes in as /fips.key, the key path the daemon
+# derives from /fips-mdns.yaml.
 start_node() {
     # fips::mdns at debug so a failed run shows what the browser saw.
     docker create --name "$1" --hostname "$1" "${CI_LABELS[@]}" --network "$2" \
         -e RUST_LOG=info,fips::mdns=debug \
         --entrypoint /usr/local/bin/fips "$IMAGE" --config /fips-mdns.yaml >/dev/null \
         && docker cp "$3" "$1:/fips-mdns.yaml" >/dev/null \
+        && docker cp "${3%.yaml}.key" "$1:/fips.key" >/dev/null \
         && docker start "$1" >/dev/null
 }
 

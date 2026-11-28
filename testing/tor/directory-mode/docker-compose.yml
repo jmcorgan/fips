@@ -28,6 +28,7 @@ services:
     hostname: fips-dir-a
     volumes:
       - ./configs/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./configs/node-a.key:/etc/fips/fips.key:ro
       - ./torrc:/etc/tor/torrc:ro
     environment:
       - RUST_LOG=info,fips::transport::tor=debug
@@ -48,6 +49,7 @@ services:
     hostname: fips-dir-b
     volumes:
       - ./configs/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./configs/node-b.key:/etc/fips/fips.key:ro
       - ./torrc.socks5:/etc/tor/torrc:ro
     environment:
       - RUST_LOG=info,fips::transport::tor=debug

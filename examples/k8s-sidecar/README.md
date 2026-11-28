@@ -30,7 +30,9 @@ kubectl apply -f pod.yaml
 In Kubernetes, all containers in a Pod share the same network namespace. The
 fips sidecar:
 
-1. Generates `/etc/fips/fips.yaml` from environment variables.
+1. Generates `/etc/fips/fips.yaml` from environment variables, and writes
+   `FIPS_NSEC` to the key file beside it, `/etc/fips/fips.key` (mode 0600),
+   which the config names with `node.identity.persistent: true`.
 2. Rewrites `/etc/resolv.conf` to route `.fips` DNS through dnsmasq (which
    forwards `.fips` names to the FIPS daemon's built-in DNS resolver and
    everything else to the original cluster DNS).
@@ -120,9 +122,11 @@ Use `FIPS_PEERS_JSON` to configure more than one peer:
 Each object supports the keys: `npub` (required), `addr` (required),
 `alias`, `transport`, `priority`.
 
-Alternatively, mount a hand-crafted `fips.yaml` and set `FIPS_NSEC` to
-anything (the mount takes precedence because the entrypoint writes to
-`/etc/fips/fips.yaml` which is then overridden by the volume):
+Alternatively, mount a hand-crafted `fips.yaml` that sets
+`node.identity.persistent: true` (the mount takes precedence because the
+entrypoint writes to `/etc/fips/fips.yaml` which is then overridden by the
+volume). The entrypoint still writes `FIPS_NSEC` to `/etc/fips/fips.key`,
+which is where the daemon reads the key from:
 
 ```yaml
 volumes:

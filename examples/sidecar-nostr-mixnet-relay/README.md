@@ -180,7 +180,7 @@ all** and FIPS connects directly — useful as a baseline comparison.
 | `Dockerfile` | The one image: builds `fips`, `fipsctl` and `fipstop` from source, takes strfry from its official image and the prebuilt amd64 `nym-socks5-client` with its loader and libraries, and adds a Debian runtime with nginx (port 80 to strfry on `127.0.0.1:7777`), dnsmasq (`.fips` to the daemon) and diagnostic tools |
 | `Dockerfile.dockerignore` | Limits the `../..` build context of `Dockerfile` to what the build needs |
 | `docker-compose.yml` | The single `fips` service, its bridge network and the `relay-data` and `nym-data` volumes |
-| `entrypoint.sh` | Writes `/etc/fips/fips.yaml` from the environment, applies the iptables isolation, starts strfry and nginx, starts `nym-socks5-client` when the config enables the nym transport, and runs the daemon last |
+| `entrypoint.sh` | Writes `/etc/fips/fips.yaml` and the key file `/etc/fips/fips.key` from the environment, applies the iptables isolation, starts strfry and nginx, starts `nym-socks5-client` when the config enables the nym transport, and runs the daemon last |
 | `resolv.conf` | Mounted as `/etc/resolv.conf`, pointing the resolver at dnsmasq on `127.0.0.1` |
 | `relay/strfry.conf` | strfry's configuration, mounted read-only into the container |
 | `.env` | Default environment for compose (see [Configuration](#configuration-env)) |

@@ -164,8 +164,8 @@ It builds `fips-test:latest` and `fips-test-app:latest` first unless given
   network created beforehand instead of one compose creates.
   `scripts/test-sidecar.sh` applies it, so its three sidecar pairs share
   one claimed network.
-- `.env`: the defaults `docker compose` reads: a development-only
-  `FIPS_NSEC` and one peer.
+- `.env`: the defaults `docker compose` reads: one peer. It sets no
+  `FIPS_NSEC`; pass the key in the environment.
 - `scripts/`: `test-sidecar.sh`, the integration test above, with its own
   README.
 
@@ -187,8 +187,8 @@ It builds `fips-test:latest` and `fips-test-app:latest` first unless given
 ## Troubleshooting
 
 **`FIPS_NSEC is required`** — The `FIPS_NSEC` environment variable is not
-set. Either add it to `.env` or pass it on the command line. Generate a
-random key with: `openssl rand -hex 32`
+set. Pass it in the environment, as in `FIPS_NSEC=<key> docker compose up`.
+Generate a random key with: `openssl rand -hex 32`
 
 **`fips0` interface not appearing** — The FIPS daemon needs `/dev/net/tun`
 and `NET_ADMIN` capability. Check that the compose file includes both:
@@ -217,8 +217,9 @@ cannot be applied and the entrypoint will fail.
 
 ## Production Considerations
 
-**Secrets management**: The default `.env` contains a hardcoded nsec for
-development. In production, use Docker secrets, a vault, or inject the key
+**Secrets management**: The default `.env` holds no key. The entrypoint
+writes `FIPS_NSEC` to `/etc/fips/fips.key`, mode 0600, inside the
+container. In production, use Docker secrets, a vault, or inject the key
 via a secure CI/CD pipeline. Never commit production keys to version control.
 
 **Logging**: Set `RUST_LOG` to control log verbosity (`debug`, `info`,
@@ -244,7 +245,9 @@ deploy:
 ```
 
 **Multiple peers**: The entrypoint supports a single peer via environment
-variables. For multiple peers, mount a custom `fips.yaml` directly:
+variables. For multiple peers, mount a custom `fips.yaml` directly, with
+`node.identity.persistent: true` so the daemon reads the key file the
+entrypoint writes:
 
 ```yaml
 volumes:

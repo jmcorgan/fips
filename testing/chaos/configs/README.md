@@ -5,13 +5,14 @@ from.
 
 ## Files
 
-- `node.template.yaml`: a `fips.yaml` with five placeholders, replaced as
+- `node.template.yaml`: a `fips.yaml` with four placeholders, replaced as
   plain text by `generate_node_config` in `../sim/config_gen.py`:
   `{{NODE_NAME}}` (the node id in capitals), `{{TOPOLOGY}}` (always `sim`),
-  `{{NPUB}}` and `{{NSEC}}` (the node's identity, which
-  `../sim/topology.py` derives from the mesh name), and `{{PEERS}}` (the YAML list of static peers this node
-  dials, or `[]`). It enables the TUN device (`fips0`, MTU 1280), DNS, and
-  one UDP transport on `0.0.0.0:2121`.
+  `{{NPUB}}` (the node's identity, which `../sim/topology.py` derives from
+  the mesh name), and `{{PEERS}}` (the YAML list of static peers this node
+  dials, or `[]`). It sets `node.identity.persistent: true` and carries no
+  key. It enables the TUN device (`fips0`, MTU 1280), DNS, and one UDP
+  transport on `0.0.0.0:2121`.
 
 ## How the template becomes a node's config
 
@@ -20,10 +21,13 @@ file (`../configs/node.template.yaml`). After the text replacement it
 parses the result and edits it when the topology or scenario asks: it adds
 Ethernet, TCP or interface-bound UDP transports, removes the UDP transport
 from a node with no UDP edge, deep-merges the scenario's `fips_overrides`
-and applies its `transport_overrides`, and drops the `nsec` of an ephemeral
-node so the daemon makes a new identity at each restart. The rendered files
-are written to `../generated-configs/sim<suffix>/`, one `<node>.yaml` per
-node plus `npubs.env`, and that directory is git-ignored.
+and applies its `transport_overrides`, and drops `persistent` from an
+ephemeral node so the daemon makes a new identity at each restart. The
+rendered files are written to `../generated-configs/sim<suffix>/`, one
+`<node>.yaml` per node, a `<node>.key` (mode 0600, the node's secret key)
+for each node that is not ephemeral, and `npubs.env`; that directory is
+git-ignored. `../sim/compose.py` mounts each key file as its node's
+`/etc/fips/fips.key`, and gives an ephemeral node none.
 
 ## Rules for changing it
 

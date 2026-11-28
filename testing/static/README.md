@@ -199,8 +199,11 @@ in peer blocks and the npubs environment file.
 
 This reads the topology definition and generates:
 
-1. Per-node YAML config files in `generated-configs/<topology>/`
-2. `generated-configs/npubs.env` with all node npubs as environment variables
+1. Per-node YAML config files in `generated-configs/<topology>/`, each
+   setting `node.identity.persistent: true`
+2. Per-node key files beside them, `node-<id>.key` (mode 0600), which the
+   compose file mounts as each node's `/etc/fips/fips.key`
+3. `generated-configs/npubs.env` with all node npubs as environment variables
 
 Under `ci-local.sh` the directory is `generated-configs-<run-id>`, so
 concurrent runs cannot overwrite each other's node configs; the compose file

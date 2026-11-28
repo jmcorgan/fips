@@ -40,10 +40,14 @@ if [ "$FIPS_PEER_TRANSPORT" = "nym" ]; then
     startup_timeout_secs: 120"
 fi
 
+# The secret key goes in the key file beside the config, readable by root
+# only; the umask is set in a subshell so it reaches nothing started later.
+( umask 077 && printf '%s\n' "$FIPS_NSEC" > /etc/fips/fips.key )
+
 cat > /etc/fips/fips.yaml <<EOF
 node:
   identity:
-    nsec: "${FIPS_NSEC}"
+    persistent: true
 
 tun:
   enabled: true

@@ -11,8 +11,11 @@ topology file format and how identities are derived.
 
 - `node.template.yaml`: the config every static node starts from. The
   generator replaces `{{NODE_NAME}}` (the node id, upper-cased),
-  `{{TOPOLOGY}}`, `{{NPUB}}`, `{{NSEC}}` and `{{PEERS}}`, the last with one
-  `auto_connect` peer block per peer the topology lists. It enables the TUN
+  `{{TOPOLOGY}}`, `{{NPUB}}` and `{{PEERS}}`, the last with one
+  `auto_connect` peer block per peer the topology lists. The template sets
+  `node.identity.persistent: true` and carries no key: the generator writes
+  the node's secret key to `node-<id>.key` beside its config, mode 0600, and
+  the compose file mounts it as the node's `/etc/fips/fips.key`. It enables the TUN
   (`fips0`, MTU 1280) and the DNS responder and binds UDP on `0.0.0.0:2121`
   with a 1472-byte MTU, which the 1500-byte Docker bridge carries; the
   daemon's own default is 1357. A topology whose `default_transport` is `tcp`

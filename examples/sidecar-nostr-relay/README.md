@@ -219,7 +219,7 @@ variable set in the shell overrides `.env`.
 | `Dockerfile.app` | The `app` image: the strfry binary on Alpine, with nginx proxying port 80 to strfry on `127.0.0.1:7777` |
 | `docker-compose.yml` | The two services, the bridge network and the `relay-data` volume |
 | `docker-compose.external-net.yml` | Override that joins an existing Docker network named by `FIPS_NETWORK` instead of creating one; add it with a second `-f` |
-| `entrypoint.sh` | The `fips` container's entrypoint: writes `/etc/fips/fips.yaml` from the environment, applies the iptables rules, starts dnsmasq and runs the daemon |
+| `entrypoint.sh` | The `fips` container's entrypoint: writes `/etc/fips/fips.yaml` and the key file `/etc/fips/fips.key` from the environment, applies the iptables rules, starts dnsmasq and runs the daemon |
 | `resolv.conf` | Mounted as `/etc/resolv.conf` in both containers, pointing the resolver at dnsmasq on `127.0.0.1` |
 | `relay/strfry.conf` | strfry's configuration, mounted read-only into the `app` container |
 | `.env` | Default environment for compose (see above) |
@@ -285,7 +285,10 @@ deploy:
 ```
 
 **Multiple peers**: The entrypoint supports a single peer via environment
-variables. For multiple peers, mount a custom `fips.yaml` directly:
+variables. For multiple peers, mount a custom `fips.yaml` directly. Set
+`node.identity.persistent: true` in it: the entrypoint still writes
+`FIPS_NSEC` to `/etc/fips/fips.key`, and the daemon reads the key from there
+only when the config is persistent.
 
 ```yaml
 volumes:

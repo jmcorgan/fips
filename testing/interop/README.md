@@ -105,7 +105,8 @@ loss-induced instability with no version variable at all.
 | `capture-entry.sh`      | Multipath mode: start packet captures, then the entrypoint.    |
 | `README.md`             | This document.                                                 |
 
-Generated at runtime: `generated-configs/` (per-node configs +
+Generated at runtime: `generated-configs/` (per-node configs and the
+`<id>.key` files mounted as each node's `/etc/fips/fips.key` +
 `docker-compose.generated.yml` + `nodes.env` + `npubs.env`), `.build/`,
 `.stress-runs/`. The root for these three is selected by the
 `FIPS_INTEROP_RUNS_DIR` environment variable — see

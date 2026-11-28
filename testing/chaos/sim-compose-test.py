@@ -15,7 +15,10 @@ testing/chaos/scenarios/ with the simulator's own code, reads it back as
 YAML (so the `<<: *fips-common` merge is resolved as compose resolves it),
 and checks every service's environment. A further case checks that the
 variable names the compose file sets are the ones the node reads, so a
-rename in the node cannot leave the pins setting nothing.
+rename in the node cannot leave the pins setting nothing. The last checks
+how a node gets its identity: a persistent node from a 0600 key file that
+the compose file mounts as /etc/fips/fips.key, an ephemeral node from no key
+file at all, and neither from the config.
 
 Usage: testing/chaos/sim-compose-test.py [-v]
 Exit:  0 every case passed, 1 a case failed, 2 the test could not run.
@@ -39,6 +42,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 
 from sim import compose as C  # noqa: E402
+from sim.config_gen import write_configs  # noqa: E402
 from sim.scenario import load_scenario  # noqa: E402
 from sim.topology import generate_topology  # noqa: E402
 
@@ -140,6 +144,39 @@ def case_node_reads_these_names() -> None:
             raise Failed(f"no env::var(\"{var}\") under src/")
 
 
+def case_key_files_mounted_for_persistent_nodes_only() -> None:
+    """A persistent node's key is a 0600 file mounted as /etc/fips/fips.key;
+    an ephemeral node has no key file, no mount and no persistent flag, and
+    no config carries a key."""
+    s = load_scenario(str(SCENARIOS / "maelstrom.yaml"))
+    topo = generate_topology(s.topology, random.Random(s.seed), "sim-compose-test")
+    ephemeral = {sorted(topo.nodes)[0]}
+    with tempfile.TemporaryDirectory() as out:
+        write_configs(topo, out, ephemeral_nodes=ephemeral)
+        doc = yaml.safe_load(Path(C.generate_compose(
+            topo, s, out, "sim-compose-test-net", ephemeral=ephemeral)).read_text())
+        for nid, node in topo.nodes.items():
+            config = yaml.safe_load((Path(out) / f"{nid}.yaml").read_text())
+            identity = (config.get("node") or {}).get("identity") or {}
+            if "nsec" in identity:
+                raise Failed(f"{nid}: the config carries a key")
+            mounts = doc["services"][nid].get("volumes") or []
+            mounted = f"./{nid}.key:/etc/fips/fips.key:ro" in mounts
+            key = Path(out) / f"{nid}.key"
+            if nid in ephemeral:
+                if key.exists() or mounted or identity.get("persistent"):
+                    raise Failed(f"{nid}: ephemeral, but has a key file, mount or persistent")
+                continue
+            if not identity.get("persistent"):
+                raise Failed(f"{nid}: persistent is not set")
+            if not mounted:
+                raise Failed(f"{nid}: the key file is not mounted")
+            if key.read_text().strip() != node.nsec:
+                raise Failed(f"{nid}: the key file does not hold the node's key")
+            if key.stat().st_mode & 0o777 != 0o600:
+                raise Failed(f"{nid}: the key file is mode {key.stat().st_mode & 0o777:o}")
+
+
 CASES: list[Callable[[], None]] = [
     case_every_scenario_pins_both_pools,
     case_default_bounds_decrypt_memory,
@@ -147,6 +184,7 @@ CASES: list[Callable[[], None]] = [
     case_empty_override_is_the_default,
     case_bad_override_is_refused,
     case_node_reads_these_names,
+    case_key_files_mounted_for_persistent_nodes_only,
 ]
 
 

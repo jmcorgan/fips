@@ -17,13 +17,25 @@ SIDECAR_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=../../lib/wait-converge.sh
 source "$SCRIPT_DIR/../../lib/wait-converge.sh"
 
-# Deterministic keys derived from: derive-keys.py sidecar-test node-{a,b,c}
-NODE_A_NSEC="9e688d0879fa9cd025fea0487ac23495080e3de626070fdb9b78dc1f619dd453"
-NODE_A_NPUB="npub1jvren5hnege54lu3p2nzqacctmulqvkgp68yvfuj5jme5dtgnhxsdh6788"
-NODE_B_NSEC="3e4e10614c0490575fa5e994524ff3f4deaac2f20db189cc9c9a79da0d90f17a"
-NODE_B_NPUB="npub15h7z0ljzudqe9pgwx99cjsz2c0ennuyvkcc8zvtk3lg97xwzex9ska6g4y"
-NODE_C_NSEC="15148ed0131f7da43fd13e369dfedede14fb64698f3756636b569c3a3e87438f"
-NODE_C_NPUB="npub1zhezcykd0e34z4fxtranl45jaasgnlxv0kjqwlq2v56ggssn0w4qelcrvr"
+# Deterministic keys, derived at run time rather than kept in the tree:
+# derive_keys.py sidecar-test node-{a,b,c}.
+DERIVE_KEYS="$SCRIPT_DIR/../../lib/derive_keys.py"
+derive() {
+    python3 "$DERIVE_KEYS" sidecar-test "$1" | sed -n "s/^$2=//p"
+}
+NODE_A_NSEC="$(derive node-a nsec)"
+NODE_A_NPUB="$(derive node-a npub)"
+NODE_B_NSEC="$(derive node-b nsec)"
+NODE_B_NPUB="$(derive node-b npub)"
+NODE_C_NSEC="$(derive node-c nsec)"
+NODE_C_NPUB="$(derive node-c npub)"
+for key in "$NODE_A_NSEC" "$NODE_A_NPUB" "$NODE_B_NSEC" "$NODE_B_NPUB" \
+        "$NODE_C_NSEC" "$NODE_C_NPUB"; do
+    if [ -z "$key" ]; then
+        echo "could not derive the node keys" >&2
+        exit 1
+    fi
+done
 
 NETWORK_NAME="fips-sidecar-test${FIPS_CI_NAME_SUFFIX:-}"
 

@@ -11,7 +11,10 @@ this file says what each script does and what the two share.
   [netmon-enabled] [on|off]`. Derives both identities with
   `testing/lib/derive_keys.py` and writes `node-a.yaml`, `node-b.yaml` and
   `npubs.env` (`NPUB_A`, `NPUB_B`) to `../generated-configs<suffix>/`,
-  which `../docker-compose.yml` bind-mounts and the suite reads back. Both
+  which `../docker-compose.yml` bind-mounts and the suite reads back. Each
+  config sets `node.identity.persistent: true`; its secret key is in
+  `node-a.key` or `node-b.key` beside it (mode 0600), mounted as the node's
+  `/etc/fips/fips.key`. Both
   nodes get a wildcard UDP transport on port 2121 and each other as a
   static peer. node-a dials node-b at the far address (`<far>.20`); node-b
   is given only node-a's primary address (`<primary>.10`), which goes stale

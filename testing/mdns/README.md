@@ -26,8 +26,10 @@ something was not seen.
    image from `target/release/fips` and `fipsctl`, refusing binaries older
    than any file under `src/`, `core/` or `Cargo.toml`.
 2. Derives both identities with `testing/lib/derive_keys.py` (mesh name
-   `fips-mdns`) and writes each config: LAN rendezvous with scope
-   `fips-mdns-test`, Nostr off, no TUN, no DNS, UDP on port 2121.
+   `fips-mdns`) and writes each config and key file: LAN rendezvous with
+   scope `fips-mdns-test`, Nostr off, no TUN, no DNS, UDP on port 2121, and
+   `node.identity.persistent: true`, the key going into the container as
+   `/fips.key` beside the config.
 3. Creates a bridge with a Docker-assigned subnet, so concurrent runs do
    not collide on addresses, and starts both daemons with
    `RUST_LOG=info,fips::mdns=debug`.

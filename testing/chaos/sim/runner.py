@@ -527,7 +527,8 @@ class SimRunner:
 
         # 3. Generate docker-compose.yml
         self.compose_file = generate_compose(
-            self.topology, self.scenario, config_dir, self.network_name
+            self.topology, self.scenario, config_dir, self.network_name,
+            ephemeral=self._ephemeral_nodes,
         )
         log.info("Wrote %s", self.compose_file)
 

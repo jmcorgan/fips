@@ -77,7 +77,9 @@ echo "  Node A: $NPUB_A"
 echo "  Node B: $NPUB_B"
 
 # Generate node-a config
-sed "s/{{NSEC_A}}/$NSEC_A/" configs/node-a.yaml.tmpl > configs/node-a.yaml
+cp configs/node-a.yaml.tmpl configs/node-a.yaml
+# Each node's key file, mounted as its /etc/fips/fips.key
+( umask 077 && echo "$NSEC_A" > configs/node-a.key && echo "$NSEC_B" > configs/node-b.key )
 echo "  Node A config generated"
 echo ""
 
@@ -126,8 +128,7 @@ echo "Phase 3: Starting node B (Tor+FIPS, socks5-only)..."
 
 # Generate node-b config with discovered .onion address + virtual port
 ONION_CONNECT="${ONION_ADDR}:8443"
-sed -e "s/{{NSEC_B}}/$NSEC_B/" \
-    -e "s/{{NPUB_A}}/$NPUB_A/" \
+sed -e "s/{{NPUB_A}}/$NPUB_A/" \
     -e "s/{{ONION_ADDR_A}}/$ONION_CONNECT/" \
     configs/node-b.yaml.tmpl > configs/node-b.yaml
 
@@ -253,7 +254,7 @@ echo ""
 # ── Cleanup ──────────────────────────────────────────────────────
 echo "Cleaning up..."
 docker compose down
-rm -f configs/node-a.yaml configs/node-b.yaml
+rm -f configs/node-a.yaml configs/node-b.yaml configs/node-a.key configs/node-b.key
 
 echo ""
 echo "=== Results: $PASSED passed, $FAILED failed ==="

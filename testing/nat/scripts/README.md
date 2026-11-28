@@ -13,7 +13,10 @@ asserts.
   Derives two identities with `testing/lib/derive_keys.py` and writes
   `node-a.yaml`, `node-b.yaml` and `npubs.env` to
   `../generated-configs<suffix>/<scenario>/`; for `stun-faults` it also
-  writes `stun-fault-node.yaml` and `stun-fault-peer.yaml`. The relay and
+  writes `stun-fault-node.yaml` and `stun-fault-peer.yaml`. Each config sets
+  `node.identity.persistent: true`, and its secret key goes in the `.key`
+  file of the same name beside it (mode 0600), which `../docker-compose.yml`
+  mounts as the node's `/etc/fips/fips.key`. The relay and
   STUN addresses are the WAN ones (`<wan>.30`, `<wan>.40`) for the routed
   scenarios and the shared-LAN ones for the rest. Every node has UDP (port
   2121, advertised on Nostr) and a TCP transport on port 8443, and lists its

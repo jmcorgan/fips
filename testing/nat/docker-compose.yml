@@ -147,6 +147,7 @@ services:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./node/entrypoint.sh:/usr/local/bin/nat-node-entrypoint.sh:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/cone/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/cone/node-a.key:/etc/fips/fips.key:ro
     network_mode: none
 
   cone-b:
@@ -173,6 +174,7 @@ services:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./node/entrypoint.sh:/usr/local/bin/nat-node-entrypoint.sh:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/cone/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/cone/node-b.key:/etc/fips/fips.key:ro
     network_mode: none
 
   symmetric-a:
@@ -199,6 +201,7 @@ services:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./node/entrypoint.sh:/usr/local/bin/nat-node-entrypoint.sh:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/symmetric/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/symmetric/node-a.key:/etc/fips/fips.key:ro
     network_mode: none
 
   symmetric-b:
@@ -225,6 +228,7 @@ services:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./node/entrypoint.sh:/usr/local/bin/nat-node-entrypoint.sh:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/symmetric/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/symmetric/node-b.key:/etc/fips/fips.key:ro
     network_mode: none
 
   lan-a:
@@ -238,6 +242,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/lan/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/lan/node-a.key:/etc/fips/fips.key:ro
     networks:
       shared-lan:
         ipv4_address: ${NAT_LAN_PREFIX:-172.31.10}.10
@@ -253,6 +258,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/lan/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/lan/node-b.key:/etc/fips/fips.key:ro
     networks:
       shared-lan:
         ipv4_address: ${NAT_LAN_PREFIX:-172.31.10}.11
@@ -274,6 +280,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/nostr-open-discovery/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/nostr-open-discovery/node-a.key:/etc/fips/fips.key:ro
     networks:
       shared-lan:
         ipv4_address: ${NAT_LAN_PREFIX:-172.31.10}.22
@@ -315,6 +322,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/stun-faults/stun-fault-node.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/stun-faults/stun-fault-node.key:/etc/fips/fips.key:ro
     networks:
       shared-lan:
         ipv4_address: ${NAT_LAN_PREFIX:-172.31.10}.50
@@ -336,6 +344,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/stun-faults/stun-fault-peer.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/stun-faults/stun-fault-peer.key:/etc/fips/fips.key:ro
     networks:
       shared-lan:
         ipv4_address: ${NAT_LAN_PREFIX:-172.31.10}.51

@@ -16,7 +16,8 @@ FIPS together (`FIPS_TEST_MODE=tor-directory`):
 ## Files
 
 - `docker-compose.yml`: the two services on a bridge network, each mounting
-  its generated `configs/node-<x>.yaml` as `/etc/fips/fips.yaml` and its
+  its generated `configs/node-<x>.yaml` as `/etc/fips/fips.yaml`, its
+  `configs/node-<x>.key` as `/etc/fips/fips.key` and its
   `torrc` as `/etc/tor/torrc`. Container names carry `FIPS_CI_NAME_SUFFIX`.
 - `torrc`: node A's Tor. SOCKS5 on `127.0.0.1:9050` with `IsolateSOCKSAuth`,
   the onion service under `/var/lib/tor/fips_onion_service`, and no relay or

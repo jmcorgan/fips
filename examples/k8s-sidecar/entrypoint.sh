@@ -147,10 +147,14 @@ EOF
 PEERS_YAML="$(build_peers_yaml)"
 TCP_YAML="$(build_tcp_yaml)"
 
+# The secret key goes in the key file beside the config, readable by root
+# only; the umask is set in a subshell so it reaches nothing started later.
+( umask 077 && printf '%s\n' "$FIPS_NSEC" > /etc/fips/fips.key )
+
 cat > /etc/fips/fips.yaml <<EOF
 node:
   identity:
-    nsec: "${FIPS_NSEC}"
+    persistent: true
   control:
     enabled: true
     socket_path: "/run/fips/control.sock"
