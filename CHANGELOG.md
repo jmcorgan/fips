@@ -130,7 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   control port plus 2, 21212 by default), bound only while
   `node.control.enabled` is true. It answers `show_status` with `tun_state`,
   `tun_name`, `effective_ipv6_mtu` and `host_drops` (packets toward the host
-  dropped because the host stopped reading) and `show_listening_sockets`. The
+  dropped because the host stopped reading) and `show_listening_sockets`, and
+  bounds a request at 4 KB as it reads it, as the control socket does. The
   daemon logs one more line at start, `IPv6 adapter status socket listening`.
 
 - Multipath: a link can now hold several paths to a peer, across transports
@@ -949,6 +950,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `set_outbound_admission`; the node calls it when its capacity changes.
   `record_traversal_success`, which nothing called, is removed: the engine
   records a traversal's success itself when it adopts the socket.
+- **Source-breaking for consumers of the library crate**: `fips::HostClock`
+  and `fips::HostInstant`, the host's monotonic clock and its instant, are
+  public, and the library takes a `HostInstant` where it took Unix
+  milliseconds. `fips::CoordCache` is `CoordCache<OsEntropy, HostInstant>`
+  and its methods take a `HostInstant`; `fips_core::cache::CacheEntry` is
+  generic over the instant. `Node::pending_lookups_iter` yields entries
+  whose `initiated_ms` and `last_sent_ms` fields are renamed `initiated`
+  and `last_sent` and hold a `HostInstant`. `fips::native::registry::Registry`
+  (`connect`, `deliver`, `accept` and `expire`), its `FlowView::at`, and
+  `fips::native::link`'s `serve` and `deliver` take or hold a
+  `HostInstant`. The core crate's lookup state (`Lookup` and the lookup
+  free functions, `LookupBackoff`, `LookupForwardRateLimiter`), its
+  routing-error and per-address rate limiters (`Router`,
+  `RoutingErrorRateLimiter`, `PerAddrRateLimiter`) and its PathBroken
+  quorum (`LinkQuorum`), reached through `fips::fips_core`, are generic
+  over the instant they measure time in. Every changed item is in
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 #### Packaging
 
@@ -2150,6 +2168,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cleared them, so a peer that had failed earlier stayed in cooldown, and
   was shown so in the status, although a traversal between the two had
   just worked.
+- A step of the system clock (an NTP correction, a manual set, a resume
+  from suspend) no longer expires, retries or holds routing state or the
+  native datagram API's pending flows, which are now measured on the
+  monotonic clock. This covers the coordinate cache, the per-destination
+  limits on the CoordsRequired, PathBroken and MtuExceeded signals a transit
+  node sends, the PathBroken quorum that demotes a verified route, lookups
+  (their retries, timeout, post-failure backoff, transit dedup and per-peer
+  forward limit), the path MTUs lookups learn, and flows announced to a
+  native listener and not yet accepted. Before, a forward step expired
+  every cached route at once, retried and timed out pending lookups early,
+  dropping their queued packets, dropped the path MTUs learned with those
+  routes, let a PathBroken report go stale before a second link confirmed
+  it, and discarded every pending native flow. A backward step kept stale
+  routes and their verified precedence, stalled pending lookups, made
+  transit nodes refuse lookups they should forward, suppressed routing
+  errors for destinations signalled just before it, and let a stuck native
+  flow hold its backlog slot, each for as long as the step.
+  `fipsctl show cache`, `show routing` and `show native-flows`, and the
+  control socket's `show_cache`, `show_routing` and `show_native_flows`,
+  report each entry's age on the monotonic clock, so a step no longer
+  changes it; their times are still Unix milliseconds. Nothing on the wire
+  changes.
 - A step of the system clock no longer moves the one-shot startup advert
   sweep of Nostr open discovery. The sweep waits
   `node.rendezvous.nostr.startup_sweep_delay_secs` after Nostr discovery
@@ -2417,6 +2457,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   peer's filter sequence starts from a random offset. Before, a row with an
   18 or 19 digit sequence pushed its fill and estimate columns nine or ten
   places to the right of rows with short sequences.
+- `fipstop` keeps its selection and any open detail pane on the same entry
+  when a refresh reorders, adds or removes rows, on the Peers, Sessions,
+  Transports, Gateway and Graphs tabs. Before, the selection was a row
+  number, so when a peer's LQI changed or a new session or link appeared,
+  the highlight, the open detail pane and the peer Del offers to
+  disconnect moved to whichever entry took that row. When the selected
+  entry leaves the list, the selection is cleared and the detail pane
+  closes.
+- `fipstop`'s Peers and Transports tables show a packet count of a million
+  or more with three significant digits and a suffix (`123M`, `4.29G`), so
+  a large count is no longer clipped to its first digits. Before, a
+  transport past ten million packets showed `123456789` as `1234567`, and
+  a peer past a billion showed `1234567890` as `123456789`. The detail
+  panes still show the whole number. The Graphs tab's by-peer list cuts a
+  peer name longer than its column, so a long hostname or alias no longer
+  pushes the rest of its row to the right.
+- `fipstop` fits an 80-column terminal. The Peers, Sessions and Gateway
+  tables keep the columns that fit, in priority order, and drop the rest,
+  instead of shrinking every column until headers and values were cut
+  mid-word (`establishe`, `Path M`, one-cell numeric columns); a wide
+  terminal still shows every column. The Performance tab's lines drop ETX
+  where they would run off the pane, rather than losing goodput and the
+  path MTU, and the Transports table's first column holds its header and a
+  tor transport's label. A name or address longer than its column is cut
+  with an ellipsis rather than clipped.
+- `fipstop`'s Performance tab keeps a space between each value and the next
+  label. Before, ETX at its cap of 100 read as `etx: 100.00lqi:`, and a
+  quality index of ten thousand or more ran into `gp:` and `mtu:`.
+- `fipstop`'s Gateway tab shows the selected NAT mapping's detail when Enter
+  is pressed on it: every field the gateway reports for the mapping, whole.
+  Before, Enter opened a detail view that was never drawn. The mapping
+  table shows Last Ref as a duration, where `31536000s ago` was cut to
+  `31536000s ag`.
+- `fipstop`'s Peers LQI and Sessions SQI columns show a value of 1000 or
+  more rounded to a whole number. Before, two decimals did not fit the
+  column and the last was lost without a sign, so 2100.75 read as `2100.7`.
+  The detail panes still show two decimals.
 
 #### Documentation
 
@@ -2442,6 +2519,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address in either order, or that removing the package does. On OpenWrt
   23.05.6, `disable` straight after `stop` left the address, and so did package
   removal. Run `disable` first, and see the package README for the rest.
+
+#### Examples
+
+- Both Nostr relay example images build again. The relay example's build
+  stage lacked the D-Bus and libnftnl headers and the libclang that
+  building `fips` needs, and the mixnet example's strfry stage failed
+  because the strfry image runs as an unprivileged user.
 
 ### Security
 
@@ -2793,6 +2877,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer gives root an empty password, and its ssh server accepts keys
   only. The Nostr relay example images no longer install an ssh server or
   clear root's password.
+- The Nostr relay examples' strfry listens on 127.0.0.1 only, behind the
+  nginx that mesh peers reach on port 80, where before it listened on
+  every interface. Its database is
+  capped at 1 GiB, down from 10 GiB. Both examples' READMEs now say that
+  the relay accepts writes from any mesh peer, with no allowlist or write
+  policy, and that the cap bounds the disk those writes can fill.
+- The Nostr relay examples build from pinned inputs. Every base image is
+  pinned by digest, including the strfry image `Dockerfile.app` uses by
+  default; nak is installed at 0.16.2 and checked against a pinned SHA-256,
+  where the images took whatever release was latest; and the Nym client is
+  checked against the SHA-256 its release publishes. nak is installed for
+  amd64 and arm64 only, so the images no longer build for armhf.
 
 #### Dependencies
 

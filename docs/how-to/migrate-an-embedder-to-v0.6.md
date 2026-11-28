@@ -541,8 +541,8 @@ trait in scope. A `HostInstant` converts back with
 time of day: to show one as a date, subtract its age from
 `std::time::SystemTime::now()`.
 
-**Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
-routing state and pending native flows measured on the monotonic clock.
+**Recorded in** the CHANGELOG's v0.6.0 Changed section: the Library
+surface entry on the host clock and the instants the library takes.
 
 ## Library times are `HostInstant` where they were Unix milliseconds
 
@@ -592,8 +592,10 @@ A pending lookup's `initiated_ms` and `last_sent_ms` fields are renamed
 `initiated` and `last_sent`. The control socket and `fipsctl` still
 report these times as Unix milliseconds.
 
-**Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
-routing state and pending native flows measured on the monotonic clock.
+**Recorded in** the CHANGELOG's v0.6.0 Changed section: the Library
+surface entry on the host clock and the instants the library takes. The
+behaviour is in the Fixed section's Routing and discovery entry on clock
+steps no longer expiring, retrying or holding routing state.
 
 ## Public enums gained variants
 
