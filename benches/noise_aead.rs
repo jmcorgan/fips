@@ -13,8 +13,11 @@
 //! - `handout/send_cipher_clone`: the session's key hand-out alone, which the
 //!   encrypt path calls per packet.
 //!
-//! Only API that exists before and after the AEAD moved into `fips-core` is
-//! used, so the same file runs against both trees for comparison.
+//! The session pair is built with the Noise XX handshake
+//! (`HandshakeState::new_initiator` taking only the local keypair, then
+//! `write_message_1` to `read_message_3`), which trees from before the AEAD
+//! moved into `fips-core` lack, so the file runs only against trees that
+//! carry the XX handshake.
 
 use std::hint::black_box;
 

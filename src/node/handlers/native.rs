@@ -160,9 +160,10 @@ impl Node {
         // Every flow carries its peer's address, whether the client named it or
         // the session authenticated it, so there is no cache lookup here and no
         // datagram dropped for want of a key. `initiate_session` wants a full
-        // key, and the parity it is lifted with does not matter: the handshake
-        // hashes the DH output x-only and forces even parity in the XK
-        // premessage, so both parities derive the same material.
+        // key, and the parity it is lifted with does not matter: an XX
+        // initiator puts no responder key into the handshake, and the session
+        // compares the key the responder authenticates by its X coordinate
+        // alone, so either parity matches.
         let pubkey = peer.public_key(secp256k1::Parity::Even);
 
         self.cache_flow_key(&key.peer, pubkey);

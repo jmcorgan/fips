@@ -1698,8 +1698,8 @@ mod tests {
 
     /// Hardware dial test: a FIPS peer in range. Dials the first one heard,
     /// at the PSM it advertised or, if it advertised none, at whatever GATT
-    /// yields, and checks an L2CAP channel opens. The peer sees a connection
-    /// that never completes its pubkey exchange, and drops it.
+    /// yields, and checks an L2CAP channel opens. The peer sees a channel
+    /// on which no Noise handshake ever completes.
     ///
     /// `cargo test --lib corebluetooth -- --ignored --nocapture`
     #[tokio::test]
@@ -1729,8 +1729,9 @@ mod tests {
             .expect("dial failed");
         println!("L2CAP channel open to {}", stream.remote_addr());
         assert_eq!(stream.remote_addr(), &advert.addr);
-        // Both ends open with their pubkey, so the peer's should arrive
-        // through the reader pump.
+        // A peer whose BLE transport auto-connects dials the newly linked
+        // address with a Noise handshake, so its first message should
+        // arrive through the reader pump.
         let mut buf = [0u8; 256];
         let n = tokio::time::timeout(Duration::from_secs(10), stream.recv(&mut buf))
             .await
@@ -1805,8 +1806,9 @@ mod tests {
     /// Needs `sink_on_hardware` running on a second Mac, and no other FIPS
     /// peer in range. The sink sends nothing and never closes, so the reader
     /// is parked from the start and only the close can end its read. A FIPS
-    /// node would not do: it hangs up after its pubkey-exchange timeout, and
-    /// the read would end on that EOF whether or not the close works.
+    /// node would not do: one that auto-connects dials the new address with a
+    /// Noise handshake, and the read would end on that message whether or not
+    /// the close works.
     ///
     /// `cargo test --lib corebluetooth -- --ignored --nocapture blocked_reader`
     #[tokio::test(flavor = "multi_thread")]

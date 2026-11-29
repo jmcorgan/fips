@@ -438,7 +438,7 @@ coordinates for a mesh address that is already known.
 #### Nostr Rendezvous (`node.rendezvous.nostr.*`)
 
 Optional Nostr-mediated overlay rendezvous. This layer publishes replaceable
-endpoint adverts (`fips-overlay-v1`), consumes advert-derived endpoint
+endpoint adverts (`fips-overlay-v1-next`), consumes advert-derived endpoint
 fallbacks for configured peers, and can optionally discover non-configured
 peers (`policy: open`). `udp:nat` remains the trigger for NAT traversal
 offer/answer + punch-through, after which the established UDP socket is handed
@@ -465,7 +465,7 @@ inert otherwise.
 | `node.rendezvous.nostr.dm_relays` | list[string] | `["wss://relay.damus.io", "wss://nos.lol", "wss://offchain.pub"]` | Relays used for encrypted signaling events |
 | `node.rendezvous.nostr.stun_servers` | list[string] | `["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478", "stun:global.stun.twilio.com:3478"]` | STUN servers used for local reflexive address discovery |
 | `node.rendezvous.nostr.share_local_candidates` | bool | `false` | Whether to advertise local (RFC 1918 / ULA) interface addresses as host candidates in the traversal offer. Off by default: in most deployments peers aren't on the same broadcast domain, and sharing private host candidates causes misleading punch successes when an asymmetric L3 path (VPN, Tailscale subnet route, overlapping address space) makes a peer's private IP one-way reachable. Enable only when peers are on the same physical LAN |
-| `node.rendezvous.nostr.app` | string | `"fips-overlay-v1"` | Traversal application namespace, published in the advert's `protocol` tag (the `d` tag itself is hardcoded to `fips-overlay-v1`) |
+| `node.rendezvous.nostr.app` | string | `"fips-overlay-v1-next"` | Traversal application namespace, published in the advert's `protocol` tag (the `d` tag itself is hardcoded to `fips-overlay-v1-next`) |
 | `node.rendezvous.nostr.signal_ttl_secs` | u64 | `120` | Signaling TTL in seconds. At least 120: a smaller value is raised to 120, with a warning at start |
 | `node.rendezvous.nostr.attempt_timeout_secs` | u64 | `10` | Overall traversal attempt timeout in seconds. At least 10: a smaller value is raised to 10, with a warning at start |
 | `node.rendezvous.nostr.replay_window_secs` | u64 | `300` | Replay tracking retention window in seconds. Must exceed `signal_ttl_secs` plus 60 s of clock-skew grace on each side, or the node refuses to start; the check uses the signal lifetime the node runs with, at least 120, so the window must exceed 240 |

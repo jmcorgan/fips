@@ -1739,11 +1739,12 @@ impl Node {
     /// authenticated only hop-by-hop by FMP Noise and never end to end. It
     /// is therefore logged, not trusted. What is enforced here is that this
     /// node has bound `dest` itself, either by initiating toward it or by
-    /// completing Noise XK, which binds the address to the peer's static
-    /// key (see the address-mismatch check in `handle_session_msg3`). A
-    /// responder entry that is still awaiting msg3 does NOT qualify: it is
-    /// keyed on an address the sender merely claimed, so admitting it would
-    /// let one forged SessionSetup unlock a signal about any address.
+    /// completing Noise XX as responder, whose msg3 must authenticate the
+    /// static key the claimed address derives from (see
+    /// `handle_session_msg3`). A responder entry that is still awaiting msg3
+    /// does NOT qualify: it is keyed on an address the sender merely claimed,
+    /// so admitting it would let one forged SessionSetup unlock a signal
+    /// about any address.
     ///
     /// The first two clauses reject nothing legitimate, and so return
     /// `Forged` rather than `Unbound`. A datagram whose destination is this

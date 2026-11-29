@@ -1,7 +1,7 @@
 //! The probe loop's memory of what it learned about link addresses.
 //!
 //! The scan and probe loop remembers, per link address, the L2CAP PSM a peer
-//! advertised and the node a completed key exchange resolved the address to.
+//! advertised.
 //! Link addresses rotate and any device in radio range can present new ones,
 //! so this memory is fed by untrusted input and is bounded. An address the
 //! loop still depends on (a link is pooled there, or it is in the retry book)

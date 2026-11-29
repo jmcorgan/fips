@@ -32,7 +32,7 @@ pub struct SessionStats {
     /// before Established; SessionAck with no initiator leg; SessionMsg3
     /// with no responder candidate).
     pub bad_state: u64,
-    /// Inbound XK msg3 whose initiator static key does not derive the
+    /// Inbound XX msg3 whose initiator static key does not derive the
     /// source address the datagram claimed. That responder candidate is
     /// dropped, others for the address are kept, and no identity is
     /// registered.

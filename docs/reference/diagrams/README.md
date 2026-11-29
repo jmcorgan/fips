@@ -27,12 +27,9 @@ Link layer (FMP):
 - `tree-announce.svg`, `ancestry-entry.svg`: `TreeAnnounce` (0x10) and the
   32-byte ancestry entry it carries one of per hop.
 - `filter-announce.svg`: `FilterAnnounce`, the bloom filter announcement.
-- `lookup-request.svg`, `lookup-response.svg`: `LookupRequest` (0x30) and
-  `LookupResponse` (0x31). Both figures still show the earlier layouts
-  and disagree with their tables until they are redrawn:
-  `lookup-request.svg` draws the origin coordinates (46 + 16n bytes),
-  which this line's request does not carry (44 bytes, then TLV entries),
-  and `lookup-response.svg` omits the TLV entries that follow the proof.
+- `lookup-request.svg`, `lookup-response.svg`: `LookupRequest` (0x30), 44
+  bytes then TLV entries, and `LookupResponse` (0x31), 93 + 16n bytes then
+  TLV entries.
 - `session-datagram.svg`: `SessionDatagram` (0x00), which carries FSP
   traffic across the mesh.
 - `disconnect.svg`: `Disconnect` (0x50).

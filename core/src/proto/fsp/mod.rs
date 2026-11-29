@@ -13,17 +13,17 @@
 //! [`crate::proto::Error`] and the address-only coordinate helpers downward
 //! from `crate::proto::stp`.
 //!
-//! - `core.rs` — the stateless [`Fsp`] anchor + [`FspAction`]: the
+//! - `core.rs`: the stateless [`Fsp`] anchor + [`FspAction`], holding the
 //!   coordinate and path-MTU reactions and the pure MTU-clamp /
 //!   bounded-queue / ECN transforms. No clock/crypto/I/O/tracing. The first
 //!   handshake and every rekey, cutover and drain belong to the session
 //!   rekey machine.
-//! - `rekey/` — the session profile of the shared rekey machine (Noise XK),
+//! - `rekey/`: the session profile of the shared rekey machine (Noise XX),
 //!   the one part of this module that holds keys; hidden. The root crate's
 //!   session table holds one machine per session, from its first handshake.
-//! - `quorum.rs` — the distinct-link quorum that gates demoting verified
+//! - `quorum.rs`: the distinct-link quorum that gates demoting verified
 //!   coordinates on `PathBroken`. Clock injected.
-//! - `wire.rs` — the FSP session wire codec and message types. Clock-free,
+//! - `wire.rs`: the FSP session wire codec and message types. Clock-free,
 //!   crypto-free.
 
 pub mod core;

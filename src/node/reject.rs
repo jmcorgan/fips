@@ -289,7 +289,7 @@ pub enum SessionReject {
     /// responder candidate. Tracked via
     /// [`SessionStats::bad_state`](crate::node::stats::SessionStats).
     BadState,
-    /// Inbound XK msg3 completed the handshake, but the initiator's
+    /// Inbound XX msg3 completed the handshake, but the initiator's
     /// static key does not derive the source address the datagram
     /// claimed — the peer is opening a session under another node's
     /// address. Tracked via

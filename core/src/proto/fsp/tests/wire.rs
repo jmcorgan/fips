@@ -241,7 +241,7 @@ fn test_session_message_type_display() {
 
 #[test]
 fn test_session_msg3_encode_decode() {
-    let handshake = vec![0xCC; 73]; // typical XK msg3
+    let handshake = vec![0xCC; 73]; // typical XX msg3
     let msg3 = SessionMsg3::new(handshake.clone());
 
     let encoded = msg3.encode();

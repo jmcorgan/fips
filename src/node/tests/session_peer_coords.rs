@@ -153,7 +153,7 @@ impl Pair {
         payload
     }
 
-    /// Run the XK handshake from `A` to `B` to completion on both sides.
+    /// Run the XX handshake from `A` to `B` to completion on both sides.
     async fn establish(&mut self) {
         let (a, b) = (self.addr(self.a), self.addr(self.b));
         let b_key = self.nodes[self.b].node.identity().pubkey_full();

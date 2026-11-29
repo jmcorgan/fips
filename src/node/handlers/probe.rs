@@ -1,6 +1,6 @@
 //! Async driver for the `probe` diagnostic.
 //!
-//! The probe needs a mesh lookup, a Noise XK handshake and at least one remote
+//! The probe needs a mesh lookup, a Noise XX handshake and at least one remote
 //! MMP tick, so it cannot be one control round-trip: `IO_TIMEOUT` is 5s and the
 //! command dispatcher is awaited inline inside the rx-loop `select!`. It is
 //! therefore a daemon-side job driven on the tick, with a start/poll/cancel

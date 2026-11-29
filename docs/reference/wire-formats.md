@@ -435,7 +435,7 @@ requester via the transit nodes that forwarded the request.
 | 25 | path_mtu | 2 bytes LE | Minimum MTU along response path (transit-annotated) |
 | 27 | target_coords_cnt | 2 bytes LE | Number of coordinate entries |
 | 29 | target_coords | 16 x n bytes | Target's ancestry (NodeAddr only) |
-| 29 + 16n | proof | 64 bytes | Schnorr signature over `(request_id \|\| target \|\| target_coords)` |
+| 29 + 16n | proof | 64 bytes | Schnorr signature over `(request_id \|\| target \|\| target_coords_cnt \|\| target_coords)` |
 | 93 + 16n | tlv_entries | variable | TLV extensions, forwarded verbatim by transit |
 
 **Size**: `93 + (n x 16)` bytes + TLV entries
@@ -450,7 +450,8 @@ The `path_mtu` field is initialized to `u16::MAX` by the target and each
 transit hop applies `min(path_mtu, outgoing_link_mtu)`, giving the
 originator an MTU estimate for the discovered path.
 
-**Proof coverage**: Signs `(request_id || target || target_coords)` —
+**Proof coverage**: Signs
+`(request_id || target || target_coords_cnt || target_coords)`;
 `path_mtu` is excluded from the proof because it is a transit annotation
 modified at each hop. Coordinates are included because proof verification
 at the source confirms the target actually holds the claimed tree position.

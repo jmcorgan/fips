@@ -2,23 +2,23 @@
 
 After
 [advertise-your-node](advertise-your-node.md), your daemon
-publishes its endpoint on Nostr and other open-discovery nodes
-on the test mesh have already started dialing you. This
+publishes its endpoint on Nostr, where any open-discovery node
+in the same namespace can find it and dial you. This
 tutorial flips the symmetry: turn your own daemon into a
 consumer of every advert in the namespace, so any operator
 who's publishing becomes a candidate peer of yours.
 
 The whole exercise should take about ten minutes. After it,
 you'll be a full participant in the ambient
-`fips-overlay-v1` namespace — publishing your own advert
+`fips-overlay-v1-next` namespace, publishing your own advert
 *and* discovering everyone else's.
 
 ## What you'll build
 
 ```text
    ┌─────────────────────────────────────────────────────┐
-   │  Nostr relays — fips-overlay-v1 namespace           │
-   │   adverts from: test-us01..uk01, others             │
+   │  Nostr relays: fips-overlay-v1-next namespace       │
+   │   adverts from: other nodes running this version    │
    └────────────────┬─────────────────────────▲──────────┘
                     │                         │
                     │ subscribe to all         │ your own
@@ -30,8 +30,6 @@ you'll be a full participant in the ambient
    │                                                    │
    │  peers list grows ambient as adverts arrive:       │
    │     test-us01     ← was static                     │
-   │     test-us03     ← inbound (was already there)    │
-   │     test-de01, test-es01, test-uk01, test-us04...  │
    │     plus any other publisher in the namespace      │
    └────────────────────────────────────────────────────┘
 ```
@@ -39,7 +37,7 @@ you'll be a full participant in the ambient
 You will change one thing in `/etc/fips/fips.yaml`: under
 `node.rendezvous.nostr`, set `policy: open` (the default is
 `configured_only`). After restart, the daemon subscribes to
-every Kind 37195 advert in the `fips-overlay-v1` namespace and
+every Kind 37195 advert in the `fips-overlay-v1-next` namespace and
 queues the publishers for outbound connection attempts.
 
 ## How open discovery works
@@ -99,12 +97,24 @@ working:
 The namespace is what scopes who's visible to whom:
 
 > **The namespace is the scope.** `node.rendezvous.nostr.app`
-> defaults to `fips-overlay-v1` — the namespace the public
-> test mesh uses. Setting a different value (e.g.,
-> `app: "my-experiment.v1"`) carves out a private discovery
-> set: only nodes that share your `app` value find each
-> other. For this tutorial we stay on the default and join
-> the public namespace.
+> defaults to `fips-overlay-v1-next`, the namespace every
+> node running this version publishes in unless told
+> otherwise. Released versions of FIPS publish in
+> `fips-overlay-v1` instead: their link handshake does not
+> interoperate with this version's, so the two defaults keep
+> the discovery sets apart rather than letting each side dial
+> peers it can never complete a handshake with. Setting a
+> different value (e.g., `app: "my-experiment.v1"`) carves
+> out a private discovery set: only nodes that share your
+> `app` value find each other. For this tutorial we stay on
+> the default.
+>
+> The public test mesh publishes in `fips-overlay-v1`, so a
+> node running this version neither discovers its nodes nor
+> is discovered by them. On this version the walkthrough
+> finds only other nodes running this version, and the
+> namespace is sparse: it may hold no adverts besides your
+> own.
 
 Open discovery is best-effort by design — not every
 discovered peer will connect:
@@ -144,9 +154,8 @@ You should be coming out of
   (`transports.udp.advertise_on_nostr: true`,
   `transports.udp.public: false`) from the previous tutorial.
 - A static `test-us01` peer entry that the daemon dials
-  outbound; possibly an inbound `test-us03` peer (the
-  open-discovery test mesh node that dialed in after seeing
-  your advert).
+  outbound; possibly inbound peers from open-discovery nodes
+  in your namespace that dialed in after seeing your advert.
 
 Capture the current peer count for comparison:
 
@@ -155,8 +164,7 @@ sudo fipsctl show peers | grep -c 'npub'
 ```
 
 You'll likely see 1 (just `test-us01`) up to a handful, depending
-on how many open-discovery test mesh nodes have already dialed
-you.
+on how many open-discovery nodes have already dialed you.
 
 ## Step 2: Switch the discovery policy to `open`
 
@@ -181,8 +189,9 @@ That's the only change. Notes on what you don't have to touch:
   priority for direct dialing, open-discovered ones are
   layered on top.
 - **You don't have to set `app`.** The default
-  `fips-overlay-v1` is the namespace the public test mesh
-  uses; staying with the default is what gets you discovered.
+  `fips-overlay-v1-next` is the namespace the other nodes
+  running this version publish in; staying with the default
+  is what gets you discovered.
 - **You don't have to set `open_discovery_max_pending`.** The
   default of 64 is plenty for a tutorial; only tune it if you
   see the daemon log
@@ -216,13 +225,14 @@ You should see considerably more entries than before:
 
 - `test-us01` — still there, still using the configured
   static dial path.
-- `test-us03` — same as before (the open-discovery test
-  mesh node that dials you when it sees your advert).
-- `test-us04`, `test-de01`, `test-es01`, `test-uk01` — the
-  other test mesh nodes; your daemon picked their adverts up
-  from the namespace and dialed them.
-- Plus any other operator publishing on `fips-overlay-v1`
-  (community nodes, other operators' experiments).
+- Any other node running this version that publishes on
+  `fips-overlay-v1-next`; your daemon picked its advert up
+  from the namespace and dialed it.
+
+The public test mesh nodes are not discovered here, because
+they publish in `fips-overlay-v1`. If no other node running
+this version is publishing, the list does not grow, and that
+does not mean discovery is broken.
 
 Each entry has its own `connectivity` state, and every entry
 that appears here completed a handshake at least once: a peer
@@ -252,23 +262,17 @@ not a transient.
 You can now reach any of the discovered nodes the same way
 you reached `test-us01` and `test-us02` in
 [join-the-test-mesh](join-the-test-mesh.md). Pick one of the
-new test mesh nodes from the peer list and ping it by its
-shortname:
+discovered nodes from the peer list and ping it by its npub:
 
 ```sh
-ping6 -c 4 test-uk01.fips
+ping6 -c 4 <npub>.fips
 ```
-
-(`test-uk01` is the United Kingdom test node; the installer's
-`/etc/fips/hosts` entry resolves it to the corresponding npub.
-Substitute any active peer's shortname or full
-`<npub>.fips`.)
 
 Expect four replies. The packet path may go through your
 direct link to that peer (if the open-discovery dial succeeded
-and the link is up) or via a test-mesh forwarder (if the
-direct link is down but the destination is still reachable
-through the mesh). Either way, the npub-as-name addressing
+and the link is up) or via another node that forwards for you
+(if the direct link is down but the destination is still
+reachable through the mesh). Either way, the npub-as-name addressing
 works the same way.
 
 ## What you've learned
@@ -314,8 +318,7 @@ All nodes participating in the experiment use the same
 `app` string. Pick something distinctive — short identifiers
 risk colliding with other operators' experiments. Once your
 nodes use a custom `app`, they no longer find or are found
-by the public test mesh (the public mesh uses
-`fips-overlay-v1`).
+by any node on the default `fips-overlay-v1-next`.
 
 ## Troubleshooting
 
@@ -326,10 +329,11 @@ the previous tutorial:
   pass after restart can take a couple of minutes to populate
   on a new subscription.
 - **Verify the namespace.** With `app:` unset, the daemon
-  uses `fips-overlay-v1`. If you set a custom `app:` for an
-  experiment, your daemon is in a different namespace than
-  the public test mesh and will only find peers using the
-  same value.
+  uses `fips-overlay-v1-next`, where only other nodes running
+  this version publish; the public test mesh publishes in
+  `fips-overlay-v1` and is not visible from it. If you set a
+  custom `app:` for an experiment, your daemon will only find
+  peers using the same value.
 - **Check relay reachability.** Open discovery is a
   subscription rather than one-shot queries — if the
   WebSocket connection to the relays is failing repeatedly,

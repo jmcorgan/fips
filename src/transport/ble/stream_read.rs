@@ -68,7 +68,7 @@ impl<S: BleStream + 'static> BleStreamRead<S> {
     /// Number of bytes already received but not yet consumed.
     ///
     /// Non-zero after a peer coalesces data behind an earlier message; the
-    /// hand-off from the pubkey exchange to the framer must preserve them.
+    /// framer's next read must see them before anything newly received.
     #[cfg(test)]
     pub fn buffered(&self) -> usize {
         self.chunk.len() - self.pos
