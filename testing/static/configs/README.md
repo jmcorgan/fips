@@ -18,7 +18,12 @@ topology file format and how identities are derived.
   the compose file mounts it as the node's `/etc/fips/fips.key`. It enables the TUN
   (`fips0`, MTU 1280) and the DNS responder and binds UDP on `0.0.0.0:2121`
   with a 1472-byte MTU, which the 1500-byte Docker bridge carries; the
-  daemon's own default is 1357. A topology whose `default_transport` is `tcp`
+  daemon's own default is 1357. It also sets two node timings below the
+  daemon's defaults: `node.rate_limit.handshake_timeout_secs: 10` (default
+  30) and a lookup backoff base of 3 s, written as the deprecated
+  `node.discovery.backoff_base_secs`, which the daemon folds into
+  `node.lookup.backoff_base_secs` (default 0) with a deprecation warning at
+  load. A topology whose `default_transport` is `tcp`
   has the UDP transport replaced with TCP on `0.0.0.0:443` after the
   template is filled.
 - `gateway-node-resolv.conf`: the gateway topology's gateway node's
@@ -54,6 +59,9 @@ topology file format and how identities are derived.
   header names the regression it pins and the unit test that covers it.
   These runs were retired from CI and are run by hand or from
   `testing/mesh-lab/run-loop.sh`.
+- `mixed-profile.yaml`: full, non-routing and leaf nodes, for
+  `../scripts/mixed-profile-test.sh`, which sets the profiles when it
+  injects its config. Retired from CI and run by hand.
 
 ## Rules for changing it
 

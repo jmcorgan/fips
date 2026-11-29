@@ -23,6 +23,13 @@ describes the harness as a whole.
   the variants are told apart by `rekey-test.sh`, which edits the
   generated configs, and each file's header says what that edit is and
   which regression it pins.
+- `mixed-profile.yaml`: four nodes, `a` and `b` full, `c` non-routing and
+  `d` a leaf peered with `a` alone. The `profile:` lines on `c` and `d`
+  are notes for a reader: the generator reads no such attribute, so the
+  file generates ordinary configs, and `mixed-profile-test.sh
+  inject-config` sets `node.disable_routing` on `c` and `node.leaf_only`
+  on `d` in them. Its compose services are named `mixed-<id>` with
+  hostnames `node-<id>`. Its suite is run by hand only.
 
 ## Format
 
@@ -58,6 +65,7 @@ The generator does not use a YAML parser. It reads these files with `grep`,
   `../../docker-compose.yml`, with hostnames that match `node-<id>` or
   its `docker_host` entries.
 - The fixed keys in `mesh.yaml`, `chain.yaml` and the three rekey files
-  are the same five test identities. The ping, iperf and rekey scripts
+  are the same five test identities; `mixed-profile.yaml` uses the first
+  four of them for `a` to `d`. The ping, iperf and rekey scripts
   read the npubs back from the generated `npubs.env`, not from these
   files.

@@ -29,8 +29,9 @@ items.
   and keeps the address of a pooled link. Declared from `mod.rs` as
   `mod retry_tests`.
 - `connection.rs`, declared from `mod.rs` as `mod connection_tests`: the
-  `has_connection` test hook, which the conformance rules and the
-  settlement audit read the pool through. It reports a pooled channel, and
+  `has_connection` test hook, which the settlement audit in
+  `src/node/tests/settle/` reads the pool through (by way of
+  `TransportHandle::has_connection`). It reports a pooled channel, and
   asking starts no connect. It takes `test_addr` and `make_transport` from
   `mod.rs`'s inline `mod tests` block.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the

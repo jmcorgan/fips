@@ -10,7 +10,11 @@ they return.
 
 - `mod.rs`: declares the files and re-exports their public items.
 - `core.rs`: the `RoutingView` trait through which the root crate shows
-  its peers and tree, the `plan_forward` and `plan_initiate` planners,
+  its peers, its tree and the node profiles (`node_is_leaf`,
+  `peer_is_full`, and `peer_meets_mtu` for a request's `min_mtu`), the
+  `plan_forward` and `plan_initiate` planners, which send only to Full
+  peers whose link meets the request's `min_mtu` (and `plan_forward`
+  not at all on a Leaf node, `ForwardOutcome::LeafNoForward`),
   `plan_transit_forward` (which runs `plan_forward` through the forward
   rate limiter and records which link peers the request went to), their
   `LookupAction` and `ForwardOutcome` results; `classify_request`, which
@@ -37,7 +41,11 @@ they return.
 - `limits.rs`: `LookupBackoff`, the forward rate limiter (keyed on the
   link peer a request came from and its target), and the caps on the
   dedup cache, the backoff table and the forward limiter.
-- `wire.rs`: `LookupRequest` and `LookupResponse` and their codecs.
+- `wire.rs`: `LookupRequest` and `LookupResponse` and their codecs. On
+  this line the request carries no origin coordinates (44 bytes with its
+  type byte), and both messages end in zero or more TLV entries
+  (`TlvEntry` from `proto::fmp`, `[field_num:2][length:2][value]`, little
+  endian), added with `with_tlv` and decoded into `tlv_entries`.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants
@@ -48,8 +56,8 @@ they return.
   caps (`MAX_RECENT_LOOKUP_REQUESTS`, `MAX_BACKOFF_ENTRIES`,
   `MAX_FORWARD_ENTRIES`, `MAX_RELAYED_DIGESTS`, `EVICTED_KEPT`) that
   requests cannot raise.
-- **The request and response formats are wire format** and do not
-  change on the deployed lines.
+- **The request and response formats are wire format.** A change to
+  either, including the TLV entries both end in, is a wire change.
 - **Time is an argument.** `Lookup<I>`, `RecentRequest<I>`,
   `PendingLookup<I>`, `LookupBackoff<I>` and the forward rate limiter
   hold instants of the caller's monotonic clock, and the functions that

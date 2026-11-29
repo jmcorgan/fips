@@ -54,8 +54,12 @@ string fails the start.
     query leaves the connection out of step, the cache is cleared and the
     next round opens and authenticates a new connection.
   - `stuck_writer` (test only) serves the conformance suite's stop rule.
-  - It declares `monitoring_tests` from `tests/` and still carries an
-    inline `mod tests` block.
+  - `has_connection` (test only) reports whether the pool holds a
+    connection to an address, without promoting a finished background
+    connect; the conformance rules and the settlement audit read the pool
+    through it.
+  - It declares `connection_tests` and `monitoring_tests` from `tests/`
+    and still carries an inline `mod tests` block.
 - `control.rs`: `TorControlClient`, a minimal async client for the Tor
   control protocol over TCP or, on Unix, a Unix socket: `AUTHENTICATE`
   (with `AUTHCHALLENGE` for cookies) and the `GETINFO` queries behind
@@ -69,8 +73,8 @@ string fails the start.
 - `mock_control.rs` (test only): a control port that speaks enough of the
   protocol, `AUTHCHALLENGE` included, for the tests to authenticate and
   query against.
-- `tests/`: the control-client tests and the monitoring-task test. Its
-  README describes what each checks.
+- `tests/`: the control-client tests, the `has_connection` test and the
+  monitoring-task test. Its README describes what each checks.
 
 ## Rules for this level
 

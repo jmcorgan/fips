@@ -25,20 +25,19 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
    `FALLBACK_INTERLEAVE_EVERY` packets. When the shutdown future fires the
    loop calls `Node::enter_drain` (`../lifecycle/`) and keeps serving until
    every peer clears or the drain deadline passes.
-2. `process_packet` checks the 4-byte common prefix (length, FMP version,
-   declared payload length) and dispatches by phase: established frames to
-   `handle_encrypted_frame`, msg1 and msg2 to `../handlers/handshake.rs`.
+2. `process_packet` parses the 4-byte common prefix, drops a packet too
+   short for it or carrying another FMP version, and dispatches by phase:
+   established frames to `handle_encrypted_frame`, msg1, msg2 and msg3 to
+   `../handlers/handshake.rs`.
 3. `handle_encrypted_frame` (`encrypted.rs`) opens a frame under the one
    session its receiver index names: in a decrypt worker
    (`../decrypt_worker.rs`) when one holds the session, else through the
-   link's rekey machine. An index that names a pending redial is tried
-   under the redial's session first (`../handlers/redial.rs`). Both paths
-   meet in `account_authentic`: path accounting and the one-path roaming
-   rule, link counters, MMP and spin bit for current-session frames only
-   (`LinkSlot`), the settlement core's roam record, the connected UDP
-   socket drop and transport relink after a roam, and multipath candidate
-   intake. Failed opens are charged per path and logged at
-   `DECRYPT_FAILURE_THRESHOLD`; the peer is kept.
+   link's rekey machine. Both paths meet in `account_authentic`: path
+   accounting and the one-path roaming rule, link counters, MMP for
+   current-session frames only (`LinkSlot`), the settlement core's roam
+   record, the connected UDP socket drop and transport relink after a
+   roam, and multipath candidate intake. Failed opens are charged per path
+   and logged at `DECRYPT_FAILURE_THRESHOLD`; the peer is kept.
 4. `dispatch_link_message` (`dispatch.rs`) routes the plaintext by its
    first byte: SessionDatagram, MMP reports, TreeAnnounce,
    FilterAnnounce, lookups, Disconnect, Heartbeat, and the path messages
@@ -52,8 +51,9 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
 
 ## Files
 
-- `mod.rs`: the module doc and declarations, and two test re-exports
-  (`DECRYPT_FAILURE_THRESHOLD`, `LinkSlot`).
+- `mod.rs`: the module doc and declarations, two test re-exports
+  (`DECRYPT_FAILURE_THRESHOLD`, `LinkSlot`), and the re-export of
+  `establish.rs`'s `Ambient` for `../handlers/handshake.rs`.
 - `rx_loop.rs`: `run_rx_loop` and `run_rx_loop_with_shutdown`; `tick`,
   the maintenance pass in its fixed order (timeouts, ACL and host map
   reloads, pending connects, rendezvous polls, peer timers, session
@@ -80,9 +80,17 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
   listen socket, and `clear_connected_udp_for_peer`. On by default;
   `FIPS_CONNECTED_UDP=0` (or `FIPS_MACOS_CONNECTED_UDP=0` on macOS) turns
   it off.
-- `relink.rs`: `relink`, which tells the transports which link carries an
-  active peer, marking the new link before clearing the old so a waiting
-  newcomer never finds the peer unverified. Only BLE acts on it.
+- `establish.rs`: what a handshake's establish decision does in the node.
+  The settlement core decides each handshake (`../settle/decide.rs`), and
+  the handshake handlers carry the decision out through the functions
+  here: a dial's connect (`open_dial`) and msg1 (`send_dial`), the
+  promotion of a completed handshake (`promote`), the removal of a held
+  peer a restart replaces before that promotion (`replace_held`), and a
+  crossing settled at an answer's msg3 (`cross_inbound`), the last three
+  given the handshake's `Ambient` facts. Also `relink`, which tells the
+  transports which link carries an active peer, marking the new link
+  before clearing the old so a waiting newcomer never finds the peer
+  unverified; only BLE acts on it.
 - `wait.rs`: `watch`, a spawned task, run only with debug logging on,
   that sleeps 10 ms in a loop and logs each second's largest overshoot of
   5 ms or more as `Task wait`, so a log shows how long a socket reader
@@ -100,8 +108,7 @@ The tests for this level are in `../tests/`, among them `forwarding.rs`,
   reports back on a channel the loop drains.
 - A frame is opened only under the session its receiver index names. A
   previous-session frame is delivered and keeps the link alive, but is not
-  counted by MMP or the spin bit, and a ReceiverReport it carries is not
-  processed.
+  counted by MMP, and a ReceiverReport it carries is not processed.
 - Entry points that can change the per-peer maps call `audit_live` on the
   way out (`../settle/`), as `handle_encrypted_frame` does.
 - Keep `tick`'s order deliberate: tests drive it as the daemon's timer

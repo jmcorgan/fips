@@ -47,8 +47,13 @@ depths set here.
     `TCP_MAXSEG` on Linux for the logs only; it bounds nothing.
   - `stuck_writer` (test only) pools a connection whose writer never
     finishes, for the conformance suite's stop rule.
-  - It declares `mss_tests` (Linux only) and `lane_tests` from `tests/`,
-    and still carries an inline `mod tests` block.
+  - `has_connection` (test only) reports whether the pool holds a
+    connection to an address, without promoting a finished background
+    connect; the conformance rules and the settlement audit read the pool
+    through it.
+  - It declares `mss_tests` (Linux only), `lane_tests` and
+    `connection_tests` from `tests/`, and still carries an inline
+    `mod tests` block.
 - `pool.rs`: the pool types. `TcpConnection` holds a data queue
   (`SEND_QUEUE_DEPTH`, 64) and a path-message queue (`PATH_QUEUE_DEPTH`,
   8), the two task handles, the logged MTU, when it was established, its
@@ -64,8 +69,8 @@ depths set here.
   per-source reject, timeout and refusal counters, plus `PoolCounters`
   (from `../stats_common.rs`) for the inbound and outbound pool counts,
   and the snapshot `show_transports` reports.
-- `tests/`: the MSS receive-bound tests and the path-lane tests. Its
-  README names each file.
+- `tests/`: the MSS receive-bound tests, the path-lane tests and the
+  `has_connection` test. Its README names each file.
 
 ## Inbound limits
 

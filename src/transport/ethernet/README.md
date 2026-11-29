@@ -9,15 +9,14 @@ declared in `../mod.rs` for Linux and macOS only. (`io.rs` still defines
 empty Windows placeholder types, which that gate keeps from compiling.)
 
 The node builds one `EthernetTransport` per `transports.ethernet` entry,
-hands it its public key for beacons and a channel for presence edges, and
-drives it through `TransportHandle::Ethernet` in `../mod.rs`.
-`EthernetConfig` is in `src/config/transport.rs`. The transport is the one
-user today of three shared modules one level up: `../presence.rs` (the
-presence state machine and absence policy, re-exported here as
-`Presence` and `AbsencePolicy` so the published path stays
-`transport::ethernet`), `../medium.rs` (wired or wireless, read at each
-bind) and `../watcher.rs` (kernel link events). On Linux it sizes its
-socket buffers through `../sockbuf.rs`.
+hands it a channel for presence edges, and drives it through
+`TransportHandle::Ethernet` in `../mod.rs`. `EthernetConfig` is in
+`src/config/transport.rs`. The transport is the one user today of three
+shared modules one level up: `../presence.rs` (the presence state machine
+and absence policy, re-exported here as `Presence` and `AbsencePolicy` so
+the published path stays `transport::ethernet`), `../medium.rs` (wired or
+wireless, read at each bind) and `../watcher.rs` (kernel link events). On
+Linux it sizes its socket buffers through `../sockbuf.rs`.
 
 ## Binding and presence
 
@@ -44,13 +43,19 @@ the interface is configured `optional`) and for its egress MTU floor.
 
 ## Wire format
 
-- Data frame: `[0x00][length:2 LE][payload][padding]`. The length field
-  lets the receiver trim the zero padding a NIC adds to a short frame,
-  which would otherwise be handed to AEAD verification as ciphertext. The
-  effective MTU is the interface MTU less these 3 bytes, or the configured
-  `mtu` if smaller.
-- Beacon: `[0x01][version 0x01][x-only public key:32]`, 34 bytes, sent to
-  the broadcast address.
+Every frame starts with the same 4-byte header,
+`[type:1][flags:1][length:2 LE]`. The flags byte is sent as zero and
+ignored on receipt.
+
+- Data frame: `[0x00][flags][length:2 LE][payload][padding]`. The length
+  field lets the receiver trim the zero padding a NIC adds to a short
+  frame, which would otherwise be handed to AEAD verification as
+  ciphertext. The effective MTU is the interface MTU less these 4 bytes,
+  or the configured `mtu` if smaller.
+- Beacon: `[0x01][flags][length 1:2 LE][version 0x01]`, 5 bytes, sent to
+  the broadcast address. It carries no key: a beacon tells the node only
+  that a FIPS node is at the source MAC, and the node dials it
+  anonymously and learns its identity from the handshake.
 
 ## Files
 
@@ -82,9 +87,11 @@ the interface is configured `optional`) and for its egress MTU floor.
   `parse_next_frame`. The ioctl numbers and structure sizes are written
   out and held by compile-time assertions. Its ioctl tests come from
   `tests/`; its inline tests run on macOS only.
-- `neighbor.rs`: the beacon format (`build_beacon`, `parse_beacon`) and
-  `NeighborBuffer`, the discovered peers `discover()` drains, keyed by
-  source MAC and capped at 1024 distinct MACs. A MAC already in the buffer
+- `neighbor.rs`: the frame header and beacon format
+  (`ETHERNET_HEADER_SIZE`, `BEACON_SIZE`, `build_beacon`, `parse_beacon`,
+  which only says whether a frame is a valid beacon) and `NeighborBuffer`,
+  the discovered peers `discover()` drains, keyed by source MAC, with no
+  key hint, and capped at 1024 distinct MACs. A MAC already in the buffer
   is always refreshed, so a flood of new MACs cannot hide a known
   neighbor; beacons refused for room are counted.
 - `addr.rs`: `parse_mac_string`, a colon-separated MAC to six bytes.

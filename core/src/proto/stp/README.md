@@ -16,9 +16,15 @@ handlers sign declarations, send announcements and drive this state.
   announcements.
 - `state.rs`: `TreeState`, with parent evaluation, root election and
   next-hop lookup; recovery from losing the parent (`handle_parent_lost`,
-  `recover`); a newly taken parent that has sent nothing yet and the
-  peers kept out of candidacy until heard from (`unconfirmed_parent`,
-  `heard_from`, `abandon_unconfirmed`); and delivery tracking for sent
+  and `recover`, which takes the caller's skip set of non-Full peers so
+  it never adopts a parent the classification would skip); the Leaf flag
+  (`set_self_is_leaf`, set from the node profile), under which the node
+  does not elect itself root while it sees another root and keeps the
+  coordinate under its upstream even when its own address is the
+  smaller, a coordinate it never announces; a newly taken parent that
+  has sent nothing yet and the peers kept out of candidacy until heard
+  from (`unconfirmed_parent`, `heard_from`, `abandon_unconfirmed`); and
+  delivery tracking for sent
   TreeAnnounces, each outstanding until the peer's receiver reports show
   it arrived, over the receiver-report rule in
   `crate::proto::mmp::delivery` (`record_announce`, `check_announce`).

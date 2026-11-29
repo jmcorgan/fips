@@ -26,7 +26,9 @@ second channel.
   `ble_available`, `Loopback` in tests), and the async methods the node
   calls: `start`, `stop`, `send`, `send_existing` (never dials),
   `send_lane`, `connect` and `connection_state`, `close_connection`,
-  `discover`, `mark_verified` and `clear_verified`, `congestion`,
+  `discover`, `settle_link` (which of two connections at one address to
+  keep once the handshake names the peer; only BLE acts on it),
+  `mark_verified` and `clear_verified`, `congestion`,
   `transport_stats` and `live_stats`, and accessors for MTU, state,
   role, path kind, medium, local address and interface presence. It is
   an enum rather than a trait object so that it can offer async methods,
@@ -62,9 +64,12 @@ second channel.
   block.
 - `framing.rs`: `read_fmp_packet`, which recovers frame boundaries from a
   byte stream using the 4-byte FMP prefix (version and phase, flags,
-  payload length), for TCP, Tor, Nym and BLE. `RECV_CEILING` (`u16::MAX`)
-  is the receive bound every stream transport uses. A first byte that is
-  not a FIPS version (a TLS ClientHello, say) is an error, not a frame.
+  payload length), for TCP, Tor, Nym and BLE. It knows the four phases
+  (established, msg1, msg2, msg3): msg1 has an exact size, msg2 and msg3
+  a minimum. `RECV_CEILING` (`u16::MAX`) is the receive bound every stream
+  transport uses. A first byte with another FMP version or an unknown
+  phase is an error, not a frame; a TLS ClientHello's first byte, 0x16,
+  reads as version 1 with the unknown phase 6.
 - `stream.rs`: lifecycle rules for the stream transports' per-connection
   writer and receive loops: process-wide connection ids
   (`next_conn_id`), `remove_own` (remove a pool entry only if it is this
@@ -99,7 +104,8 @@ second channel.
   between nodes in one process through a shared registry and unbounded
   channels, so multi-node tests do not lose handshake packets to kernel
   UDP buffers under load. Unbounded on purpose: the test harness drains
-  only after firing a whole handshake burst.
+  only after firing a whole handshake burst. `inject_anonymous` queues a
+  beacon that names no key for the next `discover`.
 - `udp/`, `tcp/`, `ethernet/`, `ble/`, `tor/`, `nym/`: one directory per
   transport, each with a README.
 - `socks5/`: the dialer, pool and loops Tor and Nym share. Not a transport

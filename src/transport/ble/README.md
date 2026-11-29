@@ -2,8 +2,9 @@
 
 The Bluetooth Low Energy transport. Peers find each other by advertising
 and scanning for the FIPS service UUID, and each link is an L2CAP
-connection-oriented channel. After the channel opens, the two sides
-exchange public keys so the node can start its handshake. Addresses take
+connection-oriented channel. Neither an advertisement nor a channel
+carries identity: a channel is reported to the node by address, and the
+node's Noise XX handshake learns who is behind it. Addresses take
 the form `adapter/AA:BB:CC:DD:EE:FF` (`hci0/...` on BlueZ, `ble0/...` on
 the radio-bridge backends).
 
@@ -11,12 +12,14 @@ The module is `transport::ble`, declared in `../mod.rs` only under
 `cfg(ble_available)`, which `build.rs` sets on glibc Linux (where BlueZ
 is reachable through `bluer`), Android and macOS. The node builds one
 `DefaultBleTransport` per `transports.ble` entry in `create_transports`
-(`src/node/mod.rs`), gives it its public key, and drives it through
-`TransportHandle::Ble`. `BleConfig` is in `src/config/transport.rs`. BLE
-is the only transport that acts on `TransportHandle::mark_verified` and
-`clear_verified`, and the only one with `tracks_peers()` true, because its
-pool is keyed by a claim the remote makes before any handshake; the node
-tells it which claims its handshakes proved.
+(`src/node/mod.rs`) and drives it through `TransportHandle::Ble`.
+`BleConfig` is in `src/config/transport.rs`. BLE is the only transport
+that acts on `TransportHandle::mark_verified`, `clear_verified` and
+`settle_link`, and the only one with `tracks_peers()` true: its pool
+protects from eviction an address an active peer's session uses, so the
+node tells it which addresses those are, and it can hold more than one
+channel at an address (at most `MAX_HELD`, 3) until the handshake says
+which to keep.
 
 ## Backends
 
@@ -43,32 +46,31 @@ that adds its backend and its arm in the cascade.
   - Lifecycle: `start_async` listens, starts continuous advertising of the
     UUID and the bound PSM, and starts the scan and probe loop;
     `stop_async` stops them and every connection.
-  - Pubkey exchange: each side sends `[0x00][x-only public key:32]` on a
-    new channel and reads the other's, each under a 5 s timeout, so a
-    peer that neither drains nor answers cannot hold the task.
-  - Admission (`arbitrate`, `admit_inbound`, `settle_dialled`): what to do
-    with a newly identified link given the other links claiming the same
-    node, described under the rules below.
-  - `accept_loop`: accepts channels and runs each exchange and admission
-    in its own task in a `JoinSet`, at most 8 at once
-    (`INBOUND_HANDSHAKE_INFLIGHT`), aborting the oldest to make room. A
-    peer that never answers delays nobody.
+  - `Channels`: the one place every path that builds a channel (the
+    accept loop, the probe, the node's own dial) starts its reader and
+    writer and offers it to the pool (`admit`), records the outcome in the
+    counters, and lingers each retired channel for `connect_timeout_ms`
+    before dropping it, unless its reader saw the peer close it first.
+    Only a newly linked address (`Admission::Admit`) is reported to the
+    neighbor buffer.
+  - `connect_async`: the node's dial, a background connect at the PSM the
+    peer advertised (else the configured one); a send with no channel
+    starts it and fails at once. `settle_link` passes the node's verdict on
+    which direction to keep to the pool. `mark_verified` and
+    `clear_verified` record which address an active peer uses.
+  - `accept_loop`: accepts channels and offers each to the pool.
   - `scan_probe_loop`: probes each advertiser at once unless it is
-    pooled or in cooldown, promotes a successful probe's channel straight
-    into the pool, and reports the peer to the neighbor buffer for the
-    node to connect. Addresses not yet connected wait in a retry book of
-    at most 32 (`MAX_PENDING_PROBES`), backed off exponentially to 2^5
+    pooled or in cooldown, offers a successful probe's channel straight
+    to the pool, and reports a newly linked address to the neighbor buffer
+    for the node to dial. Addresses not yet connected wait in a retry book
+    of at most 32 (`MAX_PENDING_PROBES`), backed off exponentially to 2^5
     times the cooldown, and the retry tick rotates through them. The book
     exists because BlueZ reports an address once per discovery session.
-  - `close_unproven`: closes channels on which no handshake has completed
-    and that have gone the handshake timeout since admission or since the
-    node last held them. The node's timeout tick calls it; the transport
-    sets no timer of its own.
   - `send_loop` and `receive_loop`: the per-connection writer and the
-    framed reader.
-  - It declares `close_tests`, `lane_tests`, `admission_tests` and
-    `retry_tests` from `tests/`, and still carries an inline `mod tests`
-    block.
+    framed reader. Each removes only its own channel, by id.
+  - It declares `close_tests`, `lane_tests`, `retry_tests` and
+    `connection_tests` from `tests/`, and still carries an inline
+    `mod tests` block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),
   `BleStream`, `BleAcceptor`, `BleScanner` and `ScanAdvert`, and the
@@ -89,11 +91,16 @@ that adds its backend and its arm in the cascade.
   written against, re-exported from `io_radio.rs`.
 - `io_macos/`: the CoreBluetooth backend and the daemon-agent split.
   Its README describes it.
-- `pool.rs`: `ConnectionPool`, which enforces `max_connections` (default
-  7) and decides eviction; `BleConnection`, with a data queue
-  (`SEND_QUEUE_DEPTH`, 16, shallower than the IP transports' because a BLE
-  link carries a fraction of their throughput) and a path-message queue
-  (`PATH_QUEUE_DEPTH`, 8). It carries an inline `mod tests` block.
+- `pool.rs`: `ConnectionPool`, keyed by address, which enforces
+  `max_connections` (default 7, counting addresses, not channels) and
+  decides eviction; the pure decisions `admit` (what to do with a channel
+  offered at an address: `Admit`, `Hold`, `Replace` or `Retire`, with at
+  most `MAX_HELD`, 3, channels held at one address) and `settle` (which
+  held channels a verdict retires); `BleConnection`, with a channel id, a
+  data queue (`SEND_QUEUE_DEPTH`, 16, shallower than the IP transports'
+  because a BLE link carries a fraction of their throughput) and a
+  path-message queue (`PATH_QUEUE_DEPTH`, 8). It carries an inline
+  `mod tests` block.
 - `psm.rs`: the wire specification for advertising the L2CAP listener
   PSM, which Android and macOS assign rather than let an application
   choose: a Service Data AD structure keyed on the 16-bit UUID `0x9C90`,
@@ -102,53 +109,64 @@ that adds its backend and its arm in the cascade.
   characteristic that macOS serves and reads, and `encode_psm` and the
   decoders. State-free; learning belongs to the probe loop.
 - `recall.rs`: `Recall`, the probe loop's bounded memory of what it
-  learned per link address (the advertised PSM, the node an exchange
-  resolved it to). Addresses still in use are never evicted; losing any
-  other costs one extra probe. Its tests are in `tests/`.
+  learned per link address; `mod.rs` keeps the advertised PSM in it
+  (`LearnedPsm`). Addresses still in use are never evicted; losing any
+  other costs one dial at the configured PSM. Its tests are in `tests/`.
 - `stream_read.rs`: `BleStreamRead`, an `AsyncRead` over a `BleStream`,
   so the receive path can recover frame boundaries with
   `crate::transport::framing::read_fmp_packet` on a backend that returns
   fragments or coalesced packets. On BlueZ's `SOCK_SEQPACKET` it passes
   reads through unchanged.
 - `neighbor.rs`: `NeighborBuffer`, discovered peers drained by
-  `discover()`, deduplicated by address, with the public key once an
-  exchange has confirmed it.
+  `discover()`, deduplicated by address. They carry no key: the node
+  dials them anonymously.
 - `addr.rs`: `BleAddr` parsing and formatting, and conversion from
   `bluer` addresses on BlueZ builds.
-- `stats.rs`: `BleStats`, the send and receive counters plus one counter
-  per connect outcome (timeouts, errors, failed exchanges, evictions,
-  duplicate declines and replacements, aborted handshakes), and the
-  snapshot `show_transports` reports. Each connect outcome also logs a
-  `debug!` whose `outcome` field matches the counter's name.
+- `stats.rs`: `BleStats`, the send and receive counters, the counts of
+  advertisements sent and scan results, and one counter per connect
+  outcome (established, accepted, rejected by a full pool, timeouts,
+  errors, evictions, channels held beside another and channels retired),
+  and the snapshot `show_transports` reports. Each connect
+  outcome also logs a `debug!` with an `outcome` field naming it (such as
+  `connect-timeout`, `pool-rejected` or `evicted-unverified`).
 - `tests/`: unit tests kept out of the source files. Its README names
   each file.
 
 ## Rules for this level
 
-- A link counts as a node's only once the node's active peer for that
-  node uses it (`mark_verified`). Anyone in radio range can claim any key,
-  so an unverified claim blocks no other link and names nothing: a
-  completed exchange is announced at the address of the node's verified
-  link to that peer, if it has one, and an unverified claimant's address
-  is never reported as the peer's.
-- The pool evicts only unverified links that have had `connect_timeout_ms`
-  (at least 10 s) to verify, preferring a node's duplicate links, oldest
-  first, and only when full. A verified link is never evicted; a newcomer
-  that finds nothing evictable is refused. A newcomer at an address that
-  already holds a link never replaces it.
-- A simultaneous dial is settled the same way at both ends: inside the
-  tie window, with the links in opposite directions, both keep the link
-  the smaller node dialled. Arrival order differs between the two ends;
-  the node ordering does not.
-- The pubkey exchange's `0x00` prefix reads to the framer as an FMP
-  frame with an arbitrary length, so the framer must not run on a channel
-  until the exchange has been consumed. One reader is threaded through
-  both phases to keep that order.
+- An address counts as a node's only once the node's active peer for
+  that node uses it (`mark_verified`). Marking an address demotes any
+  other address verified for the same node, but closes nothing: the two
+  ends of a pair can briefly send over different links. When the peer is
+  removed, `clear_verified` restarts the address's grace; when the peer
+  only moved, the grace is left as it was.
+- The pool evicts only unverified addresses that have had
+  `verify_grace` (`connect_timeout_ms`, at least 10 s) to verify,
+  preferring a node's duplicate addresses, oldest first, and only when
+  full. A verified address is never evicted; a newcomer that finds
+  nothing evictable is refused. Nothing closes an unverified channel on a
+  timer.
+- A simultaneous dial is settled the same way at both ends. Before the
+  handshake neither end can choose, so a second channel at an address is
+  held beside the first; once the handshake names the peer the node calls
+  `settle_link` with a verdict from node order, and both ends keep the
+  channel the smaller node dialled. A verdict for a direction not yet
+  held waits for that channel, so an address never loses its only
+  channel. A retired channel takes no new frames but finishes its queue
+  and keeps delivering until it closes or its linger ends.
+- One `BleStreamRead` is threaded through a channel's whole life, so
+  bytes one read left over are not lost between frames.
 - A learned PSM is forgotten only when a dial at that PSM is refused,
   never on a timeout: on BlueZ nothing would re-learn it, since
   `DeviceAdded` fires once per discovery session.
-- Writer and teardown rules are those of every stream transport: a send
-  only queues, path messages go first, and a loop removes only its own
-  pool entry (`../stream.rs`). The lifecycle rules shared with TCP, Tor
-  and Nym are tested in `../tests/conformance/`.
+- A send only queues. Path messages have their own queue, which the
+  writer drains first, so a data queue that is full does not refuse them
+  (`tests/lane.rs`). A writer or reader removes only its own channel, by
+  id, from BLE's own pool; BLE does not use `../stream.rs`, the
+  connection lifecycle rules TCP, Tor and Nym share.
+- On this line the lifecycle suite in `../tests/conformance/` exempts BLE
+  from every rule, with the reasons in its `kinds.rs`: a close still
+  aborts the channel's writer, the node does not close a channel that
+  never carried a handshake, and the receive bound is the L2CAP MTU both
+  ends negotiate.
 - New unit tests go in `tests/`, not in a source file's inline block.

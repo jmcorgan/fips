@@ -59,13 +59,17 @@ here bind to the host clock.
   node and takes every setting from the config; `new`, which takes the identity
   from `Config::create_identity`; and `leaf_only`), accessors and counters,
   link, handshake, peer and session bookkeeping entry points, the identity cache
-  and pending-packet accessors, routing reads (`find_next_hop`, the
-  `NodeRoutingView` seam handed to the routing core), snapshot publication, the
+  and pending-packet accessors, the node's profile (`node_profile`: Full,
+  NonRouting or Leaf, from `Config::node_profile`) and the set of peers that
+  are not full nodes (`non_full_peers`), routing reads (`find_next_hop`, the
+  `NodeRoutingView` seam handed to the routing core, whose `peer_is_full`
+  tells the core which peers may carry transit), snapshot publication, the
   app-owned TUN, UDP socket and BLE radio seams, and the link send path
   (`send_via`, `send_path`, `send_nowait`). Its inline `bound_log_tests` cover
   `BoundLog`.
 - `context.rs`: `NodeContext`, the effectively immutable fields
-  (configuration, identity, startup epoch, limits) behind one `Arc`. It is
+  (configuration, identity, startup epoch, the node profile, limits)
+  behind one `Arc`. It is
   their only store; a change builds a new context and swaps the `Arc`.
 - `acl.rs`: peer access control from `peers.allow` and `peers.deny`, keyed
   by npub or alias, evaluated in TCP Wrappers order (allow first, then
@@ -83,7 +87,8 @@ here bind to the host clock.
   TTL later.
 - `tree.rs` and `bloom.rs`: sending and receiving TreeAnnounce and
   FilterAnnounce, with root refresh, rate-limited propagation and debounced
-  filter announces.
+  filter announces. A Leaf node sends no TreeAnnounce, and a peer that is
+  not a full node is never taken as parent.
 - `encrypt_worker.rs` (Unix): the off-loop FMP encrypt and UDP send pool.
   The loop hands each worker a prepared job (reserved counter, built
   buffer, cipher, socket, destination) and the worker seals and sends with
@@ -123,7 +128,7 @@ here bind to the host clock.
   established frame path, the link message router and forwarding.
 - `handlers/`: per-message and per-timer behaviour: handshake, session,
   rekey executors, MMP, lookups, multipath, the IPv6 adapter link, the
-  native API, probes, redials, timeouts and the network change reaction.
+  native API, probes, timeouts and the network change reaction.
 - `lifecycle/`: start, stop and drain under the sans-IO supervisor, the
   outbound dial, and the discovery polls.
 - `peering/`: the sans-IO reconciler that decides which peers to dial, and

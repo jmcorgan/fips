@@ -57,9 +57,22 @@ Assertions run by hand (retired from CI as redundant; the header of
   picks the topology (default `rekey`). `testing/mesh-lab/run-loop.sh` runs
   it repeatedly for the three rekey topologies.
 - `admission-cap-test.sh`: on the mesh topology, `inject-config` lowers one
-  node's `node.limits.max_peers` (node `c` to 1 by default), and the test
-  captures with tcpdump for 60 s to show that peers over the cap send msg1
-  and get no msg2 back, while the admitted peer's session stays up.
+  node's `node.limits.max_peers` (node `c` to 1 by default). The test
+  restarts the denied peers every 15 s while it captures UDP port 2121 with
+  tcpdump for 60 s. Under Noise XX the capped node learns a peer's identity
+  only at msg3, so all three messages cross the wire before the cap acts,
+  and the test does not judge by message size. It requires inbound packets
+  from each denied peer, no denied peer in `fipsctl show peers` at the end,
+  the capped node's `peer_count` still at the cap, and at least one
+  `Rejecting inbound connection at max_peers cap` line in its log.
+- `mixed-profile-test.sh`: full, non-routing and leaf nodes on the
+  `mixed-profile` topology reach each other: nine directed pings by
+  `<npub>.fips`, the leaf `d` reaching `b` across the full node `a`. It
+  first waits up to 30 s for each node's expected peer count, but a node
+  that falls short does not fail the run; only the pings are asserted.
+  `inject-config` sets `node.disable_routing` on `c` and `node.leaf_only`
+  on `d` in the generated configs, which the compose file mounts, so it
+  runs after `generate-configs.sh` and before the containers start.
 
 Measurements, with no pass or fail:
 

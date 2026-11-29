@@ -54,7 +54,7 @@ containers on one Docker bridge.
 
 - **An advert is a routing hint, never an identity.** mDNS is
   unauthenticated. The npub in a TXT record is proven only by the Noise
-  IK handshake the node then runs against the observed address; nothing
+  XX handshake the node then runs against the observed address; nothing
   here may treat it as verified.
 - **The label carries only 55 bits of the key.** Anyone can mint another
   npub with the same `fips-` label, which is why the node checks labels

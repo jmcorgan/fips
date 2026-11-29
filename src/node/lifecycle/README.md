@@ -58,9 +58,17 @@ and the DNS responder.
   and `execute_teardown`; `drain_transport_presence`, which turns
   interface presence edges into machine events; the outbound dial
   (`initiate_peer_connections`, `initiate_peer_connection`,
-  `initiate_connection`, `open_dial`, `poll_pending_connects` for
-  connection-oriented transports); the discovery polls the receive loop's
-  tick calls (`poll_transport_discovery`, `poll_nostr_rendezvous`,
+  `initiate_connection` and `initiate_connection_from`, which starts an
+  identified connection-oriented dial through `open_dial` in
+  `../dataplane/establish.rs` and sends an identified connectionless
+  dial's msg1 with `send_dial`; `poll_pending_connects`, which finishes a
+  connection-oriented dial once its connect resolves, with `send_dial` for
+  an identified leg and `start_handshake` for an anonymous one; and
+  `start_handshake`, the inline dial of anonymous discovery, whose
+  identity is learned from the XX msg2); the gate an anonymous beacon
+  meets before it is dialled (`beacon_link_busy`, `beacon_peer`); the
+  discovery polls the receive loop's tick calls
+  (`poll_transport_discovery`, `poll_nostr_rendezvous`,
   `poll_lan_rendezvous`, the overlay sweep), each of which builds the
   reconciler's inputs and carries out its `PeeringAction`s; the input
   builders (`build_peering_policy`, `observe_peering`,

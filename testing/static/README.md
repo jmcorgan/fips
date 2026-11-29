@@ -3,7 +3,8 @@
 Multi-node integration test for FIPS using Docker containers with fixed
 topologies. Multiple topologies are provided: a sparse mesh (5 nodes, 6
 links), a linear chain (5 nodes, 4 links), a gateway topology (3 nodes plus a
-non-FIPS LAN client), and three rekey variants. All exercise the full FIPS
+non-FIPS LAN client), three rekey variants, and a mixed-profile topology
+(4 nodes: full, non-routing and leaf). All exercise the full FIPS
 stack including TUN devices, DNS resolution, peer link encryption, spanning
 tree construction, and discovery-driven multi-hop routing.
 
@@ -112,6 +113,15 @@ peer-C address is also rewritten to the Docker hostname (`node-c:2121`). Pins
 the regression where the hostname-versus-numeric mismatch made the
 link-index lookup miss and the admission carve-out fall through.
 
+### Mixed-Profile
+
+Four nodes: `a` and `b` full, `c` non-routing, `d` a leaf peered with `a`
+only. `a` peers with `b`, `c` and `d`, and `b` with `a` and `c`. The keys
+are the first four of the mesh topology's. `mixed-profile-test.sh
+inject-config` sets `node.disable_routing` on `c` and `node.leaf_only` on
+`d` in the generated configs; the test then pings nine directed pairs,
+including `d` to `b` across `a`. It is run by hand only.
+
 ## Configuration Management
 
 ### File Structure
@@ -131,7 +141,8 @@ testing/static/
 │       ├── gateway.yaml                # Gateway integration test (3 nodes)
 │       ├── rekey.yaml                  # Rekey integration test (5 nodes)
 │       ├── rekey-accept-off.yaml       # Rekey with accept_connections off
-│       └── rekey-outbound-only.yaml    # Rekey with outbound_only
+│       ├── rekey-outbound-only.yaml    # Rekey with outbound_only
+│       └── mixed-profile.yaml          # Full, non-routing and leaf nodes
 ├── generated-configs/                  # Auto-generated, run-scoped (gitignored)
 │   ├── npubs.env                       # NPUB_A=..., NPUB_B=..., etc.
 │   ├── mesh/
@@ -145,8 +156,10 @@ testing/static/
 │   ├── iperf-compare-refs.sh           # Bandwidth comparison across refs
 │   ├── bench-multirun.sh               # Repeated benchmark runs
 │   ├── gateway-test.sh                 # Gateway integration test
+│   ├── startup-stop-test.sh            # Stop during startup (from gateway-test.sh)
 │   ├── rekey-test.sh                   # Rekey integration test
 │   ├── admission-cap-test.sh           # Peer admission cap test
+│   ├── mixed-profile-test.sh           # Mixed node profiles test
 │   └── netem.sh                        # Network impairment
 ├── docker-mesh-topology.svg            # Mesh topology diagram
 └── docker-chain-topology.svg           # Chain topology diagram
@@ -371,7 +384,8 @@ removing rules first.
 - **Capabilities**: `CAP_NET_ADMIN` (for TUN device creation)
 - **Devices**: `/dev/net/tun` mapped into each container
 - **DNS**: FIPS built-in resolver on `127.0.0.1:53`
-- **Transport**: UDP on port 2121 (MTU 1472) or TCP on port 8443
+- **Transport**: UDP on port 2121 (MTU 1472) or, for a topology with
+  `default_transport: tcp`, TCP on port 443
 - **TUN**: `fips0` interface, MTU 1280
 
 Each node resolves `<npub>.fips` DNS names to FIPS IPv6 addresses via its
@@ -428,9 +442,13 @@ md5sum testing/docker/fips
 docker exec fips-node-a md5sum /usr/local/bin/fips
 ```
 
-**Increase convergence time**: If tests fail intermittently, the 5-second
-convergence wait in `ping-test.sh` may be insufficient. Edit the `sleep`
-value at the top of the script.
+**Increase convergence time**: If tests fail intermittently, the
+convergence wait in `ping-test.sh` may be too short. It waits up to 20 s
+for each node's peer count, then polls every pair with
+`wait_until_connected ping_all_quiet 45 15`: at most 45 s, giving up
+sooner after 15 s without progress while more than two pairs are still
+unreachable (`testing/lib/wait-converge.sh`). Neither wait fails the run;
+the pings after them do. Raise those numbers in the script.
 
 **Missing npubs.env**: If test scripts fail with "npubs.env not found", run
 `./testing/static/scripts/generate-configs.sh mesh` (or your topology) first.

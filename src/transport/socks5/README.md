@@ -34,12 +34,11 @@ dialer types are `pub`, everything else `pub(crate)`.
   blocking (it uses `try_lock` and reports `Connecting` when it cannot
   tell), and promotes a finished connect through a callback the transport
   supplies. `existing_sender` finds the queue for a lane, promoting a
-  finished connect but never dialing; `is_pooled` only reads.
-  `proxied_send_loop` is the only place a write to a proxied stream is
-  awaited, and `proxied_receive_loop` reads whole FMP frames with
-  `crate::transport::framing` and delivers them to the node. Both take the
-  transport's statistics through the `ProxiedStats` trait. It carries an
-  inline `mod tests` block.
+  finished connect but never dialing. `proxied_send_loop` is the only
+  place a write to a proxied stream is awaited, and `proxied_receive_loop`
+  reads whole FMP frames with `crate::transport::framing` and delivers
+  them to the node. Both take the transport's statistics through the
+  `ProxiedStats` trait. It carries an inline `mod tests` block.
 - `stats.rs`: `ProxiedStatsBase`, the ten send, receive and connect
   counters both transports keep, embedded as `base` in `TorStats` and
   `NymStats`. Each transport keeps its own flat snapshot type, so the JSON

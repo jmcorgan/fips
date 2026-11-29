@@ -34,7 +34,11 @@ and the held LAN candidates (`lan`).
   enqueues into the retry schedule; a later retry-slot call dials), the
   opportunistic growth layer (transport-neighbour beacons and held LAN
   candidates), and the ceiling, enforced inline in each layer through the
-  `Budget` the driver builds. `reconcile_overlay` and
+  `Budget` the driver builds. An anonymous transport-neighbour leg, a
+  beacon that names no key, is the one exception: it has no node address
+  to key admission on, so it is dialled without spending the budget or
+  meeting the per-peer cap, after the gates the driver applied when it
+  built the pool. `reconcile_overlay` and
   `reconcile_opportunistic` run one layer each. The inputs are `Policy`
   (configuration), `Observed` (an immutable snapshot of the live maps),
   `Budget` and `DiscoveryPools`; the output is a list of `PeeringAction`.
@@ -60,8 +64,8 @@ and the held LAN candidates (`lan`).
   that it is not measured. Its tests are still in an inline block.
 - `driver.rs`: the `impl Node` methods at the core's edge:
   `note_handshake_timeout` and `note_link_dead`, the two reflex wrappers
-  every peer-loss site calls (the handshake, redial, timeout, MMP,
-  dispatch and removal paths), which derive the gate from the live state
+  every peer-loss site calls (the handshake, establish, dial, timeout,
+  MMP, dispatch and removal paths), which derive the gate from the live state
   and drop a timeout for a peer already connected; `process_pending_retries`,
   the retry-dial cadence; and `push_advert_protection` and
   `install_advert_protection`, which tell the Nostr engine which advert
@@ -77,8 +81,9 @@ and the held LAN candidates (`lan`).
   carries an older inline `mod tests` block as well.
 
 Node-level tests that drive real dials through this level are in
-`../tests/`, for example `claim_dials.rs` and `claim_slots.rs` (dials on
-a transport neighbour's key claim), `lan_label.rs` (forged mDNS adverts),
+`../tests/`, for example `anon_beacon.rs` (anonymous beacons from a peer
+the node is already linked with), `dial_origin.rs` (where a dial came
+from), `lan_label.rs` (forged mDNS adverts),
 `startup_sweep_clock.rs` (the Nostr startup sweep's clock) and the retry
 schedule tests in `unit.rs`.
 
@@ -88,7 +93,8 @@ schedule tests in `unit.rs`.
   inputs through `Policy`, `Observed`, `Budget` or `DiscoveryPools`; a new
   side effect is a `PeeringAction` the driver carries out.
 - The posture is ceiling-only: the core refuses to grow and never sheds.
-  `PeeringAction::Disconnect` exists but is never emitted.
+  `PeeringAction::Disconnect` exists but is never emitted. Anonymous
+  transport-neighbour legs are outside the ceiling, as above.
 - Every peer-loss site goes through `note_handshake_timeout` or
   `note_link_dead`, so the drain gate and the connected check are applied
   in one place. Calling the reconciler's reflexes directly skips them.

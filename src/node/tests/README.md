@@ -18,10 +18,13 @@ tests of a module in the parent directory, declared from that module with
 ## How the tests run
 
 - **Declaration.** `mod.rs` declares every other file. Some are gated:
-  `ble.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and `claim_dials.rs` on
-  `cfg(ble_available)` (set by `build.rs` where a BLE backend exists),
-  `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs` on Unix, and
-  `instr_capture.rs` on the `profiling` feature.
+  `ble.rs` and `ble_queue.rs` on `cfg(ble_available)` (set by `build.rs`
+  where a BLE backend exists), `tun_warning.rs` on Linux, `status.rs` on
+  Unix, and `instr_capture.rs` on the `profiling` feature.
+  `restart_replay.rs` is compiled out (`#[cfg(any())]`): its captures are
+  of the two-message IK msg1, and on this line a restart is decided at the
+  msg3, which a replayed msg1 cannot reach. `testing/left-off-next.txt`
+  lists its tests.
 - **nextest groups.** `.config/nextest.toml` runs two groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
   UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
@@ -43,11 +46,10 @@ tests of a module in the parent directory, declared from that module with
   which reaches `Full` health on `start()`, and the `max_peers` and
   `max_links` forms; the node's configuration is fixed at construction,
   so a test sets limits on the `Config`), identities and addresses,
-  `timeline_ms` (a per-test timeline that advances the test clock), keyed
-  peers and handshake legs (`keyed_peer`, `outbound_leg`, `inbound_leg`,
-  `seed_completed_connection` and its forms), `start_link_rekey`,
-  `prove_leg`, `refusals` (every msg1 refusal counter summed), and
-  helpers for connected UDP sockets and encrypt pools with a dead worker.
+  keyed peers and handshake legs (`keyed_peer`, `outbound_leg`,
+  `inbound_leg`, `seed_completed_connection` and its forms),
+  `start_link_rekey`, and helpers for connected UDP sockets and encrypt
+  pools with a dead worker.
 - `spanning_tree.rs`: besides its own tree convergence tests, the
   multi-node harness the other files import: `TestNode`,
   `make_test_node` and its MTU and config forms, the shared
@@ -60,9 +62,6 @@ tests of a module in the parent directory, declared from that module with
   other `bloom_*.rs` files use; `paths.rs` exports the multipath helpers
   (`enabled`, `disabled`, `second_transport`, `take_packets`, `hand`,
   `cross_move`) that the other `path_*.rs` files use.
-- `dialer.rs`: `Dialer`, a hand-made dial from one node's identity that
-  keeps its handshake state, so a test can send frames under the session
-  it opens, which a replayer of the same msg1 could not.
 - `link_index_audit.rs`: `audit`, which checks a node's session-index map
   and allocator against each link's rekey machine and panics on a
   mismatch; `settle/audit.rs` runs it on every node.
@@ -88,19 +87,23 @@ it holds the node to. In outline:
   hole-punched traversal hand-over and its adopted transports, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs` and `task_wait.rs`.
-- **Link handshake and admission:** `handshake.rs`,
-  `establish_chartests.rs` (characterization of the inbound msg1
-  branches), `handshake_lines.rs`, `forged_initial_msg2.rs`,
-  `msg2_refused_reads.rs`, `crossed_dial.rs`, `stored_msg2.rs`,
-  `stored_msg2_install.rs`, `second_path_msg1.rs`, `silent_backoff.rs`,
-  `silent_replay.rs`, `discovery_msg1_cap.rs`, `claim_dials.rs`,
-  `claim_slots.rs`, `lan_label.rs` and `link_setup_diag.rs`.
+- **Link handshake and admission:** `handshake.rs`, `handshake_lines.rs`,
+  `forged_initial_msg2.rs`, `msg2_refused_reads.rs`, `crossed_dial.rs`,
+  `silent_backoff.rs`, `silent_replay.rs`, `discovery_msg1_cap.rs`,
+  `lan_label.rs`, `link_setup_diag.rs`, `dial_origin.rs` (where a dial
+  came from, kept across the hand-over to its leg),
+  `double_dial.rs` (two dials to one peer on two transports at once, which
+  must end on one session) and `anon_beacon.rs` (a keyless beacon from a
+  peer the node is already linked with).
 - **Restarts, roaming and redials:** `peer_restart.rs`,
-  `restart_dial.rs`, `restart_replay.rs`, `roam_gates.rs`,
-  `roam_redial.rs`, `roam_rekey_unseen.rs` and `roam_replay.rs`.
+  `restart_dial.rs`, `restart_replay.rs` (compiled out, above),
+  `roam_redial.rs` and `redial_split.rs` (one end drops an aged link and
+  redials).
 - **Link rekey:** `rekey_answer.rs`, `rekey_attempt_ceiling.rs`,
   `rekey_clock.rs`, `rekey_cutover_ceiling.rs`, `rekey_cutover_index.rs`,
-  `rekey_msg2_cap.rs`, `rekey_parity.rs` and `link_session_diag.rs`.
+  `rekey_parity.rs`, `rekey_leg.rs` (the inbound
+  legs, and a rekey's hand-over from a leg to the peer's machine) and
+  `link_session_diag.rs`.
 - **Receive path and liveness:** `decrypt_failure.rs`,
   `decrypt_forged.rs`, `decrypt_replay.rs`, `short_plaintext.rs`,
   `connected_udp.rs`, `rx_stall.rs`, `multi_path.rs` and
@@ -120,8 +123,7 @@ it holds the node to. In outline:
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
-- **Transports at node level:** `tcp.rs`, `ble.rs` and
-  `ble_lifecycle.rs`.
+- **Transports at node level:** `tcp.rs` and `ble.rs`.
 - **Diagnostics:** `probe.rs`.
 - `settle/`: peer settlement on real nodes (crossings, restarts, rekey
   moves, the shell audit); its own README describes its files.

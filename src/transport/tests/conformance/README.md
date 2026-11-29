@@ -43,7 +43,8 @@ makes visible to the crate: it never touches a pool directly.
   loopback; Nym over the mock proxy. On this line BLE has no instances:
   its channel pool is its own design, a close still aborts the channel's
   writer and no unproven channel is closed, so the listing exempts it from
-  rules 1 and 2 with that reason. The rules ask whether a connection is
+  rules 1 and 2 with that reason, and from rule 3 because its receive bound
+  is the L2CAP MTU both ends negotiate. The rules ask whether a connection is
   pooled through each transport's test-only `has_connection`.
 
 ## The listing

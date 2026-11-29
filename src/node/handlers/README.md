@@ -3,7 +3,7 @@
 Per-message and per-timer behaviour of the node, as `impl Node` methods:
 the link handshake and promotion, the end-to-end session layer, both
 layers' rekey executors, MMP, lookups, the path machines' executor and
-operator view, the IPv6 adapter link, the native API, probes, redials,
+operator view, the IPv6 adapter link, the native API, probes,
 timeouts and the reaction to a network change. The module is
 `node::handlers`, private to `node` (`mod handlers;` in `../mod.rs`, which
 re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
@@ -11,7 +11,7 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
 ## How this level relates to the others
 
 - **Who calls in.** The receive loop (`../dataplane/`) calls the message
-  handlers: `process_packet` sends msg1 and msg2 to `handshake.rs`,
+  handlers: `process_packet` sends msg1, msg2 and msg3 to `handshake.rs`,
   `dispatch_link_message` sends MMP reports, lookups and path messages
   here, and `handle_session_datagram` hands locally addressed datagrams to
   `session.rs`. The loop's `tick` calls the periodic methods
@@ -23,13 +23,14 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   requests served on the loop.
 - **Who decides.** Most decisions are not made here. The link and session
   rekey machines (`fips_core::proto::rekey`), the link path machine
-  (`fips_core::proto::path`), the settlement core (`fips_core::proto::settle`
-  through `../settle/`), the lookup and probe cores
-  (`fips_core::proto::lookup`, `fips_core::proto::probe`; the root crate
-  names them through `crate::proto`, its re-export of `fips_core::proto`)
-  and the native registry (`crate::native::link`) decide; the files here
-  read the clocks and the node's state, step those machines, and carry out
-  the outputs they return. Per-peer map writes go through the owners in `../settle/`.
+  (`fips_core::proto::path`), the settlement core
+  (`fips_core::proto::settle` through `../settle/`), the lookup and probe
+  cores (`fips_core::proto::lookup`, `fips_core::proto::probe`; the root
+  crate names them through `crate::proto`, its re-export of
+  `fips_core::proto`) and the native registry (`crate::native::link`)
+  decide; the files here read the clocks and the node's state, step those
+  machines, and carry out the outputs they return. Per-peer map writes go
+  through the owners in `../settle/`.
 - **What it builds on.** A peer's state is `crate::peer::ActivePeer`
   (`src/peer/`); a session's is `../session/`'s `SessionEntry`.
 
@@ -37,23 +38,21 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
 
 - `mod.rs`: the declarations and their visibility, with a comment on each
   less obvious one.
-- `handshake.rs`: the link (FMP) Noise handshake. `handle_msg1` classifies
-  the source before any crypto (established link or stranger,
-  `should_admit_msg1`, `msg1_waiver`, the rate limiter, the silent-session
-  back-off `refuse_silent`), steps the settlement core, answers on the
-  right route (`answer_msg1`, `send_answer`) and promotes
-  (`promote`, `install_handshake`). `handle_msg2` completes an outbound
-  dial. A same-epoch msg1 from a held peer off its link goes to
-  `redial.rs`. Each refusal keeps its own reject counter
-  (`msg1_reject`, `msg1_refusal`), and repeated handshake lines are logged
-  three times per session, then counted (`shown`, `log_withheld`).
-- `redial.rs`: a held peer's msg1 from another address is answered by a
-  leg beside the held peering (`arm_redial`); the first frame that
-  authenticates under the leg's session replaces the peering
-  (`redial_frame`, `settle_redial`, `swap_redial`), keeping the identity's
-  tree declaration and filter. A leg no frame proves is reaped at the
-  handshake timeout. The module doc explains why the wire cannot tell a
-  roaming peer from a replayer until a frame arrives.
+- `handshake.rs`: the link (FMP) Noise XX handshake, in three messages.
+  `handle_msg1` classifies the source before any crypto (a msg1 on a held
+  peer's established link is a candidate rekey of that link,
+  `is_established_link_msg1`; otherwise `should_admit_msg1` and the rate
+  limiter), steps the settlement core and answers with msg2, or resends
+  the stored msg2 (`resend_msg2`). `handle_msg2` completes an outbound
+  dial, sends msg3 and promotes. `handle_msg3` completes an answer: a msg3
+  that rekeys a held peer's session goes to that peer's link rekey
+  machine with its lease (`peer_rekey_to_link`), and any other settles as
+  a link setup (`settle_answer`) for the promotion or the crossing that
+  `../dataplane/establish.rs` carries out. A rekey msg3 may arrive on
+  another path of the peer's bundle than its msg1 (`moved_rekey_leg`).
+  `install_handshake` installs a new peer only; an identity already held
+  is refused. Repeated handshake lines are logged three times per session,
+  then counted (`shown`, `log_withheld`).
 - `session.rs`: the end-to-end (FSP) layer: dispatch of locally delivered
   session payloads by phase (SessionSetup, SessionAck, SessionMsg3, data,
   and the CoordsRequired, PathBroken and MtuExceeded signals), session
@@ -61,19 +60,21 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   sending data, the shim port (256) used by the IPv6 adapter, session
   messages and CoordsWarmup, datagram routing, the routing hold and the
   held TUN packets queued while a destination is looked up, and the node's
-  clocks (`now_ms`, `session_now`, `interval_ms`, `settle_now`,
+  clocks (`now_ms`, `session_now`, `interval_ms` and
   `leg_stamp`). Its inline `held_tests` module covers the hold logic.
 - `rekey.rs`: the executors of the link and session rekey machines:
-  `link_params` and `session_params` map the configuration onto the
-  machines' parameters; `poll_link_rekeys` and `poll_session_rekeys` poll
-  them on the tick; `run_link_step`, `run_link_outputs`,
-  `run_session_outputs` and `send_rekey_message` carry out what they ask
-  for; `poll_overdue` polls a session whose deadline has passed before a
-  setup is stepped into it. `link_silence_ms` is the longest silence the
-  node tolerates on a link, and stream transports' inbound idle timeout is
-  set from it. `REKEY_HANDSHAKE` (30 s) caps a link rekey attempt whatever
-  the configured handshake timeout says, because a peer holding a pending
-  rekey assumes an unanswered attempt is given up within it.
+  `link_params` maps the configuration onto the link machine's parameters
+  (the session machine's come from `session_params` in
+  `../session/mod.rs`, which `session.rs` wraps); `poll_link_rekeys` and
+  `poll_session_rekeys` poll them on the tick; `run_link_step`,
+  `run_link_outputs`, `run_session_outputs` and `send_rekey_message` carry
+  out what they ask for; `poll_overdue` polls a session whose deadline has
+  passed before a setup is stepped into it. `link_silence_ms` is the
+  longest silence the node tolerates on a link, and stream transports'
+  inbound idle timeout is set from it. `REKEY_HANDSHAKE` (30 s) caps a
+  link rekey attempt whatever the configured handshake timeout says,
+  because a peer holding a pending rekey assumes an unanswered attempt is
+  given up within it.
 - `mmp.rs`: SenderReport and ReceiverReport handling, periodic report
   generation and operator logs, heartbeats, and the removal of a peer
   whose link is dead or whose bundle has no path left
@@ -140,7 +141,7 @@ inline test module: `mmp.rs`, `session.rs` and `timeout.rs`.
 - Per-peer map writes go through the named writers in `../settle/`, and
   node entry points that can change those maps end with `audit_live`.
 - Handshake leg timeouts and resends run on the monotonic interval clock
-  (`interval_ms`, `settle_now`); the wall clock in `leg_stamp` is only
+  (`interval_ms`); the wall clock in `leg_stamp` is only
   for what operators are shown. A system clock step must not move a
   timer.
 - Path work happens only with `node.path.enabled`; with it off, a path

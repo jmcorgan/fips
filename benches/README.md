@@ -37,9 +37,13 @@ fails there.
   in-place seal or open (`worker/*`), and the key hand-out alone
   (`handout/send_cipher_clone`).
 
-`coord_cache.rs` and `noise_aead.rs` use only API that existed both before
-and after the cache and the AEAD moved into `fips-core`, so the same file
-runs against trees from either side of that move for comparison.
+`coord_cache.rs` uses only API that existed both before and after the cache
+moved into `fips-core`, so the same file runs against trees from either side
+of that move for comparison. `noise_aead.rs` does not on this line: it builds
+its session pair with the Noise XX handshake (`HandshakeState::new_initiator`
+taking only the local keypair, then `write_message_1` to `read_message_3`),
+which the trees from before the move lack, so it runs only against trees
+that carry the XX handshake.
 
 ## Rules for changing it
 
