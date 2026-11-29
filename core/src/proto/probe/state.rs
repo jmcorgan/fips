@@ -86,7 +86,7 @@ pub enum FailKind {
     NoReport,
     /// rtt: reports arrived, none carried a usable timestamp echo.
     NoEcho,
-    /// rtt: echoes arrived and every sample truncated to 0 ms.
+    /// rtt: echoes arrived and every sample truncated to 0 ms or -1 ms.
     SubMillisecond,
     /// rtt: echo arithmetic failed — a real anomaly.
     BadTimestampEcho,

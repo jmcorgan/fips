@@ -2720,6 +2720,14 @@ with v0.5.x or earlier peers.
   more rounded to a whole number. Before, two decimals did not fit the
   column and the last was lost without a sign, so 2100.75 read as `2100.7`.
   The detail panes still show two decimals.
+- `fipsctl probe` reports `sub_millisecond`, not `bad_timestamp_echo`, for a
+  path under 1 ms such as loopback, a same-host mesh or a fast LAN. Each end
+  truncates its timestamps to whole milliseconds, so such a path can give a
+  round-trip sample of -1 ms, which was counted as a failed timestamp echo:
+  one such sample among the 0 ms ones turned the verdict into an anomaly,
+  and the verdict changed from probe to probe with clock phase. The rtt
+  stage's `zero_samples` and `arith_failures` counts in `--json` change the
+  same way.
 
 #### Documentation
 

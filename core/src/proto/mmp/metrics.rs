@@ -96,8 +96,9 @@ pub struct MmpMetrics {
     reports_seen: u64,
     /// Reports that produced an accepted RTT sample (`rtt_ms > 0`).
     rtt_samples: u64,
-    /// Echoes whose derived RTT truncated to 0 ms — the expected outcome on
-    /// loopback and same-host meshes, not a fault.
+    /// Echoes whose derived RTT truncated to 0 ms, or to -1 ms when both
+    /// ends' truncation falls that way — the expected outcome on loopback and
+    /// same-host meshes, not a fault.
     rtt_zero: u64,
     /// Echoes whose arithmetic failed: the session-relative timestamp wrapped,
     /// or the peer echoed a bogus or stale value. A real anomaly.
@@ -228,6 +229,15 @@ impl MmpMetrics {
                 }
                 Some(_) => {
                     // A sample that truncated to 0 ms: sub-millisecond path.
+                    self.rtt_zero += 1;
+                    log = RrLog::InvalidRtt;
+                }
+                // Each end truncates to whole ms, so an honest sub-ms round
+                // trip can come out at -1: sub-millisecond, not a bad echo.
+                None if echo_ms
+                    .checked_add(dwell_ms)
+                    .is_some_and(|done| our_timestamp_ms.checked_add(1) == Some(done)) =>
+                {
                     self.rtt_zero += 1;
                     log = RrLog::InvalidRtt;
                 }
@@ -395,7 +405,7 @@ impl MmpMetrics {
         self.rtt_samples
     }
 
-    /// Echoes whose derived RTT truncated to 0 ms.
+    /// Echoes whose derived RTT truncated to 0 ms or -1 ms.
     pub fn rtt_zero(&self) -> u64 {
         self.rtt_zero
     }

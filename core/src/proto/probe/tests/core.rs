@@ -2,6 +2,7 @@
 //! hand-built `Observation`s and asserts on the returned action list.
 
 use crate::identity::NodeAddr;
+use crate::proto::mmp::{MmpMetrics, ReceiverReport};
 use crate::proto::probe::core::{Budgets, Observation, Probe, ProbeAction};
 use crate::proto::probe::state::{
     FailKind, LeftIntact, LookupOutcomeKind, NextHopFacts, Overall, PathFacts, Preflight,
@@ -761,6 +762,70 @@ fn rtt_four_failure_modes_are_distinct() {
             "counters {counters:?} must not be conflated"
         );
     }
+}
+
+/// The counters a real `MmpMetrics` holds after a loopback-like stream of
+/// receiver reports, read the way the node's probe handler reads them.
+fn counters_after_reports(samples_ms: &[i64]) -> RttCounters {
+    let mut m = MmpMetrics::new();
+    for (i, &sample) in samples_ms.iter().enumerate() {
+        let n = i as u64 + 1;
+        let echo = 1_000 + n as u32 * 100;
+        let dwell = 5u16;
+        let our_ts = (i64::from(echo) + i64::from(dwell) + sample) as u32;
+        let rr = ReceiverReport {
+            highest_counter: n * 10,
+            cumulative_packets_recv: n * 10,
+            cumulative_bytes_recv: n * 5_000,
+            timestamp_echo: echo,
+            dwell_time: dwell,
+            jitter: 0,
+            ecn_ce_count: 0,
+            owd_trend: 0,
+            burst_loss_count: 0,
+            cumulative_reorder_count: 0,
+        };
+        m.process_receiver_report(&rr, our_ts, n * 1_000);
+    }
+    RttCounters {
+        reports_seen: m.reports_seen(),
+        samples: m.rtt_samples(),
+        zero: m.rtt_zero(),
+        arith_fail: m.rtt_arith_fail(),
+    }
+}
+
+/// Run the rtt stage to its budget with fixed counters and return its reason.
+fn rtt_reason_for(counters: RttCounters) -> Option<FailKind> {
+    let (mut probe, t) = probe_at_rtt();
+    for tick in 1..12u64 {
+        let mut o = obs(t + tick * 1_000);
+        o.session_present = true;
+        o.session_established = true;
+        o.session_is_ours = true;
+        o.counters = counters;
+        probe.step(&o);
+    }
+    probe.snapshot().rtt.reason
+}
+
+#[test]
+fn rtt_on_a_sub_millisecond_path_with_a_minus_one_sample_reports_sub_millisecond() {
+    // Each end truncates to whole ms, so an honest sub-ms path yields 0 ms
+    // samples with an occasional -1 ms one, depending on clock phase.
+    let counters = counters_after_reports(&[0, 0, -1, 0]);
+    assert_eq!(
+        rtt_reason_for(counters),
+        Some(FailKind::SubMillisecond),
+        "defect: a -1 ms truncation sample among zeros must not read as an anomaly \
+         (counters {counters:?})"
+    );
+}
+
+#[test]
+fn rtt_with_an_echo_two_milliseconds_ahead_still_reports_bad_timestamp_echo() {
+    let counters = counters_after_reports(&[0, 0, -2, 0]);
+    assert_eq!(rtt_reason_for(counters), Some(FailKind::BadTimestampEcho));
 }
 
 #[test]
