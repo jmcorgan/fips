@@ -25,13 +25,14 @@ pub use crate::transport::presence::{AbsencePolicy, Presence};
 pub use addr::parse_mac_string;
 
 use super::{
-    DiscoveredPeer, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportAddr, TransportError,
-    TransportId, TransportPresence, TransportState, TransportType,
+    DiscoveredPeer, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportError,
+    TransportPresence, TransportState, TransportType,
 };
 use crate::config::EthernetConfig;
 use crate::transport::medium;
 use crate::transport::presence::{ABSENCE_ERROR_AFTER, ChurnGuard, PresenceState, bind_backoff};
 use crate::transport::watcher::LinkWatcher;
+use fips_core::transport::{TransportAddr, TransportId};
 use io::{
     AsyncPacketSocket, ETHERNET_BROADCAST, PacketSocket, interface_present, interface_present_probe,
 };
@@ -2658,8 +2659,8 @@ mod tests {
 
     #[test]
     fn detach_reason_labels_are_the_ones_greppers_expect() {
-        // These strings are an interface. `testing/iface-binding/test.sh`
-        // greps `reason="interface replaced"`, and operators grep the others.
+        // These strings are an interface: operators grep the detach log line
+        // for them.
         assert_eq!(DetachReason::Gone.as_str(), "interface down");
         assert_eq!(DetachReason::Replaced.as_str(), "interface replaced");
         assert_eq!(DetachReason::SocketDied.as_str(), "socket died");

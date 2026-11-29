@@ -20,10 +20,10 @@ use crate::node::handlers::path_intake::Feed;
 use crate::node::settle::table::Transition;
 use crate::peer::{LinkOutputs, UdpSlot};
 use crate::proto::fmp::Msg1Digest;
-use crate::transport::{LinkId, TransportAddr, TransportId};
-use crate::utils::index::SessionIndex;
 use fips_core::proto::path::Outputs;
 use fips_core::proto::rekey::IndexLease;
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
+use fips_core::utils::index::SessionIndex;
 use tracing::debug;
 
 /// What a crossing's effects read beyond the transition, which holds the
@@ -187,7 +187,7 @@ pub(super) async fn seed_mtu(node: &mut Node, r: &mut Run) {
 fn own_dial(node: &Node, link: &LinkId) -> bool {
     node.links
         .get(link)
-        .is_some_and(|l| l.direction() == crate::transport::LinkDirection::Outbound)
+        .is_some_and(|l| l.direction() == fips_core::transport::LinkDirection::Outbound)
 }
 
 /// Log the move: at a dial's msg2, the replays suppressed during it too. At

@@ -92,6 +92,34 @@ TreeOnWall	red	fips-mesh	node::tests::settle::clock::a_backward_wall_step_does_n
 TreeNoneAsZero	red	fips-mesh	node::tests::settle::clock::a_peer_never_sent_a_tree_announce_may_be_sent_one_at_the_clocks_first_instants
 IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_time_out_a_fresh_dial
 IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_sends_no_msg1_resend_early
+IntervalOnWall	pass	fips-mesh	node::tests::route_clock::a_transit_routing_error_is_emitted_after_a_backward_wall_clock_step
+IntervalOnWall	pass	fips-mesh	node::tests::route_clock::a_cached_route_survives_a_forward_wall_clock_step_past_the_cache_ttl
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_transit_routing_error_is_emitted_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_transit_mtu_exceeded_is_emitted_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_cached_route_survives_a_forward_wall_clock_step_past_the_cache_ttl
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_cached_route_expires_at_its_ttl_despite_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_verified_entry_accepts_a_move_hint_once_its_window_has_passed_despite_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::path_broken_reports_on_two_links_inside_the_window_reach_quorum_despite_a_forward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_pending_lookup_retries_on_time_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_forward_wall_clock_step_does_not_time_out_a_last_rung_lookup_early
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_transit_forwards_a_new_lookup_for_a_target_after_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_duplicate_lookup_request_is_still_dropped_after_a_forward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_failed_target_may_be_looked_up_again_once_its_backoff_has_passed_despite_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_path_mtu_learned_from_a_lookup_is_not_purged_by_a_forward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_pending_native_flow_is_not_expired_early_by_a_forward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::route_clock::a_pending_native_flow_expires_at_its_deadline_despite_a_backward_wall_clock_step
+RouteOnWall	red	fips-mesh	node::tests::session::a_path_mtu_release_is_admitted_after_a_backward_wall_clock_step	a release a full interval after the last must be admitted
+RouteOnWall	red	fips-mesh	node::tests::session::a_coords_response_is_admitted_after_a_backward_wall_clock_step	a response a full interval after the last must be admitted
+RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_time_out_a_fresh_dial
+RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_backward_wall_step_does_not_hold_a_tree_announce_past_its_interval
+RouteOnWall	pass	fips-mesh	node::tests::settle::clock::a_stalled_inbound_handshake_is_reaped_at_its_timeout_across_a_backward_wall_step
+ShownAgeOnSystemClock	red	fips-mesh	node::tests::route_clock::a_cache_entrys_shown_age_does_not_jump_with_a_forward_wall_clock_step
+ShownAgeOnSystemClock	red	fips-mesh	node::tests::route_clock::a_pending_lookups_shown_age_does_not_jump_with_a_forward_wall_clock_step
+ShownAgeOnSystemClock	red	fips-mesh	node::tests::route_clock::a_native_flows_shown_age_does_not_jump_with_a_forward_wall_clock_step
+ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_cache_entrys_last_use_as_unix_milliseconds
+ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_routing_snapshot_holds_a_fresh_cache_entry_unexpired
+ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_pending_lookups_times_as_unix_milliseconds
+ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_native_flows_age_from_a_unix_millisecond_stamp
 # Transport lifecycle rules (src/transport/tests/conformance and the BLE node tests).
 DrainAbortsAtOnce	red	fips-mesh	transport::conformance::tcp::a_frame_queued_just_before_a_close_reaches_the_peer	defect: a frame queued just before a close never reached the peer
 DrainAbortsAtOnce	red	fips-mesh	transport::conformance::tor::a_frame_queued_just_before_a_close_reaches_the_peer	defect: a frame queued just before a close never reached the peer
@@ -349,7 +377,7 @@ MemoryNeverDropped	red	fips-core	proto::settle::gates::tests::gate_memory_holds_
 UnsentStaysDue	red	fips-core	proto::settle::table::tests::an_unsent_dial_resend_is_tried_again_at_the_next_tick_and_not_before
 UnsentStaysDue	red	fips-core	proto::settle::table::tests::a_failed_dial_resend_is_due_at_the_next_poll_whatever_its_instant	not one tick on
 UnsentDueAtWake	red	fips-core	proto::settle::table::tests::a_failed_dial_resend_is_due_at_the_next_poll_whatever_its_instant	does not try it again
-UnsentDueAtWake	red	fips-mesh	node::tests::udp_dns::manual_connect_to_a_hostname_whose_lookup_outlasts_the_cold_wait_sends_msg1_when_the_lookup_completes	src/node/tests/udp_dns.rs:170
+UnsentDueAtWake	red	fips-mesh	node::tests::udp_dns::manual_connect_to_a_hostname_whose_lookup_outlasts_the_cold_wait_sends_msg1_when_the_lookup_completes	src/node/tests/udp_dns.rs:171
 UnsentPastCap	red	fips-core	proto::settle::table::tests::a_send_failure_after_a_dials_last_resend_asks_for_no_more
 BackoffDoubles	red	fips-core	proto::settle::legs::tests::a_configured_multiplier_spaces_the_resends_as_the_node_truncates_them
 BackoffDoubles	red	fips-mesh	node::tests::discovery_msg1_cap::a_configured_peer_dialled_at_an_mdns_address_keeps_the_configured_resend_count	so the discovery cap reached a configured dial

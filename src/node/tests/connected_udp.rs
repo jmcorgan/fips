@@ -35,12 +35,12 @@ use super::crossed_dial::{Crossed, Dial, cross_dials, hand};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::spanning_tree::cleanup_nodes;
 use super::*;
-use crate::noise::NoiseSession;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::proto::fmp::wire::FLAG_CE;
 #[cfg(unix)]
 use crate::proto::fmp::wire::FRAME_OVERHEAD;
 use crate::proto::fmp::wire::{build_encrypted, build_established_header, prepend_inner_header};
+use fips_core::noise::NoiseSession;
 
 /// The address `seed_completed_connection` promotes a peer on, and so
 /// the peer's `current_addr` before anything rotates it.
@@ -601,7 +601,7 @@ async fn a_peers_connected_socket_applies_its_udp_transports_classifier() {
 /// address, the UDP transport's stats, and the plain socket standing in
 /// for the peer.
 #[cfg(unix)]
-async fn peer_behind_the_encrypt_workers() -> (
+pub(super) async fn peer_behind_the_encrypt_workers() -> (
     Node,
     NodeAddr,
     std::sync::Arc<crate::transport::udp::UdpStats>,

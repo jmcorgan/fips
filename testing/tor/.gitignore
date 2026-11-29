@@ -6,3 +6,4 @@
 # Generated configs (created per-run from templates)
 */configs/node-*.yaml
 !*/configs/node-*.yaml.tmpl
+*/configs/node-*.key

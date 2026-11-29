@@ -31,7 +31,7 @@ The table covers this directory and the two example programs the driver runs.
 | `test.sh` | The driver. Holds the scenarios and the pass/fail accounting. |
 | `client.py` | A thin RPC client. Runs a script of steps over one connection and checks the replies. |
 | `control.py` | A thin control-socket client, used to read `show_native_flows` back while a flow is open. |
-| `node.yaml` | One node with the API enabled, no TUN, no DNS, no peers. Turns the debug commands on. |
+| `node.yaml` | One node with the API enabled, no TUN, no DNS, no peers. Turns the debug commands on. Like the two below it sets `node.identity.persistent: true`; `test.sh` writes the key file it mounts as `/etc/fips/fips.key`. |
 | `node-api-off.yaml` | The same node with the API disabled, for the default-off check. |
 | `node-debug-off.yaml` | The API enabled and the debug commands left at their default, for the gate check. |
 | `../../examples/native-echo.rs` | The echo server for `check_echo_round_trip`. A program shape to copy. |
@@ -51,7 +51,7 @@ builds a minimal image from the locally compiled binary.
 
 The driver **refuses to run against a stale binary**. Three binaries are built
 or read from this tree, the daemon and the two examples, and each is probed
-against what it is actually built from: `src/` plus `Cargo.toml` for all three,
+against what it is actually built from: `src/`, `core/` and `Cargo.toml` for all three,
 this directory's `*.py` because the harness client is bind-mounted live rather
 than built in, and, for an example, its own `.rs` and no other. A guard rooted
 only at `src/` would let a stale example pass a check written about new code.

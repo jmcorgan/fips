@@ -99,10 +99,14 @@ $peer_block
     auto_reconnect: true"
     fi
 
+    # The secret key goes in a key file beside the config, which the compose
+    # file mounts as /etc/fips/fips.key.
+    ( umask 077 && echo "$nsec" > "${output_file%.yaml}.key" )
+
     cat > "$output_file" <<EOF
 node:
   identity:
-    nsec: "$nsec"
+    persistent: true
   retry:
     max_retries: 3
     base_interval_secs: 2

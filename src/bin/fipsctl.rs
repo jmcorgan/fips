@@ -10,7 +10,8 @@ use clap::{Parser, Subcommand};
 use fips::config::{read_key_file, write_key_file, write_pub_file};
 use fips::hosts::HostMap;
 use fips::version;
-use fips::{ConfigError, Identity, PeerIdentity, encode_nsec};
+use fips::{ConfigError, Identity};
+use fips_core::identity::{PeerIdentity, encode_nsec};
 use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::net::{Ipv6Addr, SocketAddrV6};
 use std::path::{Path, PathBuf};
@@ -741,7 +742,7 @@ fn main() {
             "NOTE: Set 'node.identity.persistent: true' in fips.yaml before the next daemon start."
         );
         eprintln!(
-            "      Without it the daemon does not use this key: it moves fips.key aside to fips.key.unused."
+            "      Without it the daemon refuses to start beside this key rather than run as a new identity."
         );
         return;
     }

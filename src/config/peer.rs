@@ -181,6 +181,12 @@ impl PeerAddress {
     pub fn spec(&self) -> TransportSpec<'_> {
         TransportSpec::parse(&self.transport)
     }
+
+    /// Whether this is a `udp` address of `nat`, in any letter case: one
+    /// reached by Nostr-signalled traversal rather than dialled.
+    pub fn is_nat(&self) -> bool {
+        self.spec().kind == "udp" && self.addr.eq_ignore_ascii_case("nat")
+    }
 }
 
 /// Configuration for a known peer.
@@ -278,6 +284,14 @@ impl PeerConfig {
         matches!(self.connect_policy, ConnectPolicy::AutoConnect)
     }
 
+    /// Whether this peer may be reached by Nostr traversal: it sets
+    /// `via_nostr`, or one of its addresses is `udp` `nat`. Under the
+    /// `configured_only` and `disabled` policies these are the peers whose
+    /// traversal offers the node answers.
+    pub fn uses_nostr(&self) -> bool {
+        self.via_nostr || self.addresses.iter().any(PeerAddress::is_nat)
+    }
+
     /// Rewrite `npub` as the canonical npub of the key it names.
     ///
     /// An npub may be written in any letter case, but the node compares
@@ -286,11 +300,15 @@ impl PeerConfig {
     /// the one form those take. Text that names no key is left as written,
     /// to be refused where the peer is used.
     pub fn canonicalize_npub(&mut self) {
-        if let Ok(key) = crate::decode_npub(&self.npub) {
-            self.npub = crate::encode_npub(&key);
+        if let Ok(key) = fips_core::identity::decode_npub(&self.npub) {
+            self.npub = fips_core::identity::encode_npub(&key);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/nostr_peers.rs"]
+mod nostr_peers;
 
 #[cfg(test)]
 mod transport_spec_tests {

@@ -136,21 +136,18 @@ async fn p_under_q_with_cached_descendant() -> (Vec<TestNode>, NodeAddr) {
     .unwrap();
 
     let descendant = make_node_addr(9);
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = Node::route_now();
     let _ = nodes[p].node.coord_cache_mut().insert(
         descendant,
         TreeCoordinate::from_addrs(vec![descendant, p_addr, q_addr, mid, root]).unwrap(),
-        now_ms,
+        now,
     );
     assert!(cached(&nodes, p, &descendant), "setup: descendant cached");
     nodes[p]
         .node
         .lookup
         .backoff
-        .record_failure(&make_node_addr(7), crate::time::mono_ms());
+        .record_failure(&make_node_addr(7), Node::route_now());
     assert_eq!(
         nodes[p].node.lookup.backoff.entry_count(),
         1,

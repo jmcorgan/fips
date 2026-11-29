@@ -1,5 +1,7 @@
-# Override: use a pre-existing external network instead of creating one.
-# Used by test-sidecar.sh for multi-instance testing on a shared network.
+# Override: join a pre-existing Docker network, named by FIPS_NETWORK, instead
+# of creating one. Add it with a second -f:
+#   docker compose -f docker-compose.yml -f docker-compose.external-net.yml up -d
+# The network must already exist, and FIPS_IPV4 must be a free address on it.
 networks:
   fips-net:
     external: true

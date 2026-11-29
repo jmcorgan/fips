@@ -5,9 +5,9 @@ a transport and the protocol cores both name. Nothing here sends or
 receives; the transports themselves (UDP, TCP, Ethernet, BLE, Tor and
 the rest) own sockets and devices and stay in the root crate.
 
-The root crate re-exports these types under `fips::transport`, next to
-the transports and the `Transport` trait, so callers there name them as
-before. The protocol cores in `proto/` import them from here.
+The root crate and its library users name these types by their paths
+here, `fips_core::transport::...`; the root re-exports none of them. The
+protocol cores in `proto/` import them from here too.
 
 ## Files
 

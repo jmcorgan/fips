@@ -29,10 +29,10 @@
 //! and is now the default. Operators can still disable it with
 //! `FIPS_MACOS_CONNECTED_UDP=0` or `FIPS_CONNECTED_UDP=0` for A/B tests.
 
-use crate::NodeAddr;
 use crate::node::Node;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::transport::TransportHandle;
+use fips_core::identity::NodeAddr;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use portable_atomic::{AtomicU64, Ordering::Relaxed};
 #[cfg(any(target_os = "linux", target_os = "macos"))]

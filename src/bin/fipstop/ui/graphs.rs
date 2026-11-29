@@ -22,6 +22,8 @@ use crate::app::{
     App, GRAPHS_METRICS, GRAPHS_PEER_SORT_LABELS, GraphsMode, PEER_GRAPHS_METRICS, SortState, Tab,
 };
 
+use super::helpers;
+
 /// 5×5 braille lookup table indexed by (left fill 0..=4, right fill
 /// 0..=4). Direct transcription of btop's `braille_up` glyph set.
 const BRAILLE: [[char; 5]; 5] = [
@@ -283,7 +285,7 @@ fn draw_metric_by_peer(frame: &mut Frame, app: &mut App, inner: Rect) {
         // regardless of magnitude.
         let row = Line::from(vec![
             Span::styled(
-                format!("{marker}{peer_name:<18}"),
+                format!("{marker}{}", helpers::truncate_name(peer_name, 18)),
                 if is_sel { cursor } else { nm },
             ),
             Span::styled(format!(" [{unit}]"), label),

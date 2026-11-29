@@ -76,7 +76,10 @@ pub(in crate::node) type Core =
 
 /// The settlement core's table for a node `me` configured as `config`,
 /// holding nothing, with the XX flow's parameters ([`params::xx_params`]).
-pub(in crate::node) fn core(me: crate::NodeAddr, config: &crate::config::Config) -> Core {
+pub(in crate::node) fn core(
+    me: fips_core::identity::NodeAddr,
+    config: &crate::config::Config,
+) -> Core {
     let leaf = config.node_profile() == crate::proto::fmp::NodeProfile::Leaf;
     Core::flowing(
         me,
@@ -128,18 +131,18 @@ impl crate::node::Node {
     #[cfg(test)]
     pub(in crate::node) fn handshake_index(
         &self,
-        link: crate::transport::LinkId,
-    ) -> Option<crate::utils::index::SessionIndex> {
+        link: fips_core::transport::LinkId,
+    ) -> Option<fips_core::utils::index::SessionIndex> {
         self.core_no(link)
             .and_then(|no| self.legs().get(no))
-            .map(|leg| crate::utils::index::SessionIndex::new(leg.index()))
+            .map(|leg| fips_core::utils::index::SessionIndex::new(leg.index()))
             .or_else(|| self.handshakes.get(&link)?.our_index())
     }
 
     /// When the dial on `link` next resends its msg1, on the interval
     /// clock, if it is in the settlement core's legs and has one scheduled.
     #[cfg(test)]
-    pub(in crate::node) fn resend_at(&self, link: crate::transport::LinkId) -> Option<u64> {
+    pub(in crate::node) fn resend_at(&self, link: fips_core::transport::LinkId) -> Option<u64> {
         self.core_no(link)
             .and_then(|no| self.legs().get(no))
             .and_then(crate::proto::settle::legs::Leg::next_resend)
@@ -187,7 +190,10 @@ impl crate::node::Node {
         if node_fault!(ResyncSkipped) {
             return;
         }
-        let holders: std::collections::HashMap<crate::transport::LinkId, crate::NodeAddr> = self
+        let holders: std::collections::HashMap<
+            fips_core::transport::LinkId,
+            fips_core::identity::NodeAddr,
+        > = self
             .peers
             .iter()
             .map(|(addr, peer)| (peer.link_id(), *addr))

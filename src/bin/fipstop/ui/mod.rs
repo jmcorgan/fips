@@ -24,6 +24,30 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::app::{App, ConnectionState, Tab};
 
+pub(crate) use helpers::entry_key;
+pub(crate) use peers::sorted as sorted_peers;
+
+/// The stable key of each selectable row of `tab`, in the order its table
+/// shows them, so that a selection's row index maps to the same key: an npub
+/// on Peers, the remote address on Sessions, the transport or link id on
+/// Transports, and the virtual IP with its node on Gateway. Empty for a tab
+/// without a selectable table.
+pub(crate) fn row_keys(app: &App, tab: Tab) -> Vec<String> {
+    match tab {
+        Tab::Peers => peers::row_keys(app),
+        Tab::Sessions => sessions::row_keys(app),
+        Tab::Transports => transports::row_keys(app),
+        Tab::Gateway => gateway::row_keys(app),
+        _ => Vec::new(),
+    }
+}
+
+/// The row key of the transport the Transports tab's `link <id>` row key
+/// sits under, or `None` when `key` names no listed link.
+pub(crate) fn link_parent(app: &App, key: &str) -> Option<String> {
+    transports::parent_key(app, key)
+}
+
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let chunks = Layout::vertical([
         Constraint::Length(3), // tab bar

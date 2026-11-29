@@ -187,37 +187,19 @@ fn draw_link_mmp(
             .map(helpers::format_throughput)
             .unwrap_or_else(|| "-".into());
 
-        // Trend arrows sit inline, immediately after the value they
+        // Trend arrows sit in a one-cell slot after the value they
         // describe: rtt -> srtt, loss -> loss, goodput -> gp. etx and lqi
-        // carry no trend; jitter has no numeric column and is dropped. Each
-        // tracked value reserves a fixed 1-char arrow slot (a space when
-        // stable) so the columns stay aligned regardless of trend state.
-        let label = Style::default().fg(Color::DarkGray);
-        let srtt_arrow = trend_arrow(ll, "rtt_trend", true);
-        let loss_arrow = trend_arrow(ll, "loss_trend", true);
-        let gp_arrow = trend_arrow(ll, "goodput_trend", false);
-
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("  {} ", helpers::truncate_name(name, 16)),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("srtt: ", label),
-            Span::raw(format!("{srtt:<10}")),
-            srtt_arrow,
-            Span::styled(" loss: ", label),
-            Span::raw(format!("{loss:<8}")),
-            loss_arrow,
-            Span::styled(" etx: ", label),
-            Span::raw(format!("{etx:<6}")),
-            Span::styled("lqi: ", label),
-            Span::raw(format!("{lqi:<8}")),
-            Span::styled("gp: ", label),
-            Span::raw(goodput),
-            gp_arrow,
-        ]));
+        // carry no trend; jitter has no numeric column and is dropped. The
+        // slot is a space when stable, so the columns stay aligned
+        // regardless of trend state.
+        let fields = [
+            Field::new("srtt", srtt, 10, Some(9)).trend(trend_arrow(ll, "rtt_trend", true)),
+            Field::new("loss", loss, 8, Some(6)).trend(trend_arrow(ll, "loss_trend", true)),
+            Field::new("etx", etx, 6, None),
+            Field::new("lqi", lqi, 8, Some(8)),
+            Field::new("gp", goodput, 9, Some(9)).trend(trend_arrow(ll, "goodput_trend", false)),
+        ];
+        lines.push(mmp_line(name, &fields, inner.width));
     }
 
     let scroll = helpers::clamp_scroll(scroll, lines.len(), inner.height as usize);
@@ -282,39 +264,103 @@ fn draw_session_mmp(
             .map(|v| v.to_string())
             .unwrap_or_else(|| "-".into());
 
-        // Inline trend arrows mirror the Link MMP pane: srtt -> rtt_trend,
-        // loss -> loss_trend, etx -> etx_trend, each with a fixed 1-char
-        // slot (blank when stable) so the value columns stay aligned.
-        let label = Style::default().fg(Color::DarkGray);
-        let srtt_arrow = trend_arrow(sl, "rtt_trend", true);
-        let loss_arrow = trend_arrow(sl, "loss_trend", true);
-        let etx_arrow = trend_arrow(sl, "etx_trend", true);
-
-        Line::from(vec![
-            Span::styled(
-                format!("  {} ", helpers::truncate_name(name, 16)),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("srtt: ", label),
-            Span::raw(format!("{srtt:<10}")),
-            srtt_arrow,
-            Span::styled(" loss: ", label),
-            Span::raw(format!("{loss:<8}")),
-            loss_arrow,
-            Span::styled(" etx: ", label),
-            Span::raw(format!("{etx:<6}")),
-            etx_arrow,
-            Span::styled(" sqi: ", label),
-            Span::raw(format!("{sqi:<8}")),
-            Span::styled("mtu: ", label),
-            Span::raw(mtu),
-        ])
+        // Trend slots mirror the Link MMP pane: srtt -> rtt_trend,
+        // loss -> loss_trend, etx -> etx_trend.
+        let fields = [
+            Field::new("srtt", srtt, 10, Some(9)).trend(trend_arrow(sl, "rtt_trend", true)),
+            Field::new("loss", loss, 8, Some(6)).trend(trend_arrow(sl, "loss_trend", true)),
+            Field::new("etx", etx, 6, None).trend(trend_arrow(sl, "etx_trend", true)),
+            Field::new("sqi", sqi, 8, Some(8)),
+            Field::new("mtu", mtu, 5, Some(5)),
+        ];
+        mmp_line(name, &fields, inner.width)
     }));
 
     let scroll = helpers::clamp_scroll(scroll, lines.len(), inner.height as usize);
     frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
+}
+
+/// One labelled value on a Performance-tab line.
+struct Field {
+    label: &'static str,
+    value: String,
+    /// The cells the value is padded to in the full layout, so the field
+    /// lines up down the pane.
+    wide: usize,
+    /// The cells it is padded to in the narrow layout, or `None` where the
+    /// narrow layout drops the field.
+    narrow: Option<usize>,
+    /// The one-cell trend slot after the value, for a metric with a trend.
+    trend: Option<Span<'static>>,
+}
+
+impl Field {
+    /// A field without a trend slot.
+    fn new(label: &'static str, value: String, wide: usize, narrow: Option<usize>) -> Self {
+        Field {
+            label,
+            value,
+            wide,
+            narrow,
+            trend: None,
+        }
+    }
+
+    /// The field with `arrow` in its trend slot.
+    fn trend(mut self, arrow: Span<'static>) -> Self {
+        self.trend = Some(arrow);
+        self
+    }
+
+    /// The cells the value is padded to in the layout, or `None` where the
+    /// layout drops the field.
+    fn width(&self, narrow: bool) -> Option<usize> {
+        if narrow { self.narrow } else { Some(self.wide) }
+    }
+}
+
+/// The cells of the name column that starts each line: two of indent, the
+/// name, and a space.
+const NAME_CELLS: usize = 19;
+
+/// The cells a line of `fields` takes when every value fits its padding.
+/// Each field after the first is preceded by a one-cell separator.
+fn line_cells(fields: &[Field], narrow: bool) -> usize {
+    let shown = fields.iter().filter_map(|f| Some((f, f.width(narrow)?)));
+    NAME_CELLS
+        + shown
+            .enumerate()
+            .map(|(i, (f, w))| {
+                usize::from(i > 0) + f.label.len() + 2 + w + usize::from(f.trend.is_some())
+            })
+            .sum::<usize>()
+}
+
+/// A Performance-tab line: the name, then each field as its label, its
+/// value padded to the field's width and its trend slot. Every label after
+/// the first follows a space, so a value that fills or overflows its
+/// padding never runs into the next label. Where the full layout does not
+/// fit `width` cells, the narrow one is used: tighter padding and ETX
+/// dropped, since the quality index beside it already weighs it in.
+fn mmp_line(name: &str, fields: &[Field], width: u16) -> Line<'static> {
+    let narrow = line_cells(fields, false) > usize::from(width);
+    let label = Style::default().fg(Color::DarkGray);
+    let mut spans = vec![Span::styled(
+        format!("  {} ", helpers::truncate_name(name, 16)),
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    )];
+    let shown = fields.iter().filter_map(|f| Some((f, f.width(narrow)?)));
+    for (i, (field, w)) in shown.enumerate() {
+        let sep = if i > 0 { " " } else { "" };
+        spans.push(Span::styled(format!("{sep}{}: ", field.label), label));
+        spans.push(Span::raw(format!("{:<w$}", field.value)));
+        if let Some(arrow) = &field.trend {
+            spans.push(arrow.clone());
+        }
+    }
+    Line::from(spans)
 }
 
 /// Build the inline trend arrow span for a metric: a colored `↑`/`↓` for a

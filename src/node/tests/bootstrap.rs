@@ -6,7 +6,7 @@ use crate::config::{TransportInstances, UdpConfig};
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2, PHASE_MSG3};
 use crate::transport::udp::UdpTransport;
 use crate::utils::index::IndexAllocator;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio::time::{Duration, timeout, timeout_at};
 
 /// The hand-over types live in the node and keep both public paths a
@@ -654,6 +654,111 @@ async fn a_restarted_nostr_engine_receives_the_configured_set_before_any_tick() 
     );
 }
 
+/// A configuration with Nostr rendezvous on, as a `via_nostr` peer needs.
+fn nostr_config() -> Config {
+    let mut config = Config::new();
+    config.node.rendezvous.nostr.enabled = true;
+    config
+}
+
+/// An on-demand configured peer with no address, reached through its Nostr
+/// advert.
+fn via_nostr_peer(npub: String) -> crate::config::PeerConfig {
+    crate::config::PeerConfig {
+        addresses: Vec::new(),
+        via_nostr: true,
+        ..on_demand_peer(npub)
+    }
+}
+
+/// An on-demand configured peer whose one address is `udp` `nat`, without
+/// `via_nostr`.
+fn nat_peer(npub: String) -> crate::config::PeerConfig {
+    crate::config::PeerConfig {
+        addresses: vec![crate::config::PeerAddress::new("udp", "nat")],
+        ..on_demand_peer(npub)
+    }
+}
+
+/// The node tick gives the Nostr engine the configured peers whose offers
+/// it answers under a gating policy: those with `via_nostr` and those with
+/// a `udp` `nat` address, in canonical form whatever case the configuration
+/// wrote, and not a peer reached only on dialled addresses.
+#[tokio::test]
+async fn the_tick_pushes_the_configured_peers_that_use_nostr_as_the_offer_peer_set() {
+    let via = make_peer_identity();
+    let nat = make_peer_identity();
+    let dialled = make_peer_identity();
+    let mut config = nostr_config();
+    config.peers = vec![
+        via_nostr_peer(via.npub().to_uppercase()),
+        nat_peer(nat.npub()),
+        on_demand_peer(dialled.npub()),
+    ];
+    let mut node = make_node_with(config);
+    let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        engine.offer_peers_for_test().await,
+        HashSet::from([via.npub(), nat.npub()])
+    );
+}
+
+/// `update_peers` hands the engine the new offer peer set itself, before
+/// any tick: an added peer that uses Nostr is in it and a removed one is
+/// not, so the engine answers the one and drops the other from then on.
+#[tokio::test]
+async fn update_peers_pushes_the_offer_peer_set_without_waiting_for_a_tick() {
+    let removed = make_peer_identity();
+    let mut config = nostr_config();
+    config.peers = vec![via_nostr_peer(removed.npub())];
+    let mut node = make_node_with(config);
+    let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        engine.offer_peers_for_test().await,
+        HashSet::from([removed.npub()]),
+        "precondition: the tick pushed the configured peer"
+    );
+
+    let added = make_peer_identity();
+    node.update_peers(vec![via_nostr_peer(added.npub())])
+        .await
+        .unwrap();
+    assert_eq!(
+        engine.offer_peers_for_test().await,
+        HashSet::from([added.npub()])
+    );
+}
+
+/// A Nostr engine started again on the same node gets the offer peer set
+/// at once, before any tick, even though the set has not changed since the
+/// last push to the previous engine.
+#[tokio::test]
+async fn a_restarted_nostr_engine_receives_the_offer_peer_set_before_any_tick() {
+    let configured = make_peer_identity();
+    let mut config = nostr_config();
+    config.peers = vec![via_nostr_peer(configured.npub())];
+    let mut node = make_node_with(config);
+
+    let engine_a = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.install_offer_peers(&engine_a);
+    node.supervisor
+        .nostr_rendezvous
+        .set_engine(engine_a.clone());
+    node.poll_nostr_rendezvous().await;
+
+    let engine_b = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.install_offer_peers(&engine_b);
+    assert_eq!(
+        engine_b.offer_peers_for_test().await,
+        HashSet::from([configured.npub()])
+    );
+}
+
 /// The node tick hands its transports to the engine only when they have
 /// changed since it last did: not on a tick that sees the same ones, and
 /// not on the first tick after start-up, which handed them over already.
@@ -783,8 +888,8 @@ fn lan_event_on(addr: &str, interface: u32) -> crate::mdns::LanEvent {
 }
 
 /// 127.0.0.1/32 on interface [`LAN_TEST_IF`].
-pub(super) fn loopback_prefix() -> crate::utils::onlink::OnLinkPrefixes {
-    crate::utils::onlink::OnLinkPrefixes::from_indexed([(
+pub(super) fn loopback_prefix() -> fips_core::utils::onlink::OnLinkPrefixes {
+    fips_core::utils::onlink::OnLinkPrefixes::from_indexed([(
         "127.0.0.1".parse().unwrap(),
         32,
         Some(LAN_TEST_IF),
@@ -822,7 +927,7 @@ async fn an_off_link_lan_advert_is_not_dialled() {
 async fn a_lan_advert_naming_another_interfaces_prefix_is_not_dialled() {
     let mut node = lan_node().await;
     let before = node.connection_count();
-    let prefixes = crate::utils::onlink::OnLinkPrefixes::from_indexed([
+    let prefixes = fips_core::utils::onlink::OnLinkPrefixes::from_indexed([
         ("127.0.0.1".parse().unwrap(), 32, Some(1)),
         ("127.0.0.2".parse().unwrap(), 32, Some(2)),
     ]);
@@ -845,8 +950,8 @@ async fn a_lan_advert_naming_another_interfaces_prefix_is_not_dialled() {
 /// 127.0.0.0/8 on interface [`LAN_TEST_IF`], for tests that dial several
 /// loopback addresses.
 #[cfg(target_os = "linux")]
-fn loopback_net() -> crate::utils::onlink::OnLinkPrefixes {
-    crate::utils::onlink::OnLinkPrefixes::from_indexed([(
+fn loopback_net() -> fips_core::utils::onlink::OnLinkPrefixes {
+    fips_core::utils::onlink::OnLinkPrefixes::from_indexed([(
         "127.0.0.0".parse().unwrap(),
         8,
         Some(LAN_TEST_IF),
@@ -972,7 +1077,7 @@ async fn the_lan_set_full_latch_is_released_on_ticks_with_no_mdns_events() {
     assert!(node.peering.lan.is_latched());
     node.peering
         .lan
-        .retain_on_link(&crate::utils::onlink::OnLinkPrefixes::default());
+        .retain_on_link(&fips_core::utils::onlink::OnLinkPrefixes::default());
     assert!(node.peering.lan.is_empty());
 
     let t = 1_000;
@@ -1035,7 +1140,7 @@ async fn a_failed_interface_read_keeps_held_lan_candidates_for_the_next_tick() {
     };
     node.peering.lan.offer(pair, &none, 0, &mut rng);
 
-    node.dial_pending_lan(&crate::utils::onlink::OnLinkPrefixes::failed())
+    node.dial_pending_lan(&fips_core::utils::onlink::OnLinkPrefixes::failed())
         .await;
     assert_eq!(node.peering.lan.len(), 1, "held candidate discarded");
     assert_eq!(node.connection_count(), before);

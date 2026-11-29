@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 
 use secp256k1::{PublicKey, XOnlyPublicKey};
 
-use crate::NodeAddr;
 use crate::ipv6tun::link::{FromMesh, HostLink, PeerKey};
+use fips_core::identity::NodeAddr;
 use fips_core::identity::NodePrefix;
 
 /// One cached identity: the node address, its key, and when it was last used,

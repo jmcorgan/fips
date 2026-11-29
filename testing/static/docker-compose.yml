@@ -51,6 +51,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-a.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -62,6 +63,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-b.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -75,6 +77,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-c.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-c.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -86,6 +89,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-d.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-d.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -97,6 +101,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-e.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mesh/node-e.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -109,6 +114,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-a.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -120,6 +126,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-b.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -131,6 +138,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-c.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-c.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -142,6 +150,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-d.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-d.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -153,6 +162,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-e.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/chain/node-e.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -167,6 +177,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-a.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -180,6 +191,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-b.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -193,6 +205,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-c.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-c.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -206,6 +219,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-d.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-d.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -219,6 +233,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-e.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-e.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -237,6 +252,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-a.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -250,6 +266,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-b.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -263,6 +280,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-c.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-c.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -276,6 +294,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-d.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-d.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -289,6 +308,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-e.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-e.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -312,6 +332,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-a.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -325,6 +346,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-b.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -338,6 +360,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-c.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-c.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -351,6 +374,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-d.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-d.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -364,6 +388,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-e.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-e.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -377,6 +402,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-a.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -388,6 +414,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-b.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -399,6 +426,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-c.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-c.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -410,6 +438,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-d.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/mixed-profile/node-d.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -445,6 +474,7 @@ services:
       # lookups go straight to Docker's resolver instead.
       - ./configs/gateway-node-resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/gateway/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/gateway/node-a.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
       gateway-lan:
@@ -458,6 +488,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/gateway/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/gateway/node-b.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 
@@ -472,6 +503,7 @@ services:
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/gateway/node-c.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/gateway/node-c.key:/etc/fips/fips.key:ro
     networks:
       fips-net:
 

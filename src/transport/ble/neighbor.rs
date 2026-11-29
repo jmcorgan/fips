@@ -5,7 +5,8 @@
 //! Post-forklift they carry no identity material; identity is exchanged
 //! during the Noise handshake.
 
-use crate::transport::{DiscoveredPeer, TransportId};
+use crate::transport::DiscoveredPeer;
+use fips_core::transport::TransportId;
 use std::sync::Mutex;
 
 use super::addr::BleAddr;
@@ -55,7 +56,7 @@ impl NeighborBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::TransportAddr;
+    use fips_core::transport::TransportAddr;
 
     fn test_addr(n: u8) -> BleAddr {
         BleAddr {

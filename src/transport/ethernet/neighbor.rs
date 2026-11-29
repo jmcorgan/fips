@@ -4,7 +4,8 @@
 //! - Unified header (4 bytes): `[type:1][flags:1][length:2 LE]`
 //! - Version (1 byte): beacon protocol version
 
-use crate::transport::{DiscoveredPeer, TransportAddr, TransportId};
+use crate::transport::DiscoveredPeer;
+use fips_core::transport::{TransportAddr, TransportId};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Mutex;

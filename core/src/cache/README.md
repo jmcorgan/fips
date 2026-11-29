@@ -6,10 +6,10 @@ coordinates. Session setup and discovery fill it; the forwarding path
 reads it for each routed packet, and session and probe handling read it
 too.
 
-The root crate re-exports it under `fips::cache` from `src/cache.rs`,
-and names the cache through a type alias,
-`fips::cache::CoordCache = fips_core::cache::CoordCache<OsEntropy>`, so
-its callers name it as before.
+The root crate names the cache through a type alias in `src/cache.rs`,
+`fips::cache::CoordCache = fips_core::cache::CoordCache<OsEntropy, HostInstant>`,
+and names the other types here by their `fips_core::cache` paths; it does
+not re-export them.
 
 ## Files
 
@@ -42,9 +42,15 @@ its callers name it as before.
   `stored_addrs` let tests measure eviction work and read where entries
   are. They are gated `#[cfg(any(test, feature = "test-hooks"))]`, since
   the root crate's node tests read them.
-- **Time is an argument.** Every method that needs the time takes
-  `current_time_ms: u64`, in Unix milliseconds; nothing here reads a
-  clock.
+- **Time is an argument.** `CoordCache<E, I>` and `CacheEntry<I>` hold
+  instants of the host's monotonic clock, of type `I`
+  (`time::Instant`), and every method that needs the time takes
+  `now: I`; nothing here reads a clock. Durations (the TTL, ages) are
+  milliseconds, and an expiry is built with `time::deadline`, so it
+  never overflows. A hint has no verification window
+  (`verified_until()` is `None`). The root crate binds `I` to
+  `HostInstant`, so a step of the system clock neither expires an entry
+  nor extends one.
 - **A hint never displaces a live verified entry.** A coordinate copied
   off a passing packet is a hint and is written with `insert`; one from
   a lookup whose proof was checked is written with `insert_verified`.

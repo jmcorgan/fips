@@ -176,10 +176,12 @@ fi
 # retried by anything. It reaches a registry on every runner that has not seen
 # the digest before, which is every fresh one. retry_build is what the Debian
 # builder image uses, so a pull that fails and then succeeds leaves a warning
-# on the run rather than passing silently.
+# on the run rather than passing silently. A caller's network budget
+# (FIPS_CI_DEADLINE, below) bounds each attempt too, since a stalled pull does
+# not fail on its own.
 if ! docker image inspect "$FIPS_RPM_BUILD_IMAGE" >/dev/null 2>&1; then
     retry_build "docker pull $FIPS_RPM_BUILD_IMAGE" \
-        docker pull --quiet "$FIPS_RPM_BUILD_IMAGE" >&2
+        within_budget docker pull --quiet "$FIPS_RPM_BUILD_IMAGE" >&2
 fi
 
 echo "=== Packaging fips $VERSION in $FIPS_RPM_BUILD_IMAGE ===" >&2

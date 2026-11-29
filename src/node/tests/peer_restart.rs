@@ -34,7 +34,7 @@ async fn exchange_filters(nodes: &mut [TestNode]) {
 /// path MTU notification inside a session with `peer` writes. Returns the
 /// seed.
 fn tighten_clamp(node: &mut Node, peer: &NodeAddr) -> Option<u16> {
-    let fips = crate::Ipv6Address::from_node_addr(peer);
+    let fips = fips_core::identity::Ipv6Address::from_node_addr(peer);
     let seed = node.path_mtu_lookup_get(&fips);
     node.path_mtu_lookup_insert(fips, seed.map_or(1200, |s| s - 100));
     seed
@@ -42,7 +42,7 @@ fn tighten_clamp(node: &mut Node, peer: &NodeAddr) -> Option<u16> {
 
 /// `node`'s clamp entry for `peer`.
 fn clamp(node: &Node, peer: &NodeAddr) -> Option<u16> {
-    node.path_mtu_lookup_get(&crate::Ipv6Address::from_node_addr(peer))
+    node.path_mtu_lookup_get(&fips_core::identity::Ipv6Address::from_node_addr(peer))
 }
 
 /// Our rekey msg2 reveals that B restarted, and A cuts over at once. At the

@@ -1,10 +1,10 @@
 //! Link message dispatch, and the Disconnect a peer sends.
 
-use crate::NodeAddr;
 use crate::node::Node;
 use crate::node::settle::exec::Removed;
 use crate::proto::settle::output::Why;
-use crate::transport::{TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{TransportAddr, TransportId};
 use std::time::Instant;
 use tracing::{debug, info, trace};
 

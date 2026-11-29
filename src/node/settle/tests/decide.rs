@@ -2,7 +2,7 @@
 //! the node's settlement table.
 
 use super::*;
-use crate::transport::LinkDirection;
+use fips_core::transport::LinkDirection;
 
 /// A connectionless link `id` on transport 1, dialed by the remote at
 /// `addr`.

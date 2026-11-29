@@ -112,6 +112,54 @@ fn bloom_peer_filters_alignment() {
     assert_eq!(cols[0], cols[1], "fill: columns align across rows");
 }
 
+/// Peer Filters: filter sequences start at a random origin below 2^62, so a
+/// real sequence has 18 or 19 digits. A row with such a sequence, one with
+/// the `u64` maximum and one with a short sequence all put `fill:` at the
+/// same column, with a separator after the longest value.
+#[test]
+fn bloom_peer_filters_align_with_random_origin_and_maximum_sequences() {
+    let peer = |name: &str, seq: u64| {
+        json!({
+            "display_name": name,
+            "filter_sequence": seq,
+            "has_filter": true,
+            "fill_ratio": 0.139,
+            "estimated_count": 1182.0
+        })
+    };
+    let data = json!({
+        "is_leaf_only": false,
+        "leaf_dependent_count": 0,
+        "own_node_addr": "1b4788b7ab7a436a611fc59fb1e34c6e",
+        "sequence": 4611686018427375559u64,
+        "peer_filters": [
+            peer("alice", 4611686018427375559),
+            peer("bob", 50677047),
+            peer("carol", u64::MAX)
+        ],
+        "stats": {
+            "received": 0, "accepted": 0, "decode_error": 0, "invalid": 0,
+            "non_v1": 0, "unknown_peer": 0, "stale": 0,
+            "sent": 0, "debounce_suppressed": 0, "send_failed": 0
+        }
+    });
+    let app = app_with(Tab::Bloom, data);
+    let buf = testkit::render(100, 30, |frame, area| {
+        super::bloom::draw(frame, &app, area);
+    });
+
+    assert!(!testkit::contains_row(&buf, &format!("{}fill", u64::MAX)));
+    // The rows are ASCII, so a byte offset is a cell column.
+    let rows = testkit::lines(&buf);
+    let col = |name: &str| {
+        let y = testkit::find(&buf, name).map(|(_, y)| y).unwrap() as usize;
+        rows[y].find("fill:").unwrap()
+    };
+    let (alice, bob, carol) = (col("alice"), col("bob"), col("carol"));
+    assert_eq!(alice, bob, "a random-origin sequence shifts fill:");
+    assert_eq!(carol, bob, "the u64 maximum shifts fill:");
+}
+
 /// A `paths` entry as `show_peers` sends it, live and not pinned, with the
 /// given transport, address, state and round trip.
 fn path_entry(
@@ -1973,4 +2021,660 @@ fn the_state_column_is_right_aligned() {
     // the header shares it.
     assert_eq!(end_of("up"), end_of("absent"));
     assert_eq!(end_of("up"), end_of("State"));
+}
+
+/// The Transports table's Tx and Rx columns show a packet count past seven
+/// digits as a whole value.
+///
+/// The columns are seven cells wide, and a table cell clips what does not
+/// fit, so a busy transport's ten-millionth packet used to read as its first
+/// seven digits: 123456789 showed as `1234567`, a number a hundred times too
+/// small. Counts that large are routine for a node that has been up a day.
+#[test]
+fn transports_tx_and_rx_show_a_large_packet_count_whole() {
+    let data = json!({
+        "transports": [{
+            "transport_id": 1, "type": "udp", "state": "up", "mtu": 1472,
+            "local_addr": "0.0.0.0:2121",
+            "stats": { "packets_sent": 123456789u64, "packets_recv": 4294967296u64 }
+        }]
+    });
+    let mut app = app_with(Tab::Transports, data);
+    let buf = testkit::render(120, 20, |frame, area| {
+        super::transports::draw(frame, &mut app, area);
+    });
+
+    let rows = testkit::lines(&buf);
+    let row = rows.iter().find(|r| r.contains("0.0.0.0:2121")).unwrap();
+    assert!(
+        !row.contains("1234567"),
+        "Tx clipped to its first digits: {row:?}"
+    );
+    assert!(
+        !row.contains("4294967"),
+        "Rx clipped to its first digits: {row:?}"
+    );
+    assert!(row.contains("123M"), "Tx: {row:?}");
+    assert!(row.contains("4.29G"), "Rx: {row:?}");
+    // Each value still sits under its header.
+    let col_of = |needle: &str| testkit::find(&buf, needle).map(|(x, _)| x);
+    assert_eq!(col_of("Tx"), col_of("123M"));
+    assert_eq!(col_of("Rx"), col_of("4.29G"));
+}
+
+/// The Peers table's packet columns show a count past nine digits as a whole
+/// value, rather than clipping it to its first nine digits.
+#[test]
+fn peers_packet_columns_show_a_large_count_whole() {
+    let data = json!({
+        "peers": [{
+            "display_name": "alice", "npub": "npub1alice",
+            "is_parent": false, "is_child": false,
+            "transport_type": "udp", "transport_addr": "10.0.0.2:2121",
+            "mmp": { "srtt_ms": 12.0, "lqi": 1.10 },
+            "stats": { "packets_sent": 1234567890u64, "packets_recv": u64::MAX }
+        }]
+    });
+    let buf = peers_buf(data, None);
+
+    let rows = testkit::lines(&buf);
+    let row = rows.iter().find(|r| r.contains("alice")).unwrap();
+    assert!(!row.contains("123456789"), "Pkts Tx clipped: {row:?}");
+    assert!(!row.contains("184467440"), "Pkts Rx clipped: {row:?}");
+    assert!(row.contains("1.23G"), "Pkts Tx: {row:?}");
+    assert!(row.contains("18.4E"), "Pkts Rx: {row:?}");
+    let col_of = |needle: &str| testkit::find(&buf, needle).map(|(x, _)| x);
+    assert_eq!(col_of("Pkts Tx"), col_of("1.23G"));
+    assert_eq!(col_of("Pkts Rx"), col_of("18.4E"));
+}
+
+/// The Graphs by-peer list keeps its columns when a peer's name is longer
+/// than the name field.
+///
+/// A host-map hostname or a configured alias can run past the 18-column
+/// name field; padded with a bare `{:<18}` it pushed that row's unit, min,
+/// max, last and n columns right of everyone else's.
+#[test]
+fn graphs_by_peer_columns_stay_aligned_with_a_long_peer_name() {
+    let data = json!({
+        "metric": "srtt_ms",
+        "peers": [
+            { "display_name": "gateway-west-lab-01.home", "values": [1.0, 2.0, 3.0] },
+            { "display_name": "bob", "values": [1.0, 2.0, 3.0] }
+        ]
+    });
+    let mut app = app_with(Tab::Graphs, data);
+    app.graphs_mode = crate::app::GraphsMode::MetricByPeer;
+    let buf = testkit::render(120, 24, |frame, area| {
+        super::graphs::draw(frame, &mut app, area);
+    });
+
+    // The selected row carries a one-cell multibyte cursor glyph, so count
+    // characters, not bytes, to get a cell column.
+    let rows = testkit::lines(&buf);
+    let col = |name: &str, label: &str| {
+        let row = rows.iter().find(|r| r.contains(name)).unwrap();
+        let byte = row.find(label).unwrap();
+        row[..byte].chars().count()
+    };
+    assert_eq!(col("gateway-west", "min "), col("bob", "min "));
+    assert_eq!(col("gateway-west", "n="), col("bob", "n="));
+}
+
+/// What is left of `row` once every whole `tokens` entry is taken out,
+/// along with spaces, borders, the scrollbar and the selection glyph. Empty
+/// when the row shows nothing but whole headers or whole values: a header or
+/// value a column cut short is not among `tokens` and is left behind.
+fn residue(row: &str, tokens: &[&str]) -> String {
+    let mut tokens = tokens.to_vec();
+    tokens.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
+    let mut rest = row.to_string();
+    for token in tokens {
+        rest = rest.replace(token, " ");
+    }
+    rest.chars()
+        .filter(|c| !c.is_whitespace() && !"│█║▶▸┌┐└┘─".contains(*c))
+        .collect()
+}
+
+/// The first rendered row containing `needle`.
+fn row_with(buf: &ratatui::buffer::Buffer, needle: &str) -> String {
+    testkit::lines(buf)
+        .into_iter()
+        .find(|r| r.contains(needle))
+        .unwrap_or_else(|| panic!("no row contains {needle:?}:\n{}", testkit::grid(buf)))
+}
+
+/// Every `labels` entry in `row` follows a space, so a value that fills its
+/// padded field cannot run into the next label.
+fn assert_labels_separated(row: &str, labels: &[&str]) {
+    for label in labels {
+        let at = row
+            .find(label)
+            .unwrap_or_else(|| panic!("{label:?} missing: {row:?}"));
+        assert!(
+            row[..at].ends_with(' '),
+            "{label:?} runs into the value before it: {row:?}"
+        );
+    }
+}
+
+/// An MMP layer at the extremes the fields are sized for: ETX at its cap of
+/// 100 and a round trip of `srtt` milliseconds, so the quality index is
+/// `100 + srtt`.
+fn extreme_layer(srtt: f64, quality_key: &str) -> serde_json::Value {
+    json!({
+        "srtt_ms": srtt, "smoothed_loss": 0.5, "smoothed_etx": 100.0,
+        quality_key: 100.0 + srtt, "goodput_bps": 1.23e9, "path_mtu": 1280,
+        "rtt_trend": "rising", "loss_trend": "stable", "etx_trend": "falling",
+        "goodput_trend": "falling"
+    })
+}
+
+/// The Performance tab's data with alice at a 900 ms round trip and bob at
+/// ten seconds, in both panes.
+fn extreme_mmp() -> serde_json::Value {
+    json!({
+        "peers": [
+            { "display_name": "alice", "link_layer": extreme_layer(900.0, "lqi") },
+            { "display_name": "bob", "link_layer": extreme_layer(10_000.0, "lqi") }
+        ],
+        "sessions": [
+            { "display_name": "alice", "session_layer": extreme_layer(900.0, "sqi") },
+            { "display_name": "bob", "session_layer": extreme_layer(10_000.0, "sqi") }
+        ]
+    })
+}
+
+/// Every label on a Performance-tab line follows a space, at the widest
+/// values the fields hold: ETX 100 filled its six cells and ran into `lqi:`
+/// (`etx: 100.00lqi:`), and a ten-second round trip fills the quality
+/// field's eight cells and ran into `gp:` and `mtu:`.
+#[test]
+fn mmp_labels_keep_a_separator_when_a_value_fills_its_field() {
+    let app = app_with(Tab::Mmp, extreme_mmp());
+    let buf = testkit::render(120, 24, |frame, area| {
+        super::mmp::draw(frame, &app, area);
+    });
+    let rows = testkit::lines(&buf);
+    let link: Vec<&String> = rows.iter().filter(|r| r.contains("gp:")).collect();
+    let session: Vec<&String> = rows.iter().filter(|r| r.contains("mtu:")).collect();
+    assert_eq!(link.len(), 2, "{}", testkit::grid(&buf));
+    assert_eq!(session.len(), 2, "{}", testkit::grid(&buf));
+    for row in link {
+        assert_labels_separated(row, &["srtt:", "loss:", "etx:", "lqi:", "gp:"]);
+    }
+    for row in session {
+        assert_labels_separated(row, &["srtt:", "loss:", "etx:", "sqi:", "mtu:"]);
+    }
+    assert!(testkit::contains_row(&buf, "etx: 100.00 lqi: 10100.00 gp:"));
+    assert!(testkit::contains_row(&buf, "sqi: 10100.00 mtu: 1280"));
+}
+
+/// At 80 columns the Performance tab's lines drop ETX, which the quality
+/// index beside it already weighs in, and keep every other field whole
+/// (`gp:` and the MTU were cut off the end). At 120 columns ETX stays.
+#[test]
+fn mmp_lines_fit_an_80_column_terminal_whole() {
+    let app = app_with(Tab::Mmp, extreme_mmp());
+    let narrow = testkit::render(80, 24, |frame, area| {
+        super::mmp::draw(frame, &app, area);
+    });
+    let link = row_with(&narrow, "bob ");
+    assert!(link.contains("srtt: 10000.0ms"), "{link:?}");
+    assert!(link.contains("loss: 0.5000"), "{link:?}");
+    assert!(link.contains("lqi: 10100.00"), "{link:?}");
+    assert!(link.contains("gp: 1.23 GB/s"), "{link:?}");
+    assert!(!link.contains("etx:"), "{link:?}");
+    assert_labels_separated(&link, &["srtt:", "loss:", "lqi:", "gp:"]);
+    let rows = testkit::lines(&narrow);
+    let session = rows
+        .iter()
+        .filter(|r| r.contains("bob "))
+        .nth(1)
+        .unwrap_or_else(|| panic!("{}", testkit::grid(&narrow)));
+    assert!(session.contains("sqi: 10100.00"), "{session:?}");
+    assert!(session.contains("mtu: 1280"), "{session:?}");
+    assert_labels_separated(session, &["srtt:", "loss:", "sqi:", "mtu:"]);
+
+    let wide = testkit::render(120, 24, |frame, area| {
+        super::mmp::draw(frame, &app, area);
+    });
+    assert!(row_with(&wide, "bob ").contains("etx: 100.00"));
+}
+
+/// Peers at the extremes: ETX 100, a round trip past 900 ms, a goodput in
+/// GB/s and counts past a billion. alice's LQI is 2100.75.
+fn extreme_peers() -> serde_json::Value {
+    let peer = |name: &str, npub: &str, srtt: f64| {
+        json!({
+            "display_name": name, "npub": npub, "node_addr": format!("{name}00"),
+            "is_parent": false, "is_child": false, "direction": "outbound",
+            "transport_type": "udp", "transport_addr": "203.0.113.200:2121",
+            "effective_depth": 3.25,
+            "mmp": {
+                "srtt_ms": srtt, "smoothed_loss": 0.5, "smoothed_etx": 100.0,
+                "lqi": 100.0 + srtt, "goodput_bps": 1.23e9
+            },
+            "stats": { "packets_sent": 3456789012u64, "packets_recv": 3456789012u64 }
+        })
+    };
+    json!({ "peers": [
+        peer("alice", "npub1alicexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 2000.75),
+        peer("bob", "npub1bobxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 900.0),
+    ]})
+}
+
+/// The Peers tab at `width` columns with the first peer selected.
+fn peers_at(width: u16, data: serde_json::Value) -> ratatui::buffer::Buffer {
+    let mut app = app_with(Tab::Peers, data);
+    app.table_states
+        .entry(Tab::Peers)
+        .or_default()
+        .select(Some(0));
+    testkit::render(width, 12, |frame, area| {
+        super::peers::draw(frame, &mut app, area);
+    })
+}
+
+const PEERS_HEADERS: [&str; 11] = [
+    "Name",
+    "Npub",
+    "Transport",
+    "Dir",
+    "SRTT",
+    "Loss",
+    "LQI",
+    "EffD",
+    "Goodput",
+    "Pkts Tx",
+    "Pkts Rx",
+];
+
+/// At 80 columns the Peers table shows no header or value cut short: it
+/// keeps the name and the link metrics and drops the npub, the packet
+/// counts and the transport, which the detail pane shows whole. At 140 it
+/// keeps every column, as before.
+#[test]
+fn peers_table_cuts_no_header_or_value_at_80_columns() {
+    let values = [
+        "alice",
+        "npub1alicexxxxx...",
+        "udp/203.0.113.200:2121",
+        "out",
+        "2000.8",
+        "0.500",
+        "2101",
+        "3.25",
+        "1.23 GB/s",
+        "3.46G",
+    ];
+    for width in [80, 140] {
+        let buf = peers_at(width, extreme_peers());
+        let header = row_with(&buf, "Name");
+        assert_eq!(residue(&header, &PEERS_HEADERS), "", "{width}: {header:?}");
+        let row = row_with(&buf, "alice");
+        assert_eq!(residue(&row, &values), "", "{width}: {row:?}");
+        for kept in ["Name", "SRTT", "Loss", "LQI", "Goodput"] {
+            assert!(header.contains(kept), "{width}: {kept} dropped: {header:?}");
+        }
+    }
+    let wide = row_with(&peers_at(140, extreme_peers()), "Name");
+    for header in PEERS_HEADERS {
+        assert!(wide.contains(header), "140: {header} dropped: {wide:?}");
+    }
+}
+
+/// The Peers table beside its detail pane keeps whole columns too, rather
+/// than shrinking every column to a sliver.
+#[test]
+fn peers_table_beside_its_detail_cuts_no_header_or_value() {
+    for width in [80, 140] {
+        let mut app = app_with(Tab::Peers, extreme_peers());
+        app.table_states
+            .entry(Tab::Peers)
+            .or_default()
+            .select(Some(0));
+        app.detail_view = Some(crate::app::DetailView { scroll: 0 });
+        let buf = testkit::render(width, 12, |frame, area| {
+            super::peers::draw(frame, &mut app, area);
+        });
+        // The table is the left 40% of the screen.
+        let table_cells = usize::from(width) * 40 / 100;
+        let header: String = row_with(&buf, "Name").chars().take(table_cells).collect();
+        assert_eq!(residue(&header, &PEERS_HEADERS), "", "{width}: {header:?}");
+        assert!(header.contains("LQI"), "{width}: {header:?}");
+    }
+}
+
+/// The Sessions table at `width` columns, the first session selected.
+fn sessions_at(width: u16) -> ratatui::buffer::Buffer {
+    let session = |name: &str, srtt: f64| {
+        json!({
+            "display_name": name, "remote_addr": format!("aaaa0000{name}"),
+            "state": "established", "is_initiator": true,
+            "mmp": {
+                "srtt_ms": srtt, "smoothed_loss": 0.5, "smoothed_etx": 100.0,
+                "sqi": 100.0 + srtt, "path_mtu": 1280
+            }
+        })
+    };
+    let data = json!({ "sessions": [session("alice", 2000.75), session("bob", 900.0)] });
+    let mut app = app_with(Tab::Sessions, data);
+    app.table_states
+        .entry(Tab::Sessions)
+        .or_default()
+        .select(Some(0));
+    testkit::render(width, 10, |frame, area| {
+        super::sessions::draw(frame, &mut app, area);
+    })
+}
+
+/// At 80 columns the Sessions table shows no header or value cut short
+/// (`establishe`, `Path M`, `Last A` were): it drops the remote address,
+/// which the name already identifies, and the role. At 140 it keeps every
+/// column.
+#[test]
+fn sessions_table_cuts_no_header_or_value_at_80_columns() {
+    let headers = [
+        "Name",
+        "Remote Addr",
+        "State",
+        "Role",
+        "SRTT",
+        "Loss",
+        "SQI",
+        "Path MTU",
+        "Last Activity",
+    ];
+    let values = [
+        "alice",
+        "aaaa000...",
+        "established",
+        "init",
+        "2000.8",
+        "0.500",
+        "2101",
+        "1280",
+        "-",
+    ];
+    for width in [80, 140] {
+        let buf = sessions_at(width);
+        let header = row_with(&buf, "Name");
+        assert_eq!(residue(&header, &headers), "", "{width}: {header:?}");
+        let row = row_with(&buf, "alice");
+        assert_eq!(residue(&row, &values), "", "{width}: {row:?}");
+        for kept in [
+            "Name",
+            "State",
+            "SRTT",
+            "Loss",
+            "SQI",
+            "Path MTU",
+            "Last Activity",
+        ] {
+            assert!(header.contains(kept), "{width}: {kept} dropped: {header:?}");
+        }
+    }
+    let wide = row_with(&sessions_at(140), "Name");
+    for header in headers {
+        assert!(wide.contains(header), "140: {header} dropped: {wide:?}");
+    }
+}
+
+/// At 80 columns the Transports table's first column holds its header and
+/// a tor transport's label whole (`Transport /` and `tor(socks` were cut).
+#[test]
+fn transports_table_cuts_no_header_or_value_at_80_columns() {
+    let data = json!({
+        "transports": [
+            {
+                "transport_id": 1, "type": "udp", "state": "up", "mtu": 1472,
+                "local_addr": "0.0.0.0:2121",
+                "stats": { "packets_sent": 3456789012u64, "packets_recv": 3456789012u64 }
+            },
+            {
+                "transport_id": 2, "type": "tor", "tor_mode": "socks5", "state": "up",
+                "mtu": 1400, "stats": {}
+            },
+            {
+                "transport_id": 3, "type": "ethernet", "state": "up", "mtu": 1497,
+                "name": "lan",
+                "interface": {
+                    "name": "br-lan", "presence": "present", "carrier": true,
+                    "policy": "required", "since_secs": 60, "binds": 1,
+                    "failed_attempts": 0
+                },
+                "stats": {}
+            }
+        ]
+    });
+    let headers = [
+        "Transport / Link",
+        "Instance",
+        "Bound to",
+        "State",
+        "Peer",
+        "Tx",
+        "Rx",
+    ];
+    for width in [80, 140] {
+        let mut app = app_with(Tab::Transports, data.clone());
+        app.table_states
+            .entry(Tab::Transports)
+            .or_default()
+            .select(Some(0));
+        let buf = testkit::render(width, 10, |frame, area| {
+            super::transports::draw(frame, &mut app, area);
+        });
+        let header = row_with(&buf, "Instance");
+        assert_eq!(residue(&header, &headers), "", "{width}: {header:?}");
+        for (needle, values) in [
+            ("udp", &["udp", "0.0.0.0:2121", "up", "3.46G"][..]),
+            ("tor(", &["tor(socks5)", "up", "-"][..]),
+            ("ethernet", &["ethernet", "lan", "br-lan", "up", "-"][..]),
+        ] {
+            let row = row_with(&buf, needle);
+            assert_eq!(residue(&row, values), "", "{width}: {row:?}");
+        }
+    }
+}
+
+/// Peers' LQI and Sessions' SQI columns are six cells, so two decimals at
+/// 1000 or more lost the last digit without showing it (2100.75 read as
+/// `2100.7`). A value that large is shown rounded to a whole number.
+#[test]
+fn lqi_and_sqi_columns_show_a_value_past_1000_rounded_rather_than_cut() {
+    let peers = peers_at(140, extreme_peers());
+    let row = row_with(&peers, "alice");
+    assert!(!row.contains("2100.7"), "LQI cut: {row:?}");
+    let col_of =
+        |buf: &ratatui::buffer::Buffer, needle: &str| testkit::find(buf, needle).map(|(x, _)| x);
+    assert_eq!(col_of(&peers, "LQI"), col_of(&peers, "2101"));
+    // bob's LQI is exactly 1000: past the threshold, so whole.
+    assert!(row_with(&peers, "bob").contains(" 1000 "));
+
+    let sessions = sessions_at(140);
+    let row = row_with(&sessions, "alice");
+    assert!(!row.contains("2100.7"), "SQI cut: {row:?}");
+    assert_eq!(col_of(&sessions, "SQI"), col_of(&sessions, "2101"));
+}
+
+/// The NAT mapping a gateway detail test selects: a full npub DNS name, a
+/// full mesh address, a year-old mapping last referenced a year ago.
+fn long_mapping() -> serde_json::Value {
+    json!({
+        "virtual_ip": "100.64.255.254",
+        "dns_name": "npub1sx42mj99aql52aklsg70y2jmr95u7uz2p40k769aw46ppjv302kqkhmu5r.fips",
+        "mesh_addr": "fd12:3456:789a:bcde:f012:3456:789a:bcde",
+        "node_addr": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "state": "Active", "sessions": 123456, "age_secs": 31_536_000,
+        "last_ref_secs": 31_536_000, "used": true
+    })
+}
+
+/// An app on the Gateway tab with two mappings, its first selected and its
+/// detail open.
+fn gateway_detail_app() -> crate::app::App {
+    let mut app = app_with(
+        Tab::Gateway,
+        json!({ "pool_total": 65534, "pool_allocated": 2, "nat_mappings": 2 }),
+    );
+    app.gateway_running = true;
+    let mut other = long_mapping();
+    other["virtual_ip"] = json!("100.64.0.1");
+    app.gateway_mappings = Some(json!({ "mappings": [long_mapping(), other] }));
+    app.table_states
+        .entry(Tab::Gateway)
+        .or_default()
+        .select(Some(0));
+    app.detail_view = Some(crate::app::DetailView { scroll: 0 });
+    app
+}
+
+/// The Gateway tab at `width` columns with its first mapping selected and
+/// its detail open.
+fn gateway_detail_at(width: u16) -> ratatui::buffer::Buffer {
+    let mut app = gateway_detail_app();
+    testkit::render(width, 50, |frame, area| {
+        super::gateway::draw(frame, &mut app, area);
+    })
+}
+
+/// The lines of the mapping detail for `long_mapping`, each of which must
+/// show whole.
+fn gateway_detail_lines() -> Vec<String> {
+    let m = long_mapping();
+    vec![
+        "Virtual IP: 100.64.255.254".to_string(),
+        m["dns_name"].as_str().unwrap().to_string(),
+        format!("Mesh Addr: {}", m["mesh_addr"].as_str().unwrap()),
+        format!("Node Addr: {}", m["node_addr"].as_str().unwrap()),
+        "State: Active".to_string(),
+        "Used: yes".to_string(),
+        "Sessions: 123456".to_string(),
+        "Age: 365d 0h 0m 0s".to_string(),
+        "Last Ref: 365d 0h 0m 0s ago".to_string(),
+    ]
+}
+
+/// Enter on a NAT mapping opens a detail pane showing every field of the
+/// mapping whole, beside the table on a wide terminal and under it on an
+/// 80-column one. It drew nothing before.
+#[test]
+fn gateway_detail_shows_every_field_of_the_mapping_whole() {
+    for width in [80, 140] {
+        let buf = gateway_detail_at(width);
+        assert!(testkit::contains_row(&buf, "Mapping Detail"), "{width}");
+        for line in gateway_detail_lines() {
+            assert!(
+                testkit::contains_row(&buf, &line),
+                "{width}: {line:?} missing:\n{}",
+                testkit::grid(&buf)
+            );
+        }
+    }
+}
+
+/// The mapping table keeps whole values: `Last Ref` read `31536000s ag`.
+#[test]
+fn gateway_last_ref_column_is_not_cut() {
+    let mut app = app_with(Tab::Gateway, json!({ "pool_total": 10 }));
+    app.gateway_running = true;
+    app.gateway_mappings = Some(json!({ "mappings": [long_mapping()] }));
+    let buf = testkit::render(140, 30, |frame, area| {
+        super::gateway::draw(frame, &mut app, area);
+    });
+    let row = row_with(&buf, "100.64.255.254");
+    assert!(row.contains("365d 0h ago"), "{row:?}");
+}
+
+/// On a short terminal the whole screen still shows every field of the
+/// selected mapping without scrolling: the summary gives up its rows to the
+/// detail. At 80x24 the detail stacked under the table showed only the
+/// virtual IP before.
+#[test]
+fn gateway_detail_shows_every_field_unscrolled_on_a_short_terminal() {
+    for (width, height) in [(80, 24), (100, 30), (120, 24)] {
+        let mut app = gateway_detail_app();
+        let buf = testkit::render(width, height, |frame, _| super::draw(frame, &mut app));
+        for line in gateway_detail_lines() {
+            assert!(
+                testkit::contains_row(&buf, &line),
+                "{width}x{height}: {line:?} missing:\n{}",
+                testkit::grid(&buf)
+            );
+        }
+        assert!(
+            testkit::contains_row(&buf, "\u{25b6} 100.64.255.254"),
+            "{width}x{height}: the selected mapping's table row:\n{}",
+            testkit::grid(&buf)
+        );
+    }
+}
+
+/// A tall terminal keeps the summary above the table and the detail.
+#[test]
+fn gateway_detail_keeps_the_summary_on_a_tall_terminal() {
+    for width in [80, 140] {
+        let mut app = gateway_detail_app();
+        let buf = testkit::render(width, 50, |frame, _| super::draw(frame, &mut app));
+        assert!(
+            testkit::contains_row(&buf, "Pool Utilization"),
+            "{width}:\n{}",
+            testkit::grid(&buf)
+        );
+        assert!(testkit::contains_row(&buf, "Mapping Detail"), "{width}");
+    }
+}
+
+/// The Sessions column goes through `format_count`, as the README asks of a
+/// counter in a table column: the u64 maximum read `1844674407` before.
+#[test]
+fn gateway_sessions_column_holds_any_count() {
+    let mut app = app_with(Tab::Gateway, json!({ "pool_total": 10 }));
+    app.gateway_running = true;
+    let mut m = long_mapping();
+    m["sessions"] = json!(u64::MAX);
+    app.gateway_mappings = Some(json!({ "mappings": [m] }));
+    let buf = testkit::render(140, 30, |frame, area| {
+        super::gateway::draw(frame, &mut app, area);
+    });
+    let row = row_with(&buf, "100.64.255.254");
+    assert!(!row.contains("1844674407"), "{row:?}");
+    assert!(
+        row.contains(&format!(" {} ", super::helpers::format_count(u64::MAX))),
+        "{row:?}"
+    );
+}
+
+/// A path's state in the Npub column is cut with an ellipsis like the
+/// label and address beside it: `probing,remote,backup` read
+/// `probing,remote,backu` at 140 and 200 columns.
+#[test]
+fn peers_path_state_in_the_npub_column_is_cut_with_an_ellipsis() {
+    let mut backup = path_entry(2, "wifi", "udp", "10.0.1.2:2121", "probing", false, None);
+    backup["remote_active"] = json!(true);
+    backup["role"] = json!("backup");
+    let data = json!({
+        "peers": [{
+            "display_name": "alice", "npub": "npub1alice",
+            "is_parent": false, "is_child": false,
+            "transport_type": "udp", "transport_addr": "10.0.0.2:2121",
+            "paths": [
+                path_entry(1, "cable", "udp", "10.0.0.2:2121", "live", true, Some(12)),
+                backup
+            ]
+        }]
+    });
+    for width in [140, 200] {
+        let buf = peers_at(width, data.clone());
+        let row = row_with(&buf, "\u{2514}\u{2500} wifi");
+        let at = row.find("probing").expect("state shown");
+        let cell = row[at..].split(' ').next().unwrap();
+        assert!(
+            cell == "probing,remote,backup" || cell.ends_with('\u{2026}'),
+            "{width}: state cut mid-word: {row:?}"
+        );
+    }
 }

@@ -15,6 +15,11 @@ docker compose -f testing/boringtun/docker-compose.yml down
 The generated WireGuard key material is written under
 `testing/boringtun/generated/` and is ignored by git.
 
+The image builds `boringtun-cli` from a pinned Cloudflare commit,
+`BORINGTUN_COMMIT` in the `Dockerfile`, so repeated runs measure the same code.
+To measure another commit, pass `--build-arg BORINGTUN_COMMIT=<full sha>` to
+`docker build`.
+
 For FIPS-to-FIPS revision comparisons, use the static topology comparison
 script:
 

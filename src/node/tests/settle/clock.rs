@@ -25,7 +25,7 @@ use super::super::rekey_parity::{deliver, heartbeat, linked_pair};
 use super::super::spanning_tree::{TestNode, cleanup_nodes};
 use super::super::*;
 use super::{loopback_node, restart_dial, tap, with_path};
-use crate::transport::TransportId;
+use fips_core::transport::TransportId;
 
 /// Step the wall clock `Node::now_ms` reads forward by `ms`, on this thread.
 fn step_wall(ms: i64) {

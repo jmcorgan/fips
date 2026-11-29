@@ -216,8 +216,10 @@ def generate_node_config(
 ) -> str:
     """Generate a complete FIPS config YAML for one node.
 
-    If ephemeral is True, the nsec is omitted from the config so the
-    daemon generates a fresh keypair on each restart.
+    The node's secret key is not in the config: ``write_configs`` puts it
+    in a key file beside it. If ephemeral is True, ``persistent`` is
+    dropped as well, so the daemon generates a fresh keypair on each
+    restart; such a node gets no key file.
     """
     template = _load_template()
     node = topology.nodes[node_id]
@@ -227,14 +229,14 @@ def generate_node_config(
     config = config.replace("{{NODE_NAME}}", node_id.upper())
     config = config.replace("{{TOPOLOGY}}", "sim")
     config = config.replace("{{NPUB}}", node.npub)
-    config = config.replace("{{NSEC}}", node.nsec)
     config = config.replace("{{PEERS}}", peers_yaml)
 
-    # Ephemeral nodes: remove nsec so daemon generates fresh keys on restart
+    # Ephemeral nodes: not persistent, so the daemon generates fresh keys on
+    # restart
     if ephemeral:
         parsed = yaml.safe_load(config)
         identity = parsed.get("node", {}).get("identity", {})
-        identity.pop("nsec", None)
+        identity.pop("persistent", None)
         config = yaml.dump(parsed, default_flow_style=False, sort_keys=False)
 
     # Determine which transports this node participates in
@@ -298,7 +300,12 @@ def write_configs(
     ephemeral_nodes: set[str] | None = None,
     transport_overrides: dict | None = None,
 ):
-    """Write all node configs and npubs.env to the output directory."""
+    """Write all node configs and npubs.env to the output directory.
+
+    Each node not in ``ephemeral_nodes`` also gets ``<node>.key``, mode 0600,
+    holding its secret key; the compose file mounts it as the node's
+    ``/etc/fips/fips.key``.
+    """
     os.makedirs(output_dir, exist_ok=True)
     ephemeral_nodes = ephemeral_nodes or set()
 
@@ -312,6 +319,15 @@ def write_configs(
         path = os.path.join(output_dir, f"{node_id}.yaml")
         with open(path, "w") as f:
             f.write(config)
+        key_path = os.path.join(output_dir, f"{node_id}.key")
+        if node_id in ephemeral_nodes:
+            if os.path.lexists(key_path):
+                os.remove(key_path)
+        else:
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(topology.nodes[node_id].nsec + "\n")
 
     env_path = os.path.join(output_dir, "npubs.env")
     with open(env_path, "w") as f:

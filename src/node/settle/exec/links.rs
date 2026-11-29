@@ -11,15 +11,15 @@
 //! follow. The live audit holds the records to each held link's bundle.
 
 use super::super::links::pair;
-use crate::NodeAddr;
 use crate::identity::OsEntropy;
 use crate::node::{AddrKey, Node};
 use crate::peer::{LinkProfile, PeerBundle, PeerClock, PeerInstant, UdpSlot};
 use crate::proto::settle::input::Input;
 use crate::proto::settle::join::{self, Event, Joined, Step, join};
 use crate::proto::settle::links::{LinkNo, Proven};
-use crate::transport::LinkId;
+use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Outputs, PathRef};
+use fips_core::transport::LinkId;
 
 /// What the core's join says of one step of a link's bundle: each output,
 /// and after it the core input it stands for, if any.

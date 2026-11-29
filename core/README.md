@@ -7,39 +7,43 @@ Linux daemon, an Android app and a microcontroller, with each host
 supplying its own I/O around it.
 
 The crate is a workspace member next to the root `fips` package. Code
-moves in from the root crate one module at a time. So far it holds:
+moves in from the root crate one module at a time. The root crate
+re-exports this crate whole, as `pub use fips_core;`, and no item of it at
+any other path: each type below has one public home, its path here, which
+a user of the `fips` library names as `fips_core::...` or
+`fips::fips_core::...`. So far it holds:
 
 - the identity types: `Identity`, which holds the node's keypair and
   signs, `NodeAddr`, `Ipv6Address`, `PeerIdentity`, the authentication
   challenge and response, the npub and nsec encodings and
-  `IdentityError`, re-exported by the root crate under
-  `fips::identity`;
-- the coordinate cache, `CoordCache`, re-exported under `fips::cache`;
+  `IdentityError`; the root crate's `fips::Identity` and
+  `fips::AuthChallenge` are aliases over its `OsEntropy`;
+- the coordinate cache, `CoordCache`, with an alias over `OsEntropy` as
+  `fips::cache::CoordCache`;
 - `EntropySource`, the trait through which the host supplies random
   bytes;
 - `time::Clock` and `time::Instant`, the traits through which the host
   supplies the time, with `Duration` from `core::time` and two helpers
   over them, `time::deadline` and `time::backoff`;
 - the transport value types: `TransportId`, `LinkId`, `LinkDirection`,
-  `TransportAddr` and `LinkStats`, re-exported under `fips::transport`.
-  The transports themselves stay in the root crate;
+  `TransportAddr` and `LinkStats`. The transports themselves stay in the
+  root crate;
 - `SessionIndex`, its random allocator `IndexAllocator` and
-  `IndexError`, re-exported under `fips::utils::index`, where
-  `IndexAllocator` is an alias over `OsEntropy`;
+  `IndexError`; the root crate's `utils::index::IndexAllocator` is an
+  alias over `OsEntropy`;
 - `utils::onlink::OnLinkPrefixes`, the set of this node's interface
-  prefixes, and `read_suspect`, re-exported under `fips::utils::onlink`.
-  Reading the set from the system stays in the root crate, as
-  `fips::utils::onlink::read_system`;
+  prefixes, and `read_suspect`. Reading the set from the system stays in
+  the root crate, as `fips::utils::onlink::read_system`;
 - the rate limiters (`node::rate_limit`) and the stats history
-  (`node::stats_history`), generic over `time::Clock` and re-exported
-  under the root crate's `node::rate_limit` and `node::stats_history`
-  with aliases over its `HostClock`;
+  (`node::stats_history`), generic over `time::Clock`, with crate-private
+  aliases over the root crate's `HostClock` in its `node::rate_limit` and
+  `node::stats_history`;
 - Noise: the XX handshake, the transport sessions, the replay
   window, the cipher state and the AEAD under it, with the handshake
-  message sizes. All but the AEAD are re-exported under `fips::noise`;
-  the root crate meets `AeadKey` only as the type the sessions' key
-  hand-outs return, and in the compile-time tie that pins that type to
-  `ring`;
+  message sizes. The root crate's `fips::noise::HandshakeState` is an
+  alias over `OsEntropy`; that crate meets `AeadKey` only as the type the
+  sessions' key hand-outs return, and in the compile-time tie that pins
+  that type to `ring`;
 - the multipath path set, `proto::path::PathSet`, generic over the
   instant type and over a driver slot each path carries; the root
   crate's aliases fix them over `HostClock`'s instant and its UDP slot.
@@ -47,18 +51,29 @@ moves in from the root crate one module at a time. So far it holds:
   generic over the clock, the entropy source and the driver slot, which
   holds the candidates the host reports for the peer, learns whether
   the peer implements multipath by capability probes, chooses the
-  link's active path, and holds the link's cost across a change of it;
-  nothing calls it yet;
+  link's active path, and holds the link's cost across a change of it.
+  Each active peer in the root crate may hold one, as `peer::PeerBundle`,
+  fixed over its `HostClock`, `OsEntropy` and UDP slot;
 - the protocol itself, `proto`: the wire codecs and sans-IO state
   machines of every layer (link, session, spanning tree, bloom filters,
   routing, lookups, metrics, probes). The root crate reaches it as
-  `crate::proto` and re-exports its public types at its crate root.
+  `crate::proto`, a crate-private name; its public types are named by
+  their `fips_core::proto` paths.
   `proto::rekey`, the key-rotation machine both layers share, and its
   two production profiles, `proto::fmp::rekey` and `proto::fsp::rekey`
   (both Noise XX on this line), are hidden from the docs. The root
   crate's session table holds every session in a machine on the session
-  profile, from its first handshake on, and each active peer holds its
-  link's sessions in a machine on the link profile.
+  profile, from its first handshake on, and each active link peer holds
+  its link in one on the link profile, as `peer::LinkRekey`;
+- peer settlement, `proto::settle`: the link records, restart gates and
+  handshake legs, the table of judgements over them that decides how
+  crossed dials, restarts and rekeys settle on one session on one link,
+  and `join`, which joins a peer's rekey machine and path bundle to it.
+  It is hidden from the docs and compiled in every build; the root
+  crate's node holds the table as `node::settle::Core`;
+- `faults`, the mutation switches read from the `FIPS_NODE_FAULTS`
+  environment variable, compiled only for tests and under the
+  `test-hooks` feature and hidden from the docs.
 
 ## What belongs here
 
@@ -121,8 +136,7 @@ random source. Code that needs random bytes or a nonce takes them from
 its caller, or takes the host's source as a type parameter bounded by
 `entropy::EntropySource`, as `Identity<E>`, `AuthChallenge<E>`,
 `CoordCache<E>`, `HandshakeState<E>` and `IndexAllocator<E>` do. The
-host fixes the parameter once, in a type alias at the path its callers
-already use:
+host fixes the parameter once, in a type alias:
 the root crate's `fips::identity::Identity`, for example, is
 `Identity<OsEntropy>`, and `OsEntropy` is `rand`'s thread-local
 generator. The source must be cryptographically secure; keys derived
@@ -146,12 +160,17 @@ observability and I/O belong to the host.
 shared, lazily built value is unavoidable, `once_cell::race::OnceBox`
 works without `std`. Test builds are the exception, where `std` is
 linked (see Tests): code compiled only for tests keeps such state in
-several places, with `thread_local!` and one `OnceLock`. Among them,
-`noise/handshake.rs` keeps a `thread_local!` DH counter that tests
-read through `noise::dh_ops`. It is the only such state also compiled
-under `feature = "test-hooks"`, so the root crate's tests can read it,
-and it is per thread so that tests running in parallel do not count
-each other's DHs.
+several places, with `thread_local!` and `std::sync::OnceLock`. Two such
+globals are also compiled under `feature = "test-hooks"`, so the root
+crate's tests can reach them. `noise/handshake.rs` keeps a
+`thread_local!` DH counter that tests read through `noise::dh_ops`; it
+is per thread so that tests running in parallel do not count each
+other's DHs. `faults.rs` keeps the process-wide set of mutation switches
+in a `OnceLock`, read once from the `FIPS_NODE_FAULTS` environment
+variable. One process-wide counter is compiled into every non-test
+build: `proto/rekey/lease.rs` counts leases dropped without being
+released in a `static` `AtomicUsize`, which test builds replace with a
+per-thread counter.
 
 **No 64-bit std atomics.** `AtomicU64` and `AtomicI64` from
 `core::sync::atomic` do not exist on the 32-bit MIPS targets the
@@ -243,9 +262,11 @@ clock.
   part of a file belongs here, cut it in a commit of its own, as
   `SessionIndex` and the Noise sizes were, and keep the file moves pure
   renames.
-- Leave a re-export at the old path in the root crate
-  (`pub use fips_core::...;`), so existing `crate::...` imports keep
-  resolving and the move changes no caller.
+- Move the root crate's callers to the `fips_core::...` path in the same
+  change, and leave no public re-export at the old path: each core type
+  has one public home, reached by library users through the root's
+  `pub use fips_core;`. A move that changes a public path is a library
+  break and goes in the embedder migration guide for its release.
 - Items the root crate still reaches become `pub`. A module whose whole
   surface the root drives, such as `proto`, stays documented, and
   trimming that surface is later work: hiding a module the root drives
@@ -294,6 +315,7 @@ cargo clippy -p fips-core --lib -- -D warnings
 cargo clippy -p fips-core --all-targets -- -D warnings
 cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings
 cargo test -p fips-core --features slow-tests
+RUSTDOCFLAGS='-D warnings' cargo doc -p fips-core --no-deps
 ```
 
 The first lints the library with only the features its
@@ -301,17 +323,18 @@ The first lints the library with only the features its
 in doing so gives the library the dev-dependencies' features, so code
 that needs `secp256k1`'s `rand` or `std` passes it; the first does
 not. The third lints the slow test suites the `slow-tests` feature
-gates (the rekey interleaving explorer and guard-switch meta-test, and
-the path module's day with a deployed peer and hour of the two-node
-simulator). Every platform's ordinary test run skips them; GitHub CI's
-Linux job runs them on every push, and local CI with `--slow-tests`.
-Run all four before sending a change here. The repository guards in
-`testing/` (atomics, comment references, log strings) scan `core/src/`
-as well as `src/`.
+gates; the comment on that feature in `core/Cargo.toml` lists them.
+Every platform's ordinary test run skips them; GitHub CI's Linux job
+runs them on every push, and local CI with `--slow-tests` or at tiers
+2 and 3 (but not in a single `--part` of tier 3). The fifth builds the docs with warnings denied, so a broken
+intra-doc link fails it. Run all five before sending a change here. The
+repository guards in `testing/` (atomics, comment references, log
+strings) scan `core/src/` as well as `src/`.
 
-Settlement has no explorer: its exhaustive searches of the named
-starts were retired, and no test, here or in the root crate, runs one.
-Whether such a search returns is an open decision.
+Settlement's explorer runs only short searches, for its replay and
+digest checks: its exhaustive searches of the named starts were
+retired, and no test, here or in the root crate, runs one. Whether such
+a search returns is an open decision.
 
 These checks run on the host, where `std` exists, so they cannot catch
 a dependency that links it. A separate build of the library for two
@@ -323,8 +346,10 @@ targets with no `std` at all, `thumbv7em-none-eabihf` (Cortex-M4F) and
 testing/build-core-baremetal.sh
 ```
 
-GitHub CI runs it on every push. Local CI runs it only when asked for,
-with `testing/ci-local.sh --baremetal` or `FIPS_CI_BAREMETAL=1` in the
+GitHub CI runs it on every push. Local CI runs it in every `--tier`
+run except a single `--part` of tier 3, and otherwise only when asked
+for, with
+`testing/ci-local.sh --baremetal` or `FIPS_CI_BAREMETAL=1` in the
 environment, because of the prerequisites below; a landing or merge-up
 on a trunk path runs it explicitly.
 

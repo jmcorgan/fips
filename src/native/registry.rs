@@ -13,7 +13,9 @@
 //! exists, the real FSP receive path. The one thing it draws from outside is
 //! where an ephemeral port search starts, which comes from the thread RNG.
 
-use crate::identity::NodeAddr;
+use crate::time::HostInstant;
+use fips_core::identity::NodeAddr;
+use fips_core::time::Instant as _;
 use rand::RngExt;
 use secp256k1::XOnlyPublicKey;
 use std::collections::HashMap;
@@ -190,10 +192,10 @@ struct Flow {
     pubkey: XOnlyPublicKey,
     /// Where its datagrams go.
     sink: Sender<Datagram>,
-    /// When the client took it, in milliseconds. A pending flow already
-    /// records its announcement time; an established one needs its own, or an
-    /// observer cannot tell a flow opened an hour ago from one opened just now.
-    at: u64,
+    /// When the client took it. A pending flow already records its
+    /// announcement time; an established one needs its own, or an observer
+    /// cannot tell a flow opened an hour ago from one opened just now.
+    at: HostInstant,
     /// Whether a peer opened it by arriving at a listener, as opposed to a
     /// local client connecting out. Only inbound flows count against a peer's
     /// share.
@@ -210,8 +212,8 @@ struct Pending {
     /// Datagrams held until the client accepts, so the first message from a new
     /// peer is not lost to the accept round trip.
     held: Vec<Datagram>,
-    /// When the arrival was announced, in milliseconds.
-    at: u64,
+    /// When the arrival was announced.
+    at: HostInstant,
 }
 
 /// One flow as an observer sees it.
@@ -234,8 +236,8 @@ pub struct FlowView {
     /// for whoever accepts it, or what an established flow's client has not yet
     /// read off its descriptor.
     pub queued: usize,
-    /// When it was opened, accepted, or announced, in milliseconds.
-    pub at: u64,
+    /// When it was opened, accepted, or announced.
+    pub at: HostInstant,
 }
 
 /// One listener as an observer sees it.
@@ -385,7 +387,7 @@ impl Registry {
         remote: u16,
         local: Option<u16>,
         sink: Sender<Datagram>,
-        now: u64,
+        now: HostInstant,
     ) -> Result<(u16, u64), RegistryError> {
         check_bindable(remote)?;
         if self.flow_count() >= self.limits.max_flows {
@@ -474,7 +476,7 @@ impl Registry {
         pubkey: XOnlyPublicKey,
         src: u16,
         dst: u16,
-        now: u64,
+        now: HostInstant,
     ) -> Delivery<'_> {
         let key = FlowKey {
             peer,
@@ -580,7 +582,7 @@ impl Registry {
         &mut self,
         flow: u64,
         sink: Sender<Datagram>,
-        now: u64,
+        now: HostInstant,
     ) -> Result<(FlowKey, XOnlyPublicKey, Vec<Datagram>), RegistryError> {
         let entry = self
             .pending
@@ -662,12 +664,12 @@ impl Registry {
     /// closes is a task hop rather than a client round trip, so a non-zero
     /// count means the daemon could not complete an arrival and is worth
     /// alerting on.
-    pub fn expire(&mut self, now: u64) -> Vec<u64> {
-        let deadline = PENDING_DEADLINE_MS;
+    pub fn expire(&mut self, now: HostInstant) -> Vec<u64> {
+        let deadline = std::time::Duration::from_millis(PENDING_DEADLINE_MS);
         let expired: Vec<u64> = self
             .pending
             .iter()
-            .filter(|(_, entry)| now.saturating_sub(entry.at) >= deadline)
+            .filter(|(_, entry)| now.saturating_duration_since(entry.at) >= deadline)
             .map(|(id, _)| *id)
             .collect();
         for flow in &expired {
@@ -692,6 +694,7 @@ mod share_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) use crate::time::{HostClock, at};
     use tokio::sync::mpsc;
 
     pub(super) fn limits() -> Limits {
@@ -740,7 +743,7 @@ mod tests {
         let (tx, _rx) = sink();
         assert_eq!(
             registry
-                .connect(key(1), 5000, Some(4242), tx, 0)
+                .connect(key(1), 5000, Some(4242), tx, at::<HostClock>(0))
                 .unwrap_err(),
             RegistryError::PortTaken(4242)
         );
@@ -763,7 +766,9 @@ mod tests {
     fn releasing_a_flow_frees_its_port() {
         let mut registry = Registry::new(limits());
         let (tx, _rx) = sink();
-        let (port, _id) = registry.connect(key(1), 5000, Some(4242), tx, 0).unwrap();
+        let (port, _id) = registry
+            .connect(key(1), 5000, Some(4242), tx, at::<HostClock>(0))
+            .unwrap();
         assert_eq!(port, 4242);
         assert_eq!(registry.port_count(), 1);
 
@@ -785,7 +790,9 @@ mod tests {
         let mut seen = Vec::new();
         for _ in 0..4 {
             let (tx, _rx) = sink();
-            let (port, _id) = registry.connect(key(1), 5000, None, tx, 0).unwrap();
+            let (port, _id) = registry
+                .connect(key(1), 5000, None, tx, at::<HostClock>(0))
+                .unwrap();
             assert!(port >= PORT_EPHEMERAL_MIN, "got {port}");
             assert!(!seen.contains(&port), "port {port} handed out twice");
             seen.push(port);
@@ -800,16 +807,16 @@ mod tests {
 
         // Announce a peer, accept it, then send again: the second datagram must
         // reach the flow rather than announce the same peer twice.
-        let delivery = registry.deliver(peer(7), key(7), 5000, 4242, 0);
+        let delivery = registry.deliver(peer(7), key(7), 5000, 4242, at::<HostClock>(0));
         let flow = match delivery {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
         let (tx, _rx) = sink();
-        registry.accept(flow, tx, 0).unwrap();
+        registry.accept(flow, tx, at::<HostClock>(0)).unwrap();
 
         assert!(matches!(
-            registry.deliver(peer(7), key(7), 5000, 4242, 0),
+            registry.deliver(peer(7), key(7), 5000, 4242, at::<HostClock>(0)),
             Delivery::Flow(_)
         ));
     }
@@ -822,12 +829,12 @@ mod tests {
         let (arrival_tx, _arrival_rx) = arrivals();
         registry.listen(Some(4242), arrival_tx).unwrap();
 
-        let flow = match registry.deliver(peer(7), key(7), 5000, 4242, 0) {
+        let flow = match registry.deliver(peer(7), key(7), 5000, 4242, at::<HostClock>(0)) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
         let (tx, rx) = sink();
-        registry.accept(flow, tx, 0).unwrap();
+        registry.accept(flow, tx, at::<HostClock>(0)).unwrap();
 
         registry.release_listener(4242);
         (registry, rx)
@@ -847,7 +854,7 @@ mod tests {
         // new listener, which is what keeps two clients' traffic apart.
         assert!(
             matches!(
-                registry.deliver(peer(7), key(7), 5000, 4242, 0),
+                registry.deliver(peer(7), key(7), 5000, 4242, at::<HostClock>(0)),
                 Delivery::Flow(_)
             ),
             "the surviving flow's key must outrank the new listener's port"
@@ -855,7 +862,7 @@ mod tests {
 
         // And a peer that is new to the port reaches the new listener.
         assert!(matches!(
-            registry.deliver(peer(8), key(8), 5001, 4242, 0),
+            registry.deliver(peer(8), key(8), 5001, 4242, at::<HostClock>(0)),
             Delivery::Arrived(_, _)
         ));
     }
@@ -872,7 +879,7 @@ mod tests {
         let (tx, _rx) = sink();
         assert_eq!(
             registry
-                .connect(key(7), 5000, Some(4242), tx, 0)
+                .connect(key(7), 5000, Some(4242), tx, at::<HostClock>(0))
                 .unwrap_err(),
             RegistryError::FlowTaken {
                 local: 4242,
@@ -883,7 +890,7 @@ mod tests {
 
         // The refusal claimed nothing, and the flow it protected still works.
         assert_eq!(registry.port_count(), 0);
-        match registry.deliver(peer(7), key(7), 5000, 4242, 0) {
+        match registry.deliver(peer(7), key(7), 5000, 4242, at::<HostClock>(0)) {
             Delivery::Flow(sink) => sink.try_send(b"still mine".to_vec()).unwrap(),
             other => panic!("expected the surviving flow, got {other:?}"),
         }
@@ -896,11 +903,11 @@ mod tests {
         let (arrival_tx, _arrival_rx) = arrivals();
         registry.listen(Some(4242), arrival_tx).unwrap();
 
-        let first = match registry.deliver(peer(1), key(1), 5000, 4242, 0) {
+        let first = match registry.deliver(peer(1), key(1), 5000, 4242, at::<HostClock>(0)) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
-        let second = match registry.deliver(peer(2), key(2), 5000, 4242, 0) {
+        let second = match registry.deliver(peer(2), key(2), 5000, 4242, at::<HostClock>(0)) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
@@ -911,7 +918,7 @@ mod tests {
     fn an_unowned_port_drops() {
         let mut registry = Registry::new(limits());
         assert!(matches!(
-            registry.deliver(peer(1), key(1), 5000, 9999, 0),
+            registry.deliver(peer(1), key(1), 5000, 9999, at::<HostClock>(0)),
             Delivery::Drop(DropCause::NoPort)
         ));
     }
@@ -926,12 +933,12 @@ mod tests {
         // an unaccepting client would let any peer grow the node's memory.
         for byte in 1..=2 {
             assert!(matches!(
-                registry.deliver(peer(byte), key(byte), 5000, 4242, 0),
+                registry.deliver(peer(byte), key(byte), 5000, 4242, at::<HostClock>(0)),
                 Delivery::Arrived(_, _)
             ));
         }
         assert!(matches!(
-            registry.deliver(peer(3), key(3), 5000, 4242, 0),
+            registry.deliver(peer(3), key(3), 5000, 4242, at::<HostClock>(0)),
             Delivery::Drop(DropCause::BacklogFull)
         ));
     }
@@ -942,14 +949,14 @@ mod tests {
         let (arrival_tx, _arrival_rx) = arrivals();
         registry.listen(Some(4242), arrival_tx).unwrap();
 
-        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, 0) {
+        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, at::<HostClock>(0)) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
         assert!(registry.hold(flow, b"first".to_vec()));
 
         let (tx, _rx) = sink();
-        let (flow_key, pubkey, held) = registry.accept(flow, tx, 0).unwrap();
+        let (flow_key, pubkey, held) = registry.accept(flow, tx, at::<HostClock>(0)).unwrap();
         assert_eq!(flow_key.peer, peer(1));
         assert_eq!(
             pubkey,
@@ -964,7 +971,7 @@ mod tests {
         let mut registry = Registry::new(limits());
         let (arrival_tx, _arrival_rx) = arrivals();
         registry.listen(Some(4242), arrival_tx).unwrap();
-        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, 0) {
+        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, at::<HostClock>(0)) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
@@ -981,7 +988,7 @@ mod tests {
         let (arrival_tx, _arrival_rx) = arrivals();
         registry.listen(Some(4242), arrival_tx).unwrap();
 
-        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, 0) {
+        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, at::<HostClock>(0)) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
@@ -998,7 +1005,7 @@ mod tests {
         let mut registry = Registry::new(limits());
         let (arrival_tx, _arrival_rx) = arrivals();
         registry.listen(Some(4242), arrival_tx).unwrap();
-        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, 1_000) {
+        let flow = match registry.deliver(peer(1), key(1), 5000, 4242, at::<HostClock>(1_000)) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
@@ -1006,8 +1013,15 @@ mod tests {
         // One millisecond short of the deadline, nothing expires. The healthy
         // path matters as much as the guard: an expiry that fired early would
         // discard flows a client was about to accept.
-        assert!(registry.expire(1_000 + PENDING_DEADLINE_MS - 1).is_empty());
-        assert_eq!(registry.expire(1_000 + PENDING_DEADLINE_MS), vec![flow]);
+        assert!(
+            registry
+                .expire(at::<HostClock>(1_000 + PENDING_DEADLINE_MS - 1))
+                .is_empty()
+        );
+        assert_eq!(
+            registry.expire(at::<HostClock>(1_000 + PENDING_DEADLINE_MS)),
+            vec![flow]
+        );
         assert_eq!(registry.flow_count(), 0);
     }
 
@@ -1016,7 +1030,7 @@ mod tests {
         let mut registry = Registry::new(limits());
         let (arrival_tx, _arrival_rx) = arrivals();
         registry.listen(Some(4242), arrival_tx).unwrap();
-        registry.deliver(peer(1), key(1), 5000, 4242, 0);
+        registry.deliver(peer(1), key(1), 5000, 4242, at::<HostClock>(0));
         assert_eq!(registry.flow_count(), 1);
 
         registry.release_listener(4242);
@@ -1029,11 +1043,15 @@ mod tests {
         let mut registry = Registry::new(limits());
         for _ in 0..limits().max_flows {
             let (tx, _rx) = sink();
-            registry.connect(key(1), 5000, None, tx, 0).unwrap();
+            registry
+                .connect(key(1), 5000, None, tx, at::<HostClock>(0))
+                .unwrap();
         }
         let (tx, _rx) = sink();
         assert_eq!(
-            registry.connect(key(1), 5000, None, tx, 0).unwrap_err(),
+            registry
+                .connect(key(1), 5000, None, tx, at::<HostClock>(0))
+                .unwrap_err(),
             RegistryError::TooManyFlows(limits().max_flows)
         );
     }
@@ -1046,10 +1064,11 @@ mod tests {
 
         let (tx, _rx) = sink();
         let (_port, opened) = registry
-            .connect(key(1), 5000, Some(6000), tx, 1_000)
+            .connect(key(1), 5000, Some(6000), tx, at::<HostClock>(1_000))
             .unwrap();
 
-        let announced = match registry.deliver(peer(2), key(2), 5001, 4242, 2_000) {
+        let announced = match registry.deliver(peer(2), key(2), 5001, 4242, at::<HostClock>(2_000))
+        {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
@@ -1067,7 +1086,7 @@ mod tests {
         assert_eq!(established.key.local, 6000);
         assert_eq!(established.key.remote, 5000);
         assert_eq!(established.queued, 0, "nothing has been delivered to it");
-        assert_eq!(established.at, 1_000);
+        assert_eq!(established.at, at::<HostClock>(1_000));
 
         let pending = views
             .iter()
@@ -1076,21 +1095,23 @@ mod tests {
         assert!(!pending.established);
         assert_eq!(pending.key.peer, peer(2));
         assert_eq!(pending.queued, 1, "the held datagram is queued against it");
-        assert_eq!(pending.at, 2_000);
+        assert_eq!(pending.at, at::<HostClock>(2_000));
     }
 
     #[test]
     fn an_established_flow_reports_the_datagrams_its_client_has_not_read() {
         let mut registry = Registry::new(limits());
         let (tx, _rx) = sink();
-        registry.connect(key(1), 5000, Some(6000), tx, 0).unwrap();
+        registry
+            .connect(key(1), 5000, Some(6000), tx, at::<HostClock>(0))
+            .unwrap();
 
         let flow = FlowKey {
             peer: peer(1),
             remote: 5000,
             local: 6000,
         };
-        match registry.deliver(peer(1), key(1), 5000, 6000, 0) {
+        match registry.deliver(peer(1), key(1), 5000, 6000, at::<HostClock>(0)) {
             Delivery::Flow(sink) => sink.try_send(b"unread".to_vec()).unwrap(),
             other => panic!("expected the established flow, got {other:?}"),
         }
@@ -1117,8 +1138,8 @@ mod tests {
             "ports come out ordered and idle listeners have no backlog"
         );
 
-        registry.deliver(peer(1), key(1), 5000, 4242, 0);
-        registry.deliver(peer(2), key(2), 5000, 4242, 0);
+        registry.deliver(peer(1), key(1), 5000, 4242, at::<HostClock>(0));
+        registry.deliver(peer(2), key(2), 5000, 4242, at::<HostClock>(0));
         assert_eq!(registry.listeners()[0].backlog, 2);
         assert_eq!(registry.listeners()[1].backlog, 0);
     }
@@ -1150,8 +1171,10 @@ mod tests {
         registry.listen(Some(4242), tx).unwrap();
 
         let (tx, _rx) = sink();
-        let (_port, opened) = registry.connect(key(1), 5000, Some(6000), tx, 0).unwrap();
-        let announced = match registry.deliver(peer(2), key(2), 5001, 4242, 0) {
+        let (_port, opened) = registry
+            .connect(key(1), 5000, Some(6000), tx, at::<HostClock>(0))
+            .unwrap();
+        let announced = match registry.deliver(peer(2), key(2), 5001, 4242, at::<HostClock>(0)) {
             Delivery::Arrived(_, arrival) => {
                 assert_eq!(arrival.pubkey, key(2), "the announcement names the peer");
                 arrival.flow

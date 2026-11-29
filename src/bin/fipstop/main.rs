@@ -97,7 +97,22 @@ fn restore_terminal() {
     ratatui::restore();
 }
 
+/// One refresh: ask the sockets for what the active tab shows, then move
+/// its selection back onto the entry it was on, wherever the new replies
+/// put it.
 fn fetch_data(
+    rt: &tokio::runtime::Runtime,
+    client: &ControlClient,
+    adapter: Option<&mut Adapter>,
+    gateway_client: &ControlClient,
+    app: &mut App,
+) {
+    fetch_replies(rt, client, adapter, gateway_client, app);
+    app.follow_selection();
+}
+
+/// Store the replies the active tab needs on `app`.
+fn fetch_replies(
     rt: &tokio::runtime::Runtime,
     client: &ControlClient,
     adapter: Option<&mut Adapter>,
@@ -186,6 +201,11 @@ fn fetch_data(
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("")
                                     .to_string(),
+                                node_addr: p
+                                    .get("node_addr")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
                                 display_name: p
                                     .get("display_name")
                                     .and_then(|v| v.as_str())
@@ -195,6 +215,9 @@ fn fetch_data(
                             .collect()
                     })
                     .unwrap_or_default();
+                // The per-peer query below asks for the peer the index
+                // selects, so it must follow its peer before then.
+                app.follow_graph();
                 if app.graphs_peer_idx >= app.graphs_peers.len().max(1) {
                     app.graphs_peer_idx = 0;
                 }
@@ -518,6 +541,7 @@ fn main() {
                             } else {
                                 app.expanded_transports.insert(tid);
                             }
+                            app.follow_selection();
                         }
                     }
                     (KeyCode::Char('m'), KeyModifiers::NONE) if app.active_tab == Tab::Graphs => {
@@ -546,6 +570,7 @@ fn main() {
                             && let SelectedTreeItem::Transport(tid) = app.selected_tree_item
                         {
                             app.expanded_transports.remove(&tid);
+                            app.follow_selection();
                         }
                     }
                     (KeyCode::Esc, _) => {
@@ -567,11 +592,12 @@ fn main() {
                                     app.expanded_transports.insert(tid);
                                 }
                             }
+                            app.follow_selection();
                         }
                     }
                     (KeyCode::Char('c'), KeyModifiers::NONE) => {
                         if app.active_tab == Tab::Transports {
-                            app.expanded_transports.clear();
+                            app.collapse_transports();
                         }
                     }
                     (KeyCode::Char('g'), KeyModifiers::NONE) => {

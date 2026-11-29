@@ -45,5 +45,6 @@ Unit tests of `src/nostr/machine/adverts/`.
     a `udp:nat` advert without relays, and publishes nothing when there is no
     local advert or advertising is off.
 
-The rules in `adverts/mod.rs` are tested in `src/nostr/tests/mod.rs`, with
-the cache's lapse grace.
+Besides the endpoint rule and the validity horizon tested in `ingest.rs`
+here, the rules in `adverts/mod.rs` are tested in `src/nostr/tests/mod.rs`,
+with the cache's lapse grace.

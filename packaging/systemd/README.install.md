@@ -56,8 +56,10 @@ On first start with persistence enabled, a keypair is auto-generated and saved:
 - `/etc/fips/fips.key` (mode 0600) — secret key
 - `/etc/fips/fips.pub` (mode 0644) — public key (npub)
 
-The same identity is reused on subsequent starts. Alternatively, set
-`node.identity.nsec` to use a specific key.
+The same identity is reused on subsequent starts. To use a specific key,
+write it to `/etc/fips/fips.key` (mode 0600) before the first start. The
+config itself never holds the key: `node.identity.nsec` was removed in
+v0.6.0, and a config that still sets it is refused.
 
 ### 2. Ethernet Transport
 

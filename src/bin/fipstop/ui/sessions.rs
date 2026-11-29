@@ -25,6 +25,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// The stable key of each session row, in display order: its remote
+/// address.
+pub(super) fn row_keys(app: &App) -> Vec<String> {
+    get_sessions(app)
+        .iter()
+        .map(|s| helpers::entry_key(s, &["remote_addr"]))
+        .collect()
+}
+
 fn get_sessions(app: &App) -> Vec<serde_json::Value> {
     app.data
         .get(&Tab::Sessions)
@@ -34,6 +43,40 @@ fn get_sessions(app: &App) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
+/// The table's columns, in order.
+const HEADERS: [&str; 9] = [
+    "Name",
+    "Remote Addr",
+    "State",
+    "Role",
+    "SRTT",
+    "Loss",
+    "SQI",
+    "Path MTU",
+    "Last Activity",
+];
+
+const WIDTHS: [Constraint; 9] = [
+    Constraint::Min(12),    // Name
+    Constraint::Length(13), // Remote Addr (truncated; full form in the detail view)
+    Constraint::Length(13), // State: `awaiting_msg3`
+    Constraint::Length(6),  // Role
+    Constraint::Length(8),  // SRTT
+    Constraint::Length(7),  // Loss
+    Constraint::Length(6),  // SQI: at most six cells (`format_quality`)
+    Constraint::Length(9),  // Path MTU
+    Constraint::Length(14), // Last Activity
+];
+
+/// The order columns are kept in when the table is narrower than all of
+/// them (`helpers::fit_columns`), lowest first. The name and the state
+/// identify the session and are always kept. SQI sums up the session, then
+/// come the metrics it is made of, how long the session has been idle and
+/// its path MTU, which the Performance tab also shows. The role, and the
+/// remote address, which names the same node the name does, are dropped
+/// first; the detail pane shows both.
+const RANKS: [u8; 9] = [0, 7, 0, 6, 2, 3, 1, 5, 4];
+
 fn draw_table(
     frame: &mut Frame,
     app: &mut App,
@@ -41,18 +84,23 @@ fn draw_table(
     sessions: &[serde_json::Value],
     row_count: usize,
 ) {
-    let header = Row::new(vec![
-        Cell::from("Name"),
-        Cell::from("Remote Addr"),
-        Cell::from("State"),
-        Cell::from("Role"),
-        Cell::from("SRTT"),
-        Cell::from("Loss"),
-        Cell::from("SQI"),
-        Cell::from("Path MTU"),
-        Cell::from("Last Activity"),
-    ])
-    .style(
+    let kept = helpers::fit_columns(
+        &WIDTHS,
+        &RANKS,
+        area.width.saturating_sub(helpers::TABLE_CHROME),
+    );
+    let widths = helpers::pick(WIDTHS.to_vec(), &kept);
+    // A name longer than its column is cut with an ellipsis, rather than
+    // clipped without a sign. The selection column is counted only when a
+    // row is selected, as the table counts it.
+    let selected = app
+        .table_states
+        .get(&Tab::Sessions)
+        .and_then(|s| s.selected());
+    let chrome = if selected.is_some() { 4 } else { 2 };
+    let name_width = helpers::column_widths(&widths, area.width.saturating_sub(chrome))[0];
+
+    let header = Row::new(helpers::pick(HEADERS.map(Cell::from).to_vec(), &kept)).style(
         Style::default()
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD),
@@ -71,7 +119,7 @@ fn draw_table(
                 .unwrap_or("-");
             let srtt = helpers::nested_f64(session, "mmp", "srtt_ms", 1);
             let loss = helpers::nested_f64_prefer(session, "mmp", "smoothed_loss", "loss_rate", 3);
-            let sqi = helpers::nested_f64(session, "mmp", "sqi", 2);
+            let sqi = helpers::nested_quality(session, "mmp", "sqi");
             let path_mtu = helpers::nested_u64(session, "mmp", "path_mtu");
             let activity = helpers::format_elapsed_ms(
                 session
@@ -80,31 +128,22 @@ fn draw_table(
                     .unwrap_or(0),
             );
 
-            Row::new(vec![
-                Cell::from(name.to_string()),
-                Cell::from(addr),
-                Cell::from(state_styled(state)),
-                Cell::from(role.to_string()),
-                Cell::from(srtt),
-                Cell::from(loss),
-                Cell::from(sqi),
-                Cell::from(path_mtu),
-                Cell::from(activity),
-            ])
+            Row::new(helpers::pick(
+                vec![
+                    Cell::from(helpers::ellipsize(name, name_width)),
+                    Cell::from(addr),
+                    Cell::from(state_styled(state)),
+                    Cell::from(role.to_string()),
+                    Cell::from(srtt),
+                    Cell::from(loss),
+                    Cell::from(sqi),
+                    Cell::from(path_mtu),
+                    Cell::from(activity),
+                ],
+                &kept,
+            ))
         })
         .collect();
-
-    let widths = [
-        Constraint::Min(12),
-        Constraint::Length(13),
-        Constraint::Length(13),
-        Constraint::Length(6),
-        Constraint::Length(8),
-        Constraint::Length(7),
-        Constraint::Length(6),
-        Constraint::Length(9),
-        Constraint::Length(14),
-    ];
 
     let table = Table::new(rows, widths)
         .header(header)

@@ -11,9 +11,6 @@ pub(crate) mod handshake;
 mod udp_slot;
 
 pub use active::{ActivePeer, ConnectivityState};
-pub use fips_core::proto::path::{
-    Match, Medium, PATH_MAX_PER_PEER, PATH_MAX_PER_TRANSPORT, PathRefused, PathState, Rebind, Roam,
-};
 pub(crate) use udp_slot::UdpSlot;
 
 /// The machine of one link's paths, timed on [`PeerClock`], drawing from the
@@ -31,14 +28,14 @@ pub(crate) type PeerPath = fips_core::proto::path::PeerPath<PeerInstant, UdpSlot
 #[cfg(test)]
 pub(crate) type Admission = fips_core::proto::path::Admission<PeerInstant, UdpSlot>;
 
-use crate::NodeAddr;
 use crate::identity::OsEntropy;
-use crate::transport::{LinkId, TransportAddr, TransportId};
 use crate::utils::index::IndexAllocator;
+use fips_core::identity::NodeAddr;
 use fips_core::proto::fmp::rekey::FmpProfile;
-use fips_core::proto::path::{Class, Facts, Kind, Role};
+use fips_core::proto::path::{Class, Facts, Kind, Medium, Role};
 use fips_core::proto::rekey::{Config, NodeKeys, Output, Outputs, Params, Record, Rekey};
 use fips_core::time::{Clock, Instant};
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -243,9 +240,10 @@ pub enum PeerError {
 
 #[cfg(test)]
 mod tests {
+    use crate::Identity;
     use crate::proto::fmp::PromotionResult;
-    use crate::transport::LinkId;
-    use crate::{Identity, PeerIdentity};
+    use fips_core::identity::PeerIdentity;
+    use fips_core::transport::LinkId;
 
     fn make_peer_identity() -> PeerIdentity {
         let identity = Identity::generate();

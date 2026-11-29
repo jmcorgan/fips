@@ -270,7 +270,7 @@ mkdir -p "$OUT_DIR"
 
 # Clear stale per-node configs from a previous (differently-shaped) spec
 # so generation is idempotent — a smaller spec must not leave orphans.
-rm -f "$OUT_DIR"/*.yaml
+rm -f "$OUT_DIR"/*.yaml "$OUT_DIR"/*.key
 
 # ── Phase 1: derive identities ───────────────────────────────────────
 #
@@ -332,6 +332,9 @@ EOF
 
 for nid in "${NODE_IDS[@]}"; do
     cfg="$OUT_DIR/$nid.yaml"
+    # The secret key goes in a key file beside the config, which the compose
+    # file mounts as /etc/fips/fips.key.
+    ( umask 077 && echo "${NSEC[$nid]}" > "$OUT_DIR/$nid.key" )
     {
         echo "# FIPS interop mesh — node $nid (slot ${NODE_SLOT[$nid]})"
         echo "# Identity: ${NPUB[$nid]}"
@@ -339,7 +342,7 @@ for nid in "${NODE_IDS[@]}"; do
         echo ""
         echo "node:"
         echo "  identity:"
-        echo "    nsec: \"${NSEC[$nid]}\""
+        echo "    persistent: true"
         echo "  rekey:"
         echo "    after_secs: $REKEY_AFTER_SECS"
         echo "    after_messages: 65536"
@@ -462,6 +465,7 @@ COMPOSE_FILE="$OUT_DIR/docker-compose.generated.yml"
         echo "    volumes:"
         echo "      - $REPO_ROOT/testing/docker/resolv.conf:/etc/resolv.conf:ro"
         echo "      - ./$nid.yaml:/etc/fips/fips.yaml:ro"
+        echo "      - ./$nid.key:/etc/fips/fips.key:ro"
         if [ -n "$MULTIPATH" ] && [ "$slot" != "b" ]; then
             echo "      - $SCRIPT_DIR/capture-entry.sh:/usr/local/bin/capture-entry.sh:ro"
             echo "      - $CAPTURES_DIR:/captures"

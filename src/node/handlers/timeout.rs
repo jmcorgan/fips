@@ -1,7 +1,6 @@
 //! Timeout management for stale handshake connections, idle sessions, link
 //! handshake message resend scheduling, and held TUN packets.
 
-use crate::NodeAddr;
 use crate::node::Node;
 use crate::node::handlers::path_intake::Feed;
 use crate::node::session::SessionInstant;
@@ -9,9 +8,10 @@ use crate::peer::handshake::{DialOrigin, TimerKind};
 use crate::proto::fmp::flow::In;
 use crate::proto::settle::input::Input as CoreInput;
 use crate::proto::settle::legs::LegOut;
-use crate::transport::{LinkId, TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Input, Source};
 use fips_core::time::Instant;
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
 use std::time::Duration;
 use tracing::{debug, info};
 
@@ -244,7 +244,7 @@ impl Node {
             }
             let _ = self
                 .index_allocator
-                .free(crate::utils::index::SessionIndex::new(idx));
+                .free(fips_core::utils::index::SessionIndex::new(idx));
         }
 
         // Tear down the transport connection, not just the node-side state.
@@ -564,7 +564,7 @@ impl Node {
             .retain(|dest, _| held.contains_key(dest));
 
         let max_age = self.pending_tun_max_age();
-        let stranded: Vec<(crate::NodeAddr, &'static str)> = self
+        let stranded: Vec<(fips_core::identity::NodeAddr, &'static str)> = self
             .pending_tun_since
             .iter()
             .filter_map(|(dest, stamp)| {
@@ -667,26 +667,27 @@ impl Node {
     /// with has no release path at all. Keep-tighter then makes one such
     /// response permanent: a `path_mtu` of 256 pins that destination's
     /// SYN-time MSS clamp at 119 bytes until the process restarts. Only those entries carry a
-    /// `learned_ms`, and only they are expired here.
+    /// `learned` instant, and only they are expired here.
     ///
     /// The deadline is the coordinate cache's own TTL, because the same
     /// `LookupResponse` writes both stores: the clamp cannot outlive the
     /// route it was learned with, and shortening the coordinate cache's
     /// lifetime (`CacheConfig::coord_ttl`) shortens this with it. A TTL of
     /// zero disables the pass, matching `purge_idle_sessions`.
-    pub(in crate::node) fn purge_expired_path_mtu(&mut self, now_ms: u64) {
+    pub(in crate::node) fn purge_expired_path_mtu(&mut self, now: crate::time::HostInstant) {
         use crate::node::path_mtu::PathMtuEntry;
 
         let ttl_ms = self.config().node.cache.coord_ttl() * 1000;
         if ttl_ms == 0 {
             return; // disabled
         }
+        let ttl = std::time::Duration::from_millis(ttl_ms);
         let stale = |e: &PathMtuEntry| {
-            e.learned_ms
-                .is_some_and(|at| now_ms.saturating_sub(at) >= ttl_ms)
+            e.learned
+                .is_some_and(|at| now.saturating_duration_since(at) >= ttl)
         };
 
-        let expired: Vec<crate::Ipv6Address> = self
+        let expired: Vec<fips_core::identity::Ipv6Address> = self
             .path_mtu_lookup
             .iter()
             .filter(|(_, e)| stale(e))
@@ -704,16 +705,19 @@ impl Node {
         // direct peer's link MTU under keep-tighter, so an expired entry may
         // be sitting on top of a seed, and a bare removal would drop that peer
         // to the conservative ceiling until its link re-handshakes.
-        let gone: std::collections::HashSet<crate::Ipv6Address> = expired.iter().copied().collect();
+        let gone: std::collections::HashSet<fips_core::identity::Ipv6Address> =
+            expired.iter().copied().collect();
         let seeds: Vec<(
-            crate::NodeAddr,
+            fips_core::identity::NodeAddr,
             crate::ipv6tun::link::PeerKey,
-            crate::transport::TransportId,
-            crate::transport::TransportAddr,
+            fips_core::transport::TransportId,
+            fips_core::transport::TransportAddr,
         )> = self
             .peers
             .iter()
-            .filter(|(addr, _)| gone.contains(&crate::Ipv6Address::from_node_addr(addr)))
+            .filter(|(addr, _)| {
+                gone.contains(&fips_core::identity::Ipv6Address::from_node_addr(addr))
+            })
             .filter_map(|(addr, p)| {
                 let key = crate::ipv6tun::link::PeerKey::from_xonly(&p.pubkey());
                 Some((*addr, key, p.transport_id()?, p.current_addr()?.clone()))

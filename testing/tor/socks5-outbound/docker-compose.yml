@@ -40,6 +40,7 @@ services:
       - tor-daemon
     volumes:
       - ./configs/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./configs/node-a.key:/etc/fips/fips.key:ro
     environment:
       - RUST_LOG=info,fips::transport::tor=debug
       - FIPS_TEST_MODE=tor-socks5
@@ -61,6 +62,7 @@ services:
       - tor-daemon
     volumes:
       - ./configs/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./configs/node-b.key:/etc/fips/fips.key:ro
     environment:
       - RUST_LOG=info,fips::transport::tor=debug
       - FIPS_TEST_MODE=tor-socks5

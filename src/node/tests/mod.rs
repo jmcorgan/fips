@@ -1,9 +1,10 @@
 use super::*;
-use crate::PeerIdentity;
 use crate::peer::handshake::HandshakeCrypto;
 use crate::proto::fmp::LegStamp;
-use crate::transport::{LinkDirection, ReceivedPacket, TransportAddr, packet_channel};
-use crate::utils::index::SessionIndex;
+use crate::transport::{ReceivedPacket, packet_channel};
+use fips_core::identity::PeerIdentity;
+use fips_core::transport::{LinkDirection, TransportAddr};
+use fips_core::utils::index::SessionIndex;
 use std::time::Duration;
 
 mod acl;
@@ -83,6 +84,7 @@ mod restart_dial;
 #[cfg(any())]
 mod restart_replay;
 mod roam_redial;
+mod route_clock;
 mod routing;
 mod rx_stall;
 mod send_report;
@@ -148,7 +150,7 @@ pub(super) fn make_node_with(config: Config) -> Node {
 pub(super) fn install_connected_udp(
     node: &mut Node,
     addr: &NodeAddr,
-    transport_id: crate::transport::TransportId,
+    transport_id: fips_core::transport::TransportId,
 ) {
     let local: std::net::SocketAddr = "0.0.0.0:0".parse().unwrap();
     let peer_sa: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
@@ -256,7 +258,7 @@ pub(in crate::node) fn keyed_peer(
         SessionIndex::new(2),
         TransportId::new(1),
         TransportAddr::from_string("127.0.0.1:1"),
-        crate::transport::LinkStats::new(),
+        fips_core::transport::LinkStats::new(),
         true,
         &crate::config::MmpConfig::default(),
         None,

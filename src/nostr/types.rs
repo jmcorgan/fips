@@ -105,6 +105,13 @@ impl From<&crate::config::NostrRendezvousConfig> for super::machine::params::Par
             protocol_mismatch_cooldown_secs: c.protocol_mismatch_cooldown_secs,
             max_concurrent_incoming_offers: c.max_concurrent_incoming_offers,
             max_concurrent_offers_per_npub: c.max_concurrent_offers_per_npub,
+            offers: match c.policy {
+                crate::config::NostrRendezvousPolicy::Open => super::machine::params::Offers::Any,
+                crate::config::NostrRendezvousPolicy::ConfiguredOnly
+                | crate::config::NostrRendezvousPolicy::Disabled => {
+                    super::machine::params::Offers::Configured
+                }
+            },
         }
     }
 }

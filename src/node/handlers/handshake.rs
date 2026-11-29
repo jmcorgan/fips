@@ -5,13 +5,10 @@
 //! - msg2 (responder → initiator): responder identity + epoch + negotiation
 //! - msg3 (initiator → responder): initiator identity + epoch + negotiation
 
-use crate::NodeAddr;
-use crate::PeerIdentity;
 use crate::node::acl::PeerAclContext;
 use crate::node::dataplane::Ambient;
 use crate::node::diag::{self, HsLine, OrNone, Shown, Withheld};
 use crate::node::handlers::path::NodeFacts;
-use crate::node::rate_limit::Msg1Class;
 use crate::node::reject::{HandshakeReject, RejectReason};
 use crate::node::settle::Leg;
 use crate::node::settle::decide::{Msg2Decision, Msg3Decision};
@@ -19,7 +16,7 @@ use crate::node::{Node, NodeError};
 use crate::peer::handshake::{
     DialMsg2Step, Handshake, HandshakeCrypto, LinkFinal, Msg3Error, TimerKind,
 };
-use crate::peer::{ActivePeer, LinkCaps, Match, PathCaps};
+use crate::peer::{ActivePeer, LinkCaps, PathCaps};
 use crate::proto::fmp::wire::{Msg1Header, Msg2Header, Msg3Header, build_msg2, build_msg3};
 use crate::proto::fmp::{
     DialMsg2Reject, DialMsg2Snapshot, Disconnect, DisconnectReason, LegStamp, Msg1Digest,
@@ -28,10 +25,15 @@ use crate::proto::fmp::{
 use crate::proto::settle::links::{Dir, Holder, LinkNo};
 use crate::proto::settle::output::{Output, Why};
 use crate::time::HostClock;
-use crate::transport::{Link, LinkDirection, LinkId, ReceivedPacket, TransportError, TransportId};
-use crate::utils::index::SessionIndex;
+use crate::transport::{Link, ReceivedPacket, TransportError};
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
+use fips_core::node::rate_limit::Msg1Class;
+use fips_core::proto::path::Match;
 use fips_core::proto::rekey::{Input, Intent, Reason, Record, allocate};
 use fips_core::time::Clock as _;
+use fips_core::transport::{LinkDirection, LinkId, TransportId};
+use fips_core::utils::index::SessionIndex;
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
@@ -138,8 +140,8 @@ impl Node {
     /// Live or acknowledged path alike.
     pub(in crate::node) fn is_established_link_msg1(
         &self,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
     ) -> bool {
         self.established_peer_at(transport_id, remote_addr)
             .is_some()
@@ -151,8 +153,8 @@ impl Node {
     /// may then arrive on any path of the peer's bundle.
     fn established_peer_at(
         &self,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
     ) -> Option<NodeAddr> {
         self.links
             .held_at(self.core.links(), &(transport_id, remote_addr.clone()))
@@ -210,8 +212,8 @@ impl Node {
     /// collapse the two into one predicate.
     pub(in crate::node) fn should_admit_msg1(
         &self,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
     ) -> bool {
         if self
             .links
@@ -503,7 +505,7 @@ impl Node {
         // it.
         let Some(our_lease) = allocate(&mut self.index_allocator) else {
             warn!(
-                error = %crate::utils::index::IndexError::Exhausted,
+                error = %fips_core::utils::index::IndexError::Exhausted,
                 "Failed to allocate session index for inbound"
             );
             if let Some(link) = asked {

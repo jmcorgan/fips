@@ -6,7 +6,6 @@
 //! rekey machine runs that first handshake, then holds the session's keys
 //! and rotates them.
 
-use crate::NodeAddr;
 use crate::config::SessionMmpConfig;
 use crate::identity::OsEntropy;
 use crate::proto::fsp::FspInnerFlags;
@@ -17,6 +16,7 @@ use crate::proto::fsp::wire::{
 use crate::proto::mmp::MmpSessionState;
 use crate::proto::stp::TreeCoordinate;
 use crate::time::WallStamp;
+use fips_core::identity::NodeAddr;
 use fips_core::noise::aead::AeadKey;
 use fips_core::noise::{MAX_MESSAGE_SIZE, NoiseError, TAG_SIZE};
 use fips_core::proto::fsp::rekey::{FspProfile, SessionLocal};
@@ -205,7 +205,7 @@ pub(crate) fn keyed(
     local: &NodeKeys,
     me: NodeAddr,
     remote: &PublicKey,
-    session: crate::noise::NoiseSession,
+    session: fips_core::noise::NoiseSession,
     peer_epoch: [u8; 8],
     now: SessionInstant,
 ) -> SessionRekey {
@@ -1082,7 +1082,7 @@ impl SessionEntry {
 
     /// The current epoch's session, once the session is established.
     #[cfg(test)]
-    pub(crate) fn current_session(&self) -> Option<&crate::noise::NoiseSession> {
+    pub(crate) fn current_session(&self) -> Option<&fips_core::noise::NoiseSession> {
         use fips_core::proto::fsp::rekey::SessionKeys;
         self.keys()?
             .keys(fips_core::proto::rekey::Slot::Current)
@@ -1097,7 +1097,7 @@ impl SessionEntry {
 
     /// The pending new session (completed rekey, not yet cut over).
     #[cfg(test)]
-    pub(crate) fn pending_new_session(&self) -> Option<&crate::noise::NoiseSession> {
+    pub(crate) fn pending_new_session(&self) -> Option<&fips_core::noise::NoiseSession> {
         use fips_core::proto::fsp::rekey::SessionKeys;
         self.keys()?
             .keys(fips_core::proto::rekey::Slot::Pending)
@@ -1113,7 +1113,7 @@ impl SessionEntry {
     #[cfg(test)]
     pub(crate) fn keyed(
         remote_addr: NodeAddr,
-        session: crate::noise::NoiseSession,
+        session: fips_core::noise::NoiseSession,
         now: SessionInstant,
         initiator: bool,
     ) -> Self {
@@ -1130,7 +1130,7 @@ impl SessionEntry {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn keyed_as(
         remote_addr: NodeAddr,
-        session: crate::noise::NoiseSession,
+        session: fips_core::noise::NoiseSession,
         params: Params,
         local: &NodeKeys,
         me: NodeAddr,

@@ -57,3 +57,11 @@ here.
 
 If you want the notes for a particular version — what changed, what
 broke, and what to do about it on upgrade — go here.
+
+## Other Files
+
+- [branching.md](branching.md): for contributors, how the `next`,
+  `master` and `maint` branches relate, which one a change targets, and
+  how merges carry fixes and features between them.
+- [logos/](logos/): the project banner and logo as PNG; the root
+  `README.md` shows the banner.

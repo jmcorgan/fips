@@ -22,15 +22,16 @@ use crate::node::handoff::{BootstrapHandoffResult, EstablishedTraversal};
 use crate::node::settle::exec::Removed;
 use crate::nostr::{BootstrapEvent, NostrRendezvous, RendezvousDriver};
 use crate::peer::handshake::{DialOrigin, Handshake, HandshakeCrypto};
-use crate::peer::{Match, PathState};
 use crate::proto::fmp::wire::build_msg1;
 use crate::proto::fmp::{Disconnect, DisconnectReason};
 use crate::proto::settle::links::Holder;
 use crate::proto::settle::output::Why;
-use crate::transport::{Link, LinkDirection, LinkId, TransportAddr, TransportId, packet_channel};
-use crate::utils::onlink::OnLinkPrefixes;
-use crate::{NodeAddr, PeerIdentity};
+use crate::transport::{Link, packet_channel};
+use fips_core::identity::{NodeAddr, PeerIdentity};
 use fips_core::proto::path::Input as PathInput;
+use fips_core::proto::path::{Match, PathState};
+use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
+use fips_core::utils::onlink::OnLinkPrefixes;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -231,6 +232,9 @@ impl Node {
         let mut new_config = (*self.context.config).clone();
         new_config.peers = new_by_addr.into_values().collect();
         self.replace_context(|ctx| ctx.config = std::sync::Arc::new(new_config));
+        // At once rather than on the next tick, so an offer from an added
+        // peer is answered, and one from a removed peer dropped, from here on.
+        self.push_offer_peers();
         self.rebase_aliases().await;
         self.offer_configs().await;
 
@@ -802,11 +806,11 @@ impl Node {
                 );
                 self.remove_handshake(link_id);
                 return Err(NodeError::IndexAllocationFailed(
-                    crate::utils::index::IndexError::Exhausted.to_string(),
+                    fips_core::utils::index::IndexError::Exhausted.to_string(),
                 ));
             }
         };
-        let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+        let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
 
         // Start the Noise handshake and get message 1
         // This frame's own copy of the node's long-term private key; the
@@ -825,7 +829,9 @@ impl Node {
                 // Clean up the index, link, and dial-time entry
                 let _ = self
                     .index_allocator
-                    .free(crate::utils::index::SessionIndex::new(our_lease.release()));
+                    .free(fips_core::utils::index::SessionIndex::new(
+                        our_lease.release(),
+                    ));
                 self.core_connect_failed(link_id);
                 self.links.forget(
                     self.core.parts_mut().0,
@@ -938,10 +944,10 @@ impl Node {
                 &(transport_id, remote_addr),
             );
             return Err(NodeError::IndexAllocationFailed(
-                crate::utils::index::IndexError::Exhausted.to_string(),
+                fips_core::utils::index::IndexError::Exhausted.to_string(),
             ));
         };
-        let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+        let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
 
         // Start the Noise handshake and get message 1
         let our_keypair = self.identity().keypair();
@@ -951,7 +957,9 @@ impl Node {
                 // Clean up the index and link
                 let _ = self
                     .index_allocator
-                    .free(crate::utils::index::SessionIndex::new(our_lease.release()));
+                    .free(fips_core::utils::index::SessionIndex::new(
+                        our_lease.release(),
+                    ));
                 self.core_connect_failed(link_id);
                 self.links.forget(
                     self.core.parts_mut().0,
@@ -1179,11 +1187,10 @@ impl Node {
         // Anonymous (None-identity) beacons are first-contact links learned from
         // an unauthenticated shared-media beacon; their identity is only learned
         // from XX msg2. They carry `active_refresh = false`, have no NodeAddr to
-        // key admission or the per-path dedupe, and — matching next's
-        // poll_transport_discovery — bypass the discovery connect budget in the
-        // core. The driver-only gates below are theirs: the link index
-        // dedup (a handshake in flight or a live held peer's link), and with
-        // multipath enabled the dial gate of a capable linked
+        // key admission or the per-path dedupe, and bypass the discovery
+        // connect budget in the core. The driver-only gates below are theirs:
+        // the link index dedup (a handshake in flight or a live held peer's
+        // link), and with multipath enabled the dial gate of a capable linked
         // peer that holds the beacon's pair as a proven path or as a path
         // still Probing.
         let mut transport_neighbors: Vec<Candidate> = Vec::new();
@@ -1406,6 +1413,7 @@ impl Node {
             .nostr_rendezvous
             .send_capacity(&bootstrap, capacity);
         self.push_advert_protection();
+        self.push_offer_peers();
         let peers = &self.peers;
         self.supervisor
             .nostr_rendezvous
@@ -1698,7 +1706,7 @@ impl Node {
         self.config()
             .peers()
             .iter()
-            .filter_map(|peer| crate::PeerIdentity::from_npub(&peer.npub).ok())
+            .filter_map(|peer| fips_core::identity::PeerIdentity::from_npub(&peer.npub).ok())
             .map(|identity| *identity.node_addr())
             .collect()
     }
@@ -1707,11 +1715,11 @@ impl Node {
     /// afresh so a configuration reload or a dropped link applies on the
     /// next call. A configured npub that does not parse is left out.
     fn known_lan_labels(&self) -> KnownLabels {
-        let configured: Vec<crate::PeerIdentity> = self
+        let configured: Vec<fips_core::identity::PeerIdentity> = self
             .config()
             .peers()
             .iter()
-            .filter_map(|peer| crate::PeerIdentity::from_npub(&peer.npub).ok())
+            .filter_map(|peer| fips_core::identity::PeerIdentity::from_npub(&peer.npub).ok())
             .collect();
         KnownLabels::new(
             configured
@@ -1773,7 +1781,7 @@ impl Node {
                     }
                     continue;
                 }
-                let identity = match crate::PeerIdentity::from_npub(&peer.npub) {
+                let identity = match fips_core::identity::PeerIdentity::from_npub(&peer.npub) {
                     Ok(id) => id,
                     Err(err) => {
                         debug!(npub = %peer.npub, error = %err, "lan: skip bad npub");
@@ -2245,11 +2253,13 @@ impl Node {
         }
 
         // Execute each SpawnChild in order, reporting the outcome back so the
-        // FSM's up-set tracks what actually came up. Optional failures are
-        // warn/debug-and-continue (today's behavior); start still reaches
-        // Running. Two driver seams are woven in at their current positions:
-        // the post-transport-loop "Transports initialized" info!, and the
-        // peer-connect that today sits after mDNS and before TUN.
+        // FSM's up-set tracks what actually came up. A child that fails to
+        // start is logged and reported as `SubstrateFailed`, and start-up
+        // continues with the next child. The machine then resolves health:
+        // `Failed` if no transport came up, `Degraded` if at least one did
+        // but some child failed or is absent. Two driver seams are woven in:
+        // the "Transports initialized" info! after the last transport, and
+        // the peer-connect after mDNS and before TUN.
         let mut transports_info_emitted = false;
         let mut peer_connect_done = false;
         for action in actions {
@@ -2359,6 +2369,7 @@ impl Node {
                             // adverts, which a full cache would refuse for
                             // configured peers it did not know were protected.
                             self.install_advert_protection(&runtime);
+                            self.install_offer_peers(&runtime);
                             if let Err(err) = self.publish_initial_advert(&runtime).await {
                                 warn!(error = %err, "Failed to publish initial Nostr overlay advert");
                             }
@@ -2471,8 +2482,8 @@ impl Node {
 
         // Seams that never triggered inside the loop: the "Transports
         // initialized" info! when there was no non-transport child, and the
-        // peer-connect when there was no Tun/Dns child (today it still runs,
-        // after mDNS).
+        // peer-connect when there was no Tun/Dns child (it then runs here,
+        // after the last child).
         if !transports_info_emitted && !self.transports.is_empty() {
             info!(count = self.transports.len(), "Transports initialized");
         }
@@ -2485,8 +2496,7 @@ impl Node {
         // is applied by its own task from here on.
         self.supervisor.ipv6tun.run_link();
 
-        // Publish the FSM-resolved start-completion state
-        // instead of the old unconditional `Running`.
+        // Publish the FSM-resolved start-completion state.
         let outcome = start_outcome
             .expect("supervisor publishes a start-completion state when bring-up resolves");
         self.supervisor.state = outcome;
@@ -2821,10 +2831,12 @@ impl Node {
     ///
     /// Seeds the FSM at `Running` from observed presence (same pattern as
     /// [`Self::stop`]), steps it into `Draining`, and executes the entry
-    /// actions: broadcast a single shutdown `Disconnect`, and no-op the
-    /// reconciler-gate actions (the reconciler that consumes them is not yet
-    /// built; the `SetTimer` is likewise a no-op — the bounded wait is the rx
-    /// loop's deadline arm). Teardown is deferred to [`Self::finish_shutdown`].
+    /// actions: broadcast a single shutdown `Disconnect`, and for
+    /// `SetPeeringDesired(Empty)` clear the reconciler's retry schedule.
+    /// `SuspendReplenish` needs no action, because `Gate::from_state` already
+    /// suspends the reconciler for the whole `Draining` state, and `SetTimer`
+    /// is ignored, because the bounded wait is the rx loop's deadline arm.
+    /// Teardown is deferred to [`Self::finish_shutdown`].
     ///
     /// Called from an rx-loop `select!` arm body: the channel receivers are
     /// already moved into the loop's locals, so borrowing `self` here is sound.
@@ -2842,8 +2854,8 @@ impl Node {
         // Publish the operator-visible `Draining` state (a direct write, like
         // the other `self.state` transitions this module uses). The
         // FSM-owned `PublishState` *action* is not needed for this single
-        // transition; it arrives with the Full/Degraded health split (c), which
-        // a direct write cannot express.
+        // transition; it carries only health outcomes, which a direct write
+        // cannot express.
         self.supervisor.state = NodeState::Draining;
         info!(state = %self.supervisor.state, "Node draining");
 
@@ -3088,9 +3100,7 @@ impl Node {
             // The transport field may name a specific instance
             // (`"udp/aware"`); everything below dispatches on the type half
             // and hands the instance half to whichever resolver can honour it.
-            let spec = addr.spec();
-
-            if spec.kind == "udp" && addr.addr.eq_ignore_ascii_case("nat") {
+            if addr.is_nat() {
                 if !allow_bootstrap_nat {
                     continue;
                 }
@@ -3932,7 +3942,7 @@ impl Node {
             .any(|(id, _)| {
                 matches!(
                     peer.path_match(*id, &addr),
-                    crate::peer::Match::Proven { active: true, .. }
+                    fips_core::proto::path::Match::Proven { active: true, .. }
                 )
             })
     }

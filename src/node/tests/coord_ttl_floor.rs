@@ -18,6 +18,7 @@ use super::*;
 use crate::config::Config;
 use crate::proto::coord::TreeCoordinate;
 use crate::testutil::{LogCapture, capture_logs, log_field};
+use crate::time::at;
 
 /// `COORD_CACHE_TTL` in milliseconds.
 const FLOOR_MS: u64 = 300_000;
@@ -57,12 +58,15 @@ fn live_just_short_of_the_floor(node: &mut Node) -> bool {
     let target = make_node_addr(0x42);
     let coords = TreeCoordinate::from_addrs(vec![target, *node.node_addr()]).unwrap();
     let t0 = 1_000_000;
-    let _ = node.coord_cache_mut().insert(target, coords, t0);
+    let _ = node
+        .coord_cache_mut()
+        .insert(target, coords, at::<HostClock>(t0));
     assert!(
-        node.coord_cache().contains(&target, t0),
+        node.coord_cache().contains(&target, at::<HostClock>(t0)),
         "precondition: the entry was written"
     );
-    node.coord_cache().contains(&target, t0 + FLOOR_MS - 1)
+    node.coord_cache()
+        .contains(&target, at::<HostClock>(t0 + FLOOR_MS - 1))
 }
 
 #[test]
@@ -127,15 +131,15 @@ fn assert_override_warning(logs: &LogCapture) {
 /// is still held after the expiry pass runs at `t0 + after_ms`.
 fn path_mtu_held_after(after_ms: u64) -> bool {
     let (mut node, _) = built_from_override(Node::new);
-    let dest = crate::Ipv6Address::from_node_addr(&make_node_addr(0x43));
+    let dest = fips_core::identity::Ipv6Address::from_node_addr(&make_node_addr(0x43));
     let t0 = 1_000_000;
-    node.path_mtu_lookup_learn(dest, 800, t0);
+    node.path_mtu_lookup_learn(dest, 800, at::<HostClock>(t0));
     assert_eq!(
         node.path_mtu_lookup_get(&dest),
         Some(800),
         "precondition: the entry was learned"
     );
-    node.purge_expired_path_mtu(t0 + after_ms);
+    node.purge_expired_path_mtu(at::<HostClock>(t0 + after_ms));
     node.path_mtu_lookup_get(&dest) == Some(800)
 }
 
@@ -177,13 +181,18 @@ fn a_test_only_coord_ttl_key_sets_the_coordinate_cache_lifetime_in_a_test_overri
     let target = make_node_addr(0x42);
     let coords = TreeCoordinate::from_addrs(vec![target, *node.node_addr()]).unwrap();
     let t0 = 1_000_000;
-    let _ = node.coord_cache_mut().insert(target, coords, t0);
+    let _ = node
+        .coord_cache_mut()
+        .insert(target, coords, at::<HostClock>(t0));
     assert!(
-        node.coord_cache().contains(&target, t0 + OVERRIDE_MS),
+        node.coord_cache()
+            .contains(&target, at::<HostClock>(t0 + OVERRIDE_MS)),
         "an entry expired before the 10 s test_coord_ttl_secs set"
     );
     assert!(
-        !node.coord_cache().contains(&target, t0 + OVERRIDE_MS + 1),
+        !node
+            .coord_cache()
+            .contains(&target, at::<HostClock>(t0 + OVERRIDE_MS + 1)),
         "an entry outlived the 10 s test_coord_ttl_secs set"
     );
     assert_override_warning(&logs);

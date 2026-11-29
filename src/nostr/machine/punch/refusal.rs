@@ -1,5 +1,7 @@
-//! The limit on the suspicious-offer warning: one a minute, with a count of
-//! the offers logged at debug level in between.
+//! The limit on a refused-offer warning: one a minute, with a count of the
+//! offers logged at debug level in between. The machine keeps one gate for
+//! the suspicious-offer warning and another for offers from senders the
+//! policy does not answer.
 
 use core::time::Duration;
 
@@ -7,14 +9,14 @@ use fips_core::time::Instant;
 
 use super::plan::PunchTargetTally;
 
-/// The minimum spacing of the suspicious-offer warning.
+/// The minimum spacing of a refused-offer warning.
 const REFUSAL_WARN_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Limits the suspicious-offer warning to one a minute.
+/// Limits one refused-offer warning to one a minute.
 ///
 /// The offer semaphore bounds how many offers run at once, not how often
 /// they arrive, so a stranger sending refused offers would otherwise get a
-/// warning per offer. The limit is per process; every refused offer is still
+/// warning per offer. The limit is per gate; every refused offer is still
 /// logged at debug level.
 #[derive(Debug)]
 pub struct RefusalWarnGate<I> {
@@ -33,9 +35,9 @@ impl<I> Default for RefusalWarnGate<I> {
 }
 
 impl<I: Instant> RefusalWarnGate<I> {
-    /// Whether a suspicious offer seen at `now` should be the warning.
+    /// Whether a refused offer seen at `now` should be the warning.
     ///
-    /// Returns `Some(suppressed)`, the number of suspicious offers logged at
+    /// Returns `Some(suppressed)`, the number of refused offers logged at
     /// debug level since the last warning, when none has been given in the
     /// last minute; otherwise counts this one and returns `None`. `now` is
     /// monotonic, so a wall-clock step neither silences nor repeats the line.

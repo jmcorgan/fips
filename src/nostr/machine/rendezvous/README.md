@@ -60,7 +60,11 @@ the node key the Nostr code signs with.
     `BootstrapError` text, and a success records it and asks to `Adopt`.
   - A signal: the gate (reading whether any traversal of ours awaits an
     answer from the session table), the open, then an answer routed to the
-    initiator by the nonce it names, or an offer: the admission slot, the
+    initiator by the nonce it names, or an offer: the policy's check of the
+    sender (under `Offers::Configured` an offer whose sender is not in the
+    set the node last gave in `OfferPeers` is dropped here, with a warning
+    at most once a minute from its own `RefusalWarnGate`, before it takes a
+    slot or anything of it is logged or remembered), the admission slot, the
     bounds, capacity, freshness, the election (suppressing the peer's offer
     re-sends ours once), the replay check, then the same steps to the answer
     and the punch. A refused offer is logged at warn when relay lag cannot

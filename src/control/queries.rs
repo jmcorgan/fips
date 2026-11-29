@@ -3,10 +3,12 @@
 //! Each function takes `&Node` and returns a `serde_json::Value`.
 //! Query logic is kept separate from socket handling.
 
-use crate::identity::{NodeAddr, PeerIdentity, encode_npub};
 use crate::node::Node;
-use crate::node::stats_history::{ALL_METRICS, ALL_PEER_METRICS, Granularity, Metric, PeerMetric};
 use crate::time::{HostClock, WallStamp};
+use fips_core::identity::{NodeAddr, PeerIdentity, encode_npub};
+use fips_core::node::stats_history::{
+    ALL_METRICS, ALL_PEER_METRICS, Granularity, Metric, PeerMetric,
+};
 use fips_core::time::{Clock as _, Instant as _};
 use serde_json::{Value, json};
 use std::str::FromStr;
@@ -82,20 +84,13 @@ pub fn show_status(node: &Node) -> Value {
         "exe_path": exe_path,
         "uptime_secs": uptime_secs,
         "estimated_mesh_size": node.estimated_mesh_size(),
-        "persistent": effective_persistent(&node.config().node.identity),
+        "persistent": node.config().node.identity.persistent,
         "root": hex::encode(tree.root().as_bytes()),
         "is_root": tree.is_root(),
         "transport_peer_counts": transport_peer_counts,
         "forwarding": serde_json::to_value(&fwd).unwrap_or_default(),
         "sparklines": sparklines,
     })
-}
-
-/// Effective identity persistence: an explicit `nsec` behaves as persistent
-/// regardless of the `persistent` flag, so the honest "survives a restart"
-/// signal is `persistent || nsec.is_some()`.
-fn effective_persistent(identity: &crate::config::IdentityConfig) -> bool {
-    identity.persistent || identity.nsec.is_some()
 }
 
 /// Per-configured-transport-type peer counts for `show_status`. Seeds every
@@ -168,7 +163,7 @@ pub(crate) fn show_status_from_handle(handle: &super::read_handle::ControlReadHa
         "exe_path": exe_path,
         "uptime_secs": uptime_secs,
         "estimated_mesh_size": stats.estimated_mesh_size,
-        "persistent": effective_persistent(&ctx.config.node.identity),
+        "persistent": ctx.config.node.identity.persistent,
         "root": hex::encode(stats.root.as_bytes()),
         "is_root": stats.is_root,
         "transport_peer_counts": serde_json::to_value(&stats.transport_peer_counts).unwrap_or_default(),
@@ -1269,13 +1264,16 @@ pub(crate) fn show_mmp_from_handle(handle: &super::read_handle::ControlReadHandl
 pub fn show_cache(node: &Node) -> Value {
     let cache = node.coord_cache();
     let now = now_ms();
-    let stats = cache.stats(now);
+    let route_now = Node::route_now();
+    let stats = cache.stats(route_now);
 
-    // Include individual entries for route debugging
+    // Include individual entries for route debugging. Times are shown as
+    // Unix milliseconds, and an age is the wall clock now less the created
+    // stamp so converted, which is the entry's time on the route clock.
     let entries: Vec<Value> = cache
-        .iter(now)
+        .iter(route_now)
         .map(|(addr, entry)| {
-            let fips_addr = crate::identity::Ipv6Address::from_node_addr(addr);
+            let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(addr);
             let coord_path: Vec<String> = entry
                 .coords()
                 .entries()
@@ -1288,8 +1286,8 @@ pub fn show_cache(node: &Node) -> Value {
                 "ipv6_addr": format!("{}", fips_addr),
                 "depth": entry.coords().depth(),
                 "coords": coord_path,
-                "age_ms": now.saturating_sub(entry.created_at()),
-                "last_used_ms": entry.last_used(),
+                "age_ms": now.saturating_sub(crate::time::shown_ms(entry.created_at())),
+                "last_used_ms": crate::time::shown_ms(entry.last_used()),
             });
             if let Some(mtu) = entry.path_mtu() {
                 entry_json["path_mtu"] = json!(mtu);
@@ -1324,7 +1322,7 @@ pub(crate) fn show_cache_from_handle(handle: &super::read_handle::ControlReadHan
         .entries
         .iter()
         .map(|entry| {
-            let fips_addr = crate::identity::Ipv6Address::from_node_addr(&entry.node_addr);
+            let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&entry.node_addr);
             let coord_path: Vec<String> = entry
                 .coord_path
                 .iter()
@@ -1544,7 +1542,7 @@ pub(crate) fn show_transports_from_handle(handle: &super::read_handle::ControlRe
 pub fn show_routing(node: &Node) -> Value {
     let cache = node.coord_cache();
     let now = now_ms();
-    let cache_stats = cache.stats(now);
+    let cache_stats = cache.stats(Node::route_now());
     let metrics = node.metrics();
 
     // Pending discovery lookups (individual targets)
@@ -1554,10 +1552,10 @@ pub fn show_routing(node: &Node) -> Value {
             json!({
                 "target": hex::encode(addr.as_bytes()),
                 "display_name": node.peer_display_name(addr),
-                "initiated_ms": lookup.initiated_ms,
-                "last_sent_ms": lookup.last_sent_ms,
+                "initiated_ms": crate::time::shown_ms(lookup.initiated),
+                "last_sent_ms": crate::time::shown_ms(lookup.last_sent),
                 "attempt": lookup.attempt,
-                "age_ms": now.saturating_sub(lookup.initiated_ms),
+                "age_ms": now.saturating_sub(crate::time::shown_ms(lookup.initiated)),
             })
         })
         .collect();
@@ -1667,7 +1665,7 @@ pub fn show_identity_cache(node: &Node) -> Value {
         .identity_cache_iter()
         .map(|(node_addr, pubkey, last_seen_ms)| {
             let (xonly, _parity) = pubkey.x_only_public_key();
-            let fips_addr = crate::identity::Ipv6Address::from_node_addr(node_addr);
+            let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(node_addr);
             json!({
                 "node_addr": hex::encode(node_addr.as_bytes()),
                 "npub": encode_npub(&xonly),
@@ -1754,13 +1752,13 @@ pub fn show_native_flows(node: &Node) -> Value {
         .map(|view| {
             json!({
                 "flow_id": view.flow,
-                "peer": crate::identity::encode_npub(&view.pubkey),
+                "peer": fips_core::identity::encode_npub(&view.pubkey),
                 "peer_addr": hex::encode(view.key.peer.as_bytes()),
                 "local_port": view.key.local,
                 "remote_port": view.key.remote,
                 "state": native_flow_state(view.established),
                 "queued": view.queued,
-                "age_ms": now.saturating_sub(view.at),
+                "age_ms": now.saturating_sub(crate::time::shown_ms(view.at)),
             })
         })
         .collect();
@@ -1809,7 +1807,7 @@ pub(crate) fn show_native_flows_from_handle(
         .map(|row| {
             json!({
                 "flow_id": row.flow,
-                "peer": crate::identity::encode_npub(&row.peer_key),
+                "peer": fips_core::identity::encode_npub(&row.peer_key),
                 "peer_addr": hex::encode(row.peer.as_bytes()),
                 "local_port": row.local_port,
                 "remote_port": row.remote_port,
@@ -1861,9 +1859,9 @@ pub fn show_stats_list() -> Value {
         .collect();
     json!({
         "metrics": metrics,
-        "fast_ring_seconds": crate::node::stats_history::FAST_RING_CAPACITY,
-        "slow_ring_minutes": crate::node::stats_history::SLOW_RING_CAPACITY,
-        "peer_retention_seconds": crate::node::stats_history::PEER_EVICTION_SECS,
+        "fast_ring_seconds": fips_core::node::stats_history::FAST_RING_CAPACITY,
+        "slow_ring_minutes": fips_core::node::stats_history::SLOW_RING_CAPACITY,
+        "peer_retention_seconds": fips_core::node::stats_history::PEER_EVICTION_SECS,
     })
 }
 
@@ -2005,7 +2003,7 @@ pub fn show_stats_all_history(node: &Node, params: Option<&Value>) -> super::pro
                     .unwrap_or_else(|| {
                         // Unreachable: has_peer checked above, but degrade
                         // gracefully rather than panic.
-                        crate::node::stats_history::Series {
+                        fips_core::node::stats_history::Series {
                             metric: m.name(),
                             unit: m.unit(),
                             granularity_seconds: granularity.seconds(),
@@ -2166,7 +2164,7 @@ pub(crate) fn show_stats_all_history_from_handle(
             .map(|m| {
                 let s = hist
                     .peer_query(&addr, *m, window, granularity)
-                    .unwrap_or_else(|| crate::node::stats_history::Series {
+                    .unwrap_or_else(|| fips_core::node::stats_history::Series {
                         metric: m.name(),
                         unit: m.unit(),
                         granularity_seconds: granularity.seconds(),
@@ -2599,6 +2597,7 @@ mod tests {
     use crate::config::Config;
     use crate::identity::Identity;
     use crate::node::Node;
+    use crate::time::at;
     use serde_json::{Map, Value, json};
     use std::path::PathBuf;
 
@@ -2782,8 +2781,9 @@ mod tests {
     #[tokio::test]
     async fn snapshot_show_transports_with_interface() {
         use crate::config::EthernetConfig;
+        use crate::transport::TransportHandle;
         use crate::transport::ethernet::EthernetTransport;
-        use crate::transport::{TransportHandle, TransportId};
+        use fips_core::transport::TransportId;
 
         let mut node = build_test_node();
 
@@ -3614,7 +3614,8 @@ mod tests {
     /// the snapshot render. Guards against dropping unbound rows.
     #[test]
     fn show_links_keeps_a_link_with_no_bound_peer_and_reports_zero_counters() {
-        use crate::transport::{Link, LinkDirection, LinkId, TransportAddr, TransportId};
+        use crate::transport::Link;
+        use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 
         let mut node = build_test_node();
         let link_id = LinkId::new(7);
@@ -3733,7 +3734,13 @@ mod tests {
 
         let (sink, _sink_rx) = tokio::sync::mpsc::channel(8);
         node.native_registry_for_test()
-            .connect(known.pubkey(), 5000, Some(6000), sink, 1_000)
+            .connect(
+                known.pubkey(),
+                5000,
+                Some(6000),
+                sink,
+                at::<HostClock>(1_000),
+            )
             .expect("a fresh node holds no flows");
         let (arrivals, _arrivals_rx) = tokio::sync::mpsc::channel(8);
         node.native_registry_for_test()
@@ -3741,7 +3748,13 @@ mod tests {
             .expect("port 4242 is free on a fresh node");
 
         let registry = node.native_registry_for_test();
-        let announced = match registry.deliver(unknown_addr, stranger.pubkey(), 5001, 4242, 2_000) {
+        let announced = match registry.deliver(
+            unknown_addr,
+            stranger.pubkey(),
+            5001,
+            4242,
+            at::<HostClock>(2_000),
+        ) {
             Delivery::Arrived(_, arrival) => arrival.flow,
             other => panic!("expected an arrival, got {other:?}"),
         };
@@ -3791,17 +3804,16 @@ mod tests {
 
         // `age_ms` is derived from `since_ms` and is redacted by `render`, so the
         // parity assertion below cannot see the publisher dropping the flow
-        // timestamp. Pin the captured absolute times against the ones the
-        // registry was given.
-        assert_eq!(
-            handle.native().flows[0].since_ms,
-            1_000,
-            "the publisher carries the connect time the registry recorded"
-        );
-        assert_eq!(
-            handle.native().flows[1].since_ms,
-            2_000,
-            "the publisher carries the announce time the registry recorded"
+        // timestamp. The registry was given instants a second apart, and the
+        // publisher converts each to Unix milliseconds against the clocks as
+        // they read at publish time, so pin the difference between the two
+        // captured times, within the millisecond a conversion can lose.
+        let connected = handle.native().flows[0].since_ms;
+        let announced = handle.native().flows[1].since_ms;
+        assert!(
+            announced.abs_diff(connected).abs_diff(1_000) <= 1,
+            "the publisher carries the connect and announce times the registry \
+             recorded, a second apart: {connected} and {announced}"
         );
 
         // And the published snapshot renders the same thing.

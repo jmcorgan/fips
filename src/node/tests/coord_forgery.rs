@@ -15,7 +15,7 @@ use crate::proto::routing::PathBroken;
 use crate::proto::stp::TreeCoordinate;
 
 /// Index of the victim in the fixture's node vector.
-const V: usize = 0;
+pub(super) const V: usize = 0;
 /// Index of the peer the destination genuinely sits under.
 const P1: usize = 1;
 /// Index of the peer the forged coordinates point at.
@@ -23,20 +23,25 @@ const P2: usize = 2;
 
 /// The victim, its two tree peers, and a destination it holds a session
 /// with whose real and forged coordinates differ in the peer they hang off.
-struct Fixture {
-    nodes: Vec<TestNode>,
-    dest: NodeAddr,
-    p1: NodeAddr,
-    p2: NodeAddr,
-    real: TreeCoordinate,
+pub(super) struct Fixture {
+    pub(super) nodes: Vec<TestNode>,
+    pub(super) dest: NodeAddr,
+    pub(super) p1: NodeAddr,
+    pub(super) p2: NodeAddr,
+    pub(super) real: TreeCoordinate,
     forged: TreeCoordinate,
 }
 
-/// Wall-clock milliseconds, the clock `handle_path_broken` and
-/// `find_next_hop` read. A verification stamped on any other clock reads as
-/// aged out to the handler.
-fn wall_ms() -> u64 {
-    crate::time::wall_ms()
+/// Now on the route clock, the clock `handle_path_broken` and
+/// `find_next_hop` read.
+fn route_now() -> crate::time::HostInstant {
+    Node::route_now()
+}
+
+/// The instant `ms` milliseconds before now on the route clock.
+fn route_ago(ms: u64) -> crate::time::HostInstant {
+    fips_core::time::Instant::checked_sub(Node::route_now(), Duration::from_millis(ms))
+        .expect("precondition: the host clock reaches back that far")
 }
 
 /// `dest` hung directly under `parent`, sharing its root.
@@ -58,7 +63,7 @@ fn install_initiating(node: &mut Node, remote: &Identity) {
 }
 
 /// Build the fixture and assert the two preconditions every test relies on.
-async fn fixture() -> Fixture {
+pub(super) async fn fixture() -> Fixture {
     let mut nodes = run_tree_test(3, &[(V, P1), (V, P2)], false).await;
     let p1 = *nodes[P1].node.node_addr();
     let p2 = *nodes[P2].node.node_addr();
@@ -72,7 +77,7 @@ async fn fixture() -> Fixture {
     nodes[V]
         .node
         .coord_cache_mut()
-        .insert_verified(dest, real.clone(), wall_ms());
+        .insert_verified(dest, real.clone(), route_now());
 
     let mut fx = Fixture {
         nodes,
@@ -102,7 +107,7 @@ async fn fixture() -> Fixture {
 
 impl Fixture {
     /// The next hop the victim picks toward the destination.
-    fn next_hop(&mut self) -> Option<NodeAddr> {
+    pub(super) fn next_hop(&mut self) -> Option<NodeAddr> {
         let dest = self.dest;
         self.nodes[V]
             .node
@@ -112,18 +117,18 @@ impl Fixture {
 
     /// The victim's cache entry for the destination: its value and whether it
     /// is still verified on the handler's clock.
-    fn entry(&self) -> Option<(TreeCoordinate, bool)> {
+    pub(super) fn entry(&self) -> Option<(TreeCoordinate, bool)> {
         self.nodes[V]
             .node
             .coord_cache()
             .get_entry(&self.dest)
-            .map(|e| (e.coords().clone(), e.is_verified(wall_ms())))
+            .map(|e| (e.coords().clone(), e.is_verified(route_now())))
     }
 
     /// Deliver a `PathBroken` naming the destination, claiming `reporter` as
     /// both the datagram source and the body's reporter, arriving over the
     /// link to `link_peer`.
-    async fn path_broken(&mut self, reporter: NodeAddr, link_peer: NodeAddr) {
+    pub(super) async fn path_broken(&mut self, reporter: NodeAddr, link_peer: NodeAddr) {
         self.path_broken_from(reporter, reporter, link_peer).await;
     }
 
@@ -143,7 +148,7 @@ impl Fixture {
     /// Deliver a forged `SessionSetup` in transit, claiming to be from the
     /// destination and carrying the forged coordinates for it, over the link
     /// to P2.
-    async fn forged_setup(&mut self) {
+    pub(super) async fn forged_setup(&mut self) {
         let payload = SessionSetup::new(self.forged.clone(), self.forged.clone()).encode();
         let encoded = SessionDatagram::new(self.dest, self.dest, payload).encode();
         let p2 = self.p2;
@@ -282,7 +287,7 @@ async fn reports_over_two_different_links_demote_a_verified_entry_and_a_followin
             .coord_cache()
             .get_entry(&fx.dest)
             .map(|e| e.source()),
-        Some(crate::cache::CoordSource::Hint)
+        Some(fips_core::cache::CoordSource::Hint)
     );
     assert_eq!(
         fx.next_hop(),
@@ -310,7 +315,7 @@ async fn reports_over_two_different_links_demote_a_verified_entry_and_a_followin
 /// any hint.
 #[tokio::test]
 async fn on_a_single_link_node_only_the_verification_age_bounds_a_verified_entry() {
-    use crate::cache::VERIFIED_TTL_MS;
+    use fips_core::cache::VERIFIED_TTL_MS;
 
     // V - P1, and V holds a session with a destination beyond P1.
     let mut nodes = run_tree_test(2, &[(V, P1)], false).await;
@@ -328,7 +333,7 @@ async fn on_a_single_link_node_only_the_verification_age_bounds_a_verified_entry
     let verified = |node: &Node| {
         node.coord_cache()
             .get_entry(&dest)
-            .map(|e| e.is_verified(wall_ms()))
+            .map(|e| e.is_verified(route_now()))
     };
 
     // A cache TTL long enough that expiry never removes the entry, so every
@@ -337,7 +342,7 @@ async fn on_a_single_link_node_only_the_verification_age_bounds_a_verified_entry
     // reports land.
     let cache = nodes[V].node.coord_cache_mut();
     cache.set_default_ttl_ms(4 * VERIFIED_TTL_MS);
-    cache.insert_verified(dest, coords.clone(), wall_ms() - VERIFIED_TTL_MS + 10_000);
+    cache.insert_verified(dest, coords.clone(), route_ago(VERIFIED_TTL_MS - 10_000));
     for r in 0..5u8 {
         let encoded = report(make_node_addr(0xB0 + r));
         nodes[V]
@@ -360,7 +365,7 @@ async fn on_a_single_link_node_only_the_verification_age_bounds_a_verified_entry
     nodes[V].node.coord_cache_mut().insert_verified(
         dest,
         coords,
-        wall_ms() - VERIFIED_TTL_MS - 1_000,
+        route_ago(VERIFIED_TTL_MS + 1_000),
     );
     assert_eq!(
         verified(&nodes[V].node),
@@ -410,11 +415,11 @@ async fn a_path_broken_removes_a_verified_entry_whose_verification_has_aged_out(
     let cache = fx.nodes[V].node.coord_cache_mut();
     // A TTL long enough that the entry is still live when its verification
     // is not, so the removal below is the handler's and not expiry's.
-    cache.set_default_ttl_ms(4 * crate::cache::VERIFIED_TTL_MS);
+    cache.set_default_ttl_ms(4 * fips_core::cache::VERIFIED_TTL_MS);
     cache.insert_verified(
         dest,
         real,
-        wall_ms() - crate::cache::VERIFIED_TTL_MS - 1_000,
+        route_ago(fips_core::cache::VERIFIED_TTL_MS + 1_000),
     );
     assert_eq!(
         fx.entry().map(|(_, verified)| verified),
@@ -442,13 +447,13 @@ async fn a_kept_entry_forgets_its_path_mtu_when_the_release_fires() {
     fx.nodes[V]
         .node
         .coord_cache_mut()
-        .insert_verified_with_path_mtu(dest, real, wall_ms(), 1200);
+        .insert_verified_with_path_mtu(dest, real, route_now(), 1200);
 
     fx.path_broken(make_node_addr(0xB1), p2).await;
 
     let entry = fx.nodes[V].node.coord_cache().get_entry(&dest).unwrap();
     assert!(
-        entry.is_verified(wall_ms()),
+        entry.is_verified(route_now()),
         "precondition: the entry was kept"
     );
     assert_eq!(entry.path_mtu(), None);
@@ -464,7 +469,7 @@ async fn a_kept_entry_keeps_its_path_mtu_when_the_release_is_rate_limited() {
     let dest = fx.dest;
     let real = fx.real.clone();
     let p2 = fx.p2;
-    let fips = crate::Ipv6Address::from_node_addr(&dest);
+    let fips = fips_core::identity::Ipv6Address::from_node_addr(&dest);
 
     // The first report spends the release budget for this destination.
     fx.path_broken(make_node_addr(0xB1), p2).await;
@@ -473,7 +478,7 @@ async fn a_kept_entry_keeps_its_path_mtu_when_the_release_is_rate_limited() {
     fx.nodes[V]
         .node
         .coord_cache_mut()
-        .insert_verified_with_path_mtu(dest, real, wall_ms(), 1200);
+        .insert_verified_with_path_mtu(dest, real, route_now(), 1200);
     fx.nodes[V].node.path_mtu_lookup_insert(fips, 1200);
 
     // A second report inside the release interval (same link, so it stays
@@ -483,7 +488,7 @@ async fn a_kept_entry_keeps_its_path_mtu_when_the_release_is_rate_limited() {
     let node = &fx.nodes[V].node;
     let entry = node.coord_cache().get_entry(&dest).unwrap();
     assert!(
-        entry.is_verified(wall_ms()),
+        entry.is_verified(route_now()),
         "precondition: the entry was kept"
     );
     assert_eq!(
@@ -582,7 +587,7 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
     let victim = *nodes[0].node.node_addr();
     let payload = PathBroken::new(dest, p1).encode();
     let encoded = SessionDatagram::new(p1, victim, payload).encode();
-    let start = wall_ms();
+    let start = route_now();
     nodes[0]
         .node
         .handle_session_datagram(&p1, &encoded[1..], false)
@@ -607,14 +612,17 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
         entry.coords().node_addrs().copied().collect::<Vec<_>>(),
         real
     );
-    assert!(entry.is_verified(wall_ms()));
+    assert!(entry.is_verified(route_now()));
 
     // Run the lookup schedule well past its end: an answered lookup has
     // nothing left to time out, so the queued packet survives.
     for step in 1..=6 {
         nodes[0]
             .node
-            .check_pending_lookups(start + step * 20_000)
+            .check_pending_lookups(
+                fips_core::time::Instant::checked_add(start, Duration::from_secs(step * 20))
+                    .expect("a lookup schedule fits the clock's range"),
+            )
             .await;
     }
     assert_eq!(
@@ -666,7 +674,7 @@ async fn a_genuine_path_broken_still_replaces_stale_verified_coordinates_by_look
     nodes[0]
         .node
         .coord_cache_mut()
-        .insert_verified(dest, stale, wall_ms());
+        .insert_verified(dest, stale, route_now());
 
     let lookup = &nodes[0].node.metrics().lookup;
     let (initiated, accepted) = (lookup.req_initiated.get(), lookup.resp_accepted.get());
@@ -700,7 +708,7 @@ async fn a_genuine_path_broken_still_replaces_stale_verified_coordinates_by_look
         real,
         "the lookup must replace the stale position with the real one"
     );
-    assert!(entry.is_verified(wall_ms()));
+    assert!(entry.is_verified(route_now()));
 
     // The lookup verified the destination again, so the report about the old
     // path no longer counts: a report over a second link now starts a new

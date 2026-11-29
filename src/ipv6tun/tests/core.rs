@@ -138,7 +138,7 @@ fn an_attach_drops_every_key_before_its_replay() {
 }
 
 /// The address the companion of the key map holds for `peer`, if any.
-fn companion(state: &MeshState, peer: &PeerKey) -> Option<crate::Ipv6Address> {
+fn companion(state: &MeshState, peer: &PeerKey) -> Option<fips_core::identity::Ipv6Address> {
     state.addresses.read().unwrap().get(peer).copied()
 }
 

@@ -28,19 +28,12 @@ fn make_coords(ids: &[u8]) -> TreeCoordinate {
 }
 
 #[test]
-fn test_connectivity_state_properties() {
-    assert!(!ConnectivityState::Connected.is_terminal());
-    assert!(!ConnectivityState::Stale.is_terminal());
-}
-
-#[test]
 fn test_active_peer_creation() {
     let identity = make_peer_identity();
     let peer = ActivePeer::new(identity, LinkId::new(1), 1000);
 
     assert_eq!(peer.identity().node_addr(), identity.node_addr());
     assert_eq!(peer.link_id(), LinkId::new(1));
-    assert!(!peer.is_disconnected());
     assert_eq!(peer.authenticated_at(), 1000);
     assert!(peer.needs_filter_update()); // New peers need filter
 }
@@ -900,8 +893,8 @@ fn record_frames(peer: &mut ActivePeer, from: u64, frames: u64) {
 fn here(
     peer: &ActivePeer,
 ) -> (
-    crate::transport::TransportId,
-    crate::transport::TransportAddr,
+    fips_core::transport::TransportId,
+    fips_core::transport::TransportAddr,
 ) {
     (
         peer.transport_id().expect("the peer has a transport"),

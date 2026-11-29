@@ -40,7 +40,8 @@ key signs only in the machine.
 All of rendezvous (the peer advert cache, this node's advert and the
 transports it is assembled from, the relay subscriptions and the inbox relay
 list, and every traversal: the sessions, the dual-initiation election and seen
-sessions, the signal gate, the offer admission and the per-peer failure state)
+sessions, the signal gate, the offer policy's check of the sender, the offer
+admission and the per-peer failure state)
 is owned by one task, the pump (`pump.rs`), which steps
 `machine::rendezvous::Rendezvous`. The pump reads its inbox, the relay
 client's notification stream, the signal router's channel (which only
@@ -99,6 +100,23 @@ list, and the local address of each probe and wildcard bind) and hands them
 to the machine raw; the machine selects. `traversal.rs` is the wall clock
 the rendezvous reads. `signal.rs` holds the signal envelope wrappers the
 shell's tests use; the machine seals and opens signals itself.
+
+## Node-side state, signal routing and types
+
+`driver.rs` holds `RendezvousDriver`, the rendezvous state the node keeps
+(the handle to the pump, its start time, the start-up sweep latch and the
+bootstrap transports adopted from traversals, each with its `BootstrapPeer`),
+and the calls the node makes through it: the overlay addresses it dials a
+peer at, publishing the first advert, and sending the capacity.
+`signal_route.rs` holds `SignalRouter`, the relay client's event admission
+policy: it copies each traversal signal onto the pump's signal channel and
+refuses it to the relay pool, so a flood of adverts on the pool's channel
+cannot overwrite a signal. `types.rs` holds the shell's error
+(`BootstrapError`) and the events the node receives (`BootstrapEvent`), maps
+the machine's error onto `BootstrapError` and the configuration onto the
+machine's `Params`, and re-exports the machine's wire and payload types.
+`fixtures/` holds recorded Nostr events and FRC-1601 test vectors that the
+tests read; its README describes them.
 
 Pieces move from the shell into `machine/` one at a time, so which shell file
 holds what changes as they do; `mod.rs` lists the shell files and its `pub use`

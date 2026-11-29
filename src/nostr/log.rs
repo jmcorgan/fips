@@ -273,6 +273,27 @@ fn render_traversal(line: &Log) {
             error = %error,
             "failed to encode traversal sender npub"
         ),
+        // Warn once a minute, so an operator whose peer relied on being
+        // answered without configuring it sees why, and a stream of offers
+        // from strangers does not fill the log.
+        Log::OfferFromStranger {
+            sender_npub,
+            suppressed: Some(suppressed),
+        } => warn!(
+            target: "fips::nostr::runtime",
+            sender_npub = %sender_npub,
+            suppressed = *suppressed,
+            "traversal offer dropped: sender is not a configured Nostr peer \
+             (node.rendezvous.nostr.policy: open answers any npub)"
+        ),
+        Log::OfferFromStranger {
+            sender_npub,
+            suppressed: None,
+        } => debug!(
+            target: "fips::nostr::runtime",
+            sender_npub = %sender_npub,
+            "traversal offer dropped: sender is not a configured Nostr peer"
+        ),
         Log::OfferRateLimited { sender_npub, limit } => warn!(
             target: "fips::nostr::runtime",
             sender_npub = %sender_npub,

@@ -6,9 +6,11 @@ module itself and two kinds of test file beside it.
 - `mod.rs` is `nostr::tests`, declared from `src/nostr/mod.rs` as
   `#[cfg(test)] mod tests;`. It holds the tests that span several files of
   `src/nostr/` (the runtime, signalling, traversal and advert paths
-  together), and the helpers its child modules share, among them
+  together), and helpers other test modules share, among them
+  `offer_between`, which the child module `seen_session_floor.rs` uses, and
   `SignerAuthenticator`, a NIP-42 authenticator that signs with a node key
-  directly, for clients a test builds outside the pump. Among its tests:
+  directly, for clients a test builds outside the pump, which the tests of
+  `pump.rs` and `relay.rs` use. Among its tests:
   the stale-advert refetch tests, one of which finds a newer advert by the
   peer on an in-process relay and refreshes the cached entry, the only
   refetch outcome that runs the full ingest check (`ingest::check` in
@@ -23,7 +25,8 @@ module itself and two kinds of test file beside it.
   (`machine/rendezvous/tests/startup.rs`).
 - Child modules of `mod.rs`, which declares each as `mod <name>;`. Each is a
   child of `nostr::tests` and reaches the `pub(super)` items of the files in
-  `src/nostr/` and the private helpers of `mod.rs` (such as `send_probe`).
+  `src/nostr/` and the private helpers of `mod.rs` (such as
+  `offer_between`).
   Each holds one behaviour's tests.
 - The tests of one file in `src/nostr/`, declared from that file as
   `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so they are its
@@ -63,6 +66,12 @@ Child modules of `mod.rs`:
   checksum, non-zero padding bits) finds no advert. The offer's recipient
   and the initiator set are the machine's
   (`machine/rendezvous/tests/traversal.rs`).
+- `offer_policy.rs`: the offer setting the machine is built with
+  (`Params::from` in `types.rs`): the `open` policy answers offers from any
+  npub, and `configured_only` (the default) and `disabled` answer only the
+  configured peers that use Nostr traversal. The gate itself is tested in
+  `machine/rendezvous/tests/traversal.rs`, and the set the node pushes in
+  `src/node/tests/bootstrap.rs`.
 - `punch_recv_error.rs`: a punch attempt (the machine's `Attempt`, run on a
   real socket as the pump runs it) is not ended early by a receive error on
   its socket. An attempt whose only target is a closed port runs to its
@@ -127,8 +136,10 @@ Tests of one file, each named `nostr::<file>::tests::...`:
 - `log.rs`, of `log.rs`: the golden list of the lines the rendezvous machine
   asks the shell to log, and the pump's three notify-loop lines, each with
   the level, text, fields and target it was logged with before the code
-  moved, and the two lines added since for a peer event whose signature
-  does not verify; and the protocol-mismatch warning, which keeps the
+  moved, the two lines added since for a peer event whose signature
+  does not verify, and the two for an offer dropped because its sender is
+  not a configured Nostr peer (warn once a minute with the count held back,
+  debug otherwise); and the protocol-mismatch warning, which keeps the
   receive loop's target, text and fields now that the engine's handle logs
   it, once per cooldown.
 - `pump.rs`, of `pump.rs`: the pump against nostr-sdk's in-process relay. It

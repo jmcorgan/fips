@@ -57,7 +57,7 @@ async fn test_two_node_handshake_udp() {
 
     // Allocate session index for A's outbound
     let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let our_index_a = crate::utils::index::SessionIndex::new(our_index_a_lease.index());
+    let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
 
     node_a
         .seed_handshake_machine(
@@ -311,7 +311,7 @@ async fn test_run_rx_loop_handshake() {
     let link_id_a = node_a.allocate_link_id();
 
     let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let our_index_a = crate::utils::index::SessionIndex::new(our_index_a_lease.index());
+    let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake_machine(
             HandshakeSeed::outbound(link_id_a, peer_b_identity, 1000)
@@ -503,7 +503,7 @@ async fn test_cross_connection_both_initiate() {
     // Node A initiates to Node B
     let link_id_a_out = node_a.allocate_link_id();
     let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-    let our_index_a = crate::utils::index::SessionIndex::new(our_index_a_lease.index());
+    let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake_machine(
             HandshakeSeed::outbound(link_id_a_out, peer_b_identity, 1000)
@@ -543,7 +543,7 @@ async fn test_cross_connection_both_initiate() {
     // Node B initiates to Node A
     let link_id_b_out = node_b.allocate_link_id();
     let our_index_b_lease = fips_core::proto::rekey::allocate(&mut node_b.index_allocator).unwrap();
-    let our_index_b = crate::utils::index::SessionIndex::new(our_index_b_lease.index());
+    let our_index_b = fips_core::utils::index::SessionIndex::new(our_index_b_lease.index());
     node_b
         .seed_handshake_machine(
             HandshakeSeed::outbound(link_id_b_out, peer_a_identity, 1000)
@@ -747,7 +747,7 @@ async fn test_stale_connection_cleanup() {
 
     // Allocate session index and set transport info
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     node.seed_handshake_machine(
         HandshakeSeed::outbound(link_id, peer_identity, past_time_ms)
             .with_our_index(our_lease)
@@ -840,7 +840,7 @@ async fn test_failed_connection_cleanup() {
     let link_id = node.allocate_link_id();
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     node.seed_handshake_machine(
         HandshakeSeed::outbound(link_id, peer_identity, now_ms)
             .with_our_index(our_lease)
@@ -921,7 +921,7 @@ async fn test_msg1_stored_for_resend() {
     let mut conn = outbound_leg(link_id, peer_identity, now_ms);
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let noise_msg1 = conn
         .start_handshake(our_keypair, node.startup_epoch(), LegStamp::at(now_ms))
@@ -952,7 +952,7 @@ async fn test_resend_scheduling() {
     let mut conn = outbound_leg(link_id, peer_identity, now_ms);
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let noise_msg1 = conn
         .start_handshake(our_keypair, node.startup_epoch(), LegStamp::at(now_ms))
@@ -1037,7 +1037,7 @@ async fn test_handshake_timeout_drive() {
     let link_id = node.allocate_link_id();
     let mut conn = outbound_leg(link_id, peer_identity, dial_ms);
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let _ = conn
         .start_handshake(our_keypair, node.startup_epoch(), LegStamp::at(dial_ms))
@@ -1484,8 +1484,9 @@ async fn test_should_admit_msg1_admits_rekey_when_addr_form_differs() {
 #[tokio::test]
 async fn a_msg1_from_a_held_path_other_than_the_active_one_is_not_from_an_established_link() {
     use crate::config::UdpConfig;
-    use crate::peer::{ActivePeer, Match};
+    use crate::peer::ActivePeer;
     use crate::transport::udp::UdpTransport;
+    use fips_core::proto::path::Match;
 
     let mut node = make_node();
     let transport_id = TransportId::new(1);
@@ -1750,6 +1751,12 @@ thread_local! {
 
 /// Build an `HsNode` on an ephemeral localhost UDP port from an explicit config.
 async fn make_hs_node(config: Config) -> HsNode {
+    make_hs_node_as(None, config).await
+}
+
+/// Build an `HsNode` as `make_hs_node` does, running as `identity` when one
+/// is given and as a freshly drawn identity otherwise.
+async fn make_hs_node_as(identity: Option<Identity>, config: Config) -> HsNode {
     use crate::config::UdpConfig;
     use crate::transport::udp::UdpTransport;
 
@@ -1764,7 +1771,10 @@ async fn make_hs_node(config: Config) -> HsNode {
          rebuilding one side until it compares the right way"
     );
 
-    let mut node = make_node_with(config);
+    let mut node = match identity {
+        Some(identity) => Node::with_identity(identity, config).unwrap(),
+        None => make_node_with(config),
+    };
     let transport_id = TransportId::new(1);
     let udp_config = UdpConfig {
         bind_addr: Some("127.0.0.1:0".to_string()),
@@ -1794,14 +1804,14 @@ async fn make_hs_pair_initiator_smaller() -> (HsNode, HsNode) {
     ordered_pair(Config::new(), Config::new()).await
 }
 
-/// Give `smaller` and `larger` two freshly drawn identities, the smaller node
-/// address to `smaller`. Each config's own identity is replaced.
+/// Two freshly drawn identities, the one with the smaller node address
+/// first.
 ///
 /// Both identities are drawn before any socket is bound. Retrying one side
 /// against a fixed other until it compares larger takes a heavy-tailed number
 /// of tries, and each try binds a UDP socket that stays open until the loop
 /// ends, enough to run a test process out of descriptors.
-fn order_identities(mut smaller: Config, mut larger: Config) -> (Config, Config) {
+fn order_identities() -> (Identity, Identity) {
     let mut low = Identity::generate();
     let mut high = Identity::generate();
     assert_ne!(
@@ -1812,18 +1822,16 @@ fn order_identities(mut smaller: Config, mut larger: Config) -> (Config, Config)
     if high.node_addr() < low.node_addr() {
         std::mem::swap(&mut low, &mut high);
     }
-    smaller.node.identity.nsec = Some(hex::encode(low.keypair().secret_bytes()));
-    larger.node.identity.nsec = Some(hex::encode(high.keypair().secret_bytes()));
-    (smaller, larger)
+    (low, high)
 }
 
 /// An initiator built from `smaller` and a responder built from `larger`,
 /// with the responder's node address the larger, binding one UDP transport
 /// each. See `make_hs_pair_initiator_smaller` for why tests pin this order.
 async fn ordered_pair(smaller: Config, larger: Config) -> (HsNode, HsNode) {
-    let (smaller, larger) = order_identities(smaller, larger);
-    let initiator = make_hs_node(smaller).await;
-    let responder = make_hs_node(larger).await;
+    let (low, high) = order_identities();
+    let initiator = make_hs_node_as(Some(low), smaller).await;
+    let responder = make_hs_node_as(Some(high), larger).await;
     assert!(
         initiator.node.node_addr() < responder.node.node_addr(),
         "precondition: the responder's node address is the larger"
@@ -2074,7 +2082,7 @@ async fn a_msg3_whose_negotiation_payload_does_not_decrypt_leaves_the_leg_for_th
         .unwrap()
         .noise_msg3_offset;
     assert!(
-        msg3.data.len() - offset > crate::noise::HANDSHAKE_MSG3_SIZE,
+        msg3.data.len() - offset > fips_core::noise::HANDSHAKE_MSG3_SIZE,
         "msg3 carries a negotiation payload after the base message"
     );
     let mut bad = msg3.clone();
@@ -2702,8 +2710,8 @@ async fn test_forged_rekey_msg2_is_counted_as_rekey_static_mismatch_not_bad_stat
 /// the read gets as far as mixing it into the handshake before failing.
 #[tokio::test]
 async fn test_rekey_msg2_that_fails_to_authenticate_keeps_the_cycle() {
-    use crate::noise::HANDSHAKE_MSG2_SIZE;
     use crate::proto::fmp::wire::build_msg2;
+    use fips_core::noise::HANDSHAKE_MSG2_SIZE;
 
     let mut rekey_config = Config::new();
     rekey_config.node.rekey.after_secs = 30;
@@ -2808,8 +2816,8 @@ async fn test_rekey_msg2_that_fails_to_authenticate_keeps_the_cycle() {
 /// ephemeral and static when the payload fails, so it has to be put back.
 #[tokio::test]
 async fn test_rekey_msg2_with_a_corrupt_negotiation_payload_keeps_the_cycle() {
-    use crate::noise::HANDSHAKE_MSG2_SIZE;
     use crate::proto::fmp::wire::Msg2Header;
+    use fips_core::noise::HANDSHAKE_MSG2_SIZE;
 
     let mut rekey_config = Config::new();
     rekey_config.node.rekey.after_secs = 30;
@@ -3497,7 +3505,7 @@ async fn wire_index_is_never_freed() {
         build_msg3(
             SessionIndex::new(7),
             idx,
-            &[0u8; crate::noise::HANDSHAKE_MSG3_SIZE],
+            &[0u8; fips_core::noise::HANDSHAKE_MSG3_SIZE],
         ),
         1200,
     ))
@@ -3755,7 +3763,7 @@ async fn test_msg3_orphan_on_other_transport_does_not_free_live_index() {
             build_msg3(
                 SessionIndex::new(7),
                 victim_idx,
-                &[0u8; crate::noise::HANDSHAKE_MSG3_SIZE],
+                &[0u8; fips_core::noise::HANDSHAKE_MSG3_SIZE],
             ),
             1300,
         ))
@@ -4510,7 +4518,10 @@ fn unreadable_msg3(msg3: &ReceivedPacket) -> ReceivedPacket {
         .expect("genuine msg3 header")
         .noise_msg3_offset;
     let mut data = msg3.data[..offset].to_vec();
-    data.extend(std::iter::repeat_n(0u8, crate::noise::HANDSHAKE_MSG3_SIZE));
+    data.extend(std::iter::repeat_n(
+        0u8,
+        fips_core::noise::HANDSHAKE_MSG3_SIZE,
+    ));
     ReceivedPacket {
         transport_id: msg3.transport_id,
         remote_addr: msg3.remote_addr.clone(),
@@ -4606,12 +4617,12 @@ fn bare_msg3(
     mut hs: crate::noise::HandshakeState,
     msg2: &[u8],
     our_idx: SessionIndex,
-) -> Result<Vec<u8>, crate::noise::NoiseError> {
+) -> Result<Vec<u8>, fips_core::noise::NoiseError> {
     use crate::proto::fmp::wire::{Msg2Header, build_msg3};
 
     let header = Msg2Header::parse(msg2).expect("msg2 header");
     let noise = &msg2[header.noise_msg2_offset..];
-    let (base, extra) = noise.split_at(crate::noise::HANDSHAKE_MSG2_SIZE.min(noise.len()));
+    let (base, extra) = noise.split_at(fips_core::noise::HANDSHAKE_MSG2_SIZE.min(noise.len()));
     hs.read_message_2(base)?;
     if !extra.is_empty() {
         hs.decrypt_payload(extra)?;
@@ -5089,7 +5100,7 @@ mod dead_encrypt_worker {
         let peer_a = *PeerIdentity::from_pubkey_full(node_a.identity().pubkey_full()).node_addr();
         let link_id = node_a.allocate_link_id();
         let our_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
-        let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+        let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
         node_a
             .seed_handshake_machine(
                 HandshakeSeed::outbound(link_id, peer_b_identity, 1000)

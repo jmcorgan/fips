@@ -25,7 +25,6 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
 
-use crate::NodeAddr;
 use crate::node::Node;
 #[cfg(test)]
 use crate::node::settle::links::current;
@@ -46,7 +45,8 @@ use crate::proto::settle::links::{LinkNo, Pair};
 use crate::proto::settle::output::{Denial, Output, Transition, Why};
 #[cfg(test)]
 use crate::proto::settle::table::Held;
-use crate::transport::{LinkId, TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
 
 /// A held peer's facts as the node's record gave them: when it was last
 /// heard, on the peer clock, and its epoch.
@@ -362,8 +362,8 @@ pub(in crate::node) fn pair(transport: TransportId, addr: &TransportAddr) -> Pai
 #[cfg(test)]
 fn dir(link: &crate::transport::Link) -> Dir {
     match link.direction() {
-        crate::transport::LinkDirection::Inbound => Dir::Inbound,
-        crate::transport::LinkDirection::Outbound => Dir::Outbound,
+        fips_core::transport::LinkDirection::Inbound => Dir::Inbound,
+        fips_core::transport::LinkDirection::Outbound => Dir::Outbound,
     }
 }
 
@@ -515,7 +515,7 @@ impl Node {
     pub(in crate::node) fn free_lease(&mut self, lease: IndexLease) {
         let _ = self
             .index_allocator
-            .free(crate::utils::index::SessionIndex::new(lease.release()));
+            .free(fips_core::utils::index::SessionIndex::new(lease.release()));
     }
 
     /// The core's number for the node's link `id`: the link table's, or in

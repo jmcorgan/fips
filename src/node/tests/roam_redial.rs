@@ -59,8 +59,9 @@ use crate::config::PeerConfig;
 use crate::node::stats::HandshakeStatsSnapshot;
 use crate::proto::fmp::wire::{CommonPrefix, Msg1Header, PHASE_MSG1, PHASE_MSG2};
 use crate::proto::link::LinkMessageType;
+use crate::transport::TransportHandle;
 use crate::transport::loopback::LoopbackTransport;
-use crate::transport::{TransportHandle, TransportId};
+use fips_core::transport::TransportId;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// How far the clocks move between two ticks of both nodes.

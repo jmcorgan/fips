@@ -1,10 +1,12 @@
 # FIPS Node {{NODE_NAME}} configuration ({{TOPOLOGY}} topology)
 #
 # Identity: {{NPUB}}
+# Its key is in the key file config_gen.py writes beside this config, which
+# the compose file mounts as /etc/fips/fips.key.
 
 node:
   identity:
-    nsec: "{{NSEC}}"
+    persistent: true
 
 tun:
   enabled: true

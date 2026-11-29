@@ -2,8 +2,9 @@
 # Shared helpers for building test images and starting test containers.
 #
 # Source this file to get dump_output(), run_quiet(), build_inline(),
-# retry_build(), budget_allows_retry() and shared_tmpdir(), the CI_LABELS
-# array, and CI_BUILD_PROXY from build-proxy.sh beside it:
+# retry_build(), budget_allows_retry(), within_budget(), budget_fail_line()
+# and shared_tmpdir(), the CI_LABELS array, and CI_BUILD_PROXY from
+# build-proxy.sh beside it:
 #   source "$SCRIPT_DIR/../lib/image-build.sh"
 #   echo "$dockerfile" | run_quiet "docker build -t $tag" \
 #       docker build -t "$tag" -f - "$REPO_ROOT"
@@ -149,6 +150,48 @@ budget_allows_retry() {
         return 1
     fi
     return 0
+}
+
+# Run a command, bounded by the time left in the run's network budget when
+# FIPS_CI_DEADLINE is set, and plainly when it is not. For a network step with
+# no bound of its own, such as a `docker pull`, which can otherwise hold a run
+# past its budget with nothing to say why: retry_build "docker pull X"
+# within_budget docker pull X. Returns the command's status, 124 when the
+# deadline ended it or had already passed, and 2 for a deadline that is not
+# an integer.
+within_budget() {
+    local left
+    if [ -z "${FIPS_CI_DEADLINE:-}" ]; then
+        "$@"
+        return
+    fi
+    if ! [[ "$FIPS_CI_DEADLINE" =~ ^[0-9]+$ ]]; then
+        echo "image-build: $* not run: FIPS_CI_DEADLINE is not an integer ('$FIPS_CI_DEADLINE')" >&2
+        return 2
+    fi
+    left=$((FIPS_CI_DEADLINE - $(date +%s)))
+    if [ "$left" -le 0 ]; then
+        echo "image-build: $* not run: the run's budget is spent" >&2
+        return 124
+    fi
+    timeout -k 10 "$left" "$@"
+}
+
+# The FAIL line for a setup step that stopped, given the step, its own failure
+# message and the budget's length in seconds. When a budget refusal can have
+# stopped it, the line names the step and the budget, and points at
+# dnf-bounded's report printed before it, which names the mirrors; otherwise
+# it is the step's own message. A refusal can come with up to 50 s left:
+# dnf-bounded.sh starts no retry with under 30 s left after its 5 or 10 s
+# pause, and retry_build none after its 10 or 20 s wait.
+budget_fail_line() {
+    local step="$1" message="$2" budget="$3"
+    if [[ "${FIPS_CI_DEADLINE:-}" =~ ^[0-9]+$ ]] \
+        && [ $((FIPS_CI_DEADLINE - $(date +%s))) -lt 50 ]; then
+        echo "${step}: the suite's ${budget} s network budget ran out; dnf-bounded's report above names the mirrors (${message})"
+    else
+        echo "$message"
+    fi
 }
 
 # Create a temporary directory that can be a bind-mount source, and print its

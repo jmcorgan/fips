@@ -4,10 +4,10 @@
 
 use std::collections::HashMap;
 
-use crate::NodeAddr;
 use crate::peer::ActivePeer;
 use crate::peer::handshake::{Handshake, TimerKind};
-use crate::transport::{LinkId, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{LinkId, TransportId};
 
 /// The handshake entries, keyed by the `LinkId` that spans a peer's
 /// handshake and active life, with each entry's timer store.

@@ -119,7 +119,8 @@ key when the identity is dropped, the static and ephemeral keypairs a
 Noise handshake holds, the chaining key and handshake hash, the
 per-message Diffie-Hellman results, the key-derivation outputs and the
 two session keys derived from them, the bech32 and hex encodings of a
-secret, and the configuration text that carries `node.identity.nsec`.
+secret, and the configuration text, which in a file written for an
+earlier release may still carry the removed `node.identity.nsec`.
 The SHA-256 state that hashes
 each Diffie-Hellman result and the HMAC states inside HKDF clear
 themselves on drop, through the opt-in `zeroize` features of `sha2`
@@ -156,7 +157,7 @@ reach:
   or reaped as stale. In each case the slot is overwritten as the value
   leaves. Other moves are not.
 - **Loading the identity from a secret string.** Building the node's
-  identity from its key file or from `node.identity.nsec` leaves
+  identity from its key file leaves
   copies of the private key, among them a whole intermediate identity,
   in that constructor's stack frame, and they are not cleared.
 - **Registers and spilled temporaries**, which no code in the daemon
@@ -210,18 +211,15 @@ allowlist/blocklist control over which npubs may complete the FMP
 Noise XX link handshake.
 
 On Windows, v0.5.1 and earlier read both files from `\etc\fips\`,
-where any local user can create files. The daemon still reads a
-`peers.allow` or `peers.deny` left there, on the current drive (for
-the service, normally the system drive), while the same file is
-missing from `C:\ProgramData\fips\`, and logs a warning when it
-does; when the file is in both places, only the `C:\ProgramData\fips\`
-copy is read. `install-service.ps1` creates both files empty in
-`C:\ProgramData\fips\`, which ends the fallback, and stops without
-installing when it finds either file in `\etc\fips\` on the system
-drive with no copy in `C:\ProgramData\fips\`, so that the old list is
-reviewed and moved or deleted first. To clear a list, empty its file
-rather than deleting it, or an old copy in `\etc\fips\` is read
-again.
+where any local user can create files, and releases up to v0.5.x still
+read one left there while it was missing from `C:\ProgramData\fips\`.
+From v0.6.0 only `C:\ProgramData\fips\` is read: a list left in
+`\etc\fips\` is not applied, and the daemon warns about it at start.
+`install-service.ps1` creates both files empty in
+`C:\ProgramData\fips\`, and stops without installing when it finds
+either file in `\etc\fips\` on the system drive with no copy in
+`C:\ProgramData\fips\`, so that the old list is reviewed and moved or
+deleted rather than silently dropped.
 
 File format:
 

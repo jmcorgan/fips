@@ -120,8 +120,8 @@ before you go looking for files:
 
 - Config lives at `/usr/local/etc/fips/fips.yaml`, not `/etc/fips/`.
   It installs with sample semantics and mode `0600`, so an edited
-  file survives `pkg upgrade` and `pkg delete`, and a `nsec:` in it
-  is not world-readable.
+  file survives `pkg upgrade` and `pkg delete` and is not
+  world-readable.
 - The daemon runs under `daemon(8)` with pidfile
   `/var/run/fips/fips.pid` and logs to `/var/log/fips.log`. The
   rc.conf knobs are `fips_config`, `fips_flags`, and

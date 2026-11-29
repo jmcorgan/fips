@@ -81,10 +81,10 @@
 
 use tracing::{debug, info, warn};
 
-use crate::NodeAddr;
 use crate::node::Node;
 use crate::node::netmon::NetChange;
 use crate::proto::link::LinkMessageType;
+use fips_core::identity::NodeAddr;
 
 impl Node {
     /// React to a settled transport-medium change, on the peers it names.

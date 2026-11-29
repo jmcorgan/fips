@@ -7,9 +7,10 @@
 use super::*;
 use crate::Identity;
 use crate::node::tests::keyed_peer;
-use crate::peer::{Medium, peer_now};
+use crate::peer::peer_now;
 use crate::proto::link::LinkMessageType;
 use crate::proto::settle::links::{Dir, Holder, Links, Pair, Proven};
+use fips_core::proto::path::Medium;
 
 /// The core's pair for the index key at `addr` on transport 1.
 fn at(addr: &str) -> Pair {

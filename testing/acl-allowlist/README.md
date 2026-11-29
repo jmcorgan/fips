@@ -47,7 +47,8 @@ FIPS accepts either format in key files.
 
 ## Run
 
-Build the Linux binaries and test image:
+Build the Linux binaries (the test image is built by the `--build` in the
+next step):
 
 ```bash
 ./testing/scripts/build.sh --no-docker

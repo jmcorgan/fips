@@ -35,7 +35,8 @@ use super::spanning_tree::{
 use super::*;
 use crate::config::Config;
 use crate::node::handlers::path_intake::Feed;
-use crate::peer::{Match, PathState, PeerInstant, peer_now};
+use crate::peer::{PeerInstant, peer_now};
+use fips_core::proto::path::{Match, PathState};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// Two nodes linked on their first transport, each with a second loopback

@@ -6,9 +6,10 @@
 # debian:bookworm-slim causes "not found" at exec time because the musl dynamic
 # linker (/lib/ld-musl-*.so.1) and its shared libraries are absent there.
 #
-# STRFRY_IMAGE lets a caller pin the strfry build. The default follows the
-# upstream `latest` tag; the NAT test lab passes a digest.
-ARG STRFRY_IMAGE=ghcr.io/hoytech/strfry:latest
+# STRFRY_IMAGE lets a caller choose the strfry build. The default is pinned by
+# digest, the same one the NAT test lab passes, since upstream publishes only
+# `latest` and a build would otherwise move whenever it is republished.
+ARG STRFRY_IMAGE=ghcr.io/hoytech/strfry:latest@sha256:36f1886d185a88ca57c66ebe52e6e9e8428dac2486eea0a5d50ff934f18b60c3
 FROM ${STRFRY_IMAGE} AS strfry
 
 # Pinned by digest (alpine:3.18 as of 2026-11-16), since the NAT test lab

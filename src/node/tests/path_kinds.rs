@@ -13,8 +13,9 @@ use super::paths::{enabled, loopback_mut, state_at, transport_at};
 use super::spanning_tree::{TestNode, cleanup_nodes};
 use super::*;
 use crate::config::Config;
-use crate::peer::{PathState, peer_now};
+use crate::peer::peer_now;
 use crate::transport::TransportType;
+use fips_core::proto::path::PathState;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 /// The port of the next pair of public addresses a test takes.

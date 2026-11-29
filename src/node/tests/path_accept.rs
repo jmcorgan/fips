@@ -15,11 +15,11 @@ use super::paths::{
 use super::spanning_tree::{TestNode, add_loopback_alias, cleanup_nodes, delay_loopback_delivery};
 use super::*;
 use crate::config::TransportRole;
-use crate::peer::PathState;
 use crate::proto::fmp::NodeProfile;
 use crate::proto::fmp::wire::{
     Msg2Header, NegotiationPayload, PHASE_MSG1, PHASE_MSG2, build_msg1, build_msg3,
 };
+use fips_core::proto::path::PathState;
 use fips_core::proto::path::wire::{PathClose, PathCloseReason};
 use fips_core::proto::path::{Config as PathConfig, PathRef};
 

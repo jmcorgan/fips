@@ -19,7 +19,7 @@ This directory contains Arch Linux packaging files for two AUR packages:
 | `fips.service` | Symlink to `../debian/fips.service` |
 | `fips-dns.service` | Symlink to `../debian/fips-dns.service` |
 | `build-aur.sh` | Local `fips-git` build plus the namcap gate (run by `make aur`) |
-| `patch-pkgbuild.sh` | Rewrites `pkgver`, `pkgrel`, `conflicts`, `options`, and `b2sums` in the PKGBUILD at publish time |
+| `patch-pkgbuild.sh` | Rewrites `pkgver`, `pkgrel`, `conflicts`, `options`, and `b2sums` in the PKGBUILD at publish time, and, given a local tarball (`LOCAL_TARBALL`), the first `source=` entry |
 | `patch-pkgbuild-git.sh` | Rewrites the asset `b2sums` in `PKGBUILD-git` at publish time |
 | `await-package-runs.sh` | Holds the AUR publish until every `package-*.yml` run for the release tag has succeeded |
 | `test-await-package-runs.sh` | Fixture tests for `await-package-runs.sh`, run by the `aur-build` job |
@@ -69,7 +69,7 @@ packages left by earlier builds first.
 For manual testing of individual steps:
 
 ```sh
-# Build the -git package (uses local git clone, no network download needed)
+# Build the -git package (clones the source from GitHub)
 cd packaging/aur
 makepkg -sf -p PKGBUILD-git
 
@@ -80,9 +80,11 @@ namcap fips-git-*.pkg.tar.zst
 namcap PKGBUILD-git
 ```
 
-The `-git` variant builds from the local git clone, so no network download is
-needed for the source. The release PKGBUILD requires a tagged release tarball
-on GitHub to build and cannot be tested without one.
+The `-git` variant's `source=` is `git+https://github.com/jmcorgan/fips.git`,
+so makepkg clones the repository from GitHub and builds its default branch, not
+your working tree: local commits and uncommitted changes are not what
+`make aur` builds. The release PKGBUILD requires a tagged release tarball on
+GitHub to build and cannot be tested without one.
 
 ## Prerequisites for AUR Publication
 
@@ -112,9 +114,11 @@ Host aur.archlinux.org
 ### 4. Register the Key with AUR
 
 1. Copy the public key contents:
+
    ```sh
    cat ~/.ssh/aur.pub
    ```
+
 2. Go to <https://aur.archlinux.org> -> My Account -> SSH Public Key
 3. Paste the public key and save
 
@@ -183,7 +187,7 @@ appear within a few seconds of the push.
 
 Same pattern as the `-git` package, but using the release PKGBUILD.
 
-### Step 1: Clone the AUR Repo
+### Step 1: Clone the Release AUR Repo
 
 ```sh
 git clone ssh://aur@aur.archlinux.org/fips.git /tmp/aur-fips
@@ -207,9 +211,11 @@ Before pushing, ensure the PKGBUILD is correct for the current release:
 1. Verify `pkgver` matches the latest tagged release. The checked-in value is a
    placeholder; `patch-pkgbuild.sh` rewrites it at publish time
 2. If the tarball b2sum is a placeholder, download the tarball and compute:
+
    ```sh
    curl -sL https://github.com/jmcorgan/fips/archive/v<VERSION>.tar.gz | b2sum | cut -d' ' -f1
    ```
+
 3. Update the first entry in `b2sums=()` in the PKGBUILD with the real hash
 
 ### Step 4: Generate .SRCINFO
@@ -330,14 +336,18 @@ Push an update when a new version is tagged. The steps are:
 1. Update `pkgver` in the PKGBUILD to the new version
 2. Reset `pkgrel` to `1`
 3. Recompute the tarball b2sum:
+
    ```sh
    curl -sL https://github.com/jmcorgan/fips/archive/v<NEW_VERSION>.tar.gz | b2sum | cut -d' ' -f1
    ```
+
 4. Update `b2sums=()` with the new hash
 5. Regenerate `.SRCINFO`:
+
    ```sh
    makepkg --printsrcinfo > .SRCINFO
    ```
+
 6. Commit and push both `PKGBUILD` and `.SRCINFO`
 
 The AUR Publish workflow performs these steps automatically on a new GitHub

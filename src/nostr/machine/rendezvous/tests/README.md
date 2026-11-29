@@ -4,7 +4,9 @@ Tests of the rendezvous machine, stepped by hand. `mod.rs` is
 `rendezvous::tests`, declared from `rendezvous/mod.rs` as
 `#[cfg(test)] mod tests;`. It holds the harness: a machine for FRC-1601
 Appendix C.1's node A, stepped at a scripted monotonic instant
-(`TestInstant`) and Unix time, with randomness from `SeededEntropy`, and
+(`TestInstant`) and Unix time, with randomness from `SeededEntropy` and
+settings (`params`) that answer offers from any npub, so a test of a later
+check need not name its senders, and
 helpers that pick actions out of what a step queued, and build a forged
 advert (`forged_by`: a peer's advert whose content names other endpoints
 than it was signed with). Every assertion is on
@@ -42,7 +44,16 @@ the actions the machine queues.
   prune; and results for operations the machine no longer expects.
 - `auth.rs`: a NIP-42 challenge is answered with a kind 22242 event signed
   by the node key at the step's time.
-- `traversal.rs`: the responder refuses an oversized session id or nonce
+- `traversal.rs`: under `Offers::Configured` an offer from a sender outside
+  the offer peer set is dropped with only its line queued, one from a sender
+  in it is taken in, and a machine not yet given a set drops every offer; a
+  dropped offer takes no admission slot and its session id is not
+  remembered, so the sender's first offer is taken in once it is
+  configured; a replaced set governs the next offer, an added peer answered
+  and a removed one dropped; under `Offers::Any` an unconfigured sender is
+  taken in; the stranger warning is given once a minute with the count held
+  back, and does not spend the suspicious-offer warning. The responder
+  refuses an oversized session id or nonce
   before remembering it, at the byte bound exactly; a full seen-sessions
   memory refuses a new offer, and a captured offer is still a replay after
   it fills; capacity off drops the next offer and capacity on admits it;

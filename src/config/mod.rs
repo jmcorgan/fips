@@ -7,16 +7,19 @@
 //!    `/usr/local/etc/fips/fips.yaml` is also probed, after `/etc/fips/`)
 //!
 //! Values from higher priority files override those from lower priority files.
+//! On Unix a process running as root reads only the system files, and only
+//! ones root owns that are not group- or world-writable. On Windows the system
+//! file is `C:\ProgramData\fips\fips.yaml`.
 //!
 //! # YAML Structure
 //!
 //! The YAML structure mirrors the sysctl-style paths in the architecture docs.
-//! For example, `node.identity.nsec` in the docs corresponds to:
+//! For example, `node.identity.persistent` in the docs corresponds to:
 //!
 //! ```yaml
 //! node:
 //!   identity:
-//!     nsec: "nsec1..."
+//!     persistent: true
 //! ```
 
 mod floors;
@@ -27,11 +30,12 @@ mod node;
 mod peer;
 mod transport;
 
+use crate::Identity;
 use crate::ipv6tun::config::{DnsConfig, TunConfig};
 use crate::ipv6tun::link::IPV6_PORT;
 use crate::node::REKEY_JITTER_SECS;
 use crate::nostr::FRESHNESS_SKEW_TOLERANCE_MS;
-use crate::{Identity, IdentityError};
+use fips_core::identity::IdentityError;
 use serde::de::{
     Deserializer, EnumAccess, IgnoredAny, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
@@ -115,33 +119,38 @@ pub fn key_file_path(config_path: &Path) -> PathBuf {
 /// outside `/etc`, which makes [`legacy_key_fallback`] inert on those
 /// platforms without needing a `cfg` of its own. On Windows the previous
 /// default was the per-user `%APPDATA%\fips` instead; [`legacy_dir`] gives
-/// the directory that applies on the running platform.
+/// the directory that applies on the running platform. On Windows this path
+/// is the drive-relative `\etc\fips`, which is never read and is named only
+/// to report the files left there.
 const LEGACY_SYSTEM_CONFIG_DIR: &str = "/etc/fips";
 
 /// The previous default config directory, with the per-user config directory
-/// passed in rather than looked up, so the Windows rule can be tested on any
-/// platform.
+/// and the system config directory passed in rather than looked up, so the
+/// Windows rule can be tested on any platform.
 ///
 /// `user` is the per-user config directory (`%APPDATA%` on Windows). Without
-/// one there is nothing per-user to fall back to, and the historic system
-/// directory stands in.
+/// one there is no earlier location distinct from the current one, so
+/// `system` itself is returned: the fallback and the warning that
+/// compare the two are then inert. Nothing under the drive-relative
+/// `\etc\fips` is read.
 #[cfg(any(windows, test))]
-fn legacy_from(user: Option<&Path>) -> PathBuf {
+fn legacy_from(user: Option<&Path>, system: &Path) -> PathBuf {
     match user {
         Some(dir) => dir.join("fips"),
-        None => PathBuf::from(LEGACY_SYSTEM_CONFIG_DIR),
+        None => system.to_path_buf(),
     }
 }
 
 /// The directory an identity key lived in before the current default.
 ///
 /// On Windows that is the per-user `%APPDATA%\fips`, which `fipsctl keygen`
-/// wrote to before the move to [`SYSTEM_CONFIG_DIR`]. Everywhere else it is
-/// the historic `/etc/fips`.
+/// wrote to before the move to [`SYSTEM_CONFIG_DIR`], or `SYSTEM_CONFIG_DIR`
+/// itself when there is no per-user directory, so that nothing is taken from
+/// anywhere else. Everywhere else it is the historic `/etc/fips`.
 pub fn legacy_dir() -> PathBuf {
     #[cfg(windows)]
     {
-        legacy_from(dirs::config_dir().as_deref())
+        legacy_from(dirs::config_dir().as_deref(), Path::new(SYSTEM_CONFIG_DIR))
     }
     #[cfg(not(windows))]
     {
@@ -165,9 +174,11 @@ fn stranded_config(loaded: &[PathBuf], system: &Path, legacy: &Path) -> Option<P
 /// Warn about a config loaded from the location Windows used before
 /// [`SYSTEM_CONFIG_DIR`] became `C:\ProgramData\fips`.
 ///
-/// `loaded` is the list of config files the daemon loaded, in order. ACL
-/// files left at their old location are reported, and still enforced for
-/// now, by the peer ACL reloader.
+/// `loaded` is the list of config files the daemon loaded, in order. This
+/// reports only a config stranded in `%APPDATA%\fips`. The config, key and
+/// peer lists left in the drive-relative `\etc\fips` are reported by
+/// [`warn_legacy_etc_unused`] after identity resolution; none of them is
+/// read.
 #[cfg(windows)]
 pub fn warn_legacy(loaded: &[PathBuf]) {
     let system = Path::new(SYSTEM_CONFIG_DIR);
@@ -182,21 +193,15 @@ pub fn warn_legacy(loaded: &[PathBuf]) {
     }
 }
 
-/// A file in the drive-relative `\etc\fips` that a Windows run reports.
+/// The files a Windows run reports when it finds them in the drive-relative
+/// `\etc\fips` and does not use them.
 ///
 /// Earlier releases could run a Windows node from `\etc\fips`, a directory
-/// any local user can create files in, and the config search still probes
-/// `fips.yaml` there.
+/// any local user can create files in, and read its peer lists from there.
+/// None of these is read from there now, unless `-c` or `FIPS_CONFIG` names
+/// the config itself.
 #[cfg(any(windows, test))]
-#[derive(Debug, PartialEq, Eq)]
-enum EtcFile {
-    /// `fips.yaml` there was loaded, found by the config search or named
-    /// with `-c` or `FIPS_CONFIG`.
-    Loaded(PathBuf),
-    /// `fips.yaml` or `fips.key` is there and this run did not use it, so a
-    /// node that used to run from it now runs on another config or identity.
-    Unused(PathBuf),
-}
+const ETC_FILES: [&str; 4] = [CONFIG_FILENAME, KEY_FILENAME, "peers.allow", "peers.deny"];
 
 /// Whether two paths name the same file in the way Windows compares them:
 /// either separator, any case, and with any drive prefix ignored.
@@ -220,125 +225,168 @@ fn same_windows_path(a: &Path, b: &Path) -> bool {
     key(a) == key(b)
 }
 
-/// Decide what to report about `fips.yaml` and `fips.key` in `etc`.
+/// The files in `etc` that this run found and does not use.
 ///
 /// `loaded` is the list of config files the daemon loaded, and `key_used`
-/// the key file its identity came from, if any. `present` reports whether a
-/// file exists; nothing else about the files is looked at, and the key is
-/// never read.
+/// the key file its identity came from, if any; a config named explicitly
+/// from `etc`, and the key beside it in use, are not reported. `present`
+/// reports whether a file exists; nothing else about the files is looked
+/// at, and none is read.
 #[cfg(any(windows, test))]
 fn etc_files(
     loaded: &[PathBuf],
     key_used: Option<&Path>,
     etc: &Path,
     present: impl Fn(&Path) -> bool,
-) -> Vec<EtcFile> {
-    let config = etc.join(CONFIG_FILENAME);
-    let key = etc.join(KEY_FILENAME);
-    let mut found = Vec::new();
-    if let Some(path) = loaded.iter().find(|p| same_windows_path(p, &config)) {
-        found.push(EtcFile::Loaded(path.clone()));
-    } else if present(config.as_path()) {
-        found.push(EtcFile::Unused(config));
-    }
-    if !key_used.is_some_and(|k| same_windows_path(k, &key)) && present(key.as_path()) {
-        found.push(EtcFile::Unused(key));
-    }
-    found
+) -> Vec<PathBuf> {
+    ETC_FILES
+        .iter()
+        .map(|name| etc.join(name))
+        .filter(|file| !loaded.iter().any(|p| same_windows_path(p, file)))
+        .filter(|file| !key_used.is_some_and(|k| same_windows_path(k, file)))
+        .filter(|file| present(file))
+        .collect()
 }
 
 /// The key file this run's identity is held in: the one it loaded, or the one
-/// it generated and saved. An identity from the config, or an ephemeral one,
-/// uses no key file.
+/// it generated and saved. An ephemeral identity uses no key file.
 #[cfg(any(windows, test))]
 fn key_in_use(identity: &IdentitySource) -> Option<&Path> {
     match identity {
         IdentitySource::KeyFile(path) | IdentitySource::Generated(path) => Some(path),
-        IdentitySource::Config | IdentitySource::Ephemeral => None,
+        IdentitySource::Ephemeral => None,
     }
 }
 
-/// Warn about a config loaded from the drive-relative `\etc\fips`.
+/// Warn about `fips.yaml`, `fips.key`, `peers.allow` or `peers.deny` left in
+/// the drive-relative `\etc\fips` and not used by this run.
 ///
-/// Any local user may have written it, whether the config search found it or
-/// it was named explicitly, and from v0.6.0 the search no longer looks
-/// there. Called before identity resolution, so the warning is logged even
-/// when a key the file supplies fails to resolve.
-#[cfg(windows)]
-pub fn warn_legacy_etc_config(loaded: &[PathBuf]) {
-    let etc = Path::new(LEGACY_SYSTEM_CONFIG_DIR);
-    // With nothing reported present, only a loaded config can be found.
-    for file in etc_files(loaded, None, etc, |_| false) {
-        if let EtcFile::Loaded(path) = file {
-            tracing::warn!(
-                path = %path.display(),
-                current = %Path::new(SYSTEM_CONFIG_DIR).join(CONFIG_FILENAME).display(),
-                "Config loaded from \\etc\\fips, where any local user can create files; \
-                 from v0.6.0 the config search no longer looks there. Move the settings \
-                 this node needs into C:\\ProgramData\\fips\\fips.yaml and delete the file"
-            );
-        }
-    }
-}
-
-/// Warn about `fips.yaml` or `fips.key` left in the drive-relative
-/// `\etc\fips` and not used by this run.
-///
-/// A node that ran from them before an upgrade now has a different config,
-/// and possibly a different identity. Called after identity resolution,
-/// which decides which key file the run uses.
+/// None of them is read from there: a node that ran from them before an
+/// upgrade now has a different config, possibly a different identity, and
+/// no longer applies the peer lists there. Called after identity
+/// resolution, which decides which key file the run uses.
 #[cfg(windows)]
 pub fn warn_legacy_etc_unused(loaded: &[PathBuf], identity: &IdentitySource) {
     let etc = Path::new(LEGACY_SYSTEM_CONFIG_DIR);
-    for file in etc_files(loaded, key_in_use(identity), etc, Path::exists) {
-        if let EtcFile::Unused(path) = file {
-            tracing::warn!(
-                path = %path.display(),
-                current = %Path::new(SYSTEM_CONFIG_DIR).display(),
-                "File in \\etc\\fips is not used by this run; a node that ran from it \
-                 before now runs on another config or identity. If it is this node's, \
-                 move fips.yaml and fips.key into C:\\ProgramData\\fips and run \
-                 install-service.ps1 again; if not, delete it"
-            );
+    for path in etc_files(loaded, key_in_use(identity), etc, Path::exists) {
+        tracing::warn!(
+            path = %path.display(),
+            current = %Path::new(SYSTEM_CONFIG_DIR).display(),
+            "File in \\etc\\fips is not read: a node that ran from it or applied it before \
+             now runs without it, on another config, identity or peer list. If it is this \
+             node's, review it, move it into C:\\ProgramData\\fips and run \
+             install-service.ps1 again; if not, delete it"
+        );
+    }
+}
+
+/// What a start without `--config` reads, and what a root start passed over.
+#[cfg(unix)]
+#[derive(Debug, PartialEq)]
+struct Search {
+    /// The config files to read, lowest priority first.
+    read: Vec<PathBuf>,
+    /// Files present at a user location that a root start does not read.
+    skipped: Vec<PathBuf>,
+}
+
+/// What the root search needs to know of a config file: its owner and
+/// permission bits.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FileStat {
+    /// The owning uid.
+    uid: libc::uid_t,
+    /// The permission bits (`mode & 0o7777`), without the file type.
+    mode: u32,
+}
+
+/// The config files a start without `--config` reads, given the effective
+/// uid, the search paths, the system ones among them and a file lookup.
+///
+/// A start that is not root reads every search path. A root start reads only
+/// the system paths: the user config directory, `~/.fips.yaml` and
+/// `./fips.yaml` may be writable by another account, and would hand it the
+/// settings of a root process. Those it finds present are listed as skipped,
+/// so the start can name them. A file at a system path that root does not own,
+/// or that its group or any user can write, refuses the start, for the same
+/// reason; ownership is checked first. `stat` gives a file's owner and mode,
+/// or `None` when nothing is there; a system file it cannot look up refuses
+/// the start too, rather than being skipped.
+#[cfg(unix)]
+fn search_for(
+    euid: libc::uid_t,
+    paths: Vec<PathBuf>,
+    system: &[PathBuf],
+    stat: impl Fn(&Path) -> std::io::Result<Option<FileStat>>,
+) -> Result<Search, ConfigError> {
+    if euid != 0 {
+        return Ok(Search {
+            read: paths,
+            skipped: Vec::new(),
+        });
+    }
+    let (read, user): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|p| system.contains(p));
+    for path in &read {
+        match stat(path) {
+            Ok(None) => {}
+            Ok(Some(FileStat { uid: 0, mode })) => {
+                if let Some(kind) = writable_by(mode) {
+                    return Err(ConfigError::Writable {
+                        path: path.clone(),
+                        mode,
+                        kind,
+                    });
+                }
+            }
+            Ok(Some(FileStat { uid, .. })) => {
+                return Err(ConfigError::NotRootOwned {
+                    path: path.clone(),
+                    uid,
+                });
+            }
+            Err(e) => {
+                return Err(ConfigError::ReadFile {
+                    path: path.clone(),
+                    source: e,
+                });
+            }
         }
     }
+    let skipped = user
+        .into_iter()
+        .filter(|p| matches!(stat(p), Ok(Some(_))))
+        .collect();
+    Ok(Search { read, skipped })
 }
 
-/// Warn about each config file a root start read from a user location.
-///
-/// `explicit` is whether `--config` named the file; `loaded` is the list of
-/// config files the start read. This only warns: the search still reads
-/// those files. Packaged starts pass `--config` and see no warning.
+/// Which write bits other than the owner's are set in `mode`, as the refusal
+/// names them: group write (0o020), other write (0o002), or both. `None` when
+/// only the owner can write.
 #[cfg(unix)]
-pub fn warn_reads(explicit: bool, loaded: &[PathBuf]) {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    warn_for(unsafe { libc::geteuid() }, explicit, loaded);
-}
-
-/// Warn about each file among `loaded` outside the system config paths: the
-/// user config directory, `~/.fips.yaml` or the working directory.
-///
-/// Silent unless `euid` is root and the config came from the search rather
-/// than from `--config` (`explicit`). A root process reading those places
-/// takes settings, the node identity included, from files another account
-/// may be able to write.
-///
-/// Logged at ERROR because the daemon's log filter comes from the merged
-/// config: a file planted in one of those places could set
-/// `node.log_level: error` and hide a WARN about itself.
-#[cfg(unix)]
-fn warn_for(euid: libc::uid_t, explicit: bool, loaded: &[PathBuf]) {
-    if explicit || euid != 0 {
-        return;
+fn writable_by(mode: u32) -> Option<&'static str> {
+    match (mode & 0o020 != 0, mode & 0o002 != 0) {
+        (true, true) => Some("group- and world-writable"),
+        (true, false) => Some("group-writable"),
+        (false, true) => Some("world-writable"),
+        (false, false) => None,
     }
-    let system = Config::system_paths();
-    for path in loaded.iter().filter(|path| !system.contains(path)) {
-        tracing::error!(
-            path = %path.display(),
-            "Config read from the user config directory, HOME or the working directory \
-             while running as root; another account may be able to change it. Pass \
-             --config to name the file to use"
-        );
+}
+
+/// The owner and permission bits of the file at `path`, or `None` when
+/// nothing is there. A symlink is followed, so both describe its target: the
+/// file that would be read.
+#[cfg(unix)]
+fn stat_of(path: &Path) -> std::io::Result<Option<FileStat>> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(Some(FileStat {
+            uid: meta.uid(),
+            mode: meta.mode() & 0o7777,
+        })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -881,63 +929,9 @@ pub fn write_pub_file(path: &Path, npub: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// Move a key file found at an ephemeral start to `<name>.unused` beside it,
-/// so it is neither used nor overwritten and stays recoverable.
-///
-/// Returns the new path when the file was moved. Does nothing when no file is
-/// at `key_path`; a dangling symlink counts as a file and is moved as a link.
-/// An existing file at the aside path is never replaced: the key is left in
-/// place and a warning says so, as it does when the rename fails. Neither case
-/// stops the start.
-///
-/// Both warnings name the npub the key holds beside `npub`, the identity this
-/// start runs as instead, so the change of identity the rest of the mesh will
-/// see is stated where it happens.
-fn retire_key(key_path: &Path, npub: &str) -> Option<PathBuf> {
-    // symlink_metadata rather than exists: a dangling symlink at the key path
-    // reports exists() == false but is still a file the operator put there.
-    key_path.symlink_metadata().ok()?;
-
-    let aside = aside_key_path(key_path)?;
-    let previous = key_file_npub(key_path);
-    let previous_npub = previous.as_deref().unwrap_or("unreadable");
-
-    let failure = match aside.symlink_metadata() {
-        Ok(_) => "a file already exists at the aside path".to_string(),
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => e.to_string(),
-        Err(_) => match std::fs::rename(key_path, &aside) {
-            Ok(()) => {
-                tracing::warn!(
-                    path = %key_path.display(),
-                    moved_to = %aside.display(),
-                    previous_npub,
-                    npub,
-                    config_key = "node.identity.persistent",
-                    "Node identity changed: an identity key file was found in ephemeral mode and \
-                     moved aside, not used; set node.identity.persistent: true and move it back \
-                     to use it"
-                );
-                return Some(aside);
-            }
-            Err(e) => e.to_string(),
-        },
-    };
-
-    tracing::warn!(
-        path = %key_path.display(),
-        aside = %aside.display(),
-        error = %failure,
-        previous_npub,
-        npub,
-        config_key = "node.identity.persistent",
-        "Node identity changed: an identity key file was found in ephemeral mode and could \
-         not be moved aside; it is not used; set node.identity.persistent: true to use it, \
-         or remove it"
-    );
-    None
-}
-
-/// The path [`retire_key`] moves a key file to: `<name>.unused` beside it.
+/// The path earlier releases moved a key file found at an ephemeral start to:
+/// `<name>.unused` beside it. Nothing moves a key there now, but one an
+/// earlier release set aside may still be present.
 fn aside_key_path(key_path: &Path) -> Option<PathBuf> {
     let mut name = key_path.file_name()?.to_os_string();
     name.push(".unused");
@@ -1017,7 +1011,7 @@ fn pub_file_npub(path: &Path) -> Option<String> {
     if npub.is_empty() {
         return None;
     }
-    let npub = if crate::decode_npub(npub).is_ok() {
+    let npub = if fips_core::identity::decode_npub(npub).is_ok() {
         npub
     } else {
         "unreadable"
@@ -1026,8 +1020,8 @@ fn pub_file_npub(path: &Path) -> Option<String> {
 }
 
 /// Report a persistent start that has generated an identity while traces of an
-/// earlier one remain: a key that an ephemeral start moved aside, or a public
-/// key file naming another npub.
+/// earlier one remain: a key that an ephemeral start of an earlier release
+/// moved aside, or a public key file naming another npub.
 ///
 /// Generating is the expected first start of a persistent node, but after
 /// either of those the node's npub, routing address and mesh IPv6 may have
@@ -1078,34 +1072,27 @@ fn report_generated_over_previous(key_path: &Path, previous_pub: Option<String>,
 ///
 /// - **`persistent: false`** (default): generate a fresh ephemeral keypair
 ///   every start. Only `fips.pub` is written, so the running npub is visible;
-///   the private key is never written. A `fips.key` already at the path is
-///   moved aside to `fips.key.unused` with a warning, not used or overwritten.
+///   the private key is never written. A `fips.key` already at the path
+///   refuses the start, before anything is written: running ephemeral beside
+///   it would silently change the node's identity.
 ///
-/// - **`persistent: true`**: use three-tier resolution:
-///   1. Explicit nsec in config — highest priority
-///   2. Persistent key file (`fips.key`) — reused across restarts
-///   3. Generate new — creates keypair, writes `fips.key` and `fips.pub`
+/// - **`persistent: true`**: use the key file:
+///   1. Persistent key file (`fips.key`): reused across restarts
+///   2. Generate new: creates keypair, writes `fips.key` and `fips.pub`
 ///
 ///   A key file that exists but cannot be read, including one whose metadata
 ///   the daemon cannot look up at all, aborts the start. Only a key file that
-///   is genuinely absent reaches step 3.
+///   is genuinely absent reaches step 2.
 ///
-/// - **`nsec` set explicitly**: always uses that, regardless of `persistent`.
+/// The config itself never holds a key: a file that still sets
+/// `node.identity.nsec` is refused when it loads.
 ///
 /// Returns the nsec string (bech32 or hex) to be used for identity creation.
 pub fn resolve_identity(
     config: &Config,
     loaded_paths: &[PathBuf],
 ) -> Result<ResolvedIdentity, ConfigError> {
-    use crate::encode_nsec;
-
-    // Explicit nsec in config always wins
-    if let Some(nsec) = &config.node.identity.nsec {
-        return Ok(ResolvedIdentity {
-            nsec: nsec.clone(),
-            source: IdentitySource::Config,
-        });
-    }
+    use fips_core::identity::encode_nsec;
 
     // Determine key file directory from loaded config paths
     let config_ref = if let Some(path) = loaded_paths.last() {
@@ -1220,7 +1207,12 @@ pub fn resolve_identity(
         }
     } else {
         // Ephemeral mode (default): a fresh keypair every start, held only in
-        // memory. Only the public key file is written.
+        // memory. Only the public key file is written. A key file at the path
+        // is an identity this node may be meant to keep, so it refuses the
+        // start rather than being passed over; a dangling symlink counts.
+        if key_file_present(&key_path)? {
+            return Err(ConfigError::EphemeralKeyPresent { path: key_path });
+        }
         let identity = Identity::generate();
         // `keypair()` and `secret_key()` each hand back a whole private key
         // rather than a handle, so both temporaries are bound and erased.
@@ -1234,8 +1226,6 @@ pub fn resolve_identity(
         if let Some(parent) = key_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-
-        retire_key(&key_path, &npub);
 
         if let Err(e) = write_pub_file(&pub_path, &npub) {
             tracing::warn!(
@@ -1278,8 +1268,6 @@ impl Drop for ResolvedIdentity {
 
 /// Where a resolved identity originated.
 pub enum IdentitySource {
-    /// From explicit nsec in config file.
-    Config,
     /// Loaded from a persistent key file.
     KeyFile(PathBuf),
     /// Generated and saved to a new key file.
@@ -1354,37 +1342,53 @@ pub enum ConfigError {
     #[error("identity error: {0}")]
     Identity(#[from] IdentityError),
 
+    #[error(
+        "{path} sets node.identity.nsec, which is no longer read: put the key alone in \
+         {key}, mode 0600, set node.identity.persistent: true, and delete the nsec line"
+    )]
+    RemovedNsec { path: PathBuf, key: PathBuf },
+
+    #[error(
+        "an identity key file is at {path}, but node.identity.persistent is off, so this start \
+         would run as a new identity: set node.identity.persistent: true to use the key, or move \
+         the file away to start with an ephemeral identity"
+    )]
+    EphemeralKeyPresent { path: PathBuf },
+
     #[error("invalid configuration: {0}")]
     Validation(String),
+
+    #[error(
+        "{path} is owned by uid {uid}, not root: a process running as root without --config \
+         reads only config files root owns. Make root its owner, or name the file to use with \
+         --config"
+    )]
+    NotRootOwned { path: PathBuf, uid: u32 },
+
+    #[error(
+        "{path} is {kind} (mode {mode:04o}): a process running as root without --config reads \
+         only config files that only root can write. Remove the write bit with chmod 600 or \
+         chmod 640, or name the file to use with --config"
+    )]
+    Writable {
+        path: PathBuf,
+        mode: u32,
+        kind: &'static str,
+    },
 }
 
 /// Identity configuration (`node.identity.*`).
+///
+/// The config holds no key. A persistent identity lives in the key file
+/// beside the config, which [`resolve_identity`] reads; a file that still
+/// sets the removed `node.identity.nsec` is refused when it loads.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IdentityConfig {
-    /// Secret key in nsec (bech32) or hex format (`node.identity.nsec`).
-    /// If not specified, a new keypair will be generated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nsec: Option<String>,
-
     /// Whether to persist the identity across restarts (`node.identity.persistent`).
     /// When false (default), a fresh ephemeral keypair is generated each start.
     /// When true, the key file is reused across restarts.
     #[serde(default)]
     pub persistent: bool,
-}
-
-impl Drop for IdentityConfig {
-    /// Clear the plaintext private key.
-    ///
-    /// This field holds the node's private key for the whole process
-    /// lifetime, which is the longest any secret lives in this crate, so
-    /// leaving the allocation to be freed with the key still in it is the
-    /// largest residue the crate can reach. A caller that needs the value out
-    /// should take it with [`Option::take`]; moving the field is what the
-    /// `Drop` forbids.
-    fn drop(&mut self) {
-        self.nsec.zeroize();
-    }
 }
 
 /// Which keys one config file set under a section, with no values held.
@@ -1690,9 +1694,8 @@ fn submap<'a>(map: &'a mut BTreeMap<String, Keys>, name: &str) -> &'a mut BTreeM
 /// in the same scan.
 ///
 /// This parses the file text a second time. serde_yaml copies each scalar it
-/// reads, `node.identity.nsec` included, into a buffer it frees without
-/// clearing, so the scan leaves one more such copy than the typed parse does.
-/// The visitor itself copies no value.
+/// reads into a buffer it frees without clearing, so the scan leaves one more
+/// such copy than the typed parse does. The visitor itself copies no value.
 fn node_keys(text: &str) -> Result<(BTreeMap<String, Keys>, Named), serde_yaml::Error> {
     let raw: FileKeys = serde_yaml::from_str(text)?;
     let named = Named::from_keys(&raw);
@@ -1713,15 +1716,27 @@ fn node_keys(text: &str) -> Result<(BTreeMap<String, Keys>, Named), serde_yaml::
     Ok((keys, named))
 }
 
-/// Clear every string under `value` before it is dropped.
-fn scrub(value: &mut serde_yaml::Value) {
-    match value {
-        serde_yaml::Value::String(s) => s.zeroize(),
-        serde_yaml::Value::Sequence(items) => items.iter_mut().for_each(scrub),
-        serde_yaml::Value::Mapping(map) => map.iter_mut().for_each(|(_, v)| scrub(v)),
-        serde_yaml::Value::Tagged(tagged) => scrub(&mut tagged.value),
-        _ => {}
-    }
+/// Whether a config file sets the removed `node.identity.nsec`.
+///
+/// The typed parse ignores a key it does not know, so without this check a
+/// file still carrying its key would load and the node would start as
+/// another identity. The loaders refuse such a file. A null value does not
+/// count: it set no key on any release.
+fn sets_nsec(path: &Path, text: &str) -> Result<bool, ConfigError> {
+    let raw: FileKeys = serde_yaml::from_str(text).map_err(|e| ConfigError::ParseYaml {
+        path: path.to_path_buf(),
+        source: e,
+    })?;
+    let identity = match &raw.node {
+        Some(Keys::Map(node)) => node.get("identity"),
+        _ => None,
+    };
+    Ok(match identity {
+        Some(Keys::Map(identity)) => {
+            matches!(identity.get("nsec"), Some(Keys::Leaf | Keys::Map(_)))
+        }
+        _ => false,
+    })
 }
 
 /// A file's typed `node` section as a YAML mapping, without `identity`.
@@ -1735,11 +1750,8 @@ fn node_value(node: &NodeConfig) -> Result<Mapping, serde_yaml::Error> {
         serde_yaml::Value::Mapping(map) => map,
         _ => Mapping::new(),
     };
-    // `identity` is merged by `Config::merge`, which zeroizes the nsec; the
-    // serialised copy must not outlive this function uncleared.
-    if let Some(mut identity) = map.remove("identity") {
-        scrub(&mut identity);
-    }
+    // `identity` is merged by `Config::merge`.
+    map.remove("identity");
     Ok(map)
 }
 
@@ -1868,11 +1880,53 @@ impl Config {
     /// 2. `~/.config/fips/fips.yaml` (user config)
     /// 3. `./fips.yaml` (loaded last, highest priority)
     ///
+    /// On Unix a process running as root reads only the system paths, and
+    /// refuses a file there that root does not own or that its group or any
+    /// user can write; see `search_for`.
+    ///
     /// Returns a tuple of (config, paths_loaded) where paths_loaded contains
     /// the paths that were successfully loaded.
     pub fn load() -> Result<(Self, Vec<PathBuf>), ConfigError> {
-        let search_paths = Self::search_paths();
-        Self::load_from_paths(&search_paths)
+        #[cfg(unix)]
+        {
+            Self::load_as(
+                // SAFETY: geteuid has no preconditions and cannot fail.
+                unsafe { libc::geteuid() },
+                Self::search_paths(),
+                &Self::system_paths(),
+                stat_of,
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            Self::load_from_paths(&Self::search_paths())
+        }
+    }
+
+    /// Load from `paths` as [`Config::load`] does for a process running
+    /// under `euid`, with `system` the system paths among them and `stat`
+    /// the file lookup `search_for` takes.
+    ///
+    /// Each config file a root start finds at a user location and does not
+    /// read is named in a warning, so a file that used to configure the node
+    /// is not dropped without a word.
+    #[cfg(unix)]
+    fn load_as(
+        euid: libc::uid_t,
+        paths: Vec<PathBuf>,
+        system: &[PathBuf],
+        stat: impl Fn(&Path) -> std::io::Result<Option<FileStat>>,
+    ) -> Result<(Self, Vec<PathBuf>), ConfigError> {
+        let search = search_for(euid, paths, system, stat)?;
+        for path in &search.skipped {
+            tracing::warn!(
+                target: "fips::config",
+                path = %path.display(),
+                "Config file not read: a root start without --config reads only \
+                 the system config. Pass this file with --config to use it"
+            );
+        }
+        Self::load_from_paths(&search.read)
     }
 
     /// Load configuration from specific paths.
@@ -1892,10 +1946,17 @@ impl Config {
         // then `false`), and the result must still come from it.
         let mut layered = false;
 
+        // The first file that sets the removed key. It is refused once every
+        // file has loaded, when the key file the node would read is known.
+        let mut nsec_in = None;
+
         for path in paths {
             if path.exists() {
                 let contents = Self::read_text(path)?;
                 let file_config = Self::parse_text(path, &contents)?;
+                if nsec_in.is_none() && sets_nsec(path, &contents)? {
+                    nsec_in = Some(path.clone());
+                }
                 let parse_error = |e| ConfigError::ParseYaml {
                     path: path.to_path_buf(),
                     source: e,
@@ -1907,6 +1968,16 @@ impl Config {
                 config.merge_named(file_config, named);
                 loaded_paths.push(path.clone());
             }
+        }
+
+        // Before the empty-config check: a file whose only setting was its
+        // key would otherwise be reported as configuring nothing.
+        if let Some(path) = nsec_in {
+            let last = loaded_paths.last().unwrap_or(&path);
+            return Err(ConfigError::RemovedNsec {
+                key: key_file_path(last),
+                path,
+            });
         }
 
         if layered {
@@ -1936,6 +2007,12 @@ impl Config {
     pub fn load_file(path: &Path) -> Result<Self, ConfigError> {
         let contents = Self::read_text(path)?;
         let config = Self::parse_text(path, &contents)?;
+        if sets_nsec(path, &contents)? {
+            return Err(ConfigError::RemovedNsec {
+                path: path.to_path_buf(),
+                key: key_file_path(path),
+            });
+        }
         if config.configures_nothing() {
             return Err(ConfigError::EmptyConfig {
                 paths: vec![path.to_path_buf()],
@@ -1945,36 +2022,30 @@ impl Config {
     }
 
     /// Whether this config leaves the node on its built-in defaults for
-    /// everything that makes it reachable or keeps its identity: no key in
-    /// `node.identity.nsec`, `node.identity.persistent` off, no transports,
-    /// no peers and (on Linux) no `gateway` section.
+    /// everything that makes it reachable or keeps its identity:
+    /// `node.identity.persistent` off, no transports, no peers and (on
+    /// Linux) no `gateway` section.
     ///
     /// A config file that loads to this is almost certainly one blanked or
     /// truncated by accident, whatever is left in it (comments, a byte-order
     /// mark, `{}`, an empty `node:` header, a `log_level`). Starting on it
     /// would run an ephemeral node with nothing to talk over, which fails
-    /// with no operational transports, and the ephemeral start moves an
-    /// existing `fips.key` aside, so the persistent identity is lost once
-    /// the config is restored. Other settings do not count: none of them
-    /// lets a node with no transports start.
+    /// with no operational transports. Other settings do not count: none of
+    /// them lets a node with no transports start.
     fn configures_nothing(&self) -> bool {
         let identity = &self.node.identity;
         #[cfg(target_os = "linux")]
         let no_gateway = self.gateway.is_none();
         #[cfg(not(target_os = "linux"))]
         let no_gateway = true;
-        identity.nsec.is_none()
-            && !identity.persistent
-            && self.transports.is_empty()
-            && self.peers.is_empty()
-            && no_gateway
+        !identity.persistent && self.transports.is_empty() && self.peers.is_empty() && no_gateway
     }
 
     /// Read a config file's text.
     fn read_text(path: &Path) -> Result<Zeroizing<String>, ConfigError> {
-        // The config file is the highest-priority home of a plaintext key:
-        // `node.identity.nsec` is read straight out of it, so the whole file
-        // text is treated as secret for as long as it is held.
+        // A file written for an earlier release may still carry a plaintext
+        // key in `node.identity.nsec`. It is refused, but only after the text
+        // is read, so the whole text is treated as secret while it is held.
         Ok(Zeroizing::new(std::fs::read_to_string(path).map_err(
             |e| ConfigError::ReadFile {
                 path: path.to_path_buf(),
@@ -2076,9 +2147,14 @@ impl Config {
     /// The system config files [`Config::search_paths`] probes first, lowest
     /// priority first.
     fn system_paths() -> Vec<PathBuf> {
-        // System config — /etc/fips is always probed so existing installs
-        // keep working after an upgrade.
-        let mut paths = vec![PathBuf::from(LEGACY_SYSTEM_CONFIG_DIR).join(CONFIG_FILENAME)];
+        let mut paths = Vec::new();
+
+        // System config: /etc/fips is probed on Unix so existing installs
+        // keep working after an upgrade. Not on Windows, where it is the
+        // drive-relative \etc\fips any local user can create files in.
+        if !cfg!(windows) {
+            paths.push(PathBuf::from(LEGACY_SYSTEM_CONFIG_DIR).join(CONFIG_FILENAME));
+        }
 
         // macOS and FreeBSD packaging install config under /usr/local/etc/fips,
         // and the Windows service installer under C:\ProgramData\fips; probe
@@ -2110,20 +2186,8 @@ impl Config {
 
     /// [`Config::merge`], taking each on-off setting from `other` only where
     /// `named` says the file set it.
-    fn merge_named(&mut self, mut other: Config, named: Named) {
-        // Merge node.identity section. The nsec is taken rather than moved
-        // out of `other.node.identity`, which clears its private key on drop
-        // and so cannot be left partially moved.
-        if other.node.identity.nsec.is_some() {
-            // Clear whatever this field already held before overwriting it.
-            // Assigning over the field drops the old `String` in place, which
-            // does not run `Drop for IdentityConfig` and would free a
-            // plaintext key uncleared when two config files both carry one.
-            if let Some(mut old) = self.node.identity.nsec.take() {
-                old.zeroize();
-            }
-            self.node.identity.nsec = other.node.identity.nsec.take();
-        }
+    fn merge_named(&mut self, other: Config, named: Named) {
+        // Merge node.identity section
         if named.persistent {
             self.node.identity.persistent = other.node.identity.persistent;
         }
@@ -2147,20 +2211,15 @@ impl Config {
         }
     }
 
-    /// Create an Identity from this configuration.
+    /// Create an identity for a node built from this configuration.
     ///
-    /// If an nsec is configured, uses that to create the identity.
-    /// Otherwise, generates a new random identity.
+    /// The config holds no key, so this generates a new random identity
+    /// every time. A persistent identity lives in the key file, which
+    /// [`resolve_identity`] reads; pass the identity it gives to
+    /// `Node::with_identity`. Never fails; the `Result` is kept so callers
+    /// written for the earlier signature still build.
     pub fn create_identity(&self) -> Result<Identity, ConfigError> {
-        match &self.node.identity.nsec {
-            Some(nsec) => Ok(Identity::from_secret_str(nsec)?),
-            None => Ok(Identity::generate()),
-        }
-    }
-
-    /// Check if an identity is configured (vs. will be generated).
-    pub fn has_identity(&self) -> bool {
-        self.node.identity.nsec.is_some()
+        Ok(Identity::generate())
     }
 
     /// Check if leaf-only mode is configured.
@@ -2773,6 +2832,18 @@ mod rekey_switch;
 #[path = "tests/tick_setting.rs"]
 mod tick_setting;
 
+#[cfg(test)]
+#[path = "tests/removed_nsec.rs"]
+mod removed_nsec;
+
+#[cfg(test)]
+#[path = "tests/ephemeral_refusal.rs"]
+mod ephemeral_refusal;
+
+#[cfg(test)]
+#[path = "tests/windows_legacy.rs"]
+mod windows_legacy;
+
 /// Refuse a `node.native_api.grants` list that names no single principal
 /// for an entry, grants nothing in one, grants a port outside 256 to 1023,
 /// grants a port twice, or, while the TUN is enabled, grants port 256,
@@ -2864,6 +2935,10 @@ mod socket_path;
 mod root_search;
 
 #[cfg(test)]
+#[path = "tests/defaults.rs"]
+mod defaults;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
@@ -2873,20 +2948,7 @@ mod tests {
     #[test]
     fn test_empty_config() {
         let config = Config::new();
-        assert!(config.node.identity.nsec.is_none());
-        assert!(!config.has_identity());
-    }
-
-    #[test]
-    fn test_parse_yaml_with_nsec() {
-        let yaml = r#"
-node:
-  identity:
-    nsec: nsec1qyqsqypqxqszqg9qyqsqypqxqszqg9qyqsqypqxqszqg9qyqsqypqxfnm5g9
-"#;
-        let config: Config = serde_yaml::from_str(yaml).unwrap();
-        assert!(config.node.identity.nsec.is_some());
-        assert!(config.has_identity());
+        assert!(!config.node.identity.persistent);
     }
 
     /// The fips.yaml shipped in the OpenWrt package must keep parsing as the
@@ -2950,24 +3012,10 @@ node:
     }
 
     #[test]
-    fn test_parse_yaml_with_hex() {
-        let yaml = r#"
-node:
-  identity:
-    nsec: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
-"#;
-        let config: Config = serde_yaml::from_str(yaml).unwrap();
-        assert!(config.node.identity.nsec.is_some());
-
-        let identity = config.create_identity().unwrap();
-        assert!(!identity.npub().is_empty());
-    }
-
-    #[test]
     fn test_parse_yaml_empty() {
         let yaml = "";
         let config: Config = serde_yaml::from_str(yaml).unwrap();
-        assert!(config.node.identity.nsec.is_none());
+        assert!(!config.node.identity.persistent);
     }
 
     #[test]
@@ -2977,40 +3025,29 @@ node:
   identity: {}
 "#;
         let config: Config = serde_yaml::from_str(yaml).unwrap();
-        assert!(config.node.identity.nsec.is_none());
+        assert!(!config.node.identity.persistent);
     }
 
     #[test]
     fn test_merge_configs() {
         let mut base = Config::new();
-        base.node.identity.nsec = Some("base_nsec".to_string());
 
         let mut override_config = Config::new();
-        override_config.node.identity.nsec = Some("override_nsec".to_string());
+        override_config.node.identity.persistent = true;
 
         base.merge(override_config);
-        assert_eq!(base.node.identity.nsec, Some("override_nsec".to_string()));
+        assert!(base.node.identity.persistent);
     }
 
     #[test]
     fn test_merge_preserves_base_when_override_empty() {
         let mut base = Config::new();
-        base.node.identity.nsec = Some("base_nsec".to_string());
+        base.node.identity.persistent = true;
 
         let override_config = Config::new();
 
         base.merge(override_config);
-        assert_eq!(base.node.identity.nsec, Some("base_nsec".to_string()));
-    }
-
-    #[test]
-    fn test_create_identity_from_nsec() {
-        let mut config = Config::new();
-        config.node.identity.nsec =
-            Some("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20".to_string());
-
-        let identity = config.create_identity().unwrap();
-        assert!(!identity.npub().is_empty());
+        assert!(base.node.identity.persistent);
     }
 
     #[test]
@@ -3028,12 +3065,12 @@ node:
         let yaml = r#"
 node:
   identity:
-    nsec: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    persistent: true
 "#;
         fs::write(&config_path, yaml).unwrap();
 
         let config = Config::load_file(&config_path).unwrap();
-        assert!(config.node.identity.nsec.is_some());
+        assert!(config.node.identity.persistent);
     }
 
     #[test]
@@ -3049,7 +3086,7 @@ node:
             r#"
 node:
   identity:
-    nsec: "low_priority_nsec"
+    persistent: true
 "#,
         )
         .unwrap();
@@ -3058,8 +3095,7 @@ node:
             &high_priority,
             r#"
 node:
-  identity:
-    nsec: "high_priority_nsec"
+  leaf_only: true
 "#,
         )
         .unwrap();
@@ -3068,10 +3104,8 @@ node:
         let (config, loaded) = Config::load_from_paths(&paths).unwrap();
 
         assert_eq!(loaded.len(), 2);
-        assert_eq!(
-            config.node.identity.nsec,
-            Some("high_priority_nsec".to_string())
-        );
+        assert!(config.node.identity.persistent);
+        assert!(config.node.leaf_only);
     }
 
     /// Texts that parse to a config that configures nothing.
@@ -3120,7 +3154,6 @@ node:
         let mut minimal = vec![
             "transports:\n  udp:\n    bind_addr: \"0.0.0.0:2121\"\n",
             "node:\n  identity:\n    persistent: true\n",
-            "node:\n  identity:\n    nsec: \"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\"\n",
             "peers:\n  - npub: \"npub1example\"\n    addresses:\n      - transport: udp\n        addr: \"192.0.2.1:2121\"\n",
             "\u{feff}transports:\n  udp: {}\n",
         ];
@@ -3239,7 +3272,7 @@ node:
             r#"
 node:
   identity:
-    nsec: "existing_nsec"
+    persistent: true
 "#,
         )
         .unwrap();
@@ -3249,7 +3282,7 @@ node:
 
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0], existing);
-        assert_eq!(config.node.identity.nsec, Some("existing_nsec".to_string()));
+        assert!(config.node.identity.persistent);
     }
 
     /// A config section that configures the node without touching `node`,
@@ -3309,7 +3342,7 @@ node:
         let low = r#"
 node:
   identity:
-    nsec: "low_priority_nsec"
+    persistent: true
   log_level: debug
   rekey:
     after_secs: 300
@@ -3341,10 +3374,7 @@ node:
             NostrRendezvousPolicy::Open
         );
         assert!(config.node.rendezvous.nostr.enabled);
-        assert_eq!(
-            config.node.identity.nsec,
-            Some("low_priority_nsec".to_string())
-        );
+        assert!(config.node.identity.persistent);
         assert!(!config.node.leaf_only);
     }
 
@@ -3571,11 +3601,19 @@ node:
         // Should include current directory
         assert!(paths.iter().any(|p| p.ends_with("fips.yaml")));
 
-        // Should always include /etc/fips as a system config path
+        // Unix always includes /etc/fips as a system config path
+        #[cfg(not(windows))]
         assert!(
             paths
                 .iter()
                 .any(|p| p.starts_with("/etc/fips") && p.ends_with("fips.yaml"))
+        );
+
+        // Windows never probes the drive-relative \etc\fips
+        #[cfg(windows)]
+        assert!(
+            !paths.iter().any(|p| p.starts_with("/etc/fips")),
+            "{paths:?} probes \\etc\\fips"
         );
 
         // macOS and FreeBSD should also include /usr/local/etc/fips
@@ -3741,21 +3779,10 @@ node:
     }
 
     #[test]
-    fn etc_files_reports_a_config_the_search_loaded_from_etc_fips() {
+    fn etc_files_does_not_report_a_config_named_from_etc_fips_or_the_key_it_uses() {
         let etc = Path::new("/etc-legacy/fips");
         let planted = etc.join(CONFIG_FILENAME);
-        let system = Path::new("/sys-cfg/fips").join(CONFIG_FILENAME);
 
-        assert_eq!(
-            etc_files(
-                &[planted.clone(), system.clone()],
-                None,
-                etc,
-                only(&[&planted])
-            ),
-            [EtcFile::Loaded(planted.clone())],
-            "a config loaded from \\etc\\fips under the real one must be reported as loaded"
-        );
         assert_eq!(
             etc_files(
                 std::slice::from_ref(&planted),
@@ -3763,9 +3790,9 @@ node:
                 etc,
                 only(&[&planted, &etc.join(KEY_FILENAME)])
             ),
-            [EtcFile::Loaded(planted)],
-            "a node running from \\etc\\fips is told the config goes away, and its key, \
-             which it uses, is not reported"
+            Vec::<PathBuf>::new(),
+            "a config named with -c from \\etc\\fips, and the key beside it in use, are this \
+             run's own files"
         );
     }
 
@@ -3779,10 +3806,7 @@ node:
 
         assert_eq!(
             etc_files(&loaded, None, etc, only(&[&old_config, &old_key])),
-            [
-                EtcFile::Unused(old_config.clone()),
-                EtcFile::Unused(old_key.clone())
-            ],
+            [old_config.clone(), old_key.clone()],
             "after an upgrade to FIPS_CONFIG the old config and key must both be reported"
         );
         assert_eq!(
@@ -3792,13 +3816,13 @@ node:
                 etc,
                 only(&[&old_key])
             ),
-            [EtcFile::Unused(old_key)],
+            [old_key],
             "a key left in \\etc\\fips while the identity comes from another key file \
              must be reported"
         );
         assert_eq!(
             etc_files(&loaded, None, etc, only(&[&old_config])),
-            [EtcFile::Unused(old_config)],
+            [old_config],
             "a config left in \\etc\\fips and not loaded must be reported"
         );
     }
@@ -3832,16 +3856,16 @@ node:
     }
 
     #[test]
-    fn etc_files_reports_an_explicit_drive_path_to_etc_fips_as_loaded_and_its_key_as_used() {
+    fn etc_files_takes_an_explicit_drive_path_to_etc_fips_as_the_config_and_key_in_use() {
         let etc = PathBuf::from("/etc/fips");
         let explicit = PathBuf::from(r"C:\etc\fips\fips.yaml");
         let key = PathBuf::from(r"C:\etc\fips\fips.key");
 
         assert_eq!(
             etc_files(std::slice::from_ref(&explicit), Some(&key), &etc, |_| true),
-            [EtcFile::Loaded(explicit)],
-            "a config named as C:\\etc\\fips\\fips.yaml is the legacy file, loaded, and \
-             the key beside it is in use"
+            [etc.join("peers.allow"), etc.join("peers.deny")],
+            "a config named as C:\\etc\\fips\\fips.yaml is the probed file, loaded, and the \
+             key beside it is in use; only the peer lists there go unread"
         );
     }
 
@@ -3857,7 +3881,6 @@ node:
             Some(key.as_path()),
             "a key generated and saved this run is the one in use, not an unused leftover"
         );
-        assert_eq!(key_in_use(&IdentitySource::Config), None);
         assert_eq!(key_in_use(&IdentitySource::Ephemeral), None);
     }
 
@@ -3875,10 +3898,10 @@ node:
                 etc,
                 only(&[&config, &key])
             ),
-            Vec::new(),
+            Vec::<PathBuf>::new(),
             "files present only in the current directory must not be reported"
         );
-        assert_eq!(etc_files(&[], None, etc, only(&[])), Vec::new());
+        assert_eq!(etc_files(&[], None, etc, only(&[])), Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -3889,7 +3912,7 @@ node:
         fs::create_dir_all(appdata.join("fips")).unwrap();
         fs::create_dir_all(&system).unwrap();
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
         let legacy_key = appdata.join("fips").join(KEY_FILENAME);
         fs::write(&legacy_key, format!("{nsec}\n")).unwrap();
 
@@ -3897,13 +3920,17 @@ node:
             legacy_key_fallback(
                 &system.join(KEY_FILENAME),
                 &system,
-                &legacy_from(Some(&appdata))
+                &legacy_from(Some(&appdata), &system)
             )
             .unwrap(),
             Some(legacy_key),
             "a key left in the per-user directory must be found, not regenerated"
         );
-        assert_eq!(legacy_from(None), PathBuf::from("/etc/fips"));
+        assert_eq!(
+            legacy_from(None, &system),
+            system,
+            "with no per-user directory there is no separate legacy directory"
+        );
     }
 
     #[cfg(windows)]
@@ -3926,13 +3953,12 @@ node:
     #[test]
     fn test_to_yaml() {
         let mut config = Config::new();
-        config.node.identity.nsec = Some("test_nsec".to_string());
+        config.node.identity.persistent = true;
 
         let yaml = config.to_yaml().unwrap();
         assert!(yaml.contains("node:"));
         assert!(yaml.contains("identity:"));
-        assert!(yaml.contains("nsec:"));
-        assert!(yaml.contains("test_nsec"));
+        assert!(yaml.contains("persistent: true"));
     }
 
     #[test]
@@ -3941,7 +3967,7 @@ node:
         let key_path = temp_dir.path().join("fips.key");
 
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
 
         write_key_file(&key_path, &nsec).unwrap();
 
@@ -4064,268 +4090,6 @@ node:
     }
 
     #[test]
-    fn ephemeral_start_moves_an_existing_key_aside_intact() {
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().join("fips.yaml");
-        let key_path = temp_dir.path().join("fips.key");
-        let aside_path = temp_dir.path().join("fips.key.unused");
-
-        fs::write(&config_path, EPHEMERAL_CONFIG).unwrap();
-        let identity = crate::Identity::generate();
-        let existing = crate::encode_nsec(&identity.keypair().secret_key());
-        write_key_file(&key_path, &existing).unwrap();
-        let planted = fs::read(&key_path).unwrap();
-
-        let config = Config::load_file(&config_path).unwrap();
-        let (resolved, logs) =
-            capture_logs(|| resolve_identity(&config, std::slice::from_ref(&config_path)).unwrap());
-
-        assert_ne!(resolved.nsec, existing);
-        assert!(
-            key_path.symlink_metadata().is_err(),
-            "the key file must be moved away from the path a persistent start reads"
-        );
-        assert_eq!(
-            fs::read(&aside_path).unwrap(),
-            planted,
-            "the key set aside must hold the planted bytes exactly"
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_eq!(fs::metadata(&aside_path).unwrap().mode() & 0o777, 0o600);
-        }
-        let warnings = logs.warnings();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains(&key_path.display().to_string())
-                    && w.contains(&aside_path.display().to_string())
-                    && w.contains("node.identity.persistent")
-                    && w.contains("and moved aside, not used")),
-            "expected the moved-aside warning naming both paths and the config key, got {warnings:?}"
-        );
-        assert!(
-            warnings.iter().any(|w| w.contains("Node identity changed")
-                && w.contains(&identity.npub())
-                && w.contains(&resolved_npub(&resolved))),
-            "expected the warning to name the retired and the running npub, got {warnings:?}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn test_ephemeral_dangling_symlink_detected() {
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().join("fips.yaml");
-        let key_path = temp_dir.path().join("fips.key");
-        let aside_path = temp_dir.path().join("fips.key.unused");
-        let target = temp_dir.path().join("absent-target");
-
-        fs::write(&config_path, EPHEMERAL_CONFIG).unwrap();
-        std::os::unix::fs::symlink(&target, &key_path).unwrap();
-
-        let config = Config::load_file(&config_path).unwrap();
-        let (_resolved, logs) =
-            capture_logs(|| resolve_identity(&config, std::slice::from_ref(&config_path)).unwrap());
-
-        let warnings = logs.warnings();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains(&key_path.display().to_string())
-                    && w.contains("and moved aside, not used")),
-            "expected the moved-aside warning naming the key path, got {warnings:?}"
-        );
-        assert!(
-            key_path.symlink_metadata().is_err(),
-            "the dangling symlink must be moved away from the key path"
-        );
-        assert!(
-            aside_path
-                .symlink_metadata()
-                .unwrap()
-                .file_type()
-                .is_symlink(),
-            "the symlink itself must be what was moved aside, not a file written through it"
-        );
-        assert!(
-            !target.exists(),
-            "the write must not have been followed through the dangling symlink"
-        );
-        assert!(
-            warnings.iter().any(|w| w.contains("Node identity changed")
-                && w.contains("previous_npub=\"unreadable\"")),
-            "expected the warning to call the retired npub unreadable, got {warnings:?}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn ephemeral_start_does_not_follow_a_symlinked_key_to_name_its_npub() {
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().join("fips.yaml");
-        let key_path = temp_dir.path().join("fips.key");
-        let target = temp_dir.path().join("real.key");
-
-        fs::write(&config_path, EPHEMERAL_CONFIG).unwrap();
-        let identity = crate::Identity::generate();
-        write_key_file(
-            &target,
-            &crate::encode_nsec(&identity.keypair().secret_key()),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(&target, &key_path).unwrap();
-
-        let config = Config::load_file(&config_path).unwrap();
-        let (resolved, logs) =
-            capture_logs(|| resolve_identity(&config, std::slice::from_ref(&config_path)).unwrap());
-
-        assert!(matches!(resolved.source, IdentitySource::Ephemeral));
-        let warnings = logs.warnings();
-        assert!(
-            warnings.iter().any(|w| w.contains("Node identity changed")
-                && w.contains("previous_npub=\"unreadable\"")),
-            "a symlinked key must not be followed to name its npub, got {warnings:?}"
-        );
-        assert!(
-            !warnings.iter().any(|w| w.contains(&identity.npub())),
-            "the symlink target's npub must not be read, got {warnings:?}"
-        );
-    }
-
-    #[test]
-    fn ephemeral_start_calls_an_unparseable_key_unreadable() {
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().join("fips.yaml");
-        let key_path = temp_dir.path().join("fips.key");
-
-        fs::write(&config_path, EPHEMERAL_CONFIG).unwrap();
-        fs::write(&key_path, "not a key\n").unwrap();
-
-        let config = Config::load_file(&config_path).unwrap();
-        let (resolved, logs) =
-            capture_logs(|| resolve_identity(&config, std::slice::from_ref(&config_path)).unwrap());
-
-        assert!(matches!(resolved.source, IdentitySource::Ephemeral));
-        let warnings = logs.warnings();
-        assert!(
-            warnings.iter().any(|w| w.contains("Node identity changed")
-                && w.contains("previous_npub=\"unreadable\"")
-                && w.contains(&format!("npub={:?}", resolved_npub(&resolved)))),
-            "expected the warning to call the retired npub unreadable, got {warnings:?}"
-        );
-    }
-
-    #[test]
-    fn ephemeral_start_leaves_a_key_in_place_when_the_aside_name_is_taken() {
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().join("fips.yaml");
-        let key_path = temp_dir.path().join("fips.key");
-        let aside_path = temp_dir.path().join("fips.key.unused");
-
-        fs::write(&config_path, EPHEMERAL_CONFIG).unwrap();
-        let current_identity = crate::Identity::generate();
-        let current = crate::encode_nsec(&current_identity.keypair().secret_key());
-        let earlier = crate::encode_nsec(&crate::Identity::generate().keypair().secret_key());
-        write_key_file(&key_path, &current).unwrap();
-        write_key_file(&aside_path, &earlier).unwrap();
-        let key_bytes = fs::read(&key_path).unwrap();
-        let aside_bytes = fs::read(&aside_path).unwrap();
-
-        let config = Config::load_file(&config_path).unwrap();
-        let (resolved, logs) =
-            capture_logs(|| resolve_identity(&config, std::slice::from_ref(&config_path)).unwrap());
-
-        assert!(matches!(resolved.source, IdentitySource::Ephemeral));
-        assert_ne!(resolved.nsec, current);
-        assert_eq!(
-            fs::read(&key_path).unwrap(),
-            key_bytes,
-            "the key must be left in place, not overwritten"
-        );
-        assert_eq!(
-            fs::read(&aside_path).unwrap(),
-            aside_bytes,
-            "the file already at the aside path must not be replaced"
-        );
-        let warnings = logs.warnings();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains(&key_path.display().to_string())
-                    && w.contains(&aside_path.display().to_string())
-                    && w.contains("node.identity.persistent")
-                    && w.contains("could not be moved aside")),
-            "expected the could-not-move warning naming both paths and the config key, got {warnings:?}"
-        );
-        assert!(
-            warnings.iter().any(|w| w.contains("Node identity changed")
-                && w.contains("could not be moved aside")
-                && w.contains(&format!("previous_npub={:?}", current_identity.npub()))
-                && w.contains(&format!(" npub={:?}", resolved_npub(&resolved)))),
-            "expected the warning to name the key left in place and the running npub, got {warnings:?}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn ephemeral_start_proceeds_when_the_key_cannot_be_moved() {
-        use std::os::unix::fs::PermissionsExt;
-
-        /// Puts the directory's mode back when dropped, so a failing
-        /// assertion does not leave a read-only directory behind that
-        /// `TempDir` cannot remove.
-        struct RestoreMode<'a>(&'a Path);
-        impl Drop for RestoreMode<'_> {
-            fn drop(&mut self) {
-                let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o755));
-            }
-        }
-
-        // Coverage gap: root bypasses directory permissions, so the rename
-        // succeeds and this branch goes unexercised when the suite runs as
-        // root. The aside-name-taken test still covers the same warning.
-        if unsafe { libc::geteuid() } == 0 {
-            eprintln!("skipped: running as root, which a read-only directory does not stop");
-            return;
-        }
-
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().join("fips.yaml");
-        let key_path = temp_dir.path().join("fips.key");
-
-        fs::write(&config_path, EPHEMERAL_CONFIG).unwrap();
-        let existing = crate::encode_nsec(&crate::Identity::generate().keypair().secret_key());
-        write_key_file(&key_path, &existing).unwrap();
-        let planted = fs::read(&key_path).unwrap();
-        let config = Config::load_file(&config_path).unwrap();
-
-        fs::set_permissions(temp_dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
-        let _restore = RestoreMode(temp_dir.path());
-
-        let (resolved, logs) =
-            capture_logs(|| resolve_identity(&config, std::slice::from_ref(&config_path)).unwrap());
-
-        assert!(matches!(resolved.source, IdentitySource::Ephemeral));
-        assert_ne!(resolved.nsec, existing);
-        assert_eq!(
-            fs::read(&key_path).unwrap(),
-            planted,
-            "a key that cannot be moved must be left as it was, not overwritten"
-        );
-        let warnings = logs.warnings();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains(&key_path.display().to_string())
-                    && w.contains("could not be moved aside")
-                    && w.contains("os error")),
-            "expected a warning naming the key path and the rename error, got {warnings:?}"
-        );
-    }
-
-    #[test]
     fn ephemeral_restarts_never_leave_a_private_key_file() {
         let temp_dir = TempDir::new().unwrap();
         let config_path = temp_dir.path().join("fips.yaml");
@@ -4357,7 +4121,8 @@ node:
         let aside_path = temp_dir.path().join("fips.key.unused");
 
         fs::write(&config_path, "node:\n  identity:\n    persistent: true\n").unwrap();
-        let earlier = crate::encode_nsec(&crate::Identity::generate().keypair().secret_key());
+        let earlier =
+            fips_core::identity::encode_nsec(&crate::Identity::generate().keypair().secret_key());
         write_key_file(&aside_path, &earlier).unwrap();
         let aside_bytes = fs::read(&aside_path).unwrap();
 
@@ -4431,7 +4196,8 @@ node:
         let pub_path = temp_dir.path().join("fips.pub");
 
         fs::write(&config_path, "node:\n  identity:\n    persistent: true\n").unwrap();
-        let nsec = crate::encode_nsec(&crate::Identity::generate().keypair().secret_key());
+        let nsec =
+            fips_core::identity::encode_nsec(&crate::Identity::generate().keypair().secret_key());
         fs::write(&pub_path, format!("{nsec}\n")).unwrap();
 
         let config = Config::load_file(&config_path).unwrap();
@@ -4448,37 +4214,6 @@ node:
             lines.iter().any(|l| l.contains("Generated a new identity")
                 && l.contains("previous_npub=\"unreadable\"")),
             "expected the public key file to be called unreadable, got {lines:?}"
-        );
-    }
-
-    /// A key padded past the read limit is not read, even though trimming
-    /// would leave a valid nsec.
-    #[test]
-    fn ephemeral_start_does_not_read_a_key_file_over_the_size_limit() {
-        let temp_dir = TempDir::new().unwrap();
-        let config_path = temp_dir.path().join("fips.yaml");
-        let key_path = temp_dir.path().join("fips.key");
-
-        fs::write(&config_path, EPHEMERAL_CONFIG).unwrap();
-        let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
-        let padding = " ".repeat(IDENTITY_FILE_READ_LIMIT as usize);
-        fs::write(&key_path, format!("{nsec}{padding}")).unwrap();
-
-        let config = Config::load_file(&config_path).unwrap();
-        let (resolved, logs) =
-            capture_logs(|| resolve_identity(&config, std::slice::from_ref(&config_path)).unwrap());
-
-        assert!(matches!(resolved.source, IdentitySource::Ephemeral));
-        let warnings = logs.warnings();
-        assert!(
-            warnings.iter().any(|w| w.contains("Node identity changed")
-                && w.contains("previous_npub=\"unreadable\"")),
-            "an oversized key file must not be read to name its npub, got {warnings:?}"
-        );
-        assert!(
-            !warnings.iter().any(|w| w.contains(&identity.npub())),
-            "the oversized key's npub must not be read, got {warnings:?}"
         );
     }
 
@@ -4511,8 +4246,9 @@ node:
     fn persistent_start_that_cannot_save_its_key_still_reports_the_key_set_aside() {
         use std::os::unix::fs::PermissionsExt;
 
-        /// Puts the directory's mode back when dropped; see
-        /// `ephemeral_start_proceeds_when_the_key_cannot_be_moved`.
+        /// Puts the directory's mode back when dropped, so a failing
+        /// assertion does not leave a read-only directory behind that
+        /// `TempDir` cannot remove.
         struct RestoreMode<'a>(&'a Path);
         impl Drop for RestoreMode<'_> {
             fn drop(&mut self) {
@@ -4537,7 +4273,7 @@ node:
         let earlier = crate::Identity::generate();
         write_key_file(
             &aside_path,
-            &crate::encode_nsec(&earlier.keypair().secret_key()),
+            &fips_core::identity::encode_nsec(&earlier.keypair().secret_key()),
         )
         .unwrap();
         let config = Config::load_file(&config_path).unwrap();
@@ -4595,7 +4331,7 @@ node:
 
         fs::write(&config_path, "node:\n  identity:\n    persistent: true\n").unwrap();
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
         write_key_file(&key_path, &nsec).unwrap();
         fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
 
@@ -4679,7 +4415,7 @@ node:
         let key_path = temp_dir.path().join("fips.key");
 
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
 
         write_key_file(&key_path, &nsec).unwrap();
 
@@ -4690,16 +4426,6 @@ node:
         // Verify the loaded nsec produces the same identity
         let loaded_identity = crate::Identity::from_secret_str(&loaded_nsec).unwrap();
         assert_eq!(loaded_identity.npub(), identity.npub());
-    }
-
-    #[test]
-    fn test_resolve_identity_from_config() {
-        let mut config = Config::new();
-        config.node.identity.nsec =
-            Some("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20".to_string());
-
-        let resolved = resolve_identity(&config, &[]).unwrap();
-        assert!(matches!(resolved.source, IdentitySource::Config));
     }
 
     #[test]
@@ -4754,7 +4480,7 @@ node:
 
         // Write a key file
         let identity = crate::Identity::generate();
-        let nsec = crate::encode_nsec(&identity.keypair().secret_key());
+        let nsec = fips_core::identity::encode_nsec(&identity.keypair().secret_key());
         write_key_file(&key_path, &nsec).unwrap();
 
         let config = Config::load_file(&config_path).unwrap();
@@ -4857,11 +4583,11 @@ node:
     }
 
     #[test]
-    fn test_to_yaml_empty_nsec_omitted() {
+    fn test_to_yaml_never_writes_an_nsec() {
         let config = Config::new();
         let yaml = config.to_yaml().unwrap();
 
-        // Empty nsec should not be serialized
+        // The config holds no key, so none can be serialized
         assert!(!yaml.contains("nsec:"));
     }
 
@@ -5817,7 +5543,7 @@ node:
     /// results. `cargo test` runs tests on multiple threads in the same
     /// process, and env mutation is process-global, so concurrent
     /// env-touching tests would race.
-    static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[cfg(unix)]
     #[test]

@@ -13,9 +13,10 @@
 //! so a short one cannot be delivered from the node.
 
 use super::*;
-use crate::noise::HANDSHAKE_MSG2_SIZE;
+use crate::Identity;
 use crate::proto::fmp::{DialMsg2Snapshot, Fmp};
-use crate::{Identity, PeerIdentity};
+use fips_core::identity::PeerIdentity;
+use fips_core::noise::HANDSHAKE_MSG2_SIZE;
 
 /// A named dial that has sent msg1: the initiator's entry, the msg1, the
 /// identity it dialed, and that peer's keys.

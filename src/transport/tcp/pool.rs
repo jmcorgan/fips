@@ -12,7 +12,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::transport::stream::{ConnId, PooledConn};
-use crate::transport::{Lane, TransportAddr, TransportError};
+use crate::transport::{Lane, TransportError};
+use fips_core::transport::TransportAddr;
 
 /// Direction of a pooled connection, used to drive separate
 /// `pool_inbound` / `pool_outbound` accounting for the

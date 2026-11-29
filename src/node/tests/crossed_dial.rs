@@ -191,7 +191,7 @@ fn pair(tn: &TestNode, peer: &NodeAddr) -> (Option<TransportId>, Option<Transpor
 /// The path MTU `tn` holds for the node `peer`.
 fn path_mtu(tn: &TestNode, peer: &NodeAddr) -> Option<u16> {
     tn.node
-        .path_mtu_lookup_get(&crate::Ipv6Address::from_node_addr(peer))
+        .path_mtu_lookup_get(&fips_core::identity::Ipv6Address::from_node_addr(peer))
 }
 
 /// Check that `tn` binds its current session index for `peer`, and that the

@@ -17,9 +17,10 @@ use crate::proto::lookup::{
 use crate::proto::probe::LookupOutcomeKind;
 use crate::proto::stp::TreeState;
 use crate::time::HostClock;
-use crate::transport::{TransportAddr, TransportHandle, TransportId};
-use crate::{NodeAddr, PeerIdentity};
+use crate::transport::TransportHandle;
+use fips_core::identity::{NodeAddr, PeerIdentity};
 use fips_core::time::Clock as _;
+use fips_core::transport::{TransportAddr, TransportId};
 use std::collections::HashMap;
 use tracing::{debug, info, trace, warn};
 
@@ -170,7 +171,7 @@ impl Node {
             }
         };
 
-        let now_ms = Self::now_ms();
+        let now = Self::route_now();
         let recent_expiry_ms = self.config().node.lookup.recent_expiry_secs * 1000;
         let my_addr = *self.node_addr();
         use crate::proto::lookup::RequestOutcome;
@@ -180,7 +181,7 @@ impl Node {
             &request,
             from,
             &my_addr,
-            now_ms,
+            now,
             recent_expiry_ms,
             MAX_RECENT_LOOKUP_REQUESTS,
             peer_count,
@@ -300,7 +301,7 @@ impl Node {
             }
         };
 
-        let now_ms = Self::now_ms();
+        let now = Self::route_now();
 
         // Check if we forwarded this request (transit node) or originated it
         match crate::proto::lookup::classify_response(
@@ -448,10 +449,9 @@ impl Node {
                     response.request_id,
                     &target,
                     response.target_coords,
-                    now_ms,
                     path_mtu,
                 );
-                self.drive_response_actions(actions, PeerKey::from_xonly(&xonly))
+                self.drive_response_actions(actions, PeerKey::from_xonly(&xonly), now)
                     .await;
             }
         }
@@ -460,15 +460,21 @@ impl Node {
     /// Drive the cross-subsystem effects returned by the discovery core's
     /// accept-side planning. Each arm reproduces the original inline effect
     /// exactly (same metrics/logs/writes, same order). `target_key` is the
-    /// key the response's proof was verified against.
-    async fn drive_response_actions(&mut self, actions: Vec<LookupAction>, target_key: PeerKey) {
+    /// key the response's proof was verified against, and `now` the instant
+    /// the response was accepted at, on the route clock, which the cache
+    /// write is stamped with.
+    async fn drive_response_actions(
+        &mut self,
+        actions: Vec<LookupAction>,
+        target_key: PeerKey,
+        now: crate::time::HostInstant,
+    ) {
         for action in actions {
             match action {
                 LookupAction::CacheCoords {
                     request_id,
                     target,
                     coords,
-                    now_ms,
                     path_mtu,
                 } => {
                     // Reports about the path this verified value replaces are
@@ -490,17 +496,13 @@ impl Node {
                              caching coordinates without it"
                         );
                         self.metrics().errors.lookup_resp_mtu_below_floor.inc();
-                        self.coord_cache.insert_verified(target, coords, now_ms);
+                        self.coord_cache.insert_verified(target, coords, now);
                     } else {
                         self.coord_cache
-                            .insert_verified_with_path_mtu(target, coords, now_ms, path_mtu);
+                            .insert_verified_with_path_mtu(target, coords, now, path_mtu);
                     }
                 }
-                LookupAction::WritePathMtu {
-                    target,
-                    now_ms,
-                    path_mtu,
-                } => {
+                LookupAction::WritePathMtu { target, path_mtu } => {
                     // Refused as absent on the CacheCoords arm the core always
                     // pairs with this one, so there is nothing to mirror; the
                     // warning and the counter are emitted there, once.
@@ -509,7 +511,7 @@ impl Node {
                     }
                     // Mirror path_mtu into the Ipv6Address-keyed lookup map, which
                     // publishes it to the IPv6 adapter's TCP MSS clamp.
-                    let fips_addr = crate::Ipv6Address::from_node_addr(&target);
+                    let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&target);
                     match self.path_mtu_lookup.get(&fips_addr).copied() {
                         Some(existing) if !should_apply_path_mtu(Some(existing.mtu), path_mtu) => {
                             // Keep the tighter learned value; never loosen
@@ -518,7 +520,7 @@ impl Node {
                             // over a looser discovery estimate
                             // (cross-carrier keep-tighter).
                             //
-                            // This arm deliberately leaves `learned_ms`
+                            // This arm deliberately leaves `learned`
                             // alone. A later answered lookup that reports
                             // the value already stored takes this arm, so
                             // the entry still expires at first-write plus
@@ -544,7 +546,7 @@ impl Node {
                             self.path_mtu_lookup.insert(
                                 fips_addr,
                                 target_key,
-                                crate::node::path_mtu::PathMtuEntry::learned(path_mtu, now_ms),
+                                crate::node::path_mtu::PathMtuEntry::learned(path_mtu, now),
                             );
                             debug!(
                                 target = %self.peer_display_name(&target),
@@ -675,7 +677,7 @@ impl Node {
             &mut request,
             from,
             &rv,
-            Self::now_ms(),
+            Self::route_now(),
         );
         // A full limiter evicts rather than failing open; one warn for the
         // flood that fills it, then counted until it drains.
@@ -791,7 +793,7 @@ impl Node {
         self.lookup
             .pending_lookups
             .entry(*target)
-            .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Self::now_ms()))
+            .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Self::route_now()))
             .record(request_id);
 
         // Tree-peer selection restricted to Full peers meeting min_mtu, plus the
@@ -837,7 +839,7 @@ impl Node {
         &mut self,
         dest: &NodeAddr,
     ) -> LookupInitiateOutcome {
-        let now_ms = Self::now_ms();
+        let now = Self::route_now();
 
         // Bloom filter pre-check (view read) BEFORE the core call: if no peer's
         // filter contains the target, it's not in the mesh. Reading `self.peers`
@@ -846,7 +848,7 @@ impl Node {
         let reachable = self.peers.values().any(|peer| peer.may_reach(dest));
 
         use crate::proto::lookup::InitiateDecision;
-        match crate::proto::lookup::initiate_gate(&mut self.lookup, dest, now_ms, reachable) {
+        match crate::proto::lookup::initiate_gate(&mut self.lookup, dest, now, reachable) {
             InitiateDecision::Deduplicated => {
                 self.metrics().lookup.req_deduplicated.inc();
                 debug!(
@@ -878,7 +880,7 @@ impl Node {
 
                 // If no tree peers had the target, fail immediately
                 if sent == 0 {
-                    crate::proto::lookup::initiate_failed(&mut self.lookup, dest, now_ms);
+                    crate::proto::lookup::initiate_failed(&mut self.lookup, dest, now);
                     debug!(
                         target_node = %self.peer_display_name(dest),
                         "Discovery failed, no tree peers with bloom match"
@@ -899,10 +901,9 @@ impl Node {
     ///   `request_id`.
     /// - Otherwise: declare the destination unreachable, drop queued packets,
     ///   and emit ICMPv6 destination-unreachable for each.
-    pub(in crate::node) async fn check_pending_lookups(&mut self, now_ms: u64) {
+    pub(in crate::node) async fn check_pending_lookups(&mut self, now: crate::time::HostInstant) {
         let attempt_timeouts = self.config().node.lookup.attempt_timeouts_secs.clone();
-        let outcome =
-            crate::proto::lookup::poll_pending(&mut self.lookup, now_ms, &attempt_timeouts);
+        let outcome = crate::proto::lookup::poll_pending(&mut self.lookup, now, &attempt_timeouts);
 
         for (target, attempt) in outcome.retries {
             let ttl = self.config().node.lookup.ttl;
@@ -964,7 +965,7 @@ impl Node {
         // Entries of peers that have gone quiet are only cleared by the
         // limiter's sweep, so run it here as well as on arrivals, or a
         // flood that stops would hold the latch.
-        self.lookup.forward_limiter.prune(now_ms);
+        self.lookup.forward_limiter.prune(now);
         let at_bound = self.lookup.forward_limiter.entry_count() >= MAX_FORWARD_ENTRIES;
         if let Some(evicted) = self
             .forward_bound_log
@@ -998,9 +999,9 @@ impl Node {
     /// Only the dedup regression tests call it: the production path's purge
     /// happens inside `classify_request`.
     #[cfg(test)]
-    pub(in crate::node) fn purge_expired_requests(&mut self, current_time_ms: u64) {
+    pub(in crate::node) fn purge_expired_requests(&mut self, now: crate::time::HostInstant) {
         let expiry_ms = self.config().node.lookup.recent_expiry_secs * 1000;
-        self.lookup.purge_recent(current_time_ms, expiry_ms);
+        self.lookup.purge_recent(now, expiry_ms);
     }
 
     /// Min-fold our outgoing-link MTU into a LookupResponse's `path_mtu`.
@@ -1147,7 +1148,7 @@ impl Node {
                  will not work until the link or the transport's mtu setting changes"
             );
         }
-        let fips_addr = crate::Ipv6Address::from_node_addr(peer_addr);
+        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(peer_addr);
         // Only a *prior seed from another transport* proves the peer has
         // moved. With no prior seed the existing value came from discovery or
         // reactive learning about the path we are seeding now, so the

@@ -125,6 +125,11 @@ ALLOWED_REFS=(
     # scratch directory and puts first on PATH. It is a file named docker, not
     # a build context, and no image is built or run.
     'chaos/veth-host-test.sh::SHIM="$WORK/bin/docker"'
+
+    # The RPM budget test's stand-in docker client for the packaging image's
+    # pull deadline, the same shape: a file named docker in its scratch
+    # directory, first on PATH, that answers pull and builds nothing.
+    'rpm-install/budget-test.sh::STUB_DOCKER="$WORK/dockerbin/docker"'
 )
 
 # This guard is the one file that must contain the patterns it looks for, so it

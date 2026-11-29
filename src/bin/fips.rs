@@ -7,7 +7,7 @@ use clap::Parser;
 use fips::config::{IdentitySource, LoadLog, resolve_identity};
 use fips::utils::logfile::{ROLL_BYTES, ROLL_KEEP, RollingFile, SharedLog};
 use fips::version;
-use fips::{Config, Node};
+use fips::{Config, Identity, Node};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -134,7 +134,7 @@ fn seed_secp() -> Result<(), String> {
     rand::rngs::SysRng
         .try_fill_bytes(&mut seed)
         .map_err(|e| format!("Cannot read the system random source: {e}"))?;
-    let installed = fips::identity::init_secp(&seed);
+    let installed = fips_core::identity::init_secp(&seed);
     seed.zeroize();
     if installed {
         Ok(())
@@ -308,29 +308,20 @@ async fn run_daemon(
     }
     load_log.replay();
 
-    // A root start without --config also read any config in the user config
-    // directory, HOME or the working directory; name each one.
-    #[cfg(unix)]
-    fips::config::warn_reads(config_path.is_some(), &loaded_paths);
-
     // The hosts/ACL defaults on these platforms moved from /etc/fips to
     // /usr/local/etc/fips; flag files stranded at the old location.
     #[cfg(any(target_os = "macos", target_os = "freebsd"))]
     fips::node::warn_on_legacy_config_paths();
 
     // Windows moved its config, key and ACL files from %APPDATA%\fips and
-    // /etc/fips to C:\ProgramData\fips; flag a config left behind. The peer
-    // ACL reloader reports ACL files left at the old location.
+    // /etc/fips to C:\ProgramData\fips; flag a config left in %APPDATA%\fips.
+    // Files left in \etc\fips, none of which is read, are reported after
+    // identity resolution.
     #[cfg(windows)]
     fips::config::warn_legacy(&loaded_paths);
 
-    // Earlier releases could run a Windows node from \etc\fips, where any
-    // local user can create files; flag a config the search loaded there.
-    #[cfg(windows)]
-    fips::config::warn_legacy_etc_config(&loaded_paths);
-
-    // Identity provisioning: config nsec > key file > generate ephemeral
-    let mut resolved = match resolve_identity(&config, &loaded_paths) {
+    // Identity provisioning: key file when persistent, else ephemeral
+    let resolved = match resolve_identity(&config, &loaded_paths) {
         Ok(r) => r,
         Err(e) => {
             error!("Failed to resolve identity: {}", e);
@@ -338,7 +329,6 @@ async fn run_daemon(
         }
     };
     match &resolved.source {
-        IdentitySource::Config => info!("Using identity from configuration"),
         IdentitySource::KeyFile(p) => {
             info!(path = %p.display(), "Loaded persistent identity from key file")
         }
@@ -348,24 +338,26 @@ async fn run_daemon(
         IdentitySource::Ephemeral => info!("Using ephemeral identity (new keypair each start)"),
     }
 
-    // Flag a config or key left in \etc\fips that this run did not use. After
-    // identity resolution, which decides whether that key was used.
+    // Flag a config, key or peer list left in \etc\fips, none of which is
+    // read from there. After identity resolution, which decides whether that
+    // key was used.
     #[cfg(windows)]
     fips::config::warn_legacy_etc_unused(&loaded_paths, &resolved.source);
 
-    // Create node with resolved identity
-    let mut config = config;
-    // Take the nsec rather than move it: `ResolvedIdentity` clears its copy
-    // on drop, so it cannot be left partially moved. Clear whatever the field
-    // already held first — assigning over it drops the old `String` in place,
-    // which does not run `Drop for IdentityConfig`, so a key that came from
-    // the config file would be freed uncleared.
-    if let Some(mut old) = config.node.identity.nsec.take() {
-        old.zeroize();
-    }
-    config.node.identity.nsec = Some(std::mem::take(&mut resolved.nsec));
+    // Create the node as the resolved identity. The key is handed over
+    // directly, never written into the config, so the config the node holds
+    // and reports describes only what was configured.
+    let identity = match Identity::from_secret_str(&resolved.nsec) {
+        Ok(identity) => identity,
+        Err(e) => {
+            error!("Failed to create identity: {}", e);
+            std::process::exit(1);
+        }
+    };
+    // The resolved key is cleared as it drops; nothing needs it now.
+    drop(resolved);
     debug!("Creating node");
-    let mut node = match Node::new(config) {
+    let mut node = match Node::with_identity(identity, config) {
         Ok(node) => node,
         Err(e) => {
             error!("Failed to create node: {}", e);

@@ -66,6 +66,16 @@ Run one scenario:
 
 - `docker-compose.yml`
   - relay/STUN/WAN topology plus container definitions
+- `docker-compose.external-net.yml`
+  - overlay that attaches the lab's `wan` and `shared-lan` bridges to
+    networks created beforehand (`FIPS_NAT_WAN_NET`, `FIPS_NAT_LAN_NET`)
+    instead of the base file's fixed subnets. Only `ci-local.sh` applies
+    it, after claiming a free `/24` for each network per suite run, so two
+    concurrent local runs never request the same addresses. A standalone
+    `docker compose up`, the GitHub matrix and `testing/mesh-lab/` use the
+    base file alone
+- `.gitignore`
+  - ignores the generated `generated-configs*` directories
 - `node/`
   - node bootstrap wrapper that waits for the injected veth interface
     (`IFACE_WAIT_SECS`)

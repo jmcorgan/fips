@@ -2,7 +2,8 @@
 //!
 //! Address format: `"hci0/AA:BB:CC:DD:EE:FF"` — adapter name / device address.
 
-use crate::transport::{TransportAddr, TransportError};
+use crate::transport::TransportError;
+use fips_core::transport::TransportAddr;
 
 /// A parsed BLE device address.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

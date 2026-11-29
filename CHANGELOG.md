@@ -241,7 +241,8 @@ with v0.5.x or earlier peers.
   control port plus 2, 21212 by default), bound only while
   `node.control.enabled` is true. It answers `show_status` with `tun_state`,
   `tun_name`, `effective_ipv6_mtu` and `host_drops` (packets toward the host
-  dropped because the host stopped reading) and `show_listening_sockets`. The
+  dropped because the host stopped reading) and `show_listening_sockets`, and
+  bounds a request at 4 KB as it reads it, as the control socket does. The
   daemon logs one more line at start, `IPv6 adapter status socket listening`.
 
 - Multipath: a link can now hold several paths to a peer, across transports
@@ -959,12 +960,98 @@ with v0.5.x or earlier peers.
   TUN being created; an earlier `dns.enabled: false` now keeps the responder
   off unless a later file sets it true; and a later
   `node.identity.persistent: false` now starts the node with an ephemeral
-  identity and moves `fips.key` aside to `fips.key.unused`, or, when nothing
-  else in the files configures the node, refuses to start. Services started
-  with `--config`, or on Windows with `FIPS_CONFIG` set, are not affected.
+  identity, or refuses to start when `fips.key` is beside the config (see
+  below) or when nothing else in the files configures the node. Services
+  started with `--config`, or on Windows with `FIPS_CONFIG` set, are not
+  affected.
+- **Breaking for nodes run with an ephemeral identity beside a key file**: a
+  start with `node.identity.persistent` off now refuses to start when
+  `fips.key` is beside the config, naming the key file and
+  `node.identity.persistent`, and leaves the key where it is. Before, it
+  moved the key aside to `fips.key.unused` with a warning and ran as a new
+  identity, so a node that lost `node.identity.persistent: true` from its
+  config, or was started on the wrong config, came up under a different
+  npub, node address and mesh IPv6 address while its peers still named the
+  old one. Set `node.identity.persistent: true` to use the key, or move the
+  file away to run ephemeral. A persistent start still warns about a
+  `fips.key.unused` an earlier release left, and names its npub.
+  **Upgrade note for nodes upgrading from v0.5.1 or earlier**: those
+  releases wrote `fips.key` on every ephemeral start, so a node that ran
+  ephemeral on them has a stale key file of its own, and its first start on
+  v0.6.0 is refused. Delete the stale `fips.key`, or set
+  `node.identity.persistent: true` to run as the identity it holds.
+- **Breaking for Windows nodes with files in `\etc\fips`**: a Windows node
+  no longer reads anything under `\etc\fips` on the current drive, where any
+  local user can create files. The config search probes only
+  `C:\ProgramData\fips`, as v0.5.3 announced when it deprecated the
+  `\etc\fips\fips.yaml` probe, and the peer ACL reads `peers.allow` and
+  `peers.deny` only from `C:\ProgramData\fips`. Before, a peer list left in
+  `\etc\fips` was still enforced while the file was missing from
+  `C:\ProgramData\fips`. The start-up warning about files left in
+  `\etc\fips` now names `peers.allow` and `peers.deny` as well as
+  `fips.yaml` and `fips.key`, and says none of them is read.
+  `install-service.ps1` still stops when a peer list is in `\etc\fips` and
+  not in `C:\ProgramData\fips`, and now says its entries would stop
+  applying. Move the files the node needs into `C:\ProgramData\fips`.
+- **Breaking for root nodes started without `--config`**: on Unix, `fips`
+  or `fips-gateway` running as root without `--config` now reads only root's
+  own system config, and never root's user config directory,
+  `~/.fips.yaml` or `./fips.yaml` in the directory it was started from.
+  Another account may be able to write those files, and a config there can
+  set anything, the node identity included. It names each such file it
+  finds, and does not read, in a warning that points at `--config`. It
+  refuses to start when a config file at the system path is not owned by
+  root, naming the file and its owner, or when root owns it but its group or
+  every user can write it, naming the file and its mode; remove the write
+  bit with `chmod 600` or `chmod 640`, or pass `--config`. A file named with
+  `--config` is read as given, so the packaged services, which pass it, are
+  not affected, and a start that is not root searches as before. To start a
+  root node by hand from another file, pass `--config` with the file to use.
+- **Breaking for Nostr traversal configured on one side only**: under
+  `node.rendezvous.nostr.policy` `configured_only`, the default, and under
+  `disabled`, a node now answers an inbound traversal offer only from a
+  configured peer that uses Nostr traversal (`via_nostr: true`, or a `udp`
+  address of `nat`). An offer from any other npub is dropped before it
+  takes an admission slot, is answered or is punched, with a warning at
+  most once a minute naming the sender and the number held back. Before, a
+  node answered a traversal offer from any npub under every policy, sending
+  its addresses and running the hole punch for a stranger. Nostr traversal
+  now needs both nodes to configure each other, or the answering node to
+  set `policy: open`, which answers every offer as before. Peers added or
+  removed at run time take effect without a restart. The configuration
+  reference, the open discovery tutorial, the Nostr how-to and the Nostr
+  discovery design say so.
 
 #### Library surface and internals
 
+- **Source-breaking for consumers of the library crate**: code written
+  against v0.5.3's library API needs changes to build against v0.6.0, and
+  some of it behaves differently. The embedder migration guide,
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md),
+  covers every library change in v0.6.0, starting with the moved import
+  paths, with what to do for each.
+- **Changed for consumers of the library crate**: the daemon builds its
+  node with `Node::with_identity` from the identity it resolved, rather than
+  writing the key into the config for `Node::new` to read back.
+  `Node::new(config)` now runs as a new identity on every start, since the
+  config holds no key, and `Node::with_identity` reads every setting from
+  the config: before, it built a node that was never leaf-only, whatever
+  `node.leaf_only` said, and ignored the lookup backoff and forward interval
+  settings. `fipsctl show status` and the control socket's `show_status`
+  now report `persistent` as configured; before, every daemon reported
+  `persistent: true`, ephemeral ones included.
+- **Source-breaking for consumers of the library crate**: public enums
+  gained variants, and none is `#[non_exhaustive]`, so a `match` on one
+  without a wildcard arm stops building: `fips::ConfigError`
+  (`RemovedNsec`, `EphemeralKeyPresent`, `NotRootOwned`, `Writable`),
+  `fips::NodeError` (`IdentityHeld`, `SendUnavailable`),
+  `fips::TransportError` (`InterfaceUnavailable`, `Unreachable`),
+  `fips::nostr::OverlayTransportKind` (`Unknown`), the native API's
+  `DropReason` and `DropCause` (`PeerShare`),
+  `fips::ipv6tun::tun::TunError` on Windows (`ShutDown`),
+  `fips_core::identity::IdentityError` (`NonCanonicalNpub`) and
+  `fips_core::proto::link::LinkMessageType` (`PathProbe`, `PathAck`,
+  `PathClose`). Add an arm for each new variant, or a wildcard arm.
 - **Source-breaking for consumers of the library crate**:
   `fips::ipv6tun::tun::TunError::Ipv6Disabled` carries the reason as a
   `String`; match it as `Ipv6Disabled(_)`.
@@ -976,10 +1063,11 @@ with v0.5.x or earlier peers.
 - **Source-breaking for consumers of the library crate**:
   `fips::utils::onlink::OnLinkPrefixes::read_system()` is now the free
   function `fips::utils::onlink::read_system()`. The prefix set moved to
-  `fips-core` (`fips_core::utils::onlink`), where nothing may read the
-  system, and is re-exported at its old path with `read_suspect`; the read
-  stays in `fips`, and Rust allows no inherent method on another crate's
-  type. The read, its result and its log lines are unchanged.
+  `fips-core`, where nothing may read the system, and is
+  `fips_core::utils::onlink::OnLinkPrefixes`, with `read_suspect` beside it
+  and no re-export at the old path; the read stays in `fips`, and Rust
+  allows no inherent method on another crate's type. The read, its result
+  and its log lines are unchanged.
 - **Source-breaking for consumers of the library crate**: the Nostr
   rendezvous handle's advert methods change. `fips::nostr::NostrRendezvous`
   loses `update_local_advert`, `learn_public_udp_addr` and
@@ -1003,6 +1091,23 @@ with v0.5.x or earlier peers.
   `set_outbound_admission`; the node calls it when its capacity changes.
   `record_traversal_success`, which nothing called, is removed: the engine
   records a traversal's success itself when it adopts the socket.
+- **Source-breaking for consumers of the library crate**: `fips::HostClock`
+  and `fips::HostInstant`, the host's monotonic clock and its instant, are
+  public, and the library takes a `HostInstant` where it took Unix
+  milliseconds. `fips::CoordCache` is `CoordCache<OsEntropy, HostInstant>`
+  and its methods take a `HostInstant`; `fips_core::cache::CacheEntry` is
+  generic over the instant. `Node::pending_lookups_iter` yields entries
+  whose `initiated_ms` and `last_sent_ms` fields are renamed `initiated`
+  and `last_sent` and hold a `HostInstant`. `fips::native::registry::Registry`
+  (`connect`, `deliver`, `accept` and `expire`), its `FlowView::at`, and
+  `fips::native::link`'s `serve` and `deliver` take or hold a
+  `HostInstant`. The core crate's lookup state (`Lookup` and the lookup
+  free functions, `LookupBackoff`, `LookupForwardRateLimiter`), its
+  routing-error and per-address rate limiters (`Router`,
+  `RoutingErrorRateLimiter`, `PerAddrRateLimiter`) and its PathBroken
+  quorum (`LinkQuorum`), reached through `fips::fips_core`, are generic
+  over the instant they measure time in. Every changed item is in
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 #### Packaging
 
@@ -1151,18 +1256,6 @@ with v0.5.x or earlier peers.
   IPv4-only uplink, set the key if Android or Chrome clients use the gateway:
   they send AAAA queries only with a global-scope address.
 
-### Deprecated
-
-#### Library surface and internals
-
-- The type `FipsAddress`, at `fips::FipsAddress` and
-  `fips::identity::FipsAddress`, is renamed to `Ipv6Address`, following the
-  crate's casing for acronyms. The old name stays at both paths as a
-  deprecated alias, so code written against it still builds, with a
-  deprecation warning. The type's `Debug` output now reads
-  `Ipv6Address(...)`. Its methods, its `Display` output, the control socket
-  and the wire are unchanged.
-
 ### Removed
 
 - The `node.rekey.enabled` setting, deprecated in v0.5.3. No setting now
@@ -1186,6 +1279,23 @@ with v0.5.x or earlier peers.
   it from the config. **Source-breaking for consumers of the library
   crate**: `NodeConfig::tick_interval_secs` is gone.
 
+- The `node.identity.nsec` setting. The node's key now lives only in the
+  key file, `fips.key` beside the config. A config file that still sets
+  `node.identity.nsec` is refused at start, by `fips` and by
+  `fips-gateway`, with an error naming the file and the key file the node
+  would read; ignoring the key would start the node as a new identity. A
+  null `nsec:` sets no key and is still accepted.
+  **Upgrade note: move the key into the key file before upgrading.** Put
+  the nsec alone on one line in `fips.key` beside the config, mode 0600,
+  set `node.identity.persistent: true`, and delete the `nsec:` line. On
+  Linux, for example, run `(umask 077; cat > /etc/fips/fips.key)`, paste
+  the nsec, press Enter and then Ctrl-D, and edit `/etc/fips/fips.yaml`.
+  The shipped default configs and the documentation drop the inline key.
+  **Source-breaking for consumers of the library crate**:
+  `IdentityConfig::nsec`, `Config::has_identity` and
+  `IdentitySource::Config` are gone, and `Config::create_identity` always
+  generates a new identity.
+
 - **Source-breaking for consumers of the library crate**: `ActivePeer`'s
   session-slot and rekey methods are no longer public. The methods that read
   or change its Noise sessions and their indices, the K-bit, the session
@@ -1207,22 +1317,55 @@ with v0.5.x or earlier peers.
   `is_healthy`, `mark_stale`, `mark_reconnecting`, `mark_disconnected` and
   `mark_connected` are gone. `ConnectivityState` stays public with only
   `Connected` and `Stale`, the values `show_peers` reports, and loses
-  `can_send` and `is_healthy`. `ConnectivityState::is_terminal`,
-  `ActivePeer::is_disconnected`, `Node::sendable_peers` and
-  `Node::sendable_peer_count` keep their signatures and the results they
-  always had in the daemon: the first two return `false`, and the last two
-  cover every peer. Nothing in the daemon changed the stored state after a
-  peer was promoted, so every removed check was already true and the shipped
-  binaries behave as before. The peer wire and the control-socket response
-  shape are unchanged.
+  `can_send` and `is_healthy`. The accessors whose results this made
+  constant are removed too (see below). Nothing in the daemon changed the
+  stored state after a peer was promoted, so every removed check was
+  already true and the shipped binaries behave as before. The peer wire and
+  the control-socket response shape are unchanged.
 
 - **Source-breaking for consumers of the library crate**: the `fips::upper`
   module path is gone. The TUN, DNS and ICMPv6 items it named are under
   `fips::ipv6tun` (for example `fips::ipv6tun::tun::TunState`), the hosts file
   is `fips::hosts`, and `FIPS_OVERHEAD`, `MIN_ACTIONABLE_PATH_MTU` and
-  `MIN_REACTIVE_PATH_MTU` are re-exported at the crate root. `PathMtuEntry`
-  and `PathMtuLookup` are no longer public. `fipsctl` and the daemon behave as
-  before.
+  `MIN_REACTIVE_PATH_MTU` are `fips_core::proto::framing::FIPS_OVERHEAD`
+  and `fips_core::proto::mmp::MIN_ACTIONABLE_PATH_MTU` and
+  `MIN_REACTIVE_PATH_MTU`, with no re-export at the crate root.
+  `PathMtuEntry` and `PathMtuLookup` are no longer public. `fipsctl` and the
+  daemon behave as before.
+
+- **Source-breaking for consumers of the library crate**: `fips-core`
+  types are no longer re-exported at their old paths, at the crate root
+  (`fips::NodeAddr`, `fips::TreeCoordinate`, `fips::TransportId`,
+  `fips::Error`, `fips::BloomFilter`, `fips::FIPS_OVERHEAD` and the other
+  protocol wire types) or in the `fips` modules
+  (`fips::identity::NodeAddr`, `fips::transport::LinkId`,
+  `fips::cache::CacheEntry`, `fips::noise::NoiseSession`,
+  `fips::peer::PathState`, `fips::utils::index::SessionIndex`,
+  `fips::utils::onlink::OnLinkPrefixes` and the rest). Each core type has
+  one public home, its `fips_core` path. The crate root re-exports
+  `fips_core`, so an embedder writes `fips::fips_core::identity::NodeAddr`
+  with no second dependency. `fips::Identity`, `fips::AuthChallenge`,
+  `fips::cache::CoordCache`, `fips::noise::HandshakeState` and
+  `fips::utils::index::IndexAllocator` are unchanged. Every removed path
+  and its replacement is in
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+
+- **Source-breaking for consumers of the library crate**: the names
+  `FipsAddress`, at `fips::FipsAddress` and `fips::identity::FipsAddress`,
+  and `fips::identity::FIPS_ADDRESS_PREFIX`. The type is renamed to
+  `Ipv6Address`, following the crate's casing for acronyms, and the
+  constant to `IPV6_ADDRESS_PREFIX`; use `fips_core::identity::Ipv6Address`
+  and `fips_core::identity::IPV6_ADDRESS_PREFIX`. Earlier development builds
+  kept the old names as deprecated aliases. The type's `Debug` output reads
+  `Ipv6Address(...)`; its methods, its `Display` output, the control socket
+  and the wire are unchanged.
+
+- **Source-breaking for consumers of the library crate**:
+  `Node::sendable_peers` and `Node::sendable_peer_count`, which returned
+  the same as `Node::peers` and `Node::peer_count`, and
+  `ConnectivityState::is_terminal` and `ActivePeer::is_disconnected`,
+  which always returned `false`. Call `peers` and `peer_count`, and drop
+  the other two checks.
 
 - The `nostr notification channel lagged; advert events dropped` warning is
   no longer logged. The Nostr client the daemon now uses skips past what it
@@ -2156,11 +2299,10 @@ with v0.5.x or earlier peers.
 #### Identity and config
 
 - A start that changes the node's identity now says so in its log, naming
-  the old npub as `previous_npub` and the new one as `npub`. An ephemeral
-  start that moves `fips.key` aside to `fips.key.unused` warns "Node identity
-  changed" and names the npub that key holds. A persistent start that finds
-  no key file and generates one while `fips.key.unused` is present warns the
-  same way, names that key's npub and says how to return to it, including
+  the old npub as `previous_npub` and the new one as `npub`. A persistent
+  start that finds no key file and generates one while `fips.key.unused`,
+  set aside by an earlier release, is present warns "Node identity
+  changed", names that key's npub and says how to return to it, including
   when the new key cannot be saved and the node falls back to an ephemeral
   identity. When only `fips.pub` names another npub, the start logs it at
   info instead, since every ephemeral start writes `fips.pub` and switching
@@ -2266,6 +2408,28 @@ with v0.5.x or earlier peers.
   cleared them, so a peer that had failed earlier stayed in cooldown, and
   was shown so in the status, although a traversal between the two had
   just worked.
+- A step of the system clock (an NTP correction, a manual set, a resume
+  from suspend) no longer expires, retries or holds routing state or the
+  native datagram API's pending flows, which are now measured on the
+  monotonic clock. This covers the coordinate cache, the per-destination
+  limits on the CoordsRequired, PathBroken and MtuExceeded signals a transit
+  node sends, the PathBroken quorum that demotes a verified route, lookups
+  (their retries, timeout, post-failure backoff, transit dedup and per-peer
+  forward limit), the path MTUs lookups learn, and flows announced to a
+  native listener and not yet accepted. Before, a forward step expired
+  every cached route at once, retried and timed out pending lookups early,
+  dropping their queued packets, dropped the path MTUs learned with those
+  routes, let a PathBroken report go stale before a second link confirmed
+  it, and discarded every pending native flow. A backward step kept stale
+  routes and their verified precedence, stalled pending lookups, made
+  transit nodes refuse lookups they should forward, suppressed routing
+  errors for destinations signalled just before it, and let a stuck native
+  flow hold its backlog slot, each for as long as the step.
+  `fipsctl show cache`, `show routing` and `show native-flows`, and the
+  control socket's `show_cache`, `show_routing` and `show_native_flows`,
+  report each entry's age on the monotonic clock, so a step no longer
+  changes it; their times are still Unix milliseconds. Nothing on the wire
+  changes.
 - A step of the system clock no longer moves the one-shot startup advert
   sweep of Nostr open discovery. The sweep waits
   `node.rendezvous.nostr.startup_sweep_delay_secs` after Nostr discovery
@@ -2505,6 +2669,58 @@ with v0.5.x or earlier peers.
   so a long bad command no longer draws a reply so large that a macOS
   local socket splits it and the daemon drops the connection.
 
+#### Control tools
+
+- The daemon and gateway control sockets bound a request while reading it,
+  so a request over the 4 KB cap is refused as too large as soon as it
+  passes the cap. Before, the cap was checked only after a whole line had
+  arrived, so a local client sending a long request with no newline had all
+  of it held in memory until the read timed out or the client closed the
+  connection.
+- `fipstop` no longer panics when it shortens a hex field whose cut falls
+  on a non-ASCII character.
+- `fipstop`'s Bloom tab keeps its peer filter columns aligned now that each
+  peer's filter sequence starts from a random offset. Before, a row with an
+  18 or 19 digit sequence pushed its fill and estimate columns nine or ten
+  places to the right of rows with short sequences.
+- `fipstop` keeps its selection and any open detail pane on the same entry
+  when a refresh reorders, adds or removes rows, on the Peers, Sessions,
+  Transports, Gateway and Graphs tabs. Before, the selection was a row
+  number, so when a peer's LQI changed or a new session or link appeared,
+  the highlight, the open detail pane and the peer Del offers to
+  disconnect moved to whichever entry took that row. When the selected
+  entry leaves the list, the selection is cleared and the detail pane
+  closes.
+- `fipstop`'s Peers and Transports tables show a packet count of a million
+  or more with three significant digits and a suffix (`123M`, `4.29G`), so
+  a large count is no longer clipped to its first digits. Before, a
+  transport past ten million packets showed `123456789` as `1234567`, and
+  a peer past a billion showed `1234567890` as `123456789`. The detail
+  panes still show the whole number. The Graphs tab's by-peer list cuts a
+  peer name longer than its column, so a long hostname or alias no longer
+  pushes the rest of its row to the right.
+- `fipstop` fits an 80-column terminal. The Peers, Sessions and Gateway
+  tables keep the columns that fit, in priority order, and drop the rest,
+  instead of shrinking every column until headers and values were cut
+  mid-word (`establishe`, `Path M`, one-cell numeric columns); a wide
+  terminal still shows every column. The Performance tab's lines drop ETX
+  where they would run off the pane, rather than losing goodput and the
+  path MTU, and the Transports table's first column holds its header and a
+  tor transport's label. A name or address longer than its column is cut
+  with an ellipsis rather than clipped.
+- `fipstop`'s Performance tab keeps a space between each value and the next
+  label. Before, ETX at its cap of 100 read as `etx: 100.00lqi:`, and a
+  quality index of ten thousand or more ran into `gp:` and `mtu:`.
+- `fipstop`'s Gateway tab shows the selected NAT mapping's detail when Enter
+  is pressed on it: every field the gateway reports for the mapping, whole.
+  Before, Enter opened a detail view that was never drawn. The mapping
+  table shows Last Ref as a duration, where `31536000s ago` was cut to
+  `31536000s ag`.
+- `fipstop`'s Peers LQI and Sessions SQI columns show a value of 1000 or
+  more rounded to a whole number. Before, two decimals did not fit the
+  column and the last was lost without a sign, so 2100.75 read as `2100.7`.
+  The detail panes still show two decimals.
+
 #### Documentation
 
 - Reference and design documents that disagreed with the code are
@@ -2529,6 +2745,13 @@ with v0.5.x or earlier peers.
   address in either order, or that removing the package does. On OpenWrt
   23.05.6, `disable` straight after `stop` left the address, and so did package
   removal. Run `disable` first, and see the package README for the rest.
+
+#### Examples
+
+- Both Nostr relay example images build again. The relay example's build
+  stage lacked the D-Bus and libnftnl headers and the libclang that
+  building `fips` needs, and the mixnet example's strfry stage failed
+  because the strfry image runs as an unprivileged user.
 
 ### Security
 
@@ -2723,12 +2946,10 @@ with v0.5.x or earlier peers.
   interval, and repeating it at the interval keeps them mostly stopped. The
   lookup design document now says so. Closing this needs an authenticated
   origin, which changes the wire format.
-- The configuration reference, the open discovery tutorial and the Nostr
-  discovery design now say that, with Nostr enabled and the node below
-  `max_peers`, the node answers a traversal offer from any npub under every
-  `policy`, `configured_only` included, and dials the offerer when the hole
-  punch succeeds. `accept_connections: false` does not stop that link; only
-  the peer ACL does, and the offer is still answered and punched.
+- A node under `node.rendezvous.nostr.policy` `configured_only` or
+  `disabled` no longer answers a Nostr traversal offer from an npub it has
+  not configured for traversal; see the entry on Nostr traversal configured
+  on one side only under Changed.
 - With Nostr rendezvous enabled, inbound traversal offers and answers have
   a notification channel of their own. Anyone may publish adverts to the
   advert relays, and a burst of about 2,048 arriving faster than the node
@@ -2855,15 +3076,9 @@ with v0.5.x or earlier peers.
 
 #### Identity and config
 
-- On Unix, `fips` or `fips-gateway` running as root without `-c` now logs
-  a warning for each config file it reads from root's user config
-  directory, `~/.fips.yaml` or `./fips.yaml`, naming the file and
-  `--config`. Another account may be able to write those files, and a
-  config there can set anything, the node identity included. The warning
-  is logged at ERROR, so a `node.log_level` set in one of those files
-  cannot hide it. The search itself is unchanged, and starts that pass
-  `-c`, as the packaged services do, see no warning. To start a root node
-  by hand, pass `-c` with the config file to use.
+- On Unix, `fips` or `fips-gateway` running as root without `--config` no
+  longer reads a config file another account may be able to write; see the
+  entry on root nodes started without `--config` under Changed.
 
 #### NixOS
 
@@ -2890,6 +3105,18 @@ with v0.5.x or earlier peers.
   longer gives root an empty password, and its ssh server accepts keys
   only. The Nostr relay example images no longer install an ssh server or
   clear root's password.
+- The Nostr relay examples' strfry listens on 127.0.0.1 only, behind the
+  nginx that mesh peers reach on port 80, where before it listened on
+  every interface. Its database is
+  capped at 1 GiB, down from 10 GiB. Both examples' READMEs now say that
+  the relay accepts writes from any mesh peer, with no allowlist or write
+  policy, and that the cap bounds the disk those writes can fill.
+- The Nostr relay examples build from pinned inputs. Every base image is
+  pinned by digest, including the strfry image `Dockerfile.app` uses by
+  default; nak is installed at 0.16.2 and checked against a pinned SHA-256,
+  where the images took whatever release was latest; and the Nym client is
+  checked against the SHA-256 its release publishes. nak is installed for
+  amd64 and arm64 only, so the images no longer build for armhf.
 
 #### Dependencies
 

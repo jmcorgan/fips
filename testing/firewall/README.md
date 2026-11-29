@@ -106,24 +106,21 @@ unit-enablement path under real systemd separately.
 
 ## Run
 
-Build the Linux binaries and test image:
-
-```bash
-./testing/scripts/build.sh --no-docker
-```
-
 Run the suite:
 
 ```bash
 ./testing/firewall/test.sh
 ```
 
-`test.sh` regenerates fixtures automatically before starting Docker.
-Use `--skip-build` to reuse the existing release binaries and the
-existing test image: the suite then neither builds nor pulls the image
-named by `FIPS_TEST_IMAGE` (default `fips-test:latest`), so that image
-must already exist. Use `--keep-up` to leave the containers running for
-inspection.
+`test.sh` builds the integration binaries itself
+(`testing/scripts/build.sh --no-docker`), regenerates the fixtures, and
+builds the test image with `docker compose up --build`. Use
+`--skip-build` to reuse the existing test image instead: the suite then
+neither builds the binaries nor builds or pulls the image named by
+`FIPS_TEST_IMAGE` (default `fips-test:latest`), so that image must
+already exist. `./testing/scripts/build.sh`, without `--no-docker`,
+builds `fips-test:latest`. Use `--keep-up` to leave the containers
+running for inspection.
 
 ## Expected output shape
 

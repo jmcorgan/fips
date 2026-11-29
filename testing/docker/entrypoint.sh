@@ -130,6 +130,10 @@ generate_sidecar_config() {
     FIPS_PEER_TRANSPORT="${FIPS_PEER_TRANSPORT:-udp}"
 
     mkdir -p /etc/fips
+    # The key goes in the key file beside the config, readable by root only.
+    # The umask is set in a subshell so it does not reach the daemons this
+    # script starts next.
+    ( umask 077 && printf '%s\n' "$FIPS_NSEC" > /etc/fips/fips.key )
 
     local peers_section=""
     if [ -n "$FIPS_PEER_NPUB" ] && [ -n "$FIPS_PEER_ADDR" ]; then
@@ -145,7 +149,7 @@ generate_sidecar_config() {
     cat > "$CONFIG" <<EOF
 node:
   identity:
-    nsec: "${FIPS_NSEC}"
+    persistent: true
 
 tun:
   enabled: true
@@ -165,7 +169,7 @@ peers:
 ${peers_section:-  []}
 EOF
 
-    echo "Generated $CONFIG"
+    echo "Generated $CONFIG and /etc/fips/fips.key"
 }
 
 apply_iptables_isolation() {
@@ -284,8 +288,8 @@ gwconf_write() {
         echo "FATAL: $src has $n lan_interface lines" >&2
         return 1
     fi
-    # The file carries the node's nsec. The umask is set in a subshell so it
-    # does not reach the daemons this script starts next.
+    # The file is the node's config, which only root reads. The umask is set
+    # in a subshell so it does not reach the daemons this script starts next.
     if ! ( umask 077 && sed -E "s/^([[:space:]]*lan_interface:).*/\1 $iface/" "$src" > "$dest.tmp" ); then
         rm -f "$dest.tmp"
         echo "FATAL: could not write $dest.tmp" >&2

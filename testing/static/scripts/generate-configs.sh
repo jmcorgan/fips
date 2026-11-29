@@ -189,10 +189,13 @@ generate_config() {
     config="${config//\{\{NODE_NAME\}\}/$(echo "$node_id" | tr '[:lower:]' '[:upper:]')}"
     config="${config//\{\{TOPOLOGY\}\}/$(basename "$topology_file" .yaml)}"
     config="${config//\{\{NPUB\}\}/$node_npub}"
-    config="${config//\{\{NSEC\}\}/$node_nsec}"
     config="${config//\{\{PEERS\}\}/$peers_config}"
 
     echo "$config" > "$output_file"
+
+    # The node's secret key goes in its own key file, which the compose file
+    # mounts as /etc/fips/fips.key; the config only sets persistent: true.
+    ( umask 077 && echo "$node_nsec" > "${output_file%.yaml}.key" )
 
     # Post-process: inject TCP transport config for TCP topologies
     local transport
@@ -297,7 +300,9 @@ main() {
         echo "Usage: $0 <topology> [mesh-name]"
         echo ""
         echo "Available topologies:"
-        ls -1 "$CONFIG_DIR/topologies/" | sed 's/\.yaml$//' | sed 's/^/  - /'
+        for f in "$CONFIG_DIR"/topologies/*.yaml; do
+            echo "  - $(basename "$f" .yaml)"
+        done
         exit 1
     fi
 

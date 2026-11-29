@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use crate::entropy::EntropySource;
+use crate::time::Instant;
 use crate::utils::hash::{HashMap, KeyedHasher};
 
 use super::CacheStats;
@@ -161,12 +162,12 @@ impl Place {
 
 /// One cached entry and where the eviction index files it.
 #[derive(Clone, Debug)]
-struct Slot {
-    entry: CacheEntry,
+struct Slot<I> {
+    entry: CacheEntry<I>,
     /// The slot's key in the index `place` names. For `ByUse` the first half
     /// is the entry's `last_used` when it was filed; the entry may have been
     /// touched since, which eviction notices and corrects lazily.
-    key: (u64, u64),
+    key: (I, u64),
     place: Place,
     /// What the entry counts against the address bound; see [`weight_of`].
     /// This is the most the entry has weighed since it entered its segment:
@@ -200,16 +201,16 @@ struct Slot {
 ///
 /// `E` is the host's random source, which keys the map's hasher.
 #[derive(Clone, Debug)]
-pub struct CoordCache<E> {
+pub struct CoordCache<E, I> {
     /// NodeAddr -> coordinates mapping.
-    entries: HashMap<NodeAddr, Slot>,
+    entries: HashMap<NodeAddr, Slot<I>>,
     /// Entries eviction may take, oldest stamp first.
-    by_use: BTreeMap<(u64, u64), NodeAddr>,
+    by_use: BTreeMap<(I, u64), NodeAddr>,
     /// Entries that were live-verified when eviction reached them, by the
     /// time their verification lapses.
-    parked: BTreeMap<(u64, u64), NodeAddr>,
+    parked: BTreeMap<(I, u64), NodeAddr>,
     /// The probation segment's entries, oldest stamp first.
-    probation: BTreeMap<(u64, u64), NodeAddr>,
+    probation: BTreeMap<(I, u64), NodeAddr>,
     /// Insertion sequence for index keys.
     seq: u64,
     /// Sum of the main segment's entry weights.
@@ -225,7 +226,7 @@ pub struct CoordCache<E> {
     eviction_examined: u64,
 }
 
-impl<E: EntropySource> CoordCache<E> {
+impl<E: EntropySource, I: Instant> CoordCache<E, I> {
     /// Create a new coordinate cache.
     pub fn new(max_entries: usize, default_ttl_ms: u64) -> Self {
         Self {
@@ -279,22 +280,10 @@ impl<E: EntropySource> CoordCache<E> {
     ///
     /// The write is not charged ([`Funding::Uncharged`]); a write a link peer
     /// must pay for goes through [`CoordCache::insert_funded`].
-    pub fn insert(
-        &mut self,
-        addr: NodeAddr,
-        coords: TreeCoordinate,
-        current_time_ms: u64,
-    ) -> HintOutcome {
+    pub fn insert(&mut self, addr: NodeAddr, coords: TreeCoordinate, now: I) -> HintOutcome {
         let ttl_ms = self.default_ttl_ms;
-        self.place_hint(
-            addr,
-            coords,
-            current_time_ms,
-            ttl_ms,
-            Funding::Uncharged,
-            false,
-        )
-        .outcome
+        self.place_hint(addr, coords, now, ttl_ms, Funding::Uncharged, false)
+            .outcome
     }
 
     /// Insert or update a cache entry from a hint its writer pays for.
@@ -324,11 +313,11 @@ impl<E: EntropySource> CoordCache<E> {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        current_time_ms: u64,
+        now: I,
         funding: Funding,
     ) -> Placed {
         let ttl_ms = self.default_ttl_ms;
-        self.place_hint(addr, coords, current_time_ms, ttl_ms, funding, false)
+        self.place_hint(addr, coords, now, ttl_ms, funding, false)
     }
 
     /// Write the coordinates a node states for itself, filed under its
@@ -353,12 +342,12 @@ impl<E: EntropySource> CoordCache<E> {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        current_time_ms: u64,
+        now: I,
         funding: Funding,
     ) -> Placed {
         let ttl_ms = self.default_ttl_ms;
         let stated = *coords.node_addr() == addr;
-        self.place_hint(addr, coords, current_time_ms, ttl_ms, funding, stated)
+        self.place_hint(addr, coords, now, ttl_ms, funding, stated)
     }
 
     /// Place a hint with an explicit TTL; see [`CoordCache::insert_funded`].
@@ -367,7 +356,7 @@ impl<E: EntropySource> CoordCache<E> {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        current_time_ms: u64,
+        now: I,
         ttl_ms: u64,
         funding: Funding,
         stated: bool,
@@ -386,14 +375,14 @@ impl<E: EntropySource> CoordCache<E> {
         if self
             .entries
             .get(&addr)
-            .is_some_and(|slot| slot.entry.is_expired(current_time_ms))
+            .is_some_and(|slot| slot.entry.is_expired(now))
         {
             self.remove_slot(&addr);
         }
         let Some(slot) = self.entries.get(&addr) else {
             if !funding.covers(weight) {
                 self.make_probation_room();
-                let entry = CacheEntry::new(coords, current_time_ms, ttl_ms);
+                let entry = CacheEntry::new(coords, now, ttl_ms);
                 self.file_new(addr, entry, weight, Segment::Probation);
                 return placed(HintOutcome::Inserted, 0, Segment::Probation, true);
             }
@@ -402,22 +391,22 @@ impl<E: EntropySource> CoordCache<E> {
             // force. A link peer's write then goes to probation, as an unpaid
             // one would, because the budget decides placement and never
             // whether the frame routes. An uncharged write is refused.
-            if !self.make_room(weight, current_time_ms) {
+            if !self.make_room(weight, now) {
                 if let Funding::Upto(_) = funding {
                     self.make_probation_room();
-                    let entry = CacheEntry::new(coords, current_time_ms, ttl_ms);
+                    let entry = CacheEntry::new(coords, now, ttl_ms);
                     self.file_new(addr, entry, weight, Segment::Probation);
                     return placed(HintOutcome::Inserted, 0, Segment::Probation, false);
                 }
                 return placed(HintOutcome::Rejected, 0, Segment::Main, false);
             }
-            let entry = CacheEntry::new(coords, current_time_ms, ttl_ms);
+            let entry = CacheEntry::new(coords, now, ttl_ms);
             self.file_new(addr, entry, weight, Segment::Main);
             return placed(HintOutcome::Inserted, weight, Segment::Main, false);
         };
 
         let differs = slot.entry.coords() != &coords;
-        if slot.entry.is_verified(current_time_ms) && !(stated && differs) {
+        if slot.entry.is_verified(now) && !(stated && differs) {
             return placed(HintOutcome::Rejected, 0, slot.place.segment(), false);
         }
         let outcome = if differs {
@@ -438,8 +427,8 @@ impl<E: EntropySource> CoordCache<E> {
                 let Some(mut slot) = self.remove_slot(&addr) else {
                     return placed(HintOutcome::Rejected, 0, segment, false);
                 };
-                slot.entry.update(coords, current_time_ms, ttl_ms);
-                if self.make_room(charge, current_time_ms) {
+                slot.entry.update(coords, now, ttl_ms);
+                if self.make_room(charge, now) {
                     self.file_new(addr, slot.entry, charge, Segment::Main);
                     placed(outcome, charge, Segment::Main, false)
                 } else {
@@ -448,11 +437,11 @@ impl<E: EntropySource> CoordCache<E> {
                 }
             }
             Segment::Probation => {
-                self.update_in_place(addr, coords, current_time_ms, ttl_ms, weight);
+                self.update_in_place(addr, coords, now, ttl_ms, weight);
                 placed(outcome, 0, Segment::Probation, false)
             }
             Segment::Main if weight <= old_weight => {
-                self.update_in_place(addr, coords, current_time_ms, ttl_ms, weight);
+                self.update_in_place(addr, coords, now, ttl_ms, weight);
                 placed(outcome, 0, Segment::Main, false)
             }
             Segment::Main if !funding.covers(weight - old_weight) => {
@@ -467,11 +456,11 @@ impl<E: EntropySource> CoordCache<E> {
                 let Some(mut slot) = self.remove_slot(&addr) else {
                     return placed(HintOutcome::Rejected, 0, segment, false);
                 };
-                if !self.make_room(weight, current_time_ms) && !stated {
+                if !self.make_room(weight, now) && !stated {
                     self.file_new(addr, slot.entry, old_weight, Segment::Main);
                     return placed(HintOutcome::Rejected, 0, Segment::Main, false);
                 }
-                slot.entry.update(coords, current_time_ms, ttl_ms);
+                slot.entry.update(coords, now, ttl_ms);
                 self.file_new(addr, slot.entry, weight, Segment::Main);
                 placed(outcome, weight - old_weight, Segment::Main, false)
             }
@@ -485,14 +474,14 @@ impl<E: EntropySource> CoordCache<E> {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        current_time_ms: u64,
+        now: I,
         ttl_ms: u64,
         weight: u64,
     ) {
         let Some(slot) = self.entries.get_mut(&addr) else {
             return;
         };
-        slot.entry.update(coords, current_time_ms, ttl_ms);
+        slot.entry.update(coords, now, ttl_ms);
         let charged = slot.weight.max(weight);
         if slot.place.segment() == Segment::Main {
             self.stored_weight = self.stored_weight - slot.weight + charged;
@@ -508,22 +497,17 @@ impl<E: EntropySource> CoordCache<E> {
     /// within the cache's bounds if it can, and is stored even if it cannot
     /// (only this node's own lookups write here, so the excess is bounded by
     /// them).
-    pub fn insert_verified(
-        &mut self,
-        addr: NodeAddr,
-        coords: TreeCoordinate,
-        current_time_ms: u64,
-    ) {
+    pub fn insert_verified(&mut self, addr: NodeAddr, coords: TreeCoordinate, now: I) {
         let weight = weight_of(&coords);
         let ttl_ms = self.default_ttl_ms;
         let entry = match self.remove_slot(&addr) {
             Some(mut slot) => {
-                slot.entry.update_verified(coords, current_time_ms, ttl_ms);
+                slot.entry.update_verified(coords, now, ttl_ms);
                 slot.entry
             }
-            None => CacheEntry::new_verified(coords, current_time_ms, ttl_ms),
+            None => CacheEntry::new_verified(coords, now, ttl_ms),
         };
-        let _ = self.make_room(weight, current_time_ms);
+        let _ = self.make_room(weight, now);
         self.file_new(addr, entry, weight, Segment::Main);
     }
 
@@ -536,10 +520,10 @@ impl<E: EntropySource> CoordCache<E> {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        current_time_ms: u64,
+        now: I,
         path_mtu: u16,
     ) {
-        self.insert_verified(addr, coords, current_time_ms);
+        self.insert_verified(addr, coords, now);
         if let Some(slot) = self.entries.get_mut(&addr) {
             slot.entry.set_path_mtu(path_mtu);
         }
@@ -553,24 +537,17 @@ impl<E: EntropySource> CoordCache<E> {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        current_time_ms: u64,
+        now: I,
         ttl_ms: u64,
     ) -> HintOutcome {
-        self.place_hint(
-            addr,
-            coords,
-            current_time_ms,
-            ttl_ms,
-            Funding::Uncharged,
-            false,
-        )
-        .outcome
+        self.place_hint(addr, coords, now, ttl_ms, Funding::Uncharged, false)
+            .outcome
     }
 
     /// Look up coordinates for an address (without touching).
-    pub fn get(&self, addr: &NodeAddr, current_time_ms: u64) -> Option<&TreeCoordinate> {
+    pub fn get(&self, addr: &NodeAddr, now: I) -> Option<&TreeCoordinate> {
         self.entries.get(addr).and_then(|slot| {
-            if slot.entry.is_expired(current_time_ms) {
+            if slot.entry.is_expired(now) {
                 None
             } else {
                 Some(slot.entry.coords())
@@ -582,16 +559,12 @@ impl<E: EntropySource> CoordCache<E> {
     ///
     /// Does no index work when it only touches, so the forwarding path pays
     /// nothing for the eviction index.
-    pub fn get_and_touch(
-        &mut self,
-        addr: &NodeAddr,
-        current_time_ms: u64,
-    ) -> Option<&TreeCoordinate> {
+    pub fn get_and_touch(&mut self, addr: &NodeAddr, now: I) -> Option<&TreeCoordinate> {
         // Check and remove if expired
         if self
             .entries
             .get(addr)
-            .is_some_and(|slot| slot.entry.is_expired(current_time_ms))
+            .is_some_and(|slot| slot.entry.is_expired(now))
         {
             self.remove_slot(addr);
             return None;
@@ -600,17 +573,17 @@ impl<E: EntropySource> CoordCache<E> {
         // Refresh TTL and return
         let ttl_ms = self.default_ttl_ms;
         let slot = self.entries.get_mut(addr)?;
-        slot.entry.refresh(current_time_ms, ttl_ms);
+        slot.entry.refresh(now, ttl_ms);
         Some(slot.entry.coords())
     }
 
     /// Get the full cache entry.
-    pub fn get_entry(&self, addr: &NodeAddr) -> Option<&CacheEntry> {
+    pub fn get_entry(&self, addr: &NodeAddr) -> Option<&CacheEntry<I>> {
         self.entries.get(addr).map(|slot| &slot.entry)
     }
 
     /// Remove an entry.
-    pub fn remove(&mut self, addr: &NodeAddr) -> Option<CacheEntry> {
+    pub fn remove(&mut self, addr: &NodeAddr) -> Option<CacheEntry<I>> {
         self.remove_slot(addr).map(|slot| slot.entry)
     }
 
@@ -639,8 +612,8 @@ impl<E: EntropySource> CoordCache<E> {
     }
 
     /// Check if an address is cached (and not expired).
-    pub fn contains(&self, addr: &NodeAddr, current_time_ms: u64) -> bool {
-        self.get(addr, current_time_ms).is_some()
+    pub fn contains(&self, addr: &NodeAddr, now: I) -> bool {
+        self.get(addr, now).is_some()
     }
 
     /// Number of entries (including expired).
@@ -654,16 +627,16 @@ impl<E: EntropySource> CoordCache<E> {
     }
 
     /// Iterate over non-expired entries.
-    pub fn iter(&self, current_time_ms: u64) -> impl Iterator<Item = (&NodeAddr, &CacheEntry)> {
+    pub fn iter(&self, now: I) -> impl Iterator<Item = (&NodeAddr, &CacheEntry<I>)> {
         self.entries
             .iter()
             .map(|(addr, slot)| (addr, &slot.entry))
-            .filter(move |(_, entry)| !entry.is_expired(current_time_ms))
+            .filter(move |(_, entry)| !entry.is_expired(now))
     }
 
     /// Remove all expired entries.
-    pub fn purge_expired(&mut self, current_time_ms: u64) -> usize {
-        self.retain_entries(|entry| !entry.is_expired(current_time_ms))
+    pub fn purge_expired(&mut self, now: I) -> usize {
+        self.retain_entries(|entry| !entry.is_expired(now))
     }
 
     /// Clear all entries.
@@ -705,7 +678,7 @@ impl<E: EntropySource> CoordCache<E> {
 
     /// Keep only the entries `keep` accepts, dropping the others' index keys.
     /// Returns the count removed.
-    fn retain_entries(&mut self, mut keep: impl FnMut(&CacheEntry) -> bool) -> usize {
+    fn retain_entries(&mut self, mut keep: impl FnMut(&CacheEntry<I>) -> bool) -> usize {
         let len_before = self.entries.len();
         let by_use = &mut self.by_use;
         let parked = &mut self.parked;
@@ -729,14 +702,14 @@ impl<E: EntropySource> CoordCache<E> {
     }
 
     /// Next index key with the given first half.
-    fn next_key(&mut self, first: u64) -> (u64, u64) {
+    fn next_key(&mut self, first: I) -> (I, u64) {
         self.seq += 1;
         (first, self.seq)
     }
 
     /// Add a slot for a key not in the map, filed in `segment` for eviction by
     /// last use.
-    fn file_new(&mut self, addr: NodeAddr, entry: CacheEntry, weight: u64, segment: Segment) {
+    fn file_new(&mut self, addr: NodeAddr, entry: CacheEntry<I>, weight: u64, segment: Segment) {
         let key = self.next_key(entry.last_used());
         let place = match segment {
             Segment::Main => {
@@ -814,12 +787,12 @@ impl<E: EntropySource> CoordCache<E> {
     ///
     /// An entry heavier than the whole address bound fits once main is
     /// otherwise empty, so any depth a frame can carry can still be stored.
-    fn make_room(&mut self, weight: u64, current_time_ms: u64) -> bool {
+    fn make_room(&mut self, weight: u64, now: I) -> bool {
         let weight = weight.min(self.weight_bound());
         let (mut len, mut stored) = (self.main_len(), self.stored_weight);
         let mut victims = Vec::new();
         while len >= self.max_entries || stored + weight > self.weight_bound() {
-            let Some(addr) = self.next_victim(current_time_ms) else {
+            let Some(addr) = self.next_victim(now) else {
                 for addr in victims {
                     if let Some(slot) = self.entries.get(&addr) {
                         self.by_use.insert(slot.key, addr);
@@ -870,7 +843,7 @@ impl<E: EntropySource> CoordCache<E> {
     }
 
     /// Remove a slot and its index key.
-    fn remove_slot(&mut self, addr: &NodeAddr) -> Option<Slot> {
+    fn remove_slot(&mut self, addr: &NodeAddr) -> Option<Slot<I>> {
         let slot = self.entries.remove(addr)?;
         match slot.place {
             Place::ByUse => self.by_use.remove(&slot.key),
@@ -899,18 +872,21 @@ impl<E: EntropySource> CoordCache<E> {
     /// filed (restamped at its last use, which the touch paid for), or a
     /// live-verified entry (parked until its verification lapses). So the
     /// work is amortised over the touches and verified writes that caused it.
-    fn next_victim(&mut self, current_time_ms: u64) -> Option<NodeAddr> {
+    fn next_victim(&mut self, now: I) -> Option<NodeAddr> {
         // Entries whose verification has lapsed are victims again.
         while let Some((&(until, _), _)) = self.parked.first_key_value() {
-            if until >= current_time_ms {
+            if until >= now {
                 break;
             }
             let Some((_, addr)) = self.parked.pop_first() else {
                 break;
             };
             self.note_examined();
-            let used = self.entries.get(&addr).map(|s| s.entry.last_used());
-            let key = self.next_key(used.unwrap_or(0));
+            // A parked key whose entry is gone is dropped.
+            let Some(used) = self.entries.get(&addr).map(|s| s.entry.last_used()) else {
+                continue;
+            };
+            let key = self.next_key(used);
             self.by_use.insert(key, addr);
             if let Some(slot) = self.entries.get_mut(&addr) {
                 slot.key = key;
@@ -930,7 +906,7 @@ impl<E: EntropySource> CoordCache<E> {
             };
             let (used, verified, until) = (
                 slot.entry.last_used(),
-                slot.entry.is_verified(current_time_ms),
+                slot.entry.is_verified(now),
                 slot.entry.verified_until(),
             );
             if used != stamp.0 {
@@ -941,7 +917,7 @@ impl<E: EntropySource> CoordCache<E> {
                 }
                 continue;
             }
-            if verified {
+            if let (true, Some(until)) = (verified, until) {
                 let key = self.next_key(until);
                 self.parked.insert(key, addr);
                 if let Some(slot) = self.entries.get_mut(&addr) {
@@ -992,15 +968,15 @@ impl<E: EntropySource> CoordCache<E> {
     }
 
     /// Get cache statistics.
-    pub fn stats(&self, current_time_ms: u64) -> CacheStats {
+    pub fn stats(&self, now: I) -> CacheStats {
         let mut expired = 0;
         let mut total_age = 0u64;
 
         for entry in self.entries.values().map(|slot| &slot.entry) {
-            if entry.is_expired(current_time_ms) {
+            if entry.is_expired(now) {
                 expired += 1;
             }
-            total_age += entry.age(current_time_ms);
+            total_age += entry.age(now);
         }
 
         CacheStats {
@@ -1016,7 +992,7 @@ impl<E: EntropySource> CoordCache<E> {
     }
 }
 
-impl<E: EntropySource> Default for CoordCache<E> {
+impl<E: EntropySource, I: Instant> Default for CoordCache<E, I> {
     fn default() -> Self {
         Self::with_defaults()
     }

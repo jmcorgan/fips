@@ -11,7 +11,8 @@ use crate::config::PeerConfig;
 use crate::config::TcpConfig;
 use crate::node::netmon::{NetChange, NetFingerprint, ProbeTarget};
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{TransportAddr, TransportHandle, TransportId, packet_channel};
+use crate::transport::{TransportHandle, packet_channel};
+use fips_core::transport::{TransportAddr, TransportId};
 
 /// Add `peer` to the node's config as an auto-connect peer.
 ///

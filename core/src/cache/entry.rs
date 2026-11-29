@@ -1,6 +1,12 @@
 //! Cache entry with TTL and LRU tracking.
+//!
+//! An entry holds instants of the host's monotonic clock, which the caller
+//! passes in; durations (the TTL, ages) are milliseconds.
+
+use core::time::Duration;
 
 use crate::proto::stp::TreeCoordinate;
+use crate::time::{Instant, deadline, millis};
 
 /// How long a verification outranks a hint, in milliseconds.
 ///
@@ -26,17 +32,17 @@ pub enum CoordSource {
     Hint,
 }
 
-/// A cached coordinate entry.
+/// A cached coordinate entry, holding instants of type `I`.
 #[derive(Clone, Debug)]
-pub struct CacheEntry {
+pub struct CacheEntry<I> {
     /// The cached coordinates.
     coords: TreeCoordinate,
-    /// When this entry was created (Unix milliseconds).
-    created_at: u64,
-    /// When this entry was last used (Unix milliseconds).
-    last_used: u64,
-    /// When this entry expires (Unix milliseconds).
-    expires_at: u64,
+    /// When this entry was created.
+    created_at: I,
+    /// When this entry was last used.
+    last_used: I,
+    /// When this entry expires.
+    expires_at: I,
     /// Path MTU discovered during lookup (if available).
     ///
     /// Set from the `LookupResponse.path_mtu` field when a discovery
@@ -45,35 +51,35 @@ pub struct CacheEntry {
     path_mtu: Option<u16>,
     /// Where the current coordinates came from.
     source: CoordSource,
-    /// Until when a `Verified` source outranks a hint (Unix milliseconds).
+    /// Until when a `Verified` source outranks a hint.
     ///
-    /// Zero for a hint. Never extended by `refresh` or `touch`; see
+    /// `None` for a hint. Never extended by `refresh` or `touch`; see
     /// [`VERIFIED_TTL_MS`].
-    verified_until: u64,
+    verified_until: Option<I>,
 }
 
-impl CacheEntry {
+impl<I: Instant> CacheEntry<I> {
     /// Create a new cache entry, carrying a hint.
     ///
     /// Hint is the safe default: a caller that means to confer trust has to say
     /// so with [`CacheEntry::new_verified`], rather than trust being what you
     /// get by reaching for the obvious constructor.
-    pub fn new(coords: TreeCoordinate, current_time_ms: u64, ttl_ms: u64) -> Self {
+    pub fn new(coords: TreeCoordinate, now: I, ttl_ms: u64) -> Self {
         Self {
             coords,
-            created_at: current_time_ms,
-            last_used: current_time_ms,
-            expires_at: current_time_ms.saturating_add(ttl_ms),
+            created_at: now,
+            last_used: now,
+            expires_at: deadline(now, Duration::from_millis(ttl_ms)),
             path_mtu: None,
             source: CoordSource::Hint,
-            verified_until: 0,
+            verified_until: None,
         }
     }
 
     /// Create a new cache entry from a verified lookup.
-    pub fn new_verified(coords: TreeCoordinate, current_time_ms: u64, ttl_ms: u64) -> Self {
-        let mut entry = Self::new(coords, current_time_ms, ttl_ms);
-        entry.mark_verified(current_time_ms);
+    pub fn new_verified(coords: TreeCoordinate, now: I, ttl_ms: u64) -> Self {
+        let mut entry = Self::new(coords, now, ttl_ms);
+        entry.mark_verified(now);
         entry
     }
 
@@ -86,26 +92,27 @@ impl CacheEntry {
     ///
     /// A `Verified` entry whose `verified_until` has passed answers `false`:
     /// the coordinates remain usable, they just no longer refuse an update.
-    pub fn is_verified(&self, current_time_ms: u64) -> bool {
-        self.source == CoordSource::Verified && current_time_ms <= self.verified_until
+    pub fn is_verified(&self, now: I) -> bool {
+        self.source == CoordSource::Verified
+            && self.verified_until.is_some_and(|until| now <= until)
     }
 
-    /// Until when a verified source outranks a hint (zero for a hint).
-    pub fn verified_until(&self) -> u64 {
+    /// Until when a verified source outranks a hint (`None` for a hint).
+    pub fn verified_until(&self) -> Option<I> {
         self.verified_until
     }
 
     /// Mark the current coordinates as verified, starting the verification
-    /// clock at `current_time_ms`.
-    pub fn mark_verified(&mut self, current_time_ms: u64) {
+    /// clock at `now`.
+    pub fn mark_verified(&mut self, now: I) {
         self.source = CoordSource::Verified;
-        self.verified_until = current_time_ms.saturating_add(VERIFIED_TTL_MS);
+        self.verified_until = Some(deadline(now, Duration::from_millis(VERIFIED_TTL_MS)));
     }
 
     /// Mark the current coordinates as an unauthenticated hint.
     pub fn mark_hint(&mut self) {
         self.source = CoordSource::Hint;
-        self.verified_until = 0;
+        self.verified_until = None;
     }
 
     /// Get the cached coordinates.
@@ -114,17 +121,17 @@ impl CacheEntry {
     }
 
     /// Get the creation timestamp.
-    pub fn created_at(&self) -> u64 {
+    pub fn created_at(&self) -> I {
         self.created_at
     }
 
     /// Get the last used timestamp.
-    pub fn last_used(&self) -> u64 {
+    pub fn last_used(&self) -> I {
         self.last_used
     }
 
     /// Get the expiry timestamp.
-    pub fn expires_at(&self) -> u64 {
+    pub fn expires_at(&self) -> I {
         self.expires_at
     }
 
@@ -144,19 +151,19 @@ impl CacheEntry {
     }
 
     /// Check if this entry has expired.
-    pub fn is_expired(&self, current_time_ms: u64) -> bool {
-        current_time_ms > self.expires_at
+    pub fn is_expired(&self, now: I) -> bool {
+        now > self.expires_at
     }
 
     /// Touch the entry to update last_used time.
-    pub fn touch(&mut self, current_time_ms: u64) {
-        self.last_used = current_time_ms;
+    pub fn touch(&mut self, now: I) {
+        self.last_used = now;
     }
 
     /// Refresh the expiry time.
-    pub fn refresh(&mut self, current_time_ms: u64, ttl_ms: u64) {
-        self.expires_at = current_time_ms.saturating_add(ttl_ms);
-        self.last_used = current_time_ms;
+    pub fn refresh(&mut self, now: I, ttl_ms: u64) {
+        self.expires_at = deadline(now, Duration::from_millis(ttl_ms));
+        self.last_used = now;
     }
 
     /// Update the coordinates and refresh timestamps, as a hint.
@@ -164,33 +171,33 @@ impl CacheEntry {
     /// New coordinates are new provenance: whatever the entry held before, the
     /// value now present came from this caller, so an update by the hint path
     /// demotes the entry rather than inheriting the old verification.
-    pub fn update(&mut self, coords: TreeCoordinate, current_time_ms: u64, ttl_ms: u64) {
+    pub fn update(&mut self, coords: TreeCoordinate, now: I, ttl_ms: u64) {
         self.coords = coords;
-        self.last_used = current_time_ms;
-        self.expires_at = current_time_ms.saturating_add(ttl_ms);
+        self.last_used = now;
+        self.expires_at = deadline(now, Duration::from_millis(ttl_ms));
         self.mark_hint();
     }
 
     /// Update the coordinates from a verified lookup and restart the
     /// verification clock.
-    pub fn update_verified(&mut self, coords: TreeCoordinate, current_time_ms: u64, ttl_ms: u64) {
-        self.update(coords, current_time_ms, ttl_ms);
-        self.mark_verified(current_time_ms);
+    pub fn update_verified(&mut self, coords: TreeCoordinate, now: I, ttl_ms: u64) {
+        self.update(coords, now, ttl_ms);
+        self.mark_verified(now);
     }
 
-    /// Time since last use (for LRU eviction).
-    pub fn idle_time(&self, current_time_ms: u64) -> u64 {
-        current_time_ms.saturating_sub(self.last_used)
+    /// Time since last use (for LRU eviction), in milliseconds.
+    pub fn idle_time(&self, now: I) -> u64 {
+        millis(now.saturating_duration_since(self.last_used))
     }
 
-    /// Age of the entry.
-    pub fn age(&self, current_time_ms: u64) -> u64 {
-        current_time_ms.saturating_sub(self.created_at)
+    /// Age of the entry, in milliseconds.
+    pub fn age(&self, now: I) -> u64 {
+        millis(now.saturating_duration_since(self.created_at))
     }
 
-    /// Time until expiry (0 if already expired).
-    pub fn time_to_expiry(&self, current_time_ms: u64) -> u64 {
-        self.expires_at.saturating_sub(current_time_ms)
+    /// Time until expiry in milliseconds (0 if already expired).
+    pub fn time_to_expiry(&self, now: I) -> u64 {
+        millis(self.expires_at.saturating_duration_since(now))
     }
 }
 

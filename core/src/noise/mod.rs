@@ -5,9 +5,9 @@
 //! the ChaCha20-Poly1305 AEAD they seal and open with. Below the declarations
 //! are the fixed sizes of the AEAD tag, a public key, the startup epoch and the
 //! three XX handshake messages, which the link-layer wire codec checks frames
-//! against. They are wire format. The root crate re-exports this module's
-//! items other than `aead` as `fips::noise`, with `HandshakeState` drawing its
-//! ephemeral keys from the host's entropy source.
+//! against. They are wire format. The root crate names these items by their
+//! paths here, and binds `HandshakeState` to the host's entropy source for its
+//! ephemeral keys as `fips::noise::HandshakeState`.
 //!
 //! A msg2 or msg3 that nothing has authenticated yet is read on a fork of
 //! the handshake ([`Fork`], `HandshakeState::fork_msg2` and `fork_msg3`),

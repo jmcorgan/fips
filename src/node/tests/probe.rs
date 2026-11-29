@@ -338,8 +338,8 @@ async fn probe_names_a_tree_next_hop_for_a_target_two_hops_away() {
 
     let node1_addr = *nodes[1].node.node_addr();
     let node2_addr = *nodes[2].node.node_addr();
-    let wall_ms = Node::now_ms();
-    let (hop, reason) = nodes[0].node.preview_next_hop(&node2_addr, wall_ms);
+    let route_now = Node::route_now();
+    let (hop, reason) = nodes[0].node.preview_next_hop(&node2_addr, route_now);
 
     let hop = hop.unwrap_or_else(|| panic!("no next hop toward a two-hop target: {reason:?}"));
     assert_eq!(reason, None);
@@ -353,28 +353,28 @@ async fn probe_names_a_tree_next_hop_for_a_target_two_hops_away() {
 async fn preview_next_hop_reports_why_it_could_name_no_hop() {
     let mut nodes = two_peered_nodes().await;
     let node0_addr = *nodes[0].node.node_addr();
-    let wall_ms = Node::now_ms();
+    let route_now = Node::route_now();
 
     // The local address routes nowhere.
-    let (hop, reason) = nodes[0].node.preview_next_hop(&node0_addr, wall_ms);
+    let (hop, reason) = nodes[0].node.preview_next_hop(&node0_addr, route_now);
     assert!(hop.is_none());
     assert_eq!(reason.map(|r| r.name()), Some("local"));
 
     // An address that is neither a peer nor in the coord cache.
-    let stranger = crate::NodeAddr::from_bytes([0x5a; 16]);
-    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, wall_ms);
+    let stranger = fips_core::identity::NodeAddr::from_bytes([0x5a; 16]);
+    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, route_now);
     assert!(hop.is_none());
     assert_eq!(reason.map(|r| r.name()), Some("no_coords"));
 
     // Coordinates under a root nobody here can reach: no peer is closer.
-    let alien_root = crate::NodeAddr::from_bytes([0x77; 16]);
+    let alien_root = fips_core::identity::NodeAddr::from_bytes([0x77; 16]);
     let coords = crate::proto::stp::TreeCoordinate::from_addrs(vec![stranger, alien_root])
         .expect("non-empty coordinate");
     let _ = nodes[0]
         .node
         .coord_cache_mut()
-        .insert(stranger, coords, wall_ms);
-    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, wall_ms);
+        .insert(stranger, coords, route_now);
+    let (hop, reason) = nodes[0].node.preview_next_hop(&stranger, route_now);
     assert!(hop.is_none(), "no peer makes progress toward another tree");
     assert_eq!(reason.map(|r| r.name()), Some("no_closer_peer"));
 
@@ -503,7 +503,7 @@ async fn probe_removes_its_unfinished_session_without_discarding_queued_tun_pack
 async fn removing_an_unfinished_probe_session_releases_its_clamp_entry() {
     let mut nodes = two_peered_nodes().await;
     let node1_addr = *nodes[1].node.node_addr();
-    let node1_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let node1_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
     let seed = nodes[0].node.path_mtu_lookup_get(&node1_fips);
     let id = start_probe(&mut nodes, 1).await;
     assert!(
@@ -528,9 +528,10 @@ async fn removing_an_unfinished_probe_session_releases_its_clamp_entry() {
     );
 
     // Nothing else releases a held entry: the expiry pass skips it.
-    nodes[0]
-        .node
-        .purge_expired_path_mtu(Node::now_ms() + 86_400_000);
+    nodes[0].node.purge_expired_path_mtu(
+        fips_core::time::Instant::checked_add(Node::route_now(), Duration::from_millis(86_400_000))
+            .expect("a test instant fits the clock's range"),
+    );
     assert_eq!(
         nodes[0].node.path_mtu_lookup_get(&node1_fips),
         seed,
@@ -614,7 +615,7 @@ async fn concurrent_probes_to_one_target_do_not_both_own_it() {
 async fn the_clamp_entry_a_probes_session_tightened_goes_with_the_session() {
     let mut nodes = two_peered_nodes().await;
     let node1_addr = *nodes[1].node.node_addr();
-    let node1_fips = crate::Ipv6Address::from_node_addr(&node1_addr);
+    let node1_fips = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
     let seed = nodes[0].node.path_mtu_lookup_get(&node1_fips);
     let id = start_probe(&mut nodes, 1).await;
 
@@ -655,9 +656,10 @@ async fn the_clamp_entry_a_probes_session_tightened_goes_with_the_session() {
     );
 
     // Nothing else releases a held entry: the expiry pass skips it.
-    nodes[0]
-        .node
-        .purge_expired_path_mtu(Node::now_ms() + 86_400_000);
+    nodes[0].node.purge_expired_path_mtu(
+        fips_core::time::Instant::checked_add(Node::route_now(), Duration::from_millis(86_400_000))
+            .expect("a test instant fits the clock's range"),
+    );
     assert_eq!(
         nodes[0].node.path_mtu_lookup_get(&node1_fips),
         seed,

@@ -11,6 +11,8 @@ use alloc::vec::Vec;
 
 use super::limits::{LookupBackoff, LookupForwardRateLimiter};
 use crate::identity::NodeAddr;
+use crate::time::Instant;
+use core::time::Duration;
 
 /// How many distinct responses one recent request remembers having relayed.
 ///
@@ -37,14 +39,14 @@ pub const MAX_RELAYED_DIGESTS: usize = 8;
 /// `relayed` memory keeps one response from being relayed twice, which is
 /// what stops a response routing loop.
 #[derive(Clone, Debug)]
-pub struct RecentRequest {
+pub struct RecentRequest<I> {
     /// The peer who sent this request to us.
     pub from_peer: NodeAddr,
     /// The target the request names. A response naming another is not an
     /// answer to it.
     pub target: NodeAddr,
-    /// When we received this request (Unix milliseconds).
-    pub timestamp_ms: u64,
+    /// When we received this request.
+    pub timestamp: I,
     /// The link peers this node sent the request on to, fixed when it was
     /// forwarded and empty if it was not. Only these can answer it: the set
     /// is recorded rather than read from the live filters when a response
@@ -56,20 +58,20 @@ pub struct RecentRequest {
     pub relayed: VecDeque<[u8; 8]>,
 }
 
-impl RecentRequest {
-    pub fn new(from_peer: NodeAddr, target: NodeAddr, timestamp_ms: u64) -> Self {
+impl<I: Instant> RecentRequest<I> {
+    pub fn new(from_peer: NodeAddr, target: NodeAddr, timestamp: I) -> Self {
         Self {
             from_peer,
             target,
-            timestamp_ms,
+            timestamp,
             forwarded_to: Vec::new(),
             relayed: VecDeque::new(),
         }
     }
 
     /// Check if this entry has expired (older than expiry_ms).
-    pub fn is_expired(&self, current_time_ms: u64, expiry_ms: u64) -> bool {
-        current_time_ms.saturating_sub(self.timestamp_ms) > expiry_ms
+    pub fn is_expired(&self, now: I, expiry_ms: u64) -> bool {
+        now.saturating_duration_since(self.timestamp) > Duration::from_millis(expiry_ms)
     }
 
     /// Remember that a response with `digest` was relayed for this request.
@@ -98,12 +100,12 @@ impl RecentRequest {
 /// a long ladder is dropped as unsolicited.
 const MAX_RECORDED_IDS: usize = 8;
 
-/// Tracks a pending lookup with retry state.
-pub struct PendingLookup {
+/// Tracks a pending lookup with retry state, on instants of type `I`.
+pub struct PendingLookup<I> {
     /// When the lookup was first initiated.
-    pub initiated_ms: u64,
+    pub initiated: I,
     /// When the last attempt was sent.
-    pub last_sent_ms: u64,
+    pub last_sent: I,
     /// Current attempt number (1 = initial, 2 = first retry, ...).
     pub attempt: u8,
     /// `request_id`s issued for this target, oldest first, capped at
@@ -113,11 +115,11 @@ pub struct PendingLookup {
     pub ids: Vec<u64>,
 }
 
-impl PendingLookup {
-    pub fn new(now_ms: u64) -> Self {
+impl<I: Instant> PendingLookup<I> {
+    pub fn new(now: I) -> Self {
         Self {
-            initiated_ms: now_ms,
-            last_sent_ms: now_ms,
+            initiated: now,
+            last_sent: now,
             attempt: 1,
             ids: Vec::new(),
         }
@@ -158,16 +160,16 @@ pub const MIN_RECENT_PER_PEER: usize = 64;
 /// diagnostic undercounts under heavy eviction.
 pub const EVICTED_KEPT: usize = 1024;
 
-/// Mesh lookup subsystem state.
-pub struct Lookup {
+/// Mesh lookup subsystem state, measured on instants of type `I`.
+pub struct Lookup<I> {
     /// Recent lookup requests (dedup + reverse-path forwarding).
     /// Maps request_id → RecentRequest.
-    pub recent_requests: BTreeMap<u64, RecentRequest>,
+    pub recent_requests: BTreeMap<u64, RecentRequest<I>>,
     /// Arrival-order index over `recent_requests`, partitioned by the link
     /// peer each request arrived from. The cache is full-then-evict rather
     /// than full-then-refuse, and this is what lets an eviction be charged
     /// to the peer that filled the cache instead of to whoever happens to be
-    /// oldest. `now_ms` is nondecreasing across inserts, so each deque is in
+    /// oldest. `now` is nondecreasing across inserts, so each deque is in
     /// arrival order and its front is that peer's oldest entry.
     ///
     /// The index and the cache are two containers where there was one, so
@@ -176,25 +178,25 @@ pub struct Lookup {
     /// or [`Lookup::purge_recent`], which keep the two level. A drifted index
     /// evicts the wrong entry, or none at all.
     pub recent_by_peer: BTreeMap<NodeAddr, VecDeque<u64>>,
-    /// Tracks in-flight lookups. Maps target NodeAddr to the
-    /// initiation timestamp (Unix ms). Prevents duplicate flood queries.
-    pub pending_lookups: BTreeMap<NodeAddr, PendingLookup>,
+    /// Tracks in-flight lookups. Maps target NodeAddr to its retry state.
+    /// Prevents duplicate flood queries.
+    pub pending_lookups: BTreeMap<NodeAddr, PendingLookup<I>>,
     /// Backoff for failed lookups (originator-side).
-    pub backoff: LookupBackoff,
+    pub backoff: LookupBackoff<I>,
     /// Rate limiter for forwarded lookup requests (transit-side).
-    pub forward_limiter: LookupForwardRateLimiter,
+    pub forward_limiter: LookupForwardRateLimiter<I>,
     /// The most recently evicted request ids, oldest first, at most
     /// [`EVICTED_KEPT`]. Read only by diagnostics.
     evicted: VecDeque<u64>,
 }
 
-impl Lookup {
+impl<I: Instant> Lookup<I> {
     /// Create mesh lookup state with the given backoff and forward limiter.
     ///
     /// The two limiters are constructed by the caller so each `Node`
     /// constructor can supply its own configured/default variant, matching
     /// the pre-refactor initialization exactly.
-    pub fn new(backoff: LookupBackoff, forward_limiter: LookupForwardRateLimiter) -> Self {
+    pub fn new(backoff: LookupBackoff<I>, forward_limiter: LookupForwardRateLimiter<I>) -> Self {
         Self {
             recent_requests: BTreeMap::new(),
             recent_by_peer: BTreeMap::new(),
@@ -238,15 +240,9 @@ impl Lookup {
     ///
     /// The caller has already established that `request_id` is not cached; a
     /// duplicate must not reach here, or the index would hold it twice.
-    pub fn record_recent(
-        &mut self,
-        request_id: u64,
-        from: NodeAddr,
-        target: NodeAddr,
-        now_ms: u64,
-    ) {
+    pub fn record_recent(&mut self, request_id: u64, from: NodeAddr, target: NodeAddr, now: I) {
         self.recent_requests
-            .insert(request_id, RecentRequest::new(from, target, now_ms));
+            .insert(request_id, RecentRequest::new(from, target, now));
         self.recent_by_peer
             .entry(from)
             .or_default()
@@ -259,7 +255,10 @@ impl Lookup {
     ///
     /// Returns `None` when the peer holds nothing, which the eviction policy
     /// treats as "no room could be made" rather than as an error.
-    pub fn evict_oldest_from(&mut self, peer: &NodeAddr) -> Option<(u64, Option<RecentRequest>)> {
+    pub fn evict_oldest_from(
+        &mut self,
+        peer: &NodeAddr,
+    ) -> Option<(u64, Option<RecentRequest<I>>)> {
         let ids = self.recent_by_peer.get_mut(peer)?;
         let evicted = ids.pop_front()?;
         if ids.is_empty() {
@@ -285,9 +284,9 @@ impl Lookup {
     /// clock, so the two cannot drift apart: an id is indexed if and only if
     /// the cache still holds it, and a peer disappears from the index when
     /// its last entry does.
-    pub fn purge_recent(&mut self, now_ms: u64, expiry_ms: u64) {
+    pub fn purge_recent(&mut self, now: I, expiry_ms: u64) {
         self.recent_requests
-            .retain(|_, entry| !entry.is_expired(now_ms, expiry_ms));
+            .retain(|_, entry| !entry.is_expired(now, expiry_ms));
         let recent = &self.recent_requests;
         self.recent_by_peer.retain(|_, ids| {
             ids.retain(|id| recent.contains_key(id));

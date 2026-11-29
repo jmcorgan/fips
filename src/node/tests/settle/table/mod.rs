@@ -31,8 +31,9 @@ use crate::node::settle::table::{Cell, DataCell, DataRow, Row, Transition, cell}
 use crate::peer::ActivePeer;
 use crate::proto::rekey::Role;
 use crate::proto::settle::output::Why;
-use crate::transport::{LinkDirection, TransportAddr, TransportHandle, TransportId};
+use crate::transport::TransportHandle;
 use fips_core::proto::path::PathRef;
+use fips_core::transport::{LinkDirection, TransportAddr, TransportId};
 
 /// One row as read: `None` where the row is not read on this node, which is
 /// the BLE mark off a BLE transport or where no link is pooled, and the
@@ -558,7 +559,7 @@ fn read(
             format!("{dials:?}")
         }
         Row::PathMtu => {
-            let addr = crate::Ipv6Address::from_node_addr(peer);
+            let addr = fips_core::identity::Ipv6Address::from_node_addr(peer);
             format!(
                 "{:?}; seeded by {:?}",
                 node.path_mtu_lookup.get(&addr),
@@ -626,7 +627,7 @@ fn read(
                     .backoff
                     .entries
                     .get(peer)
-                    .map(|e| e.suppress_until_ms),
+                    .map(|e| e.suppress_until),
             )
         ),
         Row::PathConnects => {
@@ -990,7 +991,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             }
         }
         Row::PathMtu => {
-            let addr = crate::Ipv6Address::from_node_addr(peer);
+            let addr = fips_core::identity::Ipv6Address::from_node_addr(peer);
             node.path_mtu_lookup
                 .insert_unkeyed(addr, crate::node::path_mtu::PathMtuEntry::held(1111));
             node.path_mtu_seeded_by.insert(addr, spare.transport);
@@ -1043,7 +1044,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             if !node.lookup.backoff.is_enabled() {
                 node.lookup.backoff = fips_core::proto::lookup::LookupBackoff::with_params(1, 60);
             }
-            node.lookup.backoff.record_failure(peer, now_ms());
+            node.lookup.backoff.record_failure(peer, Node::route_now());
         }
         Row::PathConnects => node.paths.wait(*peer, spare),
         Row::PathCloses => {
@@ -1625,8 +1626,8 @@ impl BlePaths {
 pub(super) async fn ble_paths() -> BlePaths {
     use super::super::paths::state_at;
     use super::super::spanning_tree::LOOPBACK_REGISTRY;
-    use crate::peer::PathState;
     use crate::transport::loopback::LoopbackTransport;
+    use fips_core::proto::path::PathState;
     let mut config = super::with_path(Config::new(), true);
     config.node.path.mix_kinds = true;
     let (mut nodes, bank) = ble_built(config).await;

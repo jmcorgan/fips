@@ -24,8 +24,9 @@ use super::super::spanning_tree::{
 use super::super::*;
 use super::{pump, with_path};
 use crate::proto::fmp::wire::{PHASE_MSG2, PHASE_MSG3};
+use crate::transport::TransportHandle;
 use crate::transport::loopback::LoopbackTransport;
-use crate::transport::{TransportHandle, TransportId};
+use fips_core::transport::TransportId;
 
 /// The second loopback transport's id.
 fn t2() -> TransportId {

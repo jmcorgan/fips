@@ -3,27 +3,28 @@
 //! Represents a fully authenticated peer after successful Noise handshake.
 //! ActivePeer holds tree state, Bloom filter, and routing information.
 
+#[cfg(test)]
+use super::PathSet;
 use super::data::{Departed, PeerData};
 use super::{
-    LinkCaps, LinkOutput, LinkOutputs, LinkProfile, LinkRekey, Match, PathCaps, PeerBundle,
-    PeerInstant, PeerPath, Roam, UdpSlot, peer_now, since,
+    LinkCaps, LinkOutput, LinkOutputs, LinkProfile, LinkRekey, PathCaps, PeerBundle, PeerInstant,
+    PeerPath, UdpSlot, peer_now, since,
 };
-#[cfg(test)]
-use super::{Medium, PathSet, Rebind};
 use crate::config::MmpConfig;
 use crate::node::diag::HsLineCounts;
 use crate::node::session::{ThreadJitter, with_tags};
 use crate::node::settle::table::Transition;
-use crate::noise::NoiseSession;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::fmp::{NegotiationPayload, NodeProfile};
 use crate::proto::mmp::MmpPeerState;
 use crate::proto::stp::{ParentDeclaration, TreeCoordinate};
-use crate::transport::{LinkId, LinkStats, TransportAddr, TransportId};
-use crate::utils::index::SessionIndex;
-use crate::{Ipv6Address, NodeAddr, PeerIdentity};
+use fips_core::identity::{Ipv6Address, NodeAddr, PeerIdentity};
+use fips_core::noise::NoiseSession;
 use fips_core::proto::fmp::rekey::{LinkKeys, LinkLocal};
 use fips_core::proto::path::{Account, Charge, Outputs};
+use fips_core::proto::path::{Match, Roam};
+#[cfg(test)]
+use fips_core::proto::path::{Medium, Rebind};
 #[cfg(test)]
 use fips_core::proto::rekey::{Bond, Ids};
 use fips_core::proto::rekey::{
@@ -33,6 +34,8 @@ use fips_core::proto::rekey::{
 use fips_core::proto::settle::input::Input as In;
 use fips_core::proto::settle::join::{Caps, Event, Joined, Setup, Step, join};
 use fips_core::proto::settle::links::LinkNo;
+use fips_core::transport::{LinkId, LinkStats, TransportAddr, TransportId};
+use fips_core::utils::index::SessionIndex;
 #[cfg(unix)]
 use portable_atomic::AtomicU64;
 use portable_atomic::Ordering;
@@ -52,15 +55,6 @@ pub enum ConnectivityState {
     Connected,
     /// Silent for longer than the heartbeat interval.
     Stale,
-}
-
-impl ConnectivityState {
-    /// Check if this is a terminal state requiring cleanup.
-    ///
-    /// Always false: neither derived state is terminal.
-    pub fn is_terminal(&self) -> bool {
-        false
-    }
 }
 
 impl fmt::Display for ConnectivityState {
@@ -681,14 +675,6 @@ impl ActivePeer {
     /// Get the link ID.
     pub fn link_id(&self) -> LinkId {
         self.send.link_id
-    }
-
-    /// Check if peer is disconnected.
-    ///
-    /// Always false: the peer stores no connectivity state, and a peer that
-    /// goes away is removed from the node rather than marked.
-    pub fn is_disconnected(&self) -> bool {
-        false
     }
 
     // === Session Accessors ===

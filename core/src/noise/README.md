@@ -7,15 +7,14 @@ replay window, and the ChaCha20-Poly1305 AEAD they seal and open with.
 The link-layer wire codec in `proto/fmp/wire.rs` checks frame lengths
 against the sizes here.
 
-The root crate's `src/noise.rs` re-exports the handshake, session,
-replay and cipher-state items and the sizes under `fips::noise`. It does
-not re-export the `aead` module: root code meets `AeadKey` only as the
-type the sessions' key hand-outs return, and in the compile-time tie
-that pins that type to `ring`. `HandshakeState` takes the
-host's entropy source as a type parameter, for its ephemeral keys; the
-root fixes it with the alias
-`fips::noise::HandshakeState = HandshakeState<OsEntropy>`, so its
-callers are unchanged. The root also reaches `take_cleared` and
+The root crate names the session, replay and cipher-state items and the
+sizes by their `fips_core::noise` paths; it re-exports none of them. Root
+code meets `AeadKey` only as the type the sessions' key hand-outs
+return, and in the compile-time tie that pins that type to `ring`.
+`HandshakeState` takes the host's entropy source as a type parameter, for
+its ephemeral keys; the root fixes it with the alias
+`fips::noise::HandshakeState = HandshakeState<OsEntropy>` in
+`src/noise.rs`. The root also reaches `take_cleared` and
 `clear_slot` (hidden from the docs here), `seal`, with which its session
 send paths seal a frame on a counter and key the session's rekey machine
 reserved, and, from its tests only, `open` and `dh_ops`, which are

@@ -9,6 +9,7 @@ use crate::native::link::NativeMessage;
 use crate::native::registry::FlowKey;
 use crate::proto::lookup::{LookupRequest, LookupResponse, RecentRequest};
 use crate::proto::stp::TreeCoordinate;
+use crate::time::at;
 use spanning_tree::{
     cleanup_nodes, generate_random_edges, lock_large_network_test, process_available_packets,
     run_tree_test, run_tree_test_with_mtus, verify_tree_convergence,
@@ -88,11 +89,11 @@ async fn test_request_ttl_zero_not_forwarded() {
 /// handler correlates against this, so a unit test that hands the handler a
 /// response without it is testing the correlation gate rather than whatever
 /// it names.
-fn seed_pending_lookup(node: &mut Node, target: crate::NodeAddr, request_id: u64) {
+fn seed_pending_lookup(node: &mut Node, target: fips_core::identity::NodeAddr, request_id: u64) {
     node.lookup
         .pending_lookups
         .entry(target)
-        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Node::now_ms()))
+        .or_insert_with(|| crate::proto::lookup::PendingLookup::new(route_now()))
         .record(request_id);
 }
 
@@ -134,12 +135,9 @@ async fn test_response_originator_caches_route() {
     node.handle_lookup_response(&from, payload).await;
 
     // Route should be cached in coord_cache
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    assert!(node.coord_cache().contains(&target, now_ms));
-    assert_eq!(node.coord_cache().get(&target, now_ms).unwrap(), &coords);
+    let now = Node::route_now();
+    assert!(node.coord_cache().contains(&target, now));
+    assert_eq!(node.coord_cache().get(&target, now).unwrap(), &coords);
 }
 
 #[tokio::test]
@@ -159,11 +157,7 @@ async fn test_response_transit_needs_recent_request() {
     let payload = &response.encode()[1..];
 
     // Simulate being a transit node: record a recent_request for this ID
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    let mut recent = RecentRequest::new(make_node_addr(0xDD), target, now_ms);
+    let mut recent = RecentRequest::new(make_node_addr(0xDD), target, route_now());
     recent.forwarded_to.push(from);
     node.lookup.recent_requests.insert(444, recent);
 
@@ -172,11 +166,7 @@ async fn test_response_transit_needs_recent_request() {
     node.handle_lookup_response(&from, payload).await;
 
     // Should NOT cache in coord_cache (we're transit, not originator)
-    let now_ms2 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    assert!(!node.coord_cache().contains(&target, now_ms2));
+    assert!(!node.coord_cache().contains(&target, route_now()));
 }
 
 // ============================================================================
@@ -209,15 +199,12 @@ async fn test_response_proof_verification_success() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        node.coord_cache().contains(&target, now_ms),
+        node.coord_cache().contains(&target, now),
         "Valid proof should result in cached coords"
     );
-    assert_eq!(node.coord_cache().get(&target, now_ms).unwrap(), &coords);
+    assert_eq!(node.coord_cache().get(&target, now).unwrap(), &coords);
 }
 
 #[tokio::test]
@@ -246,12 +233,9 @@ async fn test_response_proof_verification_failure() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        !node.coord_cache().contains(&target, now_ms),
+        !node.coord_cache().contains(&target, now),
         "Bad signature should NOT result in cached coords"
     );
 }
@@ -280,12 +264,9 @@ async fn test_response_identity_cache_miss() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        !node.coord_cache().contains(&target, now_ms),
+        !node.coord_cache().contains(&target, now),
         "identity_cache miss should discard the response"
     );
 }
@@ -318,12 +299,9 @@ async fn test_response_coord_substitution_detected() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        !node.coord_cache().contains(&target, now_ms),
+        !node.coord_cache().contains(&target, now),
         "Substituted coords should be detected and response discarded"
     );
 }
@@ -349,11 +327,16 @@ fn register_lookup_target(node: &mut Node, target_identity: &Identity) -> TreeCo
     TreeCoordinate::from_addrs(vec![target, make_node_addr(0xF0)]).unwrap()
 }
 
-fn wall_clock_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+/// Now on the route clock, the clock the coordinate cache and the lookups
+/// are measured on.
+fn route_now() -> crate::time::HostInstant {
+    Node::route_now()
+}
+
+/// The instant `ms` milliseconds after `from`.
+fn route_after(from: crate::time::HostInstant, ms: u64) -> crate::time::HostInstant {
+    fips_core::time::Instant::checked_add(from, Duration::from_millis(ms))
+        .expect("a test instant fits the clock's range")
 }
 
 #[tokio::test]
@@ -378,7 +361,7 @@ async fn test_unsolicited_lookup_response_is_dropped_before_proof_verification()
     node.handle_lookup_response(&from, &body).await;
 
     assert!(
-        !node.coord_cache().contains(&target, wall_clock_ms()),
+        !node.coord_cache().contains(&target, route_now()),
         "a response answering no request of ours must not reach the coordinate cache"
     );
     assert_eq!(
@@ -425,7 +408,7 @@ async fn test_lookup_response_with_a_request_id_we_never_issued_is_dropped() {
     node.handle_lookup_response(&from, &body).await;
 
     assert!(
-        !node.coord_cache().contains(&target, wall_clock_ms()),
+        !node.coord_cache().contains(&target, route_now()),
         "a response bearing an id we never issued must not reach the coordinate cache"
     );
     assert!(
@@ -453,7 +436,7 @@ async fn test_a_response_matching_a_pending_attempt_is_accepted_and_clears_the_p
     node.handle_lookup_response(&from, &body).await;
 
     assert_eq!(
-        node.coord_cache().get(&target, wall_clock_ms()),
+        node.coord_cache().get(&target, route_now()),
         Some(&coords),
         "a response to our own outstanding request must be cached"
     );
@@ -492,7 +475,7 @@ async fn test_a_late_response_for_an_earlier_retry_attempt_is_still_accepted() {
     node.handle_lookup_response(&from, &body).await;
 
     assert_eq!(
-        node.coord_cache().get(&target, wall_clock_ms()),
+        node.coord_cache().get(&target, route_now()),
         Some(&coords),
         "the first attempt's id is still ours and its answer must be accepted"
     );
@@ -519,7 +502,7 @@ async fn test_a_second_genuine_response_after_the_first_is_accepted_is_dropped()
     node.handle_lookup_response(&from, &body).await;
 
     assert_eq!(
-        node.coord_cache().get(&target, wall_clock_ms()),
+        node.coord_cache().get(&target, route_now()),
         Some(&coords),
         "the value written by the first response must still be there"
     );
@@ -552,10 +535,10 @@ async fn test_a_validly_signed_response_for_a_retired_lookup_is_dropped() {
     let issued = node.lookup.pending_lookups.get(&target).unwrap().ids[0];
 
     // Drive the whole ladder: three retries, then the final timeout.
-    let mut now_ms = Node::now_ms();
+    let mut now = route_now();
     for _ in 0..4 {
-        now_ms += 100_000;
-        node.check_pending_lookups(now_ms).await;
+        now = route_after(now, 100_000);
+        node.check_pending_lookups(now).await;
     }
     assert!(
         !node.lookup.pending_lookups.contains_key(&target),
@@ -566,7 +549,7 @@ async fn test_a_validly_signed_response_for_a_retired_lookup_is_dropped() {
     node.handle_lookup_response(&from, &body).await;
 
     assert!(
-        !node.coord_cache().contains(&target, wall_clock_ms()),
+        !node.coord_cache().contains(&target, route_now()),
         "a reply to a retired lookup must not install a coordinate"
     );
     assert_eq!(node.metrics().lookup.resp_unsolicited.get(), 1);
@@ -577,7 +560,7 @@ fn pending_lookup_id_set_evicts_the_oldest_id_rather_than_refusing_the_newest() 
     // The retry ladder is operator configuration and can be longer than the
     // recorded-id cap. Refusing the newest id would discard the attempt most
     // likely to be answered and fail a healthy lookup.
-    let mut pending = crate::proto::lookup::PendingLookup::new(0);
+    let mut pending = crate::proto::lookup::PendingLookup::new(at::<HostClock>(0));
     for id in 0..12u64 {
         pending.record(id);
     }
@@ -597,21 +580,20 @@ fn pending_lookup_id_set_evicts_the_oldest_id_rather_than_refusing_the_newest() 
 async fn test_recent_request_expiry() {
     let mut node = make_node();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
+    let now = route_now();
+    let ago = fips_core::time::Instant::checked_sub(now, Duration::from_millis(11_000))
+        .expect("precondition: the host clock reaches back eleven seconds");
 
     // Insert an old request (11 seconds ago)
     node.lookup.recent_requests.insert(
         123,
-        RecentRequest::new(make_node_addr(1), make_node_addr(0xF0), now_ms - 11_000),
+        RecentRequest::new(make_node_addr(1), make_node_addr(0xF0), ago),
     );
 
     // Insert a recent request
     node.lookup.recent_requests.insert(
         456,
-        RecentRequest::new(make_node_addr(2), make_node_addr(0xF0), now_ms),
+        RecentRequest::new(make_node_addr(2), make_node_addr(0xF0), now),
     );
 
     assert_eq!(node.lookup.recent_requests.len(), 2);
@@ -639,7 +621,10 @@ use crate::proto::lookup::{MAX_RECENT_LOOKUP_REQUESTS, MIN_RECENT_PER_PEER};
 /// Encode a LookupRequest for `target` carrying `request_id`, ready for
 /// `handle_lookup_request` (which is handed the payload without the
 /// msg_type byte).
-pub(super) fn lookup_request_payload(request_id: u64, target: &crate::NodeAddr) -> Vec<u8> {
+pub(super) fn lookup_request_payload(
+    request_id: u64,
+    target: &fips_core::identity::NodeAddr,
+) -> Vec<u8> {
     let origin = make_node_addr(0xCC);
     // `next`'s LookupRequest carries no coordinates.
     LookupRequest::new(request_id, *target, origin, 5, 0).encode()[1..].to_vec()
@@ -648,7 +633,7 @@ pub(super) fn lookup_request_payload(request_id: u64, target: &crate::NodeAddr) 
 /// Deliver `count` distinct requests from `from`, ids starting at `first_id`.
 pub(super) async fn flood_requests(
     node: &mut Node,
-    from: &crate::NodeAddr,
+    from: &fips_core::identity::NodeAddr,
     first_id: u64,
     count: u64,
 ) {
@@ -661,12 +646,12 @@ pub(super) async fn flood_requests(
 
 /// Register `count` peers so the per-peer share of the dedup cache is the
 /// floor rather than the whole cache, and return their addresses.
-pub(super) fn register_peers(node: &mut Node, count: usize) -> Vec<crate::NodeAddr> {
+pub(super) fn register_peers(node: &mut Node, count: usize) -> Vec<fips_core::identity::NodeAddr> {
     (0..count)
         .map(|i| {
             let identity = Identity::generate();
             let addr = *identity.node_addr();
-            let peer_identity = crate::PeerIdentity::from_pubkey(identity.pubkey());
+            let peer_identity = fips_core::identity::PeerIdentity::from_pubkey(identity.pubkey());
             node.peers.raw().insert(
                 addr,
                 ActivePeer::new(peer_identity, LinkId::new(i as u64), 0),
@@ -814,7 +799,7 @@ async fn test_the_dedup_index_stays_level_with_the_cache_across_insert_duplicate
 
     // Age everything out and purge through the ordinary request path.
     let expiry_ms = node.config().node.lookup.recent_expiry_secs * 1000;
-    let future = Node::now_ms() + expiry_ms + 1;
+    let future = route_after(route_now(), expiry_ms + 1);
     node.purge_expired_requests(future);
 
     assert!(
@@ -921,12 +906,9 @@ async fn test_request_target_found_generates_response() {
     }
 
     // Node0 should have cached node1's route (it originated the request)
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        nodes[0].node.coord_cache().contains(&node1_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node1_addr, now),
         "Node 0 should have cached node 1's route from LookupResponse"
     );
 
@@ -972,12 +954,9 @@ async fn test_request_three_node_chain() {
     );
 
     // Node0 should have cached node2's route
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
-        nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node2_addr, now),
         "Node 0 should have cached node 2's route through 3-node chain"
     );
 
@@ -1122,20 +1101,13 @@ async fn test_discovery_100_nodes() {
     }
 
     // Verify: each originator should have the target's coords in coord_cache
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     let mut resolved = 0usize;
     let mut failed = 0usize;
     let mut failed_pairs: Vec<(usize, usize)> = Vec::new();
 
     for &(src, dst) in &lookup_pairs {
-        if nodes[src]
-            .node
-            .coord_cache()
-            .contains(&all_addrs[dst], now_ms)
-        {
+        if nodes[src].node.coord_cache().contains(&all_addrs[dst], now) {
             resolved += 1;
         } else {
             failed += 1;
@@ -1184,10 +1156,7 @@ async fn test_discovery_100_nodes() {
             let src_coords = nodes[src].node.tree_state().my_coords().clone();
             let dst_coords = nodes[dst].node.tree_state().my_coords().clone();
             let tree_dist = src_coords.distance_to(&dst_coords);
-            let reverse_cached = nodes[dst]
-                .node
-                .coord_cache()
-                .contains(&all_addrs[src], now_ms);
+            let reverse_cached = nodes[dst].node.coord_cache().contains(&all_addrs[src], now);
             let src_peers = nodes[src].node.peers.len();
             let dst_peers = nodes[dst].node.peers.len();
 
@@ -1241,13 +1210,10 @@ async fn test_response_path_mtu_two_node() {
         process_available_packets(&mut nodes).await;
     }
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        nodes[0].node.coord_cache().contains(&node1_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node1_addr, now),
         "Node 0 should have cached node 1's route"
     );
 
@@ -1306,13 +1272,10 @@ async fn test_response_path_mtu_three_node_chain() {
         process_available_packets(&mut nodes).await;
     }
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node2_addr, now),
         "Node 0 should have cached node 2's route"
     );
 
@@ -1341,9 +1304,12 @@ async fn test_cache_entry_path_mtu_stored() {
 
     let coords = TreeCoordinate::from_addrs(vec![target, make_node_addr(0)]).unwrap();
 
-    let now_ms = 1000u64;
-    node.coord_cache_mut()
-        .insert_verified_with_path_mtu(target, coords, now_ms, 1280);
+    node.coord_cache_mut().insert_verified_with_path_mtu(
+        target,
+        coords,
+        crate::time::at::<HostClock>(1000),
+        1280,
+    );
 
     let entry = node.coord_cache().get_entry(&target).unwrap();
     assert_eq!(entry.path_mtu(), Some(1280));
@@ -1357,8 +1323,9 @@ async fn test_cache_entry_no_path_mtu_from_regular_insert() {
 
     let coords = TreeCoordinate::from_addrs(vec![target, make_node_addr(0)]).unwrap();
 
-    let now_ms = 1000u64;
-    let _ = node.coord_cache_mut().insert(target, coords, now_ms);
+    let _ = node
+        .coord_cache_mut()
+        .insert(target, coords, crate::time::at::<HostClock>(1000));
 
     let entry = node.coord_cache().get_entry(&target).unwrap();
     assert_eq!(entry.path_mtu(), None);
@@ -1410,12 +1377,9 @@ async fn test_originator_stores_path_mtu_in_cache() {
 
     node.handle_lookup_response(&from, payload).await;
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
-    assert!(node.coord_cache().contains(&target, now_ms));
+    assert!(node.coord_cache().contains(&target, now));
 
     let entry = node.coord_cache().get_entry(&target).unwrap();
     assert_eq!(
@@ -1437,7 +1401,7 @@ async fn test_originator_ignores_sub_floor_path_mtu_but_still_caches_coords() {
 
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
 
@@ -1456,13 +1420,10 @@ async fn test_originator_ignores_sub_floor_path_mtu_but_still_caches_coords() {
     node.handle_lookup_response(&from, payload).await;
     drop(guard);
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        node.coord_cache().contains(&target, now_ms),
+        node.coord_cache().contains(&target, now),
         "coordinates must still be cached; the proof covers them"
     );
     assert_eq!(
@@ -1506,7 +1467,7 @@ async fn test_actionable_lookup_response_path_mtu_does_not_bump_below_floor_coun
 
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
 
@@ -1557,7 +1518,7 @@ async fn test_originator_lookup_response_keeps_tighter_path_mtu_lookup() {
     node.register_identity(target, target_identity.pubkey_full());
 
     // Pre-seed a tighter value, as if a reactive signal already narrowed it.
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     node.path_mtu_lookup_insert(target_fips, 1280);
 
     seed_pending_lookup(&mut node, target, 800);
@@ -1588,10 +1549,14 @@ fn make_verified_lookup_response(
     node: &mut Node,
     request_id: u64,
     path_mtu: u16,
-) -> (crate::NodeAddr, crate::Ipv6Address, Vec<u8>) {
+) -> (
+    fips_core::identity::NodeAddr,
+    fips_core::identity::Ipv6Address,
+    Vec<u8>,
+) {
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
 
@@ -1623,8 +1588,8 @@ async fn test_lookup_response_path_mtu_expires_without_a_session() {
         .path_mtu_lookup_entry(&target_fips)
         .expect("precondition: the response wrote an entry, or the rest observes nothing");
     assert_eq!(entry.mtu, 256, "precondition: the annotation was stored");
-    let learned_ms = entry
-        .learned_ms
+    let learned = entry
+        .learned
         .expect("the discovery carrier has no release path, so its entry must carry a learn time");
     assert_eq!(
         node.session_count(),
@@ -1637,14 +1602,14 @@ async fn test_lookup_response_path_mtu_expires_without_a_session() {
 
     // The healthy half: an entry inside its lifetime must survive an
     // ordinary tick, or the clamp loses a value it is entitled to.
-    node.purge_expired_path_mtu(learned_ms + ttl_ms - 1);
+    node.purge_expired_path_mtu(route_after(learned, ttl_ms - 1));
     assert_eq!(
         node.path_mtu_lookup_get(&target_fips),
         Some(256),
         "an entry inside its lifetime must survive the expiry pass"
     );
 
-    node.purge_expired_path_mtu(learned_ms + ttl_ms + 1);
+    node.purge_expired_path_mtu(route_after(learned, ttl_ms + 1));
     assert_eq!(
         node.path_mtu_lookup_get(&target_fips),
         None,
@@ -1668,8 +1633,8 @@ async fn test_replayed_lookup_response_does_not_extend_the_path_mtu_deadline() {
     let first = node
         .path_mtu_lookup_entry(&target_fips)
         .expect("precondition: the first response wrote an entry");
-    let learned_ms = first
-        .learned_ms
+    let learned = first
+        .learned
         .expect("precondition: the entry carries a learn time");
 
     // Real elapsed wall-clock between replays. The handler stamps its own
@@ -1688,7 +1653,7 @@ async fn test_replayed_lookup_response_does_not_extend_the_path_mtu_deadline() {
     );
 
     let ttl_ms = node.config().node.cache.coord_ttl_secs * 1000;
-    node.purge_expired_path_mtu(learned_ms + ttl_ms + 1);
+    node.purge_expired_path_mtu(route_after(learned, ttl_ms + 1));
     assert_eq!(
         node.path_mtu_lookup_get(&target_fips),
         None,
@@ -1708,7 +1673,7 @@ async fn test_a_later_solicited_response_of_the_same_path_mtu_keeps_the_learn_ti
 
     let target_identity = Identity::generate();
     let target = *target_identity.node_addr();
-    let target_fips = crate::Ipv6Address::from_node_addr(&target);
+    let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![target, root]).unwrap();
     node.register_identity(target, target_identity.pubkey_full());
@@ -1727,7 +1692,7 @@ async fn test_a_later_solicited_response_of_the_same_path_mtu_keeps_the_learn_ti
         .path_mtu_lookup_entry(&target_fips)
         .expect("precondition: the first response wrote an entry");
     assert!(
-        first.learned_ms.is_some(),
+        first.learned.is_some(),
         "precondition: the entry carries a learn time"
     );
 
@@ -1772,13 +1737,10 @@ async fn test_transit_prunes_lookup_by_min_mtu() {
         process_available_packets(&mut nodes).await;
     }
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        !nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        !nodes[0].node.coord_cache().contains(&node2_addr, now),
         "Node0 should NOT have cached node2 route (transit pruned by min_mtu)"
     );
 
@@ -1810,13 +1772,10 @@ async fn test_transit_forwards_when_mtu_sufficient() {
         process_available_packets(&mut nodes).await;
     }
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node2_addr, now),
         "Node0 should have cached node2 route (MTU sufficient)"
     );
 
@@ -1858,13 +1817,10 @@ async fn test_response_path_mtu_four_node_chain() {
         process_available_packets(&mut nodes).await;
     }
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
 
     assert!(
-        nodes[0].node.coord_cache().contains(&node3_addr, now_ms),
+        nodes[0].node.coord_cache().contains(&node3_addr, now),
         "Node0 should have cached node3 route"
     );
 
@@ -1900,7 +1856,7 @@ async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {
     use crate::config::NostrRendezvousPolicy;
     use crate::nostr::{NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind};
     use crate::peer::ActivePeer;
-    use crate::transport::LinkId;
+    use fips_core::transport::LinkId;
     use std::sync::Arc;
 
     // Build node with open-discovery enabled.
@@ -1912,9 +1868,10 @@ async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {
     // Identity of an already-connected peer; insert into node.peers
     // so the sweep's `self.peers.contains_key(&node_addr)` filter fires.
     let connected_identity = crate::Identity::generate();
-    let connected_npub = crate::encode_npub(&connected_identity.pubkey());
+    let connected_npub = fips_core::identity::encode_npub(&connected_identity.pubkey());
     let connected_node_addr = *connected_identity.node_addr();
-    let connected_peer_identity = crate::PeerIdentity::from_pubkey(connected_identity.pubkey());
+    let connected_peer_identity =
+        fips_core::identity::PeerIdentity::from_pubkey(connected_identity.pubkey());
     node.peers.raw().insert(
         connected_node_addr,
         ActivePeer::new(connected_peer_identity, LinkId::new(1), 1_000),
@@ -1922,11 +1879,11 @@ async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {
 
     // Eligible peer: fresh identity not in node.peers / retry_pending.
     let eligible_identity = crate::Identity::generate();
-    let eligible_npub = crate::encode_npub(&eligible_identity.pubkey());
+    let eligible_npub = fips_core::identity::encode_npub(&eligible_identity.pubkey());
     let eligible_node_addr = *eligible_identity.node_addr();
 
     // Self filter: advert authored by node's own identity.
-    let self_npub = crate::encode_npub(&node.identity().pubkey());
+    let self_npub = fips_core::identity::encode_npub(&node.identity().pubkey());
     let self_node_addr = *node.identity().node_addr();
 
     // Build a NostrRendezvous test instance and inject the three adverts.
@@ -2011,7 +1968,7 @@ async fn the_open_discovery_sweep_queues_an_advert_s_addresses_in_order_from_pri
     node.supervisor.state = crate::node::NodeState::Running;
 
     let peer = crate::Identity::generate();
-    let peer_npub = crate::encode_npub(&peer.pubkey());
+    let peer_npub = fips_core::identity::encode_npub(&peer.pubkey());
     let peer_node_addr = *peer.node_addr();
     let endpoint = |transport, addr: &str| OverlayEndpointAdvert {
         transport,
@@ -2087,9 +2044,11 @@ fn the_startup_sweep_age_filter_measures_advert_age_on_the_wall_clock() {
 
     let wall_ms = crate::time::wall_ms();
     let wall_secs = wall_ms / 1000;
-    let fresh = crate::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let stale = crate::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let advert = |peer: &crate::PeerIdentity, age_secs: u64| OverlayRow {
+    let fresh =
+        fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
+    let stale =
+        fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
+    let advert = |peer: &fips_core::identity::PeerIdentity, age_secs: u64| OverlayRow {
         npub: peer.npub(),
         addresses: vec![
             PeerAddress::with_priority("udp", "203.0.113.7:2121", 120).with_seen_at_ms(wall_ms),
@@ -2176,7 +2135,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     use crate::peer::ActivePeer;
     use crate::proto::bloom::BloomFilter;
     use crate::proto::lookup::PendingLookup;
-    use crate::transport::LinkId;
+    use fips_core::transport::LinkId;
     use std::sync::mpsc;
 
     let mut node = make_node();
@@ -2206,7 +2165,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // machine bookkeeping we want to test runs to completion either way.
     let peer_identity_full = Identity::generate();
     let peer_addr = *peer_identity_full.node_addr();
-    let peer_identity = crate::PeerIdentity::from_pubkey(peer_identity_full.pubkey());
+    let peer_identity = fips_core::identity::PeerIdentity::from_pubkey(peer_identity_full.pubkey());
     let mut peer = ActivePeer::new(peer_identity, LinkId::new(1), 0);
     let mut bloom = BloomFilter::new();
     bloom.insert(&target_addr);
@@ -2234,7 +2193,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     ipv6_pkt[8] = 0xfd;
     ipv6_pkt[23] = 0x01;
     // dst = target's IPv6 representation (not strictly required, just non-multicast)
-    let target_ipv6 = crate::Ipv6Address::from_node_addr(&target_addr).to_ipv6();
+    let target_ipv6 = fips_core::identity::Ipv6Address::from_node_addr(&target_addr).to_ipv6();
     ipv6_pkt[24..40].copy_from_slice(&target_ipv6.octets());
     node.test_hold(
         target_addr,
@@ -2247,13 +2206,13 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // at t=0 without depending on wall-clock-derived `Self::now_ms()`.
     node.lookup
         .pending_lookups
-        .insert(target_addr, PendingLookup::new(0));
+        .insert(target_addr, PendingLookup::new(at::<HostClock>(0)));
 
     let baseline_initiated = node.metrics().lookup.req_initiated.get();
     let baseline_timed_out = node.metrics().lookup.resp_timed_out.get();
 
     // --- t = 1100ms: first retry deadline (1*1000) ---
-    node.check_pending_lookups(1100).await;
+    node.check_pending_lookups(at::<HostClock>(1100)).await;
     {
         let entry = node
             .lookup
@@ -2261,7 +2220,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 2, "after retry #1, attempt should be 2");
-        assert_eq!(entry.last_sent_ms, 1100);
+        assert_eq!(entry.last_sent, at::<HostClock>(1100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2270,7 +2229,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     );
 
     // --- t = 3100ms: second retry deadline (cumulative 1+2 = 3s) ---
-    node.check_pending_lookups(3100).await;
+    node.check_pending_lookups(at::<HostClock>(3100)).await;
     {
         let entry = node
             .lookup
@@ -2278,7 +2237,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 3, "after retry #2, attempt should be 3");
-        assert_eq!(entry.last_sent_ms, 3100);
+        assert_eq!(entry.last_sent, at::<HostClock>(3100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2287,7 +2246,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     );
 
     // --- t = 7100ms: third retry deadline (cumulative 1+2+4 = 7s) ---
-    node.check_pending_lookups(7100).await;
+    node.check_pending_lookups(at::<HostClock>(7100)).await;
     {
         let entry = node
             .lookup
@@ -2295,7 +2254,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 4, "after retry #3, attempt should be 4");
-        assert_eq!(entry.last_sent_ms, 7100);
+        assert_eq!(entry.last_sent, at::<HostClock>(7100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2304,7 +2263,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     );
 
     // --- Just-before-final: at t=15099ms the 8s window is not yet reached ---
-    node.check_pending_lookups(15_099).await;
+    node.check_pending_lookups(at::<HostClock>(15_099)).await;
     assert!(
         node.lookup.pending_lookups.contains_key(&target_addr),
         "8s window not yet expired: pending_lookup must persist"
@@ -2325,7 +2284,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // post-final-timeout drain observes only the unreachable-emission output.
     while tun_rx.try_recv().is_ok() {}
 
-    node.check_pending_lookups(15_100).await;
+    node.check_pending_lookups(at::<HostClock>(15_100)).await;
 
     // Pending lookup is dropped.
     assert!(
@@ -2443,10 +2402,7 @@ async fn a_native_first_send_to_an_uncached_unrouted_key_is_delivered_after_disc
     let node0_xonly = nodes[0].node.identity().pubkey();
     let node2_addr = *nodes[2].node.node_addr();
     let node2_xonly = nodes[2].node.identity().pubkey();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = Node::route_now();
     assert!(
         nodes[0].node.get_peer(&node2_addr).is_none(),
         "precondition: node 2 must not be a peer of node 0"
@@ -2456,7 +2412,7 @@ async fn a_native_first_send_to_an_uncached_unrouted_key_is_delivered_after_disc
         "precondition: node 0 must not have node 2's key cached"
     );
     assert!(
-        !nodes[0].node.coord_cache().contains(&node2_addr, now_ms),
+        !nodes[0].node.coord_cache().contains(&node2_addr, now),
         "precondition: node 0 must not have node 2's coordinates cached"
     );
     assert!(
@@ -2632,9 +2588,10 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
 
     // A lookup in flight, as a successful `maybe_initiate_lookup` at t=0
     // leaves it; the send below is then deduplicated against it.
-    node.lookup
-        .pending_lookups
-        .insert(dest_addr, crate::proto::lookup::PendingLookup::new(0));
+    node.lookup.pending_lookups.insert(
+        dest_addr,
+        crate::proto::lookup::PendingLookup::new(at::<HostClock>(0)),
+    );
     let flow = FlowKey {
         peer: dest_addr,
         remote: NATIVE_PORT,
@@ -2660,7 +2617,7 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
     let mut now_ms = 100;
     for secs in ladder {
         now_ms += secs * 1000;
-        node.check_pending_lookups(now_ms).await;
+        node.check_pending_lookups(at::<HostClock>(now_ms)).await;
     }
     assert!(
         !node.lookup.pending_lookups.contains_key(&dest_addr),
@@ -2883,9 +2840,9 @@ pub(super) fn tun_packet(node: &Node, dest: &NodeAddr) -> Vec<u8> {
     pkt[0] = 0x60;
     pkt[6] = 17;
     pkt[7] = 64;
-    let src_ipv6 = crate::Ipv6Address::from_node_addr(node.node_addr()).to_ipv6();
+    let src_ipv6 = fips_core::identity::Ipv6Address::from_node_addr(node.node_addr()).to_ipv6();
     pkt[8..24].copy_from_slice(&src_ipv6.octets());
-    let dest_ipv6 = crate::Ipv6Address::from_node_addr(dest).to_ipv6();
+    let dest_ipv6 = fips_core::identity::Ipv6Address::from_node_addr(dest).to_ipv6();
     pkt[24..40].copy_from_slice(&dest_ipv6.octets());
     pkt
 }
@@ -2926,10 +2883,10 @@ fn insert_filter_peer_as(
 ) -> NodeAddr {
     use crate::peer::ActivePeer;
     use crate::proto::bloom::BloomFilter;
-    use crate::transport::LinkId;
+    use fips_core::transport::LinkId;
 
     let peer_addr = *identity.node_addr();
-    let peer_identity = crate::PeerIdentity::from_pubkey(identity.pubkey());
+    let peer_identity = fips_core::identity::PeerIdentity::from_pubkey(identity.pubkey());
     let link = LinkId::new(node.peers.len() as u64 + 1);
     let mut peer = ActivePeer::new(peer_identity, link, 0);
     let mut bloom = BloomFilter::new();
@@ -3331,10 +3288,9 @@ async fn a_destination_first_held_inside_the_hold_whose_lookup_starts_later_is_a
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     node.backdate_held_for_test(&dest, backdate);
     let first = node.pending_tun_since[&dest].since;
-    node.lookup.pending_lookups.insert(
-        dest,
-        crate::proto::lookup::PendingLookup::new(Node::now_ms()),
-    );
+    node.lookup
+        .pending_lookups
+        .insert(dest, crate::proto::lookup::PendingLookup::new(route_now()));
     let deduplicated = node.metrics().lookup.req_deduplicated.get();
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     assert_eq!(
@@ -3408,9 +3364,9 @@ async fn a_stale_first_held_stamp_left_by_a_removal_site_that_does_not_clear_it_
         "precondition: a lookup was sent"
     );
 
-    let t0 = node.lookup.pending_lookups[&dest].initiated_ms;
-    for at in [1_000, 3_000, 7_000, 15_000] {
-        node.check_pending_lookups(t0 + at).await;
+    let t0 = node.lookup.pending_lookups[&dest].initiated;
+    for step in [1_000, 3_000, 7_000, 15_000] {
+        node.check_pending_lookups(route_after(t0, step)).await;
     }
     assert_eq!(
         node.pending_tun_destinations(),
@@ -3448,7 +3404,7 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
         let dest = registered_destination(&mut node);
         node.lookup
             .pending_lookups
-            .insert(dest, PendingLookup::new(0));
+            .insert(dest, PendingLookup::new(at::<HostClock>(0)));
         node.handle_tun_outbound(tun_packet(&node, &dest)).await;
         held.push(dest);
     }
@@ -3457,7 +3413,7 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
     let late = registered_destination(&mut node);
     node.lookup
         .pending_lookups
-        .insert(late, PendingLookup::new(0));
+        .insert(late, PendingLookup::new(at::<HostClock>(0)));
     node.handle_tun_outbound(tun_packet(&node, &late)).await;
 
     assert!(
@@ -3564,12 +3520,11 @@ async fn retransmits_riding_a_lookup_frozen_by_a_backward_clock_step_do_not_keep
     leave_hold(&mut node);
 
     // A lookup on its last rung whose last send is stamped ten minutes ahead
-    // of the wall clock, as after the clock steps back ten minutes: its
-    // ladder cannot end it for those ten minutes.
-    let ahead = Node::now_ms() + 600_000;
+    // of the route clock: its ladder cannot end it for those ten minutes.
+    let ahead = route_after(route_now(), 600_000);
     let mut frozen = crate::proto::lookup::PendingLookup::new(ahead);
     frozen.attempt = 4;
-    frozen.last_sent_ms = ahead;
+    frozen.last_sent = ahead;
     node.lookup.pending_lookups.insert(dest, frozen);
 
     let deduplicated = node.metrics().lookup.req_deduplicated.get();
@@ -3597,7 +3552,7 @@ async fn retransmits_riding_a_lookup_frozen_by_a_backward_clock_step_do_not_keep
         if !node.pending_tun_since.contains_key(&dest) {
             stamped = None;
         }
-        node.check_pending_lookups(Node::now_ms()).await;
+        node.check_pending_lookups(route_now()).await;
         let answers = drain_tun(&rx);
         for answer in &answers {
             assert_no_route(answer);
@@ -3821,10 +3776,7 @@ async fn a_forged_response_does_not_stop_the_genuine_response_being_relayed() {
         "precondition: the target received the request and answered it"
     );
     assert!(
-        nodes[O]
-            .node
-            .coord_cache()
-            .contains(&d_addr, wall_clock_ms()),
+        nodes[O].node.coord_cache().contains(&d_addr, route_now()),
         "the target's genuine response must still reach the origin after a forgery \
          was relayed for the same request (transit T dropped it as already forwarded)"
     );
@@ -3865,10 +3817,7 @@ async fn the_genuine_response_survives_a_forgery_two_hops_up() {
         "precondition: the target received the request and answered it"
     );
     assert!(
-        nodes[O]
-            .node
-            .coord_cache()
-            .contains(&d_addr, wall_clock_ms()),
+        nodes[O].node.coord_cache().contains(&d_addr, route_now()),
         "the target's genuine response must still reach the origin after a forgery \
          was relayed two hops up the reverse path"
     );
@@ -3912,10 +3861,7 @@ async fn the_genuine_response_is_still_accepted_after_eight_forgeries_through_th
         "precondition: the target received the request and answered it"
     );
     assert!(
-        nodes[O]
-            .node
-            .coord_cache()
-            .contains(&d_addr, wall_clock_ms()),
+        nodes[O].node.coord_cache().contains(&d_addr, route_now()),
         "the genuine response, arriving through the same link peer as eight \
          forgeries, must still be accepted at the origin"
     );

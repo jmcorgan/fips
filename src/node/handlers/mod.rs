@@ -17,8 +17,8 @@ pub(in crate::node) mod path_intake;
 pub(in crate::node) mod host_link;
 pub(crate) mod probe;
 // Visible to `node`, which builds the link record store and the transports'
-// idle timeout from `rekey`. `rx_loop` is not declared here; master moved it
-// out of `handlers`.
+// idle timeout from `rekey`. The receive loop is not here; it is
+// `../dataplane/rx_loop.rs`.
 pub(in crate::node) mod rekey;
 pub(in crate::node) mod session;
 mod timeout;

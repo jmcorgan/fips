@@ -104,6 +104,7 @@ services:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./node/entrypoint.sh:/usr/local/bin/mc-node-entrypoint.sh:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/node-a.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/node-a.key:/etc/fips/fips.key:ro
     networks:
       mc-primary:
         ipv4_address: ${MC_PRIMARY_PREFIX:-172.31.60}.10
@@ -127,6 +128,7 @@ services:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./node/entrypoint.sh:/usr/local/bin/mc-node-entrypoint.sh:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/node-b.yaml:/etc/fips/fips.yaml:ro
+      - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/node-b.key:/etc/fips/fips.key:ro
     networks:
       mc-far:
         ipv4_address: ${MC_FAR_PREFIX:-172.31.62}.20

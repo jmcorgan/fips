@@ -31,8 +31,8 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use crate::identity::NodeAddr;
-use crate::transport::TransportAddr;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::TransportAddr;
 
 use super::addr::BleAddr;
 

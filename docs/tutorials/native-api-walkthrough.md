@@ -41,34 +41,30 @@ export PATH="$PWD/target/release:$PATH"
 
 ## Step 2: Make two identities
 
-`keygen -s` prints a keypair to stdout and writes nothing:
-
-```sh
-fipsctl keygen -s
-```
-
-```text
-nsec1...
-npub1...
-```
-
-Run it twice and keep both pairs. Call them A and B. You need each node's
-`nsec` for its own config, and each node's `npub` for the *other* node's peer
-entry.
+`keygen --dir` writes a keypair into a directory: the private key to `fips.key`
+(mode `0600`) and the public key to `fips.pub`. Give each node its own
+directory, which is also where its config goes, since the daemon reads the key
+file beside the config:
 
 ```sh
 mkdir -p ~/napi-lab/a ~/napi-lab/b
 cd ~/napi-lab
+fipsctl keygen --dir a
+fipsctl keygen --dir b
+cat a/fips.pub b/fips.pub
 ```
+
+Call them A and B. You need each node's `npub`, from its `fips.pub`, for the
+*other* node's peer entry.
 
 ## Step 3: Write the two configs
 
-Node A, at `~/napi-lab/a/fips.yaml`. Substitute A's `nsec` and B's `npub`:
+Node A, at `~/napi-lab/a/fips.yaml`. Substitute B's `npub`:
 
 ```yaml
 node:
   identity:
-    nsec: "<A's nsec>"
+    persistent: true
   control:
     socket_path: "/home/YOU/napi-lab/a/control.sock"
   native_api:
@@ -94,14 +90,14 @@ peers:
         addr: "127.0.0.1:2122"
 ```
 
-Node B, at `~/napi-lab/b/fips.yaml`, is the mirror image: B's `nsec`, A's
-`npub`, its own sockets under `b/`, `bind_addr` on `2122`, and its peer address
+Node B, at `~/napi-lab/b/fips.yaml`, is the mirror image: A's `npub`, its own
+sockets under `b/`, `bind_addr` on `2122`, and its peer address
 pointing at `2121`.
 
 > **Use absolute paths.** The daemon does not resolve a socket path relative to
-> the config file. Putting an `nsec` in a config is fine for a throwaway lab
-> node like this one; for anything you keep, use
-> [../how-to/persistent-identity.md](../how-to/persistent-identity.md) instead.
+> the config file. `persistent: true` is what makes each node read the
+> `fips.key` beside its config; see
+> [../how-to/persistent-identity.md](../how-to/persistent-identity.md) for more.
 
 Disabling TUN and DNS is what lets both nodes run as your own user. A node with
 a TUN device needs `CAP_NET_ADMIN`, and this walkthrough does not need one:

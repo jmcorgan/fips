@@ -21,5 +21,11 @@ report.
 ## Invariants
 
 - **Bounded.** The number of probes in flight is capped.
-- **Diagnostic only.** Nothing here changes routing or session state; a
-  probe reads what the node already knows and reports it.
+- **Diagnostic, with bounded side effects.** A probe makes no routing
+  decision, but it is not read-only. To measure a path its actions
+  (`ProbeAction`) may start a lookup for the target, open an FSP session
+  when none exists, send one `CoordsWarmup` on it, and end the probe's
+  hold on a session it created. A session is left in place (`LeftIntact`)
+  when it existed before the probe, when traffic adopted it, when the
+  entry is no longer the probe's, or when the probe opened it and it is
+  established, in which case the idle timeout closes it.

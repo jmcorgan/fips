@@ -25,7 +25,7 @@ use crate::proto::probe::{
     Observation, Preflight, Probe, ProbeAction, REAP_MS, RttCounters, describe_path,
 };
 use crate::proto::routing::{self, RouteClass};
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
 
 /// Why a live session entry is not the probe's to remove.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -149,7 +149,7 @@ impl Node {
         self.peer_aliases.insert(target, identity.short_npub());
         self.register_identity(target, identity.pubkey_full());
 
-        let wall_ms = Self::now_ms();
+        let route_now = Self::route_now();
         let now_ms = crate::time::mono_ms();
         let tick_ms = u64::try_from(crate::node::TICK.as_millis()).unwrap_or(u64::MAX);
         let ladder = self.config().node.lookup.attempt_timeouts_secs.clone();
@@ -159,7 +159,7 @@ impl Node {
         let claimed = !self.probes.claims.insert(target);
         let preflight = Preflight {
             session_present: self.sessions.contains_key(&target),
-            coords_cached: self.coord_cache.get(&target, wall_ms).is_some(),
+            coords_cached: self.coord_cache.get(&target, route_now).is_some(),
             identity_cached: self.has_cached_identity(&target),
             target_claimed: claimed,
         };
@@ -196,7 +196,7 @@ impl Node {
         // uses, and without it the first stage does not begin until the next
         // tick fires -- a whole tick of a probe's budget spent before anything
         // is sent, and a client watching four pending stages for as long.
-        self.drive_probe(&mut job, now_ms, wall_ms).await;
+        self.drive_probe(&mut job, now_ms, route_now).await;
         self.probes.jobs.insert(id, job);
 
         info!(npub = %npub, probe_id = id, budget_ms, "Probe started");
@@ -254,7 +254,7 @@ impl Node {
             return;
         }
         let now_ms = crate::time::mono_ms();
-        let wall_ms = Self::now_ms();
+        let route_now = Self::route_now();
         let ids: Vec<u64> = self.probes.jobs.keys().copied().collect();
 
         for id in ids {
@@ -272,7 +272,7 @@ impl Node {
                 continue;
             }
 
-            self.drive_probe(&mut job, now_ms, wall_ms).await;
+            self.drive_probe(&mut job, now_ms, route_now).await;
             self.probes.jobs.insert(id, job);
         }
     }
@@ -282,8 +282,13 @@ impl Node {
     /// The caller owns the job for the duration, because driving an action
     /// needs `&mut self` and the job cannot stay borrowed out of the registry
     /// at the same time.
-    async fn drive_probe(&mut self, job: &mut ProbeJob, now_ms: u64, wall_ms: u64) {
-        let obs = self.observe_probe(job, now_ms, wall_ms);
+    async fn drive_probe(
+        &mut self,
+        job: &mut ProbeJob,
+        now_ms: u64,
+        route_now: crate::time::HostInstant,
+    ) {
+        let obs = self.observe_probe(job, now_ms, route_now);
         for action in job.probe.step(&obs) {
             self.drive_probe_action(job, action, now_ms).await;
         }
@@ -292,7 +297,12 @@ impl Node {
     /// Build one observation. Every read here is deliberately non-mutating:
     /// `coord_cache.get` rather than `get_and_touch`, `has_cached_identity`
     /// rather than `lookup_by_fips_prefix`.
-    fn observe_probe(&self, job: &mut ProbeJob, now_ms: u64, wall_ms: u64) -> Observation {
+    fn observe_probe(
+        &self,
+        job: &mut ProbeJob,
+        now_ms: u64,
+        route_now: crate::time::HostInstant,
+    ) -> Observation {
         let target = job.target;
         let entry = self.sessions.get(&target);
         let session_present = entry.is_some();
@@ -330,11 +340,11 @@ impl Node {
             }
         }
 
-        let coords = self.coord_cache.get(&target, wall_ms).cloned();
+        let coords = self.coord_cache.get(&target, route_now).cloned();
         let path = coords
             .as_ref()
             .map(|c| describe_path(self.tree_state().my_coords(), c));
-        let (next_hop, mut no_hop_reason) = self.preview_next_hop(&target, wall_ms);
+        let (next_hop, mut no_hop_reason) = self.preview_next_hop(&target, route_now);
         if path.as_ref().is_some_and(|p| !p.same_root) {
             no_hop_reason = Some(NoHopReason::DisjointTrees);
         }
@@ -519,12 +529,12 @@ impl Node {
 
     /// Non-touching mirror of [`Node::find_next_hop`]: the same five steps in
     /// the same order, but reading the coord cache without the LRU touch and
-    /// taking `wall_ms` as a parameter instead of reading the clock inline.
+    /// taking `route_now` as a parameter instead of reading the clock inline.
     /// A diagnostic must not perturb the state it reports on.
     pub(in crate::node) fn preview_next_hop(
         &self,
         dest: &NodeAddr,
-        wall_ms: u64,
+        route_now: crate::time::HostInstant,
     ) -> (Option<NextHopFacts>, Option<NoHopReason>) {
         if dest == self.node_addr() {
             return (None, Some(NoHopReason::Local));
@@ -540,7 +550,7 @@ impl Node {
                 None,
             );
         }
-        let Some(dest_coords) = self.coord_cache.get(dest, wall_ms).cloned() else {
+        let Some(dest_coords) = self.coord_cache.get(dest, route_now).cloned() else {
             return (None, Some(NoHopReason::NoCoords));
         };
 

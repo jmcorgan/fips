@@ -21,11 +21,11 @@
 //! in the spanning tree as `tree_role`.
 
 use super::rate_limit::TokenBucket;
-use crate::noise::NoiseSession;
 use crate::peer::ActivePeer;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::fmp::Msg1Digest;
-use crate::utils::index::SessionIndex;
+use fips_core::noise::NoiseSession;
+use fips_core::utils::index::SessionIndex;
 use std::fmt;
 use std::time::Instant;
 

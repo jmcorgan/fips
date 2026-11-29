@@ -72,8 +72,10 @@ echo "  Node A: $NPUB_A"
 echo "  Node B: $NPUB_B"
 
 # Generate configs from templates
-sed "s/{{NSEC_A}}/$NSEC_A/" configs/node-a.yaml.tmpl > configs/node-a.yaml
-sed "s/{{NSEC_B}}/$NSEC_B/" configs/node-b.yaml.tmpl > configs/node-b.yaml
+cp configs/node-a.yaml.tmpl configs/node-a.yaml
+cp configs/node-b.yaml.tmpl configs/node-b.yaml
+# Each node's key file, mounted as its /etc/fips/fips.key
+( umask 077 && echo "$NSEC_A" > configs/node-a.key && echo "$NSEC_B" > configs/node-b.key )
 echo "  Configs generated"
 echo ""
 
@@ -223,7 +225,7 @@ echo ""
 # ── Cleanup ──────────────────────────────────────────────────────
 echo "Cleaning up..."
 docker compose down
-rm -f configs/node-a.yaml configs/node-b.yaml
+rm -f configs/node-a.yaml configs/node-b.yaml configs/node-a.key configs/node-b.key
 
 echo ""
 echo "=== Results: $PASSED passed, $FAILED failed ==="

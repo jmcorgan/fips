@@ -2,10 +2,16 @@
 # ── Upload one file to a Blossom server ─────────────────────────────────────
 # Usage: blossom-upload.sh <server> <file>
 #
-# Uploads <file> with `nak blossom upload`, signing with the nsec in $NSEC, in
-# up to three attempts. On success it writes `url=<server>/<sha256>` and
-# `hash=<sha256>` to $GITHUB_OUTPUT, for the NIP-94 publish step that follows,
-# and exits 0. On failure it exits 1.
+# Uploads <file> with `nak blossom upload`, signing with the key in the file
+# named by $NOSTR_KEY_FILE, in up to three attempts. On success it writes
+# `url=<server>/<sha256>` and `hash=<sha256>` to $GITHUB_OUTPUT, for the NIP-94
+# publish step that follows, and exits 0. On failure it exits 1.
+#
+# The key is handed to nak in NOSTR_SECRET_KEY, which nak reads, so it is never
+# on a command line. The variable is always set: nak refuses an empty one, and
+# only an unset one makes it sign with a fixed default key. A missing or empty
+# key file therefore fails at once, with a warning that names the file, rather
+# than through three refused nak attempts.
 #
 # nak sends a Content-Type it looks up from the file's extension in the host's
 # MIME table, which maps .apk to Android's package type, and
@@ -33,7 +39,13 @@ set -eo pipefail
 SERVER="${1:?usage: blossom-upload.sh <server> <file>}"
 FILE="${2:?usage: blossom-upload.sh <server> <file>}"
 DELAY="${BLOSSOM_RETRY_DELAY:-10}"
+KEY_FILE="${NOSTR_KEY_FILE:-}"
 : "${GITHUB_OUTPUT:=/tmp/github_output}"
+
+if [ ! -s "$KEY_FILE" ]; then
+  echo "::warning::Blossom upload of $(basename "$FILE") not attempted: the signing key file '${KEY_FILE}' is missing or empty"
+  exit 1
+fi
 
 STAGE=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/blossom.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
@@ -42,9 +54,8 @@ cp "$FILE" "$UPLOAD"
 
 FILE_HASH=""
 for attempt in 1 2 3; do
-  if UPLOAD_RESPONSE=$(nak blossom upload \
+  if UPLOAD_RESPONSE=$(NOSTR_SECRET_KEY="$(cat "$KEY_FILE")" nak blossom upload \
     --server "$SERVER" \
-    --sec "$NSEC" \
     "$UPLOAD" < /dev/null); then
     echo "Upload response (attempt $attempt):"
     echo "$UPLOAD_RESPONSE"

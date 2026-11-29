@@ -38,7 +38,7 @@ use fips_core::utils::hash::{HashMap, KeyedHasher};
 /// pair, both nodes deterministically keep the session **initiated by the
 /// smaller `NodeAddr`** — reusing the project's existing NodeAddr tie-breaker
 /// convention (`cross_connection_winner`, the rekey dual-init resolution, and
-/// the dual-cross-init adopt path in `lifecycle.rs`).
+/// the dual-cross-init adopt path in `src/node/lifecycle/mod.rs`).
 ///
 /// This is evaluated on the responder path, where the session being handled is
 /// *peer-initiated*. It returns `true` (suppress this responder session) only

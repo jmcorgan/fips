@@ -29,6 +29,31 @@ which is why link-state watching alone does not see it.
 ./testing/ci-local.sh --only medium-change
 ```
 
+## Files
+
+- `docker-compose.yml`: the three bridges (`mc-primary`, `mc-secondary`,
+  `mc-far`), the router and the two nodes, which run the test image with
+  `node/entrypoint.sh` as their entrypoint.
+- `docker-compose.external-net.yml`: overlay that attaches the three
+  bridges to networks created beforehand; only `ci-local.sh` applies it
+  (Running two of these at once, below).
+- `node/entrypoint.sh`: mounted into each node as
+  `mc-node-entrypoint.sh`; finds each path's interface by the subnet it
+  carries, points the default route at the path `DEFAULT_VIA` names, and
+  then hands over to the test image's own entrypoint.
+- `router/`: the router image (`Dockerfile`, `entrypoint.sh`), a plain
+  forwarder with no NAT and no firewall. Compose sets
+  `net.ipv4.conf.all.rp_filter=1` on it, and the suite depends on that:
+  without strict reverse-path filtering a packet from the stale source is
+  forwarded and answered, the negative control passes, and every
+  assertion is vacuous.
+- `scripts/generate-configs.sh`: the generator; writes both node configs
+  under `generated-configs<suffix>/`, with node-a's `node.netmon.enabled`
+  and both nodes' `node.path.enabled` taken from its arguments.
+- `scripts/test.sh`: the suite.
+
+`node/`, `router/` and `scripts/` each have their own README.
+
 ## What it asserts
 
 Traffic returning after the move is a weak signal: a peering that was torn
@@ -157,8 +182,10 @@ must mean the move was absorbed, not that the reaper was quick.
 The three prefixes above are fixed defaults, and two runs that both take them
 do not both get them: docker refuses the second with `Pool overlaps with other
 one on this address space`, and the suite fails at topology start having tested
-nothing. The compose project name is unique per run, so the containers and the
-networks get distinct *names* — it is only the address pools that are shared.
+nothing. Under `ci-local.sh` the names are already distinct: each run has its
+own compose project, and the compose file appends the run's
+`FIPS_CI_NAME_SUFFIX` to every `container_name`, since a compose project does
+not scope container names. It is only the address pools that are shared.
 
 `testing/ci-local.sh` avoids that by claiming a free `/24` per network under
 `10.42.0.0/16` before it starts the lab, letting docker's own `network create`
@@ -170,4 +197,5 @@ renders from them follows.
 Nothing else applies that overlay. The GitHub matrix runs one job per runner
 and the README invocation above is a single lab, so both keep the fixed
 defaults and the addresses in this document stay literal. If you want to run
-two by hand on one host, set the three prefixes yourself.
+two by hand on one host, set the three prefixes yourself, and give each run its
+own `FIPS_CI_NAME_SUFFIX` and compose project name.

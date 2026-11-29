@@ -18,7 +18,6 @@
 
 use super::plan::{Effect, plan};
 use super::{Removed, Run};
-use crate::PeerIdentity;
 use crate::node::dataplane::Ambient;
 use crate::node::handlers::path::NodeFacts;
 use crate::node::settle::table::Transition;
@@ -27,9 +26,10 @@ use crate::peer::{ActivePeer, LinkCaps, LinkOutputs, PathCaps};
 use crate::proto::fmp::{NodeProfile, PromotionResult, cross_connection_winner};
 use crate::proto::settle::input::Input;
 use crate::proto::settle::output::Why;
-use crate::transport::{LinkId, LinkStats, TransportAddr, TransportId};
-use crate::utils::index::SessionIndex;
+use fips_core::identity::PeerIdentity;
 use fips_core::proto::rekey::{IndexLease, Record};
+use fips_core::transport::{LinkId, LinkStats, TransportAddr, TransportId};
+use fips_core::utils::index::SessionIndex;
 use tracing::info;
 
 /// What a promotion's effects read beyond the transition.
@@ -196,7 +196,7 @@ impl Node {
         link_id: LinkId,
         verified_identity: PeerIdentity,
         current_time_ms: u64,
-        noise_session: crate::noise::NoiseSession,
+        noise_session: fips_core::noise::NoiseSession,
         our_index: IndexLease,
         their_index: SessionIndex,
         transport_id: TransportId,
@@ -278,7 +278,7 @@ impl Node {
         link_id: LinkId,
         verified_identity: PeerIdentity,
         current_time_ms: u64,
-        noise_session: crate::noise::NoiseSession,
+        noise_session: fips_core::noise::NoiseSession,
         our_index: IndexLease,
         their_index: SessionIndex,
         transport_id: TransportId,

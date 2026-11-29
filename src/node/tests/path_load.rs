@@ -34,9 +34,9 @@ use super::paths::{enabled, second_transport, state_at};
 use super::rekey_parity::{linked_pair, pump};
 use super::spanning_tree::{LOOPBACK_REGISTRY, TestNode, cleanup_nodes, process_available_packets};
 use super::*;
-use crate::peer::PathState;
 use crate::proto::link::LinkMessageType;
 use fips_core::proto::path::PathRef;
+use fips_core::proto::path::PathState;
 
 /// The simulated step.
 const STEP: Duration = Duration::from_millis(5);

@@ -26,8 +26,8 @@ mod pool;
 pub mod stats;
 
 use super::{
-    ConnectionState, DiscoveredPeer, Lane, PacketTx, ReceivedPacket, Transport, TransportAddr,
-    TransportError, TransportId, TransportState, TransportType,
+    ConnectionState, DiscoveredPeer, Lane, PacketTx, ReceivedPacket, Transport, TransportError,
+    TransportState, TransportType,
 };
 use super::{resolve_socket_addrs, take_finished_connect};
 use crate::config::TcpConfig;
@@ -36,6 +36,7 @@ use crate::transport::framing::{RECV_CEILING, StreamError, read_fmp_packet};
 use crate::transport::stream::{
     ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id, remove_own,
 };
+use fips_core::transport::{TransportAddr, TransportId};
 use pool::{
     ConnectingEntry, ConnectingPool, ConnectionPool, Direction, PoolKey, TcpConnection,
     key_for_remote,

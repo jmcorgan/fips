@@ -5,7 +5,7 @@
 # only an internal path edge (no root or depth delta) fails to
 # propagate to leaves, producing a sustained bloom-traffic
 # oscillation visible only at fleet scale and only after several
-# minutes of uptime. See README.md alongside this file for the
+# minutes of uptime. See bloom-storm.README.md alongside this file for the
 # bug-class description and threshold derivation.
 #
 # Topology (n01 should win the root election under deterministic

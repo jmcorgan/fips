@@ -49,7 +49,7 @@ documents cover specific subsystems in detail.
 | -------- | ----------- |
 | [fips-mesh-operation.md](fips-mesh-operation.md) | How the mesh operates: routing, discovery, error recovery |
 | [fips-multi-path-switchover.md](fips-multi-path-switchover.md) | Multipath: one link over several paths, switchover without a second handshake |
-| [fips-nostr-discovery.md](fips-nostr-discovery.md) | Optional Nostr-mediated peer discovery and UDP NAT hole-punch |
+| [fips-nostr-discovery.md](fips-nostr-discovery.md) | Optional Nostr-mediated peer discovery and UDP NAT hole-punch, and LAN/mDNS discovery |
 | [port-advertisement-and-nat-traversal.md](port-advertisement-and-nat-traversal.md) | Nostr-signaled port advertisement and UDP NAT-traversal protocol; generic, with FIPS as an example implementation |
 
 ### Deeper Dives
@@ -65,3 +65,10 @@ documents cover specific subsystems in detail.
 | Document | Description |
 | -------- | ----------- |
 | [fips-gateway.md](fips-gateway.md) | `fips-gateway` service: outbound (LAN-to-mesh) DNS-proxy + virtual-IP NAT and inbound (mesh-to-LAN) port-forwarding, sharing one nftables table |
+
+## Figures
+
+[diagrams/](diagrams/) holds the SVG figures the design documents embed
+(spanning-tree walkthroughs, architecture, routing and session figures),
+plus the `fipsctl probe` stages figure that `docs/reference/cli-fipsctl.md`
+embeds. Its README lists which document uses each file.

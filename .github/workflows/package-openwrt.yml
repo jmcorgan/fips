@@ -308,7 +308,7 @@ jobs:
           name: fips-bins-${{ matrix.openwrt_arch }}
           path: bins
 
-      # nak receives the signing nsec on argv further down, so the download is
+      # nak signs with the publishing key further down, so the download is
       # staged and checked against a pinned SHA-256 before it is installed.
       - name: Install nak
         shell: bash
@@ -322,7 +322,11 @@ jobs:
             sudo apt-get update && sudo apt-get install -y jq
           fi
 
-      # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral
+      # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral.
+      # The key is written to a file only this user can read (mktemp creates it
+      # 0600) under $RUNNER_TEMP, never to a step output, and the signing steps
+      # hand it to nak in NOSTR_SECRET_KEY, which nak reads, so it is never on a
+      # command line. Only the file's path and the public key are outputs.
       - name: Resolve signing key
         id: keys
         shell: bash
@@ -341,9 +345,24 @@ jobs:
             NSEC=$(nak key generate)
           fi
 
-          PUBKEY=$(echo "$NSEC" | nak key public)
           echo "::add-mask::$NSEC"
-          echo "nsec=$NSEC" >> "$GITHUB_OUTPUT"
+          # nak key public reads only the hex form: given an nsec1 key it
+          # prints nothing and still exits 0. Decode one first, and refuse
+          # a key that yields no public key.
+          case "$NSEC" in
+            nsec1*)
+              NSEC=$(nak decode "$NSEC")
+              echo "::add-mask::$NSEC"
+              ;;
+          esac
+          PUBKEY=$(echo "$NSEC" | nak key public)
+          if [ -z "$PUBKEY" ]; then
+            echo "::error::No public key could be derived from the signing key"
+            exit 1
+          fi
+          KEY_FILE=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nostr-key.XXXXXX")
+          printf '%s\n' "$NSEC" > "$KEY_FILE"
+          echo "key_file=$KEY_FILE" >> "$GITHUB_OUTPUT"
           echo "pubkey=$PUBKEY" >> "$GITHUB_OUTPUT"
           echo "Publisher pubkey (hex): $PUBKEY"
       - name: Build .ipk
@@ -530,7 +549,7 @@ jobs:
         shell: bash
         env:
           BLOSSOM_SERVER: "https://blossom.primal.net"
-          NSEC: ${{ steps.keys.outputs.nsec }}
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
         # A failure warns and adds a run-summary line, and the step's failure
         # skips the NIP-94 event; continue-on-error keeps the tag run green,
         # since the package is already on the GitHub release.
@@ -542,7 +561,8 @@ jobs:
         shell: bash
         env:
           RELAYS: "wss://relay.damus.io wss://nos.lol wss://nostr.mom wss://offchain.pub"
-          NSEC: ${{ steps.keys.outputs.nsec }}
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
+          PUBKEY: ${{ steps.keys.outputs.pubkey }}
         run: |
           : ${GITHUB_OUTPUT:=/tmp/github_output}
           set -e
@@ -550,7 +570,8 @@ jobs:
           VERSION="${{ needs.determine-versioning.outputs.package_version }}"
           CHANNEL="${{ needs.determine-versioning.outputs.release_channel }}"
 
-          nak event --sec "$NSEC" -k 1063 \
+          # The key reaches nak in its environment, for this command only.
+          NOSTR_SECRET_KEY="$(cat "$NOSTR_KEY_FILE")" nak event -k 1063 \
             -c "FIPS Package: ${{ env.PACKAGE_NAME }} for ${{ matrix.openwrt_arch }}" \
             --tag url="${{ steps.blossom_upload.outputs.url }}" \
             --tag m="application/octet-stream" \
@@ -580,11 +601,26 @@ jobs:
             exit 1
           fi
 
+          # With no key in its environment nak signs with a fixed default key
+          # rather than failing, so the signer is checked before publishing.
+          SIGNER=$(jq -r '.pubkey' event.json)
+          if [ "$SIGNER" != "$PUBKEY" ]; then
+            echo "Event is signed by $SIGNER, not the publisher key $PUBKEY"
+            exit 1
+          fi
+
           # Publish to relays
           cat event.json | nak event $RELAYS 2>&1
 
           echo "eventId=$EVENT_ID" >> "$GITHUB_OUTPUT"
           echo "Published NIP-94 event: $EVENT_ID"
+
+      - name: Remove the signing key file
+        if: always() && steps.keys.outputs.key_file != ''
+        shell: bash
+        env:
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
+        run: rm -f "$NOSTR_KEY_FILE"
 
       - name: Verify NIP-94 event on relays
         if: ${{ startsWith(github.ref, 'refs/tags/') && steps.publish.outputs.eventId != '' }}
@@ -833,7 +869,7 @@ jobs:
           path: dist/${{ env.PACKAGE_FILENAME }}
           retention-days: 30
 
-      # nak receives the signing nsec on argv further down, so the download is
+      # nak signs with the publishing key further down, so the download is
       # staged and checked against a pinned SHA-256 before it is installed.
       - name: Install nak
         shell: bash
@@ -855,7 +891,11 @@ jobs:
         shell: bash
         run: bash .github/scripts/test-blossom-upload.sh
 
-      # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral
+      # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral.
+      # The key is written to a file only this user can read (mktemp creates it
+      # 0600) under $RUNNER_TEMP, never to a step output, and the signing steps
+      # hand it to nak in NOSTR_SECRET_KEY, which nak reads, so it is never on a
+      # command line. Only the file's path and the public key are outputs.
       - name: Resolve signing key
         id: keys
         shell: bash
@@ -874,9 +914,24 @@ jobs:
             NSEC=$(nak key generate)
           fi
 
-          PUBKEY=$(echo "$NSEC" | nak key public)
           echo "::add-mask::$NSEC"
-          echo "nsec=$NSEC" >> "$GITHUB_OUTPUT"
+          # nak key public reads only the hex form: given an nsec1 key it
+          # prints nothing and still exits 0. Decode one first, and refuse
+          # a key that yields no public key.
+          case "$NSEC" in
+            nsec1*)
+              NSEC=$(nak decode "$NSEC")
+              echo "::add-mask::$NSEC"
+              ;;
+          esac
+          PUBKEY=$(echo "$NSEC" | nak key public)
+          if [ -z "$PUBKEY" ]; then
+            echo "::error::No public key could be derived from the signing key"
+            exit 1
+          fi
+          KEY_FILE=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nostr-key.XXXXXX")
+          printf '%s\n' "$NSEC" > "$KEY_FILE"
+          echo "key_file=$KEY_FILE" >> "$GITHUB_OUTPUT"
           echo "pubkey=$PUBKEY" >> "$GITHUB_OUTPUT"
           echo "Publisher pubkey (hex): $PUBKEY"
 
@@ -887,7 +942,7 @@ jobs:
         shell: bash
         env:
           BLOSSOM_SERVER: "https://blossom.primal.net"
-          NSEC: ${{ steps.keys.outputs.nsec }}
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
         # A failure warns and adds a run-summary line, and the step's failure
         # skips the NIP-94 event; continue-on-error keeps the tag run green,
         # since the package is already on the GitHub release.
@@ -899,7 +954,8 @@ jobs:
         shell: bash
         env:
           RELAYS: "wss://relay.damus.io wss://nos.lol wss://nostr.mom wss://offchain.pub"
-          NSEC: ${{ steps.keys.outputs.nsec }}
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
+          PUBKEY: ${{ steps.keys.outputs.pubkey }}
         run: |
           : ${GITHUB_OUTPUT:=/tmp/github_output}
           set -e
@@ -907,7 +963,8 @@ jobs:
           VERSION="${{ needs.determine-versioning.outputs.package_version }}"
           CHANNEL="${{ needs.determine-versioning.outputs.release_channel }}"
 
-          nak event --sec "$NSEC" -k 1063 \
+          # The key reaches nak in its environment, for this command only.
+          NOSTR_SECRET_KEY="$(cat "$NOSTR_KEY_FILE")" nak event -k 1063 \
             -c "FIPS Package: ${{ env.PACKAGE_NAME }} for ${{ matrix.openwrt_arch }} (apk)" \
             --tag url="${{ steps.blossom_upload.outputs.url }}" \
             --tag m="application/octet-stream" \
@@ -937,11 +994,26 @@ jobs:
             exit 1
           fi
 
+          # With no key in its environment nak signs with a fixed default key
+          # rather than failing, so the signer is checked before publishing.
+          SIGNER=$(jq -r '.pubkey' event.json)
+          if [ "$SIGNER" != "$PUBKEY" ]; then
+            echo "Event is signed by $SIGNER, not the publisher key $PUBKEY"
+            exit 1
+          fi
+
           # Publish to relays
           cat event.json | nak event $RELAYS 2>&1
 
           echo "eventId=$EVENT_ID" >> "$GITHUB_OUTPUT"
           echo "Published NIP-94 event: $EVENT_ID"
+
+      - name: Remove the signing key file
+        if: always() && steps.keys.outputs.key_file != ''
+        shell: bash
+        env:
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
+        run: rm -f "$NOSTR_KEY_FILE"
 
       - name: Build Summary
         run: |

@@ -4,12 +4,12 @@
 //! reaching its link. The last test opens a UDP socket, so this module is
 //! in the `node-synthetic` group.
 
-use crate::NodeAddr;
 use crate::node::handlers::path_intake::{
     BEACON_SILENCE, Feed, LISTED_MAX, Listings, UdpLane, mdns_lane,
 };
-use crate::transport::{TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Input, Source};
+use fips_core::transport::{TransportAddr, TransportId};
 
 /// The node address numbered `n`.
 fn peer(n: u8) -> NodeAddr {
@@ -374,7 +374,8 @@ async fn acl_reload(fed: Fed) -> Result<(), String> {
         nodes[0].node.get_peer(&b).is_some(),
         "precondition: the link stays"
     );
-    let b_id = crate::PeerIdentity::from_pubkey_full(nodes[1].node.identity().pubkey_full());
+    let b_id =
+        fips_core::identity::PeerIdentity::from_pubkey_full(nodes[1].node.identity().pubkey_full());
     assert!(
         nodes[0]
             .node
@@ -546,7 +547,7 @@ async fn a_configured_candidate_refused_while_the_acl_denied_the_peer_is_admitte
     use super::rekey_parity::{deliver, linked_pair};
     use super::spanning_tree::{add_loopback_alias, cleanup_nodes};
     use crate::node::acl::PeerAclContext;
-    use crate::peer::PathState;
+    use fips_core::proto::path::PathState;
     use std::time::Duration;
 
     let mut nodes = linked_pair(enabled(), enabled()).await;
@@ -588,7 +589,8 @@ async fn a_configured_candidate_refused_while_the_acl_denied_the_peer_is_admitte
     nodes[0]
         .node
         .isolate_peer_acl_for_test(dir.path().join("peers.allow"), deny.clone());
-    let b_id = crate::PeerIdentity::from_pubkey_full(nodes[1].node.identity().pubkey_full());
+    let b_id =
+        fips_core::identity::PeerIdentity::from_pubkey_full(nodes[1].node.identity().pubkey_full());
     let denied = |nodes: &[super::spanning_tree::TestNode]| {
         nodes[0]
             .node

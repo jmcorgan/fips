@@ -55,19 +55,32 @@ queues the publishers for outbound connection attempts.
 >   configured `app` namespace. Any publisher becomes a
 >   candidate peer, no `peers:` list entry needed.
 >
-> The policy governs adverts, not inbound traversal offers.
-> Under every policy, `configured_only` included, the daemon
-> answers a traversal offer from any npub while it is below
-> `max_peers`, sending the offerer its own addresses, and runs
-> the hole punch. If the punch succeeds, it dials the offerer,
-> subject to `max_peers` and the peer ACL.
-> `accept_connections: false` on the UDP transport does not
-> stop that link, because the dial is outbound. Of the settings
-> that refuse a given npub, only the peer ACL stops the link,
-> and the offer is still answered and punched whatever
-> `peers.deny` holds: list the npub in `peers.deny`, or put
-> `ALL` in `peers.deny` to admit only the peers in
-> `peers.allow`.
+> The policy also decides which inbound traversal offers the
+> daemon answers. Under `configured_only` (and `disabled`), it
+> answers only the peers in its `peers:` list that use Nostr
+> traversal: those with `via_nostr: true` or a `udp` address of
+> `nat`. An offer from any other npub is dropped before it is
+> answered, and the daemon logs a warning naming the sender at
+> most once a minute. Under `open`, it answers a traversal offer
+> from any npub.
+>
+> An answered offer is handled the same way under either
+> policy: while the daemon is below `max_peers` it sends the
+> offerer its own addresses and runs the hole punch, and if the
+> punch succeeds it dials the offerer, subject to `max_peers`
+> and the peer ACL. `accept_connections: false` on the UDP
+> transport does not stop that link, because the dial is
+> outbound. Of the settings that refuse a given npub, only the
+> peer ACL stops the link, and an answered offer is still
+> answered and punched whatever `peers.deny` holds: list the
+> npub in `peers.deny`, or put `ALL` in `peers.deny` to admit
+> only the peers in `peers.allow`.
+>
+> This works in both directions. A peer you discover that sits
+> behind NAT, and can be reached only by traversal, answers
+> your offer only if it also runs `open` or has configured you.
+> Peers that advertise a public address are dialled directly
+> and need neither.
 
 Switching the policy doesn't disturb anything that was already
 working:
@@ -273,6 +286,9 @@ works the same way.
 - **Static and open coexist.** Configured peers keep working
   with their own dial paths; open-discovered peers stack on
   top.
+- **Open also answers strangers' traversal offers.** Under
+  `configured_only`, only configured peers that use Nostr
+  traversal are answered; under `open`, any npub is.
 - **The peer ACL still gates everything.** Open is
   admission-free relative to discovery, not relative to your
   ACL — the ACL is what you'd use to restrict who can connect

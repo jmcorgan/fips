@@ -4,7 +4,7 @@
 
 use super::core::PathMtuReplica;
 use super::tcp_mss::clamp_tcp_mss;
-use crate::Ipv6Address;
+use fips_core::identity::Ipv6Address;
 use std::sync::Arc;
 use tracing::trace;
 

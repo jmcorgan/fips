@@ -13,7 +13,7 @@ use core::marker::PhantomData;
 use super::candidates::Candidates;
 use super::cycle::{Attempt, Cycle, Pend, PendI, PendR, Wait};
 use super::epoch::{Drain, Epoch, Final, Ids, Purpose, RecvHome, Role, Slot, Trial};
-use super::ladder::{Ladder, Schedule, later, millis};
+use super::ladder::{Ladder, Schedule, later};
 use super::lease::{EpochTag, allocate};
 use super::params::Params;
 use super::profile::{
@@ -32,7 +32,7 @@ use super::{
     MsgKind, Output, Outputs, Route, SealRefusal, Sealed, SealedPrompt, SetupFacts, View, Wire,
 };
 use crate::identity::NodeAddr;
-use crate::time::{Clock, Duration, Instant};
+use crate::time::{Clock, Duration, Instant, millis};
 
 /// The prompt answer gap: at most one prompt per second answers probes and
 /// old-epoch frames.

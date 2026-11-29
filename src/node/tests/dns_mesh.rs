@@ -10,7 +10,7 @@ use crate::ipv6tun::dns::MeshSide;
 fn a_node_with_an_app_owned_tun_arms_the_dns_mesh_filter_with_its_own_address() {
     let mut node = make_node();
     let _tun = node.enable_app_owned_tun();
-    let own = crate::Ipv6Address::from_node_addr(node.node_addr()).to_ipv6();
+    let own = fips_core::identity::Ipv6Address::from_node_addr(node.node_addr()).to_ipv6();
     assert_eq!(
         node.supervisor.ipv6tun.dns_mesh_side(),
         MeshSide {

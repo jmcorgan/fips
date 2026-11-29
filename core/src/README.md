@@ -7,7 +7,8 @@ changing anything here.
 ## What is here
 
 - `lib.rs`: the crate root. It declares `#![no_std]`, brings in `alloc`,
-  brings in `std` for tests only, and lists the crate's modules.
+  brings in `std` for tests and the `test-hooks` feature, defines
+  `node_fault!`, and lists the crate's modules.
 - `cache/`: the coordinate cache, which maps node addresses to tree
   coordinates for routing. Its own README describes it.
 - `entropy.rs`: the `EntropySource` trait, through which the host supplies

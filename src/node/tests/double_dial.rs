@@ -27,9 +27,9 @@ use super::spanning_tree::{
     LOOPBACK_REGISTRY, TestNode, add_loopback_alias, cleanup_nodes, make_test_node_with_config,
 };
 use super::*;
-use crate::peer::PathState;
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2, PHASE_MSG3};
 use crate::transport::loopback::LoopbackTransport;
+use fips_core::proto::path::PathState;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// The second transport both nodes are given.

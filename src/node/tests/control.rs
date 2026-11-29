@@ -1053,7 +1053,7 @@ async fn connect_live_alternate(
     bool,
     bool,
     Option<fips_core::proto::path::Sources>,
-    Option<crate::peer::PathState>,
+    Option<fips_core::proto::path::PathState>,
 ) {
     use super::paths::{capable_at, sources_at, state_at};
     use super::rekey_parity::{linked_pair, pump};
@@ -1110,7 +1110,7 @@ async fn test_api_connect_to_a_live_capable_peer_holds_a_new_address_as_a_path_c
     );
     assert_eq!(
         state,
-        Some(crate::peer::PathState::Probing),
+        Some(fips_core::proto::path::PathState::Probing),
         "the address is admitted as a path and probed"
     );
 }

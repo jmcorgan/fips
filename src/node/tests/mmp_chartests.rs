@@ -62,7 +62,7 @@ fn aged_keyed_peer(node: &Node, wanted: impl Fn(&NodeAddr) -> bool) -> (ActivePe
             break id;
         }
     };
-    let identity = crate::PeerIdentity::from_pubkey_full(remote.pubkey_full());
+    let identity = fips_core::identity::PeerIdentity::from_pubkey_full(remote.pubkey_full());
     let addr = *identity.node_addr();
     let session = make_noise_session(node.identity(), &remote);
     let mut peer = ActivePeer::with_test_session(
@@ -70,11 +70,11 @@ fn aged_keyed_peer(node: &Node, wanted: impl Fn(&NodeAddr) -> bool) -> (ActivePe
         LinkId::new(1),
         0,
         session,
-        crate::utils::index::SessionIndex::new(1),
-        crate::utils::index::SessionIndex::new(2),
-        crate::transport::TransportId::new(1),
-        crate::transport::TransportAddr::from_string("127.0.0.1:1"),
-        crate::transport::LinkStats::new(),
+        fips_core::utils::index::SessionIndex::new(1),
+        fips_core::utils::index::SessionIndex::new(2),
+        fips_core::transport::TransportId::new(1),
+        fips_core::transport::TransportAddr::from_string("127.0.0.1:1"),
+        fips_core::transport::LinkStats::new(),
         true,
         &crate::config::MmpConfig {
             mode: MmpMode::Full,
@@ -99,7 +99,7 @@ fn arm_link_mmp(node: &mut Node, addr: &NodeAddr) {
 fn make_noise_session(
     our_identity: &crate::Identity,
     remote_identity: &crate::Identity,
-) -> crate::noise::NoiseSession {
+) -> fips_core::noise::NoiseSession {
     let mut initiator = HandshakeState::new_initiator(our_identity.keypair());
     let mut responder = HandshakeState::new_responder(remote_identity.keypair());
 

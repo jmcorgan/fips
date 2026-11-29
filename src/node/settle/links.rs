@@ -6,14 +6,15 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::collections::{BTreeSet, HashMap};
 
-use crate::NodeAddr;
 use crate::node::AddrKey;
 #[cfg(test)]
 use crate::peer::ActivePeer;
 #[cfg(test)]
 use crate::proto::settle::input::Input;
 use crate::proto::settle::links::{Dir, Holder, LinkNo, Links, Pair, Proven};
-use crate::transport::{Link, LinkDirection, LinkId};
+use crate::transport::Link;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{LinkDirection, LinkId};
 
 /// The node's links, keyed by `LinkId`, and the index from a
 /// `(transport, address)` pair to the link at it.
@@ -694,10 +695,10 @@ pub(in crate::node) fn current(peer: &ActivePeer) -> Pair {
     Pair {
         transport: peer
             .transport_id()
-            .unwrap_or_else(|| crate::transport::TransportId::new(0)),
+            .unwrap_or_else(|| fips_core::transport::TransportId::new(0)),
         addr: peer
             .current_addr()
             .cloned()
-            .unwrap_or_else(|| crate::transport::TransportAddr::new(Vec::new())),
+            .unwrap_or_else(|| fips_core::transport::TransportAddr::new(Vec::new())),
     }
 }

@@ -4,7 +4,6 @@
 //! periodic report generation on the tick timer, and emits periodic
 //! and teardown metric logs.
 
-use crate::NodeAddr;
 use crate::node::Node;
 use crate::node::diag::OrNone;
 use crate::node::reject::{MmpReject, RejectReason, TreeReject};
@@ -19,6 +18,7 @@ use crate::proto::mmp::{
 use crate::proto::settle::output::Why;
 use crate::proto::stp::{Stp, TreeDecision};
 use crate::time::HostClock;
+use fips_core::identity::NodeAddr;
 use fips_core::time::Clock;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, trace, warn};
@@ -262,7 +262,7 @@ impl Node {
         // Trigger re-evaluation so the node doesn't wait for the next
         // periodic tick or TreeAnnounce.
         if first_rtt {
-            let peer_costs: std::collections::BTreeMap<crate::NodeAddr, f64> = self
+            let peer_costs: std::collections::BTreeMap<fips_core::identity::NodeAddr, f64> = self
                 .peers
                 .iter()
                 .filter(|(_, p)| p.has_srtt())
@@ -315,7 +315,8 @@ impl Node {
                         self.note_flap("first-rtt");
                     }
                     self.send_tree_announce_to_all().await;
-                    let all_peers: Vec<crate::NodeAddr> = self.peers.keys().copied().collect();
+                    let all_peers: Vec<fips_core::identity::NodeAddr> =
+                        self.peers.keys().copied().collect();
                     self.bloom_state.mark_all_updates_needed(all_peers);
                 }
                 TreeDecision::SelfRoot => {
@@ -342,7 +343,8 @@ impl Node {
                         "Self-promoted to root after first RTT: smallest visible NodeAddr"
                     );
                     self.send_tree_announce_to_all().await;
-                    let all_peers: Vec<crate::NodeAddr> = self.peers.keys().copied().collect();
+                    let all_peers: Vec<fips_core::identity::NodeAddr> =
+                        self.peers.keys().copied().collect();
                     self.bloom_state.mark_all_updates_needed(all_peers);
                 }
                 // Nothing changed. The periodic tick rebroadcasts; this path does not.

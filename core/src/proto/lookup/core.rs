@@ -6,12 +6,14 @@
 //! encrypted sends). No I/O, no clock, no metrics, no logging here.
 
 use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use super::state::{Lookup, PendingLookup};
 use super::wire::LookupRequest;
 use crate::identity::NodeAddr;
-use alloc::vec;
-use alloc::vec::Vec;
+use crate::time::{Instant, millis};
+use core::time::Duration;
 
 /// Read-only view of routing state the lookup core needs.
 ///
@@ -47,19 +49,14 @@ pub enum LookupAction {
         request_id: u64,
         target: NodeAddr,
         coords: crate::proto::coord::TreeCoordinate,
-        now_ms: u64,
         path_mtu: u16,
     },
     /// Mirror path_mtu into the Ipv6Address-keyed TUN-shared lookup map.
     ///
-    /// `now_ms` stamps the entry's expiry deadline. It is the same instant
-    /// [`Self::CacheCoords`] carries, because the clamp this write feeds must
-    /// not outlive the route it was learned with.
-    WritePathMtu {
-        target: NodeAddr,
-        now_ms: u64,
-        path_mtu: u16,
-    },
+    /// The shell stamps the entry's expiry deadline with the instant it
+    /// stamps [`Self::CacheCoords`]'s write with, because the clamp this
+    /// write feeds must not outlive the route it was learned with.
+    WritePathMtu { target: NodeAddr, path_mtu: u16 },
     /// Reset the coords-warmup counter if an established session exists.
     ResetWarmupIfEstablished { target: NodeAddr },
     /// Retry queued TUN packets or native datagrams for the target if any are
@@ -164,12 +161,12 @@ pub fn plan_forward(
 /// not forward is never eligible, and a target no peer reaches takes no
 /// limiter entry. The request must already be recorded by
 /// [`classify_request`].
-pub fn plan_transit_forward(
-    lookup: &mut Lookup,
+pub fn plan_transit_forward<I: Instant>(
+    lookup: &mut Lookup<I>,
     request: &mut LookupRequest,
     from: &NodeAddr,
     rv: &impl RoutingView,
-    now_ms: u64,
+    now: I,
 ) -> ForwardOutcome {
     let outcome = plan_forward(request, from, rv);
     let ForwardOutcome::Forward { actions, .. } = &outcome else {
@@ -177,7 +174,7 @@ pub fn plan_transit_forward(
     };
     if !lookup
         .forward_limiter
-        .should_forward(from, &request.target, now_ms)
+        .should_forward(from, &request.target, now)
     {
         return ForwardOutcome::RateLimited;
     }
@@ -292,14 +289,14 @@ pub struct Classification {
 /// peer's reverse path is never taken to admit a heavy one and extra
 /// identities buy a flooder proportionally less. Nothing is evicted while
 /// the peer is under its share and the cache is under capacity.
-fn make_room(
-    lookup: &mut Lookup,
+fn make_room<I: Instant>(
+    lookup: &mut Lookup<I>,
     from: &NodeAddr,
     max_recent: usize,
     peer_count: usize,
-    now_ms: u64,
+    now: I,
 ) -> Option<Eviction> {
-    let share = Lookup::peer_share(max_recent, peer_count);
+    let share = Lookup::<I>::peer_share(max_recent, peer_count);
     let victim = if lookup.peer_entries(from) >= share {
         *from
     } else if lookup.recent_requests.len() >= max_recent {
@@ -316,7 +313,7 @@ fn make_room(
         share,
         age_ms: entry
             .as_ref()
-            .map(|e| now_ms.saturating_sub(e.timestamp_ms)),
+            .map(|e| millis(now.saturating_duration_since(e.timestamp))),
         answered: entry.map(|e| !e.relayed.is_empty()),
     })
 }
@@ -343,12 +340,12 @@ fn make_room(
 /// `peer_count` is the current link-peer count, supplied by the caller: the
 /// core is sans-IO and clockless and has no view of the live peer table.
 #[allow(clippy::too_many_arguments)]
-pub fn classify_request(
-    lookup: &mut Lookup,
+pub fn classify_request<I: Instant>(
+    lookup: &mut Lookup<I>,
     request: &LookupRequest,
     from: &NodeAddr,
     my_addr: &NodeAddr,
-    now_ms: u64,
+    now: I,
     recent_expiry_ms: u64,
     max_recent: usize,
     peer_count: usize,
@@ -356,7 +353,7 @@ pub fn classify_request(
     // Purge expired dedup entries (was purge_expired_requests). Cache and
     // per-peer index are purged together, or the eviction policy below reads
     // a stale index and charges the wrong peer.
-    lookup.purge_recent(now_ms, recent_expiry_ms);
+    lookup.purge_recent(now, recent_expiry_ms);
 
     if lookup.recent_requests.contains_key(&request.request_id) {
         return Classification {
@@ -400,8 +397,8 @@ pub fn classify_request(
         };
     }
 
-    let evicted = make_room(lookup, from, max_recent, peer_count, now_ms);
-    lookup.record_recent(request.request_id, *from, request.target, now_ms);
+    let evicted = make_room(lookup, from, max_recent, peer_count, now);
+    lookup.record_recent(request.request_id, *from, request.target, now);
 
     let outcome = if request.target == *my_addr {
         RequestOutcome::RespondAsTarget
@@ -471,8 +468,8 @@ impl Ineligibility {
 /// filter claimed the target only afterwards. An eligible sender can still
 /// have each distinct forgery relayed, up to its link rate for the life of
 /// the entry, and the origin pays a verify for each.
-pub fn classify_response(
-    lookup: &mut Lookup,
+pub fn classify_response<I: Instant>(
+    lookup: &mut Lookup<I>,
     request_id: u64,
     target: &NodeAddr,
     from: &NodeAddr,
@@ -527,12 +524,11 @@ pub fn classify_response(
 /// Mutates the Lookup success state (clears backoff, drops the pending
 /// lookup) and returns the cross-subsystem effects for the shell to drive.
 /// Verification is the shell's job — this runs only after the proof checked out.
-pub fn on_response_accepted(
-    lookup: &mut Lookup,
+pub fn on_response_accepted<I: Instant>(
+    lookup: &mut Lookup<I>,
     request_id: u64,
     target: &NodeAddr,
     coords: crate::proto::coord::TreeCoordinate,
-    now_ms: u64,
     path_mtu: u16,
 ) -> Vec<LookupAction> {
     lookup.backoff.record_success(target);
@@ -542,12 +538,10 @@ pub fn on_response_accepted(
             request_id,
             target: *target,
             coords,
-            now_ms,
             path_mtu,
         },
         LookupAction::WritePathMtu {
             target: *target,
-            now_ms,
             path_mtu,
         },
         LookupAction::ResetWarmupIfEstablished { target: *target },
@@ -555,7 +549,7 @@ pub fn on_response_accepted(
     ]
 }
 
-/// Result of polling the pending-lookup retry ladder at `now_ms`.
+/// Result of polling the pending-lookup retry ladder at `now`.
 ///
 /// The core has already applied the state mutations: retried entries have had
 /// their attempt bumped and last_sent updated; timed-out entries have been
@@ -574,12 +568,12 @@ pub struct PollOutcome {
 /// injected clock: forgets expired backoff entries, then partitions due
 /// entries into retries (attempt bumped) and final timeouts (removed +
 /// backoff failure recorded). No I/O, no view.
-pub fn poll_pending(
-    lookup: &mut Lookup,
-    now_ms: u64,
+pub fn poll_pending<I: Instant>(
+    lookup: &mut Lookup<I>,
+    now: I,
     attempt_timeouts_secs: &[u64],
 ) -> PollOutcome {
-    lookup.backoff.prune(now_ms);
+    lookup.backoff.prune(now);
     // The config floor keeps a node's ladder within 255 entries; saturating
     // keeps this function correct for any slice it is handed.
     let max_attempts = u8::try_from(attempt_timeouts_secs.len()).unwrap_or(u8::MAX);
@@ -595,7 +589,7 @@ pub fn poll_pending(
             .copied()
             .unwrap_or(0)
             .saturating_mul(1000);
-        if now_ms.saturating_sub(entry.last_sent_ms) >= to_ms {
+        if now.saturating_duration_since(entry.last_sent) >= Duration::from_millis(to_ms) {
             if entry.attempt >= max_attempts {
                 timeout_targets.push(target);
             } else {
@@ -608,7 +602,7 @@ pub fn poll_pending(
     for target in retry_targets {
         if let Some(entry) = lookup.pending_lookups.get_mut(&target) {
             entry.attempt += 1;
-            entry.last_sent_ms = now_ms;
+            entry.last_sent = now;
             retries.push((target, entry.attempt));
         }
     }
@@ -616,7 +610,7 @@ pub fn poll_pending(
     let mut timeouts: Vec<(NodeAddr, Option<u32>)> = Vec::new();
     for target in timeout_targets {
         lookup.pending_lookups.remove(&target);
-        lookup.backoff.record_failure(&target, now_ms);
+        lookup.backoff.record_failure(&target, now);
         let failures = lookup
             .backoff
             .is_enabled()
@@ -645,36 +639,36 @@ pub enum InitiateDecision {
 /// filters). On BloomMiss records a failure (when backoff is enabled); on
 /// Proceed inserts the pending lookup. Pure over Lookup state + injected
 /// clock; no I/O, no view.
-pub fn initiate_gate(
-    lookup: &mut Lookup,
+pub fn initiate_gate<I: Instant>(
+    lookup: &mut Lookup<I>,
     dest: &NodeAddr,
-    now_ms: u64,
+    now: I,
     reachable: bool,
 ) -> InitiateDecision {
     if lookup.pending_lookups.contains_key(dest) {
         return InitiateDecision::Deduplicated;
     }
-    if lookup.backoff.is_suppressed(dest, now_ms) {
+    if lookup.backoff.is_suppressed(dest, now) {
         return InitiateDecision::Suppressed {
             failures: lookup.backoff.failure_count(dest),
         };
     }
     if !reachable {
-        lookup.backoff.record_failure(dest, now_ms);
+        lookup.backoff.record_failure(dest, now);
         return InitiateDecision::BloomMiss;
     }
     lookup
         .pending_lookups
-        .insert(*dest, PendingLookup::new(now_ms));
+        .insert(*dest, PendingLookup::new(now));
     InitiateDecision::Proceed
 }
 
 /// Roll back a lookup whose first attempt reached no tree peers (sent == 0):
 /// drop the pending entry and record a backoff failure (when backoff is
 /// enabled).
-pub fn initiate_failed(lookup: &mut Lookup, dest: &NodeAddr, now_ms: u64) {
+pub fn initiate_failed<I: Instant>(lookup: &mut Lookup<I>, dest: &NodeAddr, now: I) {
     lookup.pending_lookups.remove(dest);
-    lookup.backoff.record_failure(dest, now_ms);
+    lookup.backoff.record_failure(dest, now);
 }
 
 #[cfg(test)]

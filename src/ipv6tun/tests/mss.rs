@@ -7,7 +7,7 @@ use std::sync::RwLock;
 /// A mesh address whose first byte after the prefix is `b`.
 fn fips_addr_with_node_byte(b: u8) -> Ipv6Address {
     let mut bytes = [0u8; 16];
-    bytes[0] = crate::identity::IPV6_ADDRESS_PREFIX;
+    bytes[0] = fips_core::identity::IPV6_ADDRESS_PREFIX;
     bytes[1] = b;
     Ipv6Address::from_bytes(bytes).unwrap()
 }

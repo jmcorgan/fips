@@ -78,7 +78,7 @@ pub(crate) const REKEY_JITTER_SECS: i64 = 15;
 /// builders, the timeout and probe handlers), and the control read handle
 /// reaches it as `crate::node::TICK`.
 pub(crate) const TICK: std::time::Duration = std::time::Duration::from_secs(1);
-use crate::cache::{CoordCache, Funding, Placed};
+use crate::cache::CoordCache;
 use crate::hosts::HostMap;
 use crate::ipv6tun::tun::{TunError, TunOutboundTx, TunState, TunTx};
 use crate::node::session::SessionEntry;
@@ -103,13 +103,14 @@ use crate::transport::nym::NymTransport;
 use crate::transport::tcp::TcpTransport;
 use crate::transport::tor::TorTransport;
 use crate::transport::udp::UdpTransport;
-use crate::transport::{
-    Lane, Link, LinkDirection, LinkId, PacketRx, PacketTx, TransportAddr, TransportError,
-    TransportHandle, TransportId,
-};
+use crate::transport::{Lane, Link, PacketRx, PacketTx, TransportError, TransportHandle};
 use crate::utils::index::IndexAllocator;
-use crate::{Config, ConfigError, Identity, IdentityError, NodeAddr, PeerIdentity, TreeCoordinate};
+use crate::{Config, ConfigError, Identity};
+use fips_core::cache::{Funding, Placed};
+use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
+use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
+use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use rand::Rng;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
@@ -616,7 +617,7 @@ pub struct Node {
     /// describes: `path_mtu_lookup_release` drops both together, and peer
     /// removal is one of its callers, so a peer that never comes back leaves
     /// nothing behind.
-    path_mtu_seeded_by: HashMap<crate::Ipv6Address, TransportId>,
+    path_mtu_seeded_by: HashMap<fips_core::identity::Ipv6Address, TransportId>,
     /// The embedder's wake-up for the medium-change detector, handed out by
     /// [`Node::netmon_trigger`] and into the detector at `start()`. Always
     /// allocated so the trigger works whenever it is fetched.
@@ -728,7 +729,7 @@ pub struct Node {
     // === Discovery ===
     /// Discovery-subsystem state: recent-request dedup cache, in-flight
     /// lookups, originator-side backoff, and transit-side forward limiter.
-    lookup: Lookup,
+    lookup: Lookup<crate::time::HostInstant>,
     /// Signing budget for lookups we answer about ourselves (target-side),
     /// keyed on the link peer the request arrived over. Held here rather than
     /// inside `lookup` because it is an `Instant`-based limiter and the
@@ -878,7 +879,7 @@ pub struct Node {
     /// the frame carrying it is routed.
     coord_hint_budget: PeerBudget,
     /// Routing-subsystem state (routing error-signal rate limiter).
-    routing: Router,
+    routing: Router<crate::time::HostInstant>,
     /// FMP connection-lifecycle decision anchor (stateless; drives the
     /// tick-poll maintain/teardown decisions).
     fmp: Fmp,
@@ -889,18 +890,18 @@ pub struct Node {
     /// liveness / heartbeat decisions).
     mmp: Mmp,
     /// Rate limiter for source-side CoordsRequired/PathBroken responses.
-    coords_response_rate_limiter: RoutingErrorRateLimiter,
+    coords_response_rate_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
     /// Rate limiter for PathBroken-driven path-MTU releases, per destination.
     /// Deliberately its own instance rather than a share of
     /// `coords_response_rate_limiter`: a budget another signal can spend is
     /// not a bound on this one, and one PathBroken drives both responses, so
     /// a shared limiter would let the coord-warmup arm pay for the release.
-    path_mtu_release_limiter: RoutingErrorRateLimiter,
+    path_mtu_release_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
     /// Distinct links that recently delivered a PathBroken naming a
     /// destination whose coordinates a lookup verified. A verified entry is
     /// demoted only when this reaches its quorum; any number of reports over
     /// one link leave it in place while the lookup re-validates it.
-    broken_quorum: LinkQuorum,
+    broken_quorum: LinkQuorum<crate::time::HostInstant>,
 
     // === Peering Homeostasis ===
     /// Owner of the peering-reconciler state relocated off `Node`: the sans-IO
@@ -979,7 +980,7 @@ pub struct Node {
 /// since both are read once here at construction.
 fn build_msg1_rate_limiter(config: &Config) -> HandshakeRateLimiter {
     let rl = &config.node.rate_limit;
-    let (derived_burst, derived_rate) = rate_limit::derive_established_bucket(
+    let (derived_burst, derived_rate) = fips_core::node::rate_limit::derive_established_bucket(
         config.node.limits.max_peers,
         config.node.rekey.after_secs,
         rl.handshake_max_resends,
@@ -1007,7 +1008,7 @@ fn build_msg1_rate_limiter(config: &Config) -> HandshakeRateLimiter {
 /// the per-link bucket has to cover.
 fn build_setup_rate_limiter(config: &Config) -> SessionSetupRateLimiter {
     let rl = &config.node.rate_limit;
-    let established = rate_limit::derive_established_bucket(
+    let established = fips_core::node::rate_limit::derive_established_bucket(
         config.node.limits.max_peers,
         config.node.rekey.after_secs,
         rl.handshake_max_resends,
@@ -1051,15 +1052,26 @@ pub(crate) fn adapter_settings(config: &Config) -> crate::ipv6tun::config::Setti
 impl Node {
     /// Create a new node from configuration.
     ///
+    /// The node's identity comes from [`Config::create_identity`]; to run a
+    /// node as an identity held elsewhere, such as one a key file holds, use
+    /// [`Node::with_identity`]. Otherwise the same as that constructor.
+    pub fn new(config: Config) -> Result<Self, NodeError> {
+        let identity = config.create_identity()?;
+        Self::with_identity(identity, config)
+    }
+
+    /// Create a node that runs as `identity`, configured by `config`.
+    ///
     /// Values outside their protocol bounds are brought to them first, with
     /// a warning, so validation sees the values the node runs with; see
     /// `Config::apply_floors`. Each configured peer's npub is then held in
-    /// canonical form; see `PeerConfig::canonicalize_npub`.
-    pub fn new(mut config: Config) -> Result<Self, NodeError> {
+    /// canonical form; see `PeerConfig::canonicalize_npub`. Every other
+    /// setting, `node.leaf_only` and the lookup limits among them, is read
+    /// from `config`.
+    pub fn with_identity(identity: Identity, mut config: Config) -> Result<Self, NodeError> {
         config.apply_floors();
         config.canonicalize_peer_npubs();
         config.validate()?;
-        let identity = config.create_identity()?;
         let node_addr = *identity.node_addr();
         let is_leaf_only = config.is_leaf_only();
         let node_profile = config.node_profile();
@@ -1218,194 +1230,6 @@ impl Node {
                 LookupBackoff::with_params(backoff_base_secs, backoff_max_secs),
                 LookupForwardRateLimiter::with_interval_ms(forward_min_interval_secs * 1000),
             ),
-            discovery_sign_limiter: LookupSignRateLimiter::new(),
-            backoff_bound_log: BoundLog::default(),
-            forward_bound_log: BoundLog::default(),
-            peering: peering::reconcile::Peering::new(),
-            last_parent_reeval: None,
-            last_congestion_log: None,
-            estimated_mesh_size: None,
-            last_mesh_size_log: None,
-            seq_origin: bloom::new_seq_origin(),
-            peer_aliases: HashMap::new(),
-            peer_acl,
-            host_map,
-            path_mtu_lookup: Default::default(),
-            // Seeded at the IPv6 minimum, which is what `transport_mtu()`
-            // itself falls back to when nothing is bound. Refreshed before
-            // the TUN threads start and on every change to the bound set.
-            node_mtu: handlers::host_link::NodeMtuFeed::new(),
-            path_mtu_seeded_by: HashMap::new(),
-            netmon_trigger: netmon::NetmonTrigger::new(),
-            #[cfg(unix)]
-            decrypt_registered_sessions: std::collections::HashSet::new(),
-            #[cfg(unix)]
-            decrypt_fallback_rx: Some(decrypt_fallback_rx),
-            #[cfg(unix)]
-            decrypt_fallback_tx,
-        })
-    }
-
-    /// Create a node with a specific identity.
-    ///
-    /// This constructor brings values to their protocol bounds, with a
-    /// warning, holds configured peer npubs in canonical form, and then
-    /// validates cross-field config invariants before constructing the node,
-    /// same as [`Node::new`]; see `Config::apply_floors`.
-    pub fn with_identity(identity: Identity, mut config: Config) -> Result<Self, NodeError> {
-        config.apply_floors();
-        config.canonicalize_peer_npubs();
-        config.validate()?;
-        let node_addr = *identity.node_addr();
-
-        let mut startup_epoch = [0u8; 8];
-        rand::rng().fill_bytes(&mut startup_epoch);
-
-        // Initialize tree state with signed self-declaration
-        let tree_now_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let mut tree_state = TreeState::new(node_addr, tree_now_secs);
-        tree_state.set_self_is_leaf(config.node_profile() == NodeProfile::Leaf);
-        tree_state.set_parent_hysteresis(config.node.tree.parent_hysteresis);
-        tree_state.set_hold_down(config.node.tree.hold_down_secs);
-        tree_state.set_flap_dampening(
-            config.node.tree.flap_threshold,
-            config.node.tree.flap_window_secs,
-            config.node.tree.flap_dampening_secs,
-        );
-        tree::sign_declaration(tree_state.my_declaration_mut(), &identity)
-            .expect("signing own declaration should never fail");
-
-        let mut bloom_state = if config.is_leaf_only() {
-            BloomState::leaf_only(node_addr)
-        } else {
-            BloomState::new(node_addr)
-        };
-        bloom_state.set_update_debounce_ms(config.node.bloom.update_debounce_ms);
-
-        let coord_cache = CoordCache::new(
-            config.node.cache.coord_size,
-            config.node.cache.coord_ttl() * 1000,
-        );
-        let msg1_rate_limiter = build_msg1_rate_limiter(&config);
-        let setup_rate_limiter = build_setup_rate_limiter(&config);
-
-        let max_connections = config.node.limits.max_connections;
-        let max_peers = config.node.limits.max_peers;
-        let max_links = config.node.limits.max_links;
-        let coords_response_interval_ms = config.node.session.coords_response_interval_ms;
-
-        let base_host_map = HostMap::from_peer_configs(config.peers());
-        let hosts_path = std::path::PathBuf::from(crate::hosts::DEFAULT_HOSTS_PATH);
-        let host_map =
-            reloadable::HostMapReloadable::new(base_host_map.clone(), hosts_path.clone());
-        let peer_acl = acl::PeerAclReloader::with_default_paths(base_host_map, hosts_path);
-
-        #[cfg(unix)]
-        let (decrypt_fallback_tx, decrypt_fallback_rx) =
-            tokio::sync::mpsc::unbounded_channel::<decrypt_worker::DecryptWorkerEvent>();
-
-        let started_at = std::time::Instant::now();
-        let context = Arc::new(context::NodeContext::new(
-            Arc::new(config.clone()),
-            identity.clone(),
-            startup_epoch,
-            started_at,
-            config.is_leaf_only(),
-            config.node_profile(),
-            max_connections,
-            max_peers,
-            max_links,
-        ));
-
-        Ok(Self {
-            context,
-            supervisor: lifecycle::supervisor::Supervisor::new(
-                crate::ipv6tun::lifecycle::Handles::new(
-                    identity.address().to_ipv6(),
-                    adapter_settings(&config),
-                ),
-            ),
-            tree_state,
-            bloom_state,
-            coord_cache,
-            transports: HashMap::new(),
-            transport_drops: HashMap::new(),
-            links: settle::LinkTable::default(),
-            packet_rx: None,
-            child_exit_tx: None,
-            child_exit_rx: None,
-            transport_presence_tx: None,
-            transport_presence_rx: None,
-            handshakes: settle::HandshakeMap::default(),
-            peers: settle::PeerMap::default(),
-            sessions: HashMap::new(),
-            identity_cache: identities::IdentityCache::new(),
-            pending_tun_packets: HashMap::new(),
-            pending_tun_since: HashMap::new(),
-            routing_hold: handlers::session::RoutingHold::default(),
-            pending_tun_bound_log: BoundLog::default(),
-            pending_native: HashMap::new(),
-            native: crate::native::registry::Registry::new(crate::native::registry::Limits {
-                per_flow: config.node.native_api.pending_per_flow,
-                backlog: config.node.native_api.backlog,
-                max_flows: config.node.native_api.max_flows,
-            }),
-            next_link_id: 1,
-            next_transport_id: 1,
-            stats: stats::NodeStats::new(),
-            metrics: std::sync::Arc::new(metrics::MetricsRegistry::new()),
-            stats_history: stats_history::StatsHistory::new(),
-            stats_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::StatsSnapshot::empty(),
-            )),
-            routing_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::RoutingSnapshot::empty(),
-            )),
-            entities_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::EntitySnapshot::empty(),
-            )),
-            native_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::NativeSnapshot::empty(),
-            )),
-            #[cfg(all(ble_available, any(target_os = "android", test)))]
-            ble_radio: None,
-            index_allocator: IndexAllocator::new(),
-            peers_by_index: settle::BindMap::default(),
-            // Raw clock on purpose: these budgets gate only log lines and are read
-            // with raw instants too.
-            index_budget: diag::LogBudget::new(std::time::Instant::now()),
-            version_budget: diag::LogBudget::new(std::time::Instant::now()),
-            msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
-            pending_outbound: settle::DialMap::default(),
-            pending_inbound: settle::LegMap::default(),
-            core: settle::core(node_addr, &config),
-            #[cfg(test)]
-            replanted: Box::default(),
-            paths: handlers::path::PathDriver::default(),
-            msg1_rate_limiter,
-            setup_rate_limiter,
-            #[cfg(test)]
-            setup_clock: None,
-            #[cfg(test)]
-            test_tick: None,
-            peer_error_budget: PeerBudget::new(),
-            coord_hint_budget: PeerBudget::coord_hints(),
-            routing: Router::new(),
-            fmp: Fmp::new(),
-            fsp: Fsp::new(),
-            mmp: Mmp::new(),
-            coords_response_rate_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                coords_response_interval_ms,
-            ),
-            path_mtu_release_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                handlers::session::PATH_MTU_RELEASE_MIN_INTERVAL.as_millis() as u64,
-            ),
-            broken_quorum: LinkQuorum::new(),
-            probes: handlers::probe::ProbeRegistry::new(),
-            lookup: Lookup::new(LookupBackoff::new(), LookupForwardRateLimiter::new()),
             discovery_sign_limiter: LookupSignRateLimiter::new(),
             backoff_bound_log: BoundLog::default(),
             forward_bound_log: BoundLog::default(),
@@ -2221,6 +2045,26 @@ impl Node {
 
     // === Coord Cache ===
 
+    /// Now on the clock the routing tables are measured on: the coordinate
+    /// cache, the routing-error limits, the PathBroken quorum, lookups, the
+    /// path MTUs learned from them, and the native API's pending flows. It is
+    /// [`HostClock`], so a step of the system clock does not move it.
+    pub(crate) fn route_now() -> crate::time::HostInstant {
+        let now = HostClock.now();
+        if node_fault!(RouteOnWall) {
+            // However far a test has stepped the wall clock; 0 outside tests.
+            let step = i128::from(crate::time::wall_ms()) - i128::from(crate::time::system_ms());
+            let by = std::time::Duration::from_millis(step.unsigned_abs() as u64);
+            let shifted = if step >= 0 {
+                fips_core::time::Instant::checked_add(now, by)
+            } else {
+                fips_core::time::Instant::checked_sub(now, by)
+            };
+            return shifted.unwrap_or(now);
+        }
+        now
+    }
+
     /// Get the coordinate cache.
     pub fn coord_cache(&self) -> &CoordCache {
         &self.coord_cache
@@ -2287,7 +2131,7 @@ impl Node {
             peers_with_mmp.iter().sum::<f64>() / peers_with_mmp.len() as f64
         };
 
-        let snap = stats_history::Snapshot {
+        let snap = fips_core::node::stats_history::Snapshot {
             mesh_size: self.estimated_mesh_size,
             tree_depth: self.tree_state.my_coords().depth() as u32,
             peer_count: self.peers.len() as u64,
@@ -2442,7 +2286,7 @@ impl Node {
                 remote_port: view.key.remote,
                 established: view.established,
                 queued: view.queued,
-                since_ms: view.at,
+                since_ms: crate::time::shown_ms(view.at),
             })
             .collect();
 
@@ -2496,7 +2340,7 @@ impl Node {
         for (addr, pubkey, _last_seen) in self.identity_cache_iter() {
             if addr == root_addr {
                 let (xonly, _parity) = pubkey.x_only_public_key();
-                return Some(crate::identity::encode_npub(&xonly));
+                return Some(fips_core::identity::encode_npub(&xonly));
             }
         }
         None
@@ -2527,7 +2371,7 @@ impl Node {
     fn publish_routing_snapshot(&self) {
         use crate::control::snapshot as snap;
 
-        let now = Self::now_ms();
+        let now = Self::route_now();
 
         // --- tree (show_tree) ---
         let tree = self.tree_state();
@@ -2631,8 +2475,8 @@ impl Node {
                     .iter()
                     .map(|e| e.node_addr)
                     .collect(),
-                created_at: entry.created_at(),
-                last_used_ms: entry.last_used(),
+                created_at: crate::time::shown_ms(entry.created_at()),
+                last_used_ms: crate::time::shown_ms(entry.last_used()),
                 path_mtu: entry.path_mtu(),
             })
             .collect();
@@ -2652,8 +2496,8 @@ impl Node {
             .map(|(addr, lookup)| snap::PendingLookupRow {
                 target: *addr,
                 display_name: self.peer_display_name(addr),
-                initiated_ms: lookup.initiated_ms,
-                last_sent_ms: lookup.last_sent_ms,
+                initiated_ms: crate::time::shown_ms(lookup.initiated),
+                last_sent_ms: crate::time::shown_ms(lookup.last_sent),
                 attempt: lookup.attempt,
             })
             .collect();
@@ -2682,10 +2526,10 @@ impl Node {
             .identity_cache_iter()
             .map(|(node_addr, pubkey, last_seen_ms)| {
                 let (xonly, _parity) = pubkey.x_only_public_key();
-                let fips_addr = crate::identity::Ipv6Address::from_node_addr(node_addr);
+                let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(node_addr);
                 snap::IdentityRow {
                     node_addr: *node_addr,
-                    npub: crate::identity::encode_npub(&xonly),
+                    npub: fips_core::identity::encode_npub(&xonly),
                     display_name: self.peer_display_name(node_addr),
                     ipv6_addr: format!("{}", fips_addr),
                     last_seen_ms,
@@ -2914,7 +2758,7 @@ impl Node {
                     last_activity_ms: entry.last_activity().wall_ms(),
                     npub: entry
                         .peer_key()
-                        .map(|key| crate::identity::encode_npub(&key)),
+                        .map(|key| fips_core::identity::encode_npub(&key)),
                     identity: entry.identity_status(),
                     stats: snap::SessionStats {
                         packets_sent: pkts_tx,
@@ -3297,7 +3141,7 @@ impl Node {
         let proven = |peer: &ActivePeer| {
             matches!(
                 peer.path_match(transport_id, addr),
-                crate::peer::Match::Proven { .. }
+                fips_core::proto::path::Match::Proven { .. }
             )
         };
         if node_fault!(CloseByPeerAddress) {
@@ -3485,7 +3329,7 @@ impl Node {
     /// The data plane counts a link's authenticated traffic on the peer that
     /// owns it (`ActivePeer::link_stats_mut`), not on the `Link` record, so a
     /// link still in handshake has no entry here.
-    pub(crate) fn link_counters(&self) -> HashMap<LinkId, &crate::transport::LinkStats> {
+    pub(crate) fn link_counters(&self) -> HashMap<LinkId, &fips_core::transport::LinkStats> {
         self.peers
             .values()
             .map(|p| (p.link_id(), p.link_stats()))
@@ -3641,17 +3485,6 @@ impl Node {
         self.peers.keys()
     }
 
-    /// Iterate over peers that can send traffic: every active peer, the same
-    /// peers as [`Self::peers`].
-    pub fn sendable_peers(&self) -> impl Iterator<Item = &ActivePeer> {
-        self.peers.values()
-    }
-
-    /// Number of peers that can send traffic, the same as [`Self::peer_count`].
-    pub fn sendable_peer_count(&self) -> usize {
-        self.peers.len()
-    }
-
     // === End-to-End Sessions ===
 
     /// Get a session by remote NodeAddr.
@@ -3693,7 +3526,10 @@ impl Node {
 
     /// Read the path MTU stored for a destination Ipv6Address.
     #[cfg(test)]
-    pub(crate) fn path_mtu_lookup_get(&self, fips_addr: &crate::Ipv6Address) -> Option<u16> {
+    pub(crate) fn path_mtu_lookup_get(
+        &self,
+        fips_addr: &fips_core::identity::Ipv6Address,
+    ) -> Option<u16> {
         self.path_mtu_lookup.get(fips_addr).map(|e| e.mtu)
     }
 
@@ -3701,7 +3537,7 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_entry(
         &self,
-        fips_addr: &crate::Ipv6Address,
+        fips_addr: &fips_core::identity::Ipv6Address,
     ) -> Option<crate::node::path_mtu::PathMtuEntry> {
         self.path_mtu_lookup.get(fips_addr).copied()
     }
@@ -3726,7 +3562,11 @@ impl Node {
     /// the mercy of the expiry pass. Use `path_mtu_lookup_learn` for the
     /// discovery-carrier shape.
     #[cfg(test)]
-    pub(crate) fn path_mtu_lookup_insert(&mut self, fips_addr: crate::Ipv6Address, mtu: u16) {
+    pub(crate) fn path_mtu_lookup_insert(
+        &mut self,
+        fips_addr: fips_core::identity::Ipv6Address,
+        mtu: u16,
+    ) {
         self.path_mtu_lookup
             .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(mtu));
     }
@@ -3736,13 +3576,13 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_learn(
         &mut self,
-        fips_addr: crate::Ipv6Address,
+        fips_addr: fips_core::identity::Ipv6Address,
         mtu: u16,
-        at_ms: u64,
+        at: crate::time::HostInstant,
     ) {
         self.path_mtu_lookup.insert_unkeyed(
             fips_addr,
-            crate::node::path_mtu::PathMtuEntry::learned(mtu, at_ms),
+            crate::node::path_mtu::PathMtuEntry::learned(mtu, at),
         );
     }
 
@@ -3786,7 +3626,7 @@ impl Node {
             mmp.path_mtu.reset_source_mtu();
         }
 
-        let fips_addr = crate::Ipv6Address::from_node_addr(addr);
+        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(addr);
         if self.path_mtu_lookup.remove(&fips_addr).is_some() {
             tracing::debug!(
                 dest = %self.peer_display_name(addr),
@@ -3902,7 +3742,12 @@ impl Node {
     /// Iterate over pending discovery lookups for diagnostics.
     pub fn pending_lookups_iter(
         &self,
-    ) -> impl Iterator<Item = (&NodeAddr, &crate::proto::lookup::PendingLookup)> {
+    ) -> impl Iterator<
+        Item = (
+            &NodeAddr,
+            &crate::proto::lookup::PendingLookup<crate::time::HostInstant>,
+        ),
+    > {
         self.lookup.pending_lookups.iter()
     }
 
@@ -4068,10 +3913,10 @@ impl Node {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        now_ms: u64,
+        now: crate::time::HostInstant,
         funding: Funding,
     ) -> Option<Placed> {
-        self.write_hint(addr, coords, now_ms, funding, false)
+        self.write_hint(addr, coords, now, funding, false)
     }
 
     /// Write the coordinates a session peer states for itself, under its
@@ -4092,9 +3937,9 @@ impl Node {
         &mut self,
         peer: NodeAddr,
         coords: TreeCoordinate,
-        now_ms: u64,
+        now: crate::time::HostInstant,
     ) -> Option<Placed> {
-        self.write_hint(peer, coords, now_ms, Funding::Uncharged, true)
+        self.write_hint(peer, coords, now, Funding::Uncharged, true)
     }
 
     /// The one write path for hints: the foreign-root refusal, the cache
@@ -4104,7 +3949,7 @@ impl Node {
         &mut self,
         addr: NodeAddr,
         coords: TreeCoordinate,
-        now_ms: u64,
+        now: crate::time::HostInstant,
         funding: Funding,
         stated: bool,
     ) -> Option<Placed> {
@@ -4113,11 +3958,9 @@ impl Node {
             return None;
         }
         let placed = if stated {
-            self.coord_cache
-                .insert_stated(addr, coords, now_ms, funding)
+            self.coord_cache.insert_stated(addr, coords, now, funding)
         } else {
-            self.coord_cache
-                .insert_funded(addr, coords, now_ms, funding)
+            self.coord_cache.insert_funded(addr, coords, now, funding)
         };
         if placed.unfunded {
             self.metrics().forwarding.record_hint_unfunded();
@@ -4161,10 +4004,9 @@ impl Node {
         }
 
         // Look up cached destination coordinates (required by both bloom and tree paths).
-        let now_ms = Self::now_ms();
         let dest_coords = self
             .coord_cache
-            .get_and_touch(dest_node_addr, now_ms)?
+            .get_and_touch(dest_node_addr, Self::route_now())?
             .clone();
 
         // 3. Bloom filter candidates — requires dest_coords for the
@@ -4210,8 +4052,7 @@ impl Node {
         dest: &NodeAddr,
         chosen_peer: &NodeAddr,
     ) -> metrics::RouteClass {
-        let now_ms = Self::now_ms();
-        let dest_coords = self.coord_cache.get(dest, now_ms).cloned();
+        let dest_coords = self.coord_cache.get(dest, Self::route_now()).cloned();
         routing::classify_forward(
             dest,
             chosen_peer,
@@ -4669,7 +4510,7 @@ impl Node {
                     // forwarding path relies on this error to signal
                     // MtuExceeded back to the source.
                     let wire_capacity =
-                        ESTABLISHED_HEADER_SIZE + inner_len + crate::noise::TAG_SIZE;
+                        ESTABLISHED_HEADER_SIZE + inner_len + fips_core::noise::TAG_SIZE;
                     let udp_mtu = transport.mtu();
                     if wire_capacity > udp_mtu as usize {
                         udp.stats().record_mtu_exceeded();
@@ -4763,14 +4604,14 @@ impl Node {
         // the link's rekey machine reserves. A plaintext too large to seal
         // is refused before a counter is taken.
         let size = inner_plaintext.len();
-        if size > crate::noise::MAX_MESSAGE_SIZE - crate::noise::TAG_SIZE {
+        if size > fips_core::noise::MAX_MESSAGE_SIZE - fips_core::noise::TAG_SIZE {
             return Err(NodeError::SendFailed {
                 node_addr: *node_addr,
                 reason: format!(
                     "encryption failed: {}",
-                    crate::noise::NoiseError::MessageTooLarge {
+                    fips_core::noise::NoiseError::MessageTooLarge {
                         size,
-                        max: crate::noise::MAX_MESSAGE_SIZE - crate::noise::TAG_SIZE,
+                        max: fips_core::noise::MAX_MESSAGE_SIZE - fips_core::noise::TAG_SIZE,
                     }
                 ),
             });
@@ -4840,10 +4681,10 @@ impl Node {
     pub(super) async fn send_encrypted_link_message_raw(
         &self,
         node_addr: NodeAddr,
-        transport_id: crate::transport::TransportId,
-        remote_addr: &crate::transport::TransportAddr,
-        session: &mut crate::noise::NoiseSession,
-        their_index: crate::utils::index::SessionIndex,
+        transport_id: fips_core::transport::TransportId,
+        remote_addr: &fips_core::transport::TransportAddr,
+        session: &mut fips_core::noise::NoiseSession,
+        their_index: fips_core::utils::index::SessionIndex,
         plaintext: &[u8],
     ) -> Result<(), NodeError> {
         let inner_plaintext = prepend_inner_header(0, plaintext);
@@ -4957,8 +4798,8 @@ impl Node {
 /// refuses to seal: the send counter spent, or no session to seal under.
 pub(crate) fn link_seal_error(
     refusal: fips_core::proto::rekey::SealRefusal,
-) -> crate::noise::NoiseError {
-    use crate::noise::NoiseError;
+) -> fips_core::noise::NoiseError {
+    use fips_core::noise::NoiseError;
     match refusal {
         fips_core::proto::rekey::SealRefusal::Exhausted => NoiseError::NonceOverflow,
         fips_core::proto::rekey::SealRefusal::NotEstablished
@@ -5026,8 +4867,14 @@ impl routing::RoutingView for NodeRoutingView<'_> {
         self.congested
     }
 
-    fn cached_coords(&self, dest: &NodeAddr, now_ms: u64) -> Option<TreeCoordinate> {
-        self.coord_cache.get(dest, now_ms).cloned()
+    type Instant = crate::time::HostInstant;
+
+    fn cached_coords(
+        &self,
+        dest: &NodeAddr,
+        now: crate::time::HostInstant,
+    ) -> Option<TreeCoordinate> {
+        self.coord_cache.get(dest, now).cloned()
     }
 
     fn for_each_peer<'a>(&'a self, mut visitor: impl FnMut(Self::Peer<'a>)) {
@@ -5114,7 +4961,7 @@ pub(crate) struct HandshakeSeed {
     transport_id: Option<TransportId>,
     source_addr: Option<TransportAddr>,
     our_index: Option<fips_core::proto::rekey::IndexLease>,
-    their_index: Option<crate::utils::index::SessionIndex>,
+    their_index: Option<fips_core::utils::index::SessionIndex>,
 }
 
 #[cfg(test)]
@@ -5151,7 +4998,7 @@ impl HandshakeSeed {
         self
     }
 
-    pub(crate) fn with_their_index(mut self, index: crate::utils::index::SessionIndex) -> Self {
+    pub(crate) fn with_their_index(mut self, index: fips_core::utils::index::SessionIndex) -> Self {
         self.their_index = Some(index);
         self
     }

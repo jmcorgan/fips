@@ -19,9 +19,9 @@ use super::*;
 use crate::node::tests::spanning_tree::{
     TestNode, cleanup_nodes, drain_all_packets, initiate_handshake, make_test_node_with_config,
 };
-use crate::noise::TAG_SIZE;
 use crate::proto::fmp::wire::{build_encrypted, build_established_header};
 use crate::proto::link::LinkMessageType;
+use fips_core::noise::TAG_SIZE;
 use rand::Rng;
 
 /// Threshold constant in node/dataplane/encrypted.rs (kept in sync with

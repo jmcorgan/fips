@@ -3,9 +3,10 @@
 //! Provides UDP-based transport for FIPS peer communication.
 
 use super::{
-    DiscoveredPeer, PacketTx, ReceivedPacket, Transport, TransportAddr, TransportError,
-    TransportId, TransportState, TransportType,
+    DiscoveredPeer, PacketTx, ReceivedPacket, Transport, TransportError, TransportState,
+    TransportType,
 };
+use fips_core::transport::{TransportAddr, TransportId};
 pub(crate) mod io;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use io::{ConnectedPeerSocket, PeerRecvDrain, open_connected_fd};

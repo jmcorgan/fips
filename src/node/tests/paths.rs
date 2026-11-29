@@ -11,12 +11,13 @@ use super::spanning_tree::{
 use super::*;
 use crate::config::{PathKind, TransportRole};
 use crate::node::handlers::path::{class_of, kind_of, path_params, role_of};
-use crate::peer::{PathState, Roam, peer_now};
+use crate::peer::peer_now;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::link::LinkMessageType;
 use crate::transport::TransportType;
 use fips_core::proto::path::wire::{PathCaps, PathClose, PathCloseReason, PathFlags, PathProbe};
 use fips_core::proto::path::{Class, Input, Kind, PathRef, Role, Scope, Source};
+use fips_core::proto::path::{PathState, Roam};
 
 /// Each transport type maps to its class and the kind its medium fixes, and a
 /// configured kind wins on UDP and TCP.
@@ -896,7 +897,8 @@ async fn a_probe_from_a_peer_the_acl_denies_after_link_up_creates_no_path() {
         .node
         .isolate_peer_acl_for_test(dir.path().join("peers.allow"), deny);
     nodes[1].node.reload_peer_acl().await;
-    let a_id = crate::PeerIdentity::from_pubkey_full(nodes[0].node.identity().pubkey_full());
+    let a_id =
+        fips_core::identity::PeerIdentity::from_pubkey_full(nodes[0].node.identity().pubkey_full());
     assert!(
         nodes[1]
             .node
@@ -928,8 +930,8 @@ async fn a_probe_on_a_second_transport_from_an_allowed_peer_creates_a_probing_pa
 }
 
 /// The IPv6 address the path MTU lookup keys `node` under.
-fn fips(node: &NodeAddr) -> crate::Ipv6Address {
-    crate::Ipv6Address::from_node_addr(node)
+fn fips(node: &NodeAddr) -> fips_core::identity::Ipv6Address {
+    fips_core::identity::Ipv6Address::from_node_addr(node)
 }
 
 /// B closes A's path p, sending the `PathClose` so that it reaches A on q
@@ -967,7 +969,7 @@ async fn a_switch_on_one_transport_replaces_the_value_learned_on_the_old_path() 
     assert_eq!(nodes[0].node.path_mtu_lookup_get(&fips(&b)), Some(1280));
     nodes[0]
         .node
-        .path_mtu_lookup_learn(fips(&b), 900, crate::time::mono_ms());
+        .path_mtu_lookup_learn(fips(&b), 900, Node::route_now());
     assert_eq!(nodes[0].node.path_mtu_lookup_get(&fips(&b)), Some(900));
 
     shut_p(&mut nodes, &b, &b2).await;
@@ -2671,7 +2673,9 @@ async fn dead_q_probes_after(deny: bool) -> usize {
             .node
             .isolate_peer_acl_for_test(dir.path().join("peers.allow"), file);
         nodes[0].node.reload_peer_acl().await;
-        let b_id = crate::PeerIdentity::from_pubkey_full(nodes[1].node.identity().pubkey_full());
+        let b_id = fips_core::identity::PeerIdentity::from_pubkey_full(
+            nodes[1].node.identity().pubkey_full(),
+        );
         assert!(
             nodes[0]
                 .node

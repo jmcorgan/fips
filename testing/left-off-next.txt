@@ -87,6 +87,14 @@ test          no-site    a_world_rekeys_restarts_and_redials_to_one_session_on_l
 test          no-site    a_world_rekeys_restarts_and_redials_to_one_session_on_loopback_with_multipath_on  src/node/tests/settle/explore/world.rs
 test          no-site    a_world_rekeys_restarts_and_redials_to_one_session_on_tcp  src/node/tests/settle/explore/world.rs
 test          no-site    a_world_rekeys_restarts_and_redials_to_one_session_on_tcp_with_multipath_on  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_ble  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_ble_with_multipath_on  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_loopback  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_loopback_with_multipath_on  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_mixed_transports  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_mixed_transports_with_multipath_on  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_tcp  src/node/tests/settle/explore/world.rs
+test          no-site    real_time_does_not_move_the_clock_of_a_world_on_tcp_with_multipath_on  src/node/tests/settle/explore/world.rs
 test          no-site    each_walk_runs_on_a_thread_named_for_the_test_that_started_it  src/node/tests/settle/explore/explore.rs
 test          no-site    no_more_than_walks_at_once_walks_run_together_in_one_process  src/node/tests/settle/explore/explore.rs
 

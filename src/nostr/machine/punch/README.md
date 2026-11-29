@@ -32,8 +32,10 @@ on the traversal socket and hands it what arrives.
   then mixed), ranks the source of a received punch packet against the plan,
   and keeps the per-class tally of what it refused. The IP classes here are
   also the advert endpoint filter's.
-- `refusal.rs`: `RefusalWarnGate`, which lets one suspicious-offer warning
-  through a minute and counts the rest. It takes the instants it is handed,
+- `refusal.rs`: `RefusalWarnGate`, which lets one refused-offer warning
+  through a minute and counts the rest. The rendezvous machine holds two, one
+  for suspicious punch candidates and one for offers from senders the policy
+  does not answer, so neither can hide the other. It takes the instants it is handed,
   of any `fips_core::time::Instant` type; the shell passes its host clock's.
 - `tests/`: this directory's unit tests.
 

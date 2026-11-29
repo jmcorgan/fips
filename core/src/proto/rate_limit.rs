@@ -3,7 +3,9 @@
 //! the subsystem `limits.rs` files.
 
 use crate::identity::NodeAddr;
+use crate::time::Instant;
 use alloc::collections::BTreeMap;
+use core::time::Duration;
 
 /// Maximum number of addresses one limiter remembers at once.
 ///
@@ -40,64 +42,71 @@ pub enum RecordOutcome {
     Suppress,
 }
 
-/// Per-address minimum-interval rate limiter. Tracks the last event time per
-/// address and enforces a minimum interval, evicting entries older than a max
-/// age. The map is bounded and its sweep is amortized; see [`MAX_ENTRIES`] and
-/// `SWEEPS_PER_MAX_AGE`.
-pub struct PerAddrRateLimiter {
-    last: BTreeMap<NodeAddr, u64>,
+/// Per-address minimum-interval rate limiter. Tracks the last event instant
+/// per address and enforces a minimum interval, evicting entries older than a
+/// max age. The map is bounded and its sweep is amortized; see
+/// [`MAX_ENTRIES`] and `SWEEPS_PER_MAX_AGE`.
+///
+/// `I` is the instant type of the caller's monotonic clock; the intervals are
+/// milliseconds.
+pub struct PerAddrRateLimiter<I> {
+    last: BTreeMap<NodeAddr, I>,
     min_interval_ms: u64,
     max_age_ms: u64,
-    last_sweep_ms: u64,
+    /// When the expiry sweep last ran; `None` until it first runs.
+    last_sweep: Option<I>,
     /// Sweeps run since construction. Read by the test that holds the
     /// amortization property: a full-map scan per admit is the denial-of-
     /// service multiplier this counter exists to catch coming back.
     sweeps: u64,
 }
 
-impl PerAddrRateLimiter {
+impl<I: Instant> PerAddrRateLimiter<I> {
     pub fn new(min_interval_ms: u64, max_age_ms: u64) -> Self {
         Self {
             last: BTreeMap::new(),
             min_interval_ms,
             max_age_ms,
-            last_sweep_ms: 0,
+            last_sweep: None,
             sweeps: 0,
         }
     }
 
-    /// Decide one event for `addr`, recording `now_ms` when it is admitted and
+    /// Decide one event for `addr`, recording `now` when it is admitted and
     /// there is room. See [`RecordOutcome`] for why a full map admits rather
     /// than refuses.
-    pub fn check_and_record(&mut self, addr: &NodeAddr, now_ms: u64) -> RecordOutcome {
+    pub fn check_and_record(&mut self, addr: &NodeAddr, now: I) -> RecordOutcome {
         let known = self.last.get(addr).copied();
         if let Some(last) = known
-            && now_ms.saturating_sub(last) < self.min_interval_ms
+            && now.saturating_duration_since(last) < Duration::from_millis(self.min_interval_ms)
         {
             return RecordOutcome::Suppress;
         }
-        self.maybe_sweep(now_ms);
+        self.maybe_sweep(now);
         if known.is_none() && self.last.len() >= MAX_ENTRIES {
             return RecordOutcome::AdmitAtCapacity;
         }
-        self.last.insert(*addr, now_ms);
+        self.last.insert(*addr, now);
         RecordOutcome::Admit
     }
 
     /// Run the expiry sweep at most once per `max_age_ms / SWEEPS_PER_MAX_AGE`.
-    fn maybe_sweep(&mut self, now_ms: u64) {
-        let interval = (self.max_age_ms / SWEEPS_PER_MAX_AGE).max(1);
-        if now_ms.saturating_sub(self.last_sweep_ms) < interval && self.last_sweep_ms != 0 {
+    fn maybe_sweep(&mut self, now: I) {
+        let interval = Duration::from_millis((self.max_age_ms / SWEEPS_PER_MAX_AGE).max(1));
+        if let Some(last) = self.last_sweep
+            && now.saturating_duration_since(last) < interval
+        {
             return;
         }
-        self.last_sweep_ms = now_ms;
+        self.last_sweep = Some(now);
         self.sweeps = self.sweeps.saturating_add(1);
-        self.cleanup(now_ms);
+        self.cleanup(now);
     }
 
-    pub fn cleanup(&mut self, now_ms: u64) {
+    pub fn cleanup(&mut self, now: I) {
+        let max_age = Duration::from_millis(self.max_age_ms);
         self.last
-            .retain(|_, &mut last| now_ms.saturating_sub(last) < self.max_age_ms);
+            .retain(|_, &mut last| now.saturating_duration_since(last) < max_age);
     }
 
     #[cfg(test)]

@@ -3,14 +3,15 @@
 //! Prevents routing error floods (CoordsRequired / PathBroken) by
 //! rate-limiting error signals per destination address at transit nodes.
 //!
-//! Runtime-agnostic: the clock is injected as `now_ms`, the caller's
-//! millisecond clock, rather than read internally, and per-destination state
-//! lives in an `alloc` `BTreeMap` for `no_std` portability and deterministic
-//! ordering. Only differences between two readings are compared, so the
-//! caller picks the epoch; each instance must be fed from one clock.
+//! Runtime-agnostic: the clock is injected as `now`, an instant of the
+//! caller's monotonic clock, rather than read internally, and per-destination
+//! state lives in an `alloc` `BTreeMap` for `no_std` portability and
+//! deterministic ordering. Only differences between two instants are
+//! compared, and the intervals are milliseconds.
 
 use crate::identity::NodeAddr;
 use crate::proto::rate_limit::{PerAddrRateLimiter, RecordOutcome};
+use crate::time::Instant;
 
 /// Default minimum interval between error signals: 100 ms (max 10 errors/sec
 /// per destination).
@@ -36,9 +37,9 @@ pub enum LimitVerdict {
     Suppress,
 }
 
-pub struct RoutingErrorRateLimiter(PerAddrRateLimiter);
+pub struct RoutingErrorRateLimiter<I>(PerAddrRateLimiter<I>);
 
-impl RoutingErrorRateLimiter {
+impl<I: Instant> RoutingErrorRateLimiter<I> {
     /// Create a new rate limiter.
     ///
     /// Default: max 10 errors/sec per destination (100ms interval).
@@ -52,13 +53,13 @@ impl RoutingErrorRateLimiter {
     }
 
     /// Check if we should send a routing error for this destination at
-    /// `now_ms` (Unix milliseconds).
+    /// `now`.
     ///
     /// Returns true if enough time has passed since the last error for
     /// this destination, or if this is the first error. Updates internal
     /// state when returning true.
-    pub fn should_send(&mut self, dest_addr: &NodeAddr, now_ms: u64) -> bool {
-        self.check(dest_addr, now_ms) != LimitVerdict::Suppress
+    pub fn should_send(&mut self, dest_addr: &NodeAddr, now: I) -> bool {
+        self.check(dest_addr, now) != LimitVerdict::Suppress
     }
 
     /// Decide one candidate error signal, distinguishing an ordinary admit
@@ -68,8 +69,8 @@ impl RoutingErrorRateLimiter {
     /// about the node: `AdmitAtCapacity` means the interval gate is no longer
     /// suppressing anything for this destination, and only the per-peer budget
     /// is bounding emission.
-    pub fn check(&mut self, dest_addr: &NodeAddr, now_ms: u64) -> LimitVerdict {
-        match self.0.check_and_record(dest_addr, now_ms) {
+    pub fn check(&mut self, dest_addr: &NodeAddr, now: I) -> LimitVerdict {
+        match self.0.check_and_record(dest_addr, now) {
             RecordOutcome::Admit => LimitVerdict::Admit,
             RecordOutcome::AdmitAtCapacity => LimitVerdict::AdmitAtCapacity,
             RecordOutcome::Suppress => LimitVerdict::Suppress,
@@ -78,8 +79,8 @@ impl RoutingErrorRateLimiter {
 
     /// Remove entries older than max_age.
     #[cfg(test)]
-    pub fn cleanup(&mut self, now_ms: u64) {
-        self.0.cleanup(now_ms);
+    pub fn cleanup(&mut self, now: I) {
+        self.0.cleanup(now);
     }
 
     #[cfg(any(test, feature = "test-hooks"))]
@@ -96,7 +97,7 @@ impl RoutingErrorRateLimiter {
     }
 }
 
-impl Default for RoutingErrorRateLimiter {
+impl<I: Instant> Default for RoutingErrorRateLimiter<I> {
     fn default() -> Self {
         Self::new()
     }

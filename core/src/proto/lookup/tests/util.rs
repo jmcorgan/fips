@@ -8,7 +8,7 @@ use crate::proto::lookup::{
     Lookup, LookupAction, LookupBackoff, LookupForwardRateLimiter, LookupRequest, LookupResponse,
     RoutingView,
 };
-use crate::testutil::make_node_addr;
+use crate::testutil::{TestInstant, make_node_addr};
 use alloc::vec::Vec;
 
 /// Mock routing view: each `peers` entry is `(addr, is_tree, may_reach)`. The
@@ -82,7 +82,7 @@ pub(super) fn action_peers(actions: &[LookupAction]) -> Vec<NodeAddr> {
         .collect()
 }
 
-pub(super) fn empty_lookup() -> Lookup {
+pub(super) fn empty_lookup() -> Lookup<TestInstant> {
     Lookup::new(
         LookupBackoff::default(),
         LookupForwardRateLimiter::default(),
@@ -91,7 +91,7 @@ pub(super) fn empty_lookup() -> Lookup {
 
 /// A Lookup whose backoff is armed (non-zero base/cap) so that a single
 /// recorded failure suppresses the target — the default backoff is inert.
-pub(super) fn suppressing_lookup() -> Lookup {
+pub(super) fn suppressing_lookup() -> Lookup<TestInstant> {
     Lookup::new(
         LookupBackoff::with_params(30, 300),
         LookupForwardRateLimiter::default(),

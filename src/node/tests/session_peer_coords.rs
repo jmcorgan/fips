@@ -30,9 +30,9 @@ use crate::proto::fsp::wire::{FSP_FLAG_CP, build_fsp_header};
 use crate::proto::link::SessionDatagram;
 use crate::proto::stp::{TreeCoordinate, encode_coords};
 
-/// Wall-clock milliseconds, the clock the warm write and the cache read.
-fn wall_ms() -> u64 {
-    crate::time::wall_ms()
+/// Now on the route clock, the clock the warm write and the cache read.
+fn route_now() -> crate::time::HostInstant {
+    Node::route_now()
 }
 
 /// The node addresses of `coords`, from the node to the root.
@@ -71,7 +71,7 @@ impl Pair {
             .coord_cache()
             .get_entry(&self.addr(self.b))
             .expect("A holds an entry for B");
-        (entry.coords().clone(), entry.is_verified(wall_ms()))
+        (entry.coords().clone(), entry.is_verified(route_now()))
     }
 
     /// Hint writes `A` refused.
@@ -99,7 +99,7 @@ impl Pair {
         self.nodes[self.a]
             .node
             .coord_cache_mut()
-            .insert_verified(b, before.clone(), wall_ms());
+            .insert_verified(b, before.clone(), route_now());
         assert_eq!(
             self.held_at_a(),
             (before, true),
@@ -263,9 +263,9 @@ async fn a_hint_from_anyone_but_the_session_peer_still_leaves_a_verified_entry_i
     let now = TreeCoordinate::from_addrs(p.b_now()).unwrap();
     let placed = p.nodes[p.a]
         .node
-        .insert_coord_hint(b, now, wall_ms(), crate::cache::Funding::Uncharged)
+        .insert_coord_hint(b, now, route_now(), fips_core::cache::Funding::Uncharged)
         .expect("same root");
-    assert_eq!(placed.outcome, crate::cache::HintOutcome::Rejected);
+    assert_eq!(placed.outcome, fips_core::cache::HintOutcome::Rejected);
     assert_eq!(
         p.held_at_a(),
         (p.b_before(), true),
@@ -453,7 +453,7 @@ async fn after_the_destination_moves_under_another_parent_its_authenticated_warm
     nodes[a]
         .node
         .coord_cache_mut()
-        .insert_verified(d_addr, former, wall_ms());
+        .insert_verified(d_addr, former, route_now());
 
     // D moves: it links to P2, then drops P1.
     initiate_handshake(&mut nodes, d, p2).await;
@@ -483,7 +483,7 @@ async fn after_the_destination_moves_under_another_parent_its_authenticated_warm
         .node
         .coord_cache()
         .get_entry(&d_addr)
-        .map(|e| (path(e.coords()), e.is_verified(wall_ms())));
+        .map(|e| (path(e.coords()), e.is_verified(route_now())));
     assert_eq!(
         held,
         Some((vec![d_addr, p1_addr, a_addr], true)),

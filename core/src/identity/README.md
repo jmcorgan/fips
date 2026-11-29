@@ -8,17 +8,16 @@ node address derived from a Nostr public key; the node's IPv6 address
 and the 15-byte node prefix it carries; a remote peer's identity; the authentication challenge and response;
 and the NIP-19 npub and nsec encodings.
 
-The root crate re-exports the types, the encodings and `init_secp`
-under `fips::identity`, next to the deprecated `FipsAddress` alias it
-keeps; it does not re-export `secp` or `sha256`, and re-exports
-`ErasingKeypair` only as `pub(crate)`. It does not re-export `PeerKey`
-or `NodePrefix` under `fips::identity`; the rekey machine names it as
-`proto::rekey::PeerKey`, and the root crate's IPv6 adapter imports it
-from here for its own link. `Identity` and `AuthChallenge` take the
-host's entropy source as a type parameter; the root crate fixes it with
-type aliases at the same paths,
-`fips::identity::Identity = Identity<OsEntropy>` and likewise
-`AuthChallenge`, where `OsEntropy` is `rand`'s thread-local generator.
+The root crate and its library users name the types, the encodings and
+`init_secp` by their paths here, `fips_core::identity::...`; the root
+re-exports none of them, and brings in `ErasingKeypair` only as
+`pub(crate)`. The rekey machine names `PeerKey` as
+`proto::rekey::PeerKey`, and the root crate's IPv6 adapter imports
+`NodePrefix` from here for its own link. `Identity` and `AuthChallenge`
+take the host's entropy source as a type parameter; the root crate fixes
+it with type aliases, `fips::identity::Identity = Identity<OsEntropy>`
+and likewise `AuthChallenge`, where `OsEntropy` is `rand`'s thread-local
+generator.
 
 ## Three identifiers from one key
 
@@ -119,7 +118,7 @@ algebraic structure.
   `Identity::generate` panic on an invalid secret key.
 - **Public but hidden.** `secp`, `sha256` and `ErasingKeypair` are
   `pub` and `#[doc(hidden)]`, because they are not part of the crate's
-  interface. The root crate re-exports `ErasingKeypair` as `pub(crate)`;
+  interface. The root crate brings in `ErasingKeypair` as `pub(crate)`;
   no crate outside this one names `secp` or `sha256`, so they could be
   narrowed.
 - **`hex_encode` stays private.** It formats `NodeAddr` for display and

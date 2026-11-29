@@ -49,7 +49,8 @@ use crate::transport::framing::read_fmp_packet;
 use crate::transport::tcp::TcpTransport;
 use crate::transport::tcp::stats::TcpStatsSnapshot;
 use crate::transport::udp::UdpTransport;
-use crate::transport::{ConnectionState, PacketTx, TransportHandle, TransportId};
+use crate::transport::{ConnectionState, PacketTx, TransportHandle};
+use fips_core::transport::TransportId;
 use std::net::SocketAddr;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -554,7 +555,7 @@ fn dial_leg(
     let link_id = node.allocate_link_id();
     let mut leg = outbound_leg(link_id, target, now_ms);
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
-    let our_index = crate::utils::index::SessionIndex::new(our_lease.index());
+    let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let noise_msg1 = leg
         .start_handshake(
             node.identity().keypair(),

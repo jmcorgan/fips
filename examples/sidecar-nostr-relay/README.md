@@ -42,6 +42,10 @@ This starts two containers that share a network namespace:
 - **fips** — FIPS daemon + dnsmasq. Owns the namespace, creates `fips0`.
 - **app** — strfry relay + nginx. Joins the namespace via `network_mode: service:fips`.
 
+The shipped `.env` peers the node with the public test node
+`test-us01.fips.network:2121` (alias `vps`) over UDP; see
+[Environment Variables](#environment-variables).
+
 ### 3. Verify
 
 ```bash
@@ -68,7 +72,7 @@ docker exec sidecar-nostr-relay-fips-1 fipsctl show status
 
 Connect from any FIPS-peered client using the node's npub:
 
-```
+```text
 ws://npub1xxxx.fips:80
 ```
 
@@ -92,6 +96,12 @@ This means the app container treats the FIPS mesh as its sole network. Even
 if the application is compromised, it cannot bypass the mesh or communicate
 with the transport layer directly.
 
+The relay itself is open: it accepts events from any mesh peer that reaches
+port 80 at this node's `.fips` name, with no allowlist or write policy.
+strfry listens on loopback only, behind nginx, and its database is capped at
+1 GiB (`relay/strfry.conf`). Add a write policy there before running it
+anywhere others can reach.
+
 ## Architecture
 
 ```text
@@ -99,7 +109,7 @@ with the transport layer directly.
 │ Shared network namespace                          │
 │                                                   │
 │ ┌───────────────┐    ┌──────────────────────────┐ │
-│ │ fips-sidecar  │    │ fips-app                 │ │
+│ │ fips          │    │ app                      │ │
 │ │               │    │                          │ │
 │ │ fips daemon   │    │ your workload            │ │
 │ │ fipsctl       │    │                          │ │
@@ -175,7 +185,7 @@ docker exec sidecar-nostr-relay-app-1 ping6 -c3 npub1xxxx.fips
 docker exec sidecar-nostr-relay-app-1 curl -6 "http://npub1xxxx.fips:8000/"
 
 # Docker bridge is blocked — this should fail:
-docker exec sidecar-nostr-relay-app-1 ping -c1 -W2 172.20.0.13
+docker exec sidecar-nostr-relay-app-1 ping -c1 -W2 172.20.1.1
 
 # Loopback is allowed:
 docker exec sidecar-nostr-relay-app-1 ping -c1 127.0.0.1
@@ -190,7 +200,7 @@ docker exec sidecar-nostr-relay-app-1 ping -c1 127.0.0.1
 | `FIPS_PEER_ADDR` | *(empty)* | Peer's transport address (e.g. `203.0.113.10:2121`) |
 | `FIPS_PEER_ALIAS` | `peer` | Human-readable peer name |
 | `FIPS_UDP_BIND` | `0.0.0.0:2121` | UDP transport bind address |
-| `FIPS_TCP_BIND` | `0.0.0.0:8443` | TCP transport bind address |
+| `FIPS_TCP_BIND` | `0.0.0.0:8443` | TCP transport bind address. `docker-compose.yml` does not pass it to the container, so the entrypoint always uses this default; to change it, add it to the compose file's `environment` and change the `8443:8443` port mapping to match |
 | `FIPS_PEER_TRANSPORT` | `udp` | Peer transport type (`udp` or `tcp`) |
 | `FIPS_TUN_MTU` | `1280` | TUN interface MTU |
 | `FIPS_UDP_MTU` | `1472` | UDP transport MTU (default is Docker bridge IPv4 max). Keep it at `1357` or more, the smallest that carries every IPv6 packet up to 1280 bytes; go lower only on an underlay path that cannot carry 1385-byte IPv4 packets |
@@ -198,6 +208,27 @@ docker exec sidecar-nostr-relay-app-1 ping -c1 127.0.0.1
 | `FIPS_SUBNET` | `172.20.1.0/24` | Docker network subnet |
 | `FIPS_IPV4` | `172.20.1.20` | Sidecar's IPv4 address on the Docker network |
 | `RUST_LOG` | `info` | FIPS log level |
+
+The defaults are the ones `docker-compose.yml` applies when a variable is
+unset. Compose also reads the shipped `.env`, which leaves `FIPS_NSEC`
+empty and sets `FIPS_PEER_NPUB`, `FIPS_PEER_ADDR=test-us01.fips.network:2121`,
+`FIPS_PEER_ALIAS=vps` and `FIPS_PEER_TRANSPORT=udp`, so out of the box the
+node peers with that public test node rather than running standalone. A
+variable set in the shell overrides `.env`.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `Dockerfile` | The `fips` image: builds `fips`, `fipsctl` and `fipstop` from source, then a Debian runtime with dnsmasq (forwarding `.fips` to the daemon), iptables and diagnostic tools |
+| `Dockerfile.dockerignore` | Limits the `../..` build context of `Dockerfile` to what the build needs |
+| `Dockerfile.app` | The `app` image: the strfry binary on Alpine, with nginx proxying port 80 to strfry on `127.0.0.1:7777` |
+| `docker-compose.yml` | The two services, the bridge network and the `relay-data` volume |
+| `docker-compose.external-net.yml` | Override that joins an existing Docker network named by `FIPS_NETWORK` instead of creating one; add it with a second `-f` |
+| `entrypoint.sh` | The `fips` container's entrypoint: writes `/etc/fips/fips.yaml` and the key file `/etc/fips/fips.key` from the environment, applies the iptables rules, starts dnsmasq and runs the daemon |
+| `resolv.conf` | Mounted as `/etc/resolv.conf` in both containers, pointing the resolver at dnsmasq on `127.0.0.1` |
+| `relay/strfry.conf` | strfry's configuration, mounted read-only into the `app` container |
+| `.env` | Default environment for compose (see above) |
 
 ## Troubleshooting
 
@@ -260,7 +291,10 @@ deploy:
 ```
 
 **Multiple peers**: The entrypoint supports a single peer via environment
-variables. For multiple peers, mount a custom `fips.yaml` directly:
+variables. For multiple peers, mount a custom `fips.yaml` directly. Set
+`node.identity.persistent: true` in it: the entrypoint still writes
+`FIPS_NSEC` to `/etc/fips/fips.key`, and the daemon reads the key from there
+only when the config is persistent.
 
 ```yaml
 volumes:

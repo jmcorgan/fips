@@ -21,12 +21,12 @@ use std::collections::{HashMap, HashSet};
 
 use fips_core::proto::path::PathRef;
 
-#[cfg(test)]
-use crate::NodeAddr;
 use crate::node::{AddrKey, Node};
 use crate::proto::settle::join;
 use crate::proto::settle::links::{Pair, Proven};
-use crate::transport::LinkId;
+#[cfg(test)]
+use fips_core::identity::NodeAddr;
+use fips_core::transport::LinkId;
 
 /// `peer-link`: every peer's link is in the link map. The links of the peers
 /// that break it.

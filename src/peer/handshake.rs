@@ -18,13 +18,14 @@
 
 use crate::identity::ErasingKeypair;
 use crate::identity::OsEntropy;
-use crate::noise::{self, NoiseError, NoiseSession};
+use crate::noise;
 use crate::proto::fmp::{ConnectionState, DialMsg2Decision, DialMsg2Reject, LegStamp, NodeProfile};
-use crate::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
-use crate::utils::index::SessionIndex;
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::noise::{NoiseError, NoiseSession};
 use fips_core::proto::fmp::rekey::{Unread, read_final};
 use fips_core::proto::rekey::IndexLease;
+use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
+use fips_core::utils::index::SessionIndex;
 use secp256k1::Keypair;
 
 /// A peer's msg3 as an inbound leg read it: the session it completed, the

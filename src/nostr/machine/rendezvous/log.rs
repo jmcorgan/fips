@@ -153,6 +153,14 @@ pub enum Log {
     UnwrapFailed { error: String },
     /// An inbound signal's sender key has no npub (debug).
     SenderNpubFailed { error: String },
+    /// An offer was dropped because the policy answers only configured
+    /// peers and its sender is not one: at warn with the count of warnings
+    /// held back when `suppressed` is set, else at debug. The npub is
+    /// whole, so an operator can configure the peer from the line.
+    OfferFromStranger {
+        sender_npub: String,
+        suppressed: Option<u64>,
+    },
     /// An offer was dropped at the global offer bound (warn).
     OfferRateLimited { sender_npub: String, limit: usize },
     /// An offer was dropped at its sender's allowance (debug).

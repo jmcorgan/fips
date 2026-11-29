@@ -1,0 +1,126 @@
+# testing/lib
+
+Code the test suites share, and the hermetic tests of that code and of
+`ci-local.sh` itself. The shell files are libraries, sourced rather than
+run; each `*-test.sh` beside them is a test that is run. Nothing here starts
+a container on its own except through a suite that calls it. The parent
+`testing/README.md` ("Shared helpers") describes a few of these in the
+context of the CI pipeline.
+
+## Shell libraries
+
+- `image-build.sh`: the one most suites source. `CI_LABELS`, the generic
+  and run labels every container, network, volume and per-run image must
+  carry; `dump_output` and `run_quiet`, which keep a command quiet on
+  success and print everything it said on failure; `build_inline`, a build
+  from a Dockerfile on stdin; `retry_build`, which runs a whole image build
+  again after a registry or mirror failure, within the time
+  `FIPS_CI_DEADLINE` leaves (`budget_allows_retry`); `within_budget`, which
+  bounds a network step with no bound of its own, such as a `docker pull`,
+  by that time; `budget_fail_line`, the RPM suite's FAIL line for a setup
+  step the budget may have stopped; `shared_tmpdir`, the
+  temporary directory a `docker run -v` source must be made with (under a
+  private `/tmp` the Docker daemon cannot see a `mktemp -d` path); and
+  `CI_BUILD_PROXY`, by sourcing `build-proxy.sh`.
+- `build-proxy.sh`: `CI_BUILD_PROXY`, an array of `docker build`
+  arguments carrying `FIPS_CI_APT_PROXY` as the `http_proxy` build
+  argument, or empty. Never exported and never given to `docker run`.
+- `docker-run.sh`: `run_container`, a detached `docker run` with
+  `CI_LABELS` that retries a start the daemon refuses (three attempts, 2 s
+  apart) and reports a start that never succeeds as an `INFRASTRUCTURE:`
+  line. Source `image-build.sh` first.
+- `systemd-container.sh`: `SYSTEMD_CAPS`, the flags that let a systemd
+  container boot without `--privileged` (its header gives the reason for
+  each), `systemd_state`, and `check_isolation`, which reports through the
+  calling suite's own `pass` and `fail`.
+- `systemd-scenario.sh`: the container plumbing of the two package install
+  suites, `deb-install` and `rpm-install`: `build_image`,
+  `start_systemd_container_with_tun`, `wait_for_systemd`, `start_unit`,
+  `start_unit_queued`, `wait_for_service_active`, `cexec` and others, each
+  bounded by a timeout the suite defines (`BOOT_TIMEOUT`,
+  `UNIT_START_TIMEOUT`, `EXEC_TIMEOUT` and so on).
+- `wait-converge.sh`: `wait_for_peers` (a floor on a container's peer
+  count; a floor of 0 is refused) and `wait_until_connected` (polls a
+  suite's ping function until it reports full connectivity, stalls, or runs
+  out of time, and sets `CONVERGE_OUTCOME` and its companions). It reads the
+  clock only through `converge_now` and waits only through
+  `converge_sleep`, which is what lets its test run on a fake clock.
+- `relay-verdict.sh`: for the NAT lab's strfry relay, which crashes on its
+  own when two clients first connect together: `relay_lab_start` (starts
+  the lab and retries once if the relay faulted in its start window),
+  `relay_start_gate`, `relay_verdict` and `relay_log` for a failure dump,
+  and `assert_relay`, the last check of a passing run, which fails it if the
+  relay restarted.
+- `test-verdict.sh`: `test_bins`, `verdict` and `lane_decision`, which
+  classify one library test run in its own process by where it failed
+  (`defect:`, `precondition:`, unmarked, timeout, no run). Sourced by
+  `../known-defect-lane.sh` and `../mutations/run.sh`.
+- `tool-hint.sh`: `tool_hint <tool>`, one line naming the package that
+  provides a tool a guard found missing, on Debian and Ubuntu, Fedora and
+  Arch. The guards source it only inside their missing-tool branch and only
+  when it is readable.
+
+## Python
+
+- `__init__.py`: empty; it makes `lib` importable as a package by code
+  that puts `testing/` on `sys.path` (the chaos simulator does).
+- `derive_keys.py`: the deterministic test identity for a mesh name and a
+  node name, `nsec = sha256(mesh "|" node)` and its npub, in pure Python.
+  Run as a script by the config generators (`static`, `nat`,
+  `medium-change`, `interop`, the Tor suites, `mdns`, `native-api`), which
+  read its `nsec=` and `npub=` lines; imported by the chaos simulator.
+- `log_analysis.py`: parses the daemons' tracing output and counts panics,
+  errors, sessions, parent switches and the rest. Imported by
+  `../chaos/sim/logs.py`; also a command, `python3 -m lib.log_analysis`
+  from `testing/`, that exits 2 when it finds a panic.
+- `nostr-publish.py`: signs Nostr events with fresh keys and publishes them
+  to one relay, standard library only. The NAT lab feeds it to a container
+  on stdin (`nat-test.sh`'s lan scenario, `nostr-open-discovery-test.sh`).
+  Exit 0 when every event was accepted, 3 when one was not, 2 when the
+  WebSocket handshake failed.
+- `load-annotate.py`: reads `ci-local.sh`'s load log and labels each failed
+  suite `LOAD-DEGRADED`, `not load-degraded` or `load unknown`. Context for a
+  reader of a red; it changes no verdict.
+
+## Tests
+
+Each is hermetic (stand-ins for `docker`, `sleep`, cargo or the clock, no
+containers) and takes seconds or less.
+
+| Test | What it tests | Run by |
+| ---- | ------------- | ------ |
+| `wait-converge-test.sh` | `wait_until_connected`, on a fake clock, and once on the real one | both CI runners' guards |
+| `relay-verdict-test.sh` | `relay_lab_start`, `relay_start_gate` and `assert_relay` | both CI runners' guards |
+| `docker-run-test.sh` | `run_container` | both CI runners' guards |
+| `ci-args-test.sh` | `ci-local.sh`'s option parsing, `--tier`, `--plan` and `--part` | both CI runners' guards |
+| `ci-plan-test.sh` | `ci-local.sh`'s check that a green tier run records exactly its plan | both CI runners' guards |
+| `ci-parity-test.sh` | `../check-ci-parity.sh`, by planting each kind of divergence in a scratch copy | both CI runners' guards |
+| `test-verdict-test.sh` | `verdict` and `lane_decision` on captured libtest output | `../known-defect-lane.sh`'s self-check |
+| `agreement-break-test.sh` | the judge of `../chaos/agreement-break.sh`, on planted result directories | by hand; no CI step runs it |
+
+"Both CI runners" is a guard of `ci-local.sh` and a step of GitHub CI's
+ci-parity job. `../check-shellcheck.sh` lints `test-verdict.sh`,
+`test-verdict-test.sh`, `agreement-break-test.sh` and `tool-hint.sh`.
+
+## Rules for changing it
+
+- The suites source these files by a path relative to their own
+  directory (`$SCRIPT_DIR/../lib/...`, or deeper), so a library moved or
+  renamed breaks every caller; `grep -rn 'lib/<name>' testing packaging
+  .github` finds them. `image-build.sh` is also sourced by
+  `packaging/debian/build-deb-container.sh` and
+  `packaging/rpm/build-rpm-container.sh`.
+- `../check-ci-labels.py` resolves `CI_LABELS` and other label variables
+  from the `*.sh` files directly in this directory, and fails a docker
+  command that creates a container, network or volume without the run
+  label. A label defined in a deeper directory here is not found.
+- A docker command that `run_container` makes carries its labels itself,
+  not from `"$@"`, because the labels check reads only the line holding the
+  docker command.
+- `systemd-scenario.sh` is kept apart from `systemd-container.sh` on
+  purpose: `dns-resolver` and `tarball-install` source the latter and define
+  functions of the same names that differ, which these would silently
+  shadow.
+- `../chaos/veth-host-test.sh` copies this whole directory into its
+  scratch tree, so a file here is visible to that test's copy of the
+  simulator.

@@ -1,9 +1,9 @@
 # core/src/utils
 
 Small shared value types that the protocol cores name and that belong to
-no one protocol. It mirrors the root crate's `utils` module, so an item
-moved here keeps its path: `crate::utils::index::SessionIndex` resolves
-the same way in both crates.
+no one protocol. It mirrors the root crate's `utils` module: an item
+moved here keeps its path under this crate, and the root crate names it
+as `fips_core::utils::...`.
 
 ## Files
 
@@ -28,8 +28,8 @@ the same way in both crates.
   draws the values itself, and the set is touched per handshake and
   teardown, not per packet), and `IndexError`. There is one allocator
   per node, so an index is unique across the node, not per transport.
-  The root crate re-exports all three under `utils::index`, with
-  `IndexAllocator` an alias over its `OsEntropy`.
+  The root crate's `utils::index::IndexAllocator` is an alias over its
+  `OsEntropy`; it names the other two by their paths here.
 - `onlink.rs`: `OnLinkPrefixes`, the address prefixes of this node's
   own interfaces (address, prefix length and, when known, interface
   index), and the questions asked of them: whether an address is on one
@@ -38,8 +38,7 @@ the same way in both crates.
   IPv4, and a zero prefix length is discarded and counted. Beside it,
   `read_suspect`, which says whether a read produced a set that cannot
   be trusted. Reading the set from the system needs `getifaddrs`, so
-  that stays in the root crate as `utils::onlink::read_system`, which
-  re-exports both items at their old path.
+  that stays in the root crate as `utils::onlink::read_system`.
 - `tests/`: the unit tests for the files here; its README describes it.
 
 ## Invariants

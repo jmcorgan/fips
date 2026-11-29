@@ -39,8 +39,9 @@ use super::spanning_tree::{
 use super::*;
 use crate::config::TcpConfig;
 use crate::proto::link::LinkMessageType;
+use crate::transport::TransportHandle;
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{TransportHandle, TransportId};
+use fips_core::transport::TransportId;
 
 /// How far a test backdates a session to stand for one on an aged link:
 /// just past FMP's 30 s link age, which a link inherits from its session

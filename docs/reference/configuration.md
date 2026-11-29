@@ -39,20 +39,26 @@ deployments override specific values in `./fips.yaml`.
 
 On macOS and FreeBSD both directories are probed: `/etc/fips` first,
 then `/usr/local/etc/fips`, so the packaged file wins over a leftover
-`/etc/fips` copy from an earlier install. Windows likewise probes
-`\etc\fips` on the current drive, then `C:\ProgramData\fips`, which is
-the only directory the Windows service reads. The `\etc\fips` probe is
-deprecated: any local user can create that file, so the daemon warns when
-it loads a config from there, and from v0.6.0 the search no longer looks
-there. Move the settings you need into `C:\ProgramData\fips\fips.yaml`.
+`/etc/fips` copy from an earlier install. Windows probes only
+`C:\ProgramData\fips`, the directory the Windows service reads. Releases
+before v0.6.0 also probed `\etc\fips` on the current drive, where any
+local user can create files; nothing there is read now, and the daemon
+warns at start about a `fips.yaml`, `fips.key`, `peers.allow` or
+`peers.deny` it finds there. Move the settings you need into
+`C:\ProgramData\fips\fips.yaml`.
 
-On Unix, a daemon or gateway running as root without `-c` still reads
-priorities 2 to 4: root's user config, `~/.fips.yaml` and `./fips.yaml`
-in whatever directory it was started from. Another account may be able to
-write those files, so it logs a warning naming each one it read. The
-warning is logged at ERROR, so `node.log_level` set in one of those files
-cannot hide it. The packaged services pass `-c` and are not affected. To
-start a root node by hand, pass `-c` with the config file to use.
+On Unix, a daemon or gateway running as root without `-c` reads only
+priority 1, the system config. It never reads priorities 2 to 4 (root's
+user config, `~/.fips.yaml` and `./fips.yaml` in whatever directory it was
+started from), since another account may be able to write those files,
+and names each one it finds in a warning saying it was not read. It
+refuses to start when a config file at priority 1 is not owned by
+root, naming the file and its owner, or when it is group- or
+world-writable, naming the file and its mode (`chmod 600` or `chmod 640`
+fixes it). A symlink there is judged by the file it points to. The
+packaged services pass `-c` and are not affected. To start a root node
+by hand from another file, pass `-c` with the config file to use; it is
+read as given.
 
 ### CLI Option
 
@@ -65,12 +71,11 @@ When `-c` is specified, only that file is loaded (search paths are skipped).
 ### Empty Configuration
 
 `fips` refuses to start when the configuration it loaded configures nothing:
-no `node.identity.nsec`, `node.identity.persistent` off, no `transports`, no
-`peers` and no `gateway` section. With `-c` the check applies to that file;
+`node.identity.persistent` off, no `transports`, no `peers` and no `gateway`
+section. With `-c` the check applies to that file;
 without it, to the files found on the search path merged together. Such a
 config is almost always one emptied or truncated by accident, and starting on
-it would run an ephemeral node with nothing to talk over, moving an existing
-`fips.key` aside to `fips.key.unused` on the way. The check covers a file
+it would run an ephemeral node with nothing to talk over. The check covers a file
 that is empty or holds only comments, a byte-order mark, document markers,
 `{}` or an empty `node:` section, and also one that sets only other settings,
 such as `node.log_level`, which no node can start on without a transport.
@@ -148,21 +153,32 @@ handle infrastructure concerns only.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `node.identity.nsec` | string | *(none)* | Secret key in nsec (bech32) or hex format. If omitted, behavior depends on `persistent`. |
 | `node.identity.persistent` | bool | `false` | Persist identity across restarts via key file. |
 
-Identity resolution follows a three-tier priority:
+The config never holds the node's key. Identity resolution:
 
-1. **Explicit `nsec`** in config — always used when present, regardless of `persistent`
-2. **Persistent key file** — when `persistent: true` and no `nsec`, loads from `fips.key`
-   adjacent to the config file; if no key file exists, generates a new keypair and saves it
-3. **Ephemeral** — when `persistent: false` (default) and no `nsec`, generates a fresh
-   keypair on each start
+1. **Persistent key file**: when `persistent: true`, the key is loaded from
+   `fips.key` adjacent to the config file; if no key file exists, a new keypair
+   is generated and saved there
+2. **Ephemeral**: when `persistent: false` (default), a fresh keypair is
+   generated on each start
+
+`node.identity.nsec` was removed in v0.6.0. A config file that still sets it
+is refused at start, by `fips` and by `fips-gateway`, with an error naming
+the file and the key file the key belongs in. To migrate, put the key alone
+on one line in `fips.key` beside the config, mode 0600, set
+`node.identity.persistent: true`, and delete the `nsec` line. A null
+`nsec:` set no key and is still accepted.
 
 `fips.pub` (mode 0644) is written adjacent to the highest-priority config file
 on every start. `fips.key` (mode 0600) is written only in persistent mode. In
-ephemeral mode a `fips.key` found at startup is moved aside to
-`fips.key.unused` with a warning.
+ephemeral mode a `fips.key` found at startup refuses the start, naming its
+path and `node.identity.persistent`, and is left as it is: running ephemeral
+beside it would silently give the node a new identity. Set
+`node.identity.persistent: true` to use the key, or move the file away to run
+ephemeral. Releases before v0.6.0 moved such a key aside to
+`fips.key.unused` instead; a persistent start that finds one there, and no
+`fips.key`, still warns and names the npub it holds.
 
 ### General
 
@@ -426,7 +442,9 @@ endpoint adverts (`fips-overlay-v1`), consumes advert-derived endpoint
 fallbacks for configured peers, and can optionally discover non-configured
 peers (`policy: open`). `udp:nat` remains the trigger for NAT traversal
 offer/answer + punch-through, after which the established UDP socket is handed
-into the normal FIPS transport/session stack.
+into the normal FIPS transport/session stack. Unless the policy is `open`, a
+node answers a traversal offer only from a configured peer that uses Nostr
+traversal (see `node.rendezvous.nostr.policy`).
 Inbox-relay discovery falls back to the local DM relay list if remote relay
 metadata cannot be fetched.
 The Nostr discovery runtime is compiled into every build of the crate; it
@@ -436,7 +454,7 @@ inert otherwise.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `node.rendezvous.nostr.enabled` | bool | `false` | Enable Nostr-mediated overlay discovery |
-| `node.rendezvous.nostr.policy` | string | `"configured_only"` | Advert discovery policy: `disabled`, `configured_only`, `open`. It governs how adverts are used, not inbound traversal offers: under every policy, while Nostr is enabled and the node is below `node.limits.max_peers`, the node answers a traversal offer from any npub and, if the hole punch succeeds, dials the offerer over the punched socket, subject to `max_peers` again and the peer ACL (see `transports.udp.accept_connections`) |
+| `node.rendezvous.nostr.policy` | string | `"configured_only"` | Discovery and offer policy: `disabled`, `configured_only`, `open`. For adverts, `disabled` uses none, `configured_only` uses those of peers configured with `via_nostr: true`, and `open` also discovers peers that are not configured. For inbound traversal offers, `configured_only` and `disabled` answer only the configured peers that use Nostr traversal (`via_nostr: true`, or an address with `transport: udp` and `addr: "nat"`); an offer from any other npub is dropped before it is answered or punched, with a warning at most once a minute naming the sender. `open` answers an offer from any npub. In every case the node answers only while Nostr is enabled and it is below `node.limits.max_peers`, and after a successful hole punch it dials the offerer over the punched socket, subject to `max_peers` again and the peer ACL (see `transports.udp.accept_connections`). Nostr traversal therefore needs both nodes to configure each other, or the answering node to run `open` |
 | `node.rendezvous.nostr.open_discovery_max_pending` | usize | `64` | Max open-discovery peers queued in outbound retry/connection state at once |
 | `node.rendezvous.nostr.max_concurrent_incoming_offers` | usize | `16` | Max concurrent inbound traversal offers processed at once (rate limit against offer spam). At least 16: a smaller value is raised to 16, with a warning at start |
 | `node.rendezvous.nostr.max_concurrent_offers_per_npub` | usize | `4` | Max concurrent inbound traversal offers accepted from any one sender npub, so a single identity cannot hold the whole pool. Sits inside `max_concurrent_incoming_offers`, which stays the outer bound; a larger value is inert. At least 4: a smaller value, 0 included, is raised to 4, with a warning at start |
@@ -869,7 +887,7 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 | `transports.udp.external_addr` | string | *(none)* | Explicit advertise-as override. Bare IP (`"203.0.113.45"` — bind port is appended) or full `host:port`. Takes precedence over the bound address and STUN autodiscovery. Useful when the public IP isn't on a local interface (cloud 1:1 NAT, EIP) or to skip STUN for a deterministic value. |
 | `transports.udp.interface` | string | *(none)* | Bind the socket to one interface (e.g. `en0`), making this instance one path. Two instances bound to two interfaces give a peer reachable over both two paths. **Linux** binds both directions (`SO_BINDTODEVICE`); a non-root embedder on a kernel before 5.7 needs `CAP_NET_RAW` (the packaged service runs as root). **macOS** binds egress only (`IP_BOUND_IF`): inbound on a wildcard `bind_addr` still arrives from any interface, so a bound instance also receives frames that arrived on another NIC (filtering by `IP_RECVIF` is planned). **Android, iOS and every other platform**: unsupported; naming an interface fails at start. The name must be 1 to 15 bytes with no `/`, whitespace or control characters; this is checked when the config is loaded. The interface must exist when the daemon starts: unlike an Ethernet transport, an interface-bound UDP instance is not retried when its interface appears later, and it gets no presence or carrier signal while running. |
 | `transports.udp.outbound_only` | bool | `false` | Pure-client posture. When `true`, the transport binds to `0.0.0.0:0` (kernel-assigned ephemeral port) regardless of `bind_addr`, refuses inbound handshake msg1, and is never advertised on Nostr regardless of `advertise_on_nostr`. |
-| `transports.udp.accept_connections` | bool | `true` | Accept inbound handshake msg1 from new peers. Combine with `outbound_only: false` and `accept_connections: false` (plus `auto_connect` on peer entries) for a node that initiates outbound links but rejects fresh inbound handshakes. The handshake handler carves out msg1 from peers already established on this transport so rekey continues to work. This flag does not stop a link made through an inbound Nostr traversal offer: after the hole punch the node dials the offerer itself, so the handshake is outbound. Only the peer ACL refuses such a peer: list it in `peers.deny`, or put `ALL` in `peers.deny` to admit only the peers in `peers.allow`. |
+| `transports.udp.accept_connections` | bool | `true` | Accept inbound handshake msg1 from new peers. Combine with `outbound_only: false` and `accept_connections: false` (plus `auto_connect` on peer entries) for a node that initiates outbound links but rejects fresh inbound handshakes. The handshake handler carves out msg1 from peers already established on this transport so rekey continues to work. This flag does not stop a link made through an inbound Nostr traversal offer: after the hole punch the node dials the offerer itself, so the handshake is outbound. Which offers are answered at all is set by `node.rendezvous.nostr.policy` (under the default `configured_only`, only configured peers that use Nostr traversal); of the offers answered, only the peer ACL refuses the peer: list it in `peers.deny`, or put `ALL` in `peers.deny` to admit only the peers in `peers.allow`. |
 
 ### Ethernet (`transports.ethernet.*`)
 
@@ -1400,12 +1418,13 @@ gateway:
 
 ## Minimal Example
 
-A typical node configuration enabling TUN, DNS, and a single peer:
+A typical node configuration enabling TUN, DNS, and a single peer. Its key
+is in `fips.key` beside the config:
 
 ```yaml
 node:
   identity:
-    nsec: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    persistent: true
 
 tun:
   enabled: true
@@ -1439,7 +1458,7 @@ neighbor beacons:
 ```yaml
 node:
   identity:
-    nsec: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+    persistent: true
 
 tun:
   enabled: true
@@ -1474,7 +1493,7 @@ only the relevant sections:
 ```yaml
 node:
   identity:
-    nsec: "..."
+    persistent: true
   limits:
     max_peers: 64
   retry:
@@ -1538,7 +1557,6 @@ The full YAML structure with all defaults:
 ```yaml
 node:
   identity:
-    nsec: null                       # secret key in nsec or hex (null = depends on persistent)
     persistent: false                # true = load/save fips.key; false = ephemeral each start
   disable_routing: false
   leaf_only: false

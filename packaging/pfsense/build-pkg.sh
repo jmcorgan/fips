@@ -451,8 +451,9 @@ grep -Fqx '  bind_addr: "127.0.0.1"' "${WORK}/fips.yaml" || {
     exit 1
 }
 
-# fips.yaml may hold a node private key (nsec:), so it is never
-# world-readable — 0600, like the Debian, macOS and FreeBSD packages.
+# A fips.yaml written for a release before v0.6.0 may still hold a node
+# private key (nsec:), so it is never world-readable: 0600, like the Debian,
+# macOS and FreeBSD packages.
 install -m 0600 "${WORK}/fips.yaml" "$STAGED_CONFIG"
 
 install -m 0644 "${PROJECT_ROOT}/packaging/common/hosts" \
@@ -506,8 +507,9 @@ scripts: {
 # Control-socket access group: fips.sh creates /var/run/fips as
 # root:fips 0750, so members can use fipsctl/fipstop without root.
 $(pkg_group_script)
-# Install-if-absent config. fips.yaml may hold a node private key
-# (nsec:), so it is 0600; FreeBSD has no "root" group, wheel is gid 0.
+# Install-if-absent config. An older fips.yaml may still hold a node
+# private key (nsec:), so it is 0600; FreeBSD has no "root" group, wheel is
+# gid 0.
 $(pkg_sample_seed_script fips.yaml:0600 hosts:0644 fips.conf:0644)
 # pkg upgrade runs the old package's pre-deinstall, which stops the
 # daemon and leaves this marker if it had been running. Bring it back up

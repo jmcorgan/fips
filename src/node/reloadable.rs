@@ -360,7 +360,7 @@ mod tests {
             None,
             "file entry removed at runtime stays removed"
         );
-        let x_addr = *crate::PeerIdentity::from_npub(&x.npub())
+        let x_addr = *fips_core::identity::PeerIdentity::from_npub(&x.npub())
             .unwrap()
             .node_addr();
         assert_eq!(

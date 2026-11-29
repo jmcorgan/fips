@@ -1,6 +1,7 @@
 target/
 .git/
 .github/
+!.github/scripts/install-nak.sh
 testing/
 examples/
 !examples/sidecar-nostr-relay/

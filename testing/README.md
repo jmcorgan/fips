@@ -12,11 +12,18 @@ connectivity tests (ping, iperf), and network impairment (netem).
 Useful for deterministic debugging and validating specific topology
 configurations.
 
-| Topology    | Nodes | Transport | Description                      |
-| ----------- | ----- | --------- | -------------------------------- |
-| mesh        | 5     | UDP       | Sparse mesh, 6 links, multi-hop  |
-| chain       | 5     | UDP       | Linear chain, max 4-hop paths    |
-| rekey       | 5     | UDP       | Rekey integration test topology  |
+| Topology            | Nodes | Transport | Description                                        |
+| ------------------- | ----- | --------- | -------------------------------------------------- |
+| mesh                | 5     | UDP       | Sparse mesh, 6 links, multi-hop                    |
+| chain               | 5     | UDP       | Linear chain, max 4-hop paths                      |
+| gateway             | 3     | UDP       | `fips-gateway` node with a LAN client, two targets |
+| mixed-profile       | 4     | UDP       | Full, non-routing and leaf node profiles           |
+| rekey               | 5     | UDP       | Rekey integration test topology                    |
+| rekey-accept-off    | 5     | UDP       | Rekey, node b with `accept_connections: false`     |
+| rekey-outbound-only | 5     | UDP       | Rekey, node b with `udp.outbound_only: true`       |
+
+[`static/configs/topologies/`](static/configs/topologies/) has one file per
+topology and its own README.
 
 ### [tor/](tor/) -- Tor Transport Integration
 
@@ -51,7 +58,7 @@ link. The same lab runs `stun-faults` in every run, and
 Automated network testing with configurable node counts, topology
 algorithms (random geometric, Erdos-Renyi, chain, explicit), and fault
 injection (netem mutation, link flaps, traffic generation, node churn,
-scheduled steps). 19 scenarios covering general stress and node churn,
+scheduled steps). 20 scenario files covering general stress and node churn,
 discovery over sparse topologies, spanning-tree and bloom-propagation
 regression, transport-specific validation (UDP, TCP, Ethernet),
 ECN/congestion testing, and multipath: two paths between a pair of
@@ -137,6 +144,14 @@ Checks the experimental native datagram API: a client process opens a
 flow to a remote pubkey over a Unix socket, receives a file descriptor,
 and exchanges datagrams on it with no TUN device and no IPv6 emulation.
 
+### [mdns/](mdns/) -- mDNS LAN Discovery
+
+Two daemons in separate containers on one Docker bridge, with LAN
+rendezvous on, Nostr off and no configured peers, so they can find each
+other only through the mDNS advert one multicasts and the other browses
+for. Passes when each lists the other as a peer at its address on that
+bridge. Part of both CI runners as `mdns`.
+
 ### [medium-change/](medium-change/) -- Transport-Medium Change
 
 A multi-homed node whose default route moves between two live access paths
@@ -206,22 +221,29 @@ whole setup also runs inside one network budget, `DNF_BUDGET` (1800 s by
 default; the GitHub job sets 1800 s under a 40-minute step, `ci-local.sh` 1200
 s under its 1800 s limit). The clock starts at the first step that reaches a
 mirror and is handed down as `FIPS_CI_DEADLINE`: every attempt is bounded by
-the time left, no retry starts that cannot finish, and a setup that runs out
-fails with a line naming the step and the budget, above dnf-bounded's report
-of the mirrors, while the CI step still has time to report it. The image
-build receives the deadline as a build secret, so it does not change the
-image's cache key.
+the time left, the packaging image's pull included, no retry starts that
+cannot finish, and a setup that runs out, or stops with under 50 s left, when
+a refused retry may have stopped it, fails with a line naming the step and
+the budget, below dnf-bounded's report of the mirrors, while the CI step
+still has time to report it. A failure that is not the network's keeps its
+own exit status. The image build receives the deadline as a build secret, so
+it does not change the image's cache key, and reports a repository whose
+metadata the seed it starts from does not hold.
 
 A retry after a repository's metadata failed to load leaves out the mirror
-that served it: dnf 4 does not move on to another mirror when `repomd.xml`
-fails to parse, so without that one broken mirror at the top of the list fails
-every attempt within seconds. dnf-bounded fetches the repository's mirror list
-inside the budget, drops every mirror that has failed for it, and points the
-remaining attempts at the rest; a repository it cannot do that for (a metalink,
-or a list it cannot fetch) is retried as it is, and its report says why.
-`budget-test.sh` tests the budget and the mirror exclusion with dnf stubbed, in
-about forty seconds. Both CI runners run it: GitHub's ci-parity job, and
-`ci-local.sh` just before rpm-install, at tier 2 and up.
+that served it, for every repository: dnf 4 does not move on to another mirror
+when `repomd.xml` fails to parse, so without that one broken mirror at the top
+of the list fails every attempt within seconds, and a mirror serving empty
+metadata for one repository does for the others, so leaving it out of one at a
+time spent an attempt on each. dnf-bounded fetches each repository's mirror
+list once, inside the budget, drops every mirror that has failed so far, and
+points the remaining attempts at the rest; a repository it cannot do that for
+(a metalink, or a list it cannot fetch) is retried as it is, and for the one
+that failed its report says why. `budget-test.sh` tests the budget, the mirror
+exclusion, the cache copy-back's failure path, the seed check and the pull's
+bound with dnf and docker stubbed, in under a minute. Both CI runners run it:
+GitHub's ci-parity job, and `ci-local.sh` just before rpm-install, at tier 2
+and up.
 
 ### [boringtun/](boringtun/) -- WireGuard Throughput Baseline
 
@@ -308,6 +330,56 @@ fixtures are in [nostr-machine/](nostr-machine/). The root `clippy.toml` bans
 the `nostr` items that read the clock or the OS random source, and
 [nostr-ban/](nostr-ban/) checks, after the clippy stages of both runners,
 that every entry of that ban still draws an error.
+Another, [check-readmes.py](check-readmes.py) (`readmes`), fails when a
+directory committed at HEAD has no `README.md`, or has one that is empty or
+not a regular file. Its exemptions are listed in the script with their
+reasons; an exempt directory that holds a `README.md` fails, and so does an
+exemption naming a directory that no longer exists.
+
+### Other guards and checks at this level
+
+These top-level scripts are guards that both runners run: local CI
+records each under the name given, and GitHub CI runs each as a step of
+its `ci-parity` job. Each script's header states exactly what it reads and
+what it cannot see.
+
+| Script | What it checks | Local result |
+| --- | --- | --- |
+| `check-action-pins.sh` | Every third-party action a workflow uses is pinned to a 40-character commit SHA with its tag in a trailing comment. | `action-pins` |
+| `check-comment-refs.sh` | No committed comment or document names a private planning identifier or plan vocabulary, and no comment in `src/` or `core/src/` cites a `*.md` path missing from the tree. | `comment-refs` |
+| `check-portable-atomics.py` | Non-test code in `src/` and `core/src/` uses no std `AtomicU64` or `AtomicI64`, which 32-bit MIPS lacks (`portable_atomic` instead). | `portable-atomics` |
+| `check-mount-tmpdir.py` | No bare `mktemp` result becomes a `docker run` bind-mount source; `shared_tmpdir` in `lib/image-build.sh` is the way to make one. | `mount-tmpdir` |
+| `check-ci-labels.py` | Every container, network, volume and image a CI script creates carries the run label beside the generic CI label. | `ci-labels` |
+| `check-log-strings.py` | Every daemon log string a test matches on still occurs in `src/` or `core/src/`, apart from an allow-list with reasons. | `log-strings` |
+| `check-trailing-log.py` | A shell function whose exit status a caller tests ends in an explicit `return`, not a logging call. | `trailing-log` |
+| `check-chaos-schedule.py` | A chaos scenario's seeded draws do not change with Python's string hash seed. | `sim-schedule` |
+| `check-package-versions.sh` | The package workflows' version steps, run from their own text, give a release candidate a `~` version that dpkg and opkg sort below the release. | `package-versions` |
+| `check-node-test-groups.py` | The one-at-a-time nextest groups in `.config/nextest.toml` hold every node test module that opens a real socket and every test that takes `lock_large_network_test()`. Its fixtures, which run first, and its exemptions are in [`node-test-groups/`](node-test-groups/). | `node-test-groups` |
+| `check-node-context.sh` | The `Node` struct in `src/node/mod.rs` re-declares no field `NodeContext` holds. Local CI runs it in the build stage. | `node-context-guard` |
+
+Two more checks have fixture directories whose cases run as guards on
+both runners. [`check-nextest-flaky.sh`](check-nextest-flaky.sh) reads
+the `ci` nextest profile's JUnit report after GitHub's unit-test jobs and
+annotates each test that passed only on a retry; it runs only on GitHub,
+and its fixtures are in [`nextest-flaky/`](nextest-flaky/)
+(`nextest-flaky`). [`check-glibc-floor.sh`](check-glibc-floor.sh) fails a
+binary or `.deb` that needs a newer glibc than
+`packaging/build-floor.env` declares; `packaging/debian/build-deb-container.sh`
+runs it on every `.deb` it builds and `package-linux.yml` on the release
+tarball's binaries, and its cases are in [`glibc-floor/`](glibc-floor/)
+(`glibc-floor`).
+
+The rest are run by the package builds, by other workflows, or by hand:
+
+| Script | What it checks | Run by |
+| --- | --- | --- |
+| `build-core-baremetal.sh` | Builds `fips-core` for `thumbv7em-none-eabihf` and `riscv32imac-unknown-none-elf`, where any dependency that links std fails. | GitHub's `core-baremetal` job; local CI's build stage as `core-baremetal` |
+| `check-crate.sh` | The root package would publish to crates.io as `fips-mesh`: metadata limits, a dry-run publish, the size limit and the unit tests from the unpacked crate. | `crate.yml` |
+| `check-deb-depends.sh` | A `.deb`'s Depends match what `dpkg-shlibdeps` derives from its binaries, and its Recommends match `Cargo.toml`. | `packaging/debian/build-deb-container.sh` |
+| `check-deb-revision.sh` | Every binary in a `.deb` carries the commit and dirty flag of the tree it was packaged from. | `packaging/debian/build-in-container.sh` |
+| `check-rpm-floor.sh` | An RPM records no glibc requirement above the floor. | `packaging/rpm/build-rpm-container.sh` |
+| `check-pfsense-pkg.sh` | A built pfSense `.pkg` and the scripts in it. | `package-freebsd.yml` |
+| `repro-tarball-gate.sh` | Builds the systemd install tarball for a ref twice in throwaway worktrees and compares the two byte for byte. | by hand |
 
 ### Tiers (`--tier`, `--plan`)
 
@@ -439,7 +511,10 @@ one; the Dockerfiles carry the same pins literally. The guard
 [`check-base-pins.sh`](check-base-pins.sh) (`base-pins`, every tier, and
 GitHub's ci-parity job) fails on a base without a digest, after showing on
 planted fixtures that it can; `check-base-pins.sh --current` prints each
-pin beside the digest the registry serves now.
+pin beside the digest the registry serves now. It also covers the two
+sidecar examples, `examples/sidecar-nostr-relay/` and
+`examples/sidecar-nostr-mixnet-relay/`, including the default of an `ARG`
+a `FROM` takes its image from: users build those as published.
 
 ### An apt proxy for image builds (`FIPS_CI_APT_PROXY`)
 
@@ -844,8 +919,12 @@ resources to it, so two simultaneous runs on the same host (for example,
 one per git worktree, or an operator testing by hand while CI is in
 flight) never collide:
 
-- **Compose projects** are named `fipsci_<run-id>_<suite>`, so
-  container, network, and volume names are all prefixed per run.
+- **Compose projects** are named `fipsci_<run-id>_<suite>`, so the
+  networks and volumes compose creates are prefixed per run. Docker
+  container names are global and a compose project does not scope them,
+  so the suite compose files append `FIPS_CI_NAME_SUFFIX` (`-<run-id>`)
+  to every explicit `container_name`, and the suite scripts append it
+  wherever they address a container by name.
 - **Build images** are tagged `fips-test:<run-id>` and
   `fips-test-app:<run-id>`, exported as `FIPS_TEST_IMAGE` /
   `FIPS_TEST_APP_IMAGE`, and **every** compose file and suite script reads
@@ -884,11 +963,13 @@ flight) never collide:
   [`chaos/agreement-break.sh`](chaos/agreement-break.sh) builds it, copies
   the run's build context with that one binary replaced, and tags the image
   `$FIPS_TEST_IMAGE-break`, the run's own, removing it when it ends.
-- Each parallel chaos child gets a unique, non-overlapping `/24` in
-  `10.30.x` (via the sim `--subnet` override). `10.30.x` sits outside
-  Docker's default address pool and the fixed-subnet suites' `172.x`
-  ranges, so neither a sibling chaos child nor an auto-assigned network
-  can swallow a pinned subnet.
+- Each chaos child's simulation claims a free `/24` in `10.30.0.0/16`
+  itself ([`chaos/sim/netclaim.py`](chaos/sim/netclaim.py)): it tries to
+  create its network on a candidate range and moves to the next on
+  Docker's pool-overlap error, so Docker decides which run owns a range
+  and two children, of one run or of concurrent runs, cannot overlap.
+  `ci-local.sh` passes no `--subnet`. `10.30.x` sits outside Docker's
+  default address pool and the fixed-subnet suites' `172.x` ranges.
 
 By default the run id is `<short-git-sha>-<random>` — the SHA portion
 records *what code* a container is testing, the random suffix keeps
@@ -897,7 +978,7 @@ reproducible, attach-by-name debug session:
 
 ```sh
 FIPS_CI_RUN_ID=mydebug ./ci-local.sh --only static-mesh
-# containers are named fipsci_mydebug_static_fips-node-a, etc.
+# compose project fipsci_mydebug_static; containers fips-node-a-mydebug, etc.
 ```
 
 `--rerun <suite>` is the fast path for the same debugging: the integration
@@ -936,8 +1017,10 @@ and leaves resources behind, reap them with:
 
 [`ci-cleanup.sh`](ci-cleanup.sh) force-removes everything bearing the CI
 label or a `fipsci_` compose-project prefix; it is safe to run when there
-is nothing to reap and safe to run repeatedly. Pass `--project-prefix` to
-scope the sweep to a single run.
+is nothing to reap and safe to run repeatedly. Pass `--run-id <id>` to
+scope the sweep to a single run: it narrows both the label sweep and the
+compose-project sweep. `--project-prefix` is refused unless `--run-id` is
+also given.
 
 It also removes the chaos simulation's leftover host-namespace veth
 interfaces (`vh…a`/`vh…b`), the one resource it touches that is neither a

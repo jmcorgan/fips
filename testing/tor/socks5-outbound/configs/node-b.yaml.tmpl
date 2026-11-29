@@ -5,7 +5,8 @@
 
 node:
   identity:
-    nsec: "{{NSEC_B}}"
+    # The key is configs/node-b.key, mounted as /etc/fips/fips.key.
+    persistent: true
 
 tun:
   enabled: true

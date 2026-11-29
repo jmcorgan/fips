@@ -11,10 +11,9 @@
 //! - Windows: Uses the `wintun` crate for TUN device support, with IP Helper
 //!   for interface configuration
 
-#[cfg(windows)]
-use crate::Ipv6Address;
 #[cfg(unix)]
-use crate::{Ipv6Address, TunConfig};
+use crate::TunConfig;
+use fips_core::identity::Ipv6Address;
 #[cfg(unix)]
 use std::fs::File;
 #[cfg(unix)]
@@ -1708,7 +1707,7 @@ mod tests {
 
     fn fips_addr_with_node_byte(b: u8) -> Ipv6Address {
         let mut bytes = [0u8; 16];
-        bytes[0] = crate::identity::IPV6_ADDRESS_PREFIX;
+        bytes[0] = fips_core::identity::IPV6_ADDRESS_PREFIX;
         bytes[1] = b;
         Ipv6Address::from_bytes(bytes).unwrap()
     }
@@ -1734,7 +1733,7 @@ mod tests {
         pkt[0] = 0x60; // version 6
         pkt[6] = 59; // next header = No Next Header (skips MSS clamp)
         pkt[7] = 64; // hop limit
-        pkt[8] = crate::identity::IPV6_ADDRESS_PREFIX; // src in fd::/8
+        pkt[8] = fips_core::identity::IPV6_ADDRESS_PREFIX; // src in fd::/8
         pkt[24..40].copy_from_slice(dst.as_bytes()); // dst
         pkt
     }

@@ -246,7 +246,8 @@ async fn every_leg_exit_releases_its_lease() {
         exited(&nodes, b, a, "a msg3 from this node itself");
 
         let silent = Identity::generate();
-        let silent_addr = *crate::PeerIdentity::from_pubkey_full(silent.pubkey_full()).node_addr();
+        let silent_addr =
+            *fips_core::identity::PeerIdentity::from_pubkey_full(silent.pubkey_full()).node_addr();
         let params = nodes[b].node.gate_params();
         for _ in 0..3 {
             let _ = nodes[b].node.gates_mut().ended(

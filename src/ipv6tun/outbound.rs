@@ -35,7 +35,7 @@ use super::link::{Datagram, PeerKey, Refusal};
 use super::mss::{Remote, clamp, flow_ceiling};
 use super::mtu::ipv6_mtu;
 use super::tcp_mss::{clamp_tcp_mss, recalculate_l4_checksum};
-use crate::identity::IPV6_ADDRESS_PREFIX;
+use fips_core::identity::IPV6_ADDRESS_PREFIX;
 use fips_core::identity::NodePrefix;
 use std::net::Ipv6Addr;
 use tracing::debug;

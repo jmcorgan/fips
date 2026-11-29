@@ -163,7 +163,7 @@ use tracing::{debug, trace, warn};
 
 use crate::config::NetmonConfig;
 use crate::control::snapshot::EntitySnapshot;
-use crate::identity::NodeAddr;
+use fips_core::identity::NodeAddr;
 
 /// How many resample rounds the debounce will ride out before reporting
 /// anyway. A handover emits a burst (address gone, address added, route

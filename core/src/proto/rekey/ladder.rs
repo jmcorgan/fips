@@ -7,7 +7,7 @@
 //! one send: the absolute deadline of the state the ladder belongs to bounds
 //! how long it runs, not the number of sends.
 
-use crate::time::{Duration, Instant};
+use crate::time::{Duration, Instant, millis};
 
 /// The most rungs a schedule holds. The longest default is the rekey msg3
 /// ladder: four probe rungs and four keepalive-only rungs.
@@ -20,11 +20,6 @@ pub(crate) const MAX_RUNGS: usize = 16;
 /// clock reaches it after half a billion years.
 pub(crate) fn later<I: Instant>(t: I, d: Duration) -> I {
     t.checked_add(d).unwrap_or(t)
-}
-
-/// Whole milliseconds in `d`, saturating.
-pub(crate) fn millis(d: Duration) -> u64 {
-    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// What one rung of a schedule carries.

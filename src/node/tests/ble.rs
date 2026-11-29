@@ -11,8 +11,9 @@ use crate::proto::fmp::wire::{PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2, PHASE_M
 use crate::transport::ble::BleTransport;
 use crate::transport::ble::addr::BleAddr;
 use crate::transport::ble::io::{MockBleIo, MockBleStream};
-use crate::transport::{Transport, TransportHandle, TransportId, packet_channel};
+use crate::transport::{Transport, TransportHandle, packet_channel};
 use crossed_dial::{hand, phase};
+use fips_core::transport::TransportId;
 use spanning_tree::{
     TestNode, cleanup_nodes, dial_at, drain_all_packets, initiate_handshake,
     process_available_packets, verify_tree_convergence,
@@ -701,20 +702,20 @@ fn ble_of(node: &TestNode) -> &BleTransport<MockBleIo> {
 
 /// Whether the node's address `addr` is verified; `None` when nothing is
 /// pooled there.
-async fn verified_at(node: &TestNode, addr: &crate::transport::TransportAddr) -> Option<bool> {
+async fn verified_at(node: &TestNode, addr: &fips_core::transport::TransportAddr) -> Option<bool> {
     ble_of(node).is_verified(addr).await
 }
 
 /// Whether the node pools a link at `addr`. False while the pool lock is
 /// held, so only a wait for presence may use it.
-pub(super) fn pooled_at(node: &TestNode, addr: &crate::transport::TransportAddr) -> bool {
+pub(super) fn pooled_at(node: &TestNode, addr: &fips_core::transport::TransportAddr) -> bool {
     ble_of(node).connection_state_sync(addr) == crate::transport::ConnectionState::Connected
 }
 
 /// Let background tasks run until node `node` pools no link at `addr`, for at
 /// most about a second. The pool lock is awaited, so a held lock cannot pass
 /// for an absent link.
-async fn until_unpooled(node: &TestNode, addr: &crate::transport::TransportAddr) -> bool {
+async fn until_unpooled(node: &TestNode, addr: &fips_core::transport::TransportAddr) -> bool {
     for _ in 0..200 {
         for _ in 0..16 {
             tokio::task::yield_now().await;
@@ -892,7 +893,7 @@ async fn peered_pair_with(config: BleConfig) -> Vec<TestNode> {
 async fn worker_heartbeat(
     nodes: &mut [TestNode],
     slot: crate::node::dataplane::LinkSlot,
-    link: &crate::transport::TransportAddr,
+    link: &fips_core::transport::TransportAddr,
     counter: u64,
 ) {
     let tid = nodes[1].transport_id;
@@ -904,7 +905,7 @@ async fn heartbeat_on(
     nodes: &mut [TestNode],
     slot: crate::node::dataplane::LinkSlot,
     tid: TransportId,
-    link: &crate::transport::TransportAddr,
+    link: &fips_core::transport::TransportAddr,
     counter: u64,
 ) {
     let n0 = *nodes[0].node.node_addr();
@@ -2017,7 +2018,7 @@ async fn a_ble_transport_holds_its_paths_as_ble() {
     let loopback = TransportId::new(2);
     let lo = LoopbackTransport::new(
         loopback,
-        crate::transport::TransportAddr::from_string("loopback:ble-facts"),
+        fips_core::transport::TransportAddr::from_string("loopback:ble-facts"),
         new_registry(),
     );
     tn.node
@@ -2027,7 +2028,7 @@ async fn a_ble_transport_holds_its_paths_as_ble() {
         transports: &tn.node.transports,
         denied: false,
     };
-    let peer = crate::transport::TransportAddr::from_string("loopback:peer");
+    let peer = fips_core::transport::TransportAddr::from_string("loopback:peer");
     assert_eq!(facts.medium(ble, &peer), Medium::Ble);
     assert_eq!(facts.kind(ble), Some(Kind::Local));
     assert_eq!(facts.medium(loopback, &peer), Medium::Unknown);

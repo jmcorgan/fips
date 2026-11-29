@@ -78,6 +78,12 @@ the session. The entry keeps no handshake or rekey state of its own.
   The handlers that send and receive session messages, and the executor
   of the machine's outputs (`run_session_outputs` in
   `handlers/rekey.rs`), live under `src/node/handlers/`, not here.
+- `tests.rs`: unit tests for `mod.rs`, declared from it as
+  `#[cfg(test)] #[path = "tests.rs"] mod overlapping_epoch_tests;` so they stay
+  a child module that can reach private items and keep their test names.
+  The scan that keeps the deployed session rekey shell out of this
+  directory, and out of the rest of the root crate, is
+  `node/tests/survivors.rs`, which covers both layers' shells.
 
 Two rules about epochs hold here, and a change must keep them:
 
@@ -97,12 +103,6 @@ Two rules about epochs hold here, and a change must keep them:
   recorded. Path MTU state,
   SRTT and the sender-side counts are properties of the path and the
   session, not of an epoch, and are kept across a cutover.
-- `tests.rs`: unit tests for `mod.rs`, declared from it as
-  `#[cfg(test)] #[path = "tests.rs"] mod overlapping_epoch_tests;` so they stay
-  a child module that can reach private items and keep their test names.
-  The scan that keeps the deployed session rekey shell out of this
-  directory, and out of the rest of the root crate, is
-  `node/tests/survivors.rs`, which covers both layers' shells.
 
 Unit tests go in `tests.rs`, never in an inline `mod tests` block in
 `mod.rs`.

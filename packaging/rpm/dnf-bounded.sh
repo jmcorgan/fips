@@ -19,9 +19,11 @@
 #               keepcache on so the packages are kept too (dnf 4 only)
 #
 # Exit status: 0 once an attempt succeeds, otherwise the last attempt's status
-# (124 when the bound ended it). 124 also when the deadline ended an attempt or
-# left no time for the next, and 2 for a usage error, which includes a
-# --deadline @FILE that is missing, empty or not an integer.
+# (124 when the bound or the deadline ended it), also when the deadline left
+# no time for the next attempt, so a failure that is not the network's keeps
+# its own status. 124 when the deadline was spent before attempt 1, and 2 for
+# a usage error, which includes a --deadline @FILE that is missing, empty or
+# not an integer.
 #
 # Why: a fresh container downloads the whole repository metadata (about 80 MB
 # for AlmaLinux 9) from whichever mirror the mirror list hands it. On GitHub
@@ -46,15 +48,28 @@
 # and the mirror list comes back in the same order each time, so one broken
 # mirror at the top of the list fails every attempt within seconds. So after
 # an attempt whose output names a repository whose metadata failed, the
-# mirror it last fetched that repository's repomd.xml from is left out: the
-# repository's mirror list is fetched under its own short bound, inside the
-# deadline, every mirror that has failed for it so far is dropped, and the
+# mirror it last fetched that repository's repomd.xml from is left out for
+# the rest of the run, and out of every repository, not only that one: a
+# mirror that serves empty metadata for one repository has done so for all
+# of them, and dnf stops at the first repository that fails, so leaving it
+# out of one repository at a time spent an attempt on each. Each enabled
+# repository's mirror list is fetched once, inside a short bound within the
+# deadline, every mirror left out so far is dropped from it, and the
 # remaining attempts read the rest through
 # --setopt=REPO.mirrorlist=file://LIST. The attempt line names what was left
-# out. A repository with a metalink (dnf5 on Fedora), no mirror list, or a
-# list that cannot be fetched or has no mirror left is retried as it is, and
-# the report says why. The cache is copied back only after an attempt
-# succeeds, so no excluded mirror reaches a later call through it.
+# out of each. A repository with a metalink (dnf5 on Fedora) or no mirror
+# list is retried as it is; for the repository that failed, and for one whose
+# list cannot be fetched or has no mirror left, the report says why. The
+# cache is copied back only after an attempt succeeds, so no excluded mirror
+# reaches a later call through it.
+#
+# A cache that arrives seeded, from --cache or copied into an image, saves
+# the download only if its directories are the ones dnf reads, and dnf 4
+# names each after the repository's metalink, mirror list or base URL. An
+# image whose repositories are configured otherwise ignores the seed and
+# downloads everything again, inside the budget and with nothing else to say
+# why, so before the first attempt each enabled repository whose directory
+# the seed lacks is reported.
 #
 # --cache lets the calls of one run share a single download of the metadata,
 # each in its own fresh container. dnf writes only to the container's own
@@ -67,8 +82,9 @@
 # tar and setpriv for --cache, and curl and dnf's config-manager plugin to
 # leave a failed mirror out; without them a retry runs as it is). It
 # handles both dnf 4 (EL9, which takes -v) and dnf5 (Fedora, which does not and
-# logs to a different file). DNF_BOUNDED_LOG overrides the librepo log it reads
-# the mirrors from, for testing/rpm-install/budget-test.sh.
+# logs to a different file). For testing/rpm-install/budget-test.sh,
+# DNF_BOUNDED_LOG overrides the librepo log it reads the mirrors from, and
+# DNF_BOUNDED_CACHE the directory it takes for dnf's cache.
 
 set -uo pipefail
 
@@ -126,10 +142,12 @@ fi
 # grep exit at the first line, dnf then dies of SIGPIPE, and under pipefail the
 # test fails on dnf5 some of the time.
 verbose=(-v)
+dnf4=1
 librepo_log=${DNF_BOUNDED_LOG:-/var/log/dnf.librepo.log}
 version=$(dnf --version 2>/dev/null)
 if [[ "$version" == dnf5* ]]; then
     verbose=()
+    dnf4=0
     librepo_log=${DNF_BOUNDED_LOG:-/var/log/dnf5.log}
 fi
 
@@ -138,7 +156,7 @@ lists=$(mktemp -d) || exit 1
 trap 'rm -rf "$out" "$lists"' EXIT
 
 # dnf's own cache, inside the container.
-dnf_cache=/var/cache/dnf
+dnf_cache=${DNF_BOUNDED_CACHE:-/var/cache/dnf}
 keep=()
 owner=""
 if [ -n "$cache" ]; then
@@ -186,27 +204,32 @@ hosts_of() {
     grep -oE '^[a-z]+://[^/]+' <<<"$1"
 }
 
-# Mirrors left out so far, as a newline-separated list per repository, and
-# the repositories whose filtered mirror list the next attempt reads.
+# Mirrors left out so far: badhosts holds every one, newline-separated, for
+# the whole run, and failed[REPO] those of them REPO's own list holds.
+# steered holds the repositories whose filtered mirror list the next attempt
+# reads.
+badhosts=""
 declare -A failed=()
 declare -A steered=()
 extra=()
+why=""
 
-# The last attempt failed: if its output names a repository whose metadata
-# failed, leave out the mirror that repository's repomd.xml last came from,
-# and every mirror that failed for it before, for the attempts that remain.
-# $1 is how many seconds this may take. Anything that stops it leaves the
-# retry as it was, and the report says why.
-steer_retry() {
-    local by=$(($(date +%s) + $1)) repo conf url list hosts bad="" left n m why=""
-    repo=$(grep -oE "Failed to download metadata[^']* for repo(sitory)? '[^']+'" "$out" \
-        | tail -n 1 | cut -d"'" -f2)
-    [ -n "$repo" ] || return 0
-    if [ "$1" -lt 1 ]; then
+# The enabled repositories, one id per line, without dnf's heading.
+enabled_repos() {
+    timeout -k 2 "$1" dnf repolist -q --enabled 2>/dev/null \
+        | awk '!(NR == 1 && $1 == "repo" && $2 == "id") { print $1 }'
+}
+
+# Fetch repository $1's mirror list into $lists/$1.full by the epoch $2, once
+# per run. When it cannot, set why and return 1: a metalink or no mirror list
+# is such a case too, since there is no list to filter.
+fetch_list() {
+    local repo="$1" by="$2" conf url list left
+    [ -s "$lists/$repo.full" ] && return 0
+    left=$((by - $(date +%s)))
+    if [ "$left" -lt 1 ]; then
         why="the budget leaves no time to fetch its mirror list"
-    elif ! command -v curl >/dev/null; then
-        why="curl is not installed"
-    elif ! conf=$(timeout -k 2 "$1" dnf config-manager --dump "$repo" 2>/dev/null); then
+    elif ! conf=$(timeout -k 2 "$left" dnf config-manager --dump "$repo" 2>/dev/null); then
         why="its configuration could not be read"
     elif [ -n "$(sed -n 's/^metalink = //p' <<<"$conf")" ]; then
         why="it uses a metalink"
@@ -218,11 +241,60 @@ steer_retry() {
         elif [ "$left" -lt 1 ] \
             || ! list=$(curl -fsSL --max-time "$left" "$url" 2>/dev/null); then
             why="its mirror list could not be fetched from $url"
+        else
+            grep -E '^[a-z]+://' <<<"$list" >"$lists/$repo.full"
+            return 0
         fi
     fi
-    if [ -z "$why" ]; then
-        list=$(grep -E '^[a-z]+://' <<<"$list")
-        hosts=$(hosts_of "$list")
+    return 1
+}
+
+# Point repository $1's remaining attempts at its fetched mirror list less
+# every mirror in badhosts, and report what that leaves out. A list that holds
+# none of them is left as it is. When no mirror is left, set why and return 1.
+steer_repo() {
+    local repo="$1" list hosts keep h n m
+    list=$(<"$lists/$repo.full")
+    hosts=$(hosts_of "$list")
+    failed[$repo]=$(while IFS= read -r h; do
+        if [ -n "$h" ] && grep -qxF -- "$h" <<<"$hosts"; then
+            echo "$h"
+        fi
+    done <<<"$badhosts")
+    [ -n "${failed[$repo]}" ] || return 0
+    keep=$(while IFS= read -r h; do
+        grep -qxF -- "$(hosts_of "$h")" <<<"$badhosts" || echo "$h"
+    done <<<"$list")
+    n=$(grep -c . <<<"$keep")
+    m=$(grep -c . <<<"$hosts")
+    if [ "$n" -eq 0 ]; then
+        unset "steered[$repo]"
+        why="every mirror in its list has failed"
+        return 1
+    fi
+    echo "$keep" >"$lists/$repo.mirrorlist"
+    steered[$repo]=1
+    report "dnf-bounded:   $repo: the next attempt leaves out $(paste -sd' ' <<<"${failed[$repo]}"), $n of $m mirrors left"
+    return 0
+}
+
+# The last attempt failed: if its output names a repository whose metadata
+# failed, leave out the mirror that repository's repomd.xml last came from,
+# for every repository and the attempts that remain. $1 is how many seconds
+# this may take. Anything that stops it leaves the retry as it was, and the
+# report says why.
+steer_retry() {
+    local by=$(($(date +%s) + $1)) repo r url hosts bad="" left
+    why=""
+    repo=$(grep -oE "Failed to download metadata[^']* for repo(sitory)? '[^']+'" "$out" \
+        | tail -n 1 | cut -d"'" -f2)
+    [ -n "$repo" ] || return 0
+    if [ "$1" -lt 1 ]; then
+        why="the budget leaves no time to fetch its mirror list"
+    elif ! command -v curl >/dev/null; then
+        why="curl is not installed"
+    elif fetch_list "$repo" "$by"; then
+        hosts=$(hosts_of "$(<"$lists/$repo.full")")
         while IFS= read -r url; do
             if grep -qxF -- "$(hosts_of "$url")" <<<"$hosts"; then
                 bad=$(hosts_of "$url")
@@ -233,23 +305,26 @@ steer_retry() {
         fi
     fi
     if [ -z "$why" ]; then
-        failed[$repo]+="$bad"$'\n'
-        list=$(while IFS= read -r url; do
-            grep -qxF -- "$(hosts_of "$url")" <<<"${failed[$repo]}" || echo "$url"
-        done <<<"$list")
-        n=$(grep -c . <<<"$list")
-        m=$(grep -c . <<<"$hosts")
-        if [ "$n" -eq 0 ]; then
-            why="every mirror in its list has failed"
-        else
-            echo "$list" >"$lists/$repo.mirrorlist"
-            steered[$repo]=1
-            report "dnf-bounded:   $repo: the next attempt leaves out $(paste -sd' ' <<<"${failed[$repo]%$'\n'}"), $n of $m mirrors left"
-        fi
+        grep -qxF -- "$bad" <<<"$badhosts" || badhosts+="$bad"$'\n'
+        steer_repo "$repo"
     fi
     if [ -n "$why" ]; then
         unset "steered[$repo]"
         report "dnf-bounded:   $repo: its metadata failed; retrying with its mirrors as they are: $why"
+    fi
+    # The other repositories. A metalink or a missing mirror list leaves one
+    # as it is without a word, as for any repository that never failed.
+    left=$((by - $(date +%s)))
+    if [ -n "$bad" ] && [ "$left" -ge 1 ]; then
+        for r in $(enabled_repos "$left"); do
+            [ "$r" = "$repo" ] && continue
+            why=""
+            if fetch_list "$r" "$by"; then
+                steer_repo "$r" || report "dnf-bounded:   $r: retrying with its mirrors as they are: $why"
+            elif [[ "$why" == "the budget"* || "$why" == *"could not be fetched"* ]]; then
+                report "dnf-bounded:   $r: its mirrors are not filtered: $why"
+            fi
+        done
     fi
     extra=()
     for repo in "${!steered[@]}"; do
@@ -262,9 +337,32 @@ steer_retry() {
 left_out() {
     local repo text=""
     for repo in "${!steered[@]}"; do
-        text+="; left out of $repo: $(paste -sd' ' <<<"${failed[$repo]%$'\n'}")"
+        text+="; left out of $repo: $(paste -sd' ' <<<"${failed[$repo]}")"
     done
     echo "$text"
+}
+
+# Report each enabled repository whose metadata directory a seeded cache
+# lacks, since dnf downloads that repository's metadata again. dnf 4 names
+# the directory <id>-<the first 16 hex digits of the SHA-256 of the
+# repository's metalink, else its mirror list, else its first base URL, else
+# its id>. dnf5 names it otherwise, and nothing here seeds a dnf5 cache.
+check_seed() {
+    local seeded r conf src dir
+    seeded=$(cd "$dnf_cache" 2>/dev/null && compgen -G '*/repodata' | sed 's|/repodata$||')
+    [ -n "$seeded" ] || return 0
+    for r in $(enabled_repos 20); do
+        conf=$(timeout -k 2 10 dnf config-manager --dump "$r" 2>/dev/null) || continue
+        src=$(sed -n 's/^metalink = //p' <<<"$conf")
+        [ -n "$src" ] || src=$(sed -n 's/^mirrorlist = //p' <<<"$conf")
+        [ -n "$src" ] || src=$(sed -n 's/^baseurl = //p' <<<"$conf" | awk -F'[ ,]+' '{ print $1 }')
+        [ -n "$src" ] || src=$r
+        dir="$r-$(printf '%s' "$src" | sha256sum | cut -c1-16)"
+        if ! grep -qxF -- "$dir" <<<"$seeded"; then
+            report "dnf-bounded: $label: no seeded metadata in $dnf_cache is in the directory dnf reads for $r ($dir); it downloads that repository's metadata again"
+        fi
+    done
+    return 0
 }
 
 # Seconds left before the deadline; meaningful only when one was given.
@@ -273,16 +371,27 @@ time_left() {
 }
 
 # The loop stops because the budget is spent: say so, with every mirror any
-# attempt reached, and exit as an attempt its own bound ended does.
+# attempt reached, and exit with the last attempt's status, or 124 when a
+# bound or the deadline ended it. A failure that is not the network's, such
+# as a package that does not exist, keeps its own status that way.
 budget_spent() {
     local after="$1" tried
     tried=$(mirror_list "$all_urls")
     report "dnf-bounded: $label: the run's network budget is spent after attempt $after of $attempts; mirrors tried: ${tried:-none}"
-    exit 124
+    if [ "$killed" -eq 1 ]; then
+        exit 124
+    fi
+    exit "$rc"
 }
+
+if [ "$dnf4" -eq 1 ]; then
+    check_seed
+fi
 
 attempt=1
 all_urls=""
+killed=0
+rc=0
 while true; do
     limit=$bound
     clamped=0

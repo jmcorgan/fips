@@ -13,11 +13,11 @@
 
 use std::collections::HashSet;
 
-use crate::PeerIdentity;
-use crate::identity::NodeAddr;
 use crate::node::{Node, NodeError};
 use crate::nostr::NostrRendezvous;
 use crate::peer::ActivePeer;
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
 use fips_core::time::Clock;
 use tracing::warn;
 
@@ -205,6 +205,47 @@ impl Node {
             engine.set_advert_protection(set.clone());
             self.peering.advert_protected = set;
         }
+    }
+
+    /// The npubs whose traversal offers the Nostr engine answers when the
+    /// policy answers only configured peers: every configured peer that
+    /// uses Nostr traversal ([`PeerConfig::uses_nostr`]), each as its
+    /// canonical npub, the form the engine derives from a sender's key. A
+    /// configured entry that does not parse is left out.
+    ///
+    /// [`PeerConfig::uses_nostr`]: crate::config::PeerConfig::uses_nostr
+    fn offer_peer_set(&self) -> HashSet<String> {
+        self.config()
+            .peers()
+            .iter()
+            .filter(|peer| peer.uses_nostr())
+            .filter_map(|peer| PeerIdentity::from_npub(&peer.npub).ok())
+            .map(|identity| identity.npub())
+            .collect()
+    }
+
+    /// Push the offer peer set to the running Nostr engine when it changed
+    /// since the last push. Called once per tick, and by `update_peers` at
+    /// once, so a peer added at run time is answered before the next tick.
+    pub(in crate::node) fn push_offer_peers(&mut self) {
+        let Some(engine) = self.supervisor.nostr_rendezvous.engine_arc() else {
+            return;
+        };
+        let set = self.offer_peer_set();
+        if set != self.peering.offer_peers {
+            engine.set_offer_peers(set.clone());
+            self.peering.offer_peers = set;
+        }
+    }
+
+    /// Give a freshly started Nostr engine the offer peer set, before its
+    /// first await, unconditionally for the reason
+    /// [`Self::install_advert_protection`] gives. Until it arrives the engine
+    /// answers no offer under a gating policy.
+    pub(in crate::node) fn install_offer_peers(&mut self, engine: &NostrRendezvous) {
+        let set = self.offer_peer_set();
+        engine.set_offer_peers(set.clone());
+        self.peering.offer_peers = set;
     }
 
     /// Give a freshly started Nostr engine the protected advert authors.

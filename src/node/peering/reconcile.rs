@@ -2,16 +2,19 @@
 //!
 //! A synchronous `reconcile(inputs) -> Vec<PeeringAction>` decision core over
 //! the node's peer set. It owns the *decision* of which peers to dial and how
-//! the cross-attempt retry schedule escalates; the async driver in
-//! [`crate::node::lifecycle`] performs the actual dial / advert-refetch I/O each
-//! [`PeeringAction`] names and reports results back as reflex events
+//! the cross-attempt retry schedule escalates. The async driver performs the
+//! actual dial / advert-refetch I/O each [`PeeringAction`] names and reports
+//! results back as reflex events
 //! ([`PeeringReconciler::on_handshake_timeout`] /
-//! [`PeeringReconciler::on_link_dead`]). The core reads no clock, performs no
-//! I/O, and holds no runtime handles — time enters only as the `now` input (and,
-//! for the overlay layer's advert ages, a wall-clock `wall_ms` input), and
-//! the live dataplane maps enter only as an immutable [`Observed`] snapshot — so
-//! it is unit-testable with synthetic inputs and survives a later
-//! thread-boundary move. It mirrors the
+//! [`PeeringReconciler::on_link_dead`]). The reflex wrappers and the retry-dial
+//! cadence are in [`super::driver`]; the input builders and the other cadence
+//! call sites (the startup connect, the overlay sweep, transport-neighbour and
+//! LAN discovery) are in [`crate::node::lifecycle`]. The core reads no clock,
+//! performs no I/O, and holds no runtime handles. Time enters only as the
+//! `now` input (and, for the overlay layer's advert ages, a wall-clock
+//! `wall_ms` input), and the live dataplane maps enter only as an immutable
+//! [`Observed`] snapshot, so it is unit-testable with synthetic inputs and
+//! can move across a thread boundary unchanged. It mirrors the
 //! [`crate::node::lifecycle::supervisor`] template.
 //!
 //! ## The four reconcile layers
@@ -71,13 +74,13 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use crate::PeerIdentity;
 use crate::config::{ConnectPolicy, PeerAddress, PeerConfig};
-use crate::identity::NodeAddr;
 use crate::node::NodeState;
 use crate::proto::fmp::backoff_ms;
 use crate::time::deadline;
-use crate::transport::{TransportAddr, TransportId};
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
+use fips_core::transport::{TransportAddr, TransportId};
 
 use super::lan::MAX_LAN_DIALS_IN_FLIGHT;
 use super::retry::{PeeringInstant, RetryState};
@@ -550,7 +553,7 @@ impl PeeringReconciler {
             return;
         }
 
-        // Drop expired entries (retry.rs:204–220).
+        // Drop expired entries.
         let expired: Vec<NodeAddr> = self
             .retry_pending
             .iter()
@@ -568,13 +571,13 @@ impl PeeringReconciler {
             return;
         }
 
-        // At capacity → no growth (retry.rs:225).
+        // At capacity → no growth.
         if !budget.admission_ok {
             return;
         }
 
         // Due entries, in HashMap iteration order (do not sort — preserves
-        // today's order), capped at retry_per_tick (retry.rs:236–252).
+        // today's order), capped at retry_per_tick.
         let due: Vec<NodeAddr> = self
             .retry_pending
             .iter()
@@ -583,7 +586,7 @@ impl PeeringReconciler {
             .collect();
 
         for addr in due.into_iter().take(budget.retry_per_tick) {
-            // Peer may have connected inbound while we waited (retry.rs:254).
+            // Peer may have connected inbound while we waited.
             if observed.connected.contains(&addr) {
                 self.retry_pending.remove(&addr);
                 continue;
@@ -596,7 +599,7 @@ impl PeeringReconciler {
             };
             let candidate = Candidate::for_peer_dial(identity, &state.peer_config);
             actions.push(PeeringAction::Connect(candidate));
-            // Suppress re-fire until the handshake window closes (retry.rs:298).
+            // Suppress re-fire until the handshake window closes.
             if let Some(state) = self.retry_pending.get_mut(&addr) {
                 state.retry_after = Some(deadline(
                     now,
@@ -663,7 +666,7 @@ impl PeeringReconciler {
                 break;
             }
 
-            // Startup-sweep age filter (lifecycle:2155).
+            // Startup-sweep age filter.
             if let Some(max_age) = pools.startup_sweep_max_age_secs
                 && now_secs.saturating_sub(*created_at_secs) > max_age
             {
@@ -671,8 +674,7 @@ impl PeeringReconciler {
                 continue;
             }
 
-            // Configured peer: expedite an existing pending retry, then skip
-            // (lifecycle:2162–2180).
+            // Configured peer: expedite an existing pending retry, then skip.
             if pools.configured_npubs.contains(npub) {
                 if let Ok(peer_identity) = PeerIdentity::from_npub(npub) {
                     let addr = *peer_identity.node_addr();
@@ -690,36 +692,36 @@ impl PeeringReconciler {
 
             let Ok(peer_identity) = PeerIdentity::from_npub(npub) else {
                 tally.skipped_invalid_npub = tally.skipped_invalid_npub.saturating_add(1);
-                continue; // skipped_invalid_npub (lifecycle:2182)
+                continue; // skipped_invalid_npub
             };
             let addr = *peer_identity.node_addr();
             // Self is excluded by the driver when building the pool (the core has
             // no self identity input); the driver tallies `skipped_self`.
             if observed.connected.contains(&addr) {
                 tally.skipped_connected = tally.skipped_connected.saturating_add(1);
-                continue; // skipped_connected (lifecycle:2194)
+                continue; // skipped_connected
             }
             if self.retry_pending.contains_key(&addr) {
                 tally.skipped_retry_pending = tally.skipped_retry_pending.saturating_add(1);
-                continue; // skipped_retry_pending (lifecycle:2198)
+                continue; // skipped_retry_pending
             }
             if pools.overlay_cooldown.contains(npub) {
                 tally.skipped_cooldown = tally.skipped_cooldown.saturating_add(1);
-                continue; // skipped_cooldown (lifecycle:2202)
+                continue; // skipped_cooldown
             }
             if observed.connecting.contains(&addr) {
                 tally.skipped_connecting = tally.skipped_connecting.saturating_add(1);
-                continue; // skipped_connecting (lifecycle:2206)
+                continue; // skipped_connecting
             }
 
-            // The address list the advert endpoints gave (lifecycle:2216).
+            // The address list the advert endpoints gave.
             let addresses = addresses.clone();
             if addresses.is_empty() {
                 tally.skipped_no_endpoints = tally.skipped_no_endpoints.saturating_add(1);
-                continue; // skipped_no_endpoints (lifecycle:2235)
+                continue; // skipped_no_endpoints
             }
 
-            // Enqueue, immediately due (lifecycle:2245–2256).
+            // Enqueue, immediately due.
             let mut state = RetryState::new(PeerConfig {
                 npub: npub.clone(),
                 alias: None,
@@ -777,17 +779,14 @@ impl PeeringReconciler {
 
         for cand in &pools.transport_neighbors {
             let Some(identity) = cand.identity else {
-                // Anonymous first-contact leg (next-only XX path): it has no
-                // NodeAddr to key admission or the per-path dedupe below, and
-                // — matching next's OLD `poll_transport_discovery` — it
-                // consumes NO connect_budget. The driver already applied its
-                // gates (the link index dedup, and the dial gate of a
-                // capable linked peer holding the beacon's pair as a proven
-                // path) when building the pool, so emit unconditionally. On
-                // master this branch is inert (IK discovery always yields
-                // `Some`), so master-line behavior is unchanged; this only
-                // re-adds next's dial-every-anonymous-beacon behavior. Named
-                // legs follow the per-path rule after it.
+                // Anonymous first-contact leg: it has no NodeAddr to key
+                // admission, the per-peer cap or the per-path dedupe below,
+                // and it consumes no connect_budget. The driver already
+                // applied its gates (the link index dedup, and the dial gate
+                // of a capable linked peer holding the beacon's pair as a
+                // proven path or one still Probing) when building the pool,
+                // so emit unconditionally.
+                // Named legs follow the per-path rule after it.
                 actions.push(PeeringAction::Connect(cand.clone()));
                 continue;
             };
@@ -884,14 +883,17 @@ impl PeeringReconciler {
             .min(budget.per_peer_cap.saturating_sub(in_flight))
     }
 
-    /// Reflex: an outbound handshake timed out (== `Node::schedule_retry`,
-    /// retry.rs:58). Byte-identical retry_count/backoff math. No-op when the gate
-    /// is `Suspended` (drain trap).
+    /// Reflex: an outbound handshake timed out. A peer with a retry entry has
+    /// its `retry_count` bumped and its next attempt scheduled after the
+    /// backoff; an entry that is not a reconnect is dropped once the count
+    /// passes `retry_max_retries`. The first failure of an auto-connect peer
+    /// starts a reconnect entry at a count of 1. No-op when the gate is
+    /// `Suspended` (drain trap) or `retry_max_retries` is 0.
     ///
-    /// NOTE: today's `schedule_retry` also returns early if the peer is already
-    /// connected (`self.peers.contains_key`). The reflex takes no [`Observed`]
-    /// (the reflex signature is `(addr, now, policy, gate)`), so that
-    /// connected-guard is the driver's responsibility at the call site.
+    /// The reflex takes no [`Observed`] (its signature is
+    /// `(addr, now, policy, gate)`), so it cannot see whether the peer is
+    /// already connected. The driver applies that connected-guard before it
+    /// calls the reflex (`Node::note_handshake_timeout` in driver.rs).
     pub(crate) fn on_handshake_timeout(
         &mut self,
         addr: NodeAddr,
@@ -948,10 +950,12 @@ impl PeeringReconciler {
         }]
     }
 
-    /// Reflex: a link went dead (== `Node::schedule_reconnect`, retry.rs:134).
-    /// Byte-identical retry_count/backoff math, including preserving accumulated
-    /// backoff across repeated link-dead events. No-op when the gate is
-    /// `Suspended` (drain trap).
+    /// Reflex: a link went dead. For an auto-connect peer with
+    /// `auto_reconnect` set, an existing retry entry is marked a reconnect and
+    /// has its `retry_count` bumped, so backoff accumulated across repeated
+    /// link-dead events is kept; otherwise a reconnect entry starts at a count
+    /// of 0. Either way the next attempt is scheduled after the backoff. No-op
+    /// when the gate is `Suspended` (drain trap).
     pub(crate) fn on_link_dead(
         &mut self,
         addr: NodeAddr,
@@ -1028,6 +1032,9 @@ pub(crate) struct Peering {
     /// The protected advert authors last pushed to the Nostr engine, so the
     /// per-tick push sends only changes.
     pub(in crate::node) advert_protected: HashSet<String>,
+    /// The offer peer set last pushed to the Nostr engine, so the per-tick
+    /// push sends only changes.
+    pub(in crate::node) offer_peers: HashSet<String>,
     /// Held LAN discovery candidates awaiting a dial.
     pub(in crate::node) lan: super::lan::PendingLan,
 }
@@ -1039,6 +1046,7 @@ impl Peering {
             reconciler: PeeringReconciler::default(),
             pending_connects: Vec::new(),
             advert_protected: HashSet::new(),
+            offer_peers: HashSet::new(),
             lan: super::lan::PendingLan::default(),
         }
     }
@@ -1451,12 +1459,11 @@ mod tests {
 
     #[test]
     fn anonymous_transport_neighbors_emit_unconditionally() {
-        // Anonymous (None-identity) first-contact beacons must be dialed even
-        // when the named-leg connect budget is fully exhausted — reproducing
-        // next's OLD poll_transport_discovery, where the anonymous branch checked
-        // only the driver-side link index dedup and neither consumed
-        // connect_budget nor applied the per-peer cap. (next-only XX path; inert
-        // on master, where discovery always yields Some.)
+        // Anonymous (None-identity) first-contact beacons are dialed even
+        // when the named-leg connect budget is fully exhausted: the gates that
+        // apply to them are the driver's, applied when it builds the pool, and
+        // the core neither charges them to connect_budget nor applies the
+        // per-peer cap to them.
         let anon = |i: u8| Candidate {
             transport_id: TransportId::new(1),
             remote_addr: TransportAddr::from_string(&format!("203.0.113.{i}:2121")),

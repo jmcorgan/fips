@@ -21,10 +21,10 @@ mod remove;
 pub(in crate::node) use links::{PathSteps, pathed};
 pub(in crate::node) use remove::Removed;
 
-use crate::NodeAddr;
 use crate::node::settle::table::Transition;
 use crate::node::{AddrKey, Node};
-use crate::transport::TransportId;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::TransportId;
 use plan::{Effect, plan};
 use tracing::debug;
 

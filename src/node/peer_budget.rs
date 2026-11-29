@@ -18,8 +18,8 @@
 //! connected keeps what it accrues while quiet. Its buckets are dropped when
 //! their peer leaves the peer table ([`PeerBudget::sweep_departed`]).
 
-use crate::NodeAddr;
-use crate::cache::ADDRS_PER_ENTRY;
+use fips_core::cache::ADDRS_PER_ENTRY;
+use fips_core::identity::NodeAddr;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 

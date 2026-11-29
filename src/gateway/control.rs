@@ -220,7 +220,7 @@ pub fn build_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NodeAddr;
+    use fips_core::identity::NodeAddr;
 
     fn make_snapshot() -> GatewaySnapshot {
         GatewaySnapshot {
@@ -341,3 +341,7 @@ mod tests {
         assert!(mappings.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "tests/control.rs"]
+mod bound_tests;

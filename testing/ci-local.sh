@@ -629,6 +629,7 @@ GUARDS=(
     "run_nostr_machine nostr-machine"
     "run_mount_tmpdir mount-tmpdir"
     "run_ci_labels ci-labels"
+    "run_readmes readmes"
     "run_shellcheck shellcheck"
     "run_wait_converge wait-converge"
     "run_relay_verdict_test relay-verdict"
@@ -3325,6 +3326,19 @@ run_ci_labels() {
     record "ci-labels" "$rc"
 }
 
+# Every directory in the committed tree must carry a README.md saying what is
+# at that level and the rules for changing it; a directory added without one
+# is otherwise noticed by nobody. Exemptions live in the check with their
+# reasons, and one naming a directory that is gone fails. Static, about a
+# second. Mirrored in ci.yml's ci-parity job by hand.
+run_readmes() {
+    local rc=0
+    info "[readmes] Checking that every directory carries a README.md"
+    python3 "$SCRIPT_DIR/check-readmes.py" || rc=$?
+    record "readmes" "$rc"
+    return 0
+}
+
 # The shell scripts the OpenWrt packages ship, and the nak installer. The
 # OpenWrt Package workflow lints them on GitHub, but only for trunk pushes,
 # tags and pull requests, so this is where a branch first sees a finding.
@@ -3447,8 +3461,8 @@ run_relay_verdict_test() {
 
 # Unit tests for the RPM install suite's network budget: dnf-bounded.sh's
 # deadline and its retry after a metadata failure, and retry_build's refusal
-# of a late retry. Hermetic: dnf and the build are stubbed, no containers,
-# about forty seconds. Run by run_integration just before rpm-install, so a
+# of a late retry. Hermetic: dnf and docker are stubbed, no containers,
+# under a minute. Run by run_integration just before rpm-install, so a
 # run that does not reach that suite does not spend the time. Kept in step
 # with the ci.yml step of the same name by hand, like run_relay_verdict_test.
 run_rpm_budget_test() {

@@ -72,12 +72,13 @@ pub mod stream_read;
 
 use super::framing::{StreamError, read_fmp_packet};
 use super::{
-    ConnectionState, DiscoveredPeer, Lane, PacketTx, ReceivedPacket, Transport, TransportAddr,
-    TransportError, TransportId, TransportState, TransportType,
+    ConnectionState, DiscoveredPeer, Lane, PacketTx, ReceivedPacket, Transport, TransportError,
+    TransportState, TransportType,
 };
 use crate::config::BleConfig;
-use crate::identity::NodeAddr;
 use addr::BleAddr;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::{TransportAddr, TransportId};
 use io::{BleIo, BleScanner, BleStream};
 use neighbor::NeighborBuffer;
 use pool::{Admission, Admitted, BleConnection, ConnectionPool, Verify};

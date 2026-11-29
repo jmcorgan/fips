@@ -75,28 +75,30 @@ highest-priority value wins.
 
 On macOS and FreeBSD both system directories are probed: `/etc/fips`
 first, then `/usr/local/etc/fips`, so the packaged file wins over a
-leftover `/etc/fips` copy from an earlier install. Windows likewise
-probes `\etc\fips` on the current drive, then `C:\ProgramData\fips`.
-The `\etc\fips` probe is deprecated: any local user can create that
-file, so the daemon warns when it loads a config from there, and from
-v0.6.0 the search no longer looks there. Move the settings you need into
-`C:\ProgramData\fips\fips.yaml`.
+leftover `/etc/fips` copy from an earlier install. Windows probes only
+`C:\ProgramData\fips`. Releases before v0.6.0 also probed `\etc\fips` on
+the current drive, where any local user can create files; nothing there
+is read now, and the daemon warns at start about a `fips.yaml`,
+`fips.key`, `peers.allow` or `peers.deny` it finds there. Move the
+settings you need into `C:\ProgramData\fips\fips.yaml`.
 
-On Unix, when `fips` runs as root without `-c`, it logs a warning for
-each config it read from priorities 2 to 4, since another account may be
-able to write those files. The warning is logged at ERROR, so
-`node.log_level` set in one of those files cannot hide it. Pass `-c` to
-name the file to use.
+On Unix, when `fips` runs as root without `-c`, it reads only priority
+1, the system config, and never priorities 2 to 4, since another account
+may be able to write those files. Each such file it finds is named in a
+warning saying it was not read. It refuses to start when a config file
+at priority 1 is not owned by root, naming the file and its owner, or
+when its group or any user can write it, naming the file and its mode;
+`chmod 600` or `chmod 640` fixes the second. A symlink there is judged
+by the file it points to. Pass `-c` to name the file to use; a file
+named with `-c` is read as given.
 
 If the file given with `-c`, or the files found on the search path taken
-together, configure nothing (no `node.identity.nsec`,
-`node.identity.persistent` off, no transports, no peers and no `gateway`
-section), `fips` refuses to start and names the file or files, rather than
-start an ephemeral node with no transports. This covers an empty or
-comments-only file, and one that sets only other settings such as
-`node.log_level`. A blank file beside one that configures the node is
-accepted. With no config file found at all, `fips` starts on the built-in
-defaults. See
+together, configure nothing (`node.identity.persistent` off, no transports, no
+peers and no `gateway` section), `fips` refuses to start and names the file or
+files, rather than start an ephemeral node with no transports. This covers an
+empty or comments-only file, and one that sets only other settings such as
+`node.log_level`. A blank file beside one that configures the node is accepted.
+With no config file found at all, `fips` starts on the built-in defaults. See
 [configuration.md](configuration.md#empty-configuration).
 
 Adjacent to the highest-priority config file the daemon keeps the
@@ -109,8 +111,8 @@ identity files:
 
 When `node.identity.persistent` is `false` (the default), a fresh
 keypair is generated on every start and only `fips.pub` is written.
-A `fips.key` found there is moved aside to `fips.key.unused` and a
-warning is logged.
+A `fips.key` found there stops the start with an error naming it and
+`node.identity.persistent`; the file is left as it is.
 
 On Windows the service writes its log to `C:\ProgramData\fips\fips.log`,
 rolled at 10 MiB with four old files kept; a foreground run logs to the

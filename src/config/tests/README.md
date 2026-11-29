@@ -24,6 +24,25 @@ that file and can reach its private items.
   written back, and one warning names it and says the tick runs once a
   second. A layered load whose first file sets it also loads, and the later
   file's values apply.
+- `removed_nsec.rs`: tests for the removed `node.identity.nsec` key: both
+  `Config::load_file` and `Config::load_from_paths` refuse a file that still
+  sets it, before the empty-config check, so a file whose only setting is the
+  key is refused for the key; the error names the file and the key file the
+  node would read (beside the last config loaded), the mode and
+  `node.identity.persistent: true`, and never the key. A null value loads.
+- `ephemeral_refusal.rs`: tests for an ephemeral start over an existing
+  key file in `resolve_identity` (`mod.rs`): refused before anything is
+  written or moved, naming the key path and `node.identity.persistent`, a
+  dangling symlink included; repeated clean ephemeral starts are not refused
+  and leave no key; a persistent start still uses the key. Also
+  `key_file_npub`, which names a key an earlier release set aside: it reads
+  an ordinary key file and nothing from a symlink, a non-key or an
+  oversized file.
+- `windows_legacy.rs`: tests for what Windows no longer reads from the
+  drive-relative `\etc\fips`: `etc_files` (`mod.rs`) reports the peer lists
+  left there as well as the config and key; the config search does not
+  probe it (`cfg(windows)`, so GitHub CI's Windows job only); and a start
+  that loads no config keeps its key in `SYSTEM_CONFIG_DIR`.
 - `buffers.rs`: tests for the internal buffer sizes in `Config::validate`
   (`mod.rs`): the floor of 1 on `node.buffers.host_channel`, and its default
   for a file that does not name it.
@@ -64,23 +83,23 @@ that file and can reach its private items.
   sample count, more than 255 samples and a margin under 1.0 or not a
   number with a message naming the key, and the section layers per key
   across files through `Config::load_from_paths`.
-- `floors.rs`: tests for `Config::apply_floors` (`floors.rs`): a value
-  outside its protocol bound runs at the bound with one warning, target
+- `floors.rs`: tests for `Config::apply_floors` (`floors.rs`): a value outside
+  its protocol bound runs at the bound with one warning, target
   `fips::config`, naming the key, the configured value and the value used,
   among them an MMP one-way delay window (`node.mmp.owd_window_size`,
   `node.session_mmp.owd_window_size`) below 2, which runs at 2, and above
   4096, which runs at 4096; a value inside it, and every shipped default, is
   kept without a warning; a second call changes nothing; and
-  `Node::with_identity` applies the bounds as `Node::new` does. The bloom acceptance cap, a float, has its own tests:
-  a cap outside `[0.20, 1.0)` (below 0.20, 1.0 or more, or NaN) runs at
-  0.20 with one warning, and a cap inside it is left alone with none. So
-  does the lookup retry ladder (`node.lookup.attempt_timeouts_secs`), a
-  list: an empty ladder runs as the default ladder, and a ladder over 255
-  entries runs its first 255, each with one warning; the default ladder and
-  a 255-entry ladder are left alone, and a second call changes neither. Also
-  the test-only `node.cache.test_coord_ttl_secs`:
-  it is written back only when set, survives layering through
-  `load_from_paths` and loads through `load_file`, is used by
+  `Node::with_identity` applies the bounds as `Node::new` does. The bloom
+  acceptance cap, a float, has its own tests: a cap outside `[0.20, 1.0)`
+  (below 0.20, 1.0 or more, or NaN) runs at 0.20 with one warning, and a cap
+  inside it is left alone with none. So does the lookup retry ladder
+  (`node.lookup.attempt_timeouts_secs`), a list: an empty ladder runs as the
+  default ladder, and a ladder over 255 entries runs its first 255, each with
+  one warning; the default ladder and a 255-entry ladder are left alone, and a
+  second call changes neither. Also the test-only
+  `node.cache.test_coord_ttl_secs`: it is written back only when set, survives
+  layering through `load_from_paths` and loads through `load_file`, is used by
   `CacheConfig::coord_ttl` only in a `test-overrides` build, and is kept with
   its warning on every `apply_floors` call. `floors.rs` has no inline test
   block, so it declares this file as its `mod tests`, and the tests are
@@ -102,22 +121,58 @@ that file and can reach its private items.
   directory present, and never a `/tmp` path. A non-root process keeps the
   XDG and `/tmp` fallbacks. The older resolver tests stay in `mod.rs`'s
   inline `tests` module. Unix only.
-- `root_search.rs`: tests for the warning a root start gives for the user
-  configs it read (`warn_for`, `mod.rs`). A root process that took its
-  config from the search warns once for each file it read outside the
-  system config paths (the user config directory, `~/.fips.yaml`,
-  `./fips.yaml`), naming the file and `--config`. It does not warn for the
-  system config, when `--config` named the file, or when not running as
-  root. Every search path after the system paths draws the warning. It is
-  logged at ERROR, which no `node.log_level` value filters out, so a
-  planted file cannot hide the warning about itself. Unix only.
+- `root_search.rs`: tests for the search a start without `--config` makes
+  (`search_for`, `mod.rs`). A root start reads only the system config paths,
+  never the user config directory, `~/.fips.yaml` or `./fips.yaml`, and
+  refuses a file there that root does not own, naming the file, its owner
+  and `--config`, or whose owner cannot be read; a system path with nothing
+  there is passed over. A root-owned system file that is group- or
+  world-writable is refused too, naming the file, which write bit is set,
+  its mode and the `chmod 600` or `chmod 640` that fixes it; modes 0600,
+  0640, 0644 and 0400 are read, a file root does not own is refused for its
+  owner first, and a writable user file is only skipped. `stat_of` reports a
+  file's owner and permission bits, following a symlink to its target. The
+  user files a root start finds present are listed as skipped. Any other
+  start reads every search path and skips nothing. `load_as`, which
+  `Config::load` calls with the running uid, is tested end to end on files
+  in a temporary directory: under root a user file's settings do not apply
+  and a warning names the file, a system file of mode 0664 or 0646 is
+  refused and one of 0600 or 0640 is read; under any other uid the user file
+  layers over the system file, writable or not. `Config::load_file`, which
+  `--config` uses, reads a world-writable file as given. The effective uid
+  and the file lookup are parameters, since the tests neither run as root
+  nor write the system paths; the one line in `Config::load` passing the
+  real ones is not exercised. Unix only.
+- `defaults.rs`: one test per configuration section with a hand-written
+  `Default` (the `node.*` sections in `node.rs`, `PeerConfig` in `peer.rs`,
+  `DnsConfig` in `src/ipv6tun/config.rs`, `LanRendezvousConfig` in
+  `src/mdns/mod.rs`): `Default::default()` equals what serde fills in for a
+  file that names none of the section's keys, compared by `Debug` output so
+  fields that are never written back are covered too. `NodeConfig` and
+  `Config` are also parsed from a file that names every nested section with
+  nothing under it, because a section a file leaves out comes from its
+  `Default` on both paths and so compares nothing. Each `Default` builds its
+  values from the serde default functions, so a value is defined once; these
+  tests catch a `Default` that writes a literal again and gets it wrong. They
+  hold `mod.rs`'s `ENV_MUTEX`, because the default socket paths read
+  `XDG_RUNTIME_DIR`, and release it before asserting, so a failure does not
+  poison it for the tests in `mod.rs` that take it.
+- `nostr_peers.rs`: tests for which configured peers use Nostr traversal
+  (`peer.rs`): `PeerAddress::is_nat` holds for a `udp` address of `nat` in
+  any letter case and on a named UDP instance, and not for a dialled address
+  or another transport; `PeerConfig::uses_nostr` holds for a `via_nostr`
+  peer and for a peer with a `nat` address, and not for a peer with only
+  dialled addresses. The node answers offers only from these peers under
+  the `configured_only` and `disabled` policies. `peer.rs` still carries an
+  inline test block, so it declares this file as `mod nostr_peers`.
 
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,
-`mod tick_setting`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,
+`mod tick_setting`, `mod removed_nsec`, `mod ephemeral_refusal`,
+`mod windows_legacy`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,
 `mod signal_ttl_floor`, `mod attempt_timeout_floor`, `mod offer_limit_floors`,
-`mod path_tests`, `mod native_flows`, `mod tor_auth`, `mod socket_path` and
-`mod root_search`, not as `mod tests`, because `mod.rs` still carries an
-inline `mod tests` block of that name. That block, and the inline blocks in
-the other files here, predate the rule that unit tests live in this
-directory; moving them is a separate change. Once `mod.rs`'s block has
-moved, its tests and these can share the usual `mod tests;` declaration.
+`mod path_tests`, `mod native_flows`, `mod tor_auth`, `mod socket_path`,
+`mod root_search` and `mod defaults`, not as `mod tests`, because `mod.rs`
+still carries an inline `mod tests` block of that name. That block, and the
+inline blocks in the other files here, predate the rule that unit tests live
+in this directory; moving them is a separate change. Once `mod.rs`'s block
+has moved, its tests and these can share the usual `mod tests;` declaration.

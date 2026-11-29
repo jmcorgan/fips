@@ -74,6 +74,13 @@ TMP_ROOT="$(shared_tmpdir --sweep "$REPO_ROOT/target" native-api-tmp)" || {
 }
 
 SOCK_DIR="$(shared_tmpdir "$TMP_ROOT" sock)"
+
+# The identity of the single node the YAML configs in this directory start:
+# they set node.identity.persistent, and start_node mounts this file as the
+# node's /etc/fips/fips.key.
+KEY_DIR="$(shared_tmpdir "$TMP_ROOT" key)"
+NODE_KEY="$KEY_DIR/fips.key"
+( umask 077 && echo "2102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20" > "$NODE_KEY" )
 IMAGE=""
 BUILT_IMAGE=""
 
@@ -229,6 +236,7 @@ start_node() {
     run_container "$name" \
         -v "$sockdir:/run/fips" \
         -v "$SCRIPT_DIR/$config:/etc/fips/fips.yaml:ro" \
+        -v "$NODE_KEY:/etc/fips/fips.key:ro" \
         --entrypoint /usr/local/bin/fips \
         "$IMAGE" --config /etc/fips/fips.yaml
 }
@@ -930,10 +938,11 @@ DIR_B=""
 # and need none of the three, which is the shape a packaged node runs in.
 write_node_config() {
     local dir="$1" nsec="$2" peer_npub="$3" peer_host="$4"
+    ( umask 077 && echo "$nsec" > "$dir/fips.key" )
     cat > "$dir/fips.yaml" <<YAML
 node:
   identity:
-    nsec: "$nsec"
+    persistent: true
   native_api:
     enabled: true
     socket_path: "/run/fips/api.sock"
@@ -1161,6 +1170,7 @@ check_end_to_end() {
         if ! run_container "$container" --hostname "$container" \
             --network "$NET" \
             -v "${rest%%:*}/fips.yaml:/etc/fips/fips.yaml:ro" \
+            -v "${rest%%:*}/fips.key:/etc/fips/fips.key:ro" \
             -v "${rest#*:}:/run/fips" \
             --entrypoint /usr/local/bin/fips \
             "$IMAGE" --config /etc/fips/fips.yaml; then

@@ -63,8 +63,9 @@ DEFAULT_SSID="!FIPS"
 CONFIG="/etc/fips/fips.yaml"
 
 # Replace $CONFIG with the rewritten $CONFIG.tmp. Force mode 0600 first: the
-# package installs fips.yaml 0600 (it may hold an inline 'nsec' private key),
-# and a fresh tmp file would otherwise land world-readable after the move.
+# package installs fips.yaml 0600 (one from an older release may still hold
+# an inline 'nsec' private key), and a fresh tmp file would otherwise land
+# world-readable after the move.
 ap_config_write() {
 	chmod 600 "$CONFIG.tmp" && mv "$CONFIG.tmp" "$CONFIG"
 }

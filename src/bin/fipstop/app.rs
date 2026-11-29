@@ -252,7 +252,11 @@ impl GraphsMode {
 /// is independent of the per-tick metric data).
 #[derive(Clone, Debug)]
 pub struct GraphsPeer {
+    /// The peer's npub while it is connected, and the hex of its node
+    /// address once it is not. Sent as the history query's `peer`.
     pub npub: String,
+    /// Hex node address, which stays the same when the peer disconnects.
+    pub node_addr: String,
     pub display_name: String,
 }
 
@@ -263,6 +267,11 @@ pub struct App {
     pub refresh_interval: Duration,
     pub data: HashMap<Tab, serde_json::Value>,
     pub table_states: HashMap<Tab, TableState>,
+    /// The stable key of the entry selected on each table tab (see
+    /// `ui::row_keys`). A refresh can add, remove or reorder rows, so the
+    /// selection is re-derived from this key after each one rather than kept
+    /// as a row position.
+    pub selected_keys: HashMap<Tab, String>,
     pub detail_view: Option<DetailView>,
     /// Whether the `?` help overlay is currently shown.
     pub show_help: bool,
@@ -302,6 +311,9 @@ pub struct App {
     /// Cached peer list from `show_stats_peers`, populated when the
     /// Graphs tab is active in a non-Node mode.
     pub graphs_peers: Vec<GraphsPeer>,
+    /// The stable key of the peer `graphs_peer_idx` selects, in the list the
+    /// current mode indexes (see `graph_keys`).
+    pub graph_key: Option<String>,
     /// Column-sort state for the Link MMP table.
     pub mmp_link_sort: SortState,
     /// Column-sort state for the Session MMP table.
@@ -319,6 +331,7 @@ impl App {
             refresh_interval,
             data: HashMap::new(),
             table_states: HashMap::new(),
+            selected_keys: HashMap::new(),
             detail_view: None,
             show_help: false,
             confirm_disconnect: None,
@@ -338,6 +351,7 @@ impl App {
             graphs_peer_metric_idx: 0,
             graphs_peer_idx: 0,
             graphs_peers: Vec::new(),
+            graph_key: None,
             mmp_link_sort: SortState::default(),
             mmp_session_sort: SortState::default(),
             graphs_peer_sort: SortState::default(),
@@ -384,6 +398,7 @@ impl App {
         self.graphs_mode = self.graphs_mode.next();
         self.graphs_scroll = 0;
         self.detail_view = None;
+        self.graph_key = None;
     }
 
     /// Advance the mode-specific selector (metric or peer).
@@ -398,6 +413,7 @@ impl App {
                 let n = self.graphs_peers.len();
                 if n > 0 {
                     self.graphs_peer_idx = (self.graphs_peer_idx + 1) % n;
+                    self.remember_graph();
                 }
             }
         }
@@ -415,6 +431,7 @@ impl App {
                 let n = self.graphs_peers.len();
                 if n > 0 {
                     self.graphs_peer_idx = (self.graphs_peer_idx + n - 1) % n;
+                    self.remember_graph();
                 }
             }
         }
@@ -454,6 +471,7 @@ impl App {
         let n = self.graphs_metric_peer_count();
         if n > 0 {
             self.graphs_peer_idx = (self.graphs_peer_idx + 1) % n;
+            self.remember_graph();
         }
     }
 
@@ -462,6 +480,7 @@ impl App {
         let n = self.graphs_metric_peer_count();
         if n > 0 {
             self.graphs_peer_idx = (self.graphs_peer_idx + n - 1) % n;
+            self.remember_graph();
         }
     }
 
@@ -472,7 +491,65 @@ impl App {
             if self.graphs_peer_idx >= self.graphs_metric_peer_count() {
                 self.graphs_peer_idx = 0;
             }
+            self.remember_graph();
             self.detail_view = Some(DetailView { scroll: 0 });
+        }
+    }
+
+    /// The stable key of each peer in the list `graphs_peer_idx` indexes in
+    /// the current mode: the node address in MetricByPeer and in
+    /// PeerByMetric, and none in Node mode. A row without the key falls back
+    /// to its display name. PeerByMetric does not key on the npub, because
+    /// the daemon swaps a disconnected peer's npub for its node address.
+    fn graph_keys(&self) -> Vec<String> {
+        match self.graphs_mode {
+            GraphsMode::Node => Vec::new(),
+            GraphsMode::MetricByPeer => self
+                .data
+                .get(&Tab::Graphs)
+                .and_then(|d| d.get("peers"))
+                .and_then(|v| v.as_array())
+                .map(|peers| {
+                    peers
+                        .iter()
+                        .map(|p| crate::ui::entry_key(p, &["node_addr", "display_name"]))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            GraphsMode::PeerByMetric => self
+                .graphs_peers
+                .iter()
+                .map(|p| {
+                    if p.node_addr.is_empty() {
+                        p.display_name.clone()
+                    } else {
+                        p.node_addr.clone()
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// Record the key of the peer `graphs_peer_idx` now selects.
+    fn remember_graph(&mut self) {
+        self.graph_key = self.graph_keys().get(self.graphs_peer_idx).cloned();
+    }
+
+    /// Point `graphs_peer_idx` back at the remembered peer after the list it
+    /// indexes was refreshed. When the peer has left the list, the by-peer
+    /// detail closes and the key is dropped, so the index keeps its position.
+    pub fn follow_graph(&mut self) {
+        let Some(key) = self.graph_key.clone() else {
+            return;
+        };
+        match self.graph_keys().iter().position(|k| *k == key) {
+            Some(idx) => self.graphs_peer_idx = idx,
+            None => {
+                self.graph_key = None;
+                if self.graphs_mode == GraphsMode::MetricByPeer {
+                    self.detail_view = None;
+                }
+            }
         }
     }
 
@@ -533,6 +610,7 @@ impl App {
             .map(|s| (s + 1).min(count - 1))
             .unwrap_or(0);
         state.select(Some(i));
+        self.remember_selection();
     }
 
     /// Move table selection up by one row.
@@ -544,14 +622,68 @@ impl App {
         let state = self.table_states.entry(self.active_tab).or_default();
         let i = state.selected().map(|s| s.saturating_sub(1)).unwrap_or(0);
         state.select(Some(i));
+        self.remember_selection();
     }
 
     /// Open detail view for the currently selected row.
     pub fn open_detail(&mut self) {
         let state = self.table_states.get(&self.active_tab);
         if state.and_then(|s| s.selected()).is_some() {
+            self.remember_selection();
             self.detail_view = Some(DetailView { scroll: 0 });
         }
+    }
+
+    /// Record the stable key of the active tab's selected row, or forget it
+    /// when no row is selected.
+    fn remember_selection(&mut self) {
+        let tab = self.active_tab;
+        let selected = self.table_states.get(&tab).and_then(|s| s.selected());
+        match selected.and_then(|i| crate::ui::row_keys(self, tab).into_iter().nth(i)) {
+            Some(key) => {
+                self.selected_keys.insert(tab, key);
+            }
+            None => {
+                self.selected_keys.remove(&tab);
+            }
+        }
+    }
+
+    /// Move the active tab's selection back onto the entry it was on, after
+    /// a refresh or a change of which rows are shown. When that entry is
+    /// gone, the selection is cleared and an open detail closes, rather than
+    /// moving to whatever row took its place.
+    pub fn follow_selection(&mut self) {
+        let tab = self.active_tab;
+        if tab == Tab::Graphs {
+            self.follow_graph();
+            return;
+        }
+        let Some(key) = self.selected_keys.get(&tab) else {
+            return;
+        };
+        let row = crate::ui::row_keys(self, tab).iter().position(|k| k == key);
+        if row.is_none() {
+            self.selected_keys.remove(&tab);
+            self.detail_view = None;
+        }
+        self.table_states.entry(tab).or_default().select(row);
+    }
+
+    /// Collapse every transport on the Transports tab (`c`). A selected link
+    /// is hidden by this, so the selection moves to its transport and the
+    /// link's detail closes.
+    pub fn collapse_transports(&mut self) {
+        self.expanded_transports.clear();
+        let parent = self
+            .selected_keys
+            .get(&Tab::Transports)
+            .and_then(|key| crate::ui::link_parent(self, key));
+        if let Some(parent) = parent {
+            self.selected_keys.insert(Tab::Transports, parent);
+            self.detail_view = None;
+        }
+        self.follow_selection();
     }
 
     /// Close detail view.
@@ -581,44 +713,8 @@ impl App {
         else {
             return;
         };
-        // The displayed order is the role-grouped sort (peers.rs); mirror it so
-        // the confirm names the same peer the cursor is on.
-        let mut peers = self
-            .data
-            .get(&Tab::Peers)
-            .and_then(|v| v.get("peers"))
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        peers.sort_by(|a, b| {
-            let rank = |p: &serde_json::Value| -> u8 {
-                let parent = p
-                    .get("is_parent")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let child = p.get("is_child").and_then(|v| v.as_bool()).unwrap_or(false);
-                if parent {
-                    0
-                } else if child {
-                    1
-                } else {
-                    2
-                }
-            };
-            rank(a).cmp(&rank(b)).then_with(|| {
-                let lqi = |p: &serde_json::Value| {
-                    p.get("mmp")
-                        .and_then(|m| m.get("lqi"))
-                        .and_then(|v| v.as_f64())
-                };
-                match (lqi(a), lqi(b)) {
-                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => std::cmp::Ordering::Equal,
-                }
-            })
-        });
+        // The cursor indexes the Peers tab's displayed order.
+        let peers = crate::ui::sorted_peers(self);
         let Some(peer) = peers.get(selected) else {
             return;
         };
@@ -656,6 +752,7 @@ impl App {
         if let Some(state) = self.table_states.get_mut(&self.active_tab) {
             state.select(None);
         }
+        self.selected_keys.remove(&self.active_tab);
     }
 
     // The focus/scroll model below is the shared substrate the interaction

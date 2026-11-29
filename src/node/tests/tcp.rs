@@ -10,9 +10,8 @@ use super::heartbeat::set_link_dead_timeout;
 use super::*;
 use crate::config::{Config, TcpConfig};
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{
-    ConnectionState, TransportAddr, TransportHandle, TransportId, packet_channel,
-};
+use crate::transport::{ConnectionState, TransportHandle, packet_channel};
+use fips_core::transport::{TransportAddr, TransportId};
 use spanning_tree::{
     TestNode, cleanup_nodes, drain_all_packets, initiate_handshake, process_available_packets,
     verify_tree_convergence,
@@ -912,7 +911,7 @@ fn path_on(
     tn: &TestNode,
     peer: &NodeAddr,
     transport: TransportId,
-) -> Option<(TransportAddr, crate::peer::PathState)> {
+) -> Option<(TransportAddr, fips_core::proto::path::PathState)> {
     let bundle = tn.node.get_peer(peer)?.bundle()?;
     bundle
         .paths()
@@ -933,8 +932,8 @@ fn path_on(
 #[tokio::test]
 async fn a_tcp_candidate_is_connected_probed_and_its_connection_closed_with_its_path() {
     use super::paths::{enabled, exchange, hand, phase, state_at, t2, take_packets};
-    use crate::peer::PathState;
     use crate::proto::fmp::wire::PHASE_ESTABLISHED;
+    use fips_core::proto::path::PathState;
 
     let mut nodes = super::rekey_parity::linked_pair(enabled(), enabled()).await;
     let (a, b) = (*nodes[0].node.node_addr(), *nodes[1].node.node_addr());

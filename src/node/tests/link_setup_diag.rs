@@ -12,9 +12,9 @@ use super::spanning_tree::{
     TestNode, cleanup_nodes, initiate_handshake, make_test_node, process_available_packets,
 };
 use super::*;
-use crate::noise::{HANDSHAKE_MSG1_SIZE, HANDSHAKE_MSG2_SIZE, NoiseSession};
 use crate::proto::fmp::wire::{Msg1Header, build_msg1, build_msg2};
 use crate::testutil::{LogCapture, capture_logs_scoped, log_field};
+use fips_core::noise::{HANDSHAKE_MSG1_SIZE, HANDSHAKE_MSG2_SIZE, NoiseSession};
 use sha2::{Digest, Sha256};
 
 /// The first four bytes of `bytes` as 8 lowercase hex characters.

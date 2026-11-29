@@ -3,12 +3,14 @@
 //! map.
 
 use super::*;
+use crate::Identity;
 use crate::peer::ActivePeer;
 use crate::peer::handshake::{Handshake, TimerKind};
 use crate::proto::fmp::LegStamp;
 use crate::proto::settle::links::Links;
-use crate::transport::{Link, LinkDirection, LinkId, TransportAddr, TransportId};
-use crate::{Identity, NodeAddr, PeerIdentity};
+use crate::transport::Link;
+use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use std::time::Duration;
 
 mod census;

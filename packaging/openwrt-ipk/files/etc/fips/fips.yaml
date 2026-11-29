@@ -8,8 +8,9 @@ node:
     # this config file (mode 0600/0644).
     # persistent: true
     #
-    # Or set an explicit key (overrides persistent):
-    # nsec: "nsec1..."
+    # To use a key of your own, put it alone in fips.key (mode 0600)
+    # and uncomment persistent above, before the first start. This file
+    # never holds the key: a node.identity.nsec setting is refused.
   # Multipath (node.path.*): keep every proven path to a peer and move a link
   # between them with no new handshake. On by default; defaults shown. A
   # transport's role (never, backup, normal, preferred) places it among a

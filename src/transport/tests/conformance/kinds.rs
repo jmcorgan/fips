@@ -14,7 +14,8 @@ use crate::transport::nym::NymTransport;
 use crate::transport::tcp::TcpTransport;
 use crate::transport::tor::TorTransport;
 use crate::transport::udp::UdpTransport;
-use crate::transport::{TransportAddr, TransportHandle, TransportId, packet_channel};
+use crate::transport::{TransportHandle, packet_channel};
+use fips_core::transport::{TransportAddr, TransportId};
 
 use super::{nym, tcp, tor};
 

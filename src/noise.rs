@@ -1,16 +1,11 @@
 //! Noise Protocol Implementations for FIPS
 //!
 //! The handshakes, sessions, replay window, cipher state and AEAD live in
-//! `fips-core`. This module re-exports all but the AEAD, with the handshake
-//! drawing its ephemeral keys from [`OsEntropy`](crate::identity::OsEntropy);
-//! the AEAD key type is reached only as what the sessions' key hand-outs
-//! return, and in the compile-time tie below that pins it to `ring`.
+//! `fips_core::noise`. This module binds the handshake to
+//! [`OsEntropy`](crate::identity::OsEntropy) for its ephemeral keys; the
+//! AEAD key type is reached only as what the sessions' key hand-outs return,
+//! and in the compile-time tie below that pins it to `ring`.
 
-pub use fips_core::noise::{
-    CipherState, EPOCH_ENCRYPTED_SIZE, EPOCH_SIZE, Fork, HANDSHAKE_MSG1_SIZE, HANDSHAKE_MSG2_SIZE,
-    HANDSHAKE_MSG3_SIZE, HandshakeProgress, HandshakeRole, MAX_MESSAGE_SIZE, NoiseError,
-    NoisePattern, NoiseSession, PUBKEY_SIZE, REPLAY_WINDOW_SIZE, ReplayWindow, TAG_SIZE,
-};
 pub(crate) use fips_core::noise::{clear_slot, take_cleared};
 
 #[cfg(test)]

@@ -84,8 +84,8 @@ emulation.
 - **Operator visibility.** `fipsctl` CLI for control and inspection
   with time-series stats history queryable for any metric,
   `fipstop` TUI for live status with inline sparkline dashboards,
-  and a JSON-line control socket on each binary for direct
-  programmatic access.
+  and a JSON-line control socket on the daemon and on `fips-gateway`
+  for direct programmatic access.
 - **Per-link metrics.** RTT, loss, jitter, and goodput on every
   hop, plus mesh-size estimation, via the Metrics Measurement
   Protocol.
@@ -135,10 +135,12 @@ sudo systemctl start fips fips-dns
 The package is `fips-mesh` because Fedora's `fips` is an unrelated FITS image
 viewer that owns `/usr/bin/fips`; the two conflict and dnf will say so.
 
-It carries the same binaries as the `.deb` — built in the same pinned
-container, checked against the same glibc floor — and leaves the same
-post-install state. No install-test suite covers it, and it does not
-delete `/etc/fips` when removed, because rpm has no purge;
+It carries the same binaries as the `.deb` (built in the same pinned
+container, checked against the same glibc floor) and leaves the same
+post-install state. The `rpm-install` suite installs the x86_64 package
+on AlmaLinux 9 and Fedora on every push and pull request; the aarch64
+package is not install-tested. It does not delete `/etc/fips` when
+removed, because rpm has no purge;
 [packaging/README.md](packaging/README.md) has the full list of what it
 does and does not share with the `.deb`.
 
@@ -187,7 +189,7 @@ host-app guide. Transport and feature availability varies by platform.
 | Tor            |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ❌    |   ✅    |
 | Nym            |      ✅       |  ✅  |  ✅   |   ✅   |       ❌        |   ✅    |   ❌    |   ✅    |
 | Ethernet       |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ❌    |   ❌    |   ❌    |
-| BLE            |      ✅       |  ✅  |  ✅   |   ❌   |       ❌        |   ❌    |   ✅    |   ❌    |
+| BLE            |      ✅       |  ✅  |  ✅   |   ✅   |       ❌        |   ❌    |   ✅    |   ❌    |
 | Native API     |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ❌    |   ❌    |
 | Package format |    `.deb`     | AUR  | flake | `.pkg` | `.ipk` / `.apk` | `.pkg`  |   ❌    |   ZIP   |
 
@@ -215,9 +217,11 @@ takes `fips` from the AUR, and NixOS uses the Nix flake described
 below, and Fedora and RHEL take the `.rpm` built from the same binaries by
 `packaging/rpm/`. RPM-based distributions have no column of
 their own for the same reason pfSense does not: the build is the glibc
-one and only the packaging differs. **Only the `.deb` is exercised by an install test**, by the
-`deb-install` suite across debian12, debian13, ubuntu22, ubuntu24 and
-ubuntu26; neither the AUR package nor the flake is. That suite runs on
+one and only the packaging differs. **Only the `.deb` and the x86_64 `.rpm`
+are exercised by an install test**: the `.deb` by the `deb-install` suite
+across debian12, debian13, ubuntu22, ubuntu24 and ubuntu26, and the `.rpm`
+by the `rpm-install` suite on AlmaLinux 9 and Fedora, including an
+in-place upgrade; neither the AUR package nor the flake is. The `deb-install` suite runs on
 every push and pull request, on x86_64, against a `.deb` built by the same
 pinned container as the released one. The arm64 package, built the same way
 on an arm64 runner, is installed, its daemon started and the package purged on
@@ -229,8 +233,8 @@ target rather than glibc, and it takes an `.ipk` on 24.x and earlier or
 an `.apk` on 25 and later; both carry the `fips-mesh-setup` and
 `fips-ap-setup` helpers.
 
-**Android records what compiles for `aarch64-linux-android` under the
-CI cross-check and nothing more**: no transport in that column is
+**Android records what compiles for `aarch64-linux-android` and
+`armv7-linux-androideabi` under the CI cross-check and nothing more**: no transport in that column is
 exercised on a device or an emulator, so read it as "compiles", not
 "verified here". Being an embedded crate rather than a daemon platform, it
 has nothing to
@@ -247,8 +251,13 @@ build fails inside the `rustables` crate with an "Unable to find
 libclang" error. This is a build-time prerequisite only — it is not a
 runtime dependency, and the pre-built `.deb` artifacts do not need it.
 
-BLE compiles on every glibc Linux target and on Android, and is
-excluded on musl. On glibc Linux, libdbus is a hard build prerequisite
+BLE compiles on every glibc Linux target, on Android and on macOS, and
+is excluded on musl. On macOS it uses CoreBluetooth, which a root launchd
+daemon cannot use, so the `.pkg` also installs a per-user LaunchAgent
+(`com.fips.ble-agent`) that lends the radio to the daemon while a member
+of the `fips` group is logged in; Linux and Android peers cannot dial a
+Mac, so the Mac needs `auto_connect: true`. Of the macOS pairings, only
+Mac to Android has been run on hardware. On glibc Linux, libdbus is a hard build prerequisite
 (`sudo apt install libdbus-1-dev pkg-config` on Debian / Ubuntu) —
 without it the build fails inside `libdbus-sys` rather than skipping
 BLE. The BlueZ daemon itself is a runtime dependency, not a build one.
@@ -277,12 +286,15 @@ Nix / NixOS section of [packaging/README.md](packaging/README.md).
   specific tasks: firewall activation, Nostr discovery, Tor onion
   service, Bluetooth peering, 802.11s mesh backhaul and the open
   access SSID on OpenWrt, LAN gateway deployment and
-  troubleshooting, MTU diagnostics, host aliases, persistent
-  identity, unprivileged-user setup, UDP buffer tuning.
+  troubleshooting, MTU diagnostics, reachability diagnosis, host
+  aliases, persistent identity, unprivileged-user setup, UDP buffer
+  and file-descriptor tuning, using the native datagram API (and
+  serving many peers from one thread, or writing a client in another
+  language), and migrating an embedder to v0.6.
 - **[Reference](docs/reference/)** — `fips.yaml` configuration,
   wire formats, control-socket protocol, CLI references for each
   binary, security posture matrix, Nostr events catalog, transport
-  statistics inventory.
+  statistics inventory, native datagram API.
 - **[Design](docs/design/)** — protocol-level architecture and
   layer specifications. Start with
   [fips-concepts.md](docs/design/fips-concepts.md) for the framing,
@@ -316,22 +328,36 @@ and [testing/README.md](testing/README.md).
   container over a WireGuard tunnel. Only traffic destined for
   `fd00::/8` transits the sidecar; regular internet traffic
   continues to use the host network.
+- **[examples/native-echo.rs](examples/native-echo.rs)** and
+  **[examples/native-surface.rs](examples/native-surface.rs)**: two
+  programs on the native datagram API, built as cargo example targets
+  (`cargo build --release --examples`); they run on Linux and FreeBSD.
+  `native-echo` is an echo server and the reference client;
+  `native-surface` asserts every public item of the client against a
+  running daemon. See [examples/README.md](examples/README.md).
 
 ## Project structure
 
 ```text
-src/          Rust source: library + fips, fipsctl, fipstop, fips-gateway binaries
+src/          Root package (fips-mesh, lib fips): library + fips, fipsctl,
+              fipstop, fips-gateway binaries
+core/         fips-core: the no_std protocol core, a workspace member the
+              root library builds on (not published)
+benches/      Criterion micro-benchmarks for the root library
 docs/         Documentation: tutorials, how-to, reference, design
-packaging/    Debian, AUR, systemd tarball, OpenWrt ipk/apk,
-              macOS .pkg, FreeBSD .pkg, Windows ZIP
-examples/     Deployment examples (Nostr relay, K8s sidecar, macOS WireGuard)
+packaging/    Debian, RPM, AUR, systemd tarball, OpenWrt ipk/apk,
+              macOS .pkg, FreeBSD .pkg, pfSense .pkg, Windows ZIP,
+              NixOS module
+examples/     Native datagram API programs and deployment examples
+              (Nostr relay, mixnet Nostr relay, K8s sidecar,
+              macOS WireGuard)
 testing/      Docker-based integration test harnesses + chaos simulation
 ```
 
 ## Status & roadmap
 
 FIPS is at **v1.0.0-dev** on the `next` branch.
-[v0.5.2](https://github.com/jmcorgan/fips/releases/tag/v0.5.2) is the
+[v0.5.3](https://github.com/jmcorgan/fips/releases/tag/v0.5.3) is the
 current release, from the `maint` line, and
 [v0.5.0](https://github.com/jmcorgan/fips/releases/tag/v0.5.0) was the last
 feature release from `master`; this development line carries
@@ -383,9 +409,9 @@ full list of v1.0.0 wire-format changes in flight.
 - OpenWrt setup helpers for an 802.11s mesh between routers
   (`fips-mesh-setup`) and for the open `!FIPS` client SSID
   (`fips-ap-setup`).
-- Linux (Debian, systemd tarball, OpenWrt `.ipk` and `.apk`, AUR),
-  macOS (`.pkg`), FreeBSD (`.pkg`, x86_64 only), and Windows (ZIP,
-  service) packaging.
+- Linux (Debian, RPM, systemd tarball, OpenWrt `.ipk` and `.apk`,
+  AUR, Nix flake), macOS (`.pkg`), FreeBSD (`.pkg`, x86_64 only),
+  pfSense (`.pkg`), and Windows (ZIP, service) packaging.
 - Docker-based integration and chaos testing.
 
 ### Near-term priorities
@@ -400,7 +426,6 @@ full list of v1.0.0 wire-format changes in flight.
   packaged app on either platform.
 - Bandwidth-aware routing and QoS.
 - Protocol stability and a versioned wire format.
-- Published crate.
 
 ## License
 

@@ -87,11 +87,10 @@ tests.
   appear in the root crate only on its exempt list, each item with its
   reason: the configuration mappings (`../params.rs`, `link_params`, the
   session's `session_params`), a test's leg parameters, the configuration's
-  checks of the rekey jitter and cap, compile-time assertions, the published
-  re-export, the transport's choice of connection at a promoted link's
-  address, and the address comparisons of NAT traversal, which choose
-  before any handshake. Each scan finds planted lines of every shape it
-  reads.
+  checks of the rekey jitter and cap, compile-time assertions, the
+  transport's choice of connection at a promoted link's address, and the
+  address comparisons of NAT traversal, which choose before any handshake.
+  Each scan finds planted lines of every shape it reads.
 
 `remove.rs` and `scans.rs` walk the source with `src/node/tests/survivors.rs`'s
 `sources`, and name each file with its `label`: the file's path below `src/`,

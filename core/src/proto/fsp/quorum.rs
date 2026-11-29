@@ -11,11 +11,14 @@
 //! quorum needs. Every datagram from one neighbour, whether its own or relayed
 //! through it, arrives over the same link and is one vote.
 //!
-//! Sans-IO: the caller passes the time in, and nothing here logs or counts.
+//! Sans-IO: the caller passes the time in, as an instant of its monotonic
+//! clock, and nothing here logs or counts.
 
 use alloc::collections::BTreeMap;
+use core::time::Duration;
 
 use crate::identity::NodeAddr;
+use crate::time::Instant;
 use alloc::vec::Vec;
 
 /// Distinct links that must deliver a report naming a destination within
@@ -52,32 +55,43 @@ pub enum QuorumVerdict {
     Reached,
 }
 
-/// Distinct links seen per destination, each with the time it was first seen
-/// inside the current window.
-#[derive(Debug, Default)]
-pub struct LinkQuorum {
-    seen: BTreeMap<NodeAddr, Vec<(NodeAddr, u64)>>,
-    last_sweep_ms: u64,
+/// Distinct links seen per destination, each with the instant it was first
+/// seen inside the current window.
+#[derive(Debug)]
+pub struct LinkQuorum<I> {
+    seen: BTreeMap<NodeAddr, Vec<(NodeAddr, I)>>,
+    /// When the sweep last ran; `None` until it first runs.
+    last_sweep: Option<I>,
 }
 
-impl LinkQuorum {
+/// An empty quorum tracker, as `LinkQuorum::new`.
+impl<I: Instant> Default for LinkQuorum<I> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<I: Instant> LinkQuorum<I> {
     /// An empty quorum tracker.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            seen: BTreeMap::new(),
+            last_sweep: None,
+        }
     }
 
     /// Record that a report naming `dest` arrived over the link to
-    /// `link_peer` at `now_ms`.
+    /// `link_peer` at `now`.
     ///
     /// A link already counted for `dest` inside the window does not count
     /// again, and its first-seen time is not refreshed, so one neighbour
     /// repeating itself can neither reach the quorum nor keep a record alive.
-    pub fn record(&mut self, dest: NodeAddr, link_peer: NodeAddr, now_ms: u64) -> QuorumVerdict {
-        self.sweep(now_ms);
+    pub fn record(&mut self, dest: NodeAddr, link_peer: NodeAddr, now: I) -> QuorumVerdict {
+        self.sweep(now);
         let seen = self.seen.entry(dest).or_default();
-        seen.retain(|&(_, at)| live(at, now_ms));
+        seen.retain(|&(_, at)| live(at, now));
         if !seen.iter().any(|&(l, _)| l == link_peer) {
-            seen.push((link_peer, now_ms));
+            seen.push((link_peer, now));
         }
         let distinct = seen.len();
         if distinct >= QUORUM_LINKS {
@@ -105,19 +119,21 @@ impl LinkQuorum {
 
     /// Drop destinations with no live link, at most once per window, so
     /// the map holds only destinations reported within the last window or so.
-    fn sweep(&mut self, now_ms: u64) {
-        if now_ms.saturating_sub(self.last_sweep_ms) < QUORUM_WINDOW_MS {
+    fn sweep(&mut self, now: I) {
+        if let Some(last) = self.last_sweep
+            && now.saturating_duration_since(last) < Duration::from_millis(QUORUM_WINDOW_MS)
+        {
             return;
         }
-        self.last_sweep_ms = now_ms;
+        self.last_sweep = Some(now);
         self.seen.retain(|_, seen| {
-            seen.retain(|&(_, at)| live(at, now_ms));
+            seen.retain(|&(_, at)| live(at, now));
             !seen.is_empty()
         });
     }
 }
 
-/// Whether a report first seen at `at` still counts at `now_ms`.
-fn live(at: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(at) <= QUORUM_WINDOW_MS
+/// Whether a report first seen at `at` still counts at `now`.
+fn live<I: Instant>(at: I, now: I) -> bool {
+    now.saturating_duration_since(at) <= Duration::from_millis(QUORUM_WINDOW_MS)
 }

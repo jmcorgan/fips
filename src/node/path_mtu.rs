@@ -5,9 +5,9 @@
 //! every change to it is pushed to the adapter while one is attached, so the
 //! adapter's copy follows the map without reading it.
 
-use crate::Ipv6Address;
 use crate::ipv6tun::link::{FromMesh, HostLink, PeerKey};
 pub(crate) use crate::proto::framing::payload_limit;
+use fips_core::identity::Ipv6Address;
 use std::collections::HashMap;
 use std::collections::hash_map::Iter;
 
@@ -17,8 +17,9 @@ use std::collections::hash_map::Iter;
 pub struct PathMtuEntry {
     /// Path MTU in bytes.
     pub mtu: u16,
-    /// Unix ms at which a discovery `LookupResponse` supplied this value, or
-    /// `None` for an entry that some event releases instead of a timer.
+    /// The instant, on the route clock (`Node::route_now`), at which a
+    /// discovery `LookupResponse` supplied this value, or `None` for an
+    /// entry that some event releases instead of a timer.
     ///
     /// The discovery carrier is the one with no release path: it writes an
     /// entry for a destination this node may never open a session with, and
@@ -27,25 +28,22 @@ pub struct PathMtuEntry {
     /// A link MTU this node derived from its own transport, and a value
     /// learned inside a session, are both released by an event that says the
     /// thing they describe is gone, so they carry no deadline.
-    pub learned_ms: Option<u64>,
+    pub learned: Option<crate::time::HostInstant>,
 }
 
 impl PathMtuEntry {
     /// An entry released by an event rather than a timer: a locally derived
     /// link MTU, or a value learned inside a session.
     pub fn held(mtu: u16) -> Self {
-        Self {
-            mtu,
-            learned_ms: None,
-        }
+        Self { mtu, learned: None }
     }
 
-    /// A remote party's claim stored at `at_ms` for a destination with no
+    /// A remote party's claim stored at `at` for a destination with no
     /// other release path. Expires.
-    pub fn learned(mtu: u16, at_ms: u64) -> Self {
+    pub fn learned(mtu: u16, at: crate::time::HostInstant) -> Self {
         Self {
             mtu,
-            learned_ms: Some(at_ms),
+            learned: Some(at),
         }
     }
 }

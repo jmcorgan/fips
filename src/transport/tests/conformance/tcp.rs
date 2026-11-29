@@ -4,7 +4,8 @@ use super::*;
 use crate::config::TcpConfig;
 use crate::testutil::wait_until;
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{ConnectionState, TransportId, packet_channel};
+use crate::transport::{ConnectionState, packet_channel};
+use fips_core::transport::TransportId;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 

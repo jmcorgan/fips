@@ -4,7 +4,7 @@ use crate::identity::NodeAddr;
 use crate::proto::coord::TreeCoordinate;
 use crate::proto::link::SessionDatagramRef;
 use crate::proto::routing::{NextHop, RoutingView};
-use crate::testutil::make_node_addr;
+use crate::testutil::{TestInstant, make_node_addr};
 use alloc::vec::Vec;
 
 /// A mock peer for the routing seam: the set of destinations its bloom filter
@@ -42,10 +42,12 @@ impl RoutingView for MockRoutingView {
     where
         Self: 'a;
 
+    type Instant = TestInstant;
+
     fn is_congested(&self, _next_hop: &NodeAddr) -> bool {
         self.congested
     }
-    fn cached_coords(&self, dest: &NodeAddr, _now_ms: u64) -> Option<TreeCoordinate> {
+    fn cached_coords(&self, dest: &NodeAddr, _now: TestInstant) -> Option<TreeCoordinate> {
         self.coords
             .iter()
             .find(|(addr, _)| addr == dest)

@@ -16,6 +16,18 @@ is a libc loop over `recvmsg`, not a kernel batch, so the Linux/macOS
 batched arm would gain nothing — and the connected-UDP fast path is
 not compiled pending FreeBSD-specific `SO_REUSEPORT` validation.
 
+## Files in this directory
+
+| File | Purpose |
+|---|---|
+| `build-pkg.sh` | Builds the package: stages the binaries and the files below, and runs `pkg create` |
+| `fips.rc` | The `fips` rc.d service, installed as `/usr/local/etc/rc.d/fips` |
+| `fips-dns.rc` | The one-shot `fips_dns` rc.d service, installed as `/usr/local/etc/rc.d/fips_dns` |
+| `fips-dns-setup`, `fips-dns-teardown` | Point the system resolver's `fips.` zone at the daemon's responder, and undo it; installed in `/usr/local/libexec/fips/` |
+| `fips.newsyslog` | The log rotation entry, installed as `/usr/local/etc/newsyslog.conf.d/fips.conf` |
+| `pkg-descr` | The package description `build-pkg.sh` puts in the manifest |
+| `test-upgrade.sh` | The upgrade test described under [Upgrade test](#upgrade-test) |
+
 ## Build
 
 ```sh
@@ -43,12 +55,12 @@ service fips_dns start
 fipsctl show status
 ```
 
-Config installs sample-style (`@sample` semantics via manifest
-scripts), so an edited `fips.yaml` survives upgrade/removal.
-`fips.yaml` is installed `0600` — it may hold the node's private key
-(`nsec:`). The daemon runs under daemon(8) with pidfile
-`/var/run/fips/fips.pid` and logs to `/var/log/fips.log` (rc.conf
-knobs: `fips_config`, `fips_flags`, `fips_logfile`).
+Config installs sample-style (`@sample` semantics via manifest scripts), so an
+edited `fips.yaml` survives upgrade/removal. `fips.yaml` is installed `0600`:
+one written for a release before v0.6.0 may still hold the node's private key
+(`nsec:`, now refused at start). The daemon runs under daemon(8) with pidfile
+`/var/run/fips/fips.pid` and logs to `/var/log/fips.log` (rc.conf knobs:
+`fips_config`, `fips_flags`, `fips_logfile`).
 
 The log is rotated by `/usr/local/etc/newsyslog.conf.d/fips.conf`: five
 bzip2-compressed generations of 1000 KB. daemon(8) runs with `-H` and

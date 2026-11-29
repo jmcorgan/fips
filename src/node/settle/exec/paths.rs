@@ -15,11 +15,11 @@
 
 use super::plan::{Effect, plan};
 use super::{Facts as Of, Run};
-use crate::NodeAddr;
 use crate::node::settle::table::{Cell, Row, Transition, cell};
 use crate::node::{AddrKey, Node};
-use crate::transport::LinkId;
+use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{PathRef, Switch};
+use fips_core::transport::LinkId;
 use tracing::{debug, info};
 
 /// What a path change's effects read beyond the transition, as its site

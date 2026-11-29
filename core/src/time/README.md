@@ -16,12 +16,15 @@ clock and passes them in. This is the time counterpart of
   them: `deadline(now, d)`, `now + d` with `d` capped at `CEILING` (100
   years) and halved until it fits, so it never overflows or panics; and
   `backoff(exponent, base, cap)`, `base` doubled `exponent` times,
-  saturating, and capped at `cap`.
+  saturating, and capped at `cap`. The crate-private `millis(d)` gives
+  a duration's whole milliseconds, saturating at `u64::MAX`, for the
+  `u64` millisecond fields and ages the cache, the lookup core and the
+  rekey ladders report.
 - `tests.rs`: the unit tests. They check the arithmetic contract on the
   millisecond test instant (`testutil::TestInstant`) and on a 32 768 Hz
   tick-count instant defined in the test, the shape of an embedded
   timer's clock, and the two helpers, at the cap and at the end of an
-  instant's range.
+  instant's range, and `millis` at its saturation point.
 
 ## How a type uses it
 
@@ -33,10 +36,25 @@ tests use `testutil::TestClock`.
 
 A type that only holds the instants it is handed, never the clock, is
 generic over `I: Instant` and takes the instants as arguments in the
-same way, as rekey's `Ladder<I>`, `SetupFacts<I>` and `Carry<I>` and
-`proto::path::PathSet<I, D>` are. The root crate fixes `I` with an alias
-over its `HostClock`'s instant; the core's tests use
-`testutil::TestInstant`.
+same way, as rekey's `Ladder<I>`, `SetupFacts<I>` and `Carry<I>`,
+`proto::path::PathSet<I, D>`, `cache::CoordCache<E, I>` and
+`CacheEntry<I>`, the routing-error limits (`Router<I>`,
+`RoutingErrorRateLimiter<I>`, `rate_limit::PerAddrRateLimiter<I>`),
+`proto::fsp::quorum::LinkQuorum<I>` and the lookup state
+(`proto::lookup::Lookup<I>` and the backoff and forward limiter it holds)
+are.
+The root crate fixes `I` with an alias over its `HostClock`'s instant;
+the core's tests use `testutil::TestInstant`.
+
+A limiter is a type that measures time, and a standalone one takes
+`C: Clock` (`node::rate_limit`'s token buckets). A limiter held inside
+state that is generic over `I` takes `I` instead, so the state does not
+become generic over a clock that nothing in it reads: the routing-error
+limiter is the field of `Router<I>`, whose error synthesis feeds one
+`now` to the limiter and to the view's cached coordinates, and the lookup
+backoff and forward limiter are fields of `Lookup<I>`. Both forms
+read one clock in the root crate, since `HostClock`'s instant is
+`HostInstant`.
 
 ## Invariants
 

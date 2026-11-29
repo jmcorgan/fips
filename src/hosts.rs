@@ -10,7 +10,7 @@
 //! npub resolution, enabling `gateway.fips` instead of `npub1...xyz.fips`.
 
 use crate::config::PeerConfig;
-use crate::{NodeAddr, PeerIdentity};
+use fips_core::identity::{NodeAddr, PeerIdentity};
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::SystemTime;
@@ -48,7 +48,7 @@ pub enum HostMapError {
     #[error("invalid npub '{npub}': {source}")]
     InvalidNpub {
         npub: String,
-        source: crate::IdentityError,
+        source: fips_core::identity::IdentityError,
     },
 
     #[error("I/O error reading {path}: {source}")]

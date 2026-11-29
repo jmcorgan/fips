@@ -4,7 +4,7 @@
 //! from a configured CIDR range. Tracks mapping state and integrates
 //! with conntrack to determine active sessions.
 
-use crate::NodeAddr;
+use fips_core::identity::NodeAddr;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::Ipv6Addr;
 use std::time::{Duration, Instant};

@@ -246,16 +246,22 @@ its advert names, and our own `dm_relays`, kept to relays in our own
 relay pool. Each side publishes its own inbox relay list on startup
 and daily so dialers can discover it.
 
-On the receiving side, admission is a pair of bounds taken together: a
-per-sender allowance of `max_concurrent_offers_per_npub`, keyed on the
-npub that signed the gift wrap, nested inside a global
-`max_concurrent_incoming_offers`. A sender over its own allowance is
-refused at debug, since by definition it is sending faster than the node
-wants and a record per rejection would turn the spam into log volume; the
-global bound being reached is the operator-visible warn, because that one
-says the node is genuinely saturated. Together they keep one identity
-from holding the whole pool. They do not make the pool inexhaustible:
-nostr identities are free to generate, so an attacker running
+On the receiving side, the policy is checked first, as soon as the
+offer is opened and its sender known. Under `configured_only` and
+`disabled`, an offer from an npub that is not a configured peer using
+Nostr traversal is dropped there, before it takes an admission slot or
+reaches the replay cache; under `open` every offer goes on. Admission is
+then a pair of bounds taken together: a per-sender allowance of
+`max_concurrent_offers_per_npub`, keyed on the npub that signed the gift
+wrap, nested inside a global `max_concurrent_incoming_offers`. A sender
+over its own allowance is refused at debug, since by definition it is
+sending faster than the node wants and a record per rejection would turn
+the spam into log volume; the global bound being reached is the
+operator-visible warn, because that one says the node is genuinely
+saturated. Together they keep one identity
+from holding the whole pool. Under `open`, or once a configured peer's
+key is compromised, they do not make the pool inexhaustible: nostr
+identities are free to generate, so an attacker running
 `ceil(max_concurrent_incoming_offers / max_concurrent_offers_per_npub)`
 throwaway npubs still saturates it at the same total offer rate. Raising
 the attacker's cost beyond keypairs would mean pricing the offer itself.
@@ -367,10 +373,14 @@ peer-connection machinery:
   prior attempt has drained.
 - **Manual dials** (`fipsctl connect`) can target any configured peer
   and use the same dial path, including Nostr resolution if configured.
-- **Inbound traversal offers** are answered under every `policy`,
-  `configured_only` included, from any npub while the node is below
-  `max_peers`, within the offer limits under "Rate limits and
-  safeguards" below. When the hole punch succeeds, the node adopts
+- **Inbound traversal offers** are answered, under `configured_only`
+  (the default) and `disabled`, only from configured peers that use
+  Nostr traversal (`via_nostr: true`, or a `udp` address of `nat`),
+  and under `open` from any npub; in either case only while the node
+  is below `max_peers`, within the offer limits under "Rate limits and
+  safeguards" below. An offer from a sender the policy does not answer
+  is dropped after it is opened (the sender is known only then) and
+  before it takes an offer slot. When the hole punch succeeds, the node adopts
   the punched socket and dials the offerer over it, subject to
   `max_peers` again and the peer ACL. That dial is outbound, so
   `accept_connections: false` on the UDP transport does not stop the
@@ -381,8 +391,9 @@ peer-connection machinery:
 
 | Mechanism | Default | What it prevents | Behavior at limit |
 | --- | --- | --- | --- |
+| Offer policy (`policy`) | `configured_only` | Answering, punching for and holding offer slots on behalf of npubs the node has not configured. | Offer dropped before it takes a slot; warn log at most once a minute with the count dropped since, debug log for the rest. |
 | Offer semaphore (`max_concurrent_incoming_offers`) | 16 | CPU and memory exhaustion from offer spam on DM relays. | Warn log, offer dropped. |
-| Per-npub offer allowance (`max_concurrent_offers_per_npub`) | 4 | One sender identity holding every offer slot and denying traversal onboarding to everyone else. Does not prevent the same denial from several throwaway npubs. | Debug log, offer dropped. |
+| Per-npub offer allowance (`max_concurrent_offers_per_npub`) | 4 | One sender identity holding every offer slot and denying traversal onboarding to everyone else. Under `open`, does not prevent the same denial from several throwaway npubs. | Debug log, offer dropped. |
 | Advert cache (`advert_cache_max_entries`) | 2048 | Memory growth from ambient advert traffic under `policy: open`. | New unconfigured authors refused until an entry expires; configured and linked authors kept. |
 | Seen-sessions (`seen_sessions_max_entries`) | 4096 | Replay of stale `sessionId` values. | New offer refused until an entry expires. |
 | Offer field bound (fixed) | 128 bytes | A peer's oversized `sessionId` held in the seen-sessions memory, or an oversized `nonce` copied into the answer. | Warn log, offer refused. |

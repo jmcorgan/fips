@@ -1,8 +1,9 @@
 //! Peer settlement: how two nodes that dial each other, restart or rekey
 //! settle on one session on one link.
 //!
-//! The settlement core is the sans-IO judgement the node shell will call.
-//! It is compiled in every build and nothing calls it yet. It holds the
+//! The settlement core is the sans-IO judgement the node shell calls. It is
+//! compiled in every build, and the node decides every handshake and
+//! removal through it (`src/node/settle` in the root crate). It holds the
 //! link records ([`links`]), the restart gates ([`gates`]) and the
 //! handshake legs ([`legs`]), with the intervals they read ([`params`]),
 //! and the judgements over them ([`table`]), which take an [`input`] and
@@ -11,12 +12,13 @@
 //! directory adds. One function ([`join`]) joins a peer's rekey
 //! machine and path bundle to the core: it makes their builds, moves and
 //! closes, and says which of their outputs are core inputs. The reference
-//! model (`model`) beside it is compiled for tests alone, with the
-//! deterministic world its tests explore both in. No core file refers to
-//! the model, and the model refers to no core item. The schedules a real
-//! node and the joint world both run, with what each end holds after each
-//! step (`parity`), are compiled for tests and the `test-hooks` feature, so
-//! the root crate's tests read them too.
+//! model (`model`) beside it and the deterministic world the settlement
+//! tests explore (under `tests`) are both compiled for this crate's own
+//! tests alone, so neither reaches the root crate's `test-hooks` build.
+//! No core file refers to the model, and the model refers to no core item.
+//! The schedules a real node and the joint world both run, with what each
+//! end holds after each step (`parity`), are compiled for tests and the
+//! `test-hooks` feature, so the root crate's tests read them too.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 

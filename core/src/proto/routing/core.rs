@@ -20,6 +20,7 @@ use super::wire::{CoordsRequired, MtuExceeded, PathBroken};
 use crate::identity::NodeAddr;
 use crate::proto::coord::TreeCoordinate;
 use crate::proto::link::{SessionDatagram, SessionDatagramRef, ttl_after_hop};
+use crate::time::Instant;
 use alloc::vec::Vec;
 
 /// Read-only view of routing state the routing core needs.
@@ -35,13 +36,16 @@ pub trait RoutingView {
     where
         Self: 'a;
 
+    /// The instant type of the clock cached coordinates are judged on.
+    type Instant: Instant;
+
     /// Is the outgoing link toward `next_hop` congested (ECN local signal)?
     fn is_congested(&self, next_hop: &NodeAddr) -> bool;
     /// Cached destination coordinates for `dest`, if any (read-only lookup).
     ///
     /// Drives the PathBroken-vs-CoordsRequired choice in
     /// [`Router::synth_routing_error`].
-    fn cached_coords(&self, dest: &NodeAddr, now_ms: u64) -> Option<TreeCoordinate>;
+    fn cached_coords(&self, dest: &NodeAddr, now: Self::Instant) -> Option<TreeCoordinate>;
 
     /// Visit every currently-active peer without filtering or ordering.
     fn for_each_peer<'a>(&'a self, visitor: impl FnMut(Self::Peer<'a>));
@@ -107,7 +111,7 @@ pub enum RouteAction {
     SendError { toward: NodeAddr, bytes: Vec<u8> },
 }
 
-impl Router {
+impl<I: Instant> Router<I> {
     /// Decide the fate of an inbound SessionDatagram: local delivery, drop
     /// (TTL), transit forward, or no-route. Pure over the datagram, the
     /// shell-resolved next hop, and the [`RoutingView`] reads.
@@ -193,11 +197,11 @@ impl Router {
         dest: &NodeAddr,
         toward: &NodeAddr,
         my_addr: &NodeAddr,
-        rv: &impl RoutingView,
-        now_ms: u64,
+        rv: &impl RoutingView<Instant = I>,
+        now: I,
         default_ttl: u8,
     ) -> ErrorSynth {
-        let verdict = self.error_limiter.check(dest, now_ms);
+        let verdict = self.error_limiter.check(dest, now);
         if verdict == LimitVerdict::Suppress {
             return ErrorSynth {
                 verdict,
@@ -211,7 +215,7 @@ impl Router {
         // attaching them would answer a coordinate-cache read to whoever names
         // an address, one entry per packet. The field is optional on the wire
         // and no receiver reads it, so this is an emission change only.
-        let error_payload = if rv.cached_coords(dest, now_ms).is_some() {
+        let error_payload = if rv.cached_coords(dest, now).is_some() {
             PathBroken::new(*dest, *my_addr).encode()
         } else {
             CoordsRequired::new(*dest, *my_addr).encode()
@@ -244,10 +248,10 @@ impl Router {
         toward: &NodeAddr,
         my_addr: &NodeAddr,
         bottleneck_mtu: u16,
-        now_ms: u64,
+        now: I,
         default_ttl: u8,
     ) -> ErrorSynth {
-        let verdict = self.error_limiter.check(dest, now_ms);
+        let verdict = self.error_limiter.check(dest, now);
         if verdict == LimitVerdict::Suppress {
             return ErrorSynth {
                 verdict,

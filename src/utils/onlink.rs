@@ -1,15 +1,14 @@
 //! Reading this node's interface prefixes from the system.
 //!
-//! The set itself, [`OnLinkPrefixes`], is `fips_core::utils::onlink`'s and is
-//! re-exported here at its old path; this module adds only the system read,
-//! which needs `getifaddrs` and logging.
+//! The set itself, [`OnLinkPrefixes`], is `fips_core::utils::onlink`'s; this
+//! module adds only the system read, which needs `getifaddrs` and logging.
 
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tracing::{debug, warn};
 
-pub use fips_core::utils::onlink::{OnLinkPrefixes, read_suspect};
+use fips_core::utils::onlink::{OnLinkPrefixes, read_suspect};
 
 /// Set once the first failed interface read has been logged at warn level.
 static READ_FAILED_WARNED: AtomicBool = AtomicBool::new(false);

@@ -9,16 +9,16 @@
 //! ([`Node::cross_inbound`]). The last three take the [`Ambient`] facts of
 //! the handshake they carry out.
 
-use crate::PeerIdentity;
-use crate::identity::NodeAddr;
 use crate::node::reject::{HandshakeReject, RejectReason};
 use crate::node::settle::exec::{Removed, Run};
 use crate::node::settle::table::Transition;
 use crate::node::{Node, NodeError};
 use crate::peer::handshake::{RETRANSMIT_MS, TIMEOUT_MS, TimerKind};
 use crate::proto::settle::output::Why;
-use crate::transport::{LinkId, TransportAddr, TransportId};
-use crate::utils::index::SessionIndex;
+use fips_core::identity::NodeAddr;
+use fips_core::identity::PeerIdentity;
+use fips_core::transport::{LinkId, TransportAddr, TransportId};
+use fips_core::utils::index::SessionIndex;
 use tracing::{debug, warn};
 
 /// The facts of the handshake a promotion, a replacement or a crossing

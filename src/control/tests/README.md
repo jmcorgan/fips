@@ -23,6 +23,18 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   on the loop and off it, carries none of the adapter's keys, and the
   node's socket answers `show_listening_sockets` as an unknown command.
   Uses the snapshot helpers of the inline `tests` module of `../queries.rs`.
+- `request_bound.rs` tests `../mod.rs` as module `bound_tests`: `serve`
+  stops reading a request at its 4 KB cap (`MAX_REQUEST_SIZE`), and so do
+  the callers that reach it, driven here through `serve` itself (as the
+  IPv6 adapter's status socket calls it) and the node's
+  `handle_connection`. A client that sends a request with no newline, one
+  byte per read, and never closes gets `request too large`, without
+  reaching the dispatcher, and the handler reads at most one byte over the
+  cap. A handler that kept reading would instead take everything sent and
+  answer `read timeout`. Runs on a paused clock with an in-memory stream
+  and a default test node's read handle, no socket. The gateway's handler
+  takes a concrete `UnixStream` and is tested in
+  `src/gateway/tests/control.rs`.
 - `serve.rs` tests `../mod.rs` as module `serve_tests`: `serve`, the
   connection loop the node's and the gateway's control sockets and the IPv6
   adapter's status socket share. A

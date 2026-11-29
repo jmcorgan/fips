@@ -102,7 +102,7 @@ publish.
   for `max(advert_refresh_secs, 60)` s, a failure for 60 s), and the
   requests waiting for the advert assembled from them.
 - `tests/`: the unit tests of `assemble.rs`, `cache.rs`, `ingest.rs` and
-  `publisher.rs`.
+  `publisher.rs`, and in its `mod.rs` the helpers they share.
 
 ## Rules for changing it
 
@@ -126,8 +126,11 @@ publish.
 
 ## Tests
 
-The assembly, the cache and the publisher are tested in `tests/`. The rules in `mod.rs`
-are tested through the shell, in `src/nostr/tests/mod.rs`: validation, the
+The assembly, the cache and the publisher are tested in `tests/`. Two rules
+in `mod.rs` are also tested there, in `tests/ingest.rs`: the endpoint rule
+(`endpoint_advert_is_publicly_usable`) directly, and the validity horizon
+through `ingest.rs`. The rules in `mod.rs` are tested through the shell too,
+in `src/nostr/tests/mod.rs`: validation, the
 endpoint filter, the never-routable ranges, the clamp and the validity
 horizon; so are the cache's lapse grace (its `advert_lapse` module) and the
 runtime's use of the cache.

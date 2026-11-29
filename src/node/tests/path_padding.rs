@@ -12,9 +12,10 @@ use super::rekey_parity::{deliver, linked_pair};
 use super::spanning_tree::{TestNode, cleanup_nodes};
 use super::*;
 use crate::config::UdpConfig;
-use crate::peer::{PathState, peer_now};
+use crate::peer::peer_now;
 use crate::transport::PacketRx;
 use crate::transport::udp::UdpTransport;
+use fips_core::proto::path::PathState;
 
 /// The identifier of each node's second transport, the UDP one.
 fn udp_id() -> TransportId {

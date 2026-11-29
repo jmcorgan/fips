@@ -15,8 +15,8 @@
 pub mod stats;
 
 use super::{
-    ConnectionState, DiscoveredPeer, Lane, PacketTx, Transport, TransportAddr, TransportError,
-    TransportId, TransportState, TransportType,
+    ConnectionState, DiscoveredPeer, Lane, PacketTx, Transport, TransportError, TransportState,
+    TransportType,
 };
 use crate::config::NymConfig;
 use crate::transport::socks5::{
@@ -25,6 +25,7 @@ use crate::transport::socks5::{
     proxied_receive_loop, proxied_send_loop,
 };
 use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
+use fips_core::transport::{TransportAddr, TransportId};
 use stats::NymStats;
 
 use std::collections::HashMap;

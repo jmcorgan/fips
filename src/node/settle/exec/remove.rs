@@ -8,13 +8,13 @@
 //! so the causes differ only where the table says they do.
 
 use super::{Facts as Of, Run};
-use crate::NodeAddr;
 use crate::node::diag::OrNone;
 use crate::node::settle::decide::Decided;
 use crate::node::settle::table::{Cell, Row, Transition, cell};
 use crate::node::{AddrKey, Node};
 use crate::proto::settle::output::Why;
-use crate::transport::LinkDirection;
+use fips_core::identity::NodeAddr;
+use fips_core::transport::LinkDirection;
 use tracing::debug;
 
 /// What a removal hands the statements that follow it: why the peer went,

@@ -365,6 +365,28 @@ fn machine_cases() -> Vec<(Log, &'static str, &'static str, &'static str, &'stat
             "nostr events refused for a signature that does not verify",
             "forged=4",
         ),
+        (
+            Log::OfferFromStranger {
+                sender_npub: PEER.to_string(),
+                suppressed: Some(3),
+            },
+            RUNTIME,
+            "WARN",
+            "traversal offer dropped: sender is not a configured Nostr peer \
+             (node.rendezvous.nostr.policy: open answers any npub)",
+            "sender_npub=npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266 \
+             suppressed=3",
+        ),
+        (
+            Log::OfferFromStranger {
+                sender_npub: PEER.to_string(),
+                suppressed: None,
+            },
+            RUNTIME,
+            "DEBUG",
+            "traversal offer dropped: sender is not a configured Nostr peer",
+            "sender_npub=npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266",
+        ),
     ]
 }
 

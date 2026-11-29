@@ -4,8 +4,9 @@
 //! built with.
 
 use super::*;
-use crate::noise::{HandshakeState, NoiseSession};
+use crate::noise::HandshakeState;
 use crate::proto::fsp::wire::{FSP_FLAG_K, build_fsp_header};
+use fips_core::noise::NoiseSession;
 use fips_core::proto::rekey::Slot;
 use secp256k1::{Keypair, Secp256k1, SecretKey};
 

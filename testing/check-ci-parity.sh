@@ -450,6 +450,7 @@ STEPS = {
         "Check the Nostr machine names nothing outside its fence": "nostr-machine",
         "Check no bind-mount source comes from a bare mktemp": "mount-tmpdir",
         "Check every CI container, network and volume carries the run label": "ci-labels",
+        "Check every directory carries a README.md": "readmes",
         "Check the OpenWrt package's shell scripts with shellcheck": "shellcheck",
         "Run convergence-gate unit tests": "wait-converge",
         "Run NAT lab relay start and guard unit tests": "relay-verdict",
@@ -593,6 +594,8 @@ CMDS = {
         ["testing/check-mount-tmpdir.py"],
     ("ci-parity", "Check every CI container, network and volume carries the run label"):
         ["testing/check-ci-labels.py"],
+    ("ci-parity", "Check every directory carries a README.md"):
+        ["testing/check-readmes.py"],
     ("ci-parity", "Check the OpenWrt package's shell scripts with shellcheck"):
         ["testing/check-shellcheck.sh", "SHELLCHECK="],
     ("ci-parity", "Run convergence-gate unit tests"): ["testing/lib/wait-converge-test.sh"],
