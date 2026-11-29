@@ -83,7 +83,8 @@ jobs:
           usesh: true
           sync: rsync
           copyback: true
-          mem: 6144
+          # The root crate's lib-test rustc peaks at 5.8 GiB on Linux; at 6144 it was killed with SIGKILL.
+          mem: 10240
           envs: "SOURCE_DATE_EPOCH CARGO_TERM_COLOR FREEBSD_PACKAGE_VERSION"
           prepare: |
             pkg install -y curl
