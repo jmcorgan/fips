@@ -446,6 +446,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   peer's filter sequence starts from a random offset. Before, a row with an
   18 or 19 digit sequence pushed its fill and estimate columns nine or ten
   places to the right of rows with short sequences.
+- `fipsctl probe` reports `sub_millisecond`, not `bad_timestamp_echo`, for a
+  path under 1 ms such as loopback, a same-host mesh or a fast LAN. Each end
+  truncates its timestamps to whole milliseconds, so such a path can give a
+  round-trip sample of -1 ms, which was counted as a failed timestamp echo:
+  one such sample among the 0 ms ones turned the verdict into an anomaly,
+  and the verdict changed from probe to probe with clock phase. The rtt
+  stage's `zero_samples` and `arith_failures` counts in `--json` change the
+  same way.
 
 #### Documentation
 
