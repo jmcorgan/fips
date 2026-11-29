@@ -12,6 +12,9 @@ Unit tests for the metrics protocol, declared from `mmp/mod.rs` as
   `serde_yaml`; and that a link's rekey reset leaves exactly its listed
   carries different from a new state, by `MmpPeerState::fresh_diff` over a
   state `MmpPeerState::dirtied` built away from new in every field.
+- `subms_echo.rs`: an RTT sample of -1 ms, which each end's truncation to
+  whole ms can give on an honest sub-millisecond path, counts as
+  sub-millisecond, not as a bad echo; -2 ms still counts as a bad echo.
 - `wire.rs`: the report codecs.
 - `spin_rekey.rs`: the spin bit across a rekey cutover whose counters start
   again, for the link state and the session state.

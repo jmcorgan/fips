@@ -9,4 +9,5 @@ mod rekey_reset;
 mod reorder_count;
 mod spin_rekey;
 mod state;
+mod subms_echo;
 mod wire;
