@@ -68,3 +68,8 @@ traits, is `fips_core::time` (`core/src/time/`).
 - **Tests name instants through `at`**, not through a clock's concrete
   instant type, so a test does not change when the code it tests
   changes clocks.
+- **A test ages a stamp by moving the clock on with `advance`**, not by
+  stepping an instant back from now. Windows' monotonic clock starts at
+  the host's boot, so an instant there cannot reach back further than
+  the host's uptime, which on a freshly started CI runner can be a few
+  minutes. Linux's can go below boot, so a step back never fails there.

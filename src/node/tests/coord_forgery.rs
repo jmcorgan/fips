@@ -38,10 +38,12 @@ fn route_now() -> crate::time::HostInstant {
     Node::route_now()
 }
 
-/// The instant `ms` milliseconds before now on the route clock.
-fn route_ago(ms: u64) -> crate::time::HostInstant {
-    fips_core::time::Instant::checked_sub(Node::route_now(), Duration::from_millis(ms))
-        .expect("precondition: the host clock reaches back that far")
+/// Move this thread's route clock on by `ms` milliseconds, so what was
+/// stamped now reads as stamped that long ago. Tests age an entry this way
+/// rather than stamping it in the past: a monotonic clock may not reach back
+/// past the host's boot, as Windows' does not.
+fn elapse(ms: u64) {
+    crate::time::advance(Duration::from_millis(ms));
 }
 
 /// `dest` hung directly under `parent`, sharing its root.
@@ -342,7 +344,8 @@ async fn on_a_single_link_node_only_the_verification_age_bounds_a_verified_entry
     // reports land.
     let cache = nodes[V].node.coord_cache_mut();
     cache.set_default_ttl_ms(4 * VERIFIED_TTL_MS);
-    cache.insert_verified(dest, coords.clone(), route_ago(VERIFIED_TTL_MS - 10_000));
+    cache.insert_verified(dest, coords.clone(), route_now());
+    elapse(VERIFIED_TTL_MS - 10_000);
     for r in 0..5u8 {
         let encoded = report(make_node_addr(0xB0 + r));
         nodes[V]
@@ -362,11 +365,11 @@ async fn on_a_single_link_node_only_the_verification_age_bounds_a_verified_entry
 
     // Past the bound the entry no longer refuses anything, and the next
     // report removes it.
-    nodes[V].node.coord_cache_mut().insert_verified(
-        dest,
-        coords,
-        route_ago(VERIFIED_TTL_MS + 1_000),
-    );
+    nodes[V]
+        .node
+        .coord_cache_mut()
+        .insert_verified(dest, coords, route_now());
+    elapse(VERIFIED_TTL_MS + 1_000);
     assert_eq!(
         verified(&nodes[V].node),
         Some(false),
@@ -416,11 +419,8 @@ async fn a_path_broken_removes_a_verified_entry_whose_verification_has_aged_out(
     // A TTL long enough that the entry is still live when its verification
     // is not, so the removal below is the handler's and not expiry's.
     cache.set_default_ttl_ms(4 * fips_core::cache::VERIFIED_TTL_MS);
-    cache.insert_verified(
-        dest,
-        real,
-        route_ago(fips_core::cache::VERIFIED_TTL_MS + 1_000),
-    );
+    cache.insert_verified(dest, real, route_now());
+    elapse(fips_core::cache::VERIFIED_TTL_MS + 1_000);
     assert_eq!(
         fx.entry().map(|(_, verified)| verified),
         Some(false),

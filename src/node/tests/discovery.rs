@@ -583,20 +583,20 @@ fn pending_lookup_id_set_evicts_the_oldest_id_rather_than_refusing_the_newest() 
 async fn test_recent_request_expiry() {
     let mut node = make_node();
 
-    let now = route_now();
-    let ago = fips_core::time::Instant::checked_sub(now, Duration::from_millis(11_000))
-        .expect("precondition: the host clock reaches back eleven seconds");
-
-    // Insert an old request (11 seconds ago)
+    // Insert an old request, then move the clock on 11 seconds so it was
+    // made that long ago. The clock moves forward rather than the request
+    // being stamped in the past: a monotonic clock may not reach back past
+    // the host's boot, as Windows' does not.
     node.lookup.recent_requests.insert(
         123,
-        RecentRequest::new(make_node_addr(1), make_node_addr(0xF0), ago),
+        RecentRequest::new(make_node_addr(1), make_node_addr(0xF0), route_now()),
     );
+    crate::time::advance(Duration::from_millis(11_000));
 
     // Insert a recent request
     node.lookup.recent_requests.insert(
         456,
-        RecentRequest::new(make_node_addr(2), make_node_addr(0xF0), now),
+        RecentRequest::new(make_node_addr(2), make_node_addr(0xF0), route_now()),
     );
 
     assert_eq!(node.lookup.recent_requests.len(), 2);

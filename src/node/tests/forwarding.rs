@@ -12,7 +12,6 @@ use crate::proto::link::SessionDatagram;
 use crate::proto::stp::TreeCoordinate;
 use crate::proto::stp::encode_coords;
 use fips_core::cache::Funding;
-use fips_core::time::Instant as _;
 
 use spanning_tree::{
     TestNode, cleanup_nodes, populate_all_coord_caches, process_available_packets, run_tree_test,
@@ -170,13 +169,14 @@ async fn test_forwarding_last_hop_transit_does_not_refresh_destination_coords() 
     let root = make_node_addr(0xF0);
     let coords = TreeCoordinate::from_addrs(vec![dest, root]).unwrap();
 
-    let stamped = Node::route_now()
-        .checked_sub(Duration::from_millis(
-            node.coord_cache().default_ttl_ms() / 2,
-        ))
-        .expect("precondition: the host clock reaches back half a TTL");
+    // Stamped now, then aged half a TTL by moving the clock on: a monotonic
+    // clock may not reach back past the host's boot, as Windows' does not.
+    let stamped = Node::route_now();
     node.coord_cache_mut()
         .insert_verified(dest, coords, stamped);
+    crate::time::advance(Duration::from_millis(
+        node.coord_cache().default_ttl_ms() / 2,
+    ));
     let last_used = |node: &Node| node.coord_cache().get_entry(&dest).unwrap().last_used();
     assert_eq!(
         last_used(&node),
@@ -2516,13 +2516,17 @@ async fn setup_for_an_expired_destination(deepen: bool) -> (u64, u64) {
     );
     assert!(!deepen || new.entries().len() == old.entries().len() + 1);
 
-    // Cached long enough ago that its TTL has lapsed, and never used since.
-    let long_ago = route_now()
-        .checked_sub(Duration::from_millis(
-            2 * fips_core::cache::DEFAULT_COORD_CACHE_TTL_MS,
-        ))
-        .expect("precondition: the host clock reaches back two TTLs");
-    let _ = nodes[1].node.coord_cache_mut().insert(dest, old, long_ago);
+    // Cached long enough ago that its TTL has lapsed, and never used since:
+    // stamped now, then aged two TTLs by moving the clock on, since a
+    // monotonic clock may not reach back past the host's boot, as Windows'
+    // does not.
+    let _ = nodes[1]
+        .node
+        .coord_cache_mut()
+        .insert(dest, old, route_now());
+    crate::time::advance(Duration::from_millis(
+        2 * fips_core::cache::DEFAULT_COORD_CACHE_TTL_MS,
+    ));
 
     let src = make_node_addr(0x66);
     let frame = setup_frame(src, coords_of_len(src, root, 2), dest, new, 64);
