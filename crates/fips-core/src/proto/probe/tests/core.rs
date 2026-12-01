@@ -789,7 +789,7 @@ fn counters_after_reports(samples_ms: &[i64]) -> RttCounters {
             interval_packets_recv: 10,
             interval_bytes_recv: 5_000,
         };
-        m.process_receiver_report(&rr, our_ts, n * 1_000);
+        m.process_receiver_report(&rr, u64::MAX, our_ts, n * 1_000);
     }
     RttCounters {
         reports_seen: m.reports_seen(),

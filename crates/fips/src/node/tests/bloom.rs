@@ -1031,7 +1031,7 @@ fn zero_intervals(node: &mut Node) {
 /// One MMP exchange between nodes `a` and `b`: `a` reports, everyone
 /// processes, `b` reports, everyone processes. No other node is asked to
 /// report.
-async fn mmp_between(nodes: &mut [TestNode], a: usize, b: usize) {
+pub(super) async fn mmp_between(nodes: &mut [TestNode], a: usize, b: usize) {
     zero_intervals(&mut nodes[a].node);
     zero_intervals(&mut nodes[b].node);
     nodes[a].node.check_mmp_reports().await;
@@ -1282,7 +1282,7 @@ async fn test_bloom_unchanged_filter_with_newer_sequence_marks_no_peer() {
 /// Make node `a` rekey each of its links on its next check, with both ends
 /// of each link aged past the responder's rekey-acceptance gate: node `a`'s
 /// side past its time trigger, the peer's side past the 30 s link age.
-fn arm_rekeys(nodes: &mut [TestNode], a: usize) {
+pub(super) fn arm_rekeys(nodes: &mut [TestNode], a: usize) {
     let local = *nodes[a].node.node_addr();
     let remotes: Vec<NodeAddr> = nodes[a].node.peers.keys().copied().collect();
     let due = Duration::from_secs(
@@ -1312,7 +1312,7 @@ fn arm_rekey(fx: &mut FlipFixture) {
 
 /// Drive the real rekey handshake until node `a`'s session with node `b` is
 /// cut over.
-async fn cutover(nodes: &mut [TestNode], a: usize, b: usize) {
+pub(super) async fn cutover(nodes: &mut [TestNode], a: usize, b: usize) {
     let before = epoch_of(nodes, a, b);
     for _ in 0..6 {
         nodes[a].node.poll_link_rekeys().await;
@@ -2277,4 +2277,132 @@ fn a_node_built_with_an_identity_and_a_bloom_cap_that_turns_the_cap_off_runs_at_
         ),
         (500, crate::proto::bloom::ACCEPT_FPR_CAP)
     );
+}
+
+/// Push the record an encrypt worker's note pushes when it abandons the
+/// frame with link counter `counter` that node `a` sent to node `b`, as a
+/// worker does after the send was accepted: the frame never left.
+fn abandon(nodes: &[TestNode], a: usize, b: usize, counter: u64) {
+    let peer = *nodes[b].node.node_addr();
+    let tag = nodes[a]
+        .node
+        .get_peer(&peer)
+        .and_then(|p| p.epoch_tag(fips_core::proto::rekey::Slot::Current))
+        .expect("setup: the link has a current epoch");
+    nodes[a]
+        .node
+        .unsent
+        .push(crate::node::unsent::Unsent::Link { peer, tag, counter });
+}
+
+/// A FilterAnnounce whose frame an encrypt worker abandoned never reached
+/// the peer, though the send was accepted and the announce recorded as
+/// outstanding. The peer's report takes the abandoned counter out of its
+/// span, so it would confirm the announce; the announce must instead be
+/// resent, so the peer ends up holding the filter.
+#[tokio::test]
+async fn test_bloom_filter_announce_a_worker_abandoned_reaches_the_peer() {
+    let mut fx = flip_fixture(true).await;
+    lose_marker(&mut fx).await;
+    let counter = fx.nodes[M]
+        .node
+        .bloom_state
+        .outstanding_counter(&fx.p)
+        .expect("setup: the announce is outstanding");
+    abandon(&fx.nodes, M, P, counter);
+
+    let seen = reports_seen(&fx);
+    let guard = switch_guard(&fx);
+    for _ in 0..3 {
+        mmp_round(&mut fx.nodes).await;
+        fx.nodes[M].node.check_bloom_state().await;
+        process_available_packets(&mut fx.nodes).await;
+    }
+    assert!(
+        reports_seen(&fx) > seen,
+        "setup: a receiver report must arrive after the loss"
+    );
+    assert_unswitched(&fx, &guard);
+    assert!(
+        holds_marker(&fx),
+        "P must hold the filter whose announce the worker abandoned"
+    );
+    cleanup_nodes(&mut fx.nodes).await;
+}
+
+/// A TreeAnnounce whose frame an encrypt worker abandoned is resent, so the
+/// parent ends up holding the new declaration, though the report covering
+/// it takes the abandoned counter out of its span.
+#[tokio::test]
+async fn test_tree_announce_a_worker_abandoned_reaches_the_peer() {
+    let mut line = tree_line(4).await;
+    let (s, r) = (line.s, line.r);
+    await_report(&mut line.nodes, s, r).await;
+    no_reeval(&mut line.nodes[s].node);
+    hold_fallback(&mut line);
+
+    let (seq, sent) = lose_bump(&mut line).await;
+    let parent = *line.nodes[r].node.node_addr();
+    let counter = line.nodes[s]
+        .node
+        .tree_state()
+        .outstanding_counter(&parent)
+        .expect("setup: the announce is outstanding");
+    abandon(&line.nodes, s, r, counter);
+    tree_rounds(&mut line, 3).await;
+
+    assert_eq!(
+        tree_sent(&line.nodes, s),
+        sent + 1,
+        "S must resend to R exactly once after the worker abandoned the announce"
+    );
+    assert_eq!(
+        held_seq(&line.nodes, r, s),
+        Some(seq),
+        "R must hold the declaration whose announce the worker abandoned"
+    );
+    cleanup_nodes(&mut line.nodes).await;
+}
+
+/// A link frame refused before it left, sent between the last report and a
+/// FilterAnnounce that arrived, is no loss: the covering report takes its
+/// counter out of the span, so the announce is confirmed and never resent.
+#[tokio::test]
+async fn test_bloom_announce_after_a_frame_refused_before_leaving_is_confirmed_without_a_resend() {
+    let mut fx = flip_fixture(true).await;
+    let p = fx.p;
+    start_reports(&mut fx).await;
+    let mut oversized = vec![0u8; 2_000];
+    oversized[0] = crate::proto::link::LinkMessageType::Heartbeat.to_byte();
+    assert!(
+        fx.nodes[M]
+            .node
+            .send_encrypted_link_message(&p, &oversized)
+            .await
+            .is_err(),
+        "setup: the transport refuses the oversized frame"
+    );
+    let sent = send_marker(&mut fx).await;
+    process_available_packets(&mut fx.nodes).await;
+    assert!(holds_marker(&fx), "control: P must hold the announce");
+
+    let guard = switch_guard(&fx);
+    for _ in 0..3 {
+        mmp_round(&mut fx.nodes).await;
+        fx.nodes[M].node.check_bloom_state().await;
+        process_available_packets(&mut fx.nodes).await;
+    }
+    assert_unswitched(&fx, &guard);
+
+    let bloom = &fx.nodes[M].node.bloom_state;
+    assert_eq!(
+        sent_count(&fx),
+        sent,
+        "M must not resend an announce that arrived"
+    );
+    assert!(
+        !bloom.announce_outstanding(&p),
+        "the delivered announce must be confirmed"
+    );
+    cleanup_nodes(&mut fx.nodes).await;
 }

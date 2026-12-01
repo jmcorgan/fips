@@ -8,7 +8,7 @@
 //! index pair is read runs between two TCP nodes on 127.0.0.1.
 
 use super::paths::{
-    active_of, carrier, disabled, enabled, loopback_mut, report_body, same_transport,
+    active_of, carrier, disabled, enabled, link_sent, loopback_mut, report_body, same_transport,
     same_transport_with, second_transport, shut_p, state_at, t2, two_transports,
 };
 use super::rekey_parity::{deliver, linked_pair};
@@ -118,9 +118,10 @@ async fn the_loop_and_the_snapshot_show_the_cost_held_across_a_switch() {
     shut_p(&mut nodes, &b, &b2).await;
     assert_eq!(active_of(&nodes[0], &b), (t1, b2), "A moved to q");
     measure(&mut nodes, &b, 3.0);
+    let sent = link_sent(&nodes[0].node, &b);
     let a = &mut nodes[0].node;
-    a.handle_receiver_report(&b, &report_body(1_000_000)).await;
-    a.handle_receiver_report(&b, &report_body(2_000_000)).await;
+    a.handle_receiver_report(&b, &report_body(sent - 2)).await;
+    a.handle_receiver_report(&b, &report_body(sent - 1)).await;
 
     let peer = nodes[0].node.get_peer(&b).unwrap();
     let live = peer.live_cost();

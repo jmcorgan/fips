@@ -889,6 +889,9 @@ pub(crate) struct MmpPeerRow {
     pub delivery_ratio_forward: f64,
     pub delivery_ratio_reverse: f64,
     pub ecn_ce_count: u32,
+    /// Link frames that never left the node, which the loss rate does not
+    /// count.
+    pub unsent_frames: u64,
 }
 
 /// MMP trend labels for a session's session-layer block in `show_mmp` (each
@@ -917,6 +920,9 @@ pub(crate) struct MmpSessionRow {
     /// `sqi`: present only when both `srtt_ms` and `smoothed_etx` are present.
     pub sqi: Option<f64>,
     pub trends: MmpSessionTrends,
+    /// Session messages that never left the node, which the loss rate does
+    /// not count.
+    pub unsent_frames: u64,
 }
 
 /// Reconcile a freshly-projected entity table against the previously published

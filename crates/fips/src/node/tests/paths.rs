@@ -2417,9 +2417,19 @@ async fn a_one_path_link_ignores_an_unreachable_send() {
     cleanup_nodes(&mut nodes).await;
 }
 
+/// The next link counter `node` would send to `peer`: a report from the peer
+/// is taken only if its highest counter is below it.
+pub(super) fn link_sent(node: &Node, peer: &NodeAddr) -> u64 {
+    node.get_peer(peer)
+        .and_then(|p| p.noise_session())
+        .map(|s| s.current_send_counter())
+        .expect("the node holds a link session with the peer")
+}
+
 /// A `ReceiverReport` from the peer, as `handle_receiver_report` takes it
 /// (its type byte stripped), whose counters stand at `highest` and whose
-/// echo of 1 ms gives a round trip of the session's age.
+/// echo of 1 ms gives a round trip of the session's age. `highest` must be
+/// below [`link_sent`] for the report to be taken.
 pub(super) fn report_body(highest: u64) -> Vec<u8> {
     let rr = crate::proto::mmp::ReceiverReport {
         highest_counter: highest,
@@ -2447,7 +2457,8 @@ async fn a_one_path_links_cost_is_its_quality_index() {
     let mut nodes = linked_pair(Config::new(), Config::new()).await;
     let b = *nodes[1].node.node_addr();
     crate::time::advance(Duration::from_millis(500));
-    for highest in [1_000_000, 2_000_000] {
+    let sent = link_sent(&nodes[0].node, &b);
+    for highest in [sent - 2, sent - 1] {
         nodes[0]
             .node
             .handle_receiver_report(&b, &report_body(highest))
@@ -2505,14 +2516,15 @@ async fn a_switch_holds_the_link_cost_until_the_dwell_and_two_reports() {
         before,
         "the dwell has passed, with no report"
     );
+    let sent = link_sent(&nodes[0].node, &b);
     let a = &mut nodes[0].node;
-    a.handle_receiver_report(&b, &report_body(1_000_000)).await;
+    a.handle_receiver_report(&b, &report_body(sent - 2)).await;
     assert_eq!(cost(&nodes).0, before, "one report");
     let a = &mut nodes[0].node;
-    a.handle_receiver_report(&b, &report_body(1_000_000)).await;
+    a.handle_receiver_report(&b, &report_body(sent - 2)).await;
     assert_eq!(cost(&nodes).0, before, "a repeated report brings no sample");
     let a = &mut nodes[0].node;
-    a.handle_receiver_report(&b, &report_body(2_000_000)).await;
+    a.handle_receiver_report(&b, &report_body(sent - 1)).await;
     let (now, live) = cost(&nodes);
     assert_ne!(
         live, before,

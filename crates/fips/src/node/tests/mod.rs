@@ -56,6 +56,7 @@ mod link_index_audit;
 mod link_session_diag;
 mod link_setup_diag;
 mod lookup_echo;
+mod mmp_accounting;
 mod mmp_chartests;
 mod msg2_refused_reads;
 mod multi_path;

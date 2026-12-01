@@ -40,7 +40,14 @@ timestamp fields:
 - **SRTT** — Smoothed round-trip time (Jacobson/RFC 6298, α=1/8).
   Derived from timestamp-echo in ReceiverReports with dwell-time
   compensation.
-- **Loss rate** — Bidirectional loss inferred from counter gaps.
+- **Loss rate** — Bidirectional loss inferred from counter gaps. A
+  counter the sender used for a frame that never left it (a local send
+  failure, or a frame dropped before transmission) is not counted as
+  lost: the sender records such counters and takes them out of the span
+  of the report that covers them, and counts them separately
+  (`unsent_frames` in `show_mmp`). One recorded only after its covering
+  report was taken, or past the caps on records held, is still read as
+  lost. An announce whose own frame never left is resent as lost.
   Tracked as both instantaneous (per-interval) and long-term EWMA.
 - **Jitter** — Interarrival jitter (RFC 3550 algorithm) in
   microseconds.
@@ -106,7 +113,11 @@ unpredictably. Timestamp-echo from ReceiverReports (with dwell-time
 compensation) is the sole SRTT source.
 
 Duplicate or regressed ReceiverReports are ignored before any RTT, loss,
-goodput, or ETX update. If receiver-side dwell time exceeds the wire
+goodput, or ETX update, and so is a report whose highest counter is at
+or above the next counter the session would send: the peer cannot have
+received a frame not yet sent, so such a report describes another
+session or is false, and it does not become the reference later reports
+are compared with. If receiver-side dwell time exceeds the wire
 field, the report keeps its counters but sends a zero timestamp echo so
 the sender cannot form an invalid RTT sample.
 

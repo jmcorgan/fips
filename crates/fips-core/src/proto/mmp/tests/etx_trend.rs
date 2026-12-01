@@ -54,15 +54,15 @@ fn refreshing_the_reverse_delivery_ratio_alone_leaves_the_etx_trend_unchanged() 
 fn a_stale_receiver_report_followed_by_a_reverse_refresh_leaves_the_etx_trend_unchanged() {
     let mut m = MmpMetrics::new();
     m.update_reverse_delivery(100, 100);
-    m.process_receiver_report(&rr(100, 100), 0, 1_000);
-    m.process_receiver_report(&rr(200, 180), 0, 2_000);
+    m.process_receiver_report(&rr(100, 100), u64::MAX, 0, 1_000);
+    m.process_receiver_report(&rr(200, 180), u64::MAX, 0, 2_000);
     assert!(
         m.etx_trend.initialized(),
         "precondition: an accepted report fed the trend"
     );
     let before = snapshot(&m.etx_trend);
     // The same counters again: a duplicate, ignored as stale.
-    m.process_receiver_report(&rr(200, 180), 0, 3_000);
+    m.process_receiver_report(&rr(200, 180), u64::MAX, 0, 3_000);
     m.update_reverse_delivery(150, 200);
     assert!(
         m.delivery_ratio_reverse < 1.0,
@@ -81,10 +81,10 @@ fn one_accepted_receiver_report_steps_the_etx_trend_exactly_once() {
     // is refreshed from this node's own receiver counters.
     let mut m = MmpMetrics::new();
     m.update_reverse_delivery(100, 100);
-    m.process_receiver_report(&rr(100, 100), 0, 1_000);
+    m.process_receiver_report(&rr(100, 100), u64::MAX, 0, 1_000);
     m.update_reverse_delivery(190, 200);
     let reverse = m.delivery_ratio_reverse;
-    m.process_receiver_report(&rr(200, 180), 0, 2_000);
+    m.process_receiver_report(&rr(200, 180), u64::MAX, 0, 2_000);
     m.update_reverse_delivery(290, 300);
 
     let mut expected = DualEwma::new();

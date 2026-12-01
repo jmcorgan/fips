@@ -390,7 +390,8 @@ fn test_bloom_state_mark_changed_peers_excludes_source() {
 
 use crate::identity::NodeAddr;
 use crate::proto::mmp::delivery::{
-    FALLBACK_MS, LOSS_BUDGET, LinkEvidence, QUIET_MS, ResendReason, RrCounters, UNVERIFIED_BUDGET,
+    FALLBACK_MS, LOSS_BUDGET, LinkEvidence, MAXGAP_MS, QUIET_MS, ResendReason, RrCounters,
+    UNVERIFIED_BUDGET,
 };
 
 /// First session.
@@ -400,12 +401,14 @@ const E2: u64 = 0x0e02;
 /// Third session.
 const E3: u64 = 0x0e03;
 
-/// A report's cumulative counters.
+/// A report's cumulative counters, with no counter used for a frame that
+/// never left.
 fn rr(highest: u64, received: u64, reordered: u32) -> Option<RrCounters> {
     Some(RrCounters {
         highest,
         received,
         reordered,
+        unsent: 0,
     })
 }
 
@@ -526,6 +529,150 @@ fn test_bloom_ack_covering_report_with_a_missing_frame_resends_on_loss() {
         Some(ResendReason::Loss)
     );
     assert!(t.state.needs_update(&t.peer), "the peer must be marked");
+}
+
+/// A counter this node used for a frame that never left it is no frame
+/// lost: a covering report one frame short of the span, with that counter
+/// recorded as never sent, confirms the announce.
+#[test]
+fn test_bloom_ack_counter_of_a_frame_never_sent_is_not_a_loss() {
+    let mut t = Track::new();
+    t.send(12, link(E1, 13, rr(9, 10, 0)), 0);
+    // 10..=14 were used; 11 never left, and the other four arrived.
+    let covering = Some(RrCounters {
+        highest: 14,
+        received: 14,
+        reordered: 0,
+        unsent: 1,
+    });
+    assert_eq!(t.check(link(E1, 15, covering), 1_000), None);
+    assert!(!t.outstanding(), "the announce must be confirmed");
+}
+
+/// A report's cumulative counters, with `unsent` counters at or below its
+/// highest used for frames that never left.
+fn rr_unsent(highest: u64, received: u64, reordered: u32, unsent: u64) -> Option<RrCounters> {
+    Some(RrCounters {
+        highest,
+        received,
+        reordered,
+        unsent,
+    })
+}
+
+/// When the counter that never left is the announce's own, the announce
+/// never reached the peer. The report takes the counter out of its span by
+/// count, so the four other frames arriving would confirm the announce; the
+/// record against the announce makes it a loss instead.
+#[test]
+fn test_bloom_ack_announce_whose_own_frame_never_left_is_resent_as_lost() {
+    let mut t = Track::new();
+    t.send(12, link(E1, 13, rr(9, 10, 0)), 0);
+    // 10..=14 were used; 12, the announce, never left; the other four
+    // arrived.
+    t.state.record_unsent(&t.peer, E1, 12);
+    assert_eq!(
+        t.check(link(E1, 15, rr_unsent(14, 14, 0, 1)), 1_000),
+        Some(ResendReason::Loss)
+    );
+    assert!(t.outstanding(), "a lost announce stays outstanding");
+    assert!(t.state.needs_update(&t.peer), "the peer must be marked");
+}
+
+/// The loss of an announce whose own frame never left is known at once, so
+/// it is resent on the next check without waiting for a report to cover it.
+#[test]
+fn test_bloom_ack_announce_whose_own_frame_never_left_is_resent_before_a_report_covers_it() {
+    let mut t = Track::new();
+    t.send(12, link(E1, 13, rr(9, 10, 0)), 0);
+    t.state.record_unsent(&t.peer, E1, 12);
+    assert_eq!(
+        t.check(link(E1, 13, rr(9, 10, 0)), 1_000),
+        Some(ResendReason::Loss)
+    );
+}
+
+/// A frame of another counter, or of another session, that never left says
+/// nothing about the announce: it is still confirmed by a report showing
+/// every other frame arrived.
+#[test]
+fn test_bloom_ack_unsent_record_of_another_counter_or_session_leaves_the_announce() {
+    let mut t = Track::new();
+    t.send(12, link(E1, 13, rr(9, 10, 0)), 0);
+    t.state.record_unsent(&t.peer, E1, 11);
+    t.state.record_unsent(&t.peer, E2, 12);
+    t.state.record_unsent(&make_node_addr(9), E1, 12);
+    assert_eq!(t.check(link(E1, 15, rr_unsent(14, 14, 0, 1)), 1_000), None);
+    assert!(!t.outstanding(), "the announce must be confirmed");
+}
+
+/// Once its loss budget is spent, an announce whose own frame never left is
+/// never confirmed, and waits for its fallback resend.
+#[test]
+fn test_bloom_ack_announce_whose_frame_never_left_with_no_loss_budget_waits_for_the_fallback() {
+    let mut t = Track::new();
+    t.send(12, link(E1, 13, rr(9, 10, 0)), 0);
+    let mut sent_at = 0;
+    for _ in 0..LOSS_BUDGET {
+        let now = sent_at + MAXGAP_MS;
+        t.state.record_unsent(&t.peer, E1, t.counter);
+        assert_eq!(
+            t.check(link(E1, t.counter + 1, rr(9, 10, 0)), now),
+            Some(ResendReason::Loss)
+        );
+        t.send(t.counter + 1, link(E1, t.counter + 2, rr(9, 10, 0)), now);
+        sent_at = now;
+    }
+    t.state.record_unsent(&t.peer, E1, t.counter);
+    let c = t.counter;
+    let covering = link(E1, c + 3, rr_unsent(c + 2, c + 2, 0, 4));
+    assert_eq!(t.check(covering, sent_at + 1_000), None);
+    assert!(
+        t.outstanding(),
+        "an announce that never left is not confirmed"
+    );
+    assert_eq!(
+        t.check(covering, sent_at + FALLBACK_MS),
+        Some(ResendReason::Timeout)
+    );
+}
+
+/// In the peer's first session with no report before the send, every
+/// counter from 0 must arrive, less those that never left: thirteen counters
+/// with one never sent and twelve received confirm.
+#[test]
+fn test_bloom_ack_zero_base_takes_unsent_counters_out_of_the_span() {
+    let mut t = Track::new();
+    t.send(12, link(E1, 13, None), 0);
+    assert_eq!(t.check(link(E1, 13, rr_unsent(12, 12, 0, 1)), 1_000), None);
+    assert!(
+        !t.outstanding(),
+        "12 of 0..=12 with one never sent must confirm"
+    );
+
+    let mut t = Track::new();
+    t.send(12, link(E1, 13, None), 0);
+    assert_eq!(
+        t.check(link(E1, 13, rr_unsent(12, 11, 0, 1)), 1_000),
+        Some(ResendReason::Loss),
+        "one never sent and one missing is still a loss"
+    );
+}
+
+/// A first-session base whose missing counters all never left has no holes:
+/// every frame up to its highest that was sent arrived. An in-window reorder
+/// on that base, with every counter arriving, confirms the announce.
+#[test]
+fn test_bloom_ack_base_whose_only_gaps_never_left_has_no_holes() {
+    let mut t = Track::new();
+    // Base: 0..=9 used, 3 never left, the other nine arrived.
+    t.send(12, link(E1, 13, rr_unsent(9, 9, 0, 1)), 0);
+    // 10..=14 all arrived, 12 after 13.
+    assert_eq!(t.check(link(E1, 15, rr_unsent(14, 14, 1, 1)), 1_000), None);
+    assert!(
+        !t.outstanding(),
+        "every counter sent arrived, so it must confirm"
+    );
 }
 
 /// A covering report with every frame since the base confirms.

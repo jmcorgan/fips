@@ -50,6 +50,10 @@ fn insert_link_peer(node: &mut Node, mode: MmpMode) -> NodeAddr {
     addr
 }
 
+/// Link frames the node has sent to a keyed peer: above the highest counter
+/// any crafted report here claims.
+const LINK_FRAMES_SENT: u64 = 32;
+
 /// A keyed peer whose address `wanted` accepts, carrying link MMP in mode
 /// Full but no RTT yet, its session aged so a crafted ReceiverReport yields a
 /// positive first RTT sample. A session's timestamp base exists only with its
@@ -64,7 +68,14 @@ fn aged_keyed_peer(node: &Node, wanted: impl Fn(&NodeAddr) -> bool) -> (ActivePe
     };
     let identity = fips_core::identity::PeerIdentity::from_pubkey_full(remote.pubkey_full());
     let addr = *identity.node_addr();
-    let session = make_noise_session(node.identity(), &remote);
+    let mut session = make_noise_session(node.identity(), &remote);
+    // The node has sent on the link, so a crafted report's counters describe
+    // frames it used: a report claiming a counter not yet sent is refused.
+    for _ in 0..LINK_FRAMES_SENT {
+        session
+            .take_send_counter()
+            .expect("a fresh session has counters");
+    }
     let mut peer = ActivePeer::with_test_session(
         identity,
         LinkId::new(1),

@@ -1049,6 +1049,7 @@ pub fn show_mmp(node: &Node) -> Value {
             "etx": metrics.etx,
             "goodput_bps": metrics.goodput_bps,
             "spin_bit_role": if mmp.spin_bit.is_initiator() { "initiator" } else { "responder" },
+            "unsent_frames": metrics.unsent_total(),
         });
 
         if let Some(smoothed_loss) = metrics.smoothed_loss() {
@@ -1101,6 +1102,7 @@ pub fn show_mmp(node: &Node) -> Value {
                 "loss_rate": metrics.loss_rate(),
                 "etx": metrics.etx,
                 "path_mtu": mmp.path_mtu.current_mtu(),
+                "unsent_frames": metrics.unsent_total(),
             });
 
             if let Some(smoothed_loss) = metrics.smoothed_loss() {
@@ -1168,6 +1170,7 @@ pub(crate) fn show_mmp_from_handle(handle: &super::read_handle::ControlReadHandl
                 "etx": peer.etx,
                 "goodput_bps": peer.goodput_bps,
                 "spin_bit_role": if peer.spin_bit_initiator { "initiator" } else { "responder" },
+                "unsent_frames": peer.unsent_frames,
             });
 
             if let Some(smoothed_loss) = peer.smoothed_loss {
@@ -1217,6 +1220,7 @@ pub(crate) fn show_mmp_from_handle(handle: &super::read_handle::ControlReadHandl
                 "loss_rate": session.loss_rate,
                 "etx": session.etx,
                 "path_mtu": session.path_mtu,
+                "unsent_frames": session.unsent_frames,
             });
 
             if let Some(smoothed_loss) = session.smoothed_loss {

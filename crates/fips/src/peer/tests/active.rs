@@ -950,7 +950,7 @@ fn a_cross_connection_move_resets_the_link_mmp_observer_as_a_cutover_does() {
 fn a_cross_connection_move_accepts_the_peers_receiver_reports_on_the_new_session() {
     let (_a, mut b) = ends();
     let metrics = &mut b.peer.mmp_mut().expect("link MMP state").metrics;
-    let _ = metrics.process_receiver_report(&peer_report(199, 200), 0, 1_000);
+    let _ = metrics.process_receiver_report(&peer_report(199, 200), u64::MAX, 0, 1_000);
     assert_eq!(
         metrics.rr_counters(),
         Some((199, 200, 0)),
@@ -960,7 +960,7 @@ fn a_cross_connection_move_accepts_the_peers_receiver_reports_on_the_new_session
     cross_move(&mut b);
 
     let metrics = &mut b.peer.mmp_mut().expect("link MMP state").metrics;
-    let (_, log) = metrics.process_receiver_report(&peer_report(4, 205), 0, 2_000);
+    let (_, log) = metrics.process_receiver_report(&peer_report(4, 205), u64::MAX, 0, 2_000);
     assert!(
         !matches!(log, crate::proto::mmp::RrLog::Stale { .. }),
         "the peer's first report on the new session is not dropped as stale"

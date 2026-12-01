@@ -4,7 +4,7 @@ use crate::proto::mmp::receiver::ReceiverState;
 use crate::proto::mmp::sender::SenderState;
 use crate::proto::mmp::{
     COLD_START_SAMPLES, DEFAULT_LOG_INTERVAL_SECS, DEFAULT_OWD_WINDOW_SIZE, MAX_REPORT_INTERVAL_MS,
-    MIN_REPORT_INTERVAL_MS, MmpMetrics, MmpMode, MmpPeerState, ReceiverReport,
+    MIN_REPORT_INTERVAL_MS, MmpMetrics, MmpMode, MmpPeerState, ReceiverReport, RrLog,
 };
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -633,7 +633,7 @@ fn test_rtt_from_echo() {
     let mut m = MmpMetrics::new();
     // Peer echoes timestamp 1000ms, dwell=5ms, our current time=1050ms
     let rr = make_rr(10, 10, 5000, 1000, 5, 0);
-    m.process_receiver_report(&rr, 1050, 0);
+    m.process_receiver_report(&rr, u64::MAX, 1050, 0);
 
     assert!(m.srtt.initialized());
     // RTT = 1050 - 1000 - 5 = 45ms
@@ -647,10 +647,10 @@ fn test_ignores_duplicate_receiver_report_after_valid_sample() {
     let t0 = 0u64;
 
     let rr1 = make_rr(10, 10, 5_000, 1_000, 5, 0);
-    m.process_receiver_report(&rr1, 1_050, t0);
+    m.process_receiver_report(&rr1, u64::MAX, 1_050, t0);
 
     let rr2 = make_rr(20, 18, 14_000, 1_100, 5, 0);
-    m.process_receiver_report(&rr2, 1_150, t0 + 1000);
+    m.process_receiver_report(&rr2, u64::MAX, 1_150, t0 + 1000);
     let baseline_srtt_ms = m.srtt_ms().unwrap();
     let baseline_loss = m.loss_rate();
     let baseline_goodput = m.goodput_bps();
@@ -660,7 +660,7 @@ fn test_ignores_duplicate_receiver_report_after_valid_sample() {
 
     // A duplicate of the same counters arriving later would be a 4.895s
     // RTT sample if accepted. It is stale and must not move metrics.
-    m.process_receiver_report(&rr2, 6_000, t0 + 5000);
+    m.process_receiver_report(&rr2, u64::MAX, 6_000, t0 + 5000);
 
     assert_eq!(m.srtt_ms().unwrap(), baseline_srtt_ms);
     assert_eq!(m.loss_rate(), baseline_loss);
@@ -672,11 +672,11 @@ fn test_ignores_out_of_order_receiver_report_after_valid_sample() {
     let mut m = MmpMetrics::new();
 
     let valid_rr = make_rr(20, 20, 10000, 1000, 5, 0);
-    m.process_receiver_report(&valid_rr, 1050, 0);
+    m.process_receiver_report(&valid_rr, u64::MAX, 1050, 0);
     let baseline_srtt_ms = m.srtt_ms().unwrap();
 
     let old_rr = make_rr(10, 10, 5000, 1000, 0, 0);
-    m.process_receiver_report(&old_rr, 6000, 5000);
+    m.process_receiver_report(&old_rr, u64::MAX, 6000, 5000);
 
     let srtt_ms = m.srtt_ms().unwrap();
     assert_eq!(srtt_ms, baseline_srtt_ms);
@@ -687,7 +687,7 @@ fn test_ignores_wrapped_rtt_sample() {
     let mut m = MmpMetrics::new();
 
     let wrapped_rr = make_rr(10, 10, 5000, u32::MAX - 10, 20, 0);
-    m.process_receiver_report(&wrapped_rr, 15, 0);
+    m.process_receiver_report(&wrapped_rr, u64::MAX, 15, 0);
 
     assert!(m.srtt_ms().is_none());
 }
@@ -697,7 +697,7 @@ fn test_ignores_future_rtt_sample() {
     let mut m = MmpMetrics::new();
 
     let future_rr = make_rr(10, 10, 5_000, 2_000, 5, 0);
-    m.process_receiver_report(&future_rr, 1_000, 0);
+    m.process_receiver_report(&future_rr, u64::MAX, 1_000, 0);
 
     assert!(m.srtt_ms().is_none());
 }
@@ -710,7 +710,7 @@ fn test_ignores_future_rtt_sample() {
 fn test_report_counters_discriminate_the_rtt_outcomes() {
     // A positive sample: echo 1000 + dwell 5, our clock at 1050 => 45 ms.
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&make_rr(10, 10, 5_000, 1_000, 5, 0), 1_050, 0);
+    m.process_receiver_report(&make_rr(10, 10, 5_000, 1_000, 5, 0), u64::MAX, 1_050, 0);
     assert_eq!(m.reports_seen(), 1);
     assert_eq!(m.rtt_samples(), 1);
     assert_eq!(m.last_rtt_ms(), Some(45));
@@ -719,7 +719,7 @@ fn test_report_counters_discriminate_the_rtt_outcomes() {
 
     // A sample that truncates to exactly 0 ms: echo 1000 + dwell 5 == our 1005.
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&make_rr(10, 10, 5_000, 1_000, 5, 0), 1_005, 0);
+    m.process_receiver_report(&make_rr(10, 10, 5_000, 1_000, 5, 0), u64::MAX, 1_005, 0);
     assert_eq!(m.reports_seen(), 1);
     assert_eq!(m.rtt_zero(), 1);
     assert_eq!(m.rtt_samples(), 0);
@@ -728,7 +728,12 @@ fn test_report_counters_discriminate_the_rtt_outcomes() {
 
     // Arithmetic failure: echo + dwell overflows u32.
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&make_rr(10, 10, 5_000, u32::MAX - 10, 20, 0), 15, 0);
+    m.process_receiver_report(
+        &make_rr(10, 10, 5_000, u32::MAX - 10, 20, 0),
+        u64::MAX,
+        15,
+        0,
+    );
     assert_eq!(m.reports_seen(), 1);
     assert_eq!(m.rtt_arith_fail(), 1);
     assert_eq!(m.rtt_zero(), 0);
@@ -743,11 +748,11 @@ fn test_report_counters_discriminate_the_rtt_outcomes() {
 fn test_reports_seen_counts_a_stale_report_the_rtt_arms_reject() {
     let mut m = MmpMetrics::new();
     let rr = make_rr(10, 10, 5_000, 1_000, 5, 0);
-    m.process_receiver_report(&rr, 1_050, 0);
+    m.process_receiver_report(&rr, u64::MAX, 1_050, 0);
     let after_first = (m.rtt_samples(), m.rtt_zero(), m.rtt_arith_fail());
 
     // The identical report again is stale and returns before the RTT arms.
-    m.process_receiver_report(&rr, 6_000, 5_000);
+    m.process_receiver_report(&rr, u64::MAX, 6_000, 5_000);
     assert_eq!(m.reports_seen(), 2, "a report arrived, usable or not");
     assert_eq!(
         (m.rtt_samples(), m.rtt_zero(), m.rtt_arith_fail()),
@@ -763,11 +768,11 @@ fn test_loss_rate_computation() {
 
     // First report: baseline
     let rr1 = make_rr(100, 100, 50000, 0, 0, 0);
-    m.process_receiver_report(&rr1, 0, t0);
+    m.process_receiver_report(&rr1, u64::MAX, 0, t0);
 
     // Second report: 200 counters sent, 190 received (5% loss)
     let rr2 = make_rr(300, 290, 145000, 0, 0, 0);
-    m.process_receiver_report(&rr2, 0, t0 + 1000);
+    m.process_receiver_report(&rr2, u64::MAX, 0, t0 + 1000);
 
     let loss = m.loss_rate();
     assert!((loss - 0.05).abs() < 0.01, "loss={loss}, expected ~0.05");
@@ -795,7 +800,7 @@ fn test_etx_updates() {
 fn test_no_rtt_without_echo() {
     let mut m = MmpMetrics::new();
     let rr = make_rr(10, 10, 5000, 0, 0, 0);
-    m.process_receiver_report(&rr, 1000, 0);
+    m.process_receiver_report(&rr, u64::MAX, 1000, 0);
     assert!(m.srtt_ms().is_none());
 }
 
@@ -804,10 +809,10 @@ fn test_jitter_trend() {
     let mut m = MmpMetrics::new();
     let t0 = 0u64;
     let rr1 = make_rr(10, 10, 5000, 0, 0, 100);
-    m.process_receiver_report(&rr1, 0, t0);
+    m.process_receiver_report(&rr1, u64::MAX, 0, t0);
 
     let rr2 = make_rr(20, 20, 10000, 0, 0, 500);
-    m.process_receiver_report(&rr2, 0, t0 + 1000);
+    m.process_receiver_report(&rr2, u64::MAX, 0, t0 + 1000);
 
     assert!(m.jitter_trend.initialized());
     // Short-term should be closer to 500 than long-term
@@ -821,12 +826,12 @@ fn test_goodput_bps() {
 
     // First report: baseline (50KB received)
     let rr1 = make_rr(100, 100, 50_000, 0, 0, 0);
-    m.process_receiver_report(&rr1, 0, t0);
+    m.process_receiver_report(&rr1, u64::MAX, 0, t0);
     assert_eq!(m.goodput_bps(), 0.0); // no rate yet (first report)
 
     // Second report 1s later: 150KB total (100KB delta in 1s = 100KB/s)
     let rr2 = make_rr(300, 290, 150_000, 0, 0, 0);
-    m.process_receiver_report(&rr2, 0, t0 + 1000);
+    m.process_receiver_report(&rr2, u64::MAX, 0, t0 + 1000);
     assert!(
         m.goodput_bps() > 90_000.0,
         "goodput={}, expected ~100000",
@@ -939,22 +944,32 @@ fn test_gap_tracker_saturates_when_advancing_onto_the_ceiling_counter() {
 /// rekey: the reset leaves no baseline, so a report about the old session's
 /// high counters is accepted as the first one, and every report on the new
 /// session then reads as regressed against it until the new session's
-/// counters pass the old ones. This pins the mechanism the data plane guards
-/// against by dropping such reports; it is not a red-first test of that fix,
-/// which lives in the node-level rekey tests.
+/// counters pass the old ones. This pins the mechanism with no send bound
+/// (`u64::MAX`). The data plane guards against it by dropping such reports,
+/// tested at node level, and the send bound by refusing them, tested below.
 #[test]
 fn a_report_about_the_old_session_after_a_rekey_reset_rejects_the_new_sessions_reports() {
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&make_rr(1_000, 1_000, 100_000, 1_000, 0, 0), 1_050, 0);
+    m.process_receiver_report(
+        &make_rr(1_000, 1_000, 100_000, 1_000, 0, 0),
+        u64::MAX,
+        1_050,
+        0,
+    );
     m.reset_for_rekey();
     assert_eq!(m.rr_counters(), None, "the reset clears the baseline");
 
     // A report the peer sent about the old session, arriving after the reset.
-    m.process_receiver_report(&make_rr(1_200, 1_200, 120_000, 1_100, 0, 0), 1_150, 1_000);
+    m.process_receiver_report(
+        &make_rr(1_200, 1_200, 120_000, 1_100, 0, 0),
+        u64::MAX,
+        1_150,
+        1_000,
+    );
     assert_eq!(m.rr_counters().map(|(h, _, _)| h), Some(1_200));
 
     // The new session's reports start from small counters and are refused.
-    m.process_receiver_report(&make_rr(10, 10, 1_000, 1_200, 0, 0), 1_250, 2_000);
+    m.process_receiver_report(&make_rr(10, 10, 1_000, 1_200, 0, 0), u64::MAX, 1_250, 2_000);
     assert_eq!(
         m.rr_counters().map(|(h, _, _)| h),
         Some(1_200),
@@ -963,10 +978,158 @@ fn a_report_about_the_old_session_after_a_rekey_reset_rejects_the_new_sessions_r
 
     // Without the old-session report, the same new-session report is taken.
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&make_rr(1_000, 1_000, 100_000, 1_000, 0, 0), 1_050, 0);
+    m.process_receiver_report(
+        &make_rr(1_000, 1_000, 100_000, 1_000, 0, 0),
+        u64::MAX,
+        1_050,
+        0,
+    );
     m.reset_for_rekey();
-    m.process_receiver_report(&make_rr(10, 10, 1_000, 1_200, 0, 0), 1_250, 2_000);
+    m.process_receiver_report(&make_rr(10, 10, 1_000, 1_200, 0, 0), u64::MAX, 1_250, 2_000);
     assert_eq!(m.rr_counters().map(|(h, _, _)| h), Some(10));
+}
+
+/// A report whose highest counter is at or above the next counter this
+/// session would send claims frames never sent. It is refused: ETX and loss
+/// keep their values, it does not become the reference, and the next honest
+/// report is still taken with its RTT sample.
+#[test]
+fn a_report_claiming_counters_never_sent_moves_no_metric() {
+    const SENT: u64 = 100;
+    let mut m = MmpMetrics::new();
+    m.process_receiver_report(&make_rr(10, 10, 1_000, 1_000, 0, 0), SENT, 1_050, 0);
+    m.process_receiver_report(&make_rr(20, 20, 2_000, 1_100, 0, 0), SENT, 1_150, 1_000);
+    let (etx, loss, samples) = (m.etx, m.loss_rate(), m.rtt_samples());
+
+    let (_, log) = m.process_receiver_report(
+        &make_rr(1_000_000, 22, 2_200, 1_200, 0, 0),
+        SENT,
+        1_250,
+        2_000,
+    );
+    assert!(
+        matches!(log, RrLog::Overclaim { sent: SENT }),
+        "the report is refused as an overclaim"
+    );
+    assert_eq!(m.etx, etx, "an overclaim must not drive ETX to its clamp");
+    assert_eq!(m.loss_rate(), loss);
+    assert_eq!(m.rr_counters().map(|(h, _, _)| h), Some(20));
+
+    m.process_receiver_report(&make_rr(30, 30, 3_000, 1_300, 0, 0), SENT, 1_350, 3_000);
+    assert_eq!(
+        m.rr_counters().map(|(h, _, _)| h),
+        Some(30),
+        "the next honest report must be taken, not judged against the overclaim"
+    );
+    assert_eq!(m.rtt_samples(), samples + 1, "and must give its RTT sample");
+}
+
+/// The bound is the highest counter alone: counter 99 fits 100 counters
+/// sent, while the cumulative packet count, which runs across sessions, may
+/// exceed it.
+#[test]
+fn the_send_bound_takes_the_last_counter_sent_and_ignores_lifetime_counts() {
+    let mut m = MmpMetrics::new();
+    m.process_receiver_report(&make_rr(10, 500, 1_000, 1_000, 0, 0), 100, 1_050, 0);
+    let (_, log) =
+        m.process_receiver_report(&make_rr(99, 589, 2_000, 1_100, 0, 0), 100, 1_150, 1_000);
+    assert!(!log.refused(), "counter 99 fits 100 counters sent");
+    assert_eq!(m.rr_counters(), Some((99, 589, 0)));
+    let (_, log) =
+        m.process_receiver_report(&make_rr(100, 590, 2_100, 1_200, 0, 0), 100, 1_250, 2_000);
+    assert!(
+        matches!(log, RrLog::Overclaim { sent: 100 }),
+        "counter 100 was never sent"
+    );
+}
+
+/// The send bound is what keeps a report about the old session out after a
+/// rekey reset: the new session has used only a few counters, so a report
+/// claiming the old session's counters is refused and the new session's
+/// first report becomes the reference.
+#[test]
+fn after_a_rekey_reset_a_report_about_the_old_session_is_refused() {
+    let mut m = MmpMetrics::new();
+    m.process_receiver_report(
+        &make_rr(1_000, 1_000, 100_000, 1_000, 0, 0),
+        2_000,
+        1_050,
+        0,
+    );
+    m.reset_for_rekey();
+
+    let (_, log) = m.process_receiver_report(
+        &make_rr(1_200, 1_200, 120_000, 1_100, 0, 0),
+        20,
+        1_150,
+        1_000,
+    );
+    assert!(matches!(log, RrLog::Overclaim { sent: 20 }));
+    assert_eq!(
+        m.rr_counters(),
+        None,
+        "the old session's report is no baseline"
+    );
+
+    m.process_receiver_report(&make_rr(10, 10, 1_000, 1_200, 0, 0), 20, 1_250, 2_000);
+    assert_eq!(m.rr_counters().map(|(h, _, _)| h), Some(10));
+}
+
+/// Counters this session used for frames that never left the node are no
+/// frames sent: a report covering five used counters and five delivered
+/// frames reads as no loss, and the five are counted.
+#[test]
+fn counters_used_for_frames_never_sent_do_not_read_as_loss() {
+    let mut m = MmpMetrics::new();
+    m.process_receiver_report(&make_rr(10, 10, 1_000, 0, 0, 0), 1_000, 0, 0);
+    for counter in [11, 13, 15, 17, 19] {
+        m.record_unsent(counter);
+    }
+    m.process_receiver_report(&make_rr(20, 15, 1_500, 0, 0, 0), 1_000, 0, 1_000);
+    assert_eq!(m.delivery_ratio_forward, 1.0);
+    assert_eq!(m.loss_rate(), 0.0);
+    assert_eq!(m.rr_unsent(), 5, "the report took the five out");
+    assert_eq!(m.unsent_total(), 5);
+
+    // A real loss beside them still counts: 21..=30 used, 25 never left,
+    // and 8 of the other 9 arrived.
+    m.record_unsent(25);
+    m.process_receiver_report(&make_rr(30, 23, 2_300, 0, 0, 0), 1_000, 0, 2_000);
+    assert!((m.delivery_ratio_forward - 8.0 / 9.0).abs() < 1e-9);
+    assert_eq!(m.rr_unsent(), 6);
+}
+
+/// A counter recorded only after a report already covered it was judged as
+/// loss then; it is counted, but not taken out of a later report's span.
+#[test]
+fn an_unsent_counter_recorded_after_its_report_is_only_counted() {
+    let mut m = MmpMetrics::new();
+    m.process_receiver_report(&make_rr(10, 10, 1_000, 0, 0, 0), 1_000, 0, 0);
+    m.process_receiver_report(&make_rr(20, 19, 1_900, 0, 0, 0), 1_000, 0, 1_000);
+    m.record_unsent(15);
+    assert_eq!(m.unsent_total(), 1);
+    m.process_receiver_report(&make_rr(30, 28, 2_800, 0, 0, 0), 1_000, 0, 2_000);
+    assert!((m.delivery_ratio_forward - 0.9).abs() < 1e-9);
+    assert_eq!(m.rr_unsent(), 0);
+}
+
+/// A rekey reset drops the held unsent counters with the counter space they
+/// belonged to, and keeps their lifetime count.
+#[test]
+fn a_rekey_reset_drops_held_unsent_counters_and_keeps_their_count() {
+    let mut m = MmpMetrics::new();
+    m.process_receiver_report(&make_rr(10, 10, 1_000, 0, 0, 0), 1_000, 0, 0);
+    m.record_unsent(12);
+    m.process_receiver_report(&make_rr(12, 11, 1_100, 0, 0, 0), 1_000, 0, 1_000);
+    m.record_unsent(14);
+    m.reset_for_rekey();
+    assert_eq!(m.rr_unsent(), 0);
+    assert_eq!(m.unsent_total(), 2);
+
+    // The new session's counter 14 was sent and is not taken out.
+    m.process_receiver_report(&make_rr(10, 20, 2_000, 0, 0, 0), 1_000, 0, 2_000);
+    m.process_receiver_report(&make_rr(20, 29, 2_900, 0, 0, 0), 1_000, 0, 3_000);
+    assert!((m.delivery_ratio_forward - 0.9).abs() < 1e-9);
 }
 
 // ===========================================================================
@@ -1023,6 +1186,9 @@ const RUNTIME: &[&str] = &[
     "metrics.prev_rr_reorder",
     "metrics.prev_rr_ms",
     "metrics.has_prev_rr",
+    "metrics.unsent",
+    "metrics.unsent_settled",
+    "metrics.unsent_total",
     "metrics.prev_reverse_packets",
     "metrics.prev_reverse_highest",
     "metrics.has_prev_reverse",
@@ -1038,8 +1204,9 @@ const RUNTIME: &[&str] = &[
 /// What a link's rekey reset leaves different from a new state of the same
 /// arguments: the sender whole; the receiver's lifetime totals, its report
 /// schedule and SRTT sample count, and the jitter grace the reset sets; the
-/// metrics' SRTT, trends, reverse delivery ratio, ETX, goodput, report and
-/// RTT sample counters and last RTT sample; and the log timing. The mode,
+/// metrics' SRTT, trends, reverse delivery ratio, ETX, goodput, lifetime
+/// unsent count, report and RTT sample counters and last RTT sample; and the
+/// log timing. The mode,
 /// the log interval, the one-way-delay window and the spin role are `new`'s
 /// arguments, so they match by construction.
 const CARRIES: &[&str] = &[
@@ -1070,6 +1237,7 @@ const CARRIES: &[&str] = &[
     "metrics.delivery_ratio_reverse",
     "metrics.etx",
     "metrics.goodput_bps",
+    "metrics.unsent_total",
     "metrics.reports_seen",
     "metrics.rtt_samples",
     "metrics.rtt_zero",

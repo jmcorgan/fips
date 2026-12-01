@@ -14,10 +14,12 @@
 //! - the gap between the two bounds is no evidence either way.
 //!
 //! A report whose highest counter is at or above the session's next send
-//! counter describes another session and is no evidence. An announce the
-//! reports cannot check gets one unchecked resend; loss and unchecked
-//! resends are bounded per announce lineage per session and spaced by a
-//! per-peer backoff.
+//! counter describes another session and is no evidence. Counters this node
+//! used for frames that never left it are taken out of the span by count;
+//! an announce whose own frame is one of them is lost, which the shell
+//! records against it. An announce the reports cannot check gets one
+//! unchecked resend; loss and unchecked resends are bounded per announce
+//! lineage per session and spaced by a per-peer backoff.
 //!
 //! Sans-IO: time is injected as `u64` milliseconds and the shell supplies
 //! the link counters, so nothing here reads a clock or touches a socket.
@@ -61,6 +63,12 @@ pub struct RrCounters {
     pub received: u64,
     /// Of those, frames that arrived below the highest counter, cumulative.
     pub reordered: u32,
+    /// Counters at or below `highest` this node used for frames that never
+    /// left it, cumulative in the session. The peer cannot receive them, so
+    /// they are not counted as lost. The count does not say which counters
+    /// they were, so an announce whose own counter is one of them must be
+    /// marked through [`Acks::record_unsent`], or the span would confirm it.
+    pub unsent: u64,
 }
 
 /// What the shell reads from one peer's link at one moment, for deciding
@@ -94,7 +102,7 @@ impl LinkEvidence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResendReason {
     /// A report covering the announce shows fewer frames arrived since its
-    /// base than were sent.
+    /// base than were sent, or the announce's own frame never left this node.
     Loss,
     /// The first usable report already covers an announce it cannot check.
     Unverified,
@@ -130,6 +138,8 @@ struct SentAnnounce {
     base: Base,
     /// Sent on an earlier session, so it can never be checked.
     orphan: bool,
+    /// Its own frame never left this node, so no report can confirm it.
+    unsent: bool,
     /// When it was sent or orphaned, for the fallback.
     at_ms: u64,
 }
@@ -180,7 +190,7 @@ impl AckState {
     /// does its cumulative count start at 0, so a later session's report is
     /// never known to be whole.
     fn whole(&self, epoch: u64, rr: RrCounters) -> bool {
-        epoch == self.first_epoch && rr.highest.checked_add(1) == Some(rr.received)
+        epoch == self.first_epoch && rr.highest.checked_add(1) == rr.received.checked_add(rr.unsent)
     }
 
     /// Whether the backoff allows a resend at `now_ms`, resetting the level
@@ -220,18 +230,26 @@ fn gap(level: u8) -> u64 {
 ///
 /// Anything else is ambiguous and proves nothing, as is an inconsistent pair
 /// (a counter went backwards), which means the two reports straddle a
-/// receiver reset or another session's frame. Frames reserved but never
-/// sent and frames dropped before counting only lower the counts, so a lost
-/// frame is confirmed only if the peer overcounts.
+/// receiver reset or another session's frame. Counters this node used for
+/// frames that never left it are taken out of the span, since no frame
+/// carried them. Frames dropped before counting only lower the counts, so a
+/// lost frame is confirmed only if the peer overcounts.
 fn delivered(base: Base, rr: RrCounters) -> Option<bool> {
     let (r0, o0, span, complete) = match base {
         Base::Counted(b, complete) => (
             b.received,
             b.reordered,
-            rr.highest.checked_sub(b.highest)?,
+            rr.highest
+                .checked_sub(b.highest)?
+                .checked_sub(rr.unsent.checked_sub(b.unsent)?)?,
             complete,
         ),
-        Base::Zero => (0, 0, rr.highest.checked_add(1)?, true),
+        Base::Zero => (
+            0,
+            0,
+            rr.highest.checked_add(1)?.checked_sub(rr.unsent)?,
+            true,
+        ),
         Base::Unknown => return None,
     };
     let got = rr.received.checked_sub(r0)?;
@@ -313,19 +331,39 @@ impl Acks {
             epoch: link.epoch,
             base,
             orphan: false,
+            unsent: false,
             at_ms: now_ms,
         });
+    }
+
+    /// Record that the frame with link counter `counter` of session `epoch`
+    /// never left this node, as when an encrypt worker abandoned it after the
+    /// send was accepted.
+    ///
+    /// When that frame is the outstanding announce to `peer`, the announce is
+    /// lost: the counter is taken out of the span like any other unsent one,
+    /// so the reports would otherwise confirm it. The next check resends it
+    /// on the loss budget. Any other counter changes nothing here.
+    pub fn record_unsent(&mut self, peer: &NodeAddr, epoch: u64, counter: u64) {
+        if let Some(sent) = self.peers.get_mut(peer).and_then(|ack| ack.sent.as_mut())
+            && !sent.orphan
+            && sent.epoch == epoch
+            && sent.counter == counter
+        {
+            sent.unsent = true;
+        }
     }
 
     /// Decide whether the outstanding announce to `peer` must be resent.
     ///
     /// Confirms the announce when a usable report covering its counter shows
     /// every counter since its base arrived. Resends on a covering report that
-    /// shows a loss; once, as soon as a usable report arrives, for an announce
-    /// the reports cannot check; and once after the fallback interval when no
-    /// usable report checks it. A usable report that does not yet cover an
-    /// announce sent in the current session becomes its base instead of
-    /// triggering a resend. A report from another session, or a pair of
+    /// shows a loss, or at once when its own frame was recorded as never sent
+    /// ([`Acks::record_unsent`]); once, as soon as a usable report arrives,
+    /// for an announce the reports cannot check; and once after the fallback
+    /// interval when no usable report checks it. A usable report that does
+    /// not yet cover an announce sent in the current session becomes its base
+    /// instead of triggering a resend. A report from another session, or a pair of
     /// reports that is inconsistent or cannot tell a late frame from before
     /// the base from one inside the window, is no evidence. Each announce lineage
     /// gets [`UNVERIFIED_BUDGET`] unchecked and [`LOSS_BUDGET`] loss resends
@@ -348,6 +386,7 @@ impl Acks {
         }
         if sent.epoch != link.epoch {
             sent.orphan = true;
+            sent.unsent = false;
             sent.epoch = link.epoch;
             sent.base = Base::Unknown;
             sent.at_ms = now_ms;
@@ -357,6 +396,11 @@ impl Acks {
         let rr = link.usable_rr();
         let due = now_ms >= sent.at_ms.saturating_add(fallback_ms);
         let candidate = match (sent.base, rr) {
+            // Its frame never left: nothing confirms it, and the loss is
+            // known without waiting for a report.
+            _ if sent.unsent => (ack.loss_left > 0)
+                .then_some(ResendReason::Loss)
+                .or(due.then_some(ResendReason::Timeout)),
             (Base::Unknown, Some(rr)) => {
                 if !sent.orphan && rr.highest < sent.counter {
                     sent.base = Base::Counted(rr, ack.whole(link.epoch, rr));

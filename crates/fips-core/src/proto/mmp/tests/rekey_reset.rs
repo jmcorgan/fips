@@ -247,10 +247,10 @@ macro_rules! check_metrics {
         let mut s = new_state!($ty, false);
         let mut f = new_state!($ty, false);
         s.metrics
-            .process_receiver_report(&report(20, 20, 0, 0, 400), 500, 1_000);
+            .process_receiver_report(&report(20, 20, 0, 0, 400), u64::MAX, 500, 1_000);
         s.metrics.update_reverse_delivery(20, 20);
         s.metrics
-            .process_receiver_report(&report(50, 40, 3, 1, 1_400), 1_500, 2_000);
+            .process_receiver_report(&report(50, 40, 3, 1, 1_400), u64::MAX, 1_500, 2_000);
         s.metrics.update_reverse_delivery(35, 50);
         let kept = Carried::of(&s.metrics);
         assert!(
@@ -279,9 +279,9 @@ macro_rules! check_metrics {
         );
 
         s.metrics
-            .process_receiver_report(&report(10, 8, 1, 0, 0), 0, NEW_START_MS);
+            .process_receiver_report(&report(10, 8, 1, 0, 0), u64::MAX, 0, NEW_START_MS);
         f.metrics
-            .process_receiver_report(&report(10, 8, 1, 0, 0), 0, NEW_START_MS);
+            .process_receiver_report(&report(10, 8, 1, 0, 0), u64::MAX, 0, NEW_START_MS);
         s.metrics.update_reverse_delivery(35 + 8, 10);
         f.metrics.update_reverse_delivery(8, 10);
         assert_eq!(
@@ -298,10 +298,18 @@ macro_rules! check_metrics {
             s.metrics.delivery_ratio_reverse
         );
 
-        s.metrics
-            .process_receiver_report(&report(30, 25, 2, 1, 0), 0, NEW_START_MS + 1_000);
-        f.metrics
-            .process_receiver_report(&report(30, 25, 2, 1, 0), 0, NEW_START_MS + 1_000);
+        s.metrics.process_receiver_report(
+            &report(30, 25, 2, 1, 0),
+            u64::MAX,
+            0,
+            NEW_START_MS + 1_000,
+        );
+        f.metrics.process_receiver_report(
+            &report(30, 25, 2, 1, 0),
+            u64::MAX,
+            0,
+            NEW_START_MS + 1_000,
+        );
         s.metrics.update_reverse_delivery(35 + 20, 30);
         f.metrics.update_reverse_delivery(20, 30);
         assert_eq!(

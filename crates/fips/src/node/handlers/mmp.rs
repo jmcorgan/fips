@@ -5,9 +5,11 @@
 //! and teardown metric logs.
 
 use crate::node::Node;
+use crate::node::bloom::link_epoch;
 use crate::node::diag::OrNone;
 use crate::node::reject::{MmpReject, RejectReason, TreeReject};
 use crate::node::tree::sign_declaration;
+use crate::node::unsent::Unsent;
 use crate::peer::ActivePeer;
 use crate::proto::link::LinkMessageType;
 use crate::proto::mmp::{
@@ -19,6 +21,7 @@ use crate::proto::settle::output::Why;
 use crate::proto::stp::{Stp, TreeDecision};
 use crate::time::HostClock;
 use fips_core::identity::NodeAddr;
+use fips_core::proto::rekey::Slot;
 use fips_core::time::Clock;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, trace, warn};
@@ -123,6 +126,11 @@ pub(super) fn log_rr_outcome(rr: &ReceiverReport, our_timestamp_ms: u32, log: Rr
             dwell = u32::from(rr.dwell_time),
             "Ignoring invalid MMP RTT sample"
         ),
+        RrLog::Overclaim { sent } => debug!(
+            highest_counter = rr.highest_counter,
+            next_send_counter = sent,
+            "Ignoring MMP ReceiverReport claiming counters not yet sent"
+        ),
         RrLog::None => {}
     }
 }
@@ -141,6 +149,51 @@ pub(in crate::node) fn format_throughput(bps: f64) -> String {
 }
 
 impl Node {
+    /// Record each counter the node used for a frame that never left it in
+    /// the MMP state measuring the counter's epoch, so the next report does
+    /// not read it as path loss. A record whose epoch is no longer measured
+    /// is dropped: that epoch's metrics are gone.
+    ///
+    /// A link counter is also given to the filter and tree announce
+    /// tracking: the report takes it out of the span by count, so an
+    /// announce whose own frame it was must be marked lost there, or the
+    /// report would confirm it.
+    pub(in crate::node) fn drain_unsent(&mut self) {
+        for unsent in self.unsent.take() {
+            match unsent {
+                Unsent::Link {
+                    peer: addr,
+                    tag,
+                    counter,
+                } => {
+                    let Some(peer) = self.peers.get_mut(&addr) else {
+                        continue;
+                    };
+                    if peer.epoch_tag(Slot::Current) != Some(tag) {
+                        continue;
+                    }
+                    let epoch = peer.noise_session().map(link_epoch);
+                    if let Some(mmp) = peer.mmp_mut() {
+                        mmp.metrics.record_unsent(counter);
+                    }
+                    if let Some(epoch) = epoch {
+                        self.bloom_state.record_unsent(&addr, epoch, counter);
+                        self.tree_state.record_unsent(&addr, epoch, counter);
+                    }
+                }
+                Unsent::Session { dest, tag, counter } => {
+                    if let Some(mmp) = self
+                        .sessions
+                        .get_mut(&dest)
+                        .and_then(|entry| entry.epoch_mmp(tag))
+                    {
+                        mmp.metrics.record_unsent(counter);
+                    }
+                }
+            }
+        }
+    }
+
     /// Handle an incoming SenderReport from a peer.
     ///
     /// The peer is telling us about what they sent. It feeds no metric:
@@ -196,6 +249,9 @@ impl Node {
                 return;
             }
         };
+        // Counters of frames that never left must reach the metrics before
+        // the report that covers them.
+        self.drain_unsent();
 
         let peer_name = self.peer_display_name(from);
 
@@ -209,8 +265,12 @@ impl Node {
             }
         };
 
-        // Get session timestamp before taking mutable borrow on MMP
+        // Get session timestamp and the send bound before taking mutable
+        // borrow on MMP
         let our_timestamp_ms = peer.session_elapsed_ms();
+        let sent = peer
+            .noise_session()
+            .map_or(0, |session| session.current_send_counter());
 
         let Some(mmp) = peer.mmp_mut() else {
             return;
@@ -221,8 +281,8 @@ impl Node {
         let now_ms = crate::time::mono_ms();
         let (first_rtt, rr_log) =
             mmp.metrics
-                .process_receiver_report(&rr, our_timestamp_ms, now_ms);
-        let applied = !matches!(rr_log, RrLog::Stale { .. });
+                .process_receiver_report(&rr, sent, our_timestamp_ms, now_ms);
+        let applied = !rr_log.refused();
         // Re-emit the operator trace the core used to log mid-decision.
         log_rr_outcome(&rr, our_timestamp_ms, rr_log);
 
@@ -371,6 +431,8 @@ impl Node {
     ///
     /// Called from the tick handler. Also emits periodic operator logs.
     pub(in crate::node) async fn check_mmp_reports(&mut self) {
+        // Keep the unsent counts the operator sees current between reports.
+        self.drain_unsent();
         let now_ms = crate::time::mono_ms();
 
         // Build one report-gating snapshot per peer, resolving every timing read

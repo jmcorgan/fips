@@ -337,14 +337,16 @@ impl BloomState {
     ///
     /// Confirms the announce when a usable report covering its counter shows
     /// every counter since its base arrived. Resends on a covering report that
-    /// shows a loss; once, as soon as a usable report arrives, for an announce
-    /// the reports cannot check; and once after the fallback interval when no
-    /// usable report checks it. A usable report that does not yet cover an
-    /// announce sent in the current session becomes its base instead of
-    /// triggering a resend. A report from another session, or a pair of
-    /// reports that is inconsistent or cannot tell a late frame from before
-    /// the base from one inside the window, is no evidence. Each announce lineage
-    /// gets [`UNVERIFIED_BUDGET`](crate::proto::mmp::delivery::UNVERIFIED_BUDGET)
+    /// shows a loss, or at once when its own frame was recorded as never sent
+    /// ([`record_unsent`](Self::record_unsent)); once, as soon as a usable
+    /// report arrives, for an announce the reports cannot check; and once after
+    /// the fallback interval when no usable report checks it. A usable report
+    /// that does not yet cover an announce sent in the current session becomes
+    /// its base instead of triggering a resend. A report from another session,
+    /// or a pair of reports that is inconsistent or cannot tell a late frame
+    /// from before the base from one inside the window, is no evidence. Each
+    /// announce lineage gets
+    /// [`UNVERIFIED_BUDGET`](crate::proto::mmp::delivery::UNVERIFIED_BUDGET)
     /// unchecked and [`LOSS_BUDGET`](crate::proto::mmp::delivery::LOSS_BUDGET)
     /// loss resends per session, and a per-peer backoff spaces all resends by
     /// 1, 2, 4 ... up to 60 s until
@@ -361,6 +363,13 @@ impl BloomState {
         let reason = self.acks.check(peer, link, now_ms)?;
         self.mark_update_needed(*peer);
         Some(reason)
+    }
+
+    /// Record that the link frame with counter `counter` of session `epoch`
+    /// to `peer` never left this node. When it carried the outstanding
+    /// announce, that announce is lost and the next check resends it.
+    pub fn record_unsent(&mut self, peer: &NodeAddr, epoch: u64, counter: u64) {
+        self.acks.record_unsent(peer, epoch, counter);
     }
 
     /// Whether an announce to `peer` is still awaiting confirmation.

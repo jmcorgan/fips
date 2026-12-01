@@ -15,6 +15,7 @@ use crate::node::reject::{RejectReason, SessionReject};
 use crate::node::session::{SessionInstant, SessionOutput, SessionOutputs};
 use crate::node::settle::exec::Run;
 use crate::node::settle::table::{Cell, Row, Transition, cell};
+use crate::node::unsent::Unsent;
 use crate::node::{Node, TICK};
 use crate::peer::{LinkOutput, LinkOutputs, LinkProfile, PeerClock, UdpSlot, peer_now};
 use crate::proto::fsp::{SessionAck, SessionMsg3, SessionSetup};
@@ -553,6 +554,13 @@ impl Node {
             }
         };
         let sealed = prompt.sealed;
+        // A prompt that does not leave records its counter, so the peer's
+        // report does not read it as path loss.
+        let unsent = Unsent::Link {
+            peer: *node_addr,
+            tag: sealed.tag,
+            counter: sealed.counter,
+        };
         let theirs = SessionIndex::new(sealed.theirs.unwrap_or_default());
         let flags = if sealed.k { FLAG_KEY_EPOCH } else { 0 };
         let header =
@@ -560,16 +568,19 @@ impl Node {
         let Ok(ciphertext) =
             fips_core::noise::seal(sealed.key.key(), sealed.counter, &header, &prompt.plaintext)
         else {
+            self.unsent.push(unsent);
             return;
         };
         let wire = build_encrypted(&header, &ciphertext);
         let Some(transport) = self.transports.get(&transport_id) else {
+            self.unsent.push(unsent);
             return;
         };
         if let Err(e) = self
             .send_nowait(transport, link_id, &remote_addr, &wire)
             .await
         {
+            self.unsent.push(unsent);
             debug!(
                 peer = %self.peer_display_name(node_addr),
                 error = %e,
@@ -1110,11 +1121,19 @@ impl Node {
                 return;
             }
         };
+        // A prompt that does not leave records its counter, so the peer's
+        // report does not read it as path loss.
+        let unsent = Unsent::Session {
+            dest: *addr,
+            tag,
+            counter: prompt.counter,
+        };
         let dest_coords = self
             .cached_dest_coords(addr)
             .or_else(|| prompt.route.clone())
             .or_else(|| self.tree_state.peer_coords(addr).cloned());
         let Some(dest_coords) = dest_coords else {
+            self.unsent.push(unsent);
             debug!(
                 peer = %self.peer_display_name(addr),
                 "FSP rekey prompt has no destination coordinates, counted as lost"
@@ -1132,7 +1151,10 @@ impl Node {
         let my_addr = *self.node_addr();
         let mut datagram = SessionDatagram::new(my_addr, *addr, fsp_payload)
             .with_ttl(self.config().node.session.default_ttl);
-        if let Err(e) = self.send_session_datagram(&mut datagram).await {
+        if let Err(e) = self
+            .send_session_datagram_or_record(&mut datagram, unsent)
+            .await
+        {
             debug!(
                 peer = %self.peer_display_name(addr),
                 error = %e,

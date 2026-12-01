@@ -13,7 +13,8 @@ example `../settle/tests/`, `../peering/tests/`, `../netmon/tests.rs` and
 `../session/tests.rs`). Two files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
-`../decrypt_worker.rs`) and `reloadable.rs` (from `../reloadable.rs`).
+`../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`)
+and `reloadable.rs` (from `../reloadable.rs`).
 
 ## How the tests run
 
@@ -106,7 +107,9 @@ it holds the node to. In outline:
   `connected_udp.rs`, `rx_stall.rs`, `multi_path.rs` and
   `multi_path_handshake.rs` (index-only demux), `heartbeat.rs`,
   `link_dead_floor.rs`, `disconnect.rs`, `netmon.rs` (the reaction to a
-  network change), `mmp_chartests.rs` and `traffic_diag.rs`.
+  network change), `mmp_accounting.rs` (what a link's MMP takes from
+  the peer's reports, and what it leaves out of loss), `mmp_chartests.rs`
+  and `traffic_diag.rs`.
 - **Tree, filters, routing and lookups:** `spanning_tree.rs`,
   `tree_gate.rs`, `tree_send_failure.rs`, `bloom.rs`, `bloom_echo.rs`,
   `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
