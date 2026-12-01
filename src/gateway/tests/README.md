@@ -44,7 +44,10 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   the proxy NDP sysctls for its start-up warning (`proxy_on`). Proxy NDP
   counts as on when either `all/proxy_ndp` or the LAN interface's own
   `proxy_ndp` is set, off when both read zero, and unknown when neither can
-  be read. Runs without root, on a sysctl tree in a temporary directory.
+  be read. Runs without root, on a sysctl tree in a temporary directory. It
+  also covers how the start-up check of port-forward targets reads the
+  outgoing interface from `ip -6 route get` (`route_dev`): the word after
+  `dev`, or none when the answer has no `dev`.
 - `shutdown.rs` tests `../shutdown.rs` as module `tests`: stopping the
   gateway's tasks returns, so the cleanup after it is reached, with the real
   resolver or a stand-in with the tick's shape parked in `send` on a full

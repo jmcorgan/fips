@@ -153,7 +153,7 @@ carried traffic; a new name beyond the rate limit gets `SERVFAIL`.
 This minimum config is enough to start the gateway. The `dns.*` block
 is optional and defaults to `listen: "[::1]:5365"` and
 `upstream: "[::1]:5354"`. The full block — including `dns.*`,
-`pool_grace_period`, `conntrack.*`, and `port_forwards[]` — is
+`pool_grace_period`, and `port_forwards[]` — is
 documented in
 [../reference/configuration.md#gateway-gateway](../reference/configuration.md#gateway-gateway).
 

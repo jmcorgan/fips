@@ -311,6 +311,7 @@ async fn main() {
         port_forwards = gw_config.port_forwards.len(),
         "Gateway config loaded"
     );
+    gw_config.warn_conntrack();
 
     // --- Prerequisites ---
 
@@ -566,6 +567,23 @@ async fn main() {
         let _ = nat_mgr.cleanup();
         std::process::exit(1);
     }
+
+    // A forward whose target is routed back into the mesh is dropped by the
+    // forward chain; say so, since the rule above loads all the same.
+    let mut routes = Vec::new();
+    for pf in &gw_config.port_forwards {
+        let target = *pf.target.ip();
+        match net::route_interface(target).await {
+            Ok(Some(dev)) => routes.push((target, dev)),
+            Ok(None) => {
+                debug!(target = %target, "No interface in the route to a port forward target")
+            }
+            Err(e) => {
+                debug!(target = %target, error = %e, "Could not look up the route to a port forward target")
+            }
+        }
+    }
+    gw_config.warn_mesh_forwards(&routes, &tun_name);
 
     // Network setup
     let mut net_setup = net::NetSetup::new(gw_config.lan_interface.clone(), gw_config.pool.clone());

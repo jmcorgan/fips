@@ -3,7 +3,7 @@
 //! Configuration for the outbound LAN gateway (`gateway.*`).
 
 use std::collections::HashSet;
-use std::net::SocketAddrV6;
+use std::net::{Ipv6Addr, SocketAddrV6};
 
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,7 @@ const DEFAULT_CT_UDP_ASSURED: u64 = 180;
 const DEFAULT_CT_ICMP_TIMEOUT: u64 = 30;
 
 /// Gateway configuration (`gateway.*`).
+#[allow(deprecated)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayConfig {
     /// Enable the gateway (`gateway.enabled`, default: false).
@@ -75,7 +76,7 @@ pub struct GatewayConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool_grace_period: Option<u64>,
 
-    /// Conntrack timeout overrides.
+    /// Conntrack timeout settings, which have no effect.
     #[serde(default)]
     pub conntrack: ConntrackConfig,
 
@@ -108,6 +109,65 @@ impl GatewayConfig {
             }
         }
         Ok(())
+    }
+
+    /// Warn, once and naming each key, when any `gateway.conntrack.*` key is
+    /// set, and return the keys named.
+    ///
+    /// The gateway never applies them: the host's own conntrack timeouts
+    /// stay in force. The keys still load, so a configuration that sets them
+    /// keeps working.
+    #[allow(deprecated)]
+    pub fn warn_conntrack(&self) -> Vec<&'static str> {
+        let ct = &self.conntrack;
+        let keys: Vec<&'static str> = [
+            ("gateway.conntrack.tcp_established", ct.tcp_established),
+            ("gateway.conntrack.udp_timeout", ct.udp_timeout),
+            ("gateway.conntrack.udp_assured", ct.udp_assured),
+            ("gateway.conntrack.icmp_timeout", ct.icmp_timeout),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|_| key))
+        .collect();
+        if !keys.is_empty() {
+            tracing::warn!(
+                keys = %keys.join(", "),
+                "gateway.conntrack settings have no effect: the gateway does not change the \
+                 host's conntrack timeouts, and the settings are removed in 0.6.0"
+            );
+        }
+        keys
+    }
+
+    /// Warn about each port forward whose target the host routes out of
+    /// `mesh_if`, the daemon's TUN, and return how many there were.
+    ///
+    /// `routes` pairs a target address with the interface the host routes it
+    /// out of; a target missing from it is not checked. The forward chain
+    /// drops traffic from the mesh that would leave by the mesh again, so
+    /// such a forward loads and installs its rule but never carries a
+    /// connection. A warning rather than a refusal keeps every configuration
+    /// that loads today loading.
+    pub fn warn_mesh_forwards(&self, routes: &[(Ipv6Addr, String)], mesh_if: &str) -> usize {
+        let mut found = 0;
+        for pf in &self.port_forwards {
+            let target = *pf.target.ip();
+            let into_mesh = routes
+                .iter()
+                .any(|(addr, dev)| *addr == target && dev == mesh_if);
+            if into_mesh {
+                found += 1;
+                tracing::warn!(
+                    listen_port = pf.listen_port,
+                    proto = ?pf.proto,
+                    target = %pf.target,
+                    interface = %mesh_if,
+                    "Port forward target is routed into the mesh, so the forward drops every \
+                     connection; a target must be a LAN destination"
+                );
+            }
+        }
+        found
     }
 }
 
@@ -194,7 +254,15 @@ impl GatewayDnsConfig {
     }
 }
 
-/// Conntrack timeout overrides (`gateway.conntrack.*`).
+/// Conntrack timeout settings (`gateway.conntrack.*`).
+///
+/// Parsed but never applied: the gateway sets no conntrack timeout, so the
+/// host's own timeouts stay in force whatever these say. The gateway warns at
+/// start when any is set ([`GatewayConfig::warn_conntrack`]).
+#[deprecated(
+    since = "0.5.4",
+    note = "gateway.conntrack.* has never had an effect and is removed in 0.6.0"
+)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ConntrackConfig {
     /// TCP established timeout in seconds.
@@ -214,6 +282,7 @@ pub struct ConntrackConfig {
     pub icmp_timeout: Option<u64>,
 }
 
+#[allow(deprecated)]
 impl ConntrackConfig {
     /// TCP established timeout (default: 432000s / 5 days).
     pub fn tcp_established(&self) -> u64 {
@@ -237,6 +306,7 @@ impl ConntrackConfig {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
 
@@ -449,6 +519,11 @@ port_forwards:
         config.validate_port_forwards().unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "tests/gateway.rs"]
+#[allow(deprecated)]
+mod warning_tests;
 
 /// The `gateway.dns.ttl` setting read through its accessor.
 #[cfg(test)]

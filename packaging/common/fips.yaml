@@ -148,11 +148,6 @@ transports:
 #     upstream: "[::1]:5354"
 #     ttl: 60
 #   pool_grace_period: 60
-#   conntrack:
-#     tcp_established: 432000
-#     udp_timeout: 30
-#     udp_assured: 180
-#     icmp_timeout: 30
 
 peers: []
   # Static peers for bootstrapping (UDP or TCP):

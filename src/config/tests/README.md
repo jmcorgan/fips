@@ -43,3 +43,14 @@ source file and can reach that file's private items.
   not running as root. Every search path after the system paths draws the
   warning. It is logged at ERROR, which no `node.log_level` value filters
   out, so a planted file cannot hide the warning about itself.
+- `gateway.rs`: tests for the gateway's start-up warnings about its
+  configuration (`src/config/gateway.rs`), declared from that file as
+  `mod warning_tests`. A port forward whose target the host routes out of the
+  mesh interface draws one warning naming its listen port and target
+  (`GatewayConfig::warn_mesh_forwards`); a forward routed out of the LAN, or
+  whose route was not looked up, draws none. The mesh interface is the name
+  given (the daemon's `tun.name`), not a fixed `fips0`. A config that sets
+  any `gateway.conntrack.*` key still loads and draws one warning naming each
+  key set (`GatewayConfig::warn_conntrack`), since the gateway never applies
+  them; one that sets none draws no warning. The older gateway config tests
+  stay in `gateway.rs`'s inline `tests` module.

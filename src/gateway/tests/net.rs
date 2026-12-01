@@ -40,3 +40,28 @@ fn proxy_ndp_is_on_when_all_or_the_lan_interface_sets_it() {
         );
     }
 }
+
+/// The interface is read from the word after `dev` in `ip -6 route get`'s
+/// answer, for a route into the mesh, a LAN route and a local one.
+#[test]
+fn the_route_interface_is_the_word_after_dev() {
+    let cases = [
+        (
+            "fd99::5 from :: dev fips0 src fd77::1 metric 1024 pref medium\n",
+            Some("fips0"),
+        ),
+        (
+            "2001:db8:5::2 from :: dev lan0 proto kernel src 2001:db8:5::1 metric 256 pref medium\n",
+            Some("lan0"),
+        ),
+        (
+            "local ::1 dev lo table local proto kernel src ::1 metric 0 pref medium\n",
+            Some("lo"),
+        ),
+        ("unreachable fd99::5 from :: proto kernel\n", None),
+        ("", None),
+    ];
+    for (output, expected) in cases {
+        assert_eq!(route_dev(output).as_deref(), expected, "{output:?}");
+    }
+}

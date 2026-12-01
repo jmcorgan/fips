@@ -75,6 +75,29 @@ pub async fn check_interface_exists(name: &str) -> Result<u32, std::io::Error> {
     Ok(index)
 }
 
+/// The interface the host routes `addr` out of, as `ip -6 route get` reports
+/// it, or `None` when the lookup names none.
+pub async fn route_interface(addr: Ipv6Addr) -> Result<Option<String>, std::io::Error> {
+    let output = tokio::process::Command::new("ip")
+        .args(["-6", "route", "get", &addr.to_string()])
+        .output()
+        .await?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(format!(
+            "ip -6 route get {addr}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(route_dev(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// The interface named after `dev` in one `ip -6 route get` answer.
+fn route_dev(output: &str) -> Option<String> {
+    let mut words = output.split_whitespace();
+    words.find(|w| *w == "dev")?;
+    words.next().map(str::to_string)
+}
+
 /// Manages proxy NDP entries and routes for gateway virtual IPs.
 pub struct NetSetup {
     lan_interface: String,

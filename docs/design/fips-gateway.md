@@ -733,7 +733,7 @@ two rules each) and the port-forward count.
 ## Configuration Reference
 
 The full `gateway.*` block — pool CIDR, LAN interface, DNS
-listen/upstream/TTL, pool grace period, conntrack timeouts, and
+listen/upstream/TTL, pool grace period, and
 inbound port-forwards — is documented in the
 [Gateway section](../reference/configuration.md#gateway-gateway)
 of the configuration reference. The same block governs both halves;

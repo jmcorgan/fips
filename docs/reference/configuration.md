@@ -989,20 +989,22 @@ Non-`.fips` queries are answered with `REFUSED`.
 | `gateway.dns.upstream` | string | `"[::1]:5354"` | Upstream FIPS daemon resolver. **Must match the daemon's `dns.bind_addr` and `dns.port`.** Defaults match the daemon defaults (`::1:5354`). A v4 upstream (`"127.0.0.1:5354"`) cannot reach a daemon bound on `[::1]:5354` — Linux IPv6 sockets bound to explicit `::1` do not accept v4-mapped traffic. If you change the daemon's `dns.bind_addr`, update this field accordingly. |
 | `gateway.dns.ttl` | u32 | `60` | TTL in seconds on AAAA responses returned to LAN clients. Smaller values let the gateway recycle pool addresses faster; larger values reduce LAN-side query traffic. A name that has never carried traffic is answered with at most the time left until TTL after its creation, and lives TTL plus `pool_grace_period` from creation however often it is queried; a name that has carried traffic is answered with the full TTL and refreshed by each query. Values above 2147483647 are treated as 2147483647. |
 
-### Conntrack (`gateway.conntrack.*`)
+### Conntrack (`gateway.conntrack.*`, deprecated)
 
-Linux conntrack timeout overrides for the gateway's NAT table. These
-adjust the kernel-default timeouts for NAT sessions installed by the
-gateway. All values are in seconds; omit any field to inherit the
-gateway's built-in default (which itself usually matches the kernel
-default for that protocol).
+These keys have no effect. The gateway reads them but has never applied
+them: it sets no conntrack timeout, so the host's own timeouts (the
+`net.netfilter.nf_conntrack_*_timeout*` sysctls) govern the gateway's NAT
+sessions whatever these say. A configuration that sets them still loads,
+and the gateway warns at start, naming each key that is set. They are
+removed in 0.6.0. To change a timeout, set the host's sysctl; it applies to
+every connection the host tracks, not only the gateway's.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `gateway.conntrack.tcp_established` | u64 | `432000` | TCP established-state timeout (5 days). Long-lived TCP flows (SSH, persistent HTTP) keep their NAT mapping alive for at least this long without traffic. |
-| `gateway.conntrack.udp_timeout` | u64 | `30` | UDP unreplied timeout. Applied until reply traffic is observed in the reverse direction. |
-| `gateway.conntrack.udp_assured` | u64 | `180` | UDP assured (bidirectional) timeout. Applied once reply traffic has been observed. |
-| `gateway.conntrack.icmp_timeout` | u64 | `30` | ICMP echo / error timeout. |
+| `gateway.conntrack.tcp_established` | u64 | *(none)* | No effect. |
+| `gateway.conntrack.udp_timeout` | u64 | *(none)* | No effect. |
+| `gateway.conntrack.udp_assured` | u64 | *(none)* | No effect. |
+| `gateway.conntrack.icmp_timeout` | u64 | *(none)* | No effect. |
 
 ### Inbound Port Forwards (`gateway.port_forwards[]`)
 
@@ -1022,7 +1024,7 @@ operator recipe.
 |-----------|------|---------|-------------|
 | `gateway.port_forwards[].listen_port` | u16 | *(required)* | Port on `fips0` that mesh peers connect to. Must be non-zero. The `(listen_port, proto)` pair must be unique across the list. |
 | `gateway.port_forwards[].proto` | string | *(required)* | Transport protocol: `tcp` or `udp`. |
-| `gateway.port_forwards[].target` | string | *(required)* | LAN destination as IPv6 `[addr]:port` (e.g., `"[fd12:3456::10]:80"`). IPv4 targets are rejected at config-load time. |
+| `gateway.port_forwards[].target` | string | *(required)* | LAN destination as IPv6 `[addr]:port` (e.g., `"[fd12:3456::10]:80"`). IPv4 targets are rejected at config-load time. The gateway must route the target out of a LAN interface, not `fips0`: traffic from the mesh forwarded back into the mesh is dropped, so a mesh address never works as a target. A ULA target such as the example is inside `fd00::/8`, which the daemon routes to `fips0`, so it works only with a more specific route to it on the LAN. The gateway looks up each target's route at start and warns, naming the forward, when it leaves by `fips0`. |
 
 ### Gateway Example
 
@@ -1039,9 +1041,6 @@ gateway:
     upstream: "[::1]:5354"
     ttl: 60
   pool_grace_period: 60
-  conntrack:
-    tcp_established: 432000
-    udp_assured: 180
   port_forwards:
     - listen_port: 8080
       proto: tcp
