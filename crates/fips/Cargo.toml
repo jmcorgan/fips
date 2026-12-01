@@ -66,7 +66,8 @@ test-hooks = ["fips-core/test-hooks"]
 # USB host role for the USB transport (`transports.usb.host`): switch phones
 # into Android Open Accessory mode and link with them, over `nusb`. Off by
 # default; a build that only ever is the accessory (an app on a phone that is
-# never USB host) does not need it.
+# never USB host) does not need it. Does something only on Linux, macOS and
+# Android; elsewhere it enables nothing.
 usb-host = ["dep:nusb"]
 
 [dependencies]
@@ -93,7 +94,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1", features = ["rt", "macros", "signal", "sync", "net", "time", "process", "io-util"] }
 futures = "0.3"
-nusb = { version = "0.2", optional = true, features = ["tokio"] }
 simple-dns = "0.11.2"
 # 0.20 picks up socket-pktinfo 0.4.1, the first release that builds on
 # FreeBSD (IP_RECVDSTADDR/IP_RECVIF instead of Linux-style IP_PKTINFO).
@@ -116,6 +116,12 @@ fips-core = { workspace = true, features = ["ring"] }
 [target.'cfg(unix)'.dependencies]
 tun = { version = "0.8.7", features = ["async"] }
 libc = "0.2"
+
+# The USB host role (feature `usb-host`). nusb has backends for Linux,
+# macOS, Android and Windows only, and the host role runs on the first three,
+# so the feature pulls it in nowhere else (on FreeBSD it would not build).
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
+nusb = { version = "0.2", optional = true, features = ["tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rtnetlink = "0.21.0"

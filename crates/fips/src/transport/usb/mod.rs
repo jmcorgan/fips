@@ -225,6 +225,7 @@ impl UsbTransport {
                 closed: Arc::clone(&self.closed),
                 closed_notify: Arc::clone(&self.closed_notify),
                 stats: Arc::clone(&self.stats),
+                #[cfg(unix)]
                 uri: self.config.uri().to_string(),
                 #[cfg(all(feature = "usb-host", any(target_os = "linux", target_os = "android")))]
                 switches: self.switches.clone(),
@@ -485,7 +486,9 @@ struct LinkContext {
     closed: Arc<std::sync::Mutex<Vec<TransportAddr>>>,
     closed_notify: Arc<tokio::sync::Notify>,
     stats: Arc<UsbStats>,
-    /// Announced to devices this node switches into accessory mode.
+    /// Announced to devices this node switches into accessory mode. Read
+    /// only where a host device can be handed over (Unix).
+    #[cfg(unix)]
     uri: String,
     /// See `UsbTransport::switches`.
     #[cfg(all(feature = "usb-host", any(target_os = "linux", target_os = "android")))]
