@@ -28,7 +28,15 @@ an advert whose label belongs to a known peer under another npub.
     `mdns-sd` browse events into a channel; `drain_events` empties it,
     `shutdown` unregisters and stops the daemon, `is_finished` reports
     whether the pump task has exited. `start` refuses when disabled or
-    when the advertised port is 0.
+    when the advertised port is 0. `start` advertises addresses of both
+    families; `start_with_families`, which the node calls, advertises only
+    the families it is given and disables `mdns-sd`'s interfaces of the
+    other.
+  - `AdvertFamilies`: the address families the advertised UDP socket
+    receives. `of_socket` derives them from the bound address and the
+    socket's `IPV6_V6ONLY`: IPv4 alone for an IPv4 or IPv4-mapped bind,
+    both for a wildcard `[::]` bind without the option, IPv6 alone
+    otherwise.
   - `LanDiscoveredPeer` and `LanEvent`: one candidate address per
     resolved address record, with the interface indexes it arrived on.
   - The advert checks (`check_advert`): an advert is skipped when it has
@@ -39,12 +47,12 @@ an advert whose label belongs to a known peer under another npub.
     because it cannot be dialed.
   - `advert_label_of`: the instance and host label, `fips-` followed by
     the npub's first 16 characters, shared with `../node/peering/lan.rs`.
-- `tests.rs`: unit tests of the address conversion, the advert checks
-  and the host-name match, plus tests that start real `mdns-sd` daemons
-  under a random per-run service type so concurrent test processes do
-  not hear each other. The test where two scoped peers find each other is
-  `#[ignore]`d, because two mDNS daemons in one process depend on the
-  host's multicast loopback.
+- `tests.rs`: unit tests of the address conversion, the advert checks,
+  the host-name match and the advert's address families, plus tests that
+  start real `mdns-sd` daemons under a random per-run service type so
+  concurrent test processes do not hear each other. The test where two
+  scoped peers find each other is `#[ignore]`d, because two mDNS daemons
+  in one process depend on the host's multicast loopback.
 
 The positive end-to-end path, one daemon hearing another's advert, is
 covered by `testing/mdns/test.sh`, which runs two daemons in separate
@@ -66,7 +74,12 @@ containers on one Docker bridge.
   link could aim this node's dials at a machine on another of its links.
 - **TXT text is untrusted input.** It need not be ASCII; log lines cut it
   at a character boundary (`short`) rather than a byte offset.
-- The advert registers `127.0.0.1` as a seed address and enables
-  `mdns-sd`'s automatic interface addresses as well, so a same-host peer
-  resolves it; removing the seed breaks same-host discovery on platforms
-  where automatic addresses skip loopback.
+- **The advert lists only the address families the UDP socket
+  receives.** A peer handed an address of another family dials it and is
+  never answered, so the node passes `AdvertFamilies::of_socket` of the
+  advertised socket rather than both families.
+- The advert registers a loopback seed address, `127.0.0.1`, or `::1`
+  when it lists IPv6 only, and enables `mdns-sd`'s automatic interface
+  addresses as well, so a same-host peer resolves it; removing the seed
+  breaks same-host discovery on platforms where automatic addresses skip
+  loopback.

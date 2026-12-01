@@ -69,6 +69,8 @@ pub struct UdpTransport {
     recv_task: Option<JoinHandle<()>>,
     /// Local bound address (after start).
     local_addr: Option<SocketAddr>,
+    /// Whether the bound IPv6 socket receives IPv6 only (after start).
+    only_v6: bool,
     /// Transport statistics.
     stats: Arc<UdpStats>,
     /// DNS resolution cache for hostname addresses, and the lookups in
@@ -96,6 +98,7 @@ impl UdpTransport {
             packet_tx,
             recv_task: None,
             local_addr: None,
+            only_v6: false,
             stats: Arc::new(UdpStats::new()),
             dns_cache: Arc::new(StdMutex::new(dns::DnsState::default())),
             classifier: None,
@@ -131,6 +134,13 @@ impl UdpTransport {
     /// Get the local bound address (only valid after start).
     pub fn local_addr(&self) -> Option<SocketAddr> {
         self.local_addr
+    }
+
+    /// Whether the bound socket is IPv6 and receives IPv6 only, so a
+    /// wildcard `[::]` bind takes no IPv4 (`IPV6_V6ONLY` set, as
+    /// `net.ipv6.bindv6only=1` makes the default).
+    pub fn only_v6(&self) -> bool {
+        self.only_v6
     }
 
     /// Raw file descriptor of the bound listen socket, or `None` before
@@ -356,6 +366,7 @@ impl UdpTransport {
         let actual_recv = raw_socket.recv_buffer_size()?;
         let actual_send = raw_socket.send_buffer_size()?;
         self.local_addr = Some(raw_socket.local_addr());
+        self.only_v6 = raw_socket.only_v6();
 
         // Wrap in AsyncFd for tokio integration
         let async_socket = raw_socket.into_async()?;
@@ -426,6 +437,7 @@ impl UdpTransport {
         let actual_recv = raw_socket.recv_buffer_size()?;
         let actual_send = raw_socket.send_buffer_size()?;
         self.local_addr = Some(raw_socket.local_addr());
+        self.only_v6 = raw_socket.only_v6();
 
         let async_socket = raw_socket.into_async()?;
         self.socket = Some(async_socket.clone());
@@ -487,6 +499,7 @@ impl UdpTransport {
         self.socket.take();
         dns::drop_held(&self.dns_cache);
         self.local_addr = None;
+        self.only_v6 = false;
 
         self.state = TransportState::Down;
 
@@ -635,6 +648,7 @@ impl Drop for UdpTransport {
         }
         self.socket.take();
         self.local_addr = None;
+        self.only_v6 = false;
     }
 }
 

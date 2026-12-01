@@ -2097,7 +2097,9 @@ impl Node {
                     // advertised port is deterministic across restarts rather
                     // than dependent on HashMap iteration order. This mirrors
                     // find_udp_transport_for_remote_addr.
-                    let advertised_udp_port = self
+                    // The advert lists only the address families that
+                    // socket receives.
+                    let (advertised_udp_port, families) = self
                         .transports
                         .iter()
                         .filter(|(id, h)| {
@@ -2105,15 +2107,22 @@ impl Node {
                                 && h.is_operational()
                                 && !self.supervisor.nostr_rendezvous.is_bootstrap_transport(id)
                         })
-                        .filter_map(|(id, h)| h.local_addr().map(|addr| (*id, addr.port())))
-                        .min_by_key(|(id, _)| id.as_u32())
-                        .map(|(_, port)| port)
-                        .unwrap_or(0);
+                        .filter_map(|(id, h)| {
+                            h.local_addr().map(|addr| {
+                                let families =
+                                    crate::mdns::AdvertFamilies::of_socket(addr, h.only_v6());
+                                (*id, addr.port(), families)
+                            })
+                        })
+                        .min_by_key(|(id, _, _)| id.as_u32())
+                        .map(|(_, port, families)| (port, families))
+                        .unwrap_or((0, crate::mdns::AdvertFamilies::BOTH));
                     let scope = self.lan_rendezvous_scope();
-                    match crate::mdns::LanRendezvous::start(
+                    match crate::mdns::LanRendezvous::start_with_families(
                         self.identity(),
                         scope,
                         advertised_udp_port,
+                        families,
                         self.config().node.rendezvous.lan.clone(),
                     )
                     .await

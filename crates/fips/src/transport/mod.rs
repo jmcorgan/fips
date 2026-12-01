@@ -1239,6 +1239,15 @@ impl TransportHandle {
         }
     }
 
+    /// Whether the bound socket is IPv6 and receives IPv6 only (UDP only,
+    /// returns false for other transports).
+    pub fn only_v6(&self) -> bool {
+        match self {
+            TransportHandle::Udp(t) => t.only_v6(),
+            _ => false,
+        }
+    }
+
     /// Get the raw file descriptor of the bound socket (UDP only, returns None
     /// for other transports and before the transport has started). Unix-only,
     /// since `RawFd` is a unix concept and the Windows UDP backend has no

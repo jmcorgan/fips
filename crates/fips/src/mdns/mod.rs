@@ -30,7 +30,7 @@ use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::Arc;
 use std::time::Instant;
 
-use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
 use thiserror::Error;
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
@@ -135,6 +135,45 @@ impl LanRendezvousConfig {
     }
 }
 
+/// The address families the advertised UDP socket receives, and so the
+/// ones its advert may list. A peer handed an address of a family the
+/// socket does not receive would dial it and never be answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdvertFamilies {
+    pub ipv4: bool,
+    pub ipv6: bool,
+}
+
+impl AdvertFamilies {
+    /// Both families: what [`LanRendezvous::start`] advertises.
+    pub const BOTH: Self = Self {
+        ipv4: true,
+        ipv6: true,
+    };
+
+    /// The families a UDP socket bound at `local` receives. `only_v6` is
+    /// the socket's `IPV6_V6ONLY` and matters only for an IPv6 socket: a
+    /// wildcard `[::]` bind receives IPv4 too unless it is set. An IPv6
+    /// socket bound to a specific address receives that family alone.
+    pub fn of_socket(local: SocketAddr, only_v6: bool) -> Self {
+        match local {
+            SocketAddr::V4(_) => Self {
+                ipv4: true,
+                ipv6: false,
+            },
+            SocketAddr::V6(v6) if v6.ip().to_ipv4_mapped().is_some() => Self {
+                ipv4: true,
+                ipv6: false,
+            },
+            SocketAddr::V6(v6) if v6.ip().is_unspecified() && !only_v6 => Self::BOTH,
+            SocketAddr::V6(_) => Self {
+                ipv4: false,
+                ipv6: true,
+            },
+        }
+    }
+}
+
 /// Running mDNS responder + browser bound to the node's UDP advert port.
 pub struct LanRendezvous {
     daemon: ServiceDaemon,
@@ -150,7 +189,8 @@ impl LanRendezvous {
         self.event_pump.is_finished()
     }
 
-    /// Start the mDNS responder and browser.
+    /// Start the mDNS responder and browser, advertising addresses of
+    /// both families.
     ///
     /// `advertised_port` is the UDP port the operational UDP transport
     /// is bound to — peers receiving our advert will initiate Noise IK
@@ -162,6 +202,26 @@ impl LanRendezvous {
         advertised_port: u16,
         config: LanRendezvousConfig,
     ) -> Result<Arc<Self>, LanRendezvousError> {
+        Self::start_with_families(
+            identity,
+            scope,
+            advertised_port,
+            AdvertFamilies::BOTH,
+            config,
+        )
+        .await
+    }
+
+    /// Start the mDNS responder and browser, advertising only addresses of
+    /// `families`: those the socket behind `advertised_port` receives (see
+    /// [`AdvertFamilies::of_socket`]). Otherwise as [`Self::start`].
+    pub async fn start_with_families(
+        identity: &Identity,
+        scope: Option<String>,
+        advertised_port: u16,
+        families: AdvertFamilies,
+        config: LanRendezvousConfig,
+    ) -> Result<Arc<Self>, LanRendezvousError> {
         if !config.enabled {
             return Err(LanRendezvousError::Disabled);
         }
@@ -170,6 +230,13 @@ impl LanRendezvous {
         }
 
         let daemon = ServiceDaemon::new().map_err(|e| LanRendezvousError::Daemon(e.to_string()))?;
+        for (wanted, kind) in [(families.ipv4, IfKind::IPv4), (families.ipv6, IfKind::IPv6)] {
+            if !wanted {
+                daemon
+                    .disable_interface(kind)
+                    .map_err(|e| LanRendezvousError::Daemon(e.to_string()))?;
+            }
+        }
 
         let npub = identity.npub();
         let instance_name = advert_label(&npub);
@@ -187,17 +254,19 @@ impl LanRendezvous {
             TXT_PROTOCOL_VERSION.to_string(),
         );
 
-        // host_ipv4 is set to "127.0.0.1" *and* enable_addr_auto() is
-        // called: the loopback seed makes the advert resolve for
+        // The host address is seeded with loopback *and* enable_addr_auto()
+        // is called: the loopback seed makes the advert resolve for
         // same-host peers (and same-host integration tests) while the
         // auto-flag still appends every non-loopback interface address
         // mdns-sd discovers. Belt-and-braces because addr_auto alone
-        // skips loopback by default on some platforms.
+        // skips loopback by default on some platforms. The seed is of a
+        // family the socket receives.
+        let loopback_seed = if families.ipv4 { "127.0.0.1" } else { "::1" };
         let service_info = ServiceInfo::new(
             &config.service_type,
             &instance_name,
             &host_name,
-            "127.0.0.1",
+            loopback_seed,
             advertised_port,
             Some(props),
         )

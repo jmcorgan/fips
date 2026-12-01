@@ -62,6 +62,34 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     use std::net::SocketAddr;
 
+    /// The listen socket reports whether it receives IPv6 only, as set on
+    /// the socket rather than assumed from the bind address: a `[::]` bind
+    /// takes IPv4 too unless `IPV6_V6ONLY` is on, which hosts with
+    /// `net.ipv6.bindv6only=1` make the default. The mDNS advert lists
+    /// address families by it.
+    /// Mutation: report `false` for every socket.
+    #[test]
+    fn a_wildcard_ipv6_socket_reports_its_v6_only_option() {
+        use socket2::{Domain, Protocol, Socket, Type};
+
+        for only_v6 in [true, false] {
+            let Ok(sock) = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP)) else {
+                eprintln!("no IPv6 sockets on this host; skipping");
+                return;
+            };
+            sock.set_only_v6(only_v6).expect("set IPV6_V6ONLY");
+            let any: std::net::SocketAddr = "[::]:0".parse().unwrap();
+            if sock.bind(&any.into()).is_err() {
+                eprintln!("cannot bind [::] on this host; skipping");
+                return;
+            }
+            let raw = UdpRawSocket::adopt(sock.into(), 65536, 65536).expect("adopt");
+            assert_eq!(raw.only_v6(), only_v6);
+        }
+        let v4 = UdpRawSocket::open("127.0.0.1:0".parse().unwrap(), 65536, 65536).expect("bind");
+        assert!(!v4.only_v6(), "an IPv4 socket is never IPv6-only");
+    }
+
     #[test]
     fn test_udp_socket_bind() {
         // Bind to an ephemeral port

@@ -2106,6 +2106,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Routing and discovery
 
+- The LAN mDNS advert now lists only the address families the advertised
+  UDP socket receives: IPv4 for an IPv4 bind, IPv6 for a `[::]` bind with
+  `IPV6_V6ONLY` set (the default under `net.ipv6.bindv6only=1`, as on
+  FreeBSD and many OpenWrt builds), and both for a dual-stack `[::]` bind.
+  Before, it listed every interface address, so a peer could dial an
+  address the node never answers on and rotate through them before
+  resolving again. `LanRendezvous::start` is unchanged; the new
+  `LanRendezvous::start_with_families` and `AdvertFamilies::of_socket`
+  take the families.
 - When no peer with a round-trip measurement reaches the smallest visible
   root, a node now adopts that root through an unmeasured peer, and on
   losing its parent it takes such a peer rather than making itself root.
