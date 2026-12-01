@@ -1,0 +1,8 @@
+# The mod keyword passed to a macro that assembles the item.
+expect exit 1
+expect extra.rs:2: mod not read as an item
+=== extra.rs
+macro_rules! attach { ($k:tt $m:ident) => { $k $m; }; }
+attach!(mod tests);
+=== extra/tests.rs
+pub fn now() -> std::time::Instant { std::time::Instant::now() }

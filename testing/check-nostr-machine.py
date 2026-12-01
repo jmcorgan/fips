@@ -24,12 +24,21 @@ What is flagged, in each non-test `.rs` file under the module:
   * a `super` inside a `use` group, flagged outright: write the full path;
   * `extern crate`, flagged outright: the module needs none, and one can alias
     a banned crate;
+  * an `extern` block, with or without an ABI string or `unsafe`, flagged
+    outright: it reaches foreign code (libc, say) with no banned name written;
+  * the `extern` keyword anywhere it does not start an `extern crate` item,
+    an extern block, or an extern-ABI `fn`: `extern` passed to a macro that
+    writes the braces could declare an extern block the rule above cannot see;
   * a `#[path = "..."]` attribute other than one to `tests/<file>.rs`, which
     could pull a shell file into the module unscanned, and any `path =` inside
     a `#[cfg_attr(...)]`, whatever its value: the module needs none;
   * a `mod` named `tests`, or carrying a `#[path]`, without `#[cfg(test)]`
     among its attributes, since its file is not scanned and would otherwise
     build into the module;
+  * the `mod` keyword anywhere it does not start a plain `mod name;` or
+    `mod name {` item: `mod $m;` in a `macro_rules!` body, or `mod` passed to
+    a macro that assembles the item, could declare `tests` with no
+    `#[cfg(test)]` the rule above can see;
   * the macros that reach outside with no path written: println!, eprintln!,
     print!, eprint!, dbg!, thread_local! (std-only), instr_step! (fips-mesh's
     `#[macro_use]` instrumentation) and include! (pulls in unscanned code),
@@ -40,6 +49,9 @@ Comments, string literals (plain, byte, C and their raw forms) and char literals
 by one left-to-right scan before matching, keeping every offset, so a quote
 inside a comment or a `'"'` literal cannot hide the code after it. A `use` item
 is read whole, to its `;`, so a group wrapped over several lines is one item.
+A line broken next to a path's `::`, after `extern`, or before a macro's `!`
+is joined onto the line it starts on before the line rules run, so
+`std` on one line and `::time::Instant` on the next is still a `std` path.
 Files under a `tests/` directory or named `tests.rs` are skipped: they build
 only for the host, which the `#[cfg(test)]` rule above holds. `EXEMPT` holds any other file that must be, each with its
 reason.
@@ -47,8 +59,9 @@ reason.
 Known gaps, recorded rather than discovered: an item reached through a
 re-export or alias defined outside the module; a path a macro assembles, other
 than the macros named above (a new `#[macro_use]` module in the root needs its
-macros added to MACROS); a `std`-gated method on an allowed type; inside an
-inline `mod` block, depth is one short, which errs toward red; a `use` tree the
+macros added to MACROS); a `mod` item or `extern` block that a macro defined
+outside the module declares, since no `mod` or `extern` is written here; a
+`std`-gated method on an allowed type; inside an inline `mod` block, depth is one short, which errs toward red; a `use` tree the
 parser cannot read is flagged, which also errs toward red; a nested `use`
 group whose own root is `crate` or `super` (`use crate::{nostr::machine::x}`)
 is flagged even when it stays inside, toward red again; a test module gated
@@ -85,6 +98,11 @@ VIS = re.compile(r"(?:pub\s*(?:\([^()]*\))?|unsafe)$")
 MODITEM = re.compile(r"(?<![\w])mod\s+(?:r#)?([A-Za-z_]\w*)\s*[;{]")
 CHARLIT = re.compile(r"'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'")
 TOKEN = re.compile(r"\s*(::|[{},;*]|[A-Za-z_][A-Za-z0-9_]*)")
+# a line break inside a path, between `extern` and what follows, or before a macro's `!`
+BREAK = re.compile(r"(?<=::)[ \t]*\n\s*|[ \t]*\n\s*(?=::)|(?<=\bextern)[ \t]*\n\s*|(?<=\w)[ \t]*\n\s*(?=!(?!=))")
+EXTERN = re.compile(r"(?<![\w])extern\s*(?:\"[^\"\n]*\"\s*)?\{")
+# `extern` starting an `extern crate` item or an extern-ABI function or function type
+EXTERNOK = re.compile(r"extern\s*(?:crate\b|(?:\"[^\"\n]*\"\s*)?fn\b)")
 
 
 def fail_look(msg: str) -> None:
@@ -183,6 +201,15 @@ def strip(text: str) -> str:
             out.append(c)
             i += 1
     return "".join(out)
+
+
+def join_breaks(text: str) -> str:
+    """Join each line broken inside a path, an `extern` item or a macro call onto its first line.
+
+    The removed line breaks go to the end of that line, so line numbers hold.
+    """
+    marked = BREAK.sub(lambda m: " " + "\0" * m.group(0).count("\n"), text)
+    return "\n".join(line.replace("\0", "") + "\n" * line.count("\0") for line in marked.split("\n"))
 
 
 def super_chain(segs: list[str]) -> int:
@@ -349,13 +376,24 @@ def hits(rel: str, raw: str) -> list[str]:
                 flag(start, "path attribute outside tests/")
         elif re.match(r"#\s*!?\s*\[\s*cfg_attr\b", body) and re.search(r"(?<![\w])path\s*=(?!=)", body):
             flag(start, "path inside cfg_attr")
-    for m in MODITEM.finditer(text):
+    items = {m.start(): m for m in MODITEM.finditer(text)}
+    for m in items.values():
         own = mod_attrs(text, m.start(), {e: s for s, e in attrs.items()})
         path = any(re.match(r"#\s*\[\s*path\b", a) for a in own)
         if (m.group(1) == "tests" or path) and not any(CFGTEST.fullmatch(a) for a in own):
             flag(m.start(), "test module without #[cfg(test)]")
+    for m in re.finditer(r"(?<![\w$#])mod(?![\w])", text):
+        if m.start() not in items:
+            flag(m.start(), "mod not read as an item")
+    for m in re.finditer(r"(?<![\w$#])extern(?![\w])", text):
+        if EXTERN.match(text, m.start()):
+            flag(m.start(), "extern block")
+        elif not EXTERNOK.match(text, m.start()):
+            flag(m.start(), "extern not read as a fn or crate")
     # a use item on one line, padded with newlines to keep numbering
-    joined = re.sub(r"\buse\b[^;]*;", lambda u: " ".join(u.group(0).split()) + "\n" * u.group(0).count("\n"), text)
+    joined = re.sub(
+        r"\buse\b[^;]*;", lambda u: " ".join(u.group(0).split()) + "\n" * u.group(0).count("\n"), join_breaks(text)
+    )
     for n, code in enumerate(joined.splitlines(), 1):
         why = None
         if re.search(r"\buse\b[^;]*;", code):

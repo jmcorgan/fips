@@ -1,0 +1,7 @@
+# The extern keyword passed to a macro that assembles the block around it.
+expect exit 1
+expect extra.rs:2: extern not read as a fn or crate
+=== extra.rs
+macro_rules! ffi { ($($k:tt)*) => { $($k)* { fn getpid() -> i32; } }; }
+ffi!(unsafe extern "C");
+pub fn pid() -> i32 { unsafe { getpid() } }

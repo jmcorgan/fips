@@ -1,0 +1,6 @@
+# include! split from its `!` across a line break.
+expect exit 1
+expect extra.rs:1: include!
+=== extra.rs
+include
+    !("../runtime.rs");

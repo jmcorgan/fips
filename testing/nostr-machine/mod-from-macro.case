@@ -1,0 +1,8 @@
+# A tests module declared from a macro body: its unscanned file builds into the module.
+expect exit 1
+expect extra.rs:1: mod not read as an item
+=== extra.rs
+macro_rules! attach { ($m:ident) => { mod $m; }; }
+attach!(tests);
+=== extra/tests.rs
+pub fn now() -> std::time::Instant { std::time::Instant::now() }
