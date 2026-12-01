@@ -460,9 +460,11 @@ fn a_dropped_link_frees_a_descriptor_whose_read_never_returns() {
 }
 
 /// Dropping a link whose writer is blocked — the far end stopped reading,
-/// as a host whose link ended does — closes the descriptor too: the writer
-/// is interrupted as the reader is, rather than holding it.
-/// Mutation: retry an interrupted write whatever the stop flag says.
+/// as a host whose link ended does — closes the descriptor too: once its
+/// write has made no progress for `DRAIN_STALL`, the writer is interrupted
+/// as the reader is, rather than holding it for the whole drain timeout.
+/// Mutation: retry an interrupted write whatever the stop flag says, or
+/// drain until the timeout whether or not the writer makes progress.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn a_dropped_link_frees_a_descriptor_whose_write_never_returns() {
