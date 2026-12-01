@@ -21,18 +21,21 @@ publish.
     own reserved term, `is_reserved_ip`: `0.0.0.0/8`, `240.0.0.0/4` and
     `2001:db8::/32`, which the punch planner does not use; `198.18.0.0/15`
     is left out, since the NAT lab uses it as its public internet). An IP
-    literal is judged by the address it names, so an IPv4-mapped IPv6
-    address is judged as its IPv4 address, and an IPv6 address with a zone
-    index is refused, since the zone names one of the receiver's
-    interfaces. An
+    literal is judged by the address it names, so an IPv4-mapped or NAT64
+    (`64:ff9b::/96`) IPv6 address is judged as the IPv4 address it carries,
+    an IPv4-compatible (`::/96`) or IPv4-translated (`::ffff:0:0:0/96`) one
+    is refused, and an IPv6 address with a zone index is refused, since the
+    zone names one of the receiver's interfaces. An
     endpoint that is not a socket address as written goes to `dial_host`:
     a bracketed host must be an IPv6 address and a canonical dotted quad an
     IPv4 one, each judged as a literal; anything else must be a host name
     of ASCII letters, digits, `-` and `_` in labels of up to 63 bytes, 253
     in all, one trailing dot allowed, not under `localhost`, and not ending
     in a numeric label, since such a host is an IPv4 address in another
-    spelling (`127.1`, `0x7f000001`). A host name is not resolved here, so
-    one that resolves to a private address is still accepted. The same
+    spelling (`127.1`, `0x7f000001`). A host name is not resolved here: an
+    open-discovery candidate's name is resolved at dial time, and dialed
+    only at an address `is_unroutable_direct_advert_ip` does not refuse
+    (`crates/fips/src/node/peering/vet.rs`). The same
     rule trims our own advert before it is published (`publisher.rs`).
     Where it is stricter than FRC-1601 Appendix C.8, the tests say so row by
     row;

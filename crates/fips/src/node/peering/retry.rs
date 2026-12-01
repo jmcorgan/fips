@@ -9,6 +9,7 @@
 //! reconciler core; the driver wrappers that feed it (retry-dial I/O, the
 //! gate-guarded reflex call sites) live in [`super::driver`].
 
+use super::vet::Provenance;
 use crate::config::PeerConfig;
 use fips_core::time::Clock;
 
@@ -48,6 +49,10 @@ pub struct RetryState {
     /// When set, retries are dropped after this point even if reconnect logic
     /// would otherwise continue.
     pub(crate) expires_at: Option<PeeringInstant>,
+
+    /// Where `peer_config`'s addresses came from: an open-discovery
+    /// advert's are checked for what they resolve to before each dial.
+    pub(in crate::node) source: Provenance,
 }
 
 impl RetryState {
@@ -59,6 +64,7 @@ impl RetryState {
             retry_after: None,
             reconnect: false,
             expires_at: None,
+            source: Provenance::Held,
         }
     }
 }

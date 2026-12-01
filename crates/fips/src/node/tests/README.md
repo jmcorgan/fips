@@ -86,7 +86,10 @@ it holds the node to. In outline:
   `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
-  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `bootstrap.rs` (the
+  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `advert_dial.rs` (an
+  open-discovery advert's host name dialed only at an address the advert
+  endpoint rule admits, by the retry schedule and by the fallback after a
+  failed NAT traversal), `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs` and `task_wait.rs`.

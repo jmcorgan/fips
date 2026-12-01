@@ -14,6 +14,7 @@ use super::peering::reconcile::{
     Budget, Candidate, DiscoveryPools, Gate, Observed, OverlayRow, PeeringAction, Policy,
 };
 use super::peering::retry::MAX_RETRY_CONNECTIONS_PER_TICK;
+use super::peering::vet::Provenance;
 
 use crate::config::{ConnectPolicy, PeerAddress, PeerConfig};
 use crate::node::acl::PeerAclContext;
@@ -191,6 +192,7 @@ impl Node {
                 outcome.updated += 1;
                 if let Some(state) = self.peering.reconciler.retry_pending.get_mut(node_addr) {
                     state.peer_config = new_peer.clone();
+                    state.source = Provenance::Held;
                     state.retry_after = Some(Self::peering_now());
                 }
                 if let Ok(identity) = PeerIdentity::from_npub(&new_peer.npub) {
@@ -281,6 +283,7 @@ impl Node {
                             self.peering.reconciler.retry_pending.get_mut(&node_addr)
                         {
                             state.peer_config = peer_config;
+                            state.source = Provenance::Held;
                             state.retry_after = Some(crate::time::deadline(
                                 Self::peering_now(),
                                 Duration::from_millis(handshake_timeout_secs * 1000),
@@ -417,12 +420,21 @@ impl Node {
         }
     }
 
-    /// Initiate a connection to a single peer.
+    /// Initiate a connection to a single peer, on addresses held for it.
     ///
     /// Creates a link, starts the Noise handshake, and sends the first message.
     pub(super) async fn initiate_peer_connection(
         &mut self,
         peer_config: &crate::config::PeerConfig,
+    ) -> Result<(), NodeError> {
+        self.dial_peer(peer_config, Provenance::Held).await
+    }
+
+    /// Initiate a connection to a single peer, on addresses from `source`.
+    pub(in crate::node) async fn dial_peer(
+        &mut self,
+        peer_config: &crate::config::PeerConfig,
+        source: Provenance,
     ) -> Result<(), NodeError> {
         // Parse the peer's npub to get their identity
         let peer_identity =
@@ -453,7 +465,7 @@ impl Node {
             return Ok(());
         }
 
-        self.try_peer_addresses(peer_config, peer_identity, true)
+        self.try_peer_addresses(peer_config, peer_identity, true, source)
             .await
     }
 
@@ -1339,8 +1351,21 @@ impl Node {
                         });
                     }
 
+                    // The traversal was asked for by a dial of this config;
+                    // a node this one is not configured to dial was found by
+                    // open discovery, and its advert's addresses are checked.
+                    let configured = self
+                        .config()
+                        .peers()
+                        .iter()
+                        .any(|peer| peer.npub == peer_config.npub);
+                    let source = if configured {
+                        Provenance::Held
+                    } else {
+                        Provenance::OpenAdvert
+                    };
                     if self
-                        .try_peer_addresses(&peer_config, peer_identity, false)
+                        .try_peer_addresses(&peer_config, peer_identity, false, source)
                         .await
                         .is_ok()
                     {
@@ -2814,6 +2839,7 @@ impl Node {
         peer_config: &PeerConfig,
         peer_identity: PeerIdentity,
         allow_bootstrap_nat: bool,
+        source: Provenance,
         addresses: &[PeerAddress],
     ) -> Result<(), NodeError> {
         let peer_node_addr = *peer_identity.node_addr();
@@ -2850,6 +2876,18 @@ impl Node {
 
             let Some((transport_id, remote_addr)) = self.resolve_peer_address(addr) else {
                 continue;
+            };
+            let remote_addr = match source {
+                Provenance::Held => remote_addr,
+                Provenance::OpenAdvert => {
+                    let vetted = self
+                        .vet_open_address(&peer_config.npub, transport_id, remote_addr)
+                        .await;
+                    let Some(vetted) = vetted else {
+                        continue;
+                    };
+                    vetted
+                }
             };
 
             if self.is_connecting_to_peer_on_path(&peer_node_addr, transport_id, &remote_addr) {
@@ -3396,6 +3434,7 @@ impl Node {
         peer_config: &PeerConfig,
         peer_identity: PeerIdentity,
         allow_bootstrap_nat: bool,
+        source: Provenance,
     ) -> Result<(), NodeError> {
         let peer_node_addr = *peer_identity.node_addr();
         if self.peers.contains_key(&peer_node_addr) {
@@ -3423,7 +3462,13 @@ impl Node {
         }
 
         if self
-            .attempt_peer_address_list(peer_config, peer_identity, allow_bootstrap_nat, &candidates)
+            .attempt_peer_address_list(
+                peer_config,
+                peer_identity,
+                allow_bootstrap_nat,
+                source,
+                &candidates,
+            )
             .await
             .is_ok()
         {
@@ -3490,8 +3535,14 @@ impl Node {
             return Ok(AltDial::NoNewPath);
         }
 
-        self.attempt_peer_address_list(peer_config, peer_identity, false, &attempt_candidates)
-            .await?;
+        self.attempt_peer_address_list(
+            peer_config,
+            peer_identity,
+            false,
+            Provenance::Held,
+            &attempt_candidates,
+        )
+        .await?;
         Ok(AltDial::Started)
     }
 

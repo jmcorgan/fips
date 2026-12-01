@@ -114,8 +114,11 @@ An endpoint is usable when it is one of these:
   `stunServers`.
 - `udp` or `tcp` with an IP address and a port of 1 to 65535. The address
   is judged by the address it names: an IPv4-mapped IPv6 address
-  (`[::ffff:10.0.0.1]`) is judged as its IPv4 address, and an IPv6 address
-  with a zone index (`[fe80::1%3]`) is refused. Loopback, unspecified,
+  (`[::ffff:10.0.0.1]`) or a NAT64 address (`[64:ff9b::10.0.0.1]`) is
+  judged as the IPv4 address it carries; an IPv4-compatible
+  (`[::10.0.0.1]`) or IPv4-translated (`[::ffff:0:10.0.0.1]`) address is
+  refused whatever it carries; and an IPv6 address with a zone index
+  (`[fe80::1%3]`) is refused. Loopback, unspecified,
   multicast, broadcast, link-local, shared (`100.64.0.0/10`), private and
   unique-local, documentation (`192.0.2.0/24`, `198.51.100.0/24`,
   `203.0.113.0/24`, `2001:db8::/32`) and reserved (`0.0.0.0/8`,
@@ -132,8 +135,13 @@ An endpoint is usable when it is one of these:
   Only the form is checked. An IP address or a DNS name is not accepted
   for `tor`.
 
-A host name is not checked for what it resolves to: a name that resolves
-to a private or loopback address is still accepted and dialed.
+A host name is accepted by its form alone, and checked when it is
+dialed. Under `policy: open`, a node dials a UDP or TCP host name from the
+advert of a node it is not configured to dial only at an address it
+resolves to that the rule above accepts for an IP address: a name that
+resolves only to loopback, private, link-local or another refused address
+is not dialed. A configured peer's addresses, including those its advert
+adds, and an address given to `fipsctl connect` are dialed as given.
 
 ### Replacement and deletion
 

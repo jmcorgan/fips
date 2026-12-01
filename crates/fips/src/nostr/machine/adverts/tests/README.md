@@ -29,7 +29,9 @@ Unit tests of `crates/fips/src/nostr/machine/adverts/`.
     each C.8 row the node is stricter on, with C.8's verdict and the
     node's; then the forms each tightening refuses, with the deployed forms
     beside them still accepted: an excluded address in IPv4-mapped form,
-    and a zoned IPv6 address; numeric and malformed host spellings, with
+    and a zoned IPv6 address; IPv4-compatible and IPv4-translated
+    addresses, and NAT64 addresses judged by the IPv4 address they carry;
+    numeric and malformed host spellings, with
     the host names the tree dials still accepted; the reserved ranges,
     with `198.18.0.0/15` kept; and Tor endpoints other than a version 3
     onion with a port, with the public test node's onion and the

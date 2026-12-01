@@ -6,7 +6,7 @@ use nostr::key::SecretKey;
 
 use super::super::super::event::{NodeSigner, SignedKind};
 use super::super::super::types::{OverlayEndpointAdvert, OverlayTransportKind};
-use super::super::endpoint_advert_is_publicly_usable;
+use super::super::{endpoint_advert_is_publicly_usable, is_unroutable_direct_advert_ip};
 use super::*;
 
 const APP: &str = "fips-overlay-v1";
@@ -497,6 +497,43 @@ fn the_endpoint_rule_refuses_an_excluded_address_in_ipv4_mapped_form() {
             usable(transport, "[::ffff:8.8.8.8]:2121"),
             "a public address in mapped form is kept"
         );
+    }
+}
+
+/// The IPv6 forms that carry an IPv4 address in their last 32 bits: an
+/// IPv4-compatible (`::/96`) or IPv4-translated (`::ffff:0:0:0/96`) address
+/// is refused whatever it carries, and a NAT64 address (`64:ff9b::/96`) is
+/// judged by the IPv4 address it carries, which is where a dial through
+/// NAT64 lands.
+#[test]
+fn ipv4_compatible_and_translated_addresses_are_refused_and_nat64_is_judged_by_its_ipv4_address() {
+    let rows: &[(&str, bool)] = &[
+        ("::127.0.0.1", true),
+        ("::10.0.0.1", true),
+        ("::8.8.8.8", true),
+        ("::ffff:0:127.0.0.1", true),
+        ("::ffff:0:192.168.1.1", true),
+        ("::ffff:0:8.8.8.8", true),
+        ("64:ff9b::127.0.0.1", true),
+        ("64:ff9b::10.0.0.1", true),
+        ("64:ff9b::100.64.0.1", true),
+        ("64:ff9b::192.0.2.1", true),
+        ("64:ff9b::8.8.8.8", false),
+        ("64:ff9b::198.18.0.1", false),
+        ("::ffff:127.0.0.1", true),
+        ("::ffff:8.8.8.8", false),
+        ("2600::1", false),
+    ];
+    for (text, refused) in rows {
+        let ip: core::net::IpAddr = text.parse().unwrap();
+        assert_eq!(is_unroutable_direct_advert_ip(ip), *refused, "{text}");
+        for transport in ["udp", "tcp"] {
+            assert_eq!(
+                usable(transport, &format!("[{text}]:2121")),
+                !refused,
+                "{transport} [{text}]:2121"
+            );
+        }
     }
 }
 

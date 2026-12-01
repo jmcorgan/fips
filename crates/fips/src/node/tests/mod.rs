@@ -8,6 +8,7 @@ use fips_core::utils::index::SessionIndex;
 use std::time::Duration;
 
 mod acl;
+mod advert_dial;
 mod app_tun;
 #[cfg(ble_available)]
 mod ble;

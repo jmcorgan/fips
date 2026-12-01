@@ -1,5 +1,6 @@
 use super::*;
 use crate::node::peering::retry::peering_at;
+use crate::node::peering::vet::Provenance;
 use crate::nostr::{BootstrapEvent, NostrRendezvous};
 use crate::proto::fmp::PromotionResult;
 use crate::transport::udp::UdpTransport;
@@ -126,7 +127,7 @@ async fn test_nat_bootstrap_failure_falls_back_to_direct_udp_address() {
     };
     let peer_identity = PeerIdentity::from_npub(&peer_config.npub).unwrap();
 
-    node.try_peer_addresses(&peer_config, peer_identity, false)
+    node.try_peer_addresses(&peer_config, peer_identity, false, Provenance::Held)
         .await
         .unwrap();
 
@@ -172,7 +173,7 @@ async fn test_try_peer_addresses_races_all_concrete_udp_candidates() {
     };
     let peer_identity = PeerIdentity::from_npub(&peer_config.npub).unwrap();
 
-    node.try_peer_addresses(&peer_config, peer_identity, false)
+    node.try_peer_addresses(&peer_config, peer_identity, false, Provenance::Held)
         .await
         .unwrap();
 
@@ -1271,6 +1272,7 @@ async fn test_process_pending_retries_is_budgeted_per_tick() {
                 retry_after: None,
                 reconnect: true,
                 expires_at: None,
+                source: Provenance::Held,
             },
         );
         addrs.push(node_addr);
@@ -1427,7 +1429,7 @@ async fn test_try_peer_addresses_skips_connected_peer() {
     let link_count = node.link_count();
     let connection_count = node.connection_count();
 
-    node.try_peer_addresses(&peer_config, peer_identity, true)
+    node.try_peer_addresses(&peer_config, peer_identity, true, Provenance::Held)
         .await
         .unwrap();
 
@@ -1451,7 +1453,7 @@ async fn test_try_peer_addresses_skips_connecting_peer() {
     node.seed_handshake(HandshakeSeed::outbound(LinkId::new(1), peer_identity, 1000))
         .unwrap();
 
-    node.try_peer_addresses(&peer_config, peer_identity, true)
+    node.try_peer_addresses(&peer_config, peer_identity, true, Provenance::Held)
         .await
         .unwrap();
 

@@ -111,12 +111,12 @@ impl Node {
                 continue;
             };
             let node_addr = *identity.node_addr();
-            let Some(peer_config) = self
+            let Some((peer_config, source)) = self
                 .peering
                 .reconciler
                 .retry_pending
                 .get(&node_addr)
-                .map(|state| state.peer_config.clone())
+                .map(|state| (state.peer_config.clone(), state.source))
             else {
                 continue;
             };
@@ -141,7 +141,7 @@ impl Node {
                 });
             }
 
-            match self.initiate_peer_connection(&peer_config).await {
+            match self.dial_peer(&peer_config, source).await {
                 // The core already pushed `retry_after` past the handshake
                 // window; a successful promotion clears the entry, a later
                 // timeout re-fires the reflex with proper backoff.
