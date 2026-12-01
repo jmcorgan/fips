@@ -39,7 +39,10 @@ this module, and `testing/native-api/` runs them against a live daemon.
   values. An error reply becomes an `io::Error` carrying the errno from
   `data.errno`; the daemon's `message` text is dropped.
 
-`mod.rs` and `codec.rs` each carry an inline `mod tests` block.
+- `tests/`: tests kept out of the source files; its README lists them.
+
+`mod.rs` and `codec.rs` each carry an inline `mod tests` block; new tests
+go in `tests/`.
 
 ## Rules for this level
 

@@ -72,6 +72,14 @@ can connect. See the security note in
 One JSON object per line, terminated by `\n`. Maximum request size is
 4096 bytes; longer requests are dropped with `request too large`.
 
+A request must be a JSON object naming `command` once and `params` at most
+once. `params`, when present and not `null`, must be a JSON object, and no
+object inside it may name a member twice. Anything else, such as a top-level
+array, a `params` array, a repeated `command` or `params`, or a member given
+twice inside `params`, is refused with `invalid request: <reason>` before the
+command is looked at. Any other top-level member is ignored, even when
+repeated.
+
 ```json
 {"command": "<name>", "params": {<object>}}
 ```

@@ -406,3 +406,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/codec_parse.rs"]
+mod parse_tests;

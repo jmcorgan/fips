@@ -62,6 +62,7 @@ mod mmp_chartests;
 mod msg2_refused_reads;
 mod multi_path;
 mod multi_path_handshake;
+mod native_mtu;
 mod nested_signal;
 mod netmon;
 mod npub_spelling;

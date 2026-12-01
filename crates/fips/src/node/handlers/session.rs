@@ -3266,7 +3266,7 @@ impl Node {
                     self.flush_pending_packets(&dest_addr).await;
                     return;
                 }
-                let limit = self.tun_limit(&dest_addr);
+                let limit = self.dest_limit(&dest_addr);
                 if let Err(e) = self
                     .send_tun_packet(&dest_addr, &peer, &payload, limit)
                     .await
@@ -3498,7 +3498,7 @@ impl Node {
     /// age once everything was sent.
     async fn send_held(&mut self, dest_addr: &NodeAddr) -> Option<HeldTun> {
         let mut held = self.pending_tun_packets.remove(dest_addr)?;
-        let limit = self.tun_limit(dest_addr);
+        let limit = self.dest_limit(dest_addr);
         while let Some(mut payload) = held.payloads.pop_front() {
             if let Some(mss) = self.reclamp_held_syn(&held.peer, &mut payload) {
                 debug!(dest = %self.peer_display_name(dest_addr), max_mss = mss, "Clamped held TCP SYN again at release");
@@ -3617,10 +3617,10 @@ impl Node {
         true
     }
 
-    /// The largest payload a host's datagram to `dest_addr` may be sent as:
-    /// the node's own payload limit, or the session's path MTU as a payload
-    /// limit when that is smaller.
-    fn tun_limit(&self, dest_addr: &NodeAddr) -> u16 {
+    /// The largest payload a datagram to `dest_addr`, from the host or a
+    /// native API flow, may be sent as: the node's own payload limit, or the
+    /// session's path MTU as a payload limit when that is smaller.
+    pub(in crate::node) fn dest_limit(&self, dest_addr: &NodeAddr) -> u16 {
         let limit = self.native_max_payload();
         self.sessions
             .get(dest_addr)

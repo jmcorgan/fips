@@ -187,6 +187,7 @@ pub const MAX_INJECT_REPEAT: u32 = 64;
 
 /// Raw `connect` parameters, before validation.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ConnectParams {
     peer: String,
     remote_port: u16,
@@ -196,6 +197,7 @@ struct ConnectParams {
 
 /// Raw `listen` parameters, before validation.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ListenParams {
     #[serde(default)]
     local_port: Option<u16>,
@@ -203,12 +205,14 @@ struct ListenParams {
 
 /// Raw `stats` parameters, before validation.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FlowParams {
     flow_id: u64,
 }
 
 /// Raw `arrive` parameters, before validation.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ArriveParams {
     peer: String,
     src_port: u16,
@@ -218,6 +222,7 @@ struct ArriveParams {
 
 /// Raw `inject` parameters, before validation.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InjectParams {
     flow_id: u64,
     data: String,
@@ -564,3 +569,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/parse_shape.rs"]
+mod shape_tests;

@@ -24,6 +24,13 @@ Unit tests for the modules in `crates/fips/src/native/`, kept out of the source 
   `listen`, `accept`, `readable`, `arrival_from`, `limits` and `PEER` are
   `pub(super)` for it.
 
+- `parse_shape.rs`: the request shapes `parse` refuses, read through the
+  line reader as the socket reads them, declared from `../protocol.rs` as
+  `#[cfg(test)] #[path = "tests/parse_shape.rs"] mod shape_tests;`: a
+  `connect` sent as a top-level array, positional params, a params member
+  given twice, and a member the command does not name, for every command;
+  and the documented shapes, which still parse.
+
 - `replies.rs`: the size of every refusal, declared from `mod.rs` as
   `mod reply_tests` under the same platform gate. A refusal can echo client
   text (an unknown command's name, or serde's reason quoting a parameter), and
