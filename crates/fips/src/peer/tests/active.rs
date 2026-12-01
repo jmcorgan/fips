@@ -1,4 +1,4 @@
-//! Unit tests for `ActivePeer` (`src/peer/active.rs`).
+//! Unit tests for `ActivePeer` (`crates/fips/src/peer/active.rs`).
 
 use super::*;
 use crate::Identity;

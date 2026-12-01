@@ -1,18 +1,23 @@
 //! Checks that the shipped packaging files agree with each other and with the
 //! code that consumes them.
 //!
-//! Every file is read at run time from the source tree rather than with
-//! `include_str!`, so a file that is missing is a named test failure instead of
-//! a compile error. Lines are trimmed at the end before matching, so a CRLF
-//! checkout reads the same as an LF one.
+//! Every file is read at run time from the repository (`repo_root`) rather
+//! than with `include_str!`, so a file that is missing is a named test failure
+//! instead of a compile error. Lines are trimmed at the end before matching,
+//! so a CRLF checkout reads the same as an LF one.
 
 use std::collections::HashMap;
-use std::path::Path;
 
-/// Reads `rel`, a path relative to the crate root, panicking with the path on
-/// failure.
+use super::repo_root;
+
+/// The fips-mesh manifest, which holds `[package.metadata.deb]` and the
+/// cargo features.
+const MESH_MANIFEST: &str = "crates/fips/Cargo.toml";
+
+/// Reads `rel`, a path relative to the repository root, panicking with the
+/// path on failure.
 fn repo_file(rel: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+    let path = repo_root().join(rel);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
@@ -248,7 +253,7 @@ fn deb_and_aur_packages_declare_nftables_for_the_firewall_units_nft() {
 
     let mut undeclared = Vec::new();
 
-    let cargo = repo_file("Cargo.toml");
+    let cargo = repo_file(MESH_MANIFEST);
     let depends = deb_list(&cargo, "depends");
     let recommends = deb_list(&cargo, "recommends");
     assert!(
@@ -258,7 +263,7 @@ fn deb_and_aur_packages_declare_nftables_for_the_firewall_units_nft() {
     );
     if !depends.iter().chain(&recommends).any(|d| d == "nftables") {
         undeclared.push(format!(
-            "Cargo.toml [package.metadata.deb]: depends {depends:?}, recommends {recommends:?}"
+            "{MESH_MANIFEST} [package.metadata.deb]: depends {depends:?}, recommends {recommends:?}"
         ));
     }
 
@@ -1217,10 +1222,10 @@ fn shipped_configs_name_only_cargo_features_that_exist() {
         ["ble"],
         "control: the feature-mention scanner no longer finds a quoted feature name"
     );
-    let features = cargo_features(&repo_file("Cargo.toml"));
+    let features = cargo_features(&repo_file(MESH_MANIFEST));
     assert!(
         features.iter().any(|f| f == "profiling"),
-        "control: expected the profiling feature in Cargo.toml [features], read {features:?}"
+        "control: expected the profiling feature in {MESH_MANIFEST} [features], read {features:?}"
     );
 
     let mut unknown = Vec::new();
@@ -1233,7 +1238,7 @@ fn shipped_configs_name_only_cargo_features_that_exist() {
     }
     assert!(
         unknown.is_empty(),
-        "shipped configs name cargo features that Cargo.toml does not define \
+        "shipped configs name cargo features that {MESH_MANIFEST} does not define \
          (it defines {features:?}):\n  {}",
         unknown.join("\n  ")
     );
@@ -1316,10 +1321,10 @@ fn fips_dns_setup_no_resolver_hint_starts_resolved_and_names_no_package_manager_
     );
 }
 
-/// Returns the paths, relative to the crate root, of the files directly in
-/// `rel`, sorted, panicking with the path on failure.
+/// Returns the paths, relative to the repository root, of the files directly
+/// in `rel`, sorted, panicking with the path on failure.
 fn repo_dir_files(rel: &str) -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+    let dir = repo_root().join(rel);
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
         .map(|entry| entry.unwrap_or_else(|e| panic!("{rel}: {e}")))

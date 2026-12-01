@@ -101,7 +101,7 @@ jobs:
           usesh: true
           sync: rsync
           copyback: true
-          # The root crate's lib-test rustc peaks at 5.8 GiB on Linux; at 6144 it was killed with SIGKILL.
+          # The fips-mesh crate's lib-test rustc peaks at 5.8 GiB on Linux; at 6144 it was killed with SIGKILL.
           mem: 10240
           envs: "SOURCE_DATE_EPOCH CARGO_TERM_COLOR FREEBSD_PACKAGE_VERSION FREEBSD_CARGO_CACHE"
           prepare: |
@@ -170,7 +170,7 @@ jobs:
             # passes after it reuse those binaries and compile nothing. In
             # November 2026, when the bounded run did its own compiling, this
             # VM spent 398 s of the 900 s building the tests and 87 s running
-            # fips-core's, and the root crate's library tests were killed one
+            # fips-core's, and fips-mesh's library tests were killed one
             # test short of done, with the binaries' tests and the doc-tests
             # still to run.
             #
@@ -188,8 +188,8 @@ jobs:
             # calls, and they run on every Linux push in CI's Linux unit-test
             # job. This VM is several times slower than that runner: in
             # November 2026 fips-core's tests took 408 s here with them,
-            # against 94 s before they were added, which left the root
-            # crate's tests too little of the 900 s bound to finish. Run here
+            # against 94 s before they were added, which left
+            # fips-mesh's tests too little of the 900 s bound to finish. Run here
             # they would take most of the bound and cover nothing
             # platform-specific.
             BLACKHOLE_TESTS="node::tests::rx_stall:: transport::tcp::tests::background_connect_timeout_is_counted"
@@ -341,8 +341,8 @@ jobs:
             # with the workspace crates cleaned first; on a tag the build
             # tree is dropped so the copyback moves megabytes, not gigabytes.
             if [ "$FREEBSD_CARGO_CACHE" = 1 ]; then
-              cargo clean --release -p fips-mesh -p fips-core
-              cargo clean -p fips-mesh -p fips-core
+              cargo clean --release --workspace
+              cargo clean --workspace
               mkdir -p .freebsd-cargo
               mv target .freebsd-cargo/target
             else

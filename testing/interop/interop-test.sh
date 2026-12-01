@@ -1204,7 +1204,7 @@ mp_probe_checks() {
 
 # The UDP payload of a 27-byte link message: the 16-byte established
 # header, the 4-byte inner timestamp, the message and the 16-byte AEAD
-# tag (src/node/mod.rs, ESTABLISHED_HEADER_SIZE + inner_len + TAG_SIZE).
+# tag (crates/fips/src/node/mod.rs, ESTABLISHED_HEADER_SIZE + inner_len + TAG_SIZE).
 MP_PROBE_WIRE=63
 
 # mp_sampler <at-epoch> <file>: in the background, at <at-epoch> count

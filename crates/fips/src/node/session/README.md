@@ -1,4 +1,4 @@
-# src/node/session
+# crates/fips/src/node/session
 
 End-to-end (FSP) session state for the node: one `SessionEntry` per remote
 endpoint, from the first message of its handshake to its removal, holding
@@ -69,12 +69,12 @@ the session. The entry keeps no handshake or rekey state of its own.
   epoch tag repeats across the two layers.
   The handlers that send and receive session messages, and the executor
   of the machine's outputs (`run_session_outputs` in
-  `handlers/rekey.rs`), live under `src/node/handlers/`, not here.
+  `handlers/rekey.rs`), live under `crates/fips/src/node/handlers/`, not here.
 - `tests.rs`: unit tests for `mod.rs`, declared from it as
   `#[cfg(test)] #[path = "tests.rs"] mod overlapping_epoch_tests;` so they stay
   a child module that can reach private items and keep their test names.
   The scan that keeps the deployed session rekey shell out of this
-  directory, and out of the rest of the root crate, is
+  directory, and out of the rest of fips-mesh, is
   `node/tests/survivors.rs`, which covers both layers' shells.
 
 Two rules about epochs hold here, and a change must keep them:

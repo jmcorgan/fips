@@ -1,6 +1,6 @@
-# src/node/settle/tests
+# crates/fips/src/node/settle/tests
 
-Unit tests for the files of `src/node/settle/` and of `exec/` below it.
+Unit tests for the files of `crates/fips/src/node/settle/` and of `exec/` below it.
 `mod.rs` is the module
 `node::settle::tests`, declared in `../mod.rs`, and a file's own tests are
 that file's child module, by `#[path]`. They run with the crate's other library
@@ -66,15 +66,7 @@ tests.
   routine of `../exec/remove.rs`, by a scan of the node's code outside its
   tests for a peer taken out of the peer map, with its one exemption and a
   planted line.
-- `rules.rs`: that the settlement core's `rules.txt` and `current.txt`
-  (`core/src/proto/settle/`) and the doc lines of the tests they list agree:
-  every listed test, of either crate, exists at its path, and its doc line
-  names the rules it is listed under; every rule marked tested lists a test
-  and none marked untested does; only I and I-kept rules are listed; and
-  every test with the doc line is listed. It resolves each path through the
-  crates' `mod` declarations, `#[path]` honoured, and finds a planted line of
-  each kind.
-- `scans.rs`: that no code of the root crate outside its tests builds,
+- `scans.rs`: that no code of fips-mesh outside its tests builds,
   renews or closes a link's rekey or path machine but through the
   settlement core's join, with each exemption's reason and a check that
   each still names a call: a `.close(` with any argument counts, but in the
@@ -83,13 +75,13 @@ tests.
   is stepped, polled, reaped and closed (`Table::step`, `poll`, `reap_leg`,
   `close`) only from `../decide.rs` and the two path feeds of `../exec/`,
   `pathed_core` and `release_core`, each with its reason; that only
-  `src/peer/active.rs` asks the join for a change of machines, one function
+  `crates/fips/src/peer/active.rs` asks the join for a change of machines, one function
   for each, and that only `../exec/` calls those functions in the node's
   code but for a crossing's move and a redial proven on the held link at
   their sites; and that the settlement
   core's gate constants, the rekey machine's parameters and constants and
   the node-address ordering (`cross_connection_winner`, and a comparison
-  or `cmp` of a node address) appear in the root crate only on its exempt
+  or `cmp` of a node address) appear in fips-mesh only on its exempt
   list, each item with its reason: the configuration mappings
   (`../params.rs`, `link_params`, the session's `session_params`), the
   core built and the gates' own parameters, the configuration's checks of
@@ -98,7 +90,7 @@ tests.
   any handshake or below the link layer.
   Each scan finds planted lines of every shape it reads.
 
-`remove.rs` and `scans.rs` walk the source with `src/node/tests/survivors.rs`'s
+`remove.rs` and `scans.rs` walk the source with `crates/fips/src/node/tests/survivors.rs`'s
 `sources`, and name each file with its `label`: the file's path below `src/`,
 its components joined with `/`, which is what their lists of allowed sites are
 written in. They read each file as it is checked out; every scan in them reads
@@ -110,7 +102,7 @@ by line, so a CRLF checkout reads as an LF one.
   in the same change; a new exemption states why no change to a held peer
   writes the field.
 - A test that builds a state no writer builds goes through `raw` and marks the
-  map, as `src/node/settle/README.md` says; a test of a writer does not.
+  map, as `crates/fips/src/node/settle/README.md` says; a test of a writer does not.
 - A scan that compares a file with a path written in the test names it with
   `label`, never with the path's display form, which joins the components
   with `\` on Windows.

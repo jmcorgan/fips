@@ -1,8 +1,8 @@
-# core/src/utils
+# crates/fips-core/src/utils
 
 Small shared value types that the protocol cores name and that belong to
-no one protocol. It mirrors the root crate's `utils` module: an item
-moved here keeps its path under this crate, and the root crate names it
+no one protocol. It mirrors fips-mesh's `utils` module: an item
+moved here keeps its path under this crate, and fips-mesh names it
 as `fips_core::utils::...`.
 
 ## Files
@@ -28,7 +28,7 @@ as `fips_core::utils::...`.
   draws the values itself, and the set is touched per handshake and
   teardown, not per packet), and `IndexError`. There is one allocator
   per node, so an index is unique across the node, not per transport.
-  The root crate's `utils::index::IndexAllocator` is an alias over its
+  The fips-mesh crate's `utils::index::IndexAllocator` is an alias over its
   `OsEntropy`; it names the other two by their paths here.
 - `onlink.rs`: `OnLinkPrefixes`, the address prefixes of this node's
   own interfaces (address, prefix length and, when known, interface
@@ -38,7 +38,7 @@ as `fips_core::utils::...`.
   IPv4, and a zero prefix length is discarded and counted. Beside it,
   `read_suspect`, which says whether a read produced a set that cannot
   be trusted. Reading the set from the system needs `getifaddrs`, so
-  that stays in the root crate as `utils::onlink::read_system`.
+  that stays in fips-mesh as `utils::onlink::read_system`.
 - `tests/`: the unit tests for the files here; its README describes it.
 
 ## Invariants

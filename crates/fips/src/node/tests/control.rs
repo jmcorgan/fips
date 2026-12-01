@@ -2,7 +2,7 @@
 //!
 //! These drive `Node::api_connect` and `Node::api_disconnect` directly —
 //! the same entry points the control socket's mutating commands dispatch to
-//! (`src/control/commands.rs`) — so the assertions are about node state, not
+//! (`crates/fips/src/control/commands.rs`) — so the assertions are about node state, not
 //! socket framing.
 
 use super::*;

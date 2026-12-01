@@ -3,10 +3,10 @@
 Break test for the nostr ban in the root `clippy.toml`.
 
 The root `clippy.toml` bans every public `nostr` item that reads the clock or
-the OS random source under the nostr features the root package enables:
+the OS random source under the nostr features fips-mesh enables:
 `EventBuilder` as a type, and the methods and trait methods that reach
 `Timestamp::now`, `SystemTime::now` or `SysRng`. FIPS's Nostr events take
-their time and random bytes from the caller (`src/nostr/machine/event/`), so
+their time and random bytes from the caller (`crates/fips/src/nostr/machine/event/`), so
 non-test code may use none of them; the test files that build events with
 nostr's own helpers carry a file-level allow. Clippy resolves each entry by
 path, and an entry it cannot resolve, misspelt or moved by a nostr release,
@@ -15,8 +15,8 @@ entry bans nothing while clippy stays green, so the ban is tested here.
 
 ## Files
 
-- `Cargo.toml`: a crate of its own workspace, depending on `nostr` with the
-  root package's nostr features, so every entry resolves.
+- `Cargo.toml`: a crate of its own workspace, depending on `nostr` with
+  fips-mesh's nostr features, so every entry resolves.
 - `lib.rs`: declares the two modules below.
 - `banned.rs`: one use of each banned item, one per line, the asynchronous
   forms in an `async fn`.
@@ -48,7 +48,7 @@ function, so the set check and the count check both fail.
 
 A new entry needs a matching line in both `banned.rs` and `allowed.rs`, or
 the set check fails. The list is drawn up from the nostr source for the
-features the root enables; it must be drawn up again when a nostr feature or
+features fips-mesh enables; it must be drawn up again when a nostr feature or
 the nostr version changes. This test catches an entry that no longer
 resolves, but not an item a new release adds.
 

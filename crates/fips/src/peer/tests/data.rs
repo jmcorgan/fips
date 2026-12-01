@@ -1,4 +1,4 @@
-//! Unit tests for `PeerData` (`src/peer/data.rs`).
+//! Unit tests for `PeerData` (`crates/fips/src/peer/data.rs`).
 
 use super::*;
 use crate::Identity;

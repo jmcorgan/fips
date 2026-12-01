@@ -494,7 +494,9 @@ pub(super) fn lagging() -> Start {
 
 /// The core's named starts no real pair runs here, by number, each with its
 /// reason. With [`starts`] they cover every number of the core's
-/// (`proto::settle::parity::NAMED_STARTS`).
+/// (`proto::settle::parity::NAMED_STARTS`). Only the map's test reads it,
+/// so it compiles with that test, under `fips_repo_inventory`.
+#[cfg(fips_repo_inventory)]
 pub(super) const NOT_RUN: &[(u8, &str)] = &[
     (
         7,

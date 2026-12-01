@@ -1,4 +1,4 @@
-# src/bin/fips
+# crates/fips/src/bin/fips
 
 Submodules of the `fips` daemon binary, whose entry point is
 `../fips.rs` (the `[[bin]]` target in `Cargo.toml`). The files here are

@@ -1,6 +1,6 @@
 # Configuration tests
 
-Unit tests for files in `src/config/`. Each file here is a test module of a
+Unit tests for files in `crates/fips/src/config/`. Each file here is a test module of a
 source file one level up, declared from that file with
 `#[cfg(test)] #[path = "tests/<file>.rs"]`, so it stays a child module of
 that file and can reach its private items.
@@ -59,7 +59,7 @@ that file and can reach its private items.
   that does not exist is used as given; on Windows the control port plus 2.
 - `merge.rs`: tests for how a later file's `tun` and `dns` sections and
   `node.identity.persistent` layer over an earlier one's, with
-  `TunConfig::merge` and `DnsConfig::merge` (`src/ipv6tun/config.rs`)
+  `TunConfig::merge` and `DnsConfig::merge` (`crates/fips/src/ipv6tun/config.rs`)
   holding the sections' rules. Through `Config::load_from_paths` (`mod.rs`),
   with real files, each on-off setting takes the value of the last file that
   names it, and a bare section header names nothing. Through `Config::merge`,
@@ -145,8 +145,8 @@ that file and can reach its private items.
   real ones is not exercised. Unix only.
 - `defaults.rs`: one test per configuration section with a hand-written
   `Default` (the `node.*` sections in `node.rs`, `PeerConfig` in `peer.rs`,
-  `DnsConfig` in `src/ipv6tun/config.rs`, `LanRendezvousConfig` in
-  `src/mdns/mod.rs`): `Default::default()` equals what serde fills in for a
+  `DnsConfig` in `crates/fips/src/ipv6tun/config.rs`, `LanRendezvousConfig` in
+  `crates/fips/src/mdns/mod.rs`): `Default::default()` equals what serde fills in for a
   file that names none of the section's keys, compared by `Debug` output so
   fields that are never written back are covered too. `NodeConfig` and
   `Config` are also parsed from a file that names every nested section with

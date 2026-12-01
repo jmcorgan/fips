@@ -125,7 +125,7 @@ timing all confound the outcome (a deterministic `link_swap` attempt still
 produced zero periodic switches in a full run).
 
 That logic is now covered by deterministic sans-IO unit tests in
-`core/src/proto/stp/tests/state.rs` (`test_effective_depth_*`, `test_hysteresis_*`,
+`crates/fips-core/src/proto/stp/tests/state.rs` (`test_effective_depth_*`, `test_hysteresis_*`,
 `test_cost_*`), which run in the cargo quartet on every commit and can each be
 shown to fail by breaking the cost or hysteresis logic.
 
@@ -236,7 +236,7 @@ Explicit topologies exercising non-UDP transports.
   order by up to one full queue. The replay window covers that, so no frame
   may be refused, on a node whose decrypt workers refuse what falls behind
   it. The receive loop's hold on the thread is guarded by the polling tests
-  in `src/node/tests/decrypt_replay.rs`, not by this suite.
+  in `crates/fips/src/node/tests/decrypt_replay.rs`, not by this suite.
 - **steady-dual-path**: the churn calibration. A cable (`role: preferred`,
   through `transport_overrides`) and a bridge path, both 1 to 3 ms, nothing
   flapped, light traffic, 300 s. A healthy pair meets once, switches at
@@ -853,7 +853,7 @@ given both counts. Both CI runners run it as a guard.
 
 `agreement-break.sh` shows that the `edge_agreement` assertion catches the
 defect it is there for. It builds a chaos image whose node switches
-(`node_fault!`, `core/src/faults.rs`) can be turned on: `fips` built with
+(`node_fault!`, `crates/fips-core/src/faults.rs`) can be turned on: `fips` built with
 `--profile chaos-break --features test-overrides,test-hooks`, in a copy of
 the run's build context (`FIPS_BUILD_CONTEXT`, default `testing/docker`)
 with only that binary replaced, tagged `$FIPS_TEST_IMAGE-break`. It then runs
@@ -902,7 +902,7 @@ CI runs the assertion in the scenarios and not the lane.
 
 The sim passes `FIPS_NODE_FAULTS` to every node when it is set in the sim's
 own environment, and nothing when it is not (`sim/compose.py`). Only the
-break image reads the root crate's switches; on any other image a set value
+break image reads fips-mesh's switches; on any other image a set value
 reaches at most `fips-core`'s, with no startup line to say so, so a run that
 sets it belongs on the break image. A value naming no switch panics the node
 the first time it reads a switch (`fips_core::faults::load`).

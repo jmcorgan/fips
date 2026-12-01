@@ -806,7 +806,7 @@ impl Machines {
     }
 
     /// The peer's address as this node treats it: the bundle's active
-    /// path, as the node's is (`current_addr`, `src/peer/active.rs`).
+    /// path, as the node's is (`current_addr`, `crates/fips/src/peer/active.rs`).
     /// `None` while no path is active, when the node sends the peer
     /// nothing.
     pub fn active(&self) -> Option<Addr> {

@@ -1,4 +1,4 @@
-# core/src/proto/fsp/rekey/tests
+# crates/fips-core/src/proto/fsp/rekey/tests
 
 The session rekey profile's tests, attached from `xk.rs` with `#[path]`
 so they can name its private items.

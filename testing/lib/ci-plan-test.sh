@@ -8,7 +8,7 @@
 # missing. The same holds for the part of tier 3 (--part). The chaos part,
 # with tier 2, must list exactly what tier 3 lists, each only results tier 3
 # lists, and the two no result in common but the integration build; each
-# failure names the result at fault. Tier 2 runs the root crate's explorers
+# failure names the result at fault. Tier 2 runs fips-mesh's explorers
 # and its mutation lines, so a run of it that records either one short
 # fails. A part whose plan has nothing
 # of its own is refused, and the chaos part with no scenario fails before it

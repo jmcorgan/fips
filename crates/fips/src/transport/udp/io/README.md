@@ -1,4 +1,4 @@
-# src/transport/udp/io
+# crates/fips/src/transport/udp/io
 
 The UDP socket layer under the UDP transport: opening, binding, adopting
 and tuning a UDP socket, and the synchronous, async and batched send and
@@ -67,7 +67,7 @@ What each target gets, read from the files:
 - `windows.rs`: the Windows backend. `ignore_port_unreachable` turns off
   `SIO_UDP_CONNRESET`, so an ICMP port-unreachable for one peer does not
   surface as a receive error on the socket every peer shares; the Nostr
-  traversal socket (`src/nostr/sockets.rs`) calls it before the transport
+  traversal socket (`crates/fips/src/nostr/sockets.rs`) calls it before the transport
   adopts that socket.
 - `bind_device.rs`: `bind_to_interface`, the one way both the listen
   socket and the connected sockets are tied to `udp.interface`. Linux uses

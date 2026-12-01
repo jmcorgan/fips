@@ -605,7 +605,7 @@ impl Transport for UdpTransport {
     /// Whether the transport accepts inbound handshake initiations.
     /// `outbound_only` mode forces this to false; otherwise reflects the
     /// `accept_connections` config field (default: true). Note that the
-    /// hard gate is at the Node level (in `src/node/handlers/handshake.rs`);
+    /// hard gate is at the Node level (in `crates/fips/src/node/handlers/handshake.rs`);
     /// this method is what that gate
     /// consults for transports that lack runtime-state-based filtering.
     fn accept_connections(&self) -> bool {

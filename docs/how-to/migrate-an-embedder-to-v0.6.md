@@ -42,7 +42,7 @@ No new dependency is needed. Either write the replacement under
 core crate into scope once per module with `use fips::fips_core;` and
 then write `use fips_core::identity::NodeAddr;`. `fips-core` is not
 published on its own, so do not add it from crates.io. An embedder that
-builds `fips` from a checkout may depend on that checkout's `core/`
+builds `fips` from a checkout may depend on that checkout's `crates/fips-core/`
 directly, with no features: `fips` turns on the `ring` feature it needs,
 and `test-hooks` is for the project's own tests.
 

@@ -7,7 +7,7 @@
 //! The index names each live link at its setup pair, unless the bundle
 //! released the path there, and at each Live or acknowledged path of its
 //! record; a pair several links use names the newest. The table's own tests
-//! of the writers are in `src/node/settle/tests/`.
+//! of the writers are in `crates/fips/src/node/settle/tests/`.
 //!
 //! Each test runs once per setting of `node.path.enabled`, as two tests,
 //! where the shape exists at both. Setup checks are marked `precondition:`;

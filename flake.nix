@@ -35,7 +35,10 @@
           rustc = rustToolchain;
         };
 
-        cargoToml = pkgs.lib.importTOML ./Cargo.toml;
+        # The version and homepage are the workspace's, in the top-level
+        # manifest; the description is fips-mesh's own.
+        workspaceToml = pkgs.lib.importTOML ./Cargo.toml;
+        meshToml = pkgs.lib.importTOML ./crates/fips/Cargo.toml;
 
         # libdbus-sys (pulled in transitively by `bluer`, Linux/glibc only)
         # runs `bindgen` against the system D-Bus headers at build time.
@@ -51,7 +54,7 @@
 
         fips = rustPlatform.buildRustPackage {
           pname = "fips";
-          version = cargoToml.package.version;
+          version = workspaceToml.workspace.package.version;
 
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
@@ -88,8 +91,8 @@
           doCheck = false;
 
           meta = {
-            description = cargoToml.package.description;
-            homepage = cargoToml.package.homepage;
+            description = meshToml.package.description;
+            homepage = workspaceToml.workspace.package.homepage;
             license = pkgs.lib.licenses.mit;
             mainProgram = "fips";
             platforms = pkgs.lib.platforms.unix;

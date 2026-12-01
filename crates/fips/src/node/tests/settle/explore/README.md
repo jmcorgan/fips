@@ -1,4 +1,4 @@
-# src/node/tests/settle/explore
+# crates/fips/src/node/tests/settle/explore
 
 The real-node explorer and its world: two or three real `Node`s on one
 transport, driven by a schedule a test writes as data, and the core's named
@@ -8,13 +8,18 @@ starts run on them, each scripted and then varied. The module is
 real sockets.
 
 The walks, `oracle.rs`, `parity.rs` and the reach and walk-bound tests of
-`explore.rs`, are compiled only with the root crate's `explorers` feature
+`explore.rs`, are compiled only with fips-mesh's `explorers` feature
 (`Cargo.toml`). No GitHub workflow and no tier 1 run of the internal
 builder runs them; `testing/ci-local.sh` does at tiers 2 and 3, the
 builder's trunk-tip, landing and nightly runs (recorded as
 `root-explorers`, with the mutation lane's explorer lines as
-`mutations-explorers`), and with `--explorers`. The world's own tests and
-the map of pinned defects run in every build.
+`mutations-explorers`), and with `--explorers`. The world's own tests run
+in every build, and the map of pinned defects in every build in the
+repository: its test reads `testing/ignored-tests.txt`, so it compiles only
+under the `fips_repo_inventory` `cfg`, which fips-mesh's `build.rs` sets
+when that inventory is present and which fails the build when this is the
+repository's `crates/fips` and the inventory is missing. The published
+crate carries no inventory, and the test is absent from it.
 
 Where the core's settlement world (`fips-core`, `proto::settle::tests`) runs
 the settlement machines on a model of the network, this runs the node itself:
@@ -117,7 +122,8 @@ helper that seeds a handshake machine by hand.
   and gathers what they found. `WALKED` lists the media the explorer walks:
   the loopback, TCP, the mixed world and, where it builds, BLE. Its tests:
   a walk's thread is named for its test; the map covers every pinned defect
-  and every core start number (`fips-core`'s
+  (under `fips_repo_inventory`, as `NOT_RUN` is) and every core start
+  number (`fips-core`'s
   `proto::settle::parity::NAMED_STARTS`, which a core test holds to the
   core's starts), a start counting as run only on a medium in `WALKED`;
   every start reaches its target: its scripted path runs to its end on its
@@ -329,7 +335,7 @@ hand-written account of the node's behaviour.
 ## Parity with the core's world
 
 `fips-core` states a set of schedules (`SCRIPTS` in
-`core/src/proto/settle/parity.rs`) and what a node holds after each step of
+`crates/fips-core/src/proto/settle/parity.rs`) and what a node holds after each step of
 each (`parity.txt` beside it). Its settlement world runs them on its model
 of the node and on its joint nodes; `parity.rs` here runs them on a real
 pair, and each side compares with the same lines, so a difference reds the
@@ -428,7 +434,7 @@ the property tests', on start 1 with no pool.
 
 - Every setting is stated: a test passes `on` to `World::new`, and runs
   both ways as two tests, the second named `_with_multipath_on`, as
-  `src/node/tests/settle/README.md` says.
+  `crates/fips/src/node/tests/settle/README.md` says.
 - A dial goes through `World::dial`. A helper that seeds a handshake
   machine, or opens a link by hand, would test a node that never ran, and
   the dial tests here red on it.

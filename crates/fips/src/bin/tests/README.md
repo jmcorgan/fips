@@ -1,6 +1,6 @@
-# `src/bin/tests/`
+# `crates/fips/src/bin/tests/`
 
-Unit tests for the binaries in `src/bin/` that keep their tests outside the
+Unit tests for the binaries in `crates/fips/src/bin/` that keep their tests outside the
 source file. Each file here is a child module of the binary it tests,
 declared from that binary's source file as `#[cfg(test)] #[path =
 "tests/<file>.rs"] mod <name>;`, so it can reach the binary's private items.
@@ -21,7 +21,7 @@ The tests run with `cargo test -p fips-mesh --bins`.
   reply's pin is set but not in force (`pin_warning`), with none for a pin
   in force, an unpin or an error. It reads
   `../../control/snapshots/fipsctl_path_requests.json`, the request fixture
-  the control socket's round trip test in `src/node/tests/path_control.rs`
+  the control socket's round trip test in `crates/fips/src/node/tests/path_control.rs`
   also sends, so the client and the daemon are checked against one source.
   It opens no socket, so unlike `fipsctl.rs` it runs on every platform.
 - `fipsctl_probe.rs` tests `../fipsctl.rs` as module `probe_tests`: the

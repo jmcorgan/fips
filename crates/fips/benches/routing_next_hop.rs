@@ -133,7 +133,7 @@ fn former_select_best_candidate(
 }
 
 // ---------------------------------------------------------------------------
-// Bench-local view, HashMap-backed exactly like src/node/mod.rs NodeRoutingView.
+// Bench-local view, HashMap-backed exactly like crates/fips/src/node/mod.rs NodeRoutingView.
 // ---------------------------------------------------------------------------
 struct BenchPeer {
     bloom: BloomFilter,

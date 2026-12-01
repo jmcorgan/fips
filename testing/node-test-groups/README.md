@@ -8,7 +8,7 @@ groups rather than locks. Two groups run their tests one at a time:
 
 - `node-large` holds the tests that take `lock_large_network_test()`, the
   100-node tests.
-- `node-synthetic` holds the test modules under `src/node/tests/` that open a
+- `node-synthetic` holds the test modules under `crates/fips/src/node/tests/` that open a
   real socket, directly or through a helper.
 
 Every other node test runs in parallel. The guard recomputes both memberships
@@ -35,7 +35,7 @@ the job, and no result names the test. `limit-lost.case` shows this firing.
 - `base.fixture`: a small tree that must pass. It is one file holding several:
   after its header, each `=== <path>` line starts a file at that path. Its
   modules cover each way a test can reach a socket (directly, through an
-  aliased import, two helpers away, through a `src/testutil.rs` type, through a
+  aliased import, two helpers away, through a `crates/fips/src/testutil.rs` type, through a
   `#[path]` module, through a `mod.rs` helper that opens a connected UDP
   socket, through the rx loop's shutdown variant) and each way text only looks
   like one (comments, strings, raw strings, a `Vec`'s `.drain(`), and a BLE

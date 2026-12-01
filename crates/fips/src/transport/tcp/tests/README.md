@@ -1,6 +1,6 @@
 # TCP transport tests
 
-Unit tests for files in `src/transport/tcp/`, kept out of the source files.
+Unit tests for files in `crates/fips/src/transport/tcp/`, kept out of the source files.
 Each file here is declared from its source file one level up with
 `#[path = "tests/<file>.rs"]`, so it stays a child module of that file and
 can reach its private items.
@@ -27,7 +27,7 @@ can reach its private items.
 
 The rules every connection-oriented transport keeps, among them the receive
 bound when the two ends are configured with different `mtu` values, are
-checked once for all of them in `src/transport/tests/conformance/`, TCP
+checked once for all of them in `crates/fips/src/transport/tests/conformance/`, TCP
 included, rather than here.
 
 `mod.rs` still carries an inline `mod tests` block. That block predates the

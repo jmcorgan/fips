@@ -72,7 +72,7 @@ pub enum TreeReject {
 /// Bloom-filter rejection reasons.
 ///
 /// Each variant corresponds to a silent-rejection path in
-/// `src/node/bloom.rs::handle_filter_announce`. The matching counters
+/// `crates/fips/src/node/bloom.rs::handle_filter_announce`. The matching counters
 /// already exist as direct fields on `BloomStats`; `record_reject`
 /// dispatches into them so the typed enum stays the canonical entry
 /// point for new rejection paths.
@@ -380,7 +380,7 @@ pub enum MmpReject {
 /// Forwarding-path rejection reasons.
 ///
 /// Each variant corresponds to a silent-rejection path in
-/// `src/node/dataplane/forwarding.rs::handle_session_datagram`. Matching
+/// `crates/fips/src/node/dataplane/forwarding.rs::handle_session_datagram`. Matching
 /// `ForwardingStats` counters already track packets and bytes for each
 /// outcome; `record_reject` mirrors the packet-count side of the bump
 /// for parity with the other rejection clusters.
@@ -437,7 +437,7 @@ pub enum TransportReject {
 
 /// Encrypted-frame rejection reasons.
 ///
-/// Each variant is a drop in `src/node/dataplane/encrypted.rs` on the receive
+/// Each variant is a drop in `crates/fips/src/node/dataplane/encrypted.rs` on the receive
 /// hot path, made before the frame is authenticated, so it cannot be charged
 /// to a peer and nothing on the peer counts it: not the decrypt-failure count,
 /// not link statistics. Without these the side of a diverged link whose index

@@ -1,4 +1,4 @@
-# src/ipv6tun
+# crates/fips/src/ipv6tun
 
 The IPv6 adapter: everything that lets ordinary IPv6 applications on the host
 use the mesh. It owns the TUN device and its reader and writer threads, the
@@ -112,16 +112,16 @@ Drivers:
   its own and reads only the reply carrying it: FreeBSD can deliver the reply
   to an earlier lookup to a routing socket opened after it. Its ioctl
   number builder, `ioc`, is shared with the macOS interface medium read in
-  `src/transport/medium.rs`.
+  `crates/fips/src/transport/medium.rs`.
 
-`tests/` holds the adapter's tests; `src/ipv6tun/tests/README.md` describes
+`tests/` holds the adapter's tests; `crates/fips/src/ipv6tun/tests/README.md` describes
 each file.
 
 ## Relation to the rest of the tree
 
 The design is `docs/design/fips-ipv6-adapter.md`.
 
-The node's side of the run-time seam is in `src/node`:
+The node's side of the run-time seam is in `crates/fips/src/node`:
 
 - **The link** (`link.rs`). `handlers/host_link.rs` answers the adapter's
   `Attach`, sends it `FromMesh` messages such as `Attached`, and handles
@@ -155,14 +155,14 @@ function that holds no adapter state, so it adds no run-time crossing:
 
 - **MTU arithmetic** (`mtu.rs`, and `IPV6_MIN_MTU` from `mss.rs` through
   `tun.rs`). The node calls the adapter's functions so that each figure has
-  one definition. `src/node/mod.rs` derives the node's effective IPv6 MTU
+  one definition. `crates/fips/src/node/mod.rs` derives the node's effective IPv6 MTU
   (`effective_ipv6_mtu`), the MSS ceiling it publishes (`mss_ceiling`) and
   how far the bound transports fall short of the IPv6 minimum, which it
   warns about; `handlers/host_link.rs` starts its MTU feed at the IPv6
   minimum. `handlers/lookup.rs` calls `mss_ceiling` on a link MTU to warn
   when a link leaves no room for a TCP payload byte; the warning stays in
   the node because it fires on every link seed and logs the raw link MTU,
-  where the adapter is sent only a payload limit. `src/config/transport.rs`
+  where the adapter is sent only a payload limit. `crates/fips/src/config/transport.rs`
   sets the default UDP MTU to `IPV6_MIN_MTU + FIPS_IPV6_OVERHEAD`.
 - **Fragmentation and the held-SYN clamp** (`outbound.rs`). The node judges
   each datagram by its own limits and holds it while a session is set up, so
@@ -174,23 +174,23 @@ function that holds no adapter state, so it adds no run-time crossing:
   it flushes the datagrams held for a new session. All three hold no adapter
   state; the re-clamp reads the node's own path MTU map, not the adapter's
   copy, which can trail it.
-- **Configuration** (`config.rs`, `link.rs`). `src/config/mod.rs` embeds
+- **Configuration** (`config.rs`, `link.rs`). `crates/fips/src/config/mod.rs` embeds
   `TunConfig` and `DnsConfig` as the `tun` and `dns` sections, and
-  `src/lib.rs` re-exports both at the crate root. `src/config/node.rs`
+  `crates/fips/src/lib.rs` re-exports both at the crate root. `crates/fips/src/config/node.rs`
   grants the adapter its port (`IPV6_PORT`) by default, and
-  `src/config/mod.rs` refuses any other grant of that port while the TUN is
+  `crates/fips/src/config/mod.rs` refuses any other grant of that port while the TUN is
   enabled.
 - **Status and the listening panel** (`status.rs`, `listening.rs`,
-  `firewall_state.rs`). `src/control/queries.rs` keeps
+  `firewall_state.rs`). `crates/fips/src/control/queries.rs` keeps
   `show_listening_sockets` for library callers by calling
-  `status::listening`, and `src/control/mod.rs` re-exports `listening` and
+  `status::listening`, and `crates/fips/src/control/mod.rs` re-exports `listening` and
   `firewall_state` so `fips::control::listening` and
-  `fips::control::firewall_state` keep working. `src/control/compose.rs`
+  `fips::control::firewall_state` keep working. `crates/fips/src/control/compose.rs`
   merges the status socket's answer into the node's for `fipsctl` and
   `fipstop`; it names the adapter's keys itself and imports nothing from
   the module.
 - **DNS socket helpers** (`dns.rs`). The gateway's resolver in
-  `src/gateway/dns.rs` (Linux only) uses six of the responder's functions,
+  `crates/fips/src/gateway/dns.rs` (Linux only) uses six of the responder's functions,
   so that it refuses a query arriving on the mesh interface and keeps a
   reply to a mesh source out of the mesh as the responder does:
   `set_recv_pktinfo_v6` and `recv_with_pktinfo` learn the interface a query
@@ -199,8 +199,8 @@ function that holds no adapter state, so it adds no run-time crossing:
 
 Tests outside the module reach further, for example into `icmp.rs`,
 `ipv6_shim.rs`, `mss.rs`, `core.rs`, `inbound.rs`, `status.rs` and the
-responder's `handle_dns_packet`, from `src/node/tests`, `src/gateway/tests`,
-`src/control/tests` and the `#[cfg(test)]` helpers in `src/node`. Those uses
+responder's `handle_dns_packet`, from `crates/fips/src/node/tests`, `crates/fips/src/gateway/tests`,
+`crates/fips/src/control/tests` and the `#[cfg(test)]` helpers in `crates/fips/src/node`. Those uses
 are not part of the seam.
 
 The other way, outside its tests the module uses from the rest of the crate

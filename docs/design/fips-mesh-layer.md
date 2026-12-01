@@ -523,7 +523,7 @@ from the peer's even when the two ends' bits have fallen out of step.
 
 To absorb in-flight reordering across the cutover, and a peer that has not
 yet moved, the old session is not discarded immediately. Each link's rekey
-machine (`core/src/proto/rekey/`) keeps it as the previous session until 10
+machine (`crates/fips-core/src/proto/rekey/`) keeps it as the previous session until 10
 seconds after the first evidence that the peer seals under the new session,
 and never more than 120 seconds after the cutover. A responder's adoption
 is made on such a frame, so its drain is 10 seconds; an initiator's ends 10

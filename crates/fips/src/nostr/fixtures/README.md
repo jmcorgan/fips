@@ -1,6 +1,6 @@
-# src/nostr/fixtures
+# crates/fips/src/nostr/fixtures
 
-Recorded Nostr events that the unit tests of `src/nostr/` read. Nothing here
+Recorded Nostr events that the unit tests of `crates/fips/src/nostr/` read. Nothing here
 is compiled: the tests load each file with `include_str!` from a path built on
 `CARGO_MANIFEST_DIR`, so a test file can move without breaking the path. They
 live under `src/` because the published crate carries `src/` and not

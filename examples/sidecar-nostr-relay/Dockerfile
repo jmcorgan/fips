@@ -13,9 +13,11 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
-COPY Cargo.toml Cargo.lock rust-toolchain.toml build.rs ./
-COPY src ./src
-COPY core ./core
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+# fips-mesh's build.rs fails a build of this workspace without the inventory
+# of ignored tests, which one of its lib tests reads.
+COPY testing/ignored-tests.txt ./testing/
 
 RUN cargo build --release && \
     cp target/release/fips target/release/fipsctl target/release/fipstop /usr/local/bin/

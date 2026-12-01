@@ -1,6 +1,6 @@
-# `src/gateway/tests/`
+# `crates/fips/src/gateway/tests/`
 
-Unit tests for files in `src/gateway/` that keep their tests outside the
+Unit tests for files in `crates/fips/src/gateway/` that keep their tests outside the
 source file. Each file here is a child module of the source file it tests,
 declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
 <name>;`, so it can reach the source file's private items.
@@ -32,9 +32,9 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   still answered: an nftables counter in the gateway namespace counts UDP
   leaving by `fips0` from the listener's port
   (`GatewayNetns::forge_source`, `mesh_replies`). The reply-path
-  decision is the daemon responder's (`reply_path` in `src/ipv6tun/dns.rs`),
+  decision is the daemon responder's (`reply_path` in `crates/fips/src/ipv6tun/dns.rs`),
   whose tables are tested in that file's own tests (with a strict pin, as on
-  Linux) and in `src/ipv6tun/tests/dns.rs` (without one). It also covers the
+  Linux) and in `crates/fips/src/ipv6tun/tests/dns.rs` (without one). It also covers the
   gateway's startup probe of the daemon's resolver (`probe_upstream`): it
   passes on the daemon's own answer, ignores a datagram from another source
   or one that does not answer its question, and waits out its time on a
@@ -59,12 +59,12 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
 
 ## Rules
 
-- Older tests in `src/gateway/` stay in their source files' inline
+- Older tests in `crates/fips/src/gateway/` stay in their source files' inline
   `mod tests` blocks; new tests go here. A file that already has an inline
   `tests` module declares its file here under a different module name. The
   inline `tests` module in `../dns.rs` exposes the query, answer and pool
   helpers these tests share as `pub(in crate::gateway)`, so the tests of
-  other files in `src/gateway/` can use them too.
+  other files in `crates/fips/src/gateway/` can use them too.
 - The network-namespace tests need root. They are `#[ignore]`d, so the
   normal test run skips them. `testing/root-tests.sh` runs them as root:
   GitHub CI's `test-root` job runs it under `sudo`, and local CI runs it
@@ -72,7 +72,7 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   hand,
   build with `cargo test --lib --no-run` and run the test binary under
   `sudo` with `--ignored`. They use the crate-wide namespace helpers in
-  `src/testutil.rs` (`run_ok`, `in_netns`).
+  `crates/fips/src/testutil.rs` (`run_ok`, `in_netns`).
 - The listener resolves the mesh interface's index, and on a specific bind
   probes the reply's route, in the calling thread's network namespace for
   every query, so a namespace test runs `serve` on a thread inside the

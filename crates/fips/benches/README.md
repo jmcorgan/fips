@@ -1,6 +1,6 @@
 # benches
 
-Criterion micro-benchmarks for hot paths of the root crate (`fips-mesh`, lib
+Criterion micro-benchmarks for hot paths of fips-mesh (`fips-mesh`, lib
 `fips`). Each file is a separate bench target that links the library as an
 outside crate would, so it can use only what `fips` exports publicly.
 
@@ -43,7 +43,7 @@ runs against trees from either side of that move for comparison.
 
 ## Rules for changing it
 
-- Each file is declared in the root `Cargo.toml` as a `[[bench]]` target with
+- Each file is declared in `crates/fips/Cargo.toml` as a `[[bench]]` target with
   `harness = false`, because `criterion_main!` supplies `main`. A new file
   needs the same entry.
 - Criterion is a dev-dependency, and benches compile with dev-dependency

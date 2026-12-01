@@ -1,4 +1,4 @@
-# src/bin/fipstop/ui
+# crates/fips/src/bin/fipstop/ui
 
 The drawing code of `fipstop`: one module per tab, the shared rendering
 helpers, the keybinding registry, and the render snapshot tests. Every

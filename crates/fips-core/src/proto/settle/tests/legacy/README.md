@@ -1,4 +1,4 @@
-# core/src/proto/settle/tests/legacy
+# crates/fips-core/src/proto/settle/tests/legacy
 
 Models of deployed settlement, each a `Party` of the world, so the world
 can run a deployed node at either end of a start and the settlement
@@ -68,7 +68,7 @@ that the rest of the transcription stands.
 | `node/lifecycle/mod.rs`, `active_peer_link_is_live`, its capable clause | `:3448` | `feeds::dials` |
 | `node/handlers/mmp.rs`, `check_link_heartbeats` | `:517` | the timer in `wake`, `party::deadline` |
 | `node/handlers/timeout.rs`, a reaped leg's connection | `:146` | `reap` |
-| `core/src/proto/rekey/mod.rs`, `impl From<Carry> for SetupFacts` | | `Machines::moved` |
+| `crates/fips-core/src/proto/rekey/mod.rs`, `impl From<Carry> for SetupFacts` | | `Machines::moved` |
 
 Read at `db946033` and not modelled, each because the world has no way to
 reach it: the operator's pin and its `Unpin` at a swap or a restart
@@ -98,7 +98,7 @@ they are not `db946033`'s:
 The deployed node, at the tag `v0.5.3` (`f4a5b4a8`), with the line ranges
 read there:
 
-- `src/node/handlers/handshake.rs`: the replay memory (`:100-200`,
+- `crates/fips/src/node/handlers/handshake.rs`: the replay memory (`:100-200`,
   `MAX_REPLAYED_MSG1S` at `:91`), `establish_snapshot` and
   `outbound_snapshot` (`:220-284`), `answer_msg1` and `link_reachable`
   (`:488-582`), `handle_msg1` (`:584-1541`): the duplicate short circuit
@@ -112,20 +112,20 @@ read there:
   (`:163-255`), `REKEY_MIN_LINK_AGE_SECS` (`:630`), `poll_rekey` (`:741`),
   `poll_rekey_resends` (`:787`), `establish_inbound` (`:830-948`),
   `establish_outbound` (`:950-959`).
-- `src/peer/active.rs`: `replace_session` (`:617-630`), `is_heard`
+- `crates/fips/src/peer/active.rs`: `replace_session` (`:617-630`), `is_heard`
   (`:840`), the rekey slots: `answered_before`, `is_setup`, `note_setup`,
   `set_pending_session`, `answer_rekey`, `release_pending`,
   `cutover_to_new_session`, `handle_peer_kbit_flip`, `adopt_pending`,
   `retire_pending`, `abandon_rekey` (`:1150-1622`).
-- `src/node/handlers/rekey.rs`: `DRAIN_WINDOW_SECS` (`:27`),
+- `crates/fips/src/node/handlers/rekey.rs`: `DRAIN_WINDOW_SECS` (`:27`),
   `pending_hold` (`:120-137`), `check_rekey` (`:148-345`), the rekey
   resends (`:511-540`).
-- `src/node/dataplane/encrypted.rs`: `handle_encrypted_frame`
+- `crates/fips/src/node/dataplane/encrypted.rs`: `handle_encrypted_frame`
   (`:47-370`), the pending trial (`:100-200`) and the first-heard forget
   (`:351`).
 - `src/node/dataplane/peer_actions.rs`: the `SendHandshake` arm's failed
-  msg2 send (`:170-215`). `src/node/dataplane/dispatch.rs`:
-  `remove_active_peer` (`:114`). `src/node/mod.rs`:
+  msg2 send (`:170-215`). `crates/fips/src/node/dataplane/dispatch.rs`:
+  `remove_active_peer` (`:114`). `crates/fips/src/node/mod.rs`:
   `close_handshake_link_connection`, `addr_carries_other_peer` and
   `remove_link` (`:2836-2888`).
 
@@ -179,7 +179,7 @@ Each hunk, by the line at `v0.5.3`, and what it decides here:
 | `node/mod.rs` | `:3986`, `:3995-3996` | the send path's MTU check before a counter is reserved | none: the world's frames all fit |
 
 So no hunk decides a modelled rule, and the model's code is what it was: only
-its line references moved. `src/node/handlers/rekey.rs`, `encrypted.rs`,
+its line references moved. `crates/fips/src/node/handlers/rekey.rs`, `encrypted.rs`,
 `peer_actions.rs`, `dispatch.rs` and `fsp/limits.rs` have no difference
 between the two refs (`git diff --stat`). `v0.5.0` to `v0.5.2` differ by over
 two thousand lines in those files (`git diff --stat <tag> 9fc10516`); whether
@@ -210,7 +210,7 @@ places where the joint world and the node differ, both outside this model:
 - The joint party reaps a responder's leg when its connection closes
   (`JointParty::closed`). The node keeps it to the handshake timeout: the
   TCP transport drops a closed connection from its pool and tells the node
-  nothing (`src/transport/tcp/mod.rs`, the receive loop's clean-up), and
+  nothing (`crates/fips/src/transport/tcp/mod.rs`, the receive loop's clean-up), and
   no other site gives a responder's leg up at a close. When this model
   wins the tie-break it moves onto its second dial's session, sends on
   UDP and closes the TCP connection; a joint node that reads that close
@@ -231,7 +231,7 @@ places where the joint world and the node differ, both outside this model:
   keeps the node's behaviour, and the comparison names the difference
   (`../shadow.rs`) or the finding tests show it. What ties it to the node
   now is a chain: `../joint/parity.rs` holds `master.rs` to
-  `../../parity.txt`, and the root crate's real-node parity run holds
+  `../../parity.txt`, and fips-mesh's real-node parity run holds
   `parity.txt` to the node. Until a decision on keeping `master.rs` is
   made, it changes only when that chain reds. The explorers that once ran
   it against the deployed model on every start were retired with this

@@ -289,7 +289,7 @@ mod surface {
         // ── Addressing: one connect per ToFipsAddr impl ───────────────────
         //
         // Eight impls, eight calls, and the mapping is the audit: `grep -n
-        // 'impl.*ToFipsAddr for' src/native/client/mod.rs` returns eight lines.
+        // 'impl.*ToFipsAddr for' crates/fips/src/native/client/mod.rs` returns eight lines.
         // A ninth would have to appear here and in the harness's expected count
         // before either could go green again, which is the intended friction.
         let addr = FipsAddr::new(key, 4807);

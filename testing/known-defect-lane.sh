@@ -145,9 +145,9 @@ while read -r want pin; do
         self_misses=$((self_misses + 1))
     fi
 done <<'PINCHECK'
-still-fails src/node/tests/settle/lane.rs:22
-problem     src/node/tests/settle/lane.rs:21
-problem     src/node/tests/settle/lane.rs:50
+still-fails crates/fips/src/node/tests/settle/lane.rs:22
+problem     crates/fips/src/node/tests/settle/lane.rs:21
+problem     crates/fips/src/node/tests/settle/lane.rs:50
 PINCHECK
 if [[ $self_misses -gt 0 ]]; then
     echo "known-defect-lane: lane self-check: $self_misses miss(es); the lane cannot tell a defect from a setup failure"

@@ -1,4 +1,4 @@
-# src/control/snapshots
+# crates/fips/src/control/snapshots
 
 Golden JSON fixtures for the control socket's reply schema, plus one
 request fixture. They catch accidental schema drift (a renamed, retyped

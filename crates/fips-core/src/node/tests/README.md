@@ -1,4 +1,4 @@
-# core/src/node/tests
+# crates/fips-core/src/node/tests
 
 Unit tests for the files one level up. They run on `testutil::TestClock`
 instants, so no test reads a clock or sleeps.

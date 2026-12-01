@@ -52,20 +52,72 @@ fn main() {
         println!("cargo:rustc-cfg=ble_available");
     }
 
+    // A lib test of the node (`node::tests::settle::explore`) checks its map
+    // of pinned defects against the repository's inventory of ignored tests,
+    // which the published crate does not carry. It compiles only under
+    // `fips_repo_inventory`, set by `repo_inventory`.
+    println!("cargo:rustc-check-cfg=cfg(fips_repo_inventory)");
+    repo_inventory();
+
     // CoreBluetooth is privacy-gated (TCC). A process that touches it without
     // an `NSBluetoothAlwaysUsageDescription` in its Info.plist is killed on
     // the spot, and a bare executable has no bundle to carry one — so embed
     // the plist in the binary's `__TEXT,__info_plist` section, where the OS
     // looks for an unbundled tool's.
     if target_os == "macos" {
-        let plist = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
-            .join("packaging/macos/Info.plist");
+        let plist =
+            std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("Info.plist");
         println!("cargo:rerun-if-changed={}", plist.display());
         println!(
             "cargo:rustc-link-arg-bin=fips=-Wl,-sectcreate,__TEXT,__info_plist,{}",
             plist.display()
         );
     }
+}
+
+/// Set `fips_repo_inventory` when this package is the repository's
+/// `crates/fips` and the repository's inventory of ignored tests,
+/// `testing/ignored-tests.txt` in the workspace two levels up, is present.
+///
+/// In the repository a missing inventory fails the build, so the test that
+/// reads it is never dropped without a word. The repository is recognised by
+/// the workspace manifest two levels up whose `crates/fips` is this
+/// directory: a published crate has no such workspace, and one unpacked
+/// beside another project's manifest (in a `vendor/` directory, say) is not
+/// that project's `crates/fips`. There the `cfg` stays unset and the test is
+/// absent.
+fn repo_inventory() {
+    let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let dir = Path::new(&manifest);
+    let Some(root) = dir.parent().and_then(Path::parent) else {
+        return;
+    };
+    let is_member = match (
+        std::fs::canonicalize(root.join("crates/fips")),
+        std::fs::canonicalize(dir),
+    ) {
+        (Ok(member), Ok(dir)) => member == dir,
+        _ => false,
+    };
+    if !root.join("Cargo.toml").is_file() || !is_member {
+        return;
+    }
+    let inventory = root.join("testing/ignored-tests.txt");
+    // Watched while missing too: cargo counts a missing path as changed, so
+    // the script reruns, and fails again, until the inventory is back.
+    rerun_if_changed(&inventory);
+    if !inventory.is_file() {
+        panic!(
+            "{} is missing: this is the repository's crates/fips (the workspace \
+             manifest is at {}), and a lib test of the node reads that inventory. \
+             Restore it rather than building without the test.",
+            inventory.display(),
+            root.join("Cargo.toml").display()
+        );
+    }
+    println!("cargo:rustc-cfg=fips_repo_inventory");
 }
 
 /// Run git in the package directory and return its trimmed output, or `None`
@@ -151,12 +203,21 @@ fn watch_head() {
 /// that directory is watched, when it is visible. A container that mounts a
 /// worktree without its git directory sees neither, and nothing is watched:
 /// git there cannot read a revision either. With no `.git` at all (a source
-/// tarball) there is no commit to track.
+/// tarball or a published crate) there is no commit to track.
+///
+/// The package sits below the checkout's top (in `crates/`), so `.git` is
+/// looked for in the package directory and each directory above it, and the
+/// nearest one is the checkout's.
 fn watch_dotgit() {
-    let Some(root) = std::env::var_os("CARGO_MANIFEST_DIR") else {
+    let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR") else {
         return;
     };
-    let root = Path::new(&root);
+    let Some(root) = Path::new(&manifest)
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+    else {
+        return;
+    };
     let dotgit = root.join(".git");
     if dotgit.is_dir() {
         rerun_if_changed(&dotgit);

@@ -1,4 +1,4 @@
-//! The scans that keep removed code out of the root crate: the deployed
+//! The scans that keep removed code out of fips-mesh: the deployed
 //! rekey shell code of both layers, once each layer's rekey machine replaced
 //! it, and the node's handling of the two cross-connection promotion results,
 //! once a promotion for a held identity became a refusal. The second is the
@@ -276,7 +276,9 @@ const PROMOTION: &[&str] = &["CrossConnectionWon", "CrossConnectionLost"];
 /// that stepped it, the protocol crate's handshake decisions it ran and the
 /// snapshots they read, the shell's replay, dampener and silent-session
 /// records the settlement core's gates replaced, and the names the install
-/// and the move had while the machine drove them.
+/// and the move had while the machine drove them. fips-core holds the same
+/// list for its own scan (`PEER_CONTROL` in its
+/// `proto::rekey::tests::survivors`); a change here is made there too.
 const MACHINE: &[&str] = &[
     "PeerMachine",
     "PeerEvent",
@@ -369,7 +371,7 @@ fn a_scanned_file_is_named_by_its_components_joined_with_a_forward_slash() {
 
 /// Every deployed rekey rule, predicate and transitional move the shells of
 /// either layer held stays deleted: the code of every non-test source file
-/// of the root crate is scanned for their names, and the link and session
+/// of fips-mesh is scanned for their names, and the link and session
 /// shells (the active peer and its machine, the session table, their
 /// handlers and the data plane) also for any policy value and the link
 /// core's snapshot. The planted lines show the scan finds each in code,
@@ -492,7 +494,7 @@ fn no_node_code_names_a_cross_connection_promotion_result_and_the_scan_finds_a_p
     );
 }
 
-/// Nothing a crossed dial's fix replaced is back in the root crate's code,
+/// Nothing a crossed dial's fix replaced is back in fips-mesh's code,
 /// and no waiver body is back in the settlement code. The planted lines show
 /// the scan finds each name in code, and not one named in a comment.
 #[test]
@@ -633,10 +635,11 @@ fn no_map_wrapper_opens_its_map_to_production_writes_and_the_scan_finds_a_plante
 }
 
 /// Nothing the peer control machine's deletion removed is back in the code
-/// of the node, the peer or the protocol crate. Each name is put back one at
-/// a time in a planted line, and the scan finds it in code and not in a
-/// comment. The transports' own `promote_connection` is another function and
-/// is not scanned.
+/// of the node or the peer. Each name is put back one at a time in a planted
+/// line, and the scan finds it in code and not in a comment. The transports'
+/// own `promote_connection` is another function and is not scanned. The
+/// protocol crate scans its own sources for the same names, so that each
+/// crate's tests read only that crate.
 #[test]
 fn no_name_of_the_deleted_peer_control_machine_survives_and_the_scan_finds_each_one_put_back() {
     for name in MACHINE {
@@ -651,9 +654,7 @@ fn no_name_of_the_deleted_peer_control_machine_survives_and_the_scan_finds_each_
         );
     }
 
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest.join("src");
-    let core = manifest.join("core").join("src");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&root.join("node"), &mut files);
     sources(&root.join("peer"), &mut files);
@@ -662,20 +663,12 @@ fn no_name_of_the_deleted_peer_control_machine_survives_and_the_scan_finds_each_
         let source = std::fs::read_to_string(path).expect("the source file reads");
         found.extend(uses(&label(&root, path), &source, MACHINE));
     }
-    let mut protocol = Vec::new();
-    sources(&core, &mut protocol);
-    for path in &protocol {
-        let source = std::fs::read_to_string(path).expect("the source file reads");
-        let file = format!("core/src/{}", label(&core, path));
-        found.extend(uses(&file, &source, MACHINE));
-    }
     assert!(
         found.is_empty(),
         "the peer control machine or a decider it ran is back: {found:?}"
     );
     // The scan reaches the handshake handlers, the dial, the handshake map
-    // and its entry, the executor, and the protocol crate's handshake and
-    // settlement code.
+    // and its entry, and the executor.
     for want in [
         "node/handlers/handshake.rs",
         "node/handlers/redial.rs",
@@ -686,11 +679,5 @@ fn no_name_of_the_deleted_peer_control_machine_survives_and_the_scan_finds_each_
         "peer/active.rs",
     ] {
         assert!(files.iter().any(|p| p.ends_with(want)), "{want} is scanned");
-    }
-    for want in ["proto/fmp/core.rs", "proto/settle/table.rs"] {
-        assert!(
-            protocol.iter().any(|p| p.ends_with(want)),
-            "core/src/{want} is scanned"
-        );
     }
 }

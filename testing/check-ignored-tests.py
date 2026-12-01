@@ -29,10 +29,12 @@ printed. Exit 2 = the check could not look (not in a work tree, no Rust
 sources found, the inventory unreadable); never treated as a pass.
 """
 
+import functools
 import pathlib
 import re
 import subprocess
 import sys
+import tomllib
 
 CLASSES = {"environment", "benchmark", "long-running", "helper", "known-defect"}
 INVENTORY = "testing/ignored-tests.txt"
@@ -42,9 +44,27 @@ REASON = re.compile(r'\bignore\s*=\s*"([^"]*)"')
 FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)")
 
 
-def crate_of(path):
-    """The package a source file belongs to."""
-    return "fips-core" if path.startswith("core/") else "fips-mesh"
+@functools.cache
+def package_at(manifest):
+    """The package name a Cargo.toml declares, or None for a manifest with no
+    [package] (the virtual workspace manifest) or one that does not read."""
+    try:
+        return tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["name"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return None
+
+
+def crate_of(root, path):
+    """The package a source file belongs to: the one whose manifest is nearest
+    above it, as cargo finds it. Read from the manifests rather than from
+    directory names, so a crate added under crates/ needs no change here."""
+    for parent in (root / path).parents:
+        name = package_at(parent / "Cargo.toml")
+        if name:
+            return name
+        if parent == root:
+            break
+    return "no package"
 
 
 def sites(root):
@@ -118,8 +138,8 @@ def main():
         number, klass, crate, test, path = row
         if klass not in CLASSES:
             problems.append(f"{INVENTORY}:{number}: unknown class {klass!r}")
-        if crate != crate_of(path):
-            problems.append(f"{INVENTORY}:{number}: {path} is in {crate_of(path)}, not {crate}")
+        if crate != crate_of(root, path):
+            problems.append(f"{INVENTORY}:{number}: {path} is in {crate_of(root, path)}, not {crate}")
 
     count = 0
     for path, line, name, reason in sites(root):

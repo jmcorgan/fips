@@ -1,4 +1,4 @@
-# core/src/proto/path/tests
+# crates/fips-core/src/proto/path/tests
 
 Unit tests for the files one level up. `mod.rs` is the module's own
 tests module, `proto::path::tests`, declared from the module root, and
@@ -463,10 +463,10 @@ module of that file, sees its private items and keeps its test names.
   path fails, the link goes to another Live path the pin names, not to
   a better-scoring one it does not name. The host's unpins, where the
   peer is replaced and the link kept, are tested at the node, in
-  `src/node/tests/peer_restart.rs` (a restart seen in a rekey) and
-  `src/node/tests/handshake.rs` (the answer to a second dial), and the
+  `crates/fips/src/node/tests/peer_restart.rs` (a restart seen in a rekey) and
+  `crates/fips/src/node/tests/handshake.rs` (the answer to a second dial), and the
   pin kept across a crossed handshake won on the tie-break in
-  `src/node/tests/crossed_dial.rs`.
+  `crates/fips/src/node/tests/crossed_dial.rs`.
 - `renew.rs`: a link started again at the pair it moved to
   (`proto::path::tests::renew::...`), as a won crossed handshake starts
   one, driven in the shell: renewed at the pair of a path it holds, the

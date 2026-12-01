@@ -58,7 +58,7 @@ run_case() {
         bad "$name: could not build its tree"
         return 0
     fi
-    python3 "$CHECK" --root "$tree" --exemptions "$tree/exemptions.toml" --survey \
+    python3 "$CHECK" --root "$tree" --crate . --exemptions "$tree/exemptions.toml" --survey \
         > "$WORK/$name.out" 2>&1
     rc=$?
     want="$(sed -n 's/^expect exit \([0-9]*\)$/\1/p' "$file")"

@@ -856,7 +856,7 @@ impl Handles {
         // [::1]:5354, which sidesteps a Linux IPV6_PKTINFO behaviour
         // where self-destined traffic to fips0's address is attributed
         // to fips0 in PKTINFO and gets silently dropped by the
-        // mesh-interface filter in src/ipv6tun/dns.rs.
+        // mesh-interface filter in crates/fips/src/ipv6tun/dns.rs.
         //
         // A non-loopback bind_addr such as "::" answers every host
         // that can reach it. On Linux, macOS and FreeBSD, with the
@@ -868,7 +868,7 @@ impl Handles {
         // queries by address instead: those addressed to the
         // node's mesh address on unix, and those from a remote
         // fd00::/8 source on Windows (`mesh_query` in
-        // src/ipv6tun/dns.rs).
+        // crates/fips/src/ipv6tun/dns.rs).
         // `IPV6_V6ONLY=0` is set explicitly so IPv4 clients on
         // 127.0.0.1 still reach us regardless of kernel sysctl
         // defaults — but only when bind is on a wildcard / IPv6 path.

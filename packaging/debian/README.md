@@ -2,7 +2,7 @@
 
 The Debian and Ubuntu `.deb`, built with cargo-deb. The package metadata
 and the list of installed files are not here: they are in
-`[package.metadata.deb]` in the root `Cargo.toml`, whose `assets` table
+`[package.metadata.deb]` in `crates/fips/Cargo.toml`, whose `assets` table
 names files in this directory and in `../common/`, and whose
 `maintainer-scripts` key points cargo-deb at this directory for the
 scripts named `preinst`, `postinst`, `prerm` and `postrm`. cargo-deb takes
@@ -54,7 +54,8 @@ which differ in binary path.
   `/usr/lib/tmpfiles.d/fips.conf`.
 - `copyright`: a DEP-5 copyright file. No build references it (searched
   for `debian/copyright` across the tree); cargo-deb writes the package's
-  copyright file from `copyright` and `license-file` in `Cargo.toml`.
+  copyright file from `copyright` and `license-file` in
+  `crates/fips/Cargo.toml`.
 
 ### Maintainer scripts
 
@@ -80,18 +81,18 @@ which differ in binary path.
 
 ## Rules for changing these files
 
-- A file added here is not packaged until `Cargo.toml` names it in
+- A file added here is not packaged until `crates/fips/Cargo.toml` names it in
   `assets`, and the `.rpm` and AUR packages pick up unit changes without
   any change of their own.
 - `fips.service` and `fips-gateway.service` must keep `RestartSteps=` and
   `RestartMaxDelaySec=` equal to their copies in `../systemd/`
-  (`src/packaging_tests.rs` reads every `.service` file in both
+  (`crates/repo-checks/src/tests/packaging.rs` reads every `.service` file in both
   directories). If `fips-firewall.service` stops running `/usr/sbin/nft`,
   revisit the `nftables` recommendation, which the same test ties to it.
 - `postrm` must remove every file `../common/fips-dns-setup` writes; the
   same test checks this. It cannot call `fips-dns-teardown`, which dpkg has
   already removed by then.
-- `Cargo.toml` sets no `systemd-units`, so cargo-deb generates no unit
+- `crates/fips/Cargo.toml` sets no `systemd-units`, so cargo-deb generates no unit
   handling: the scripts enable, start and stop the units themselves. The
   `#DEBHELPER#` line in each script is not replaced by cargo-deb 3.6.3, the
   version `Dockerfile.build` pins (seen in a test package), and is a

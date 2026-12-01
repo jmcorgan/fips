@@ -1,6 +1,6 @@
 # Tor transport tests
 
-Unit tests for files in `src/transport/tor/`, kept out of the source files.
+Unit tests for files in `crates/fips/src/transport/tor/`, kept out of the source files.
 Each file here is declared from its source file one level up with
 `#[path = "tests/<file>.rs"]`, so it stays a child module of that file and
 can reach its private items.

@@ -1,4 +1,4 @@
-# core/src/tests
+# crates/fips-core/src/tests
 
 Unit tests for the files at the crate root. This directory is not a module
 of its own: each file is attached from its source file with

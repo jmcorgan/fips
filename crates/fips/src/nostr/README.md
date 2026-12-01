@@ -1,4 +1,4 @@
-# src/nostr
+# crates/fips/src/nostr
 
 Nostr rendezvous: overlay adverts published to relays, traversal offers and
 answers carried as encrypted Nostr events, STUN for the reflexive address, UDP
@@ -11,7 +11,7 @@ which the node adopts as a UDP transport.
 The directory is being split into a machine and a shell.
 
 - `machine/` holds the decisions, with no I/O. It names no `std`, `tokio`,
-  `tracing` or `nostr_sdk` path and nothing in the root crate outside itself;
+  `tracing` or `nostr_sdk` path and nothing in fips-mesh outside itself;
   its README states the fence, and `testing/check-nostr-machine.py` holds it.
 - Every other file here is the shell: it owns the relay client, the sockets,
   the clocks, the random draws and the logging, calls into the machine, and

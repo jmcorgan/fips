@@ -1,4 +1,4 @@
-# src/utils
+# crates/fips/src/utils
 
 Shared infrastructure that belongs to no protocol layer: the session
 index allocator, the size-rolling log file, the system read of this
@@ -6,7 +6,7 @@ node's interface prefixes, and the Unix socket code every FIPS socket
 and control client goes through. The module is `crate::utils`, declared
 `pub` in `../lib.rs`.
 
-It mirrors `fips-core`'s `utils` module (`core/src/utils/`), which holds
+It mirrors `fips-core`'s `utils` module (`crates/fips-core/src/utils/`), which holds
 the pure value types. Where an item moved there, callers name it by its
 `fips_core::utils` path, and the file here adds only what needs the
 operating system: entropy, `getifaddrs`, logging or a socket.

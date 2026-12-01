@@ -36,7 +36,7 @@ before changing one.
 - `testing/check-nextest-flaky.sh` reads the `ci` profile's JUnit report on
   GitHub and annotates tests that passed only on retry; its fixtures are in
   `testing/nextest-flaky/`.
-- `WORKERS` in `core/src/testutil.rs`, the most threads the explorer's
+- `WORKERS` in `crates/fips-core/src/testutil.rs`, the most threads the explorer's
   runner uses at once, is the number this file declares in
   `threads-required`. The two change together.
 

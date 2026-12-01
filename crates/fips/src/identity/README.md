@@ -1,9 +1,9 @@
-# src/identity
+# crates/fips/src/identity
 
-The root crate's face of the identity types. The types themselves (the
+The fips-mesh crate's face of the identity types. The types themselves (the
 node identity and keypair, `NodeAddr`, `Ipv6Address`, `PeerIdentity`,
 the authentication challenge and response, and the npub and nsec
-encodings) live in `fips-core` (`core/src/identity/`, whose README
+encodings) live in `fips-core` (`crates/fips-core/src/identity/`, whose README
 explains how the identifiers derive from one key), and the rest of this
 crate and library users name them there, as `fips_core::identity::...`.
 This level binds the core's randomized types to the host's random source.
@@ -24,16 +24,16 @@ aliases at the crate root.
     and `../node/session/mod.rs` (`SessionRekey`, `SessionOutputs`,
     `SessionOutput`);
   - defines the aliases `Identity` (`Identity<OsEntropy>`) and
-    `AuthChallenge` (`AuthChallenge<OsEntropy>`), so root crate code
+    `AuthChallenge` (`AuthChallenge<OsEntropy>`), so fips-mesh code
     names them without a type parameter.
 
 ## Rules for this level
 
 - **No identity logic here.** Derivations, signing and encodings belong
-  in `core/src/identity/`; this file only binds.
-- **`OsEntropy` is the root crate's one entropy source for core types.**
+  in `crates/fips-core/src/identity/`; this file only binds.
+- **`OsEntropy` is fips-mesh's one entropy source for core types.**
   A core type that needs randomness takes an `EntropySource` parameter,
-  and the root crate fixes it to `OsEntropy` with an alias rather than
+  and fips-mesh fixes it to `OsEntropy` with an alias rather than
   drawing randomness of its own.
 - **No core type is re-exported here.** Each has one public home, its
   `fips_core::identity` path; a library user reaches it through the crate

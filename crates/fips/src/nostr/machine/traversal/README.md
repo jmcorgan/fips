@@ -1,4 +1,4 @@
-# src/nostr/machine/traversal
+# crates/fips/src/nostr/machine/traversal
 
 What the node remembers about traversal attempts, its own and its peers', and
 what it decides from that memory, including how many inbound signals it lets

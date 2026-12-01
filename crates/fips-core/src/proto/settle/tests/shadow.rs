@@ -165,7 +165,7 @@ pub enum Named {
     RekeyWithPeering,
     /// A frame under the session a rekey cut over from, still held for its
     /// drain, counted as heard, as the node touches the peer at a frame of
-    /// either slot (`src/node/dataplane/encrypted.rs:263-280` at
+    /// either slot (`crates/fips/src/node/dataplane/encrypted.rs:263-280` at
     /// `2ba790b2`); the model ignores it.
     HeardByPrevious,
     /// A msg1 from a pair the bundle holds proven, which the core and the

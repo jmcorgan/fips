@@ -452,14 +452,14 @@ impl<I: Instant, D: Default> PathSet<I, D> {
         }
     }
 
-    /// Mark the path at `index` Dead at `now`, for the root crate's tests
+    /// Mark the path at `index` Dead at `now`, for fips-mesh's tests
     /// that need a held path given up on.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn mark_dead(&mut self, index: usize, now: I) {
         self.transition(index, PathState::Dead, now);
     }
 
-    /// Leave the set with no active path, for the root crate's tests that
+    /// Leave the set with no active path, for fips-mesh's tests that
     /// need a lone path that is not active, which the machine never leaves
     /// past a step.
     #[cfg(any(test, feature = "test-hooks"))]

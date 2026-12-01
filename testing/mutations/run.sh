@@ -4,7 +4,7 @@
 # smallest change that fixes a known defect. manifest.txt names, for each
 # break, the tests it must turn red and the tests it must let pass.
 #
-# Every break is a switch: a variant of `Fault` in core/src/faults.rs,
+# Every break is a switch: a variant of `Fault` in crates/fips-core/src/faults.rs,
 # written in the code behind `node_fault!(Name)` and turned on for one
 # process by FIPS_NODE_FAULTS=<Name>. Every line runs against one build of
 # the tree as it stands, so the tree need not be clean.
@@ -26,7 +26,7 @@
 #      test is behind `ble_available` (BLE_ONLY below) are skipped, and their
 #      count printed. Where transport::ble:: tests are listed, a BLE line
 #      whose test does not resolve is a miss like any other. The tests only
-#      the root crate's `explorers` feature compiles (EXPLORER_ONLY below)
+#      fips-mesh's `explorers` feature compiles (EXPLORER_ONLY below)
 #      are skipped the same way, by module, when the build lists none of the
 #      module's tests: each skipped line's test must still be defined, as
 #      `fn <name>(`, in its module's file, so a misspelled or renamed name
@@ -68,7 +68,7 @@
 #                          executable exits 2. GitHub's test-mutations job
 #                          starts before its package exists and builds its own,
 #                          which the check treats the same.
-#   FIPS_MUTATION_EXPLORERS  1 to build the root crate's library tests with
+#   FIPS_MUTATION_EXPLORERS  1 to build fips-mesh's library tests with
 #                          its `explorers` feature and run every line; only
 #                          to build with it and run just the lines whose
 #                          test that feature compiles (EXPLORER_ONLY).
@@ -90,7 +90,7 @@ unset FIPS_NODE_FAULTS
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 MANIFEST="$SCRIPT_DIR/manifest.txt"
-FAULTS="$PROJECT_ROOT/core/src/faults.rs"
+FAULTS="$PROJECT_ROOT/crates/fips-core/src/faults.rs"
 INVENTORY="$PROJECT_ROOT/testing/ignored-tests.txt"
 LIMIT="${FIPS_MUTATION_TIMEOUT:-120}"
 ONLY="${FIPS_MUTATION_ONLY:-}"
@@ -123,8 +123,8 @@ SELF
 
 # The tests behind `ble_available`, skipped on a host that compiles no BLE
 # transport: a name ending in `::` is a module prefix, any other one test.
-# Each module is gated in its parent (src/node/tests/mod.rs,
-# src/transport/mod.rs, src/transport/tests/conformance/mod.rs) and the test
+# Each module is gated in its parent (crates/fips/src/node/tests/mod.rs,
+# crates/fips/src/transport/mod.rs, crates/fips/src/transport/tests/conformance/mod.rs) and the test
 # by its own attribute. A BLE line missing here reds on such a host, the
 # loud direction.
 BLE_ONLY=(
@@ -145,12 +145,12 @@ BLE_ONLY=(
     "node::tests::settle::crossing::a_reaped_ble_dial_leaves_the_channel_another_dial_in_flight_uses_with_multipath_on"
 )
 
-# The fips-mesh tests only the root crate's `explorers` feature compiles:
-# the module prefix (gated in src/node/tests/settle/explore/mod.rs), then
+# The fips-mesh tests only fips-mesh's `explorers` feature compiles:
+# the module prefix (gated in crates/fips/src/node/tests/settle/explore/mod.rs), then
 # the file that defines its tests.
 EXPLORER_ONLY=(
-    "node::tests::settle::explore::oracle:: src/node/tests/settle/explore/oracle.rs"
-    "node::tests::settle::explore::parity:: src/node/tests/settle/explore/parity.rs"
+    "node::tests::settle::explore::oracle:: crates/fips/src/node/tests/settle/explore/oracle.rs"
+    "node::tests::settle::explore::parity:: crates/fips/src/node/tests/settle/explore/parity.rs"
 )
 
 # The manifest's lines: break, expectation, crate, test, anchor.
@@ -180,7 +180,7 @@ in_list() {
 # The number of `node_fault!(<name>)` sites in the crates' Rust sources,
 # outside comment lines.
 sites() {
-    grep -rhE --include='*.rs' "node_fault!\\($1\\)" src core/src 2>/dev/null \
+    grep -rhE --include='*.rs' "node_fault!\\($1\\)" crates 2>/dev/null \
         | grep -cvE '^[[:space:]]*//'
     return 0
 }
@@ -306,7 +306,7 @@ else
 fi
 
 if [[ -n "$EXPLORERS" ]]; then
-    echo "mutation-lane: building the healthy tree, with the root crate's explorers"
+    echo "mutation-lane: building the healthy tree, with fips-mesh's explorers"
     test_bins fips-mesh/explorers || exit 2
 else
     echo "mutation-lane: building the healthy tree"

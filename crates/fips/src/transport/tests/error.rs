@@ -1,4 +1,4 @@
-//! Tests of `TransportError`'s unreachable class (`src/transport/mod.rs`):
+//! Tests of `TransportError`'s unreachable class (`crates/fips/src/transport/mod.rs`):
 //! which failures say the destination cannot be reached, and how a
 //! transport's send error keeps its text while taking that class.
 

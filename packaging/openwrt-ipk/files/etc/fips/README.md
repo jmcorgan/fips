@@ -40,8 +40,9 @@ YAML parser, so its layout matters as well as its content:
 
 ## Tests
 
-- `src/config/mod.rs` embeds this file with `include_str!` and parses it,
-  checking the Ethernet entries.
-- `src/packaging_tests.rs` checks that every cargo feature it names exists
-  and that it offers no `ble:` block.
+- `crates/repo-checks/src/tests/openwrt_config.rs` embeds this file with
+  `include_str!` and parses it as the daemon's configuration, checking the
+  Ethernet entries.
+- `crates/repo-checks/src/tests/packaging.rs` checks that every cargo
+  feature it names exists and that it offers no `ble:` block.
 - `testing/openwrt/scenarios.sh` runs the gateway init script against it.

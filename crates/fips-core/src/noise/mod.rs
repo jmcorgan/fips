@@ -6,8 +6,8 @@
 //! (`Fork`), so a message that fails to authenticate leaves the handshake as
 //! it was. Below the declarations are the fixed sizes of the AEAD tag, a
 //! public key, the startup epoch and the IK handshake messages, which the
-//! link-layer wire codec checks frames against. They are wire format. The
-//! root crate names these items by their paths here, and binds
+//! link-layer wire codec checks frames against. They are wire format.
+//! fips-mesh names these items by their paths here, and binds
 //! `HandshakeState` to the host's entropy source for its ephemeral keys as
 //! `fips::noise::HandshakeState`.
 

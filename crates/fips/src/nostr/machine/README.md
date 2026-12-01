@@ -1,8 +1,8 @@
-# src/nostr/machine
+# crates/fips/src/nostr/machine
 
 The Nostr rendezvous machine: the decisions of FRC-1601 (what to publish,
 what to accept, whom to punch, when to give up), with no I/O. The shell
-around it, the rest of `src/nostr/`, owns the relay client, the sockets, the
+around it, the rest of `crates/fips/src/nostr/`, owns the relay client, the sockets, the
 clocks, the random draws and the logging, and passes what it read in as
 arguments.
 
@@ -39,7 +39,7 @@ host, under the `#[cfg(test)]` the guard requires, and may use `std`.
 - A piece that needs something outside the fence stays in the shell, or is
   split so that the part needing it does: the guard has no exemption for a
   non-test file.
-- The shell keeps every path its callers use: `src/nostr/mod.rs` and the shell
+- The shell keeps every path its callers use: `crates/fips/src/nostr/mod.rs` and the shell
   files re-export a moved name rather than having callers change.
 - A clock reading arrives as an argument of a type bounded by
   `fips_core::time::Instant`; an error is this module's own, which the shell

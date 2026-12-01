@@ -1,6 +1,6 @@
 # UDP socket I/O tests
 
-Unit tests for files in `src/transport/udp/io/`. Each file here is the test
+Unit tests for files in `crates/fips/src/transport/udp/io/`. Each file here is the test
 module of the source file of the same name one level up, declared from that
 file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so it stays a
 child module of its source file and can reach that file's private items.

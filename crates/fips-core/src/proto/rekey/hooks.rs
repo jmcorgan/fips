@@ -1,4 +1,4 @@
-//! What the root crate's tests read from and do to a machine, and the
+//! What fips-mesh's tests read from and do to a machine, and the
 //! reader of source code both crates' tests use to keep deleted rekey rules
 //! out.
 //!
@@ -7,7 +7,7 @@
 //! key-epoch bit and the peer's startup epoch, start an own rekey without
 //! its trigger and offer an epoch to a worker pool started after promotion,
 //! to stand up the states a link reaches after time has passed or after a
-//! peer restart. The core's and the root crate's tests each scan their
+//! peer restart. The core's and fips-mesh's tests each scan their
 //! crate's code for the names of the deployed rekey rules of both layers
 //! through [`code_idents`], so the two read code the same way. None of
 //! these is reachable from `step`, and none exists outside test builds.
@@ -37,7 +37,7 @@ fn back<I: Instant>(at: I, age: Duration, what: &str) -> I {
     })
 }
 
-/// Inspection the root crate's session tests use.
+/// Inspection fips-mesh's session tests use.
 impl<P: Profile, C: Clock> Rekey<P, C> {
     /// Stop the time and message triggers from starting another rekey, as
     /// the largest thresholds a session can be configured with do. Only the

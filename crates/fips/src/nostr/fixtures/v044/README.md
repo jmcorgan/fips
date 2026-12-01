@@ -1,8 +1,8 @@
-# src/nostr/fixtures/v044
+# crates/fips/src/nostr/fixtures/v044
 
 Four events as the deployed nostr 0.44 code emits them, captured together on
 2026-11-12 from commit `fe43c61d` (the event builders factored out of the
-publish paths) by a generator then in `src/nostr/tests/fixtures.rs`. The
+publish paths) by a generator then in `crates/fips/src/nostr/tests/fixtures.rs`. The
 files are frozen: the code now builds its events on nostr 0.45, so nothing
 here can capture them again. The keys
 are those of FRC-1601 Appendix C.1: node A's secret key is `…0003` (test
@@ -28,7 +28,7 @@ byte. Every time inside an event or a signal body is derived from
 - `answer-wrap.json`: node B's wrap back to node A, carrying the accepting
   answer of FRC-1601 Section 5.3, likewise moved.
 
-The tests are in `src/nostr/tests/fixtures.rs`: each wrap opens with its
+The tests are in `crates/fips/src/nostr/tests/fixtures.rs`: each wrap opens with its
 recipient's key to the sender and the body above, the advert parses through
 `parse_overlay_advert_event` and the inbox list through `inbox_relays`, and
 today's builders, run again at the capture time, still emit the same kinds,

@@ -1,6 +1,6 @@
-# src/nostr/machine/event/tests
+# crates/fips/src/nostr/machine/event/tests
 
-Unit tests of `src/nostr/machine/event/`. Test files are not scanned by
+Unit tests of `crates/fips/src/nostr/machine/event/`. Test files are not scanned by
 `testing/check-nostr-machine.py`, so they may name `std`. The keys are those
 of FRC-1601 Appendix C.1, and the vectors are that appendix's, written out as
 literals so they do not follow a branch's own constants.
@@ -20,6 +20,6 @@ literals so they do not follow a branch's own constants.
   - `auth.rs`, of `auth.rs`: the authentication event passes nostr's NIP-42
     check, which refuses another relay or challenge.
   - `signal.rs`, of `signal.rs`: node B opens C.9's sample wrap to C.9's seal
-    and C.6's rumor (`src/nostr/fixtures/frc1601/c9.json`); a wrap with a
+    and C.6's rumor (`crates/fips/src/nostr/fixtures/frc1601/c9.json`); a wrap with a
     changed signature is refused by the signature check; the seal's backdate
     spans 0 to 172,799 s; and only the recipient's key opens a wrap.

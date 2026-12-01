@@ -1,4 +1,4 @@
-//! The nostr 0.44 events captured in `src/nostr/fixtures/v044/`: today's code
+//! The nostr 0.44 events captured in `crates/fips/src/nostr/fixtures/v044/`: today's code
 //! opens and parses each of them, and today's event builders still emit what
 //! they hold. The files are what a node running the deployed nostr 0.44 code
 //! sends, so they are frozen: no code on this branch can capture them again.

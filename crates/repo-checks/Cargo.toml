@@ -1,0 +1,16 @@
+[package]
+# Checks on the repository as a whole, run as this crate's unit tests: the
+# packaging files, the shipped configurations, and rules that span both
+# crates' sources. Never published, and no crate may depend on it. Named
+# `fips-*` like every workspace package, so GitHub CI's cache prune covers it.
+name = "fips-repo-checks"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+# The shipped OpenWrt configuration is parsed with fips-mesh's own `Config`,
+# through the library's public API.
+fips-mesh = { path = "../fips" }
+serde_yaml.workspace = true

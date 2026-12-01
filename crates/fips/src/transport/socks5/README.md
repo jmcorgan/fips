@@ -1,4 +1,4 @@
-# src/transport/socks5
+# crates/fips/src/transport/socks5
 
 The machinery the two SOCKS5-proxied transports, Tor (`../tor/`) and Nym
 (`../nym/`), share: the dialer that opens a connection through a local

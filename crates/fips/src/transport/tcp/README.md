@@ -1,4 +1,4 @@
-# src/transport/tcp
+# crates/fips/src/transport/tcp
 
 The TCP transport. It carries FIPS datagrams over TCP, for networks that
 pass TCP (port 443, say) and block UDP. Unlike UDP, each peer has its own
@@ -10,11 +10,11 @@ own; the receiver recovers boundaries from the 4-byte FMP prefix through
 node's link measurement sees and its parent selection prices.
 
 The module is `transport::tcp`. The node builds one `TcpTransport` per
-`transports.tcp` entry in `create_transports` (`src/node/mod.rs`), giving
+`transports.tcp` entry in `create_transports` (`crates/fips/src/node/mod.rs`), giving
 it the node-wide `node.limits.max_connections` and an inbound idle
 deadline derived from its link-liveness timers, and drives it through
 `TransportHandle::Tcp` in `../mod.rs`. `TcpConfig` is in
-`src/config/transport.rs`. The Tor transport (`../tor/`) follows the same
+`crates/fips/src/config/transport.rs`. The Tor transport (`../tor/`) follows the same
 pool, accept and deadline pattern, and `../socks5/` mirrors the queue
 depths set here.
 

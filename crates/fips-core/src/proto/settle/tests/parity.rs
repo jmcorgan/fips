@@ -292,7 +292,7 @@ fn a_core_line_names_a_listed_cause() {
 }
 
 /// `NAMED_STARTS` is the numbers of the named starts the settlement tests
-/// define, each once and in order, so the root crate's map of the starts it
+/// define, each once and in order, so fips-mesh's map of the starts it
 /// runs reads the list the core has.
 #[test]
 fn the_named_start_numbers_are_the_settlement_tests_starts() {

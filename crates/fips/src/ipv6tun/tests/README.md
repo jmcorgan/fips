@@ -1,6 +1,6 @@
-# `src/ipv6tun/tests/`
+# `crates/fips/src/ipv6tun/tests/`
 
-Unit tests for files in `src/ipv6tun/` that keep their tests outside the source
+Unit tests for files in `crates/fips/src/ipv6tun/` that keep their tests outside the source
 file. Most files here are a child module of the source file they test,
 declared from that file as
 `#[cfg(test)] #[path = "tests/<file>.rs"] mod <name>;`, so they can reach the
@@ -317,7 +317,7 @@ The others:
 
 ## Rules
 
-- Older tests in `src/ipv6tun/` stay in their source files' inline `mod tests`
+- Older tests in `crates/fips/src/ipv6tun/` stay in their source files' inline `mod tests`
   blocks; new tests go here. A file that already has an inline `tests` module
   declares its file here under a different module name.
 - The network-namespace tests, and the macOS and FreeBSD tests that change
@@ -333,7 +333,7 @@ The others:
   namespace harness (`ForgedSourceNetns`) with the inline tests in
   `../dns.rs`, which exposes it as `pub(super)`. The generic parts, running a
   setup command (`testutil::run_ok`) and running code inside a named namespace
-  (`testutil::in_netns`), are crate-wide in `src/testutil.rs` for any
+  (`testutil::in_netns`), are crate-wide in `crates/fips/src/testutil.rs` for any
   namespace test.
 - `TunDevice::create` makes its device, and reads links, in the calling
   thread's network namespace, so the TUN tests run it inside

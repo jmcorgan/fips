@@ -73,9 +73,9 @@ impl IndexLease {
         self.index
     }
 
-    /// A lease on `index` that no allocator handed out, for a test of the
-    /// root crate that stands up a link with a known index. Built only for
-    /// tests and behind `test-hooks`, which the root crate enables from its
+    /// A lease on `index` that no allocator handed out, for a test of
+    /// fips-mesh that stands up a link with a known index. Built only for
+    /// tests and behind `test-hooks`, which fips-mesh enables from its
     /// dev-dependencies only, so no production build can make a lease
     /// except through [`allocate`].
     #[cfg(any(test, feature = "test-hooks"))]

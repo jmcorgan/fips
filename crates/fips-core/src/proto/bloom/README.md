@@ -1,9 +1,9 @@
-# core/src/proto/bloom
+# crates/fips-core/src/proto/bloom
 
 Reachability bloom filters. Each node keeps a filter per peer saying
 which destinations are reachable through that peer, merges them into
 the filter it announces, and routes with them before it knows a
-destination's coordinates. The root crate's tree and bloom handlers
+destination's coordinates. The fips-mesh crate's tree and bloom handlers
 decode announcements, call `BloomState`, and send what it returns.
 
 ## Files
@@ -38,7 +38,7 @@ to the newest place rather than keeping it twice. `last_sent_filter`
 returns the newest, and every reader that wants "what the peer was last
 sent" (change detection, the announce delivery record, the control API
 and the status snapshot) reads only that. `sent_history` returns all of
-them, newest first, and only the root crate's child echo check reads it.
+them, newest first, and only fips-mesh's child echo check reads it.
 `forget_sent` (the peer restarted) and `remove_peer_state` (the peer was
 removed) clear the whole history, so it is cleared wherever the newest
 filter is, and by no other path.
@@ -58,7 +58,7 @@ probability `p`; across the history the chance is at most `4p` (union
 bound). Exact hypergeometric tails at the default threshold 0.8, for
 the 8192-bit filter:
 
-- At the fills of the root crate's healthy-path test (a child's honest
+- At the fills of fips-mesh's healthy-path test (a child's honest
   subtree of 650 entries, 2696 set bits, fill 0.329, bound 0.866): against
   a sent filter of 4479 set bits the bound needs 3879 shared bits, more
   than the child's filter has, so `p` is 0; against one of 2700 set bits

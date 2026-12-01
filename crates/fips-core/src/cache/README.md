@@ -1,4 +1,4 @@
-# core/src/cache
+# crates/fips-core/src/cache
 
 The coordinate cache: a map from node address to tree coordinates, so a
 data packet can be routed without carrying its destination's
@@ -6,7 +6,7 @@ coordinates. Session setup and discovery fill it; the forwarding path
 reads it for each routed packet, and session and probe handling read it
 too.
 
-The root crate names the cache through a type alias in `src/cache.rs`,
+The fips-mesh crate names the cache through a type alias in `crates/fips/src/cache.rs`,
 `fips::cache::CoordCache = fips_core::cache::CoordCache<OsEntropy, HostInstant>`,
 and names the other types here by their `fips_core::cache` paths; it does
 not re-export them.
@@ -36,19 +36,19 @@ not re-export them.
   it could predict would let it steer where entries land. Iteration
   order is random per process as a result, and two things follow it:
   which of several equally eligible entries eviction picks, and the row
-  order of the cache snapshot the root crate reports. Neither may come
+  order of the cache snapshot fips-mesh reports. Neither may come
   to depend on address order.
 - **Test hooks.** `eviction_examined`, `segment_of`, `probation_len` and
   `stored_addrs` let tests measure eviction work and read where entries
   are. They are gated `#[cfg(any(test, feature = "test-hooks"))]`, since
-  the root crate's node tests read them.
+  fips-mesh's node tests read them.
 - **Time is an argument.** `CoordCache<E, I>` and `CacheEntry<I>` hold
   instants of the host's monotonic clock, of type `I`
   (`time::Instant`), and every method that needs the time takes
   `now: I`; nothing here reads a clock. Durations (the TTL, ages) are
   milliseconds, and an expiry is built with `time::deadline`, so it
   never overflows. A hint has no verification window
-  (`verified_until()` is `None`). The root crate binds `I` to
+  (`verified_until()` is `None`). The fips-mesh crate binds `I` to
   `HostInstant`, so a step of the system clock neither expires an entry
   nor extends one.
 - **A hint never displaces a live verified entry.** A coordinate copied

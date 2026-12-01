@@ -1,4 +1,4 @@
-# src/peer
+# crates/fips/src/peer
 
 What the node holds about each peer: the entry for a handshake in flight,
 before the peer's identity is verified, and the active peer, after the

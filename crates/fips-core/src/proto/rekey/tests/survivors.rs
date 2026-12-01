@@ -1,5 +1,6 @@
-//! The scan that keeps the deployed rekey code of both layers out of the
-//! core once the rekey machine replaced it.
+//! The scans that keep removed code out of the core: the deployed rekey code
+//! of both layers, which the rekey machine replaced, and the peer control
+//! machine, which the settlement core replaced.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -138,6 +139,43 @@ const FMP: &[&str] = &["Drain"];
 /// so they cannot come back under it.
 const MACHINE: &[&str] = &["deployed", "age_floors", "msg1_end", "mark_setup"];
 
+/// Names of the peer control machine and what it alone reached, deleted
+/// once the settlement core decided every handshake: the machine, its
+/// events and actions with their executor and the context it ran with, its
+/// teardown and promotion actions, its map, the effects and the observation
+/// that stepped it, the handshake decisions of this crate it ran and the
+/// snapshots they read, the shell's replay, dampener and silent-session
+/// records the settlement core's gates replaced, and the names the install
+/// and the move had while the machine drove them. fips-mesh holds the same
+/// list for its scan of its node and peer code (`MACHINE` in its
+/// `node::tests::survivors`); a change here is made there too.
+const PEER_CONTROL: &[&str] = &[
+    "PeerMachine",
+    "PeerEvent",
+    "PeerAction",
+    "PeerActionCtx",
+    "InvalidateSendState",
+    "PromoteToActive",
+    "MachineMap",
+    "MachineResolved",
+    "MachineCrossed",
+    "CrossConnOutcome",
+    "observe_cross_conn_resolved",
+    "advance_peer_machine",
+    "execute_peer_actions",
+    "establish_inbound",
+    "establish_outbound",
+    "EstablishSnapshot",
+    "OutboundSnapshot",
+    "InboundDecision",
+    "OutboundDecision",
+    "ReplayedMsg1s",
+    "restart_dampener",
+    "silent_sessions",
+    "promote_connection",
+    "move_session",
+];
+
 /// Every non-test `.rs` file under `dir`, recursively. Test files (a
 /// `tests` directory, or a file named `tests.rs` or ending `_tests.rs`)
 /// are left out: they may name the deployed code they model.
@@ -253,6 +291,45 @@ fn no_deployed_rekey_rule_of_either_layer_survives_in_the_core_and_the_scan_find
         "proto/rekey/access.rs",
         "proto/rekey/params.rs",
     ] {
+        assert!(files.iter().any(|p| p.ends_with(want)), "{want} is scanned");
+    }
+}
+
+/// Nothing the peer control machine's deletion removed is back in the code
+/// of this crate: every non-test source file is scanned for its names. Each
+/// name is put back one at a time in a planted line, and the scan finds it
+/// in code and not in a comment.
+#[test]
+fn no_name_of_the_deleted_peer_control_machine_survives_in_the_core_and_the_scan_finds_each_one_put_back()
+ {
+    for name in PEER_CONTROL {
+        let planted = alloc::format!(
+            "    // {name} once decided a handshake here.\n\
+             \x20   let _ = {name}(node, link);\n"
+        );
+        assert_eq!(
+            uses("planted.rs", &planted, PEER_CONTROL),
+            [alloc::format!("planted.rs:2: {name}")],
+            "defect: the scan does not find {name} put back in code, or finds it in a comment"
+        );
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    let mut found = Vec::new();
+    for path in &files {
+        let source = std::fs::read_to_string(path).expect("the source file reads");
+        let file = path.strip_prefix(&root).unwrap().to_string_lossy();
+        found.extend(uses(&file, &source, PEER_CONTROL));
+    }
+    assert!(
+        found.is_empty(),
+        "the peer control machine or a decider it ran is back in the core: {found:?}"
+    );
+    // The scan reaches the link core's handshake code and the settlement
+    // core's table.
+    for want in ["proto/fmp/core.rs", "proto/settle/table.rs"] {
         assert!(files.iter().any(|p| p.ends_with(want)), "{want} is scanned");
     }
 }

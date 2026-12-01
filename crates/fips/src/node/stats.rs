@@ -274,7 +274,7 @@ impl HandshakeStats {
 /// MMP link-layer rejection statistics.
 ///
 /// Covers the receive-path silent-rejection sites in
-/// `src/node/handlers/mmp.rs::handle_sender_report` and
+/// `crates/fips/src/node/handlers/mmp.rs::handle_sender_report` and
 /// `handle_receiver_report`. Each counter increments once per
 /// dropped inbound report; the WARN/DEBUG log line at the site is
 /// preserved alongside the counter bump.

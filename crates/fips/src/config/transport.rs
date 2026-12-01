@@ -167,7 +167,7 @@ pub struct UdpConfig {
     /// peer-side configurations gives a "client" posture: this node
     /// initiates outbound links but refuses inbound handshakes from
     /// unfamiliar addresses. The Node-level gate at
-    /// `src/node/handlers/handshake.rs` carves out msg1 from peers
+    /// `crates/fips/src/node/handlers/handshake.rs` carves out msg1 from peers
     /// already established on this transport (so rekey continues to
     /// work).
     #[serde(default, skip_serializing_if = "Option::is_none")]

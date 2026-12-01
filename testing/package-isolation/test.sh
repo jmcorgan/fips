@@ -23,7 +23,7 @@
 # Each tree is marked before anything is built, so its files are older than
 # any build: `fips --version` gains a line `isolation: root-N core-N`, where
 # core-N is a constant added to the fips-core member (or `-` on a tree with no
-# core/ member). A package carrying the other tree's mark was built, in whole
+# crates/fips-core/ member). A package carrying the other tree's mark was built, in whole
 # or in part, from the other tree.
 #
 # Scenarios, each with a fresh target volume: tree 1 then tree 2; tree 2 then
@@ -168,16 +168,16 @@ install_scripts() {
 # mark_tree TREE N: add the isolation line to --version, and the core mark.
 mark_tree() {
     local tree=$1 n=$2 slot='"-"'
-    if [ -f "$tree/core/src/lib.rs" ]; then
+    if [ -f "$tree/crates/fips-core/src/lib.rs" ]; then
         printf '\n/// Which tree this crate was compiled from (package isolation test).\npub const ISOLATION_PROBE: &str = "core-%s";\n' "$n" \
-            >>"$tree/core/src/lib.rs"
+            >>"$tree/crates/fips-core/src/lib.rs"
         slot='fips_core::ISOLATION_PROBE'
     fi
     # shellcheck disable=SC2016  # Rust source, not shell
     sed -i "s|format!(\"{}\\\\ntarget: {TARGET}\", \\*SHORT_VERSION)|format!(\"{}\\\\ntarget: {TARGET}\\\\nisolation: root-$n {}\", *SHORT_VERSION, $slot)|" \
-        "$tree/src/version.rs"
-    grep -qF "isolation: root-$n {}" "$tree/src/version.rs" \
-        || die "could not mark the tree: $tree/src/version.rs has no LONG_VERSION format line to extend"
+        "$tree/crates/fips/src/version.rs"
+    grep -qF "isolation: root-$n {}" "$tree/crates/fips/src/version.rs" \
+        || die "could not mark the tree: $tree/crates/fips/src/version.rs has no LONG_VERSION format line to extend"
     return 0
 }
 
@@ -186,7 +186,7 @@ install_scripts "$T2"
 mark_tree "$T1" 1
 mark_tree "$T2" 2
 EXPECT_CORE=("" "core-1" "core-2")
-[ -f "$T1/core/src/lib.rs" ] || EXPECT_CORE=("" "-" "-")
+[ -f "$T1/crates/fips-core/src/lib.rs" ] || EXPECT_CORE=("" "-" "-")
 
 IMAGE_TAG=$(bash "$T1/packaging/debian/build-deb-container.sh" --print-image-tag) \
     || die "could not read the build image tag"

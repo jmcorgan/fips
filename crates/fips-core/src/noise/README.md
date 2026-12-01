@@ -1,4 +1,4 @@
-# core/src/noise
+# crates/fips-core/src/noise
 
 The Noise Protocol Framework as FIPS uses it, over secp256k1: the IK
 handshake that authenticates a link (FMP), the XK handshake that opens
@@ -7,14 +7,14 @@ replay window, and the ChaCha20-Poly1305 AEAD they seal and open with.
 The link-layer wire codec in `proto/fmp/wire.rs` checks frame lengths
 against the sizes here.
 
-The root crate names the session, replay and cipher-state items and the
+The fips-mesh crate names the session, replay and cipher-state items and the
 sizes by their `fips_core::noise` paths; it re-exports none of them. Root
 code meets `AeadKey` only as the type the sessions' key hand-outs
 return, and in the compile-time tie that pins that type to `ring`.
 `HandshakeState` takes the host's entropy source as a type parameter, for
-its ephemeral keys; the root fixes it with the alias
+its ephemeral keys; fips-mesh fixes it with the alias
 `fips::noise::HandshakeState = HandshakeState<OsEntropy>` in
-`src/noise.rs`. The root also reaches `take_cleared` and
+`crates/fips/src/noise.rs`. fips-mesh also reaches `take_cleared` and
 `clear_slot` (hidden from the docs here), `seal`, with which its session
 send paths seal a frame on a counter and key the session's rekey machine
 reserved, and, from its tests only, `open` and `dh_ops`, which are
@@ -48,8 +48,8 @@ behind the `test-hooks` feature.
   handshake immutably and returns the fork the read advanced.
 - `session.rs`: `NoiseSession`, the two cipher states and the replay
   window of a completed handshake, and the key hand-outs
-  (`send_cipher_clone`, `recv_cipher_clone`) and counter calls the
-  root crate's encrypt and decrypt workers use. `open_unmarked`
+  (`send_cipher_clone`, `recv_cipher_clone`) and counter calls
+  fips-mesh's encrypt and decrypt workers use. `open_unmarked`
   authenticates a frame without touching the window, for the rekey
   machine, which checks the window, opens, and marks the counter only
   once it has decided to accept the frame.
@@ -65,7 +65,7 @@ behind the `test-hooks` feature.
 ## Choosing the AEAD backend
 
 The backend is chosen by feature, not by target, since this crate has
-no target `cfg`. The root crate's `fips-core` line enables `ring`, so
+no target `cfg`. The fips-mesh crate's `fips-core` line enables `ring`, so
 every hosted build seals and opens with `ring`'s assembly. A build of
 this crate alone (`cargo build -p fips-core`, the bare-metal build,
 firmware) has no `ring` and uses RustCrypto, which builds for any
@@ -74,7 +74,7 @@ always a dependency, so the cross-backend tests can run in any build
 that has `ring` on. When both are present `ring` wins, which keeps the
 features additive.
 
-The root's `src/noise.rs` holds a compile-time tie: a function from
+fips-mesh's `crates/fips/src/noise.rs` holds a compile-time tie: a function from
 `AeadKey` to `ring::aead::LessSafeKey`, which fails to compile if the
 root's `fips-core` line loses the `ring` feature. On Unix the workers'
 use of the handed-out keys would fail too; on Windows, where those
@@ -113,7 +113,7 @@ paths are not built, the tie is the check that keeps the daemon on
 - **The small per-packet calls are `#[inline]`**: `NoiseSession`'s
   `take_send_counter`, `current_send_counter`, `check_replay`,
   `accept_replay` and `highest_received_counter`, and `ReplayWindow`'s
-  `check`, `accept` and `highest`. The root crate calls them per packet
+  `check`, `accept` and `highest`. The fips-mesh crate calls them per packet
   across the crate boundary. Measured on the release daemon, the leaf
   calls inline across it without the attribute; `ReplayWindow::accept`
   is the one whose code the attribute changes, inlined into the daemon
@@ -123,7 +123,7 @@ paths are not built, the tie is the check that keeps the daemon on
   (`send_cipher_clone`, `recv_cipher_clone`, `CipherState::cipher_clone`).
   It clones and returns the cached keyed cipher. Inlining it into the
   root measured slower on the `handout/send_cipher_clone` row of
-  `benches/noise_aead.rs`, but that was measured when the hand-out
+  `crates/fips/benches/noise_aead.rs`, but that was measured when the hand-out
   rebuilt the cipher from retained key bytes, and has not been measured
   again since. Against that rebuilding hand-out, the clone measured
   29.2 ns to 28.2 ns on the hand-out row (median of five interleaved

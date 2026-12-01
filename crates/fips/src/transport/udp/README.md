@@ -1,21 +1,21 @@
-# src/transport/udp
+# crates/fips/src/transport/udp
 
 The UDP transport: one socket per configured instance serves every peer,
 and a link on it is the pair (transport id, remote address). The module is
 `transport::udp`; the node builds one `UdpTransport` per `transports.udp`
-entry in `create_transports` (`src/node/mod.rs`) and drives it through
+entry in `create_transports` (`crates/fips/src/node/mod.rs`) and drives it through
 `TransportHandle::Udp` in `../mod.rs`. Received datagrams go to the node as
 `ReceivedPacket`s on the shared packet channel; sends come back through
 `send_async`. The configuration type, `UdpConfig`, is in
-`src/config/transport.rs`.
+`crates/fips/src/config/transport.rs`.
 
 Parts of the node reach past the handle into this transport. Its
 off-task send paths take a clone of the socket (`async_socket()`) and
 resolve addresses through `resolve_for_off_task()`
-(`src/node/mod.rs`, `src/node/handlers/session.rs`,
-`src/node/dataplane/connected_udp.rs`); the node lifecycle hands a NAT
-traversal socket to `adopt_socket_async` (`src/node/lifecycle/mod.rs`);
-and the path intake reads `interface()` (`src/node/handlers/path_intake.rs`).
+(`crates/fips/src/node/mod.rs`, `crates/fips/src/node/handlers/session.rs`,
+`crates/fips/src/node/dataplane/connected_udp.rs`); the node lifecycle hands a NAT
+traversal socket to `adopt_socket_async` (`crates/fips/src/node/lifecycle/mod.rs`);
+and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_intake.rs`).
 
 ## Files
 

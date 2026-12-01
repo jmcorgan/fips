@@ -1,0 +1,68 @@
+# The FIPS workspace. Its crates live under crates/: fips-mesh (the daemon,
+# the control tools and the `fips` library) in crates/fips, and the protocol
+# core in crates/fips-core. Repository-wide material (docs, packaging, the
+# test harness) stays at the top level.
+#
+# [workspace.package] stays first in this file, with its version line first:
+# the packaging scripts and workflows read the release version from the first
+# version key here, and the Windows scripts take the first such line anywhere
+# in the file, so nothing above it may hold one, comments included.
+[workspace.package]
+version = "0.6.0-dev"
+edition = "2024"
+license = "MIT"
+authors = ["Johnathan Corgan <johnathan@corganlabs.com>"]
+repository = "https://github.com/jmcorgan/fips"
+homepage = "https://fips.network"
+
+# Every directory under crates/ is a member and a default member, so a new
+# crate needs no edit here, and the bare `cargo build`, `cargo clippy` and
+# `cargo test` cover them all. A virtual manifest takes no resolver from an
+# edition, so it is named.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/*"]
+
+# Dependencies more than one crate takes, aligned here. Every entry that has
+# default features turns them off, because a member cannot turn off defaults
+# the workspace leaves on, and fips-core builds without std. A member that
+# wants the defaults inherits with `default-features = true`; one that forgets
+# builds in the workspace (fips-mesh turns them on for everyone) but not alone,
+# which the per-member check in local CI and GitHub CI catches.
+[workspace.dependencies]
+fips-core = { path = "crates/fips-core" }
+secp256k1 = { version = "0.30", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+hmac = { version = "0.13", default-features = false }
+zeroize = { version = "1.9", default-features = false }
+thiserror = { version = "2.0", default-features = false }
+serde = { version = "1.0", default-features = false }
+hex = { version = "0.4", default-features = false }
+ring = { version = "0.17", default-features = false }
+rand = "0.10.1"
+serde_yaml = "0.9"
+serde_json = "1.0"
+
+# Profiles are read from this manifest only, whichever crate is built.
+
+# fips-core's rekey simulations and model runs are CPU-bound and run more than
+# twice as fast optimized. Only the core is optimized; overflow
+# checks and debug assertions stay on, as in every dev and test build.
+[profile.dev.package.fips-core]
+opt-level = 2
+
+# The integration test images' binaries: the release settings, built in
+# target/integration with the test-overrides feature (testing/scripts/build.sh,
+# testing/ci-local.sh, GitHub CI's build job). Its own directory keeps a
+# test-overrides binary out of target/release, which the packaging scripts read.
+[profile.integration]
+inherits = "release"
+
+# The chaos break image's binary (testing/chaos/agreement-break.sh): the
+# integration settings, built with `test-overrides,test-hooks`. Its own
+# directory, target/chaos-break, keeps that binary from replacing the
+# integration build's target/integration/fips, which every other suite's image
+# is made from.
+[profile.chaos-break]
+inherits = "integration"

@@ -1,4 +1,4 @@
-# src/native/client
+# crates/fips/src/native/client
 
 The blocking client for the native datagram API, shaped like `std::net`.
 An external program links this crate and uses `FipsStream` and
@@ -13,7 +13,7 @@ hand-off). This client reuses two of the parent's files directly: the
 blocking `fdpass::recv` to read a reply with its descriptor, and the
 flow socket helpers in `seqpacket` (`peer_gone_as_epipe`,
 `bytes_queued`). The example programs
-`examples/native-echo.rs` and `examples/native-surface.rs` are built on
+`crates/fips/examples/native-echo.rs` and `crates/fips/examples/native-surface.rs` are built on
 this module, and `testing/native-api/` runs them against a live daemon.
 
 ## Files

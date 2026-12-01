@@ -1,4 +1,4 @@
-# core/src/time
+# crates/fips-core/src/time
 
 How the core takes time from its host. The core never reads a clock: a
 type that measures time takes the host's clock as a type parameter and
@@ -30,8 +30,8 @@ clock and passes them in. This is the time counterpart of
 
 A type that measures time is generic over `C: Clock`, holds
 `PhantomData<fn() -> C>` if it stores no instant, and its methods take
-`now: C::Instant`. It uses only the trait's methods on instants. The
-root crate fixes `C` with an alias over its `HostClock`; the core's
+`now: C::Instant`. It uses only the trait's methods on instants.
+fips-mesh fixes `C` with an alias over its `HostClock`; the core's
 tests use `testutil::TestClock`.
 
 A type that only holds the instants it is handed, never the clock, is
@@ -43,7 +43,7 @@ same way, as rekey's `Ladder<I>`, `SetupFacts<I>` and `Carry<I>`,
 `proto::fsp::quorum::LinkQuorum<I>` and the lookup state
 (`proto::lookup::Lookup<I>` and the backoff and forward limiter it holds)
 are.
-The root crate fixes `I` with an alias over its `HostClock`'s instant;
+The fips-mesh crate fixes `I` with an alias over its `HostClock`'s instant;
 the core's tests use `testutil::TestInstant`.
 
 A limiter is a type that measures time, and a standalone one takes
@@ -53,7 +53,7 @@ become generic over a clock that nothing in it reads: the routing-error
 limiter is the field of `Router<I>`, whose error synthesis feeds one
 `now` to the limiter and to the view's cached coordinates, and the lookup
 backoff and forward limiter are fields of `Lookup<I>`. Both forms
-read one clock in the root crate, since `HostClock`'s instant is
+read one clock in fips-mesh, since `HostClock`'s instant is
 `HostInstant`.
 
 ## Invariants

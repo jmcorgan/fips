@@ -1,8 +1,8 @@
-# core/src/node
+# crates/fips-core/src/node
 
 Node-level bookkeeping that is not a protocol layer: the rate limiters
 the node applies before expensive work, and the time-series history of
-its statistics. The name mirrors the root crate's `src/node/`, where
+its statistics. The name mirrors fips-mesh's `crates/fips/src/node/`, where
 these files came from and where the node state machine still lives; it
 is the home that state machine moves into later.
 
@@ -24,11 +24,11 @@ is the home that state machine moves into later.
   `null`. Peers silent for `PEER_EVICTION_SECS` are dropped.
 - `tests/`: the unit tests. Its own README describes them.
 
-## How the root crate uses it
+## How fips-mesh uses it
 
-The root binds the clock-generic types to its `HostClock` with
-crate-private type aliases in `src/node/rate_limit.rs` and
-`src/node/stats_history.rs`, and names the rest by their `fips_core::node`
+fips-mesh binds the clock-generic types to its `HostClock` with
+crate-private type aliases in `crates/fips/src/node/rate_limit.rs` and
+`crates/fips/src/node/stats_history.rs`, and names the rest by their `fips_core::node`
 paths. The callers read the host clock and pass the instant in.
 
 ## Invariants
@@ -43,6 +43,6 @@ paths. The callers read the host clock and pass the instant in.
   peers, bounded by the peer table and touched per handshake, per setup
   message or per tick, not per data packet. Iteration is sorted by
   `NodeAddr`.
-- **Test-only accessors the root's tests use** are gated
+- **Test-only accessors fips-mesh's tests use** are gated
   `#[cfg(any(test, feature = "test-hooks"))]`; the rest stay
   `#[cfg(test)]`.

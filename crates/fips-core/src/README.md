@@ -1,7 +1,7 @@
-# core/src
+# crates/fips-core/src
 
 The source of the `fips-core` crate. The crate's purpose and the rules
-its code follows are in `core/README.md`, one level up; read that before
+its code follows are in `crates/fips-core/README.md`, one level up; read that before
 changing anything here.
 
 ## What is here
@@ -18,10 +18,10 @@ changing anything here.
   (`testing/mutations/`). Each puts back one break behind a
   `node_fault!(Name)` condition, read once per process from
   `FIPS_NODE_FAULTS`. Compiled for tests and under the `test-hooks`
-  feature only, and hidden from the documentation. The root crate turns
+  feature only, and hidden from the documentation. The fips-mesh crate turns
   that feature on from its dev-dependencies and from its own `test-hooks`
   feature, which builds the chaos break image: the one binary whose
-  switches, the root's sites included, can be set, and which logs
+  switches, fips-mesh's sites included, can be set, and which logs
   `Test hooks compiled in` when its node starts.
 - `identity/`: node and peer identity types and their encodings. Its own
   README describes it.
@@ -32,7 +32,7 @@ changing anything here.
   window, the cipher state and the AEAD under it, and the fixed sizes of
   the handshake messages. Its own README describes it.
 - `proto/`: the protocol: wire codecs and sans-IO state machines for
-  every layer. The root crate reaches it as `crate::proto`. Its own
+  every layer. The fips-mesh crate reaches it as `crate::proto`. Its own
   README describes it.
 - `time/`: the `Clock` and `Instant` traits, through which the host
   supplies the time. The core takes instants as arguments and never
@@ -70,9 +70,9 @@ changing anything here.
 
 - `lib.rs` stays `#![no_std]`. The `extern crate std;` line stays behind
   `#[cfg(any(test, feature = "test-hooks"))]`, so only the host-run
-  builds, this crate's tests, the root crate's tests and the root's chaos
+  builds, this crate's tests, fips-mesh's tests and fips-mesh's chaos
   break image, see `std`.
-- Each module moved in from the root crate gets a `pub mod` line here,
+- Each module moved in from fips-mesh gets a `pub mod` line here,
   and its directory gets a README of its own.
 - Keep this README's list in step with the directory: a module added,
   removed or renamed here updates it in the same change.

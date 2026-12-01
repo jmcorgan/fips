@@ -1,4 +1,4 @@
-# src/gateway
+# crates/fips/src/gateway
 
 The outbound LAN gateway: the library half of the `fips-gateway` binary
 (`../bin/fips-gateway.rs`), which lets unmodified LAN hosts reach mesh

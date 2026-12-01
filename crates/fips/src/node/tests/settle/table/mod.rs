@@ -8,7 +8,7 @@
 //! [`assert_cells`] holds each row of a before and an after reading against
 //! the row's cell at the transition the test ran, and fails, at a message
 //! starting `defect:`, on a row the site changed that its cell keeps or kept
-//! that its cell changes. `src/node/tests/settle/table/README.md` says what
+//! that its cell changes. `crates/fips/src/node/tests/settle/table/README.md` says what
 //! a test here must do.
 //!
 //! A reading leaves out what any authenticated frame moves, since a frame is

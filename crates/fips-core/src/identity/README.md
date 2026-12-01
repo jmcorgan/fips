@@ -1,4 +1,4 @@
-# core/src/identity
+# crates/fips-core/src/identity
 
 <!-- markdownlint-disable MD013 -->
 
@@ -8,13 +8,13 @@ node address derived from a Nostr public key; the node's IPv6 address
 and the 15-byte node prefix it carries; a remote peer's identity; the authentication challenge and response;
 and the NIP-19 npub and nsec encodings.
 
-The root crate and its library users name the types, the encodings and
-`init_secp` by their paths here, `fips_core::identity::...`; the root
+The fips-mesh crate and its library users name the types, the encodings and
+`init_secp` by their paths here, `fips_core::identity::...`; fips-mesh
 re-exports none of them, and brings in `ErasingKeypair` only as
 `pub(crate)`. The rekey machine names `PeerKey` as
-`proto::rekey::PeerKey`, and the root crate's IPv6 adapter imports
+`proto::rekey::PeerKey`, and fips-mesh's IPv6 adapter imports
 `NodePrefix` from here for its own link. `Identity` and `AuthChallenge`
-take the host's entropy source as a type parameter; the root crate fixes
+take the host's entropy source as a type parameter; fips-mesh fixes
 it with type aliases, `fips::identity::Identity = Identity<OsEntropy>`
 and likewise `AuthChallenge`, where `OsEntropy` is `rand`'s thread-local
 generator.
@@ -93,7 +93,7 @@ algebraic structure.
 ## Invariants
 
 - **The shared context.** `secp()` returns one `Secp256k1<All>`, built
-  once and reused by every caller in a build, the root crate's
+  once and reused by every caller in a build, fips-mesh's
   included. The host installs it first with `init_secp(seed)`, which
   blinds it with the 32 random bytes it is given; the daemon does so at
   start-up from the OS random source, and refuses to start if the
@@ -103,8 +103,8 @@ algebraic structure.
   first use, which is blinded only when `secp256k1` is built with its
   `rand` and `std` features. This crate does not enable them, so a
   build of the core alone (firmware, for example) gets an unblinded
-  context unless it calls `init_secp`. Any build that includes the root
-  crate has them on through the root's own `secp256k1` dependency, so
+  context unless it calls `init_secp`. Any build that includes
+  fips-mesh has them on through its own `secp256k1` dependency, so
   `fipsctl`, `fipstop`, `fips-gateway` and library users that never
   call `init_secp` still get a blinded context. Blinding protects
   secret keys from side channels; it never changes a key or signature.
@@ -118,7 +118,7 @@ algebraic structure.
   `Identity::generate` panic on an invalid secret key.
 - **Public but hidden.** `secp`, `sha256` and `ErasingKeypair` are
   `pub` and `#[doc(hidden)]`, because they are not part of the crate's
-  interface. The root crate brings in `ErasingKeypair` as `pub(crate)`;
+  interface. The fips-mesh crate brings in `ErasingKeypair` as `pub(crate)`;
   no crate outside this one names `secp` or `sha256`, so they could be
   narrowed.
 - **`hex_encode` stays private.** It formats `NodeAddr` for display and
@@ -130,7 +130,7 @@ algebraic structure.
   only with their `std` features. So `source()` returns `None` for
   `InvalidSecretKey`, `Bech32Encode`, `Bech32Decode` and `InvalidHex`;
   the inner error's text is in the message. Changing a variant or a
-  message changes what the root crate's callers see.
+  message changes what fips-mesh's callers see.
 - **Secret material.** `Identity` holds the node's long-term private
   key. It erases the key when dropped, its constructors erase the
   intermediate secret they built it from, and `ErasingKeypair` erases a

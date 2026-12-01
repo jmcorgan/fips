@@ -1,4 +1,4 @@
-# src/nostr/machine/stun
+# crates/fips/src/nostr/machine/stun
 
 The STUN pieces that read no socket: the codec, the binding exchange as a
 machine, and the choice of which of this host's own addresses a traversal

@@ -1,11 +1,11 @@
 # Nostr rendezvous tests in their own files
 
-This directory holds the unit tests of `src/nostr/`: the `nostr::tests`
+This directory holds the unit tests of `crates/fips/src/nostr/`: the `nostr::tests`
 module itself and two kinds of test file beside it.
 
-- `mod.rs` is `nostr::tests`, declared from `src/nostr/mod.rs` as
+- `mod.rs` is `nostr::tests`, declared from `crates/fips/src/nostr/mod.rs` as
   `#[cfg(test)] mod tests;`. It holds the tests that span several files of
-  `src/nostr/` (the runtime, signalling, traversal and advert paths
+  `crates/fips/src/nostr/` (the runtime, signalling, traversal and advert paths
   together), and helpers other test modules share, among them
   `offer_between`, which the child module `seen_session_floor.rs` uses, and
   `SignerAuthenticator`, a NIP-42 authenticator that signs with a node key
@@ -25,10 +25,10 @@ module itself and two kinds of test file beside it.
   (`machine/rendezvous/tests/startup.rs`).
 - Child modules of `mod.rs`, which declares each as `mod <name>;`. Each is a
   child of `nostr::tests` and reaches the `pub(super)` items of the files in
-  `src/nostr/` and the private helpers of `mod.rs` (such as
+  `crates/fips/src/nostr/` and the private helpers of `mod.rs` (such as
   `offer_between`).
   Each holds one behaviour's tests.
-- The tests of one file in `src/nostr/`, declared from that file as
+- The tests of one file in `crates/fips/src/nostr/`, declared from that file as
   `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so they are its
   child module and reach its private items.
 
@@ -39,7 +39,7 @@ Child modules of `mod.rs`:
   figure, when the responder's timestamps are outside the `i64` range or
   overflow the offset arithmetic, and still estimates an ordinary round
   trip.
-- `fixtures.rs`: the nostr 0.44 events recorded in `src/nostr/fixtures/v044/`
+- `fixtures.rs`: the nostr 0.44 events recorded in `crates/fips/src/nostr/fixtures/v044/`
   open and parse with today's code (each wrap with its recipient's key, the
   advert through `parse_overlay_advert_event`, the inbox list through
   `inbox_relays`), and today's event builders, run again at the capture
@@ -71,7 +71,7 @@ Child modules of `mod.rs`:
   npub, and `configured_only` (the default) and `disabled` answer only the
   configured peers that use Nostr traversal. The gate itself is tested in
   `machine/rendezvous/tests/traversal.rs`, and the set the node pushes in
-  `src/node/tests/bootstrap.rs`.
+  `crates/fips/src/node/tests/bootstrap.rs`.
 - `punch_recv_error.rs`: a punch attempt (the machine's `Attempt`, run on a
   real socket as the pump runs it) is not ended early by a receive error on
   its socket. An attempt whose only target is a closed port runs to its

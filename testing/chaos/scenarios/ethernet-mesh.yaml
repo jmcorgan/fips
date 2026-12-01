@@ -98,7 +98,7 @@ traffic:
 # frames that are shorter (54-byte control frames and 48-byte beacons
 # arrived as sent; none of 250 received data frames carried bytes past
 # its length field). That trim is covered instead by the unit tests on the receive loop's
-# data-frame parse (data_payload in src/transport/ethernet/mod.rs).
+# data-frame parse (data_payload in crates/fips/src/transport/ethernet/mod.rs).
 assertions:
   baseline:
     min_nodes_reporting: 6

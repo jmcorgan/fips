@@ -1,9 +1,9 @@
-# core/src/proto/fsp/rekey
+# crates/fips-core/src/proto/fsp/rekey
 
 The session layer's binding of the shared rekey machine (`proto::rekey`):
 the profile that makes it rotate an FSP session's keys, and run its first
 handshake, over Noise XK, exactly as deployed nodes do on the wire.
-Hidden from the docs. The root crate reaches it only through the alias
+Hidden from the docs. The fips-mesh crate reaches it only through the alias
 `FspProfile`: each session in its session table is a machine on this
 profile from its first handshake on. The machine runs that handshake (its
 own attempt, the peer's setups held as candidates, the crossing decided at

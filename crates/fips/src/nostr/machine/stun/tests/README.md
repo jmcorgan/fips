@@ -1,6 +1,6 @@
-# src/nostr/machine/stun/tests
+# crates/fips/src/nostr/machine/stun/tests
 
-Unit tests of `src/nostr/machine/stun/`.
+Unit tests of `crates/fips/src/nostr/machine/stun/`.
 
 - `mod.rs` is `stun::tests`, declared from `stun/mod.rs` as
   `#[cfg(test)] mod tests;`. It holds the codec's tests: the binding-success
@@ -24,6 +24,6 @@ Unit tests of `src/nostr/machine/stun/`.
   the next, with its error, and a failed resend is not.
 
 The STUN URL parser's accepted forms and the binding success round trip are
-tested in `src/nostr/tests/mod.rs`, through the shell's paths; the traversal
+tested in `crates/fips/src/nostr/tests/mod.rs`, through the shell's paths; the traversal
 flows' exchange with a server over a socket is tested in
-`src/nostr/tests/stun.rs`, and the advert's in `src/nostr/tests/pump.rs`.
+`crates/fips/src/nostr/tests/stun.rs`, and the advert's in `crates/fips/src/nostr/tests/pump.rs`.

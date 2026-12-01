@@ -1,6 +1,6 @@
-# src/nostr/machine/traversal/tests
+# crates/fips/src/nostr/machine/traversal/tests
 
-Unit tests of `src/nostr/machine/traversal/`, one file per source file. Each
+Unit tests of `crates/fips/src/nostr/machine/traversal/`, one file per source file. Each
 is declared from its file as
 `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so it is the file's
 child module and reaches its private items.
@@ -28,7 +28,7 @@ The rendezvous machine's use of these pieces is tested in
 `machine/rendezvous/tests/traversal.rs`: the dual-initiator, re-send and
 replay paths, the gate's view of the sessions, and whole traversals.
 `suppress_responder_for_own_initiator` is also tested in
-`src/nostr/tests/mod.rs`, the seen-sessions memory's cap and floor in
-`src/nostr/tests/seen_session_cap.rs` and `seen_session_floor.rs` (which also
+`crates/fips/src/nostr/tests/mod.rs`, the seen-sessions memory's cap and floor in
+`crates/fips/src/nostr/tests/seen_session_cap.rs` and `seen_session_floor.rs` (which also
 read the signal gate's rate and burst constants), and the node's failure,
-refetch and mismatch paths in `src/node/tests/`.
+refetch and mismatch paths in `crates/fips/src/node/tests/`.

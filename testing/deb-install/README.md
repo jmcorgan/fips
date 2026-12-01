@@ -47,7 +47,7 @@ which a oneshot start behind a daemon in its restart loop waits for ever.
 `--deb PATH` installs that package, which is how both CI runners call it:
 one container build serves this suite, `dns-resolver` and `rpm-install`.
 Without it the suite reuses the package in `.cache/deb/` when it is newer
-than every file under `src/`, `core/`, `packaging/` and the two Cargo
+than every file under `crates/fips/src/`, `crates/fips-core/`, `packaging/` and the two Cargo
 files, and otherwise builds one through
 `packaging/debian/build-deb-container.sh`, the script the release uses. The
 cache holds one package at a time, and the suite installs the path the

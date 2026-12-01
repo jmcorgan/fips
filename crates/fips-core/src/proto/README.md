@@ -1,14 +1,14 @@
-# core/src/proto
+# crates/fips-core/src/proto
 
 The FIPS protocol, sans-IO: the wire codecs and the state machines that
 decide what a node does with each frame, timer and event. Each
 subdirectory is one protocol layer or subsystem; the files at this level
 are the primitives they share.
 
-The root crate drives all of it. Its node, peer and transport code owns
+The fips-mesh crate drives all of it. Its node, peer and transport code owns
 the sockets, the clock, the Noise sessions and the logging, calls into
 this module with what arrived and the current time, and carries out the
-actions it returns. The root crate reaches this module as `crate::proto`
+actions it returns. The fips-mesh crate reaches this module as `crate::proto`
 through `pub(crate) use fips_core::proto;`, so its code names the same
 paths as before the module moved here. It does not re-export the public
 protocol types (`TreeState`, `TreeCoordinate`, `BloomFilter` and the
@@ -43,20 +43,20 @@ rest); a library user names them as `fips_core::proto::...`.
   them, generic over the host's instant type and a per-path driver slot,
   the codec of the path messages, `PathProbe`, `PathAck` and `PathClose`
   (link types `0x52` to `0x54`), in `path/wire.rs`, and `Bundle`, the
-  machine of one link's paths, which each of the root crate's active
+  machine of one link's paths, which each of fips-mesh's active
   peers may hold.
 - `probe/`: the diagnostic path probe.
 - `rekey/`: the key-rotation state machine one link peer or one session
   runs, shared by the link and session layers. Each layer binds it to its
   handshake pattern in a `rekey/` subdirectory of its own (`fmp/rekey/`,
-  `fsp/rekey/`). Hidden from the docs. The root crate's session table
+  `fsp/rekey/`). Hidden from the docs. The fips-mesh crate's session table
   holds each session in one, from its first handshake on, and each active
   link peer holds its link's keys, indices and drain in one, which
   decides every link rekey; see its README.
 - `routing/`: next-hop selection and routing error signals.
 - `settle/`: peer settlement, how crossed dials, restarts and rekeys
   settle on one session on one link. Its core is compiled in every build
-  and driven by the root crate's node, which holds its table as
+  and driven by fips-mesh's node, which holds its table as
   `node::settle::Core` and joins each peer's rekey machine and path
   bundle to it through `join`. Its reference model is compiled for tests
   alone, and `parity`, the schedules a real node and the joint world
@@ -80,15 +80,15 @@ Each subdirectory has its own README.
 - **Wire formats are protocol.** Every codec here encodes what other
   nodes decode. A change to one changes the protocol and does not happen
   on the deployed lines.
-- **Items are `pub` because the root crate drives them.** Most of this
-  module's public surface exists for the root crate's node code rather
+- **Items are `pub` because fips-mesh drives them.** Most of this
+  module's public surface exists for fips-mesh's node code rather
   than as a designed interface; trimming it is later work. Peer input is
   untrusted all the same: a malformed frame returns an error, never a
   panic.
 - **Test hooks.** Some items are gated `#[cfg(any(test, feature =
   "test-hooks"))]`: methods and re-exports that only tests use to set up
-  or inspect state. The root crate's tests reach them through the
-  `test-hooks` feature, which the root enables from its
+  or inspect state. The fips-mesh crate's tests reach them through the
+  `test-hooks` feature, which fips-mesh enables from its
   `[dev-dependencies]`, so they reach a build that compiles tests,
   examples or benches, and from its own `test-hooks` feature, for the
   chaos break image alone; a plain `cargo build`, release or not, leaves

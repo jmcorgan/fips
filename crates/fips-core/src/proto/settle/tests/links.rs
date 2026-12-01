@@ -156,7 +156,7 @@ fn id(n: u8) -> NodeAddr {
 /// Each question the node asks of a msg1's source before any
 /// Diffie-Hellman, answered from the records as the node answers it
 /// (`is_established_link_msg1`, `msg1_waiver`, the duplicate check and
-/// `msg1_to_link`'s `on_link`, in `src/node/handlers/handshake.rs`), over
+/// `msg1_to_link`'s `on_link`, in `crates/fips/src/node/handlers/handshake.rs`), over
 /// one state per row. Peer 2 is held on link `held`, set up at port 1; a
 /// leg expects peer 3, unless it was set up at port 7, where it expects no
 /// identity.

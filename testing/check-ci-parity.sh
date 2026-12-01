@@ -104,8 +104,8 @@
 #                    GitHub only (testing/root-tests/privileged.sh says why).
 #   Local-only stages — cross-check-*: zig compiles of the macOS, Windows
 #                    and FreeBSD targets, which GitHub builds on their own
-#                    runners. root-explorers and mutations-explorers: the
-#                    root crate's real-node walks and the mutation lane's
+#                    runners. root-explorers and mutations-explorers:
+#                    fips-mesh's real-node walks and the mutation lane's
 #                    explorer lines, which run at incus tier 2 only
 #                    (operator, 2026-11-24), never in a workflow (below).
 #
@@ -128,11 +128,11 @@
 # a `continue-on-error:` on the step or its job.
 #
 # No step of any workflow started by a push or a pull request may run the
-# real-node walks: the root crate's explorers feature (in any form of
+# real-node walks: fips-mesh's explorers feature (in any form of
 # --features list), a test run with --all-features, or
 # FIPS_MUTATION_EXPLORERS. That covers ci.yml and the package workflows; a
 # step's matrix values are put in place before the match, so a feature
-# supplied from a matrix is caught too. The root crate's real-node walks
+# supplied from a matrix is caught too. The fips-mesh crate's real-node walks
 # and the mutation lane's explorer lines run at the internal builder's tier
 # 2 only (ci-local.sh --tier 2).
 #
@@ -460,6 +460,7 @@ STEPS = {
         "Clippy the no_std core and its tests on their own": "core-fence",
         "Clippy the no_std core's slow test suites": "core-fence-slow",
         "Document the no_std core with rustdoc warnings denied": "core-doc",
+        "Check each workspace member builds on its own": "member-check",
         "Build with the tick-body profiler enabled": "build-profiling",
     },
     "core-baremetal": {"Build the no_std core for bare-metal targets": "core-baremetal"},
@@ -622,6 +623,8 @@ CMDS = {
         ["cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings"],
     ("clippy", "Document the no_std core with rustdoc warnings denied"):
         ["RUSTDOCFLAGS=-D warnings", "cargo doc -p fips-core --no-deps"],
+    ("clippy", "Check each workspace member builds on its own"):
+        ["testing/check-members.sh"],
     ("clippy", "Build with the tick-body profiler enabled"):
         ["cargo build --workspace --features profiling"],
     ("core-baremetal", "Build the no_std core for bare-metal targets"):
@@ -715,7 +718,7 @@ SUITE_CMDS = {
          ['bash testing/rpm-install/test.sh --deb "$deb" ${{ matrix.scenario }}']),
 }
 # What no step may run, in any job of any workflow a push or a pull request
-# starts, mapped or not: the root crate's real-node walks run at the
+# starts, mapped or not: fips-mesh's real-node walks run at the
 # internal builder's tier 2 only (ci-local.sh --tier 2), never on GitHub.
 # Matched against the step's env, run lines and action inputs, with each
 # matrix leg's values put in place.
@@ -856,7 +859,7 @@ def forbid(where, text):
         for m in FEATURES.finditer(line):
             names = re.split(r"[,\s]+", m.group(1).strip("\"'"))
             if any(n == "explorers" or n.endswith("/explorers") for n in names):
-                found.append("the root crate's explorers feature")
+                found.append("fips-mesh's explorers feature")
     for what in dict.fromkeys(found):
         msg = f"{where} runs {what}, which only the nightly run may run"
         if msg not in step_problems:

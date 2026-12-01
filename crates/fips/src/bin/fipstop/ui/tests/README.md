@@ -1,6 +1,6 @@
-# `src/bin/fipstop/ui/tests/`
+# `crates/fips/src/bin/fipstop/ui/tests/`
 
-Unit tests for files in `src/bin/fipstop/ui/` that keep their tests outside
+Unit tests for files in `crates/fips/src/bin/fipstop/ui/` that keep their tests outside
 the source file. Each file here is a child module of the source file it
 tests, declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"]
 mod <name>;`, so it can reach the source file's private items. They run with

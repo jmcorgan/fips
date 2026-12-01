@@ -24,7 +24,7 @@ std::thread_local! {
 ///
 /// Tests read it before and after a handshake step to pin how many DHs the
 /// step costs. It is per thread so that tests running in parallel do not see
-/// each other's operations. The root crate's node tests read it too, through
+/// each other's operations. The fips-mesh crate's node tests read it too, through
 /// `test-hooks`.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]

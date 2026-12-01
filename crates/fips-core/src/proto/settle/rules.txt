@@ -13,7 +13,7 @@
 #
 # One line per rule: its ID, its class, `tested` when current.txt lists a test
 # for it or `untested` when none asserts it, and the incidental part with its
-# record. `src/node/settle/tests/rules.rs` checks this file against
+# record. `crates/repo-checks/src/tests/settle_rules.rs` checks this file against
 # current.txt and the tests.
 S-01  I       untested  the max-peers cap's default of 128 (Params.peers, the node's max_peers); a local choice the FRC allows; no record
 S-02  I       tested    an answer sent to an identity not held after the max-peers cap filled is refused: no install, a Cap reject, the lease back, the link retired; no record

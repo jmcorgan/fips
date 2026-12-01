@@ -1,4 +1,4 @@
-# core/src/proto/rekey
+# crates/fips-core/src/proto/rekey
 
 Rekey as one sans-IO state machine per keyed relationship. `Rekey<P, C>`
 holds every piece of one relationship's key rotation: the current epoch,
@@ -13,8 +13,8 @@ transitions are written once for both.
 The module is `#[doc(hidden)]`. Its production profiles sit with the
 layers they bind: FMP over Noise IK in `proto/fmp/rekey/` (with the
 node-level read of a peer's IK msg1) and FSP over Noise XK in
-`proto/fsp/rekey/`; the root crate names only their aliases `FmpProfile`
-and `FspProfile`. The root crate's session table holds each session in a
+`proto/fsp/rekey/`; fips-mesh names only their aliases `FmpProfile`
+and `FspProfile`. The fips-mesh crate's session table holds each session in a
 machine on `FspProfile` from its first handshake on: the shell opens it
 with `opening_outbound` when this node wants a session, with
 `opening_inbound` for the first setup naming an address, and with `Open`
@@ -26,7 +26,7 @@ teardown) and every rekey of a session, its start, its handshake, its
 cutover and its drain, are decided by the rows below, the silence
 trigger and restart detection by the peer's startup epoch included. Each
 active link peer holds a machine on `FmpProfile` from promotion on, and
-the root crate hands it every rekey msg1 (read first by
+fips-mesh hands it every rekey msg1 (read first by
 `fmp::rekey::ik::read_msg1`), msg2 and slow-path frame of the link through
 `step` and polls it on the shell's tick, so every link rekey (its start,
 its msg1 resends, the answer, the cutover, the adoption, the drain and a

@@ -19,7 +19,7 @@
 //!   handshake and every rekey, cutover and drain belong to the session
 //!   rekey machine.
 //! - `rekey/` — the session profile of the shared rekey machine (Noise XK),
-//!   the one part of this module that holds keys; hidden. The root crate's
+//!   the one part of this module that holds keys; hidden. The fips-mesh crate's
 //!   session table holds one machine per session, from its first handshake.
 //! - `quorum.rs` — the distinct-link quorum that gates demoting verified
 //!   coordinates on `PathBroken`. Clock injected.

@@ -393,7 +393,7 @@ expect "both ends inbound after a second crossing the far end answered as a redi
 # the switches fips-core declares, since a name it does not declare panics
 # every node of the switch run.
 SWITCH_LINES="$(grep -E '^(DEFAULT_SWITCH|SWITCH)=' "$LANE")"
-FAULTS_RS="$SCRIPT_DIR/../../core/src/faults.rs"
+FAULTS_RS="$SCRIPT_DIR/../../crates/fips-core/src/faults.rs"
 
 # expect_switch <name> <want> [BREAK_SWITCH value; omitted for unset]
 expect_switch() {

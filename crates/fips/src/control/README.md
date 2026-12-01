@@ -1,4 +1,4 @@
-# src/control
+# crates/fips/src/control
 
 The node's control socket: the line-delimited JSON interface `fipsctl`,
 `fipstop` and scripts use to query and steer a running daemon. A client

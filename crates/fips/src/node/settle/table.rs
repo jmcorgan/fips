@@ -9,7 +9,7 @@
 //!
 //! The rule states today's behaviour, including where that behaviour is known
 //! to be wrong. A transition that has not been routed through the table still
-//! runs its own statements. `src/node/settle/tests/table.rs` holds the same
+//! runs its own statements. `crates/fips/src/node/settle/tests/table.rs` holds the same
 //! rule as data, one line per cell.
 
 #![deny(clippy::wildcard_enum_match_arm)]

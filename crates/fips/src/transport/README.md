@@ -1,4 +1,4 @@
-# src/transport
+# crates/fips/src/transport
 
 The transports: the code that owns sockets, devices and proxies and moves
 FIPS frames between this node and a neighbor. A transport knows addresses
@@ -6,13 +6,13 @@ and bytes; it does not know sessions, routes or the handshake. The module
 is `crate::transport`, declared `pub` in `../lib.rs`. The value types a
 transport and the protocol cores both name (`TransportId`, `LinkId`,
 `LinkDirection`, `TransportAddr`, `LinkStats`) live in
-`core/src/transport/`, and callers name them by that path,
+`crates/fips-core/src/transport/`, and callers name them by that path,
 `fips_core::transport::...` (`fips::fips_core::transport::...` for a
 library user without its own `fips-core` dependency).
 
 The node (`../node/`) is the only owner of transports. `create_transports`
-in `src/node/mod.rs` builds one per configured instance, each from its
-section of `src/config/transport.rs`, wraps it in a `TransportHandle`, and
+in `crates/fips/src/node/mod.rs` builds one per configured instance, each from its
+section of `crates/fips/src/config/transport.rs`, wraps it in a `TransportHandle`, and
 from then on starts, stops, sends, connects and reads statistics through
 that handle. Received frames come back on one shared channel as
 `ReceivedPacket`s, tagged with the transport id and remote address;

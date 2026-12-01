@@ -10,7 +10,7 @@ rather than re-discovered by reading.
 The check extracts the string literals that test code matches against daemon
 log lines, reduces each to its longest literal run (patterns carry regex
 syntax), and requires that run to appear somewhere under the crate sources,
-src/ or core/src/. Anything that legitimately does not originate there —
+the src/ directory of any crate under crates/. Anything that legitimately does not originate there —
 runtime panic text, tracing's own level tokens — must be named in ALLOWED
 with a reason, so the exceptions are reviewable instead of invisible.
 
@@ -25,9 +25,9 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-# The crate sources a logged string may live in: the root crate and the no_std
-# core crate.
-SRC = [REPO / "src", REPO / "core" / "src"]
+# The crate sources a logged string may live in: every workspace crate's src/
+# (fips-mesh, the no_std core and any crate added later).
+SRC = sorted((REPO / "crates").glob("*/src"))
 TESTING = REPO / "testing"
 
 # Strings matched against log text that do not come from the crate sources,
@@ -64,7 +64,7 @@ ALLOWED = {
     ),
     "Anonymous discovery connection initiated": (
         "emitted only on next, by its anonymous discovery dial "
-        "(src/node/lifecycle/mod.rs there); maint and master make no "
+        "(crates/fips/src/node/lifecycle/mod.rs there); maint and master make no "
         "anonymous dials, so the max_dials count it feeds is zero on them, "
         "and next gets the matcher by merge"
     ),
@@ -260,7 +260,7 @@ def main() -> int:
         f"{unscannable} unscannable, {len(dead)} dead"
     )
     if dead:
-        print("\nStrings matched against daemon logs that src/ and core/src/ never emit:\n")
+        print("\nStrings matched against daemon logs that no crates/*/src/ emits:\n")
         for rel, lineno, raw, anchor in dead:
             print(f"  {rel}:{lineno}")
             print(f"      pattern: {raw!r}")

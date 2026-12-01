@@ -1,7 +1,7 @@
-# src/nostr/machine/rendezvous
+# crates/fips/src/nostr/machine/rendezvous
 
 The rendezvous machine: `Rendezvous`, the one owner of FRC-1601's state,
-stepped by the shell's pump (`src/nostr/pump.rs`). It holds the only copy of
+stepped by the shell's pump (`crates/fips/src/nostr/pump.rs`). It holds the only copy of
 the node key the Nostr code signs with.
 
 ## Files

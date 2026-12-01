@@ -1,4 +1,4 @@
-# src/node/tests
+# crates/fips/src/node/tests
 
 Tests of the node as a whole: real `Node` values, usually several of them
 joined over the in-process loopback transport, driven packet by packet or
@@ -66,7 +66,7 @@ tests of a module in the parent directory, declared from that module with
 - `link_index_audit.rs`: `audit`, which checks a node's session-index map
   and allocator against each link's rekey machine and panics on a
   mismatch; `settle/audit.rs` runs it on every node.
-- `survivors.rs`: the scans that keep removed code out of the root crate
+- `survivors.rs`: the scans that keep removed code out of fips-mesh
   (the replaced rekey shells of both layers, and handling of the two
   cross-connection promotion results). Its `sources` and `label` walk the
   `.rs` files of a source tree, skipping `tests` directories and test

@@ -1,6 +1,6 @@
-# src/nostr/machine/adverts/tests
+# crates/fips/src/nostr/machine/adverts/tests
 
-Unit tests of `src/nostr/machine/adverts/`.
+Unit tests of `crates/fips/src/nostr/machine/adverts/`.
 
 - `mod.rs` is `adverts::tests`, declared from `adverts/mod.rs` as
   `#[cfg(test)] mod tests;`. It holds the helpers the files below share:
@@ -44,5 +44,5 @@ Unit tests of `src/nostr/machine/adverts/`.
     local advert or advertising is off.
 
 Besides the endpoint rule and the validity horizon tested in `ingest.rs`
-here, the rules in `adverts/mod.rs` are tested in `src/nostr/tests/mod.rs`,
+here, the rules in `adverts/mod.rs` are tested in `crates/fips/src/nostr/tests/mod.rs`,
 with the cache's lapse grace.

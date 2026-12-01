@@ -1,4 +1,4 @@
-# core/src/proto/fmp/rekey/tests
+# crates/fips-core/src/proto/fmp/rekey/tests
 
 The link rekey profile's tests, attached from `ik.rs` with `#[path]` so
 they can name its private items.

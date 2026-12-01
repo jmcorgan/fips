@@ -1,8 +1,8 @@
-# core/src/proto/fmp
+# crates/fips-core/src/proto/fmp
 
 The FIPS Mesh Protocol link layer: the lifecycle of a connection to a
 direct peer, from the Noise IK handshake through rekeying to teardown,
-and the framing of every frame on a link. The root crate's peer and
+and the framing of every frame on a link. The fips-mesh crate's peer and
 node handlers own the sockets and the handshakes in flight, and hold
 each established link's sessions in a rekey machine on the `rekey/`
 profile, which decides each link's rekeys; they ask this module what to
@@ -12,7 +12,7 @@ it out. Handshake message bytes are opaque here.
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
-- `core.rs`: the `LifecycleView` trait through which the root crate's
+- `core.rs`: the `LifecycleView` trait through which fips-mesh's
   `Node` shows its connections, the `ConnAction` vocabulary, the
   snapshot type, the msg1 digests (`Msg1Digest` of the
   whole wire message, which recognises resends, and `EphemeralDigest` of
@@ -37,8 +37,8 @@ it out. Handshake message bytes are opaque here.
 - `limits.rs`: the connection-retry backoff arithmetic.
 - `rekey/`: the link's profile of the shared rekey machine
   (`proto::rekey`) over Noise IK, the node-level read of a peer's msg1,
-  and the replay record of a link setup. Hidden from the docs; the root
-  crate's active peers hold their link's sessions in a machine on it. Its
+  and the replay record of a link setup. Hidden from the docs;
+  fips-mesh's active peers hold their link's sessions in a machine on it. Its
   README describes it.
 - `wire.rs`: the link framing codec: the common prefix, the encrypted,
   msg1 and msg2 headers, the handshake message types, disconnect
@@ -55,6 +55,6 @@ it out. Handshake message bytes are opaque here.
 - **The framing is wire format** and does not change on the deployed
   lines.
 - **No encryption here.** Encryption, decryption and key derivation
-  are in the Noise code in `core/src/noise` (`crate::noise`). The rule
+  are in the Noise code in `crates/fips-core/src/noise` (`crate::noise`). The rule
   covers the files at this level; `rekey/` drives the Noise handshake and
   holds keys, as the shared machine it binds does.

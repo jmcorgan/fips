@@ -1,4 +1,4 @@
-# core/src/proto/stp/tests
+# crates/fips-core/src/proto/stp/tests
 
 Unit tests for the spanning tree, declared from `stp/mod.rs` as
 `#[cfg(test)] mod tests;`.

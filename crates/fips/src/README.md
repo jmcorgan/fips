@@ -1,6 +1,6 @@
 # src
 
-The source of the root package, published as `fips-mesh`: the `fips`
+The source of fips-mesh, published as `fips-mesh`: the `fips`
 library (`lib.rs`) and the four binaries built on it (`bin/`). The
 library is the host side of FIPS. It owns the sockets, the TUN device,
 the clocks, the threads and the logging, and drives the sans-IO protocol
@@ -84,11 +84,6 @@ Each directory has its own README.
   from one byte, log capture (`capture_logs`, `LogCapture`), a TCP
   address whose SYNs go unanswered, and the network namespace helpers
   (`run_ok`, `in_netns`) the root-only tests use.
-- `packaging_tests.rs` (tests only): checks that the shipped files under
-  `packaging/` agree with each other and with the code that consumes
-  them. Files are read at run time from the source tree, so a missing
-  file is a named failure; this is why `Cargo.toml`'s `include` ships
-  `packaging/` in the published crate.
 
 ## Rules for this level
 

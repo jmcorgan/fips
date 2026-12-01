@@ -45,7 +45,7 @@ unpacks it and runs `install.sh`.
 ## Rules for changing these files
 
 - A change to a unit here usually needs the same change in `../debian/`.
-  `src/packaging_tests.rs` reads every `.service` file in both directories
+  `crates/repo-checks/src/tests/packaging.rs` reads every `.service` file in both directories
   and fails when a restarting unit lacks `RestartSteps=` or
   `RestartMaxDelaySec=`, or when the two copies of a unit disagree on
   them, and when a NixOS service restarted on failure

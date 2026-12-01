@@ -1,4 +1,4 @@
-# src/nostr/machine/rendezvous/tests
+# crates/fips/src/nostr/machine/rendezvous/tests
 
 Tests of the rendezvous machine, stepped by hand. `mod.rs` is
 `rendezvous::tests`, declared from `rendezvous/mod.rs` as

@@ -198,7 +198,7 @@ consumers:
 - **TCP-clamp mirror** (`path_mtu_lookup`, a `PathMtuMap` on the
   Node). The node publishes each change to the IPv6 adapter's copy,
   which the TUN-side TCP MSS clamp (`per_flow_max_mss` in
-  `src/ipv6tun/mss.rs`) reads at first-SYN time so outbound TCP flows
+  `crates/fips/src/ipv6tun/mss.rs`) reads at first-SYN time so outbound TCP flows
   are clamped to the per-destination MTU rather than a generic
   ceiling. Written from four sites, each keeping the tighter of the
   stored and the new value, except that a link seed from a different

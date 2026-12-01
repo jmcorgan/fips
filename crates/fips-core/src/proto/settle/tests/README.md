@@ -1,4 +1,4 @@
-# core/src/proto/settle/tests
+# crates/fips-core/src/proto/settle/tests
 
 Tests of peer settlement in a deterministic world of two or three nodes.
 Nothing here reads a real clock, opens a socket or draws a random value,
@@ -285,8 +285,8 @@ can rebuild any state by replaying the path that reached it.
   each step and end, a header with the script's settings and no `core`
   line restating the node's value; and every `core` line names a listed
   cause. Each plants its own bad input. And `NAMED_STARTS` is the numbers
-  of the starts `starts.rs` defines, each once and in order, the list the
-  root crate's real-node explorer maps; a characterisation test, whose
+  of the starts `starts.rs` defines, each once and in order, the list
+  fips-mesh's real-node explorer maps; a characterisation test, whose
   break, a number added, is run by hand.
 - `legacy/`: models of deployed settlement as nodes of the world. See its
   README.

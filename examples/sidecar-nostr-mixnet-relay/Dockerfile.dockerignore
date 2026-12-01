@@ -4,5 +4,6 @@ target-*/
 .github/
 !.github/scripts/install-nak.sh
 testing/
+!testing/ignored-tests.txt
 examples/
 !examples/sidecar-nostr-mixnet-relay/

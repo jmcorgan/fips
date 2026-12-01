@@ -2,7 +2,7 @@
 //!
 //! Code in this crate builds for any target with an allocator. The rule that
 //! keeps it so: no `std`, no async runtime, no OS calls, and no target `cfg`.
-//! Anything that needs one of those belongs in the root `fips` crate, which
+//! Anything that needs one of those belongs in fips-mesh (library `fips`), which
 //! supplies it to the core rather than the core reaching for it.
 
 #![no_std]
@@ -10,7 +10,7 @@
 extern crate alloc;
 
 // Tests run on the host, where the standard library is available. So do
-// the builds that enable `test-hooks`, the root crate's tests and its chaos
+// the builds that enable `test-hooks`, fips-mesh's tests and its chaos
 // break image; the per-thread DH counter it exposes (`noise::dh_ops`) needs
 // `std`.
 #[cfg(any(test, feature = "test-hooks"))]

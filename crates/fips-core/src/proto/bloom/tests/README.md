@@ -1,4 +1,4 @@
-# core/src/proto/bloom/tests
+# crates/fips-core/src/proto/bloom/tests
 
 Unit tests for the bloom filter subsystem, declared from `bloom/mod.rs`
 as `#[cfg(test)] mod tests;`.

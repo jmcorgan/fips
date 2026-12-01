@@ -14,7 +14,7 @@
 //! the cutover resets and the restart keeps is changed over the step.
 //!
 //! The BLE mark is not read here: these sites run on loopback, where it has
-//! no state (`src/node/tests/settle/table/README.md`, its coverage gap).
+//! no state (`crates/fips/src/node/tests/settle/table/README.md`, its coverage gap).
 
 use super::*;
 use crate::node::tests::paths::{capable_at, second_transport, state_at, t2};

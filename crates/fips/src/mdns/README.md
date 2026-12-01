@@ -1,4 +1,4 @@
-# src/mdns
+# crates/fips/src/mdns
 
 LAN peer discovery over mDNS and DNS-SD (RFC 6762, RFC 6763). The node
 publishes a `_fips._udp.local.` service advert carrying its npub, an

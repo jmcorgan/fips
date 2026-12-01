@@ -43,7 +43,7 @@ SHIPPED_YAML="$REPO/packaging/openwrt-ipk/files/etc/fips/fips.yaml"
 # from before the gateway's default DNS port moved. v0.3.0 to v0.4.2 shipped an
 # older file with the same legacy listen line.
 RELEASED_YAML="$REPO/testing/openwrt/fixtures/released-fips.yaml"
-GATEWAY_RS="$REPO/src/config/gateway.rs"
+GATEWAY_RS="$REPO/crates/fips/src/config/gateway.rs"
 SETUP_SCRIPT="$REPO/packaging/openwrt-ipk/files/etc/uci-defaults/90-fips-setup"
 LEGACY_LISTEN='    listen: "[::1]:5353"'
 SHIPPED_LISTEN='    # listen: "[::1]:5365"   # the default; the init script points dnsmasq at this port'

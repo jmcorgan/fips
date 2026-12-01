@@ -1,9 +1,9 @@
-# src/native/tests
+# crates/fips/src/native/tests
 
-Unit tests for the modules in `src/native/`, kept out of the source files.
+Unit tests for the modules in `crates/fips/src/native/`, kept out of the source files.
 
 - `registry.rs`: tests for ephemeral port allocation in `Registry`
-  (`src/native/registry.rs`), declared from that file as
+  (`crates/fips/src/native/registry.rs`), declared from that file as
   `#[cfg(test)] #[path = "tests/registry.rs"] mod alloc_tests;`, so they are a
   child module of `registry` and can reach its private items. They compare
   ports the way a peer given two flows would, and check that the random start

@@ -1,9 +1,9 @@
-# core/src/proto/routing
+# crates/fips-core/src/proto/routing
 
 Routing decisions: choosing the next hop toward a destination from the
 spanning tree and the peers' bloom filters, the transit-forward decision
 for a datagram passing through, and the error signals a node sends back
-when it cannot forward. The root crate's forwarding code reads its
+when it cannot forward. The fips-mesh crate's forwarding code reads its
 peers through the `RoutingView` trait it implements, and carries out
 the outcome.
 

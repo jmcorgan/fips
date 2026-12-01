@@ -12,7 +12,8 @@
 # in its VM, over the root-only test runner that ci.yml and ci-local.sh
 # run (testing/root-tests.sh) and the two scripts ci-local.sh runs beside it
 # in the root tests' container (testing/root-tests/*.sh), over the
-# node-context guard both runners run (testing/check-node-context.sh), over
+# node-context guard both runners run (testing/check-node-context.sh) and the
+# per-member build check beside it (testing/check-members.sh), over
 # the single-test classifier the known-defect lane sources and its fixture
 # test (testing/lib/test-verdict.sh, test-verdict-test.sh), over the chaos
 # agreement break lane ci-local.sh runs and its judge's test
@@ -48,6 +49,7 @@
 #     keep-pinned-toolchain.sh, build-core-baremetal.sh, the three
 #     testing/cross-check/ scripts, testing/check-crate.sh,
 #     testing/root-tests.sh, testing/check-node-context.sh,
+#     testing/check-members.sh,
 #     testing/install-shellcheck.sh, the two
 #     testing/lib/test-verdict scripts, testing/mutations/run.sh, the two
 #     agreement break scripts, testing/check-nft-syntax.sh,
@@ -113,6 +115,7 @@ BASH_TARGETS=(
     "testing/check-crate.sh"
     "testing/root-tests.sh"
     "testing/check-node-context.sh"
+    "testing/check-members.sh"
     "testing/lib/test-verdict.sh"
     "testing/lib/test-verdict-test.sh"
     "testing/mutations/run.sh"

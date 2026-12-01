@@ -1,4 +1,4 @@
-# core/src/proto/rekey/tests/legacy
+# crates/fips-core/src/proto/rekey/tests/legacy
 
 Executable models of the deployed releases, and the interop simulation of
 new nodes against them. A new node cannot change a deployed peer, so the
@@ -37,7 +37,7 @@ feature: GitHub CI's Linux job runs it on every push, local CI with
   it is delivered by id, and `release` loses what is left and restarts
   the periodic data.
 - `new.rs`: the new nodes: the machine on `FmpIk` and on `FspXk` behind a
-  shell that executes the outputs as the root crate's shell will (sends,
+  shell that executes the outputs as fips-mesh's shell will (sends,
   prompts sealed at once, the index map from `Bind` and `Unbind`, leases
   returned on `Release`, and for a session a poll before a setup whenever
   a deadline or start instant of the machine has come; a link msg2 is
@@ -49,11 +49,11 @@ feature: GitHub CI's Linux job runs it on every push, local CI with
 - `ship.rs`: `ShipFmp`, the link node this release ships: the machine on
   `FmpIk` at the link defaults, polled on the shell's tick only,
   which reaps the link 30 s after the later of its last frame under any
-  epoch it holds and its last cutover, as the root crate's link-dead
+  epoch it holds and its last cutover, as fips-mesh's link-dead
   check does;
   and `ShipFsp`, the session node this release ships: the machine
-  on `FspXk` at the session defaults, opened for a first handshake as the
-  root crate's session handlers open it, taking every setup, ack, msg3 and
+  on `FspXk` at the session defaults, opened for a first handshake as
+  fips-mesh's session handlers open it, taking every setup, ack, msg3 and
   frame of a session and starting its own rekeys, polled on the shell's
   tick, and before a setup whenever a deadline or start instant of the
   machine has come.

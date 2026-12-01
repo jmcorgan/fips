@@ -1,8 +1,8 @@
-# core/src/proto/fmp/rekey
+# crates/fips-core/src/proto/fmp/rekey
 
 The link layer's binding of the shared rekey machine (`proto::rekey`):
 the profile that makes it rotate an FMP link's keys over Noise IK, exactly
-as deployed nodes do on the wire. Hidden from the docs; the root crate
+as deployed nodes do on the wire. Hidden from the docs; fips-mesh
 reaches it only through the alias `FmpProfile`. Each active peer holds its
 link's sessions in a machine on this profile, built at promotion from the
 link setup's session and index lease, and that machine decides the link's

@@ -1,4 +1,4 @@
-# core/src/proto/mmp/tests
+# crates/fips-core/src/proto/mmp/tests
 
 Unit tests for the metrics protocol, declared from `mmp/mod.rs` as
 `#[cfg(test)] mod tests;`.

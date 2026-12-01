@@ -1,12 +1,12 @@
-# core/src/transport
+# crates/fips-core/src/transport
 
 The transport value types: the identifiers, address and statistics that
 a transport and the protocol cores both name. Nothing here sends or
 receives; the transports themselves (UDP, TCP, Ethernet, BLE, Tor and
-the rest) own sockets and devices and stay in the root crate.
+the rest) own sockets and devices and stay in fips-mesh.
 
-The root crate and its library users name these types by their paths
-here, `fips_core::transport::...`; the root re-exports none of them. The
+The fips-mesh crate and its library users name these types by their paths
+here, `fips_core::transport::...`; fips-mesh re-exports none of them. The
 protocol cores in `proto/` import them from here too.
 
 ## Files
@@ -22,7 +22,7 @@ protocol cores in `proto/` import them from here too.
 
 - **Value types only.** No sockets, no clocks and no I/O. A helper that
   needs the operating system, such as resolving a host name or reading a
-  socket's local address, stays in the root crate's `transport` module.
+  socket's local address, stays in fips-mesh's `transport` module.
 - **`from_socket_addr` does not allocate for formatting.** It writes the
   socket address's `Display` form into a 64-byte stack buffer through
   `core::fmt::Write`, then copies those bytes into the address. The

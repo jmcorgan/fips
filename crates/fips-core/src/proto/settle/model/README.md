@@ -1,4 +1,4 @@
-# core/src/proto/settle/model
+# crates/fips-core/src/proto/settle/model
 
 A reference model of peer settlement. It reads an abstract history of what
 one node saw of one peer identity and says what that node does: each

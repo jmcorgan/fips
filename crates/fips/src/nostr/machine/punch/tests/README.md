@@ -1,6 +1,6 @@
-# src/nostr/machine/punch/tests
+# crates/fips/src/nostr/machine/punch/tests
 
-Unit tests of `src/nostr/machine/punch/`.
+Unit tests of `crates/fips/src/nostr/machine/punch/`.
 
 - `mod.rs` is `punch::tests`, declared from `punch/mod.rs` as
   `#[cfg(test)] mod tests;`, so it reaches the module's private items. It
@@ -23,7 +23,7 @@ Unit tests of `src/nostr/machine/punch/`.
   than 20 ms apart; and FRC-1601 Appendix C.7's packets.
 
 The round trip of `build_punch_packet` and `parse_punch_packet` and punch
-planning and vetting (`plan.rs`) are tested in `src/nostr/tests/mod.rs`, the
+planning and vetting (`plan.rs`) are tested in `crates/fips/src/nostr/tests/mod.rs`, the
 attempt on a real loopback socket through receive errors in
-`src/nostr/tests/punch_recv_error.rs`, and whole attempts between two
+`crates/fips/src/nostr/tests/punch_recv_error.rs`, and whole attempts between two
 machines in `machine/rendezvous/tests/traversal.rs`.

@@ -1,4 +1,4 @@
-# core/src/proto/path
+# crates/fips-core/src/proto/path
 
 The paths a node holds to one peer and the rules for holding them, from
 the multipath v1 draft (Sections 5.1, 5.3, 5.5 and 5.6, and Appendix A),
@@ -17,7 +17,7 @@ failures (Section 5.3), has a connection opened to a candidate on a
 connection-oriented transport before probing it, and with multipath
 disabled says nothing about paths (Section 8.2).
 
-The root crate's peer code holds one `Bundle` for each active peer, and
+The fips-mesh crate's peer code holds one `Bundle` for each active peer, and
 its node code steps it and acts on what it decides.
 
 ## Files
@@ -138,7 +138,7 @@ its node code steps it and acts on what it decides.
   `Why::Renewed`, so that no `path_id` changes unlogged.
   `driver_mut` lends the host one path's slot, and `paths_mut`, only in
   test builds and under the `test-hooks` feature,
-  the set itself, for the root crate's tests of the set's rules. The
+  the set itself, for fips-mesh's tests of the set's rules. The
   exchange: a candidate admitted becomes a Probing path, probed at once
   and padded to the link MTU. A Probing or Dead path's probes are padded
   until a padded one of its current state goes unanswered, and from then
@@ -687,7 +687,7 @@ its node code steps it and acts on what it decides.
   records a path's state (`transition`), moves its address
   (`readdress`), discards a path (`discard`, which leaves the set with
   no active path when it takes the active one) or makes one active
-  (`activate`, which refuses a path never acked); the root crate's tests
+  (`activate`, which refuses a path never acked); fips-mesh's tests
   mark a path Dead through
   `mark_dead`, and leave a set with no active path through `deactivate`,
   which exist only in test builds and under the `test-hooks` feature. `classify` is the
@@ -698,7 +698,7 @@ its node code steps it and acts on what it decides.
   `PathAck` (0x53) and `PathClose` (0x54), at the layouts of the draft's
   Sections 7.1 to 7.5, with `PathFlags`, `PathCaps`, `PathCloseReason`,
   the ack length rule (`ack_len`) and the parser for the extension block
-  the first two may carry. Codec only: the root crate's node decodes each
+  the first two may carry. Codec only: fips-mesh's node decodes each
   received path message and steps it into the link's `Bundle`, and sends
   the ones a `Bundle` emits.
   The module is public: its items are `proto::path::wire::...`.
@@ -862,6 +862,6 @@ its node code steps it and acts on what it decides.
   module root denies `clippy::wildcard_enum_match_arm`, which reaches
   every file under it and their tests, and a test checks that it does. A
   variant added later is a compile error until every match names it.
-- **The root crate's binding.** The root fixes `I` and `D` in aliases in
-  `src/peer/mod.rs`, over its peer clock's instant and its UDP slot,
-  `src/peer/udp_slot.rs`.
+- **The fips-mesh crate's binding.** fips-mesh fixes `I` and `D` in aliases in
+  `crates/fips/src/peer/mod.rs`, over its peer clock's instant and its UDP slot,
+  `crates/fips/src/peer/udp_slot.rs`.

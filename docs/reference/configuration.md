@@ -1219,7 +1219,7 @@ adapter but `ble0` is a config error on macOS.
 **Advertising and scanning.** When `advertise` is enabled, the transport
 advertises the FIPS service UUID continuously so that nearby nodes can
 discover and connect via L2CAP, plus the L2CAP PSM its listener actually
-bound, as a service-data structure (see `src/transport/ble/psm.rs` for the
+bound, as a service-data structure (see `crates/fips/src/transport/ble/psm.rs` for the
 wire layout and why platforms with OS-assigned PSMs need it). The
 advertisement carries no device name — alongside the PSM a name no longer
 fits the 31-byte legacy PDU, so the node shows up in generic Bluetooth

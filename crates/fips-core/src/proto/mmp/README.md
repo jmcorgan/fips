@@ -1,9 +1,9 @@
-# core/src/proto/mmp
+# crates/fips-core/src/proto/mmp
 
 The metrics protocol: per-link and per-session measurements (loss,
 round-trip time, jitter, path MTU, delivery evidence), the reports
 peers exchange, and the decisions about when to report, when a link is
-alive and when to send a heartbeat. The root crate's MMP handlers send
+alive and when to send a heartbeat. The fips-mesh crate's MMP handlers send
 and receive the reports and hold the configuration.
 
 ## Files

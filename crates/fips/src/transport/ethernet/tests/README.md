@@ -1,6 +1,6 @@
-# `src/transport/ethernet/tests/`
+# `crates/fips/src/transport/ethernet/tests/`
 
-Unit tests for files in `src/transport/ethernet/` that keep their tests
+Unit tests for files in `crates/fips/src/transport/ethernet/` that keep their tests
 outside the source file. Each file here is a child module of the source file
 it tests, declared from that file as
 `#[cfg(...)] #[path = "tests/<file>.rs"] mod <name>;`, so it can reach the
@@ -58,7 +58,7 @@ source file's private items.
 
 ## Rules
 
-- Older tests in `src/transport/ethernet/` stay in their source files' inline
+- Older tests in `crates/fips/src/transport/ethernet/` stay in their source files' inline
   `mod tests` blocks; new tests go here. `mod.rs` already has an inline
   `tests` module, so its files here are declared under different names.
 - The receive loop's per-frame decision lives in `dispatch_frame`, apart

@@ -1,7 +1,7 @@
-# src/transport/tests/conformance
+# crates/fips/src/transport/tests/conformance
 
 The lifecycle rules every connection-oriented transport keeps, written once
-and run against each transport kind. Declared from `src/transport/mod.rs` as
+and run against each transport kind. Declared from `crates/fips/src/transport/mod.rs` as
 `#[cfg(test)] #[path = "tests/conformance/mod.rs"] mod conformance;`, so the
 tests are `transport::conformance::<kind>::<rule>`. The suite is a child of
 `transport`, not of any one transport, so it reaches only what a transport
@@ -45,7 +45,7 @@ makes visible to the crate: it never touches a pool directly.
   whether a handshake runs on a channel: its instances call the
   transport's `close_unproven` once a second on tokio's paused clock, as
   the node's timeout tick does, and say whether the node holds the
-  channel. The node-level twins are in `src/node/tests/ble_lifecycle.rs`.
+  channel. The node-level twins are in `crates/fips/src/node/tests/ble_lifecycle.rs`.
 
 ## The listing
 

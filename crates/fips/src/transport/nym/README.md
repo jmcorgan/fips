@@ -1,4 +1,4 @@
-# src/transport/nym
+# crates/fips/src/transport/nym
 
 The Nym mixnet transport. It reaches remote TCP peers through a local
 `nym-socks5-client` SOCKS5 proxy, which carries the traffic into the Nym
@@ -7,7 +7,7 @@ there is no listener, `accept_connections()` is false, and `discover()`
 returns nothing. The module is `transport::nym`; the node builds one
 `NymTransport` per `transports.nym` entry and drives it through
 `TransportHandle::Nym` in `../mod.rs`. Its configuration, `NymConfig`, is
-in `src/config/transport.rs`.
+in `crates/fips/src/config/transport.rs`.
 
 Nearly all of the connection handling is shared with the Tor transport and
 lives in `../socks5/`: the dialer, the pool, the writer and receive loops,

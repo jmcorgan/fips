@@ -2548,7 +2548,7 @@ mod tests {
     //! depend on wall-clock, PID, build environment, or filesystem
     //! layout are replaced with the literal string `"<redacted>"` —
     //! and compared against versioned fixtures under
-    //! `src/control/snapshots/`.
+    //! `crates/fips/src/control/snapshots/`.
     //!
     //! The point is to catch accidental schema drift (renames, type
     //! changes, dropped fields) in the operator-facing wire format.
@@ -3132,7 +3132,7 @@ mod tests {
     /// Structural confirmation that the rx_loop no longer dispatches `show_*`:
     /// the rx_loop source carries no `queries::dispatch` call and no
     /// `starts_with("show_")` routing branch. Reads the committed source of
-    /// `src/node/dataplane/rx_loop.rs` and asserts both markers are absent. This
+    /// `crates/fips/src/node/dataplane/rx_loop.rs` and asserts both markers are absent. This
     /// guards the "no `show_*` on the data-plane dispatch path" invariant
     /// against regression.
     #[test]

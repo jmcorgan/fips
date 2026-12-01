@@ -1,13 +1,13 @@
 //! The scans that hold every call of a peer's machines to the settlement
 //! core's join and the executor, and every step of the settlement core to
-//! the node's one file that decides through it: no code of the root crate
+//! the node's one file that decides through it: no code of fips-mesh
 //! outside its tests builds, renews or closes a link's rekey or path
 //! machine itself, only the active peer asks the join to build, move or
 //! close them, only the executor, or the move's site, asks the active peer,
-//! and only `src/node/settle/decide.rs`, and two path feeds, step the
+//! and only `crates/fips/src/node/settle/decide.rs`, and two path feeds, step the
 //! core's table. A last scan keeps the inputs of those decisions in
 //! `fips-core`: the settlement core's gate constants, the rekey machine's
-//! parameters and the node-address ordering appear in the root crate only
+//! parameters and the node-address ordering appear in fips-mesh only
 //! on an exempt list, each with its reason.
 
 use crate::node::tests::survivors::{label, sources};
@@ -267,7 +267,7 @@ fn test_only(source: &str, function: &str) -> bool {
     })
 }
 
-/// No code of the root crate outside its tests builds, renews or closes a
+/// No code of fips-mesh outside its tests builds, renews or closes a
 /// link's rekey or path machine but through the settlement core's join,
 /// beyond the listed exemptions, each with its reason; each exemption still
 /// names a call, and each one listed for test builds only is
@@ -459,12 +459,12 @@ fn core_calls(source: &str) -> Vec<(usize, String, String)> {
 }
 
 /// The settlement core's table is stepped, polled, reaped and closed only
-/// from `src/node/settle/decide.rs`, whose `decide_at`, `core_tick` and
+/// from `crates/fips/src/node/settle/decide.rs`, whose `decide_at`, `core_tick` and
 /// `reap` hand the outputs back to the decision sites to run in order and
 /// whose `hear` runs none of its step's outputs, and from the two path
 /// feeds of [`FEEDS`], each with its reason; each feed still steps the core,
 /// and `decide.rs` steps, polls and reaps it. `Table::close` has no caller
-/// in the root crate. The planted lines show the scan finds each of the
+/// in fips-mesh. The planted lines show the scan finds each of the
 /// four by a receiver named `core` and by a call of the type's path, and not
 /// the link table's `close`, the node's own `reap_leg`, another machine's
 /// `step`, or a name in a comment or a string.
@@ -879,7 +879,7 @@ const REKEY_NAMES: &[&str] = &[
     "REKEY_JITTER_SECS",
 ];
 
-/// Whether `name` names a node address, as the root crate's code names
+/// Whether `name` names a node address, as fips-mesh's code names
 /// one: `local`, `peer`, `me`, `ours` or `theirs`, or a lower-case name
 /// ending in `addr` (`our_addr`, `peer_addr`, `node_addr`).
 fn addressed(name: &str) -> bool {
@@ -1068,7 +1068,7 @@ fn decision_inputs(source: &str) -> Vec<(usize, String, String)> {
     found
 }
 
-/// The items of the root crate where a decision input may appear, as
+/// The items of fips-mesh where a decision input may appear, as
 /// `(file, item, test builds only, why)`; an item of `*` is the whole file.
 const INPUTS: &[(&str, &str, bool, &str)] = &[
     (
@@ -1217,7 +1217,7 @@ const INPUTS: &[(&str, &str, bool, &str)] = &[
     ),
 ];
 
-/// No settlement or rekey decision input appears in the root crate's code
+/// No settlement or rekey decision input appears in fips-mesh's code
 /// outside its tests but on the list of [`INPUTS`], each with its reason:
 /// the settlement core's gate constants, the rekey machine's parameters
 /// and the node-address ordering stay in `fips-core`, and the node only

@@ -297,7 +297,7 @@ fn keeps(m: &Machines, want: Kid) -> bool {
 /// nothing is heard before it: the link-dead timeout after the later of
 /// its current session's base and the last frame its rekey machine
 /// authenticated under any session (`silence`, `check_link_heartbeats`,
-/// `src/node/handlers/mmp.rs`). `None` while this node's own rekey of the
+/// `crates/fips/src/node/handlers/mmp.rs`). `None` while this node's own rekey of the
 /// peer is in flight, which suspends the timer (`rekey_in_progress`), and
 /// for a session with no base, whose age the node reads as zero. The node
 /// checks on its one-second tick; the world removes the peer at the

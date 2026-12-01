@@ -1,4 +1,4 @@
-# core/src/proto/tests
+# crates/fips-core/src/proto/tests
 
 Unit tests for the files at the `proto` level. This directory is not a
 module of its own: each file is attached from its source file with

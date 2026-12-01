@@ -1,8 +1,8 @@
-# src/node/settle
+# crates/fips/src/node/settle
 
 One owner for each of the node's per-peer maps, and the table of what each
 change to a held peer does to each piece of its state. The module is
-`node::settle`, declared `pub(crate)` in `../mod.rs` so that `src/peer/` can
+`node::settle`, declared `pub(crate)` in `../mod.rs` so that `crates/fips/src/peer/` can
 name the table; `Node` holds each map as a field whose type is a wrapper
 defined here, and the wrappers stay `pub(in crate::node)`.
 
@@ -176,7 +176,7 @@ field, at once.
 ## Rules for this level
 
 - No wrapper implements `DerefMut`, and no wrapper hands out its inner map
-  outside `cfg(test)`. `src/node/tests/survivors.rs` scans this directory for
+  outside `cfg(test)`. `crates/fips/src/node/tests/survivors.rs` scans this directory for
   both; a direct write to an inner map does not compile.
 - A new write to a map is a new writer here, named for the event, not a
   wider accessor. A writer transcribes; a change of what an event does to a
@@ -198,7 +198,7 @@ field, at once.
 - `table.rs` denies wildcard match arms and holds none, so a new row,
   transition or cause does not compile until it has taken a side at each cell.
 - A peer's rekey and path machines are built, moved and closed only through
-  the settlement core's join, which only `src/peer/active.rs` asks for a
+  the settlement core's join, which only `crates/fips/src/peer/active.rs` asks for a
   change of machines, and only `exec/` asks the active peer, but for a
   crossing's move at its site and a redial proven on the held link at its
   site (`handlers/redial.rs`'s `adopt_redial`). `tests/scans.rs` holds the
@@ -217,7 +217,7 @@ field, at once.
   the core's gate constants, the rekey machine's parameters and the
   node-address ordering. The node maps its configuration onto them
   (`params.rs`, `link_params`, the session's `session_params`) and decides
-  nothing from them itself; `tests/scans.rs` holds the root crate to an
+  nothing from them itself; `tests/scans.rs` holds fips-mesh to an
   exempt list, each item with its reason, and a new item there needs one.
 - `exec/plan.rs` and `exec/mod.rs` deny wildcard arms as `table.rs` does,
   and a plan lists the statements it stands for in their old order: a

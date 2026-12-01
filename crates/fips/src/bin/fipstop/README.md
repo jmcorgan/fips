@@ -1,4 +1,4 @@
-# src/bin/fipstop
+# crates/fips/src/bin/fipstop
 
 `fipstop`, the terminal monitor for a running daemon, built on `ratatui`.
 It is a directory binary: `main.rs` is the `[[bin]]` target in

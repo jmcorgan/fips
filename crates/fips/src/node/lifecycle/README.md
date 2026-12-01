@@ -1,4 +1,4 @@
-# src/node/lifecycle
+# crates/fips/src/node/lifecycle
 
 Bringing the node up and down, and the I/O that starts new links: `start`,
 `stop`, the graceful drain, the outbound dial, the discovery polls that

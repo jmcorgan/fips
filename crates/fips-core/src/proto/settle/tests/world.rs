@@ -41,10 +41,10 @@ use super::shadow::Entry;
 pub type Ms = u64;
 
 /// The node's link heartbeat interval (`heartbeat_interval_secs`, 10 s,
-/// `src/config/node.rs:1698`).
+/// `crates/fips/src/config/node.rs:1698`).
 pub const HEARTBEAT: Ms = 10_000;
 /// The first handshake resend interval (`handshake_resend_interval_ms`,
-/// 1000 ms, `src/config/node.rs:148`), doubled per resend (`:149`).
+/// 1000 ms, `crates/fips/src/config/node.rs:148`), doubled per resend (`:149`).
 pub const RESEND: Ms = 1_000;
 /// Resends per handshake attempt (`handshake_max_resends`, 5, `:150`).
 pub const RESENDS: u32 = 5;

@@ -5,7 +5,7 @@
 //! adapter's status socket all call. One test drives `serve` itself, as the
 //! status socket does; the other drives the daemon's `handle_connection`.
 //! The gateway's handler takes a concrete `UnixStream` and is tested beside
-//! it, in `src/gateway/tests/control.rs`.
+//! it, in `crates/fips/src/gateway/tests/control.rs`.
 //!
 //! The client stream here hands out one byte per read and never sends a
 //! newline or closes, so every byte the handler takes is counted, and a

@@ -1,4 +1,4 @@
-# src/node/tests/settle
+# crates/fips/src/node/tests/settle
 
 Peer settlement tests on real nodes: how two nodes that dial each other,
 restart, or rekey end up holding one session on one link, and what each node
@@ -49,7 +49,7 @@ files run off, which is what they test.
   file's doc names each property and what it can and cannot see. Its tests
   show the audit passes coherent states and fires on a planted breach of
   each property it reports. Where a property is also a clause of the node's
-  live audit (`src/node/settle/audit.rs`), it calls that clause.
+  live audit (`crates/fips/src/node/settle/audit.rs`), it calls that clause.
   `assert_coherent` is visible to the rest of `node::tests`:
   the crossing, restart, rekey-move, stored-msg2 and BLE crossing tests
   call it at their end, where both nodes hold each other and are quiet.
@@ -133,7 +133,7 @@ files run off, which is what they test.
   held by the world; and the core's named starts run on them, each scripted
   and then varied packet by packet. Its tests show each step does what it
   says on each transport, and that the explorer reaches each start's target;
-  `src/node/tests/settle/explore/README.md` says what the world models, what
+  `crates/fips/src/node/tests/settle/explore/README.md` says what the world models, what
   it does not, and which starts run.
 - `fsp.rs`: an end-to-end session whose responder restarts before its
   frames reach the initiator. At the smaller address the pair carries data
@@ -258,7 +258,7 @@ files run off, which is what they test.
   peering's (`dirty`), the check of each row of a before and an after
   reading against the row's cell at the transition the test ran
   (`assert_cells`), and two BLE mock pairs for the BLE mark. Its other files
-  check one column group each; `src/node/tests/settle/table/README.md` says
+  check one column group each; `crates/fips/src/node/tests/settle/table/README.md` says
   what a test there must do.
 
 ## Markers: `defect:` and `precondition:`
@@ -302,7 +302,7 @@ a finding to report, not a reason to bring an exemption back.
   `node-synthetic`, and `testing/check-node-test-groups.py` reads the files
   `mod.rs` declares.
 - A test whose doc line says it records current behaviour is listed in the
-  settlement core's `current.txt` (`core/src/proto/settle/`); rename, move or
+  settlement core's `current.txt` (`crates/fips-core/src/proto/settle/`); rename, move or
   delete it only with its line there.
 - Tracker IDs and planning labels stay out of names, comments and messages;
   a test's name states the behaviour it asserts.

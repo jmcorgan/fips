@@ -1,10 +1,10 @@
 # testing/nostr-machine
 
 Fixture tests for `testing/check-nostr-machine.py`, the guard that keeps
-`src/nostr/machine/` inside its fence.
+`crates/fips/src/nostr/machine/` inside its fence.
 
 The machine module is written to build without `std`, and to name nothing in
-the root crate but itself, but nothing compiles it that way. The guard reads
+fips-mesh but itself, but nothing compiles it that way. The guard reads
 its committed files as text and fails on a path rooted at a host crate (`std`,
 `tokio`, `tracing`, `nostr_sdk`, `rand`, `libc`, `if_addrs`, `socket2`,
 `arc_swap`), on a `crate::` path outside `crate::nostr::machine`, on a `super`
@@ -19,7 +19,7 @@ gaps, and its exit codes (0 pass, 1 finding, 2 cannot check).
   (`run_nostr_machine` in `testing/ci-local.sh`) and from the same job in
   `.github/workflows/ci.yml` that runs the portable-atomics guard; the two are
   kept in step by hand. It also checks that an empty tree exits 2.
-- `base.fixture`: a small tree laid out as `src/nostr/machine/` that must pass.
+- `base.fixture`: a small tree laid out as `crates/fips/src/nostr/machine/` that must pass.
   It is one file holding several: after its header, each `=== <path>` line
   starts a file at that path. It holds each in-module path shape the guard must
   let through, and each way text only looks like a banned path (comments,

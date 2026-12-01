@@ -7,8 +7,10 @@ workflow (`.github/workflows/package-macos.yml`) runs it with
 configuration it ships comes from `../common/` (`fips.yaml` and `hosts`);
 the target directory comes from `../common/target-dir.sh`.
 
-`Info.plist` is also read by the cargo build itself: `build.rs` embeds it
-in the `fips` binary on every macOS build, packaged or not.
+The `Info.plist` the `fips` binary carries is not here: it is
+`crates/fips/Info.plist`, beside the `build.rs` that embeds it in the binary
+on every macOS build, packaged or not, so a build of the published crate
+finds it too.
 
 ## Files
 
@@ -26,11 +28,6 @@ in the `fips` binary on every macOS build, packaged or not.
   the console user, then (re)loads the daemon and the BLE agent in every
   GUI session. Both scripts stop a launchd job and wait for its process to
   exit before going on.
-- `Info.plist`: the bundle dictionary carrying
-  `NSBluetoothAlwaysUsageDescription`. `build.rs` links it into the `fips`
-  binary's `__TEXT,__info_plist` section with `-sectcreate`, because
-  macOS kills a process that uses CoreBluetooth without that key and a
-  bare executable has no bundle to carry it.
 - `com.fips.daemon.plist`: the LaunchDaemon, installed to
   `/Library/LaunchDaemons/`. Runs `fips` as root with
   `/usr/local/etc/fips/fips.yaml` and `--log-file
@@ -53,8 +50,9 @@ in the `fips` binary on every macOS build, packaged or not.
 
 - The resolver file's address and port must match the daemon's DNS bind
   (`::1`, port 5354).
-- Removing `NSBluetoothAlwaysUsageDescription` from `Info.plist`, or the
-  `-sectcreate` argument from `build.rs`, crashes the daemon the first time
+- Removing `NSBluetoothAlwaysUsageDescription` from
+  `crates/fips/Info.plist`, or the `-sectcreate` argument from
+  `crates/fips/build.rs`, crashes the daemon the first time
   it touches Bluetooth; `build-pkg.sh` refuses to package such a binary.
 - `fips-ble-agent` must stay a hard link: macOS names a process after the
   file it executed, and a symlink would show as `fips`.

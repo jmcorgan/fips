@@ -1,7 +1,7 @@
-# src/transport/tests
+# crates/fips/src/transport/tests
 
-Unit tests for `src/transport/mod.rs` and the other files directly in
-`src/transport/`, kept out of the source files. Each entry here is
+Unit tests for `crates/fips/src/transport/mod.rs` and the other files directly in
+`crates/fips/src/transport/`, kept out of the source files. Each entry here is
 declared from the file it tests with `#[cfg(test)]` and a
 `#[path = "tests/..."]` attribute naming the file, or the `mod.rs` of a
 directory, so it stays a child module of that file and can reach its

@@ -1,4 +1,4 @@
-# src/node
+# crates/fips/src/node
 
 The running FIPS node: `Node`, which holds everything mesh routing needs
 (identity and configuration, transports and links, peers and handshakes,
@@ -10,13 +10,13 @@ cache, path MTUs, statistics), and the code that drives it. The module is
 
 This level is the I/O shell around protocol cores that do not perform
 I/O. The decisions about rekeys, paths, settlement, routing, MMP, lookups
-and probes are made in `fips_core::proto` (`core/src/proto/`), which the
-root crate brings in as `crate::proto` for its own use; there is no root
-crate proto module of its own, and a library user names those types by
+and probes are made in `fips_core::proto` (`crates/fips-core/src/proto/`), which
+fips-mesh brings in as `crate::proto` for its own use; fips-mesh has no
+proto module of its own, and a library user names those types by
 their `fips_core::proto` path. The code here reads clocks and sockets, keeps
 the node's state, steps those cores and carries out what they return.
 What the node holds about one peer is `crate::peer` (`../peer/`).
-`core/src/node/` is the core crate's counterpart, holding only the rate
+`crates/fips-core/src/node/` is the core crate's counterpart, holding only the rate
 limiters and the stats history that `rate_limit.rs` and `stats_history.rs`
 here bind to the host clock.
 

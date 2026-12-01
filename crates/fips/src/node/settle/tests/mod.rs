@@ -17,7 +17,6 @@ mod defaults;
 mod links;
 mod plan;
 mod remove;
-mod rules;
 mod scans;
 
 /// The peer's handshake entry for `link`, with no handshake started.

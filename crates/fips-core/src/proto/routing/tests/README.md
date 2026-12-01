@@ -1,4 +1,4 @@
-# core/src/proto/routing/tests
+# crates/fips-core/src/proto/routing/tests
 
 Unit tests for routing, declared from `routing/mod.rs` as
 `#[cfg(test)] mod tests;`.

@@ -1318,6 +1318,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fips-repo-checks"
+version = "0.0.0"
+dependencies = [
+ "fips-mesh",
+ "serde_yaml",
+]
+
+[[package]]
 name = "fixedbitset"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

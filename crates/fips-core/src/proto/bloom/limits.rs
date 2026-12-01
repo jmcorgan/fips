@@ -53,7 +53,7 @@ pub const ECHO_MIN_BITS: usize = 128;
 /// rather than the latest, so an announce is tested against each kept filter
 /// with the same bound. Each comparison keeps its own false-cross chance, so
 /// across the history the chance is at most this many times one comparison's
-/// (`core/src/proto/bloom/README.md` gives the figures). An echo of a filter
+/// (`crates/fips-core/src/proto/bloom/README.md` gives the figures). An echo of a filter
 /// older than the history still passes. Costs one filter (1 KB) per kept
 /// filter per peer.
 pub const SENT_HISTORY: usize = 4;

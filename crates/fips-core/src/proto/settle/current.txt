@@ -8,7 +8,7 @@
 # Each listed test carries the doc line "Records current behaviour (rule
 # S-NN ...): open to change by decision", naming every rule it is listed
 # under here and no other; a test with that line is listed here.
-# `src/node/settle/tests/rules.rs` checks both directions.
+# `crates/repo-checks/src/tests/settle_rules.rs` checks both directions.
 fips-core  proto::settle::table::tests::an_answer_sent_to_a_new_identity_once_the_peer_cap_filled_is_not_installed  S-02
 fips-core  proto::settle::model::tests::crossing::a_stored_msg2_sent_after_the_peer_is_held_elsewhere_installs_nothing  S-03
 fips-core  proto::settle::gates::tests::an_own_msg2_restart_does_not_stamp_the_dampener  S-05

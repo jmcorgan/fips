@@ -1,4 +1,4 @@
-# src/native
+# crates/fips/src/native
 
 The native datagram API, experimental and off by default
 (`node.native_api.enabled`). A local client connects to a Unix socket
@@ -70,7 +70,7 @@ socket's `show_native_flows` (`../control/`).
 `client/`, `fdpass.rs` and `seqpacket.rs` compile only on Linux, FreeBSD
 and macOS. End-to-end coverage, with the client in a separate container,
 is `testing/native-api/`, which also runs the two example programs built
-on `client/` (`examples/native-echo.rs`, `examples/native-surface.rs`).
+on `client/` (`crates/fips/examples/native-echo.rs`, `crates/fips/examples/native-surface.rs`).
 
 ## Rules for this level
 

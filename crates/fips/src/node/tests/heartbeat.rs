@@ -393,7 +393,7 @@ fn age_heartbeat(node: &mut crate::node::Node, addr: &NodeAddr, age: Duration) {
 /// gates the healthy path too, and the effective interval becomes the larger of
 /// the configured value and `HEARTBEAT_RETRY_INTERVAL` — so a configured 1s
 /// becomes 2s, silently, with nothing validating the value and nothing saying
-/// why. `src/node/tests/tcp.rs` already configures 1s against a 3s dead
+/// why. `crates/fips/src/node/tests/tcp.rs` already configures 1s against a 3s dead
 /// timeout, which is the margin that would quietly halve.
 #[tokio::test]
 async fn a_healthy_peer_is_heartbeated_on_its_configured_interval() {

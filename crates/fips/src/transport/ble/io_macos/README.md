@@ -1,4 +1,4 @@
-# src/transport/ble/io_macos
+# crates/fips/src/transport/ble/io_macos
 
 The macOS backend of the BLE transport, over CoreBluetooth. CoreBluetooth
 is reachable from Rust (through `objc2`), but it is delegate-driven and
@@ -13,12 +13,12 @@ case the slot exists for.
 The module is `transport::ble::io_macos`, declared from `../mod.rs` on
 macOS and, under `cfg(test)`, on every host. Only `corebluetooth.rs` is
 macOS only; everything else is platform-neutral and runs in an ordinary
-test run. On macOS `create_transports` (`src/node/mod.rs`) calls
+test run. On macOS `create_transports` (`crates/fips/src/node/mod.rs`) calls
 `corebluetooth::start_daemon_radio` once per BLE instance and builds the
-transport over `RadioIo::with_owner`. `src/bin/fips.rs` runs
+transport over `RadioIo::with_owner`. `crates/fips/src/bin/fips.rs` runs
 `corebluetooth::run_agent` for `fips --ble-agent`. The objc2 crates are
-macOS-only dependencies in `Cargo.toml`, and `build.rs` embeds
-`packaging/macos/Info.plist` in the binary, because CoreBluetooth kills a
+macOS-only dependencies in `crates/fips/Cargo.toml`, and
+`crates/fips/build.rs` embeds `crates/fips/Info.plist` in the binary, because CoreBluetooth kills a
 process that has no `NSBluetoothAlwaysUsageDescription`.
 
 ## The daemon and the agent

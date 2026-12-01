@@ -1,15 +1,15 @@
-# core/src/proto/lookup
+# crates/fips-core/src/proto/lookup
 
 Mesh lookups: how a node finds a destination's tree coordinates by
 asking its tree peers, and how it forwards, answers and rate-limits the
-requests it receives. The root crate's lookup handlers decode requests,
+requests it receives. The fips-mesh crate's lookup handlers decode requests,
 call the planners here through the `RoutingView` trait, and send what
 they return.
 
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
-- `core.rs`: the `RoutingView` trait through which the root crate shows
+- `core.rs`: the `RoutingView` trait through which fips-mesh shows
   its peers and tree, the `plan_forward` and `plan_initiate` planners,
   `plan_transit_forward` (which runs `plan_forward` through the forward
   rate limiter and records which link peers the request went to), their

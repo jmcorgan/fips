@@ -1,4 +1,4 @@
-# core/src/proto/fmp/tests
+# crates/fips-core/src/proto/fmp/tests
 
 Unit tests for the FMP link layer, declared from `fmp/mod.rs` as
 `#[cfg(test)] mod tests;`, with one exception noted below.

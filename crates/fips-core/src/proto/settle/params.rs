@@ -7,7 +7,7 @@
 //! gates are these ([`super::gates::Gates`]). The handshake timers and the
 //! admission cap are configuration defaults, each repeated here with the
 //! line it comes from, which the node passes in from its own configuration
-//! (`src/node/settle/params.rs`).
+//! (`crates/fips/src/node/settle/params.rs`).
 
 use crate::time::{Duration, Instant};
 
@@ -85,7 +85,7 @@ pub struct Params {
     /// replaced before its first frame, its next). No measured basis.
     pub replays: usize,
     /// Silent sessions in a row at one epoch before the peer's msg1s at
-    /// that epoch are refused (3; `core/src/proto/fmp/silent.rs:24`).
+    /// that epoch are refused (3; `crates/fips-core/src/proto/fmp/silent.rs:24`).
     pub silent: u32,
     /// The first silent-session refusal's length (30 s; `silent.rs:30`).
     pub silentbase: Duration,
@@ -98,7 +98,7 @@ pub struct Params {
     /// msg1's session is counted once (8; `silent.rs:44`).
     pub counted: usize,
     /// How long a handshake leg may take before it is reaped (30 s;
-    /// `src/config/node.rs:147`).
+    /// `crates/fips/src/config/node.rs:147`).
     pub handshake: Duration,
     /// The first msg1 resend's delay, counted from the dial's msg1: one
     /// second whatever the configured resend interval, as the node has sent
@@ -119,7 +119,7 @@ pub struct Params {
     /// caps an mDNS-directed dial.
     pub resends: u32,
     /// The node's timer cadence, one tick (1 s; `TICK`,
-    /// `src/node/mod.rs:64`). A dial resend whose send failed is tried
+    /// `crates/fips/src/node/mod.rs:64`). A dial resend whose send failed is tried
     /// again at the next poll, as the node re-arms one for its next tick,
     /// and this is how far on the wake the core reports for it lies.
     pub retry: Duration,

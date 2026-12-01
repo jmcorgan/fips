@@ -1,4 +1,4 @@
-# src/node/handlers
+# crates/fips/src/node/handlers
 
 Per-message and per-timer behaviour of the node, as `impl Node` methods:
 the link handshake and promotion, the end-to-end session layer, both
@@ -25,13 +25,13 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   rekey machines (`fips_core::proto::rekey`), the link path machine
   (`fips_core::proto::path`), the settlement core (`fips_core::proto::settle`
   through `../settle/`), the lookup and probe cores
-  (`fips_core::proto::lookup`, `fips_core::proto::probe`; the root crate
+  (`fips_core::proto::lookup`, `fips_core::proto::probe`; fips-mesh
   names them through `crate::proto`, its re-export of `fips_core::proto`)
   and the native registry (`crate::native::link`) decide; the files here
   read the clocks and the node's state, step those machines, and carry out
   the outputs they return. Per-peer map writes go through the owners in `../settle/`.
 - **What it builds on.** A peer's state is `crate::peer::ActivePeer`
-  (`src/peer/`); a session's is `../session/`'s `SessionEntry`.
+  (`crates/fips/src/peer/`); a session's is `../session/`'s `SessionEntry`.
 
 ## Files
 
@@ -135,7 +135,7 @@ inline test module: `mmp.rs`, `session.rs` and `timeout.rs`.
 
 - A handler carries out decisions; it does not make one a core already
   makes. Changing what a rekey, path, settlement, lookup or probe decision
-  is means changing the core in `core/src/proto/`, not adding a branch
+  is means changing the core in `crates/fips-core/src/proto/`, not adding a branch
   here.
 - Per-peer map writes go through the named writers in `../settle/`, and
   node entry points that can change those maps end with `audit_live`.

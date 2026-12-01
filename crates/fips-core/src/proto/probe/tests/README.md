@@ -1,4 +1,4 @@
-# core/src/proto/probe/tests
+# crates/fips-core/src/proto/probe/tests
 
 Unit tests for the probe, declared from `probe/mod.rs` as
 `#[cfg(test)] mod tests;`. They drive the stage machine with synthetic

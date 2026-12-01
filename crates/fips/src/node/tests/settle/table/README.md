@@ -1,6 +1,6 @@
-# src/node/tests/settle/table
+# crates/fips/src/node/tests/settle/table
 
-The transition table of `src/node/settle/table.rs` checked on real nodes. A
+The transition table of `crates/fips/src/node/settle/table.rs` checked on real nodes. A
 test here runs one site of one column on real nodes, reads the peer's whole
 state before and after, and holds each row against the row's cell at the
 transition the site made. A wrong cell, a wrong row, or a site that does not
@@ -53,7 +53,7 @@ in the `node-synthetic` group with the rest of `settle`.
 ## What a test here must do
 
 - **Both settings.** Every test is a plain test, multipath off, and a
-  `_with_multipath_on` sibling, as in `src/node/tests/settle/crossing.rs`, and
+  `_with_multipath_on` sibling, as in `crates/fips/src/node/tests/settle/crossing.rs`, and
   takes nothing
   from the daemon's default. A cell whose value differs by setting is
   asserted at its own setting, in the test that runs it. `cell` itself takes
@@ -70,7 +70,7 @@ in the `node-synthetic` group with the rest of `settle`.
   shows as a change. Run `dirty` after peering: a node audited before it is
   dirtied counts as audited, and the writers it uses leave the audit on. A
   test that has to plant through `raw` costs its node the audit, as
-  `src/node/settle/README.md` says.
+  `crates/fips/src/node/settle/README.md` says.
 - **Readings leave out what any frame moves**: `last_seen`, the link and
   per-path statistics, the instant last heard, and every MMP counter but
   the highest seen, which `dirty` puts past any counter of the session. The
@@ -97,10 +97,10 @@ in the `node-synthetic` group with the rest of `settle`.
   names the test's full path in `BLE_ONLY` in `testing/mutations/run.sh`, or
   a host with no BLE build reds on it.
 - **A red cells test changes the table, not the code**: the old code is the
-  spec. Fix `cell` and its golden line in `src/node/settle/tests/table.rs`
+  spec. Fix `cell` and its golden line in `crates/fips/src/node/settle/tests/table.rs`
   in the same commit.
 - **A test listed in the settlement core's `current.txt`**
-  (`core/src/proto/settle/`) records current behaviour, as its doc line says:
+  (`crates/fips-core/src/proto/settle/`) records current behaviour, as its doc line says:
   the removal tests here record what a removal closes by its cause. Rename,
   move or delete one only with its line there.
 

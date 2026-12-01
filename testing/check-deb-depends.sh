@@ -20,13 +20,13 @@
 #     run. Above it, a hand-written floor no longer tracks what the binaries
 #     need. There is no exception for any name;
 #   - shipped entries that nothing derives (systemd) are listed, not failed:
-#     they are the ones written by hand, and Cargo.toml says why each is there.
+#     they are the ones written by hand, and crates/fips/Cargo.toml says why each is there.
 #
-# libgcc-s1 is written by hand in Cargo.toml beside "$auto" because cargo-deb
+# libgcc-s1 is written by hand in crates/fips/Cargo.toml beside "$auto" because cargo-deb
 # drops it. The equality rule is what keeps that hand-written floor honest: if
 # the toolchain stops needing it, or starts needing a newer one, this fails.
 #
-# It also compares the package's Recommends with the recommends Cargo.toml's
+# It also compares the package's Recommends with the recommends crates/fips/Cargo.toml's
 # [package.metadata.deb] declares, entry for entry and in any order. Nothing
 # else in the tree reads that field (deb-install installs with
 # --no-install-recommends), so without this a packaging change that dropped or
@@ -37,7 +37,8 @@
 # different distribution a difference could come from the host instead.
 #
 # Usage: check-deb-depends.sh <package.deb>...
-# Cargo.toml is read from the checkout this script sits in.
+# crates/fips/Cargo.toml, which holds [package.metadata.deb], is read from the
+# checkout this script sits in.
 # Exit: 0 every package matches, 1 a mismatch, 2 could not establish a result.
 
 set -euo pipefail
@@ -55,12 +56,12 @@ done
     exit 2
 }
 
-CARGO_TOML="$(cd "$(dirname "$0")/.." && pwd)/Cargo.toml"
+CARGO_TOML="$(cd "$(dirname "$0")/.." && pwd)/crates/fips/Cargo.toml"
 
-# The recommends value of Cargo.toml's [package.metadata.deb], or empty when
-# the section declares none. Fails when the file or the section cannot be read,
-# or the key is not a one-line string, so an unreadable declaration is never
-# compared as an empty one.
+# The recommends value of [package.metadata.deb] in crates/fips/Cargo.toml, or
+# empty when the section declares none. Fails when the file or the section
+# cannot be read, or the key is not a one-line string, so an unreadable
+# declaration is never compared as an empty one.
 declared_recommends() {
     awk '
         /^\[/ { insec = ($0 == "[package.metadata.deb]"); if (insec) found = 1; next }
@@ -212,14 +213,14 @@ check_deb() {
         echo "    hand-declared $e"
     done < <(split_deps "$shipped")
 
-    # Recommends: the same entries as Cargo.toml declares, order aside.
+    # Recommends: the same entries as crates/fips/Cargo.toml declares, order aside.
     local recommends want got
     recommends=$(dpkg-deb -f "$deb" Recommends)
     echo "    recommends shipped: ${recommends:-(none)}; declared: ${DECLARED_RECOMMENDS:-(none)}"
     want=$(split_deps "$DECLARED_RECOMMENDS" | sort)
     got=$(split_deps "$recommends" | sort)
     if [ "$want" != "$got" ]; then
-        echo "  FAIL $label: Recommends '${recommends}' differs from Cargo.toml's recommends '${DECLARED_RECOMMENDS}'" >&2
+        echo "  FAIL $label: Recommends '${recommends}' differs from crates/fips/Cargo.toml's recommends '${DECLARED_RECOMMENDS}'" >&2
         bad=1
     fi
 
@@ -227,7 +228,7 @@ check_deb() {
     [ "$bad" -eq 0 ] || FAILED=$((FAILED + 1))
 }
 
-echo "=== Depends check (shipped Depends against dpkg-shlibdeps, Recommends against Cargo.toml) ==="
+echo "=== Depends check (shipped Depends against dpkg-shlibdeps, Recommends against crates/fips/Cargo.toml) ==="
 for arg in "$@"; do
     if [ ! -f "$arg" ]; then
         echo "  ERROR $arg does not exist" >&2
@@ -239,10 +240,10 @@ done
 
 if [ "$FAILED" -ne 0 ]; then
     echo "check-deb-depends: $FAILED of $CHECKED package(s) declare Depends that differ from what their binaries need," >&2
-    echo "  or Recommends that differ from what Cargo.toml declares." >&2
+    echo "  or Recommends that differ from what crates/fips/Cargo.toml declares." >&2
     echo "  A missing or low Depends entry installs where the binaries cannot run; a high one" >&2
-    echo "  is a hand-written floor that no longer tracks them. Fix Cargo.toml's depends." >&2
-    echo "  A Recommends difference means the packaging did not carry Cargo.toml's recommends." >&2
+    echo "  is a hand-written floor that no longer tracks them. Fix crates/fips/Cargo.toml's depends." >&2
+    echo "  A Recommends difference means the packaging did not carry crates/fips/Cargo.toml's recommends." >&2
     exit 1
 fi
 

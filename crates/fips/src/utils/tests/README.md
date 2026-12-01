@@ -1,6 +1,6 @@
-# src/utils/tests
+# crates/fips/src/utils/tests
 
-Unit tests for the modules in `src/utils/`, one file per module, each compiled
+Unit tests for the modules in `crates/fips/src/utils/`, one file per module, each compiled
 as a child module of the file it tests so it can reach that file's private
 items.
 
@@ -15,7 +15,7 @@ items.
   Two more tests drive that check with the listing a Mac with VPNs up
   produces and with reads that lost, zeroed or narrowed a decodable prefix.
   The prefix set itself is `fips-core`'s, and its tests are in
-  `core/src/utils/tests/onlink.rs`.
+  `crates/fips-core/src/utils/tests/onlink.rs`.
 - `sockbind.rs`: the `fips` group lookup that every Unix socket bind makes,
   run from many threads at once. On musl a lookup through libc's static
   buffers corrupts the heap under that load, so a regression there crashes the

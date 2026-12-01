@@ -11,7 +11,7 @@
 # crate's artifacts carry no trace of which tree they came from, because every
 # tree is mounted at the same /src. So a build of one tree whose files are
 # older than another tree's last build links that tree's crates: it either
-# fails to compile, when the root crate is rebuilt against another tree's
+# fails to compile, when fips-mesh is rebuilt against another tree's
 # member crate, or it packages the other tree's binary and says nothing. Four
 # things here stop that:
 #
@@ -142,7 +142,7 @@ cleanup() {
 }
 trap cleanup EXIT
 # The status is kept rather than left to set -e, so the report is checked even
-# when the build fails: a root crate compiled against another tree's member
+# when the build fails: a fips-mesh crate compiled against another tree's member
 # crate fails to compile, and the check below is what names the cause.
 build_rc=0
 cargo "${cargo_args[@]}" >"$MESSAGES" || build_rc=$?
@@ -189,7 +189,7 @@ BUILT_HASHES=$(uplift_hashes) || {
 # ── Package ─────────────────────────────────────────────────────────────────
 # Packaging runs no cargo build: the binaries checked above are the ones
 # packaged. A feature build passes --built-with so build-deb.sh marks the
-# version. Letting cargo-deb build again could recompile the root crate, and a
+# version. Letting cargo-deb build again could recompile fips-mesh, and a
 # dirty flag that changed in between would then fail the check below for the
 # wrong reason.
 deb_args=(--version "$VERSION" --output-dir "$DEST_DIR" --name-file "$NAME_FILE")

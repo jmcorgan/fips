@@ -301,7 +301,7 @@ able to fail and must run: a `|| true` or `|| echo`, an `exit 0`, a command
 behind `:` or `if false`, a pipe with no pipefail, `--no-run`, a
 constant-false `if:` or a `continue-on-error:` fails the check. No step in
 any workflow a push or a pull request starts may run the real-node walks
-(the root crate's `explorers` feature, a test run with every feature, or
+(fips-mesh's `explorers` feature, a test run with every feature, or
 `FIPS_MUTATION_EXPLORERS`), counting values a matrix supplies: the
 real-node walks run at the internal builder's tier 2 only, so the check
 lists their two stages, `root-explorers` and `mutations-explorers`, as
@@ -322,8 +322,8 @@ each kind of divergence in a scratch copy to show the check fails on it.
 Both runners also run the static guards (`run_guards` here, the `ci-parity`
 job on GitHub). One of them,
 [check-nostr-machine.py](check-nostr-machine.py), holds the Nostr machine
-(`src/nostr/machine/`) to its fence: no `std`, `tokio`, `tracing` or
-`nostr_sdk` path and nothing in the root crate outside the module. Its
+(`crates/fips/src/nostr/machine/`) to its fence: no `std`, `tokio`, `tracing` or
+`nostr_sdk` path and nothing in fips-mesh outside the module. Its
 fixtures are in [nostr-machine/](nostr-machine/). The root `clippy.toml` bans
 the `nostr` items that read the clock or the OS random source, and
 [nostr-ban/](nostr-ban/) checks, after the clippy stages of both runners,
@@ -344,16 +344,16 @@ what it cannot see.
 | Script | What it checks | Local result |
 | --- | --- | --- |
 | `check-action-pins.sh` | Every third-party action a workflow uses is pinned to a 40-character commit SHA with its tag in a trailing comment. | `action-pins` |
-| `check-comment-refs.sh` | No committed comment or document names a private planning identifier or plan vocabulary, and no comment in `src/` or `core/src/` cites a `*.md` path missing from the tree. | `comment-refs` |
-| `check-portable-atomics.py` | Non-test code in `src/` and `core/src/` uses no std `AtomicU64` or `AtomicI64`, which 32-bit MIPS lacks (`portable_atomic` instead). | `portable-atomics` |
+| `check-comment-refs.sh` | No committed comment or document names a private planning identifier or plan vocabulary, and no comment in any `crates/*/src/` cites a `*.md` path missing from the tree. | `comment-refs` |
+| `check-portable-atomics.py` | Non-test code in any `crates/*/src/` uses no std `AtomicU64` or `AtomicI64`, which 32-bit MIPS lacks (`portable_atomic` instead). | `portable-atomics` |
 | `check-mount-tmpdir.py` | No bare `mktemp` result becomes a `docker run` bind-mount source; `shared_tmpdir` in `lib/image-build.sh` is the way to make one. | `mount-tmpdir` |
 | `check-ci-labels.py` | Every container, network, volume and image a CI script creates carries the run label beside the generic CI label. | `ci-labels` |
-| `check-log-strings.py` | Every daemon log string a test matches on still occurs in `src/` or `core/src/`, apart from an allow-list with reasons. | `log-strings` |
+| `check-log-strings.py` | Every daemon log string a test matches on still occurs in some `crates/*/src/`, apart from an allow-list with reasons. | `log-strings` |
 | `check-trailing-log.py` | A shell function whose exit status a caller tests ends in an explicit `return`, not a logging call. | `trailing-log` |
 | `check-chaos-schedule.py` | A chaos scenario's seeded draws do not change with Python's string hash seed. | `sim-schedule` |
 | `check-package-versions.sh` | The package workflows' version steps, run from their own text, give a release candidate a `~` version that dpkg and opkg sort below the release. | `package-versions` |
 | `check-node-test-groups.py` | The one-at-a-time nextest groups in `.config/nextest.toml` hold every node test module that opens a real socket and every test that takes `lock_large_network_test()`. Its fixtures, which run first, and its exemptions are in [`node-test-groups/`](node-test-groups/). | `node-test-groups` |
-| `check-node-context.sh` | The `Node` struct in `src/node/mod.rs` re-declares no field `NodeContext` holds. Local CI runs it in the build stage. | `node-context-guard` |
+| `check-node-context.sh` | The `Node` struct in `crates/fips/src/node/mod.rs` re-declares no field `NodeContext` holds. Local CI runs it in the build stage. | `node-context-guard` |
 
 Two more checks have fixture directories whose cases run as guards on
 both runners. [`check-nextest-flaky.sh`](check-nextest-flaky.sh) reads
@@ -372,8 +372,9 @@ The rest are run by the package builds, by other workflows, or by hand:
 | Script | What it checks | Run by |
 | --- | --- | --- |
 | `build-core-baremetal.sh` | Builds `fips-core` for `thumbv7em-none-eabihf` and `riscv32imac-unknown-none-elf`, where any dependency that links std fails. | GitHub's `core-baremetal` job; local CI's build stage as `core-baremetal` |
-| `check-crate.sh` | The root package would publish to crates.io as `fips-mesh`: metadata limits, a dry-run publish, the size limit and the unit tests from the unpacked crate. | `crate.yml` |
-| `check-deb-depends.sh` | A `.deb`'s Depends match what `dpkg-shlibdeps` derives from its binaries, and its Recommends match `Cargo.toml`. | `packaging/debian/build-deb-container.sh` |
+| `check-members.sh` | Builds each workspace member on its own (`cargo check -p <member>`, the list read from `cargo metadata`), so a member that relies on another's features, such as an inherited shared dependency without `default-features = true`, fails. | GitHub's `clippy` job; local CI's build stage as `member-check` |
+| `check-crate.sh` | The fips-mesh crate would publish to crates.io as `fips-mesh`: metadata limits, a dry-run publish, the size limit and the unit tests from the unpacked crate. | `crate.yml` |
+| `check-deb-depends.sh` | A `.deb`'s Depends match what `dpkg-shlibdeps` derives from its binaries, and its Recommends match `[package.metadata.deb]` in `crates/fips/Cargo.toml`. | `packaging/debian/build-deb-container.sh` |
 | `check-deb-revision.sh` | Every binary in a `.deb` carries the commit and dirty flag of the tree it was packaged from. | `packaging/debian/build-in-container.sh` |
 | `check-rpm-floor.sh` | An RPM records no glibc requirement above the floor. | `packaging/rpm/build-rpm-container.sh` |
 | `check-pfsense-pkg.sh` | A built pfSense `.pkg` and the scripts in it. | `package-freebsd.yml` |
@@ -391,7 +392,7 @@ internal builder runs for each kind of commit:
   and no integration suites.
 - **Tier 2, trunk tips and landing candidates:** tier 1, with the `.deb`
   built at the start of the build stage, the core's slow suites, the
-  mutation lane, the musl unit tests, the root crate's real-node walks
+  mutation lane, the musl unit tests, fips-mesh's real-node walks
   (`root-explorers`) with the mutation lane's explorer lines
   (`mutations-explorers`), and every integration suite but the
   nightly-only chaos scenarios, with the chaos runner's veth host-command
@@ -537,7 +538,7 @@ GitHub additionally runs the library tests on macOS and Windows, and on
 leg exists because interface presence is built on `getifaddrs`/`ifa_flags`,
 which musl reimplements independently, and OpenWrt is a musl target. A local
 run certifies musl only at tier 2 or 3, and never the other two. Both runners
-also run the root library tests once more with the root crate's optional
+also run fips-mesh's library tests once more with fips-mesh's optional
 features (`--features profiling,test-overrides`) enabled. GitHub's
 `core-baremetal` job also builds the `no_std` core for two bare-metal targets
 on every push; a local run does that at every tier, or with `--baremetal` or
@@ -547,12 +548,12 @@ guard-switch meta-tests, behind the core's `slow-tests` feature) on every
 push; a local run does that at tiers 2 and 3, or with `--slow-tests` or
 `FIPS_CI_SLOW_TESTS=1`. Every other platform's test run skips them.
 
-The real-node walks, the tests the root crate's `explorers` feature
+The real-node walks, the tests fips-mesh's `explorers` feature
 gates, run in no GitHub workflow and no tier 1 run. They run at tier 2 with
 their mutation lines, on the internal builder only (operator, 2026-11-24),
 and in a run with `--explorers` (or `--explorers=root`; any other value
 exits 2). `--explorers` runs, after the unit tests, exactly the tests the
-feature adds to the root crate's library, recorded as `root-explorers`.
+feature adds to fips-mesh's library, recorded as `root-explorers`.
 The names come from the two builds' own test lists, and an empty
 difference fails the stage rather than passing on no tests. fips-core's
 settlement explorers, which took hours (on the incus builder the core's
@@ -560,8 +561,8 @@ whole test run with them took 123 minutes with the host shared,
 2026-11-15), were retired, and no test explores a settlement start
 exhaustively; whether one returns is an open decision. Its rekey
 explorers run with the slow suites. With the walks, the mutation lane
-runs again as a stage of its own, `mutations-explorers`: built with the
-root crate's `explorers` feature, it runs only its lines whose test is a
+runs again as a stage of its own, `mutations-explorers`: built with
+fips-mesh's `explorers` feature, it runs only its lines whose test is a
 root explorer (`FIPS_MUTATION_EXPLORERS=only`), which the plain lane
 skips. Measured on core-vm on 2026-11-24, at a one-minute load of 10 to
 16 on 12 cores, the walks' module took 47 to 49 s
@@ -642,7 +643,7 @@ and [`mutations/run.sh`](mutations/run.sh), which runs the tests
 [`mutations/manifest.txt`](mutations/manifest.txt) names for each break one
 per process and classifies each run with
 [`lib/test-verdict.sh`](lib/test-verdict.sh). A break is a switch, a
-variant of `Fault` in `core/src/faults.rs` behind `node_fault!(Name)` and
+variant of `Fault` in `crates/fips-core/src/faults.rs` behind `node_fault!(Name)` and
 turned on by `FIPS_NODE_FAULTS`, and every line runs against one build. A
 new break is a switch, never a patch. A `red` line holds only at the
 test's assertion of the behaviour the break breaks (its `defect:`
@@ -663,7 +664,7 @@ prints each break's wall time and the total.
 [`chaos/agreement-break.sh`](chaos/agreement-break.sh) shows that the chaos
 `edge_agreement` assertion reds when a node switch puts a real defect's shape
 back, and stays green without it. It builds the break image (the
-`chaos-break` profile with the root crate's `test-hooks` feature, below),
+`chaos-break` profile with fips-mesh's `test-hooks` feature, below),
 runs one scenario on it twice at once, with `FIPS_NODE_FAULTS` set to
 `BREAK_SWITCH` (default `MoveKeepsInboundLink`) and with nothing, and judges
 the pair: the switch run must red at direction and crossing on its crossed
@@ -685,11 +686,11 @@ tcp-mesh. [`chaos/README.md`](chaos/README.md) has the rows it checks.
 ### The live audit's reach (`check-audit-reach.py`)
 
 In a debug test build every node entry that can change a per-peer map audits
-the maps on its way out (`src/node/settle/audit.rs`), except on a node a test
+the maps on its way out (`crates/fips/src/node/settle/audit.rs`), except on a node a test
 wrote past the map writers, which it skips for the rest of the test. A test
 helper that marks a node it need not would turn the audit off in every test
 that uses it, with the suite still green. So the unit-test stage that runs
-the root lib suite as threads in one process (`unit-tests-profiling` here,
+fips-mesh's lib suite as threads in one process (`unit-tests-profiling` here,
 the optional-features step in GitHub CI) sets `FIPS_AUDIT_REACH` to a file,
 into which each audit writes one row per test thread, node and outcome, and
 [`check-audit-reach.py`](check-audit-reach.py) then counts the (test, node)
@@ -710,9 +711,9 @@ every runner, a leak, or a test that needs far more descriptors than the
 rest, reds everywhere rather than only on the host whose limit is lowest.
 512 sits under the 1024 a Linux service or login gets by default.
 
-The root lib suite is the heaviest, run as threads in one process with as
+fips-mesh's lib suite is the heaviest, run as threads in one process with as
 many tests at once as there are test threads. Its settlement explorer tests
-(`src/node/tests/settle/explore`) each run many walks of real nodes side by
+(`crates/fips/src/node/tests/settle/explore`) each run many walks of real nodes side by
 side, each walk with a runtime of its own, so before the walks were bounded
 the peak grew with the host: more test threads let more of those tests run
 together. A 20-CPU builder reached 511 and failed five tests with "Too many
@@ -894,8 +895,8 @@ flight) never collide:
   can pick one up. `build.sh` no longer refreshes `target/release`.
   Because `--examples` brings in dev-dependency features, the binaries
   carry `fips-core`'s `test-hooks`, so `FIPS_NODE_FAULTS` appears in them
-  and the core's own switches can be set; the root crate's `node_fault!`
-  sites stay the literal `false`. Only a build with the root crate's own
+  and the core's own switches can be set; fips-mesh's `node_fault!`
+  sites stay the literal `false`. Only a build with fips-mesh's own
   `test-hooks` feature (`--features test-overrides,test-hooks`, for the
   chaos break image) turns those on, and every node it starts logs
   `Test hooks compiled in faults=<names>`, the value of `FIPS_NODE_FAULTS`,

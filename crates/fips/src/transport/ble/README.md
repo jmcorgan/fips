@@ -1,4 +1,4 @@
-# src/transport/ble
+# crates/fips/src/transport/ble
 
 The Bluetooth Low Energy transport. Peers find each other by advertising
 and scanning for the FIPS service UUID, and each link is an L2CAP
@@ -11,8 +11,8 @@ The module is `transport::ble`, declared in `../mod.rs` only under
 `cfg(ble_available)`, which `build.rs` sets on glibc Linux (where BlueZ
 is reachable through `bluer`), Android and macOS. The node builds one
 `DefaultBleTransport` per `transports.ble` entry in `create_transports`
-(`src/node/mod.rs`), gives it its public key, and drives it through
-`TransportHandle::Ble`. `BleConfig` is in `src/config/transport.rs`. BLE
+(`crates/fips/src/node/mod.rs`), gives it its public key, and drives it through
+`TransportHandle::Ble`. `BleConfig` is in `crates/fips/src/config/transport.rs`. BLE
 is the only transport that acts on `TransportHandle::mark_verified` and
 `clear_verified`, and the only one with `tracks_peers()` true, because its
 pool is keyed by a claim the remote makes before any handshake; the node

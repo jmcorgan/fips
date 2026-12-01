@@ -1,12 +1,12 @@
-# src/bin
+# crates/fips/src/bin
 
 The four binaries the `fips-mesh` package builds. Each is a thin program
 over the `fips` library (`../lib.rs`): it parses its command line, loads
 configuration or finds a socket, and calls into the library. Each is
-listed as a `[[bin]]` target in `Cargo.toml` with an explicit path, so
+listed as a `[[bin]]` target in `crates/fips/Cargo.toml` with an explicit path, so
 the build does not depend on Cargo's discovery of this directory. The
 Debian package installs all four to `/usr/bin` from `target/release`
-(`[package.metadata.deb]` in `Cargo.toml`).
+(`[package.metadata.deb]` in `crates/fips/Cargo.toml`).
 
 ## Files
 

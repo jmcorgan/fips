@@ -1,4 +1,4 @@
-# core/src/proto/rekey/tests
+# crates/fips-core/src/proto/rekey/tests
 
 The rekey machine's unit tests. They drive the real machine through its
 public interface with synthetic instants (`testutil::TestInstant`,
@@ -112,7 +112,7 @@ oracles.
   nothing and panic nowhere) and then healed to O1. A machine cannot be
   cloned (its leases are linear), so each state is rebuilt by replaying
   its path. Depths are 5 or 6; the scenarios run on threads of their own,
-  four at a time (`bounded` in `core/src/testutil.rs`). Compiled only with
+  four at a time (`bounded` in `crates/fips-core/src/testutil.rs`). Compiled only with
   the crate's `slow-tests` feature, with the simulator's steps only it
   uses, so GitHub CI's Linux job runs it on every push, and local CI with
   `--slow-tests` and at tiers 2 and 3.
@@ -126,8 +126,11 @@ oracles.
 - `regress.rs`: scripted schedules of historical defects and adversarial
   traces, each run with a zero O2 bound and each asserting that it reached
   the state it targets, so a schedule that drifts tests nothing loudly.
-- `survivors.rs`: scans the code of every non-test source file of the
-  core for a name the deployed rekey code of either layer had: the
+- `survivors.rs`: two scans of the code of every non-test source file of
+  the core. The first, for the peer control machine the settlement core
+  replaced, holds the same list of names as fips-mesh's scan of its node
+  and peer code and checks a planted line for each. The second looks for a
+  name the deployed rekey code of either layer had: the
   session core's stateless decisions and snapshots, the timer cutover,
   the tie-break at a setup and the session's transitional moves; the link
   core's stateless poll, snapshots and their fields, configuration, rekey
@@ -143,7 +146,7 @@ oracles.
   for its drain effect, whose name the machine's drain record shares, and
   this directory's parent for the transitional module's name and the
   deployed-rule reads the machine kept while a link ran those rules. Code is read
-  through `rekey::code_idents`, which the root crate's scan of its shells
+  through `rekey::code_idents`, which fips-mesh's scan of its shells
   shares, so comments and literals are not scanned; the scan also fails
   if that reader blanked a line opening an item. A planted line shows each
   list finds what it holds, and named files show the scan reaches both

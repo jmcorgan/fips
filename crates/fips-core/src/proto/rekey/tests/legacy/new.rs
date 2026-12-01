@@ -1,6 +1,6 @@
 //! New nodes for the interop simulation: the rekey machine on the
-//! production profiles, behind a small shell that does what the root
-//! crate's shell will do with its outputs.
+//! production profiles, behind a small shell that does what
+//! fips-mesh's shell will do with its outputs.
 //!
 //! The shells frame every message with the deployed codecs: a link frame is
 //! `build_established_header` and the AEAD over it, a session frame is
@@ -143,7 +143,7 @@ pub(crate) struct NewFmp {
     last_hb: u64,
     dead: bool,
     label: String,
-    /// Reap the link as the root crate's shell does: 30 s with no
+    /// Reap the link as fips-mesh's shell does: 30 s with no
     /// authenticated frame under the current epoch since the later of the
     /// last one and the last cutover, which resets the link's MMP receiver.
     pub(crate) shipped: bool,

@@ -144,16 +144,20 @@ default feature set, because an optional feature means two source
 trees and each pass lints only one of them. Run both locally.
 
 The last three commands build the `fips-core` crate under its own feature
-resolution. The workspace-wide commands unify features across the root
-crate and the core, so they can pass while the core depends on a feature
-only the root turns on; see `core/README.md`. The `--lib` pass is the
-one that sees the core library's own features: building the tests
+resolution. The workspace-wide commands unify features across fips-mesh
+and the core, so they can pass while the core depends on a feature only
+fips-mesh turns on; see `crates/fips-core/README.md`. The `--lib` pass is
+the one that sees the core library's own features: building the tests
 gives the library the test dependencies' features as well.
+`testing/check-members.sh` does the same for every workspace member with
+`cargo check -p`, which catches a member that inherits a shared dependency
+from the top-level `Cargo.toml` and forgets `default-features = true`.
 
-If you change `core/`, also run `testing/build-core-baremetal.sh`,
-which builds the core for two targets without `std`. It needs those two
-Rust targets, `clang` and `llvm-ar`; the script names what is missing,
-and `core/README.md` has the details. GitHub CI runs it on every push;
+If you change `crates/fips-core/`, also run
+`testing/build-core-baremetal.sh`, which builds the core for two targets
+without `std`. It needs those two Rust targets, `clang` and `llvm-ar`; the
+script names what is missing, and `crates/fips-core/README.md` has the
+details. GitHub CI runs it on every push;
 the full local CI run includes it only when asked for, with
 `testing/ci-local.sh --baremetal` or `FIPS_CI_BAREMETAL=1`, and a
 missing prerequisite then fails the run. A landing or merge-up on a

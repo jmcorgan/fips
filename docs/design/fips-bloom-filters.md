@@ -422,7 +422,7 @@ the count flap on a parent switch (the cross-links still carry the
 upward coverage) and removes any dependence on tree-declaration cache
 freshness. The result is cached on the node and exposed through the
 control socket and `fipstop` dashboard. (See `compute_mesh_size()` in
-`src/node/mod.rs`.)
+`crates/fips/src/node/mod.rs`.)
 
 The estimator refuses to produce a value when any contributing filter
 is above the antipoison FPR cap (`node.bloom.max_inbound_fpr`,

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Guard: the effectively-immutable state lives solely in NodeContext. The Node
-# struct in src/node/mod.rs must not re-declare a bundled field
+# struct in crates/fips/src/node/mod.rs must not re-declare a bundled field
 # (config/identity/startup_epoch/started_at/is_leaf_only/node_profile/max_*):
 # a shadow field would silently reopen dual-store divergence between the
 # struct and the context. It checks the struct *declaration*, so it is
@@ -12,11 +12,11 @@
 # guard never fired. An empty capture means the struct was not found and the
 # guard would check nothing, so that fails too.
 #
-# Usage: testing/check-node-context.sh [<file>]   (default src/node/mod.rs)
+# Usage: testing/check-node-context.sh [<file>]   (default crates/fips/src/node/mod.rs)
 # Exit 0 = clean; 1 = a bundled field is re-declared, or no struct was found.
 set -uo pipefail
 
-file="${1:-$(cd "$(dirname "$0")/.." && pwd)/src/node/mod.rs}"
+file="${1:-$(cd "$(dirname "$0")/.." && pwd)/crates/fips/src/node/mod.rs}"
 node_decl=$(awk '/^pub struct Node \{/,/^\}/' "$file") || node_decl=""
 if [[ -z "$node_decl" ]]; then
     echo "check-node-context: no 'pub struct Node' declaration found in $file, so the single-store guard checked nothing" >&2

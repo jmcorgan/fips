@@ -1,4 +1,4 @@
-# core/src/proto/settle/tests/joint
+# crates/fips-core/src/proto/settle/tests/joint
 
 The joint world: nodes of the settlement world that run the settlement
 core, a real rekey machine (`Rekey<Ik, TestClock>`, on the stub IK
@@ -473,6 +473,6 @@ builds, and changes no line of the core, the machine or the bundle.
   joint starts, and the core's own explorer on joint nodes, were retired;
   whether one returns is an open decision.
 - Tests here follow the settlement tests' coverage rules
-  (`core/src/proto/settle/tests/README.md`): each needs a switch's row, a
+  (`crates/fips-core/src/proto/settle/tests/README.md`): each needs a switch's row, a
   self-checked entry or a characterisation entry in `../faults.rs`, in the
   commit that adds it.

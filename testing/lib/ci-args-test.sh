@@ -7,11 +7,11 @@
 # skip; and --explorers= takes only root. --tier takes 1, 2 or 3 and refuses
 # every option that changes what runs; --plan needs a tier and prints that
 # tier's stages: tier 1, which every branch push runs, lists no explorer,
-# tier 2 lists the root crate's walks and their mutation lines, and tier 3
+# tier 2 lists fips-mesh's walks and their mutation lines, and tier 3
 # lists them too and no longer lists fips-core's retired explorers. --part
 # takes chaos, the one part of tier 3, and needs that tier, and the part's
-# plan lists exactly its own results; the retired explorer parts, the root
-# crate's and fips-core's, are refused with exit 2, which the builder's
+# plan lists exactly its own results; the retired explorer parts,
+# fips-mesh's and fips-core's, are refused with exit 2, which the builder's
 # nightly probe of each reads.
 #
 # Every case invokes ci-local.sh with arguments that end during parsing, before

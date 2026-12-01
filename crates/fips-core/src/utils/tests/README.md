@@ -1,4 +1,4 @@
-# core/src/utils/tests
+# crates/fips-core/src/utils/tests
 
 Unit tests for the files one level up.
 
@@ -21,5 +21,5 @@ Unit tests for the files one level up.
   zero-length prefix discarded, the families kept apart, `share_link`
   and `contains_on`), and that a read is reported suspect only when it
   failed or left no usable prefix, not when some zero-length prefixes were
-  dropped beside usable ones. The test of the system read stays in the root
-  crate, in `src/utils/tests/onlink.rs`.
+  dropped beside usable ones. The test of the system read stays in
+  fips-mesh, in `crates/fips/src/utils/tests/onlink.rs`.

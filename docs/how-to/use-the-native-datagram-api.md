@@ -91,11 +91,12 @@ package = "fips-mesh"
 git = "https://github.com/jmcorgan/fips"
 ```
 
-A checkout on the same machine can use a path dependency instead:
+A checkout on the same machine can use a path dependency instead. The
+package is in the checkout's `crates/fips/` directory, not at its top:
 
 ```toml
 [dependencies]
-fips = { package = "fips-mesh", path = "../fips" }
+fips = { package = "fips-mesh", path = "../fips/crates/fips" }
 ```
 
 The client is blocking and std-only. It brings no async runtime, so a
@@ -272,7 +273,7 @@ unreachable from here.
 
 ## Step 5: Run the worked example
 
-`examples/native-echo.rs` in the source tree is an echo server built
+`crates/fips/examples/native-echo.rs` in the source tree is an echo server built
 on nothing but this client. It holds a port and returns each datagram
 to whoever sent it:
 

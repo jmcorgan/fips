@@ -20,7 +20,7 @@
 //! which a root test ties to the node's own derivation: the joint world's
 //! nodes run with these, so the schedules compare nodes that run alike.
 //!
-//! Compiled for tests and the `test-hooks` feature, so the root crate's
+//! Compiled for tests and the `test-hooks` feature, so fips-mesh's
 //! tests read it too.
 
 use alloc::format;
@@ -783,7 +783,7 @@ pub const SCRIPTS: &[Script] = &[
 ];
 
 /// The numbers of the settlement tests' named starts, each once, in order.
-/// The root crate's real-node explorer runs each or says why not; a test
+/// The fips-mesh crate's real-node explorer runs each or says why not; a test
 /// here holds the list to the starts the settlement tests define.
 pub const NAMED_STARTS: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 26];
 

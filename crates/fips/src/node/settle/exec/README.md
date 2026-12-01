@@ -1,4 +1,4 @@
-# src/node/settle/exec
+# crates/fips/src/node/settle/exec
 
 The executor: what the node runs for each change to a held peer, as a list
 of effects in their order. The module is `node::settle::exec`, declared in
@@ -118,5 +118,5 @@ that stays on its link, and runs `ADOPT`.
   other.
 - Its tests are in `../tests/plan.rs`, `../tests/remove.rs`,
   `../tests/links.rs` and `../tests/scans.rs`, with the other tests of
-  `src/node/settle/`.
+  `crates/fips/src/node/settle/`.
 - Keep the file list in step with the directory.

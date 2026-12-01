@@ -9,7 +9,7 @@ is not a Docker harness.
 ## Files
 
 - `Cargo.toml`: the package and its dependencies (`bluer` 0.17 with the
-  `bluetoothd` and `l2cap` features, the same as the root crate's `bluer`
+  `bluetoothd` and `l2cap` features, the same as fips-mesh's `bluer`
   dependency, plus `tokio` and `futures`). It declares an empty
   `[workspace]` of its own, so cargo does not take the directory for an
   unlisted member of the repository's workspace (whose members are only
@@ -50,13 +50,13 @@ negotiates.
 The service UUID (`9c90b790-2cc5-42c0-9f87-c9cc40648f4c`) and the PSM
 (`0x0085`) are written out here rather than imported, because the program
 does not depend on the `fips` crate. The crate holds them in
-`src/transport/ble/io_linux.rs` (the UUID) and `src/config/transport.rs`
+`crates/fips/src/transport/ble/io_linux.rs` (the UUID) and `crates/fips/src/config/transport.rs`
 (`DEFAULT_BLE_PSM`). A change to either there needs the same change here, or
 the spike will probe a service the daemon no longer offers.
 
 ## Relation to the rest of the tree
 
 The trait the spike's assumptions feed is `BleIo` in
-`src/transport/ble/io.rs`, with its BlueZ implementation in
-`src/transport/ble/io_linux.rs`. The parent `testing/README.md` lists this
+`crates/fips/src/transport/ble/io.rs`, with its BlueZ implementation in
+`crates/fips/src/transport/ble/io_linux.rs`. The parent `testing/README.md` lists this
 directory among the harnesses.

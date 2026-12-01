@@ -582,7 +582,7 @@ fn an_unsent_dial_resend_is_tried_again_at_the_next_tick_and_not_before() {
     // `next_wake`, never into the past (a wake at or before its last poll
     // polls again a millisecond on), and whose every msg1 resend fails to
     // send. The node re-arms a failed resend at its tick, one second on
-    // (`TICK`, `src/node/mod.rs:64`), and tries it once a tick until the
+    // (`TICK`, `crates/fips/src/node/mod.rs:64`), and tries it once a tick until the
     // dial's deadline.
     let mut table = Table::new(small(), Params::default());
     let link = opened(&go(&mut table, Input::Dial(dial(large(), 1, 1)), 0));
@@ -626,7 +626,7 @@ fn an_unsent_dial_resend_is_tried_again_at_the_next_tick_and_not_before() {
 #[test]
 fn a_failed_dial_resend_is_due_at_the_next_poll_whatever_its_instant() {
     // The node re-arms a failed resend at the instant it failed
-    // (`src/node/handlers/timeout.rs:526`), so its next tick tries it again
+    // (`crates/fips/src/node/handlers/timeout.rs:526`), so its next tick tries it again
     // wherever that tick falls. A failed resend stored as due one tick on
     // agrees with that only when the polls fall on that grid, so this
     // executor polls off it: one millisecond after a failure, then just

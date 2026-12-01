@@ -1,8 +1,8 @@
-# src/time
+# crates/fips/src/time
 
 The daemon's clocks: where the host reads time and hands it to the
 sans-IO cores. The core's side of the seam, the `Clock` and `Instant`
-traits, is `fips_core::time` (`core/src/time/`).
+traits, is `fips_core::time` (`crates/fips-core/src/time/`).
 
 ## Files
 
@@ -26,7 +26,7 @@ traits, is `fips_core::time` (`core/src/time/`).
     `system_ms()` is the same reading without a test's step.
   - `shown_ms(instant)`: Unix milliseconds of a routing-table instant as
     the control socket and its snapshots show it, through `WallStamp`.
-    Two test switches (`core/src/faults.rs`) sit in it
+    Two test switches (`crates/fips-core/src/faults.rs`) sit in it
     (`ShownAgeOnSystemClock`, `ShownOnMonoScale`), and `Node::route_now`'s
     switch, `RouteOnWall`, reads the step as `wall_ms()` less
     `system_ms()`, which is 0 outside tests.

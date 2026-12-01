@@ -1,10 +1,10 @@
-# core/src/proto/fsp
+# crates/fips-core/src/proto/fsp
 
 The FIPS Session Protocol: end-to-end sessions between two nodes over
 any number of hops. This module holds the session wire codec, the
 stateless coordinate and path-MTU decisions and the transforms applied to
 session data, and in `rekey/` the session's profile of the shared rekey
-machine. The root crate's `node::session` keeps the session table, and
+machine. The fips-mesh crate's `node::session` keeps the session table, and
 each session's first handshake and keys live in a rekey machine on that
 profile; outside `rekey/` this module has no cryptography.
 
@@ -14,7 +14,7 @@ profile; outside `rekey/` this module has no cryptography.
 - `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: the
   coordinate and path-MTU reactions, and the MTU clamp and bounded queue
   transforms. Marking a delivered IPv6 packet Congestion Experienced is the
-  IPv6 adapter's, in the root crate's `ipv6tun::inbound`. The first
+  IPv6 adapter's, in fips-mesh's `ipv6tun::inbound`. The first
   handshake, with its resends and the decision between crossing
   handshakes, and every rekey, with its handshake messages, cutovers and
   drains, are the rekey machine's.
@@ -23,7 +23,7 @@ profile; outside `rekey/` this module has no cryptography.
   measured on instants of the caller's monotonic clock (the same instant
   type as the coordinate cache).
 - `rekey/`: the session's profile of the shared rekey machine
-  (`proto::rekey`) over Noise XK. Hidden from the docs; the root crate's
+  (`proto::rekey`) over Noise XK. Hidden from the docs; fips-mesh's
   session table holds one machine per session, from its first handshake.
   Its README describes it.
 - `wire.rs`: the session message types (`SessionSetup`, `SessionAck`,
@@ -36,7 +36,7 @@ profile; outside `rekey/` this module has no cryptography.
 ## Invariants
 
 - **No cryptography and no clock.** Time comes in as an argument; keys
-  and ciphertext are handled by the Noise code in `core/src/noise`
+  and ciphertext are handled by the Noise code in `crates/fips-core/src/noise`
   (`crate::noise`). The rule covers the files here. A session's first
   handshake and its key rotation are run by the shared machine one level
   up, `proto/rekey/`, which holds keys and takes a clock's instants; the

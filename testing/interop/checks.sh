@@ -645,8 +645,8 @@ plant_log() {
 # Planted lines in the formats the two daemons write: v0.5.3's discard
 # line (message, then the field; no peer), and the new node's send and
 # dial lines in the field order of their debug! calls, "Path message
-# sent" in Node::run_outputs (src/node/handlers/path.rs) and "Connection
-# initiated" in Node::prepare_outbound_msg1 (src/node/lifecycle/mod.rs).
+# sent" in Node::run_outputs (crates/fips/src/node/handlers/path.rs) and "Connection
+# initiated" in Node::prepare_outbound_msg1 (crates/fips/src/node/lifecycle/mod.rs).
 planted_discard() {
     printf '2026-11-05T14:00:%02d.000000Z DEBUG fips::node::dataplane::dispatch: Unknown link message type msg_type=%s' "$1" "$2"
 }

@@ -1,6 +1,6 @@
-# src/nostr/machine/tests
+# crates/fips/src/nostr/machine/tests
 
-Unit tests of the files at the top of `src/nostr/machine/`, and the helpers
+Unit tests of the files at the top of `crates/fips/src/nostr/machine/`, and the helpers
 the machine's tests share. Test files are not scanned by
 `testing/check-nostr-machine.py`, so they may name `std` and the shell.
 

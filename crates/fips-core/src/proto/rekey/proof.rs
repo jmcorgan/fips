@@ -8,10 +8,10 @@
 //!   Only [`Bond::check`] makes one, and an epoch is made only from one.
 //! - [`ReplyProof`], [`FinalProof`], [`FrameProof`]: a reply, msg3 or frame
 //!   that authenticated in `judge`. Their constructors are visible only
-//!   inside this module tree; the root crate can hold none of them.
+//!   inside this module tree; fips-mesh can hold none of them.
 //! - [`Authentic`]: a message read elsewhere in `fips-core` (an IK msg1 at
 //!   node level, a leg-table completion on next), marked [`Fresh`] or
-//!   [`Replayable`]. Its constructor is `pub(crate)`, so the root crate can
+//!   [`Replayable`]. Its constructor is `pub(crate)`, so fips-mesh can
 //!   pass one on but never make one.
 //! - [`Evidence`]: why a pending epoch may become current.
 

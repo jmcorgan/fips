@@ -1,4 +1,4 @@
-# core/src/proto/fsp/tests
+# crates/fips-core/src/proto/fsp/tests
 
 Unit tests for the session layer, declared from `fsp/mod.rs` as
 `#[cfg(test)] mod tests;`.

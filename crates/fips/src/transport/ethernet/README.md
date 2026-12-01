@@ -1,4 +1,4 @@
-# src/transport/ethernet
+# crates/fips/src/transport/ethernet
 
 The raw Ethernet transport: FIPS frames sent directly on a named network
 interface under their own EtherType (default `0x2121`), with neighbors
@@ -11,7 +11,7 @@ empty Windows placeholder types, which that gate keeps from compiling.)
 The node builds one `EthernetTransport` per `transports.ethernet` entry,
 hands it its public key for beacons and a channel for presence edges, and
 drives it through `TransportHandle::Ethernet` in `../mod.rs`.
-`EthernetConfig` is in `src/config/transport.rs`. The transport is the one
+`EthernetConfig` is in `crates/fips/src/config/transport.rs`. The transport is the one
 user today of three shared modules one level up: `../presence.rs` (the
 presence state machine and absence policy, re-exported here as
 `Presence` and `AbsencePolicy` so the published path stays

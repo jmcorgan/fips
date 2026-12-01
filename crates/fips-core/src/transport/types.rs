@@ -5,8 +5,8 @@
 //! (e.g. `proto::fmp`) can name them without pulling in `std`.
 //! `TransportAddr::from_socket_addr` formats through `core::fmt` into a stack
 //! buffer; the `std`-requiring helpers (socket-address resolution,
-//! `local_addr`) stay in the root crate's `transport` module. Re-exported by
-//! name from this crate's `transport` module and from the root crate's
+//! `local_addr`) stay in fips-mesh's `transport` module. Re-exported by
+//! name from this crate's `transport` module and from fips-mesh's
 //! `fips::transport`, so `crate::transport::{LinkId, ...}` imports resolve in
 //! both crates.
 

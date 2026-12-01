@@ -6,7 +6,7 @@
 # or a feature of one, that links std, because std exists on the host. Here
 # any such crate fails with "can't find crate for `std`".
 #
-# Only -p fips-core: building the root crate alongside would fail on its own
+# Only -p fips-core: building fips-mesh alongside would fail on its own
 # std use and, through feature unification, turn std back on for the shared
 # dependencies.
 #

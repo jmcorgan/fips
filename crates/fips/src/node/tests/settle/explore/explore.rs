@@ -13,8 +13,11 @@
 use super::super::super::spanning_tree::cleanup_nodes;
 use super::super::super::*;
 use super::script::{Kind, Step, run};
-use super::starts::{Clause, NOT_RUN, Order, PINS, Reach, Start, starts};
+#[cfg(fips_repo_inventory)]
+use super::starts::{Clause, NOT_RUN, PINS, Reach};
+use super::starts::{Order, Start, starts};
 use super::world::{Medium, World};
+#[cfg(fips_repo_inventory)]
 use fips_core::proto::settle::parity::NAMED_STARTS;
 use std::future::Future;
 #[cfg(feature = "explorers")]
@@ -440,9 +443,14 @@ fn each_walk_runs_on_a_thread_named_for_the_test_that_started_it() {
 /// the core's (`NAMED_STARTS`) is run here, by a start on a medium the
 /// explorer walks, or listed as not run, with a reason, and no other number
 /// is listed.
+///
+/// The inventory is the repository's, which the published crate does not
+/// carry, so the test compiles only under `fips_repo_inventory`, which
+/// `build.rs` sets in the repository and fails the build without.
+#[cfg(fips_repo_inventory)]
 #[test]
 fn every_pinned_defect_of_the_node_is_mapped_to_a_start_or_to_none() {
-    let inventory = include_str!("../../../../../testing/ignored-tests.txt");
+    let inventory = include_str!("../../../../../../../testing/ignored-tests.txt");
     let pinned: Vec<&str> = inventory
         .lines()
         .filter_map(|l| {

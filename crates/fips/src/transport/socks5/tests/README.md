@@ -1,6 +1,6 @@
 # SOCKS5 transport tests
 
-Unit tests for the shared proxied-transport code in `src/transport/socks5/`,
+Unit tests for the shared proxied-transport code in `crates/fips/src/transport/socks5/`,
 the writer, receive loop and pool that the Tor and Nym transports both use,
 kept out of the source files. Each file here is declared from a source file
 one level up with `#[path = "tests/<file>.rs"]`, so it stays a child module

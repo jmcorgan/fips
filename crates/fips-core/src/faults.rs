@@ -13,10 +13,10 @@
 //! and under the `test-hooks` feature it asks [`on`], and in any other build
 //! it is the literal `false`, so a normal or release build compiles the
 //! branch away. This crate's sites see the module in its own test builds
-//! and under its `test-hooks` feature, and the root crate's sites through
-//! that feature alone. The root enables it from its `[dev-dependencies]`,
-//! so this crate's sites are live in the root's tests and in the integration
-//! image, and from its own `test-hooks` feature, which also turns the root's
+//! and under its `test-hooks` feature, and fips-mesh's sites through
+//! that feature alone. fips-mesh enables it from its `[dev-dependencies]`,
+//! so this crate's sites are live in fips-mesh's tests and in the integration
+//! image, and from its own `test-hooks` feature, which also turns fips-mesh's
 //! `node_fault!` sites on, for the chaos break image: a chaos run can then
 //! start its nodes with a switch set and see the chaos assertions red. No
 //! package build enables either.

@@ -1,10 +1,10 @@
-# core/src/proto/stp
+# crates/fips-core/src/proto/stp
 
 The spanning tree: how nodes elect a root, choose parents and derive
 the tree coordinates that routing and lookups use. A node announces its
 parent declaration and ancestry to its peers; this module ranks and
 classifies those announcements and decides when to re-parent, when to
-announce and when to hold down a flapping parent. The root crate's tree
+announce and when to hold down a flapping parent. The fips-mesh crate's tree
 handlers sign declarations, send announcements and drive this state.
 
 ## Files
@@ -31,7 +31,7 @@ handlers sign declarations, send announcements and drive this state.
 ## Invariants
 
 - **No signing here.** Declarations carry a signature this module
-  treats as bytes; the root crate signs with the node's key and checks
+  treats as bytes; fips-mesh signs with the node's key and checks
   signatures (`node::tree`).
 - **Ranking and the announcement format are protocol.** Every node must
   rank parents the same way and decode the same bytes, so neither

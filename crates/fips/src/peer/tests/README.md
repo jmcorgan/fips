@@ -1,12 +1,12 @@
-# src/peer/tests
+# crates/fips/src/peer/tests
 
-Unit tests for files in `src/peer/`, kept out of the source files. Each file
+Unit tests for files in `crates/fips/src/peer/`, kept out of the source files. Each file
 here is a test module of the source file of the same name one level up,
 declared from that file with `#[cfg(test)] #[path = "tests/<file>.rs"]`, so it
 stays a child module of its source file and can reach that file's private
 items.
 
-- `active.rs`: tests for `ActivePeer` (`src/peer/active.rs`), declared from
+- `active.rs`: tests for `ActivePeer` (`crates/fips/src/peer/active.rs`), declared from
   that file as `#[cfg(test)] #[path = "tests/active.rs"] mod tests;`, so they
   keep their test names. They cover the peer's link state: tree position and
   filter bookkeeping, decrypt failures charged to the original pair and
@@ -20,7 +20,7 @@ items.
   cutover does, and that the rekey dampening, the pending hold and the drain
   run on the peer clock, which `crate::time::advance` moves, and that a
   path's Dead time is stamped on that clock.
-- `data.rs`: tests for `PeerData` (`src/peer/data.rs`), declared from that
+- `data.rs`: tests for `PeerData` (`crates/fips/src/peer/data.rs`), declared from that
   file as `#[cfg(test)] #[path = "tests/data.rs"] mod tests;`. They cover what
   a new record holds, read through `ActivePeer`, which is the only way in to a
   peer's record, for each of its constructors, and read from the record itself
@@ -35,7 +35,7 @@ items.
   `settle` and `depart` each destructure the record naming every field the
   struct declares, with no rest pattern. The scans read `data.rs` with LF line
   endings, and a test runs both on a CRLF copy, as a Windows checkout has.
-- `handshake.rs`: tests for `Handshake` (`src/peer/handshake.rs`), the
+- `handshake.rs`: tests for `Handshake` (`crates/fips/src/peer/handshake.rs`), the
   node's entry for one handshake in flight. They cover its Noise
   operations: a full IK handshake, the wrong direction refused, a failure
   that drops the handshake handle, and an initial dial receiving a msg2
@@ -48,4 +48,4 @@ items.
 `mod.rs` still carries an older inline `mod tests` block. New tests go
 here rather than into it; the inline block is not converted in passing.
 Node-level tests of peer behaviour live in
-`src/node/tests/`.
+`crates/fips/src/node/tests/`.

@@ -1,6 +1,6 @@
-# `src/control/tests/`
+# `crates/fips/src/control/tests/`
 
-Unit tests for files in `src/control/` that keep their tests outside the
+Unit tests for files in `crates/fips/src/control/` that keep their tests outside the
 source file. Each file here is a child module of the source file it tests,
 declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
 <name>;`, so it can reach the source file's private items.
@@ -34,7 +34,7 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   answer `read timeout`. Runs on a paused clock with an in-memory stream
   and a default test node's read handle, no socket. The gateway's handler
   takes a concrete `UnixStream` and is tested in
-  `src/gateway/tests/control.rs`.
+  `crates/fips/src/gateway/tests/control.rs`.
 - `serve.rs` tests `../mod.rs` as module `serve_tests`: `serve`, the
   connection loop the node's and the gateway's control sockets and the IPv6
   adapter's status socket share. A
@@ -48,7 +48,7 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
 
 ## Rules
 
-- Older tests in `src/control/` stay in their source files' inline
+- Older tests in `crates/fips/src/control/` stay in their source files' inline
   `mod tests` blocks; new tests go here. A file that already has an inline
   `tests` module declares its file here under a different module name, as
   `../mod.rs` and `../queries.rs` do.
@@ -59,5 +59,5 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   `fipsctl` builds, each with its command line, with `<npub>` and `<addr>`
   placeholders. Two tests read it, so the client and the daemon share one
   source: the node's round trip through the control protocol
-  (`src/node/tests/path_control.rs`) and `fipsctl`'s own test of the
+  (`crates/fips/src/node/tests/path_control.rs`) and `fipsctl`'s own test of the
   requests it builds.

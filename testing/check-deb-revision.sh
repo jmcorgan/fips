@@ -21,8 +21,8 @@
 # built from another tree or from a stale build of this one. The usual cause is
 # a cargo target directory shared between checkouts.
 #
-# What it cannot see: the revision is embedded by the root crate's build script,
-# so a package whose root crate was compiled from this tree against another
+# What it cannot see: the revision is embedded by fips-mesh's build script,
+# so a package whose fips-mesh crate was compiled from this tree against another
 # tree's copy of a workspace member passes. build-in-container.sh's clean and
 # its check of cargo's report cover the members. Two trees at one commit that
 # are both dirty also carry the same revision.

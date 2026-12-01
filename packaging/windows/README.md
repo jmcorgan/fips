@@ -38,7 +38,7 @@ beside `fips.exe`.
 
 ## Rules for changing these files
 
-- `src/packaging_tests.rs` reads `install-service.ps1` as text and checks
+- `crates/repo-checks/src/tests/packaging.rs` reads `install-service.ps1` as text and checks
   the order of its steps (the directory is restricted before any path
   inside it is used, and the refusals come before `--install-service`),
   the ACL's two well-known SIDs and owner, the `icacls` calls, the peer

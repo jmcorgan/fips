@@ -37,7 +37,7 @@ if [ "${1:-}" = "inject-config" ]; then
         echo "  Error: $cfg not found (run generate-configs.sh $TOPOLOGY first)" >&2
         exit 1
     fi
-    # Insert under node.limits (the actual config path per src/config/node.rs).
+    # Insert under node.limits (the actual config path per crates/fips/src/config/node.rs).
     # Three cases: limits.max_peers already present (update), limits: present
     # without max_peers (append), or no limits block (insert full subtree).
     if grep -qE "^    max_peers:" "$cfg"; then

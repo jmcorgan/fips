@@ -1,4 +1,4 @@
-# core/src/transport/tests
+# crates/fips-core/src/transport/tests
 
 Unit tests for the transport value types one level up.
 
@@ -9,5 +9,5 @@ Unit tests for the transport value types one level up.
   bytes and that equality and hashing go by value.
 
 The test of `TransportAddr::from_socket_addr` against `SocketAddr`'s own
-`to_string` stays in the root crate's `transport` tests, which run
+`to_string` stays in fips-mesh's `transport` tests, which run
 against this code.

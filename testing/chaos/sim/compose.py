@@ -149,8 +149,8 @@ def generate_compose(
     )
 
     # The node switches a break run sets (`fips_core::faults`), passed to every
-    # node as the sim was given them. Only an image built with the root
-    # crate's `test-hooks` feature reads the root's switches; any other image
+    # node as the sim was given them. Only an image built with
+    # fips-mesh's `test-hooks` feature reads fips-mesh's switches; any other image
     # turns on at most the core's, and logs nothing to say so.
     node_faults = os.environ.get("FIPS_NODE_FAULTS")
 

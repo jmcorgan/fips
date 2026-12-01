@@ -2,4 +2,4 @@
 # Windows checkouts with core.autocrlf=true don't convert them to CRLF
 # (which would mismatch the actual JSON serialization output during
 # snapshot comparison).
-src/control/snapshots/*.json text eol=lf
+crates/fips/src/control/snapshots/*.json text eol=lf

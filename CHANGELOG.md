@@ -374,6 +374,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The source tree is now a Cargo workspace: `fips-mesh` is in `crates/fips`
+  and `fips-core` in `crates/fips-core`, under a virtual top-level
+  `Cargo.toml`. Building and testing from the top of a checkout work as
+  before, and the binaries still land in `target/`. A path dependency on a
+  local checkout now names the checkout's `crates/fips` directory, as in
+  `fips = { package = "fips-mesh", path = "../fips/crates/fips" }`, and
+  `cargo install --path` takes `crates/fips` rather than the top level.
+  Installed packages are unchanged.
+
 - Multipath is on by default (`node.path.enabled: true`). A node with two
   paths to a peer that also has it keeps both and moves between them. Set
   `node.path.enabled: false` to keep every link on one path. Such a node

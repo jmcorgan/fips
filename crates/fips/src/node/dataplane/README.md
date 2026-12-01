@@ -1,4 +1,4 @@
-# src/node/dataplane
+# crates/fips/src/node/dataplane
 
 The node's receive loop and per-packet hot path: the `select!` loop that
 owns the node while it runs, the FMP phase dispatch, decryption of

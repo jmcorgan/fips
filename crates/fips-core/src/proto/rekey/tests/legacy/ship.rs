@@ -1,26 +1,26 @@
 //! The session and link nodes this release ships.
 //!
-//! [`ShipFmp`] is the machine on `FmpIk` at the link defaults, behind the
-//! root crate's link shell as it stands:
+//! [`ShipFmp`] is the machine on `FmpIk` at the link defaults, behind
+//! fips-mesh's link shell as it stands:
 //! every msg1, msg2 and frame of a link goes through `step`, the machine
 //! starts and resends its own rekeys, the shell executes the outputs as
-//! `run_link_step` in `src/node/handlers/rekey.rs` does, polls the machine
+//! `run_link_step` in `crates/fips/src/node/handlers/rekey.rs` does, polls the machine
 //! on its 1 s tick as `poll_link_rekeys` does, and reaps the link 30 s
 //! after the later of the last frame authenticated under any epoch the
 //! machine holds and the last cutover, as its link-dead check on the
 //! link's MMP receiver and the machine's last frame does.
 //!
 //! [`ShipFsp`] is the machine on `FspXk` at the session defaults, behind
-//! the root crate's session shell as it stands: every setup, ack, msg3 and
+//! fips-mesh's session shell as it stands: every setup, ack, msg3 and
 //! frame of a session, from its first handshake on, goes through `step`,
 //! the machine starts its own rekeys, and the shell executes the outputs as
-//! `run_session_outputs` in `src/node/handlers/rekey.rs` does. The shell polls the machine on its
+//! `run_session_outputs` in `crates/fips/src/node/handlers/rekey.rs` does. The shell polls the machine on its
 //! 1 s tick, as `poll_session_rekeys` does, and not at the machine's next
 //! wake, except that a setup is stepped only after a poll whenever a
 //! deadline or start instant of the machine has come, as `poll_overdue`
 //! does (the new node's `recv` makes that poll).
 //!
-//! The shell opens the machine for a first handshake as the root crate's
+//! The shell opens the machine for a first handshake as fips-mesh's
 //! session handlers do: `opening_outbound` when the node wants the
 //! session, `opening_inbound` for the first setup, `Open` on a session the
 //! peer's setups opened.

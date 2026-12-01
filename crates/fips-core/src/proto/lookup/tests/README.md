@@ -1,4 +1,4 @@
-# core/src/proto/lookup/tests
+# crates/fips-core/src/proto/lookup/tests
 
 Unit tests for mesh lookups, declared from `lookup/mod.rs` as
 `#[cfg(test)] mod tests;`, with one exception noted below.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reach of the node's live map audit over a run of the root lib suite.
+"""Reach of the node's live map audit over a run of fips-mesh's lib suite.
 
 In a debug test build every node entry that can change a per-peer map audits
 the maps on its way out, except on a node a test wrote past the map writers,

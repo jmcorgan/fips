@@ -1,10 +1,10 @@
 name: Crate
 
-# Checks on every maint push and every v* tag that the root package would
+# Checks on every maint push and every v* tag that fips-mesh would
 # publish to crates.io as fips-mesh (testing/check-crate.sh), and publishes it
 # at a release tag. A pre-release tag (v0.5.3-rc1) is checked, not published.
 #
-# Only maint, for now: on master and next the root package depends on the
+# Only maint, for now: on master and next fips-mesh depends on the
 # unpublished fips-core by path, which crates.io refuses, so the check would
 # fail there until fips-core is published too.
 on:

@@ -1,4 +1,4 @@
-# src/nostr/machine/event
+# crates/fips/src/nostr/machine/event
 
 The Nostr events a node signs and opens: the node's signer, and one codec per
 event kind FRC-1601 has a node publish or send. The shell builds its events

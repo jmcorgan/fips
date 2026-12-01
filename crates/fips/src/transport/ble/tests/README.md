@@ -1,6 +1,6 @@
 # BLE transport tests
 
-Unit tests for files in `src/transport/ble/`, kept out of the source files.
+Unit tests for files in `crates/fips/src/transport/ble/`, kept out of the source files.
 A file named for a source file is that file's test module, declared from it
 as `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`. A file named for a
 topic holds tests of `mod.rs` on that topic, declared from `mod.rs` as

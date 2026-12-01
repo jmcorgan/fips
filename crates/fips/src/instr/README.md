@@ -1,4 +1,4 @@
-# src/instr
+# crates/fips/src/instr
 
 The tick-body profiler: a purpose-built instrument for the node's rx-loop
 tick arm that measures how long each subsystem step of the tick takes and

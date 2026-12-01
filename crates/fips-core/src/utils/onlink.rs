@@ -7,7 +7,7 @@
 //! the particular interface something arrived on, and whether two addresses
 //! share a link.
 //!
-//! The root crate reads a set from the system, with
+//! The fips-mesh crate reads a set from the system, with
 //! `fips::utils::onlink::read_system`. A set is built for each use and never
 //! cached, because interfaces change under DHCP renumbering and VPNs coming
 //! and going. An empty set holds no address, so a caller that gates

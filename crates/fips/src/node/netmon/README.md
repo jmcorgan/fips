@@ -1,4 +1,4 @@
-# src/node/netmon
+# crates/fips/src/node/netmon
 
 Detection of a change in the host's network attachment, such as a laptop
 moving from WLAN to LAN. The module is `node::netmon`, declared
@@ -56,7 +56,7 @@ tick stale.
   `NetChangeSummary` (the change and its log rendering); `WakeSource` and
   its backends; `NetmonTrigger`; `spawn_detector` and `run_detector`, the
   loop, which takes the sampler as a closure so tests can script it.
-  `MAX_DEBOUNCE_ROUNDS` is also read by `src/config/mod.rs`, which refuses
+  `MAX_DEBOUNCE_ROUNDS` is also read by `crates/fips/src/config/mod.rs`, which refuses
   a `debounce_ms` whose worst case (that many rounds) reaches
   `node.link_dead_timeout_secs`, since the peering would be reaped before
   the change was reported. Changing the constant changes which

@@ -1,4 +1,4 @@
-# src/transport/tor
+# crates/fips/src/transport/tor
 
 The Tor transport. Outbound connections go through a Tor SOCKS5 proxy, to
 `.onion` services and to clearnet peers alike; inbound connections, when
@@ -10,7 +10,7 @@ The module is `transport::tor`. The node builds one `TorTransport` per
 liveness timers, and drives it through `TransportHandle::Tor` in
 `../mod.rs`, which also exposes the onion address, the mode and the
 cached daemon status to the control API. `TorConfig` is in
-`src/config/transport.rs`.
+`crates/fips/src/config/transport.rs`.
 
 The dialer, the pool, the writer and receive loops and the base counters
 are shared with the Nym transport and live in `../socks5/`; the accept

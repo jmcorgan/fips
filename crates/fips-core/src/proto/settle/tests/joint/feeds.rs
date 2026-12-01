@@ -3,12 +3,12 @@
 //! setting.
 //!
 //! With multipath enabled the node reports a held peer's other addresses
-//! to its bundle from three feeds (`src/node/handlers/path_intake.rs`):
+//! to its bundle from three feeds (`crates/fips/src/node/handlers/path_intake.rs`):
 //! the configuration, whose pairs for the peer are offered at each
 //! promotion and each won crossed handshake, when the bundle starts again
 //! (`paths_renewed`); the heard frames, an authentic frame from a pair the
 //! link holds no path at, that the one-path roam did not follow and that
-//! is no path message (`src/node/dataplane/encrypted.rs`,
+//! is no path message (`crates/fips/src/node/dataplane/encrypted.rs`,
 //! `account_authentic`); and the others (a beacon, a Nostr advert, an
 //! operator's request), which a start stands in for with a candidate act.
 //! Each feed's pairs are listed per peer, so a pair a feed already lists
@@ -19,7 +19,7 @@
 //! shown it implements multipath, on a node with multipath enabled, is not
 //! dialled while an authentic frame has arrived on any of its paths
 //! within the link-dead timeout (`active_peer_link_is_live`,
-//! `src/node/lifecycle/mod.rs`); the address is held as a requested
+//! `crates/fips/src/node/lifecycle/mod.rs`); the address is held as a requested
 //! candidate in its place (`connect_candidate`). Every other dial goes
 //! out: the node's staleness clause is left out of the world, since the
 //! scripts of several starts dial a held, live peer that is not capable.
@@ -35,7 +35,7 @@ use super::Mode;
 use super::machines::{Machines, messaged};
 
 /// The link-dead timeout (`link_dead_timeout_secs`, 30 s,
-/// `src/config/node.rs:1732`): a capable peer is live while an authentic
+/// `crates/fips/src/config/node.rs:1732`): a capable peer is live while an authentic
 /// frame arrived within it.
 pub const LIVE: Ms = 30_000;
 

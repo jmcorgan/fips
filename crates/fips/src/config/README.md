@@ -1,4 +1,4 @@
-# src/config
+# crates/fips/src/config
 
 The YAML configuration: the types every `fips.yaml` key deserializes
 into, the search and layering of config files, validation and the
@@ -126,9 +126,12 @@ their bounds.
   macOS and FreeBSD) only, never `XDG_RUNTIME_DIR` or `/tmp`. Other
   processes may fall back to those, which is safe only because the
   clients check who serves a socket (`../utils/sockpeer.rs`).
-- **The shipped OpenWrt config must parse.** A test in `mod.rs` reads
-  the OpenWrt package's `fips.yaml` with `include_str!`, so a type change
-  that breaks it fails the unit tests. (`../packaging_tests.rs` reads the
-  packaged configs too, but checks only the Cargo features they name.)
+- **The shipped OpenWrt config must parse.** A test in the repository
+  checks crate (`crates/repo-checks/src/tests/openwrt_config.rs`) parses
+  the OpenWrt package's `fips.yaml` with this module's `Config`, so a type
+  change that breaks it fails the unit tests. It reads the file from
+  outside this crate, which is why it is not here. (The same crate's
+  `packaging.rs` reads the packaged configs too, but checks only the Cargo
+  features they name.)
 - New unit tests go in `tests/`. `mod.rs`, `node.rs`, `transport.rs`,
   `gateway.rs` and `peer.rs` still carry older inline `mod tests` blocks.

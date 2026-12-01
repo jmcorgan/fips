@@ -15,8 +15,8 @@
 #
 #   1. identifiers, repo-wide. A local item identifier anywhere in the tree.
 #      Repo-wide because packaging/, testing/ and the workflow files are as
-#      public as src/ — more so in the packaging case, which ships to users.
-#   2. document paths, scoped to the crate sources (src/ and core/src/). A
+#      public as crates/fips/src/ — more so in the packaging case, which ships to users.
+#   2. document paths, scoped to the crate sources (crates/*/src/). A
 #      comment there citing an *.md path that does not exist in the tree at
 #      the checked commit. This is a resolvability rule rather than a
 #      denylist, so it catches private documents nobody has thought of.
@@ -27,13 +27,13 @@
 #      milestone and step labels, and phrases such as "architectural plan",
 #      that name a plan a reader cannot open. VOCAB_PAT runs over the whole
 #      tree except this file, which would match itself. SRC_VOCAB_PAT adds
-#      two alternatives that run over the crate sources (src/ and core/src/)
+#      two alternatives that run over the crate sources (crates/*/src/)
 #      only, because outside them they are legitimate prose: "in Step N" is
 #      the documentation's own step cross-referencing, and "this PR" is how
 #      CONTRIBUTING.md and PR-REVIEW.md talk about the PR under review. This
 #      file is the only copy of both patterns.
 #
-#      The tree-wide alternatives had no hit outside src/ when the scope was
+#      The tree-wide alternatives had no hit outside crates/fips/src/ when the scope was
 #      widened. The one most likely to catch legitimate prose later is
 #      \b[RQ][0-9]\b, which matches "Q4" or "R2" as words. If it does,
 #      rephrase the text or move that alternative to SRC_VOCAB_PAT; do not
@@ -42,7 +42,7 @@
 #
 # Known coverage gaps, recorded rather than discovered:
 #   - a bare "milestone" in some other phrasing (the narrow alternatives keep
-#     the Tor bootstrap loop in src/transport/tor/mod.rs out of check 3);
+#     the Tor bootstrap loop in crates/fips/src/transport/tor/mod.rs out of check 3);
 #   - the CATEGORY_D / CATEGORY_E code identifiers and test names, which
 #     check 3's case-sensitive Category-[A-Z] deliberately does not match;
 #   - a document path outside the crate sources. Check 2 resolves a token
@@ -95,7 +95,24 @@ cd "$ROOT" || exit 2
 # case is covered by the --show-prefix assertion above and its
 # mistyped-pathspec case by nothing. Check 3's tree-wide half uses "." with
 # exclusions and is in the same position as check 1.
-SRC_DIRS=(src/ core/src/)
+#
+# The crate sources are the src/ directory of every crate under crates/, read
+# from HEAD, so a crate added later is covered without an edit here. A
+# failing git ls-tree, or a tree with no crate sources at all, is a could-not-
+# look exit, never a pass.
+crates=$(git ls-tree -d --name-only HEAD -- crates/) \
+    || { echo "check-comment-refs: could not list crates/ at HEAD" >&2; exit 2; }
+SRC_DIRS=()
+while IFS= read -r crate; do
+    [[ -n "$crate" ]] || continue
+    [[ -n "$(git ls-tree -d --name-only HEAD -- "$crate/src")" ]] && SRC_DIRS+=("$crate/src/")
+done <<< "$crates"
+(( ${#SRC_DIRS[@]} > 0 )) \
+    || { echo "check-comment-refs: no crates/*/src/ directory at HEAD" >&2; exit 2; }
+SRC_EXCLUDES=()
+for dir in "${SRC_DIRS[@]}"; do
+    SRC_EXCLUDES+=(":(exclude)$dir")
+done
 for dir in "${SRC_DIRS[@]}"; do
     n=$(git ls-tree -r --name-only HEAD -- "$dir" | wc -l)
     (( n > 0 )) || { echo "check-comment-refs: pathspec $dir matched no files" >&2; exit 2; }
@@ -204,7 +221,7 @@ vocab_check() {
     return 0
 }
 vocab_check "$SRC_VOCAB_PAT" "${SRC_DIRS[@]}"
-vocab_check "$VOCAB_PAT" . ':(exclude)src/' ':(exclude)core/src/' \
+vocab_check "$VOCAB_PAT" . "${SRC_EXCLUDES[@]}" \
     ':(exclude)testing/check-comment-refs.sh'
 
 if (( FAILED != 0 )); then

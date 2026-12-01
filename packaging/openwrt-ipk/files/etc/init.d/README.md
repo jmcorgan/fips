@@ -35,7 +35,7 @@ functions defined here.
 - Both services must respawn without a retry limit: the third value of
   their procd `respawn` parameter must be `0`, because procd stops
   respawning for good once the limit is used up, and a router may be
-  reachable only over the mesh. `src/packaging_tests.rs` reads every file
+  reachable only over the mesh. `crates/repo-checks/src/tests/packaging.rs` reads every file
   in this directory, this README included, and checks each line that,
   once trimmed, begins with the `procd_set_param respawn` call. A line in
   any file here that begins that way is checked, and its third value must

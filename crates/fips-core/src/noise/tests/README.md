@@ -1,6 +1,6 @@
-# core/src/noise/tests
+# crates/fips-core/src/noise/tests
 
-Unit tests for `core/src/noise`.
+Unit tests for `crates/fips-core/src/noise`.
 
 - `mod.rs`: the module's tests, declared from `../mod.rs` with
   `#[cfg(test)] mod tests;`, so their names are `noise::tests::*`. The

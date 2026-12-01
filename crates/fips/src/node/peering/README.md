@@ -1,4 +1,4 @@
-# src/node/peering
+# crates/fips/src/node/peering
 
 The controller for the node's peer set: configuration names a desired set,
 and a reconciler moves the observed set toward it (the auto-connect peers,

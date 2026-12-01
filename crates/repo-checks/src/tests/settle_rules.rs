@@ -1,20 +1,22 @@
 //! The settlement core's incidental rules and the tests that record them.
 //!
-//! `core/src/proto/settle/rules.txt` names each rule whose outcome no FRC
-//! clause and no decision fixes, and `current.txt` each test that asserts
-//! one; each such test says in its doc comment that it records current
-//! behaviour. This check holds the three together, over both crates' tests,
-//! which is why it lives in the root crate: the root crate's sources can
-//! read the core's, and not the other way round.
+//! `crates/fips-core/src/proto/settle/rules.txt` names each rule whose
+//! outcome no FRC clause and no decision fixes, and `current.txt` each test
+//! that asserts one; each such test says in its doc comment that it records
+//! current behaviour. This check holds the three together, over both crates'
+//! tests, which is why it lives here, outside both: it reads both crates'
+//! sources, and neither published crate carries the other's.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use super::repo_root;
+
 /// The incidental rules, one line each.
-const RULES: &str = include_str!("../../../../core/src/proto/settle/rules.txt");
+const RULES: &str = include_str!("../../../fips-core/src/proto/settle/rules.txt");
 
 /// The tests that record them, one line per test and rule.
-const CURRENT: &str = include_str!("../../../../core/src/proto/settle/current.txt");
+const CURRENT: &str = include_str!("../../../fips-core/src/proto/settle/current.txt");
 
 /// How a marked test's doc line starts.
 const MARK: &str = "Records current behaviour (";
@@ -25,16 +27,19 @@ const OPEN: &str = "open to change by decision";
 /// The classes a rule in `rules.txt` may have.
 const CLASSES: &[&str] = &["I", "I-kept"];
 
-/// The repository root, where both crates' sources are.
+/// The repository root, where every crate's sources are.
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    repo_root()
 }
 
-/// The root module file of `krate`, if it is one of the two.
+/// The root module file of `krate`, if it is one of the crates a
+/// `current.txt` line may name, or this one, whose own test the check's
+/// planted lines name.
 fn crate_root(krate: &str) -> Option<PathBuf> {
     match krate {
-        "fips-core" => Some(root().join("core/src/lib.rs")),
-        "fips-mesh" => Some(root().join("src/lib.rs")),
+        "fips-core" => Some(root().join("crates/fips-core/src/lib.rs")),
+        "fips-mesh" => Some(root().join("crates/fips/src/lib.rs")),
+        "fips-repo-checks" => Some(root().join("crates/repo-checks/src/lib.rs")),
         _ => None,
     }
 }
@@ -268,8 +273,8 @@ fn marks_under(dir: &Path, out: &mut BTreeSet<(PathBuf, String)>) {
 /// Every function of either crate that carries the current-behaviour line.
 fn marks() -> BTreeSet<(PathBuf, String)> {
     let mut out = BTreeSet::new();
-    marks_under(&root().join("core/src"), &mut out);
-    marks_under(&root().join("src"), &mut out);
+    marks_under(&root().join("crates/fips-core/src"), &mut out);
+    marks_under(&root().join("crates/fips/src"), &mut out);
     out
 }
 
@@ -396,7 +401,7 @@ fn problems(
 }
 
 /// This check's own test, which carries no current-behaviour doc line.
-const UNMARKED: &str = "node::settle::tests::rules::the_incidental_rules_their_marked_tests_and_the_doc_lines_agree_and_the_check_finds_each_planted_line";
+const UNMARKED: &str = "tests::settle_rules::the_incidental_rules_their_marked_tests_and_the_doc_lines_agree_and_the_check_finds_each_planted_line";
 
 /// `rules.txt`, `current.txt` and the doc lines agree: every listed test
 /// exists and names in its doc line exactly the rules it is listed under,
@@ -436,7 +441,7 @@ fn the_incidental_rules_their_marked_tests_and_the_doc_lines_agree_and_the_check
         (
             "a listed test with no doc line",
             RULES.to_string(),
-            with(CURRENT, &format!("fips-mesh  {UNMARKED}  S-02")),
+            with(CURRENT, &format!("fips-repo-checks  {UNMARKED}  S-02")),
             "carries no current-behaviour doc line",
         ),
         (
@@ -484,7 +489,10 @@ fn the_incidental_rules_their_marked_tests_and_the_doc_lines_agree_and_the_check
         );
     }
     let mut stray = marks.clone();
-    stray.insert((root().join("src/lib.rs"), String::from("a_planted_mark")));
+    stray.insert((
+        root().join("crates/fips/src/lib.rs"),
+        String::from("a_planted_mark"),
+    ));
     let found = problems(RULES, CURRENT, &find, &stray);
     assert!(
         found

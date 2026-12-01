@@ -1,4 +1,4 @@
-# src/nostr/machine/adverts
+# crates/fips/src/nostr/machine/adverts
 
 The overlay advert, with no Nostr types: what an advert may name, the checks
 a peer's advert must pass, when it stops being valid, which peers' adverts
@@ -130,7 +130,7 @@ The assembly, the cache and the publisher are tested in `tests/`. Two rules
 in `mod.rs` are also tested there, in `tests/ingest.rs`: the endpoint rule
 (`endpoint_advert_is_publicly_usable`) directly, and the validity horizon
 through `ingest.rs`. The rules in `mod.rs` are tested through the shell too,
-in `src/nostr/tests/mod.rs`: validation, the
+in `crates/fips/src/nostr/tests/mod.rs`: validation, the
 endpoint filter, the never-routable ranges, the clamp and the validity
 horizon; so are the cache's lapse grace (its `advert_lapse` module) and the
 runtime's use of the cache.

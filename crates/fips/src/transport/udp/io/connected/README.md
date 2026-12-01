@@ -1,4 +1,4 @@
-# src/transport/udp/io/connected
+# crates/fips/src/transport/udp/io/connected
 
 The per-peer connected-UDP fast path. Once a peer is established on a UDP
 transport, the node can give that peer its own UDP socket, bound to the
@@ -12,9 +12,9 @@ The module is `transport::udp::io::connected`, declared from `../mod.rs`
 only on Linux and macOS, because the code is raw `libc` calls and Darwin
 socket options. Its three types are re-exported by `io` and again by
 `transport::udp`, and that is how the rest of the crate names them. The
-node owns the decision to open one: `src/node/dataplane/connected_udp.rs`
-opens the socket and starts its drain, `src/peer/udp_slot.rs` holds both
-in the slot each path of a peer carries, and `src/node/netmon/` reads the
+node owns the decision to open one: `crates/fips/src/node/dataplane/connected_udp.rs`
+opens the socket and starts its drain, `crates/fips/src/peer/udp_slot.rs` holds both
+in the slot each path of a peer carries, and `crates/fips/src/node/netmon/` reads the
 socket's pinned source address to tell when its route has gone stale.
 
 ## Files

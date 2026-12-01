@@ -1,4 +1,4 @@
-# src/nostr/machine/punch
+# crates/fips/src/nostr/machine/punch
 
 The punch packet and the decisions around a punch attempt. No sockets and no
 clocks: the rendezvous machine plans the attempt through `plan.rs` and runs

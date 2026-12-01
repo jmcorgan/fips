@@ -1,15 +1,15 @@
-# core/src/proto/settle
+# crates/fips-core/src/proto/settle
 
 Peer settlement: how two nodes that dial each other, restart or rekey end
 up holding one session on one link, and which connections each link still
 needs. The module is declared in `../mod.rs` and hidden from the docs.
 The settlement core is compiled in every build, and the node decides
-every handshake and removal through it: `src/node/settle/decide.rs` steps
+every handshake and removal through it: `crates/fips/src/node/settle/decide.rs` steps
 the node's one copy of `Table` and is, with two path feeds, the only
 caller of `Table::step`, `poll`, `reap_leg` and `close`, which a root
-scan (`src/node/settle/tests/scans.rs`) holds. The reference model is
+scan (`crates/fips/src/node/settle/tests/scans.rs`) holds. The reference model is
 declared in `mod.rs` under `#[cfg(test)]`, so it reaches no normal or
-release build, nor the root crate's `test-hooks` build.
+release build, nor fips-mesh's `test-hooks` build.
 
 ## Files
 
@@ -231,7 +231,7 @@ release build, nor the root crate's `test-hooks` build.
   resend wait the node computes (`Params::wait`, the multiplier held as `f64` bits so the
   parameters stay `Eq`), and the deadline and back-off arithmetic its
   timers share. The node maps its configuration onto these in
-  `src/node/settle/params.rs`.
+  `crates/fips/src/node/settle/params.rs`.
 - `model/`: the reference model, written from FRC-1201 Sections 5.5 to
   5.8 and the operator's decisions, without reference to the code. See its
   README.
@@ -243,12 +243,12 @@ release build, nor the root crate's `test-hooks` build.
   line may name (`Cause`); the reader of `parity.txt` and its checks; and
   the link rekey and path settings a node derives at the default
   configuration at each multipath setting (`rekey`, `path`), which a root
-  test (`src/node/settle/tests/defaults.rs`) ties to the node's own; and
+  test (`crates/fips/src/node/settle/tests/defaults.rs`) ties to the node's own; and
   the named starts' numbers (`NAMED_STARTS`), which a test here holds to
-  the starts `tests/starts.rs` defines and the root crate's real-node
+  the starts `tests/starts.rs` defines and fips-mesh's real-node
   explorer maps one by one.
-  Declared under `#[cfg(any(test, feature = "test-hooks"))]`, so the root
-  crate's tests read it and no normal or release build holds it.
+  Declared under `#[cfg(any(test, feature = "test-hooks"))]`, so
+  fips-mesh's tests read it and no normal or release build holds it.
 - `parity.txt`: the trace both sides compare with, `include_str!`d by
   `parity.rs`: one block per script, a line per step and end saying what
   the node holds, and `core` lines where the settlement core differs, each
@@ -260,10 +260,10 @@ release build, nor the root crate's `test-hooks` build.
   it, and what part is incidental.
 - `current.txt`: the tests, of either crate, that assert a rule of
   `rules.txt`, one line per test and rule. Each carries a doc line saying it
-  records current behaviour, open to change by decision. The root crate's
-  `src/node/settle/tests/rules.rs` checks the two files and the doc lines
-  against each other, since only the root crate's tests can read both
-  crates' sources.
+  records current behaviour, open to change by decision.
+  `crates/repo-checks/src/tests/settle_rules.rs` checks the two files and
+  the doc lines against each other, in the repository checks crate, which
+  is never published and so can read both crates' sources.
 - `faults.rs`: the test-only switches that turn each guard of the core
   and of its tests off (`FIPS_SETTLE_FAULTS`), read through the `fault!` macro in
   `mod.rs`, and the choice of a candidate rule for the late second dial
@@ -342,8 +342,8 @@ to the model, and nothing in `model/` refers to a core item; the scans in
   end of the instant type's range rather than overflowing.
 - The gate constants are `Params::default`'s, and the node takes them as
   they are: it moves only the handshake timers and the two caps from its
-  configuration (`src/node/settle/params.rs`). The root crate's
-  decision-input scan (`src/node/settle/tests/scans.rs`) holds every
+  configuration (`crates/fips/src/node/settle/params.rs`). The fips-mesh crate's
+  decision-input scan (`crates/fips/src/node/settle/tests/scans.rs`) holds every
   other appearance of them, of the rekey machine's parameters and of the
   node-address ordering to an exempt list with reasons.
 - Only an accepted restart or replacement that tears down a heard
@@ -362,10 +362,10 @@ to the model, and nothing in `model/` refers to a core item; the scans in
 - A new guard gets a switch in `faults.rs` and a row in
   `tests/faults.rs`, and a new test is named by a row or listed there as
   self-checked or characterisation; the scans fail otherwise.
-- A guard whose break the root crate's tests and the mutation lane must
+- A guard whose break fips-mesh's tests and the mutation lane must
   reach too, since `fault!` is this crate's test build alone, is read as
   `fault!(X) || node_fault!(X)`: declared in `faults.rs` with its row and
-  in `core/src/faults.rs` with a line in `testing/mutations/manifest.txt`.
+  in `crates/fips-core/src/faults.rs` with a line in `testing/mutations/manifest.txt`.
 - `parity.txt` says what the node does, read against FRC-1201 and the
   model of the node, never copied from one side's output alone, since a
   trace taken from code passes that code. A change to it goes in a commit
