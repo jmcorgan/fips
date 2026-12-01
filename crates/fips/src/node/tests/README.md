@@ -156,8 +156,10 @@ it holds the node to. In outline:
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
-- **Transports at node level:** `tcp.rs`, `ble.rs` and
-  `ble_lifecycle.rs`.
+- **Transports at node level:** `tcp.rs`, `ble.rs`,
+  `ble_lifecycle.rs` and `usb.rs` (a cable peering two nodes, a pulled
+  cable removing the peer at once through a running node's rx loop, and a
+  link closing under one of several paths; the rx-loop test is on Unix).
 - **Diagnostics:** `probe.rs`.
 - `settle/`: peer settlement on real nodes (crossings, restarts, rekey
   moves, the shell audit); its own README describes its files.

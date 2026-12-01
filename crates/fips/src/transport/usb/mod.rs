@@ -760,4 +760,5 @@ async fn link_ended(ctx: &LinkContext, addr: &TransportAddr, id: ConnId) {
 }
 
 #[cfg(test)]
+#[path = "tests/transport.rs"]
 mod tests;
