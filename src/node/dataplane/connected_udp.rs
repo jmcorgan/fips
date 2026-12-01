@@ -119,7 +119,7 @@ impl Node {
         // the UDP transport's DNS cache. This may await on a DNS
         // lookup the very first time we see a hostname; subsequent
         // calls hit the cache.
-        let (peer_socket_addr, local_addr, recv_buf, send_buf, packet_tx, stats) = {
+        let (peer_socket_addr, local_addr, recv_buf, send_buf, mtu, packet_tx, stats) = {
             let Some(transport) = self.transports.get(&transport_id) else {
                 return Ok(());
             };
@@ -137,7 +137,16 @@ impl Node {
             let recv_buf = udp.recv_buf_size();
             let send_buf = udp.send_buf_size();
             let tx = udp.clone_packet_tx();
-            (peer_sa, local, recv_buf, send_buf, tx, udp.stats().clone())
+            let mtu = crate::transport::Transport::mtu(udp);
+            (
+                peer_sa,
+                local,
+                recv_buf,
+                send_buf,
+                mtu,
+                tx,
+                udp.stats().clone(),
+            )
         };
 
         // Open the connected socket on the kernel side, then adopt the
@@ -162,6 +171,7 @@ impl Node {
             socket.clone(),
             transport_id,
             peer_socket_addr,
+            mtu,
             packet_tx,
             stats,
         )

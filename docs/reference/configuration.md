@@ -366,7 +366,10 @@ by an mDNS reflector is not dialled. New LAN dials are paced: at most 8
 handshakes to unconfigured LAN peers are in flight at once, and at most
 2 to any one address.
 LAN discovery requires an active UDP transport (peers dial the
-advertised UDP port to begin the handshake).
+advertised UDP port to begin the handshake). The advertised port is that of
+the lowest-id UDP transport that accepts inbound handshakes. A node whose UDP
+transports are all `outbound_only` or `accept_connections: false` advertises
+nothing, but still browses for LAN peers and dials the ones it finds.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -596,7 +599,7 @@ adding entries and the precedence rules:
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). |
-| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet |
+| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other |
 | `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Host `net.core.rmem_max` must be >= this value. |
 | `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Host `net.core.wmem_max` must be >= this value. |
 | `transports.udp.advertise_on_nostr` | bool | `false` | Include this UDP transport in Nostr endpoint adverts. Implicitly forced false when `outbound_only: true`. |

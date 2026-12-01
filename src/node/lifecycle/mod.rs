@@ -1952,16 +1952,17 @@ impl Node {
                     }
                 }
                 Child::Mdns => {
-                    // Advertise the port of a non-bootstrap operational UDP
-                    // transport. Bootstrap transports must be excluded (they
-                    // are not the node's listening data-plane socket), and a
-                    // stable selector (lowest TransportId) is used so the
-                    // advertised port is deterministic across restarts rather
-                    // than dependent on HashMap iteration order. This mirrors
-                    // find_udp_transport_for_remote_addr.
-                    // The advert lists only the address families that
-                    // socket receives.
-                    let (advertised_udp_port, families) = self
+                    // Advertise the port of the lowest-TransportId
+                    // non-bootstrap operational UDP transport that accepts
+                    // inbound handshakes, listing only the address families
+                    // its socket receives. Bootstrap transports are not the
+                    // node's listening data-plane socket, and the lowest id
+                    // keeps the choice independent of HashMap iteration
+                    // order. With UDP up but none accepting, browse only:
+                    // the node can still dial what it finds, from the
+                    // lowest-id binding as find_udp_transport_for_remote_addr
+                    // does. With no UDP up, the runtime refuses to start.
+                    let mut udp: Vec<_> = self
                         .transports
                         .iter()
                         .filter(|(id, h)| {
@@ -1973,22 +1974,39 @@ impl Node {
                             h.local_addr().map(|addr| {
                                 let families =
                                     crate::mdns::AdvertFamilies::of_socket(addr, h.only_v6());
-                                (*id, addr.port(), families)
+                                (*id, addr.port(), families, h.accept_connections())
                             })
                         })
-                        .min_by_key(|(id, _, _)| id.as_u32())
-                        .map(|(_, port, families)| (port, families))
-                        .unwrap_or((0, crate::mdns::AdvertFamilies::BOTH));
+                        .collect();
+                    udp.sort_by_key(|(id, ..)| id.as_u32());
+                    let advertised = udp.iter().find(|(.., accepts)| *accepts);
                     let scope = self.lan_rendezvous_scope();
-                    match crate::mdns::LanRendezvous::start_with_families(
-                        self.identity(),
-                        scope,
-                        advertised_udp_port,
-                        families,
-                        self.config().node.rendezvous.lan.clone(),
-                    )
-                    .await
-                    {
+                    let config = self.config().node.rendezvous.lan.clone();
+                    let started = match (advertised, udp.first()) {
+                        (None, Some((_, _, families, _))) => {
+                            crate::mdns::LanRendezvous::browse_only(
+                                self.identity(),
+                                scope,
+                                *families,
+                                config,
+                            )
+                            .await
+                        }
+                        _ => {
+                            let (port, families) = advertised
+                                .map(|(_, port, families, _)| (*port, *families))
+                                .unwrap_or((0, crate::mdns::AdvertFamilies::BOTH));
+                            crate::mdns::LanRendezvous::start_with_families(
+                                self.identity(),
+                                scope,
+                                port,
+                                families,
+                                config,
+                            )
+                            .await
+                        }
+                    };
+                    match started {
                         Ok(runtime) => {
                             self.supervisor.lan_rendezvous = Some(runtime);
                             // Held candidates name transports of the previous

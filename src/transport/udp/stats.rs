@@ -17,6 +17,7 @@ pub struct UdpStats {
     pub recv_errors: AtomicU64,
     pub mtu_exceeded: AtomicU64,
     pub kernel_drops: AtomicU64,
+    pub recv_truncated: AtomicU64,
 }
 
 impl UdpStats {
@@ -31,6 +32,7 @@ impl UdpStats {
             recv_errors: AtomicU64::new(0),
             mtu_exceeded: AtomicU64::new(0),
             kernel_drops: AtomicU64::new(0),
+            recv_truncated: AtomicU64::new(0),
         }
     }
 
@@ -71,6 +73,14 @@ impl UdpStats {
         self.recv_errors.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Record a datagram dropped because it did not fit its receive buffer.
+    ///
+    /// The kernel cut it short, so its AEAD check would fail; it is dropped
+    /// before FMP and counted here rather than as a receive.
+    pub fn record_truncated(&self) {
+        self.recv_truncated.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Record an MTU exceeded rejection.
     pub fn record_mtu_exceeded(&self) {
         self.mtu_exceeded.fetch_add(1, Ordering::Relaxed);
@@ -99,6 +109,7 @@ impl UdpStats {
             recv_errors: self.recv_errors.load(Ordering::Relaxed),
             mtu_exceeded: self.mtu_exceeded.load(Ordering::Relaxed),
             kernel_drops: self.kernel_drops.load(Ordering::Relaxed),
+            recv_truncated: self.recv_truncated.load(Ordering::Relaxed),
         }
     }
 }
@@ -120,4 +131,5 @@ pub struct UdpStatsSnapshot {
     pub recv_errors: u64,
     pub mtu_exceeded: u64,
     pub kernel_drops: u64,
+    pub recv_truncated: u64,
 }

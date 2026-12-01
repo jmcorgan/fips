@@ -17,7 +17,10 @@
 //! `connected` holds the per-peer connected-socket fast path — the fd
 //! construction, the owning handle and its drain thread — which exists on
 //! Linux and macOS only, and `macos_sockopts` the Darwin service-type
-//! tuning it applies. Module names are written plainly rather than as
+//! tuning it applies. `spill` gives each Darwin `recvmsg_x` buffer a
+//! one-byte spill iovec, so a datagram cut to fit is told apart from one
+//! that fits exactly; Darwin does not report `MSG_TRUNC` per datagram
+//! there. Module names are written plainly rather than as
 //! intra-doc links because each one is `cfg`-gated out on some target, so
 //! no single configuration can resolve them all.
 //!
@@ -29,6 +32,8 @@ mod linux;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_sockopts;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod spill;
 #[cfg(unix)]
 mod unix;
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
@@ -206,7 +211,7 @@ mod tests {
                 tokio::time::timeout(std::time::Duration::from_secs(5), sock.recv_from(&mut buf))
                     .await
                     .unwrap_or_else(|_| panic!("{how}: nothing received"));
-            let (n, from, _) = got.unwrap_or_else(|e| panic!("{how}: receive failed: {e}"));
+            let (n, from, _, _) = got.unwrap_or_else(|e| panic!("{how}: receive failed: {e}"));
             assert_eq!(&buf[..n], b"peer", "{how}");
             assert_eq!(from, peer.local_addr().unwrap(), "{how}");
         }
@@ -231,7 +236,7 @@ mod tests {
 
         // Receive on socket 2
         let mut buf = [0u8; 1024];
-        let (n, src, _drops) = async2.recv_from(&mut buf).await.expect("recv_from");
+        let (n, src, _drops, _truncated) = async2.recv_from(&mut buf).await.expect("recv_from");
         assert_eq!(n, payload.len());
         assert_eq!(&buf[..n], payload);
         assert_eq!(src, addr1);
@@ -440,6 +445,7 @@ mod tests {
                     (0..BATCH).map(|_| vec![0u8; PAYLOAD_LEN + 64]).collect();
                 let mut addrs: [Option<SocketAddr>; BATCH] = std::array::from_fn(|_| None);
                 let mut lens: [usize; BATCH] = [0; BATCH];
+                let mut truncated: [bool; BATCH] = [false; BATCH];
                 let mut batch_sum: u64 = 0;
                 let mut batch_calls: u64 = 0;
 
@@ -448,7 +454,10 @@ mod tests {
                         let mut iter = backing.iter_mut();
                         std::array::from_fn(|_| iter.next().unwrap().as_mut_slice())
                     };
-                    match rx.recv_batch(&mut bufs, &mut addrs, &mut lens).await {
+                    match rx
+                        .recv_batch(&mut bufs, &mut addrs, &mut lens, &mut truncated)
+                        .await
+                    {
                         Ok((n, drops)) => {
                             recv_count += n as u64;
                             batch_sum += n as u64;
@@ -471,7 +480,7 @@ mod tests {
                 let mut buf = vec![0u8; PAYLOAD_LEN + 64];
                 while Instant::now() < deadline {
                     match rx.recv_from(&mut buf).await {
-                        Ok((_n, _src, drops)) => {
+                        Ok((_n, _src, drops, _truncated)) => {
                             recv_count += 1;
                             last_drops = drops;
                         }

@@ -529,19 +529,25 @@ during node initialization when `node.rendezvous.lan.enabled` is true.
 It is independent of Nostr discovery and runs even when Nostr is
 disabled (`src/node/lifecycle/supervisor.rs:432-437`). Startup requires an
 operational UDP transport: the node advertises the port of its
-lowest-`TransportId` operational, non-bootstrap UDP transport, chosen
-deterministically so the advertised port is stable across restarts
-(`src/node/lifecycle/mod.rs:1598-1609`). If no such port exists, the
-runtime returns `NoAdvertisedPort` and LAN discovery does not start
-(`src/mdns/mod.rs:165-167`).
+lowest-`TransportId` operational, non-bootstrap UDP transport that accepts
+inbound handshakes, chosen by id so the choice does not depend on map
+iteration order (the `Child::Mdns` arm in `src/node/lifecycle/mod.rs`). The
+port is stable across restarts when that transport binds a fixed port. A
+transport that is `outbound_only`, or has `accept_connections: false`, is
+never advertised, since its port refuses a stranger's first handshake
+message. When UDP transports are up but none accepts inbound handshakes,
+the runtime browses without a responder (`LanRendezvous::browse_only`): the
+node still finds LAN peers and dials them itself, and is not advertised.
+With no operational UDP transport, the runtime returns `NoAdvertisedPort`
+and LAN discovery does not start.
 
 The runtime does two things concurrently:
 
-1. **Responder.** It registers a DNS-SD service with instance name
-   `fips-<first-16-chars-of-npub>` and a TXT record carrying the keys
-   below. `mdns-sd`'s address auto-detection appends every non-loopback
-   interface address, with `127.0.0.1` seeded so same-host peers and
-   integration tests can still resolve the advert
+1. **Responder** (absent when browsing only). It registers a DNS-SD
+   service with instance name `fips-<first-16-chars-of-npub>` and a TXT
+   record carrying the keys below. `mdns-sd`'s address auto-detection
+   appends every non-loopback interface address, with `127.0.0.1` seeded
+   so same-host peers and integration tests can still resolve the advert
    (`src/mdns/mod.rs:179-212`).
 2. **Browser.** A background pump receives `ServiceResolved` events for
    the same service type. For each resolved advert it extracts the

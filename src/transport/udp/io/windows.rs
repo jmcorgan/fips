@@ -198,19 +198,23 @@ impl AsyncUdpSocket {
             .map_err(|e| TransportError::SendFailed(format!("{}", e)))
     }
 
-    /// Receive a payload, source address, and kernel drop counter.
+    /// Receive a payload, source address, kernel drop counter, and whether
+    /// the datagram was cut to fit `buf`.
     ///
-    /// Returns `(bytes_read, source_addr, 0)`. The drops field is always 0
-    /// on Windows since kernel drop counting is not available.
+    /// Returns `(bytes_read, source_addr, 0, false)`. The drops field is
+    /// always 0 on Windows since kernel drop counting is not available. The
+    /// truncated field is always false: Winsock reports a datagram larger
+    /// than `buf` as a `WSAEMSGSIZE` error rather than as a short read, so
+    /// it surfaces here as `Err` and is never delivered cut short.
     pub async fn recv_from(
         &self,
         buf: &mut [u8],
-    ) -> Result<(usize, SocketAddr, u32), TransportError> {
+    ) -> Result<(usize, SocketAddr, u32, bool), TransportError> {
         let (n, addr) = self
             .inner
             .recv_from(buf)
             .await
             .map_err(|e| TransportError::RecvFailed(format!("{}", e)))?;
-        Ok((n, addr, 0))
+        Ok((n, addr, 0, false))
     }
 }
