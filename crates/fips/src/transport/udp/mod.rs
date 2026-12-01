@@ -10,11 +10,15 @@ use fips_core::transport::{TransportAddr, TransportId};
 pub(crate) mod io;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use io::{ConnectedPeerSocket, PeerRecvDrain, open_connected_fd};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod binder;
+mod binding;
 mod classify;
 mod dns;
 mod stats;
 use super::{family_name, resolve_socket_addr_for};
 use crate::config::UdpConfig;
+use binding::{Binding, Opener};
 use classify::classify;
 pub use classify::{Classifier, DatagramClass};
 #[cfg(test)]
@@ -23,6 +27,7 @@ use io::{AsyncUdpSocket, UdpRawSocket};
 pub(crate) use stats::UdpStats;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
@@ -61,16 +66,17 @@ pub struct UdpTransport {
     config: UdpConfig,
     /// Current state.
     state: TransportState,
-    /// Bound socket (None until started).
-    socket: Option<AsyncUdpSocket>,
+    /// The socket held now, with its receive loop; empty before start, after
+    /// stop, and while an interface-bound instance's interface is missing.
+    binding: Arc<Binding>,
     /// Channel for delivering received packets to Node.
     packet_tx: PacketTx,
-    /// Receive loop task handle.
-    recv_task: Option<JoinHandle<()>>,
-    /// Local bound address (after start).
-    local_addr: Option<SocketAddr>,
-    /// Whether the bound IPv6 socket receives IPv6 only (after start).
-    only_v6: bool,
+    /// The binder of an interface-bound instance (`binder.rs`).
+    binder_task: Option<JoinHandle<()>>,
+    /// Set when the instance stops, so its binder holds no socket after.
+    shutdown: Arc<AtomicBool>,
+    /// Where an interface-bound instance publishes its presence edges.
+    presence_tx: Option<crate::transport::PresenceTx>,
     /// Transport statistics.
     stats: Arc<UdpStats>,
     /// DNS resolution cache for hostname addresses, and the lookups in
@@ -94,11 +100,11 @@ impl UdpTransport {
             name,
             config,
             state: TransportState::Configured,
-            socket: None,
+            binding: Arc::new(Binding::default()),
             packet_tx,
-            recv_task: None,
-            local_addr: None,
-            only_v6: false,
+            binder_task: None,
+            shutdown: Arc::new(AtomicBool::new(false)),
+            presence_tx: None,
             stats: Arc::new(UdpStats::new()),
             dns_cache: Arc::new(StdMutex::new(dns::DnsState::default())),
             classifier: None,
@@ -131,16 +137,24 @@ impl UdpTransport {
         self.config.kind
     }
 
-    /// Get the local bound address (only valid after start).
+    /// Install the channel an interface-bound instance publishes its
+    /// presence edges on, so node health tracks its interface. Call before
+    /// start.
+    pub fn set_presence_tx(&mut self, tx: crate::transport::PresenceTx) {
+        self.presence_tx = Some(tx);
+    }
+
+    /// Get the local bound address: `None` before start, after stop, and
+    /// while an interface-bound instance's interface is missing.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.local_addr
+        self.binding.get().map(|b| b.local_addr)
     }
 
     /// Whether the bound socket is IPv6 and receives IPv6 only, so a
     /// wildcard `[::]` bind takes no IPv4 (`IPV6_V6ONLY` set, as
     /// `net.ipv6.bindv6only=1` makes the default).
     pub fn only_v6(&self) -> bool {
-        self.only_v6
+        self.binding.get().is_some_and(|b| b.only_v6)
     }
 
     /// Raw file descriptor of the bound listen socket, or `None` before
@@ -177,14 +191,16 @@ impl UdpTransport {
     /// Fetch it again after each `start_async` rather than caching it
     /// across one; embedders that receive it through
     /// [`Node::enable_app_owned_udp_fd`](crate::Node::enable_app_owned_udp_fd)
-    /// get exactly that, one message per successful bind.
+    /// get exactly that, one message per successful bind at start. An
+    /// instance bound to an interface (`udp.interface`) binds later, and
+    /// again, as its interface comes and goes; those sockets are not sent.
     ///
     /// Unix-only: `RawFd` is a unix concept and the Windows backend is built
     /// on `tokio::net::UdpSocket` with no descriptor to hand out.
     #[cfg(unix)]
     pub fn raw_fd(&self) -> Option<std::os::unix::io::RawFd> {
         use std::os::unix::io::AsRawFd;
-        self.socket.as_ref().map(|socket| socket.as_raw_fd())
+        self.binding.get().map(|b| b.socket.as_raw_fd())
     }
 
     /// The interface this instance is bound to (`udp.interface`), if any.
@@ -236,7 +252,7 @@ impl UdpTransport {
     /// transport hasn't been started yet. The clone is just an `Arc`
     /// refcount bump on `AsyncFd<UdpRawSocket>`.
     pub fn async_socket(&self) -> Option<AsyncUdpSocket> {
-        self.socket.clone()
+        self.binding.get().map(|b| b.socket.clone())
     }
 
     /// Resolve a transport address, using cached results for hostnames.
@@ -270,7 +286,7 @@ impl UdpTransport {
         // Prefer this socket's family: the answer order is the resolver's
         // (DNS64 puts a synthesized AAAA first) and a wildcard IPv4 socket
         // cannot send to an IPv6 address.
-        let local = self.local_addr;
+        let local = self.local_addr();
         dns::resolve_with(&self.dns_cache, addr, now, move |a| async move {
             resolve_socket_addr_for(&a, local).await
         })
@@ -316,8 +332,8 @@ impl UdpTransport {
 
     /// Where a lookup task sends the datagrams held on it.
     fn sink(&self) -> Result<dns::Sink, TransportError> {
-        let socket = self.socket.as_ref().ok_or(TransportError::NotStarted)?;
-        Ok(dns::Sink::new(socket.clone(), self.stats.clone()))
+        let bound = self.binding.get().ok_or(TransportError::NotStarted)?;
+        Ok(dns::Sink::new(bound.socket.clone(), self.stats.clone()))
     }
 
     /// Query transport-local congestion indicators.
@@ -355,63 +371,74 @@ impl UdpTransport {
             .parse()
             .map_err(|e| TransportError::StartFailed(format!("invalid bind address: {}", e)))?;
 
-        // Create, bind, and configure UDP socket
-        let raw_socket = UdpRawSocket::open_on_interface(
-            bind_addr,
-            self.config.recv_buf_size(),
-            self.config.send_buf_size(),
-            self.config.interface.as_deref(),
-        )?;
-
-        let actual_recv = raw_socket.recv_buffer_size()?;
-        let actual_send = raw_socket.send_buffer_size()?;
-        self.local_addr = Some(raw_socket.local_addr());
-        self.only_v6 = raw_socket.only_v6();
-
-        // Wrap in AsyncFd for tokio integration
-        let async_socket = raw_socket.into_async()?;
-        self.socket = Some(async_socket.clone());
-
-        // Spawn receive loop
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let mtu = self.config.mtu();
-        let stats = self.stats.clone();
-        let classifier = self.classifier;
-
-        let recv_task = tokio::spawn(async move {
-            udp_receive_loop(
-                async_socket,
-                transport_id,
-                packet_tx,
-                mtu,
-                stats,
-                classifier,
-            )
-            .await;
-        });
-
-        self.recv_task = Some(recv_task);
+        self.shutdown.store(false, Ordering::SeqCst);
+        let opener = self.opener();
+        let buffers = match self.config.interface.clone() {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Some(interface) => {
+                let binder = Arc::new(binder::Binder {
+                    opener,
+                    bind_addr,
+                    interface,
+                    presence_tx: self.presence_tx.clone(),
+                    shutdown: self.shutdown.clone(),
+                });
+                // A missing interface is waited for, as an Ethernet
+                // transport's is: the instance comes up without a socket and
+                // its binder binds one when the interface appears. Any other
+                // failure fails the start, as before.
+                let buffers = binder::bind_at_start(&binder)?;
+                if buffers.is_none() {
+                    binder.log_absent();
+                }
+                let unpublished = binder.publish(buffers.is_some());
+                self.binder_task = Some(tokio::spawn(binder::run(binder, unpublished)));
+                buffers
+            }
+            _ => Some(opener.bind(bind_addr)?),
+        };
         self.state = TransportState::Up;
 
-        if let Some(ref name) = self.name {
-            info!(
-                name = %name,
-                local_addr = %self.local_addr.map_or_else(|| "<unbound>".to_string(), |a| a.to_string()),
-                recv_buf = actual_recv,
-                send_buf = actual_send,
-                "UDP transport started"
-            );
-        } else {
-            info!(
-                local_addr = %self.local_addr.map_or_else(|| "<unbound>".to_string(), |a| a.to_string()),
-                recv_buf = actual_recv,
-                send_buf = actual_send,
-                "UDP transport started"
-            );
+        if let Some(buffers) = buffers {
+            self.log_started(&buffers, "UDP transport started");
         }
 
         Ok(())
+    }
+
+    /// What a bind of this instance needs.
+    fn opener(&self) -> Opener {
+        Opener {
+            transport_id: self.transport_id,
+            config: self.config.clone(),
+            packet_tx: self.packet_tx.clone(),
+            stats: self.stats.clone(),
+            classifier: self.classifier,
+            binding: self.binding.clone(),
+        }
+    }
+
+    /// Log a socket just bound at start or adopted, with `message`.
+    fn log_started(&self, buffers: &binding::Buffers, message: &str) {
+        let local_addr = self
+            .local_addr()
+            .map_or_else(|| "<unbound>".to_string(), |a| a.to_string());
+        if let Some(ref name) = self.name {
+            info!(
+                name = %name,
+                local_addr = %local_addr,
+                recv_buf = buffers.recv,
+                send_buf = buffers.send,
+                "{message}"
+            );
+        } else {
+            info!(
+                local_addr = %local_addr,
+                recv_buf = buffers.recv,
+                send_buf = buffers.send,
+                "{message}"
+            );
+        }
     }
 
     /// Start the transport using an already-bound UDP socket.
@@ -433,52 +460,9 @@ impl UdpTransport {
             self.config.recv_buf_size(),
             self.config.send_buf_size(),
         )?;
-
-        let actual_recv = raw_socket.recv_buffer_size()?;
-        let actual_send = raw_socket.send_buffer_size()?;
-        self.local_addr = Some(raw_socket.local_addr());
-        self.only_v6 = raw_socket.only_v6();
-
-        let async_socket = raw_socket.into_async()?;
-        self.socket = Some(async_socket.clone());
-
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let mtu = self.config.mtu();
-        let stats = self.stats.clone();
-        let classifier = self.classifier;
-
-        let recv_task = tokio::spawn(async move {
-            udp_receive_loop(
-                async_socket,
-                transport_id,
-                packet_tx,
-                mtu,
-                stats,
-                classifier,
-            )
-            .await;
-        });
-
-        self.recv_task = Some(recv_task);
+        let buffers = self.opener().hold(raw_socket, None)?;
         self.state = TransportState::Up;
-
-        if let Some(ref name) = self.name {
-            info!(
-                name = %name,
-                local_addr = %self.local_addr.map_or_else(|| "<unbound>".to_string(), |a| a.to_string()),
-                recv_buf = actual_recv,
-                send_buf = actual_send,
-                "UDP transport adopted existing socket"
-            );
-        } else {
-            info!(
-                local_addr = %self.local_addr.map_or_else(|| "<unbound>".to_string(), |a| a.to_string()),
-                recv_buf = actual_recv,
-                send_buf = actual_send,
-                "UDP transport adopted existing socket"
-            );
-        }
+        self.log_started(&buffers, "UDP transport adopted existing socket");
 
         Ok(())
     }
@@ -489,17 +473,32 @@ impl UdpTransport {
             return Err(TransportError::NotStarted);
         }
 
-        // Abort receive task
-        if let Some(task) = self.recv_task.take() {
+        // The flag first, then the binder, so a bind it is making when the
+        // stop lands is not left holding a socket.
+        self.shutdown.store(true, Ordering::SeqCst);
+        if let Some(task) = self.binder_task.take() {
             task.abort();
-            let _ = task.await; // Ignore JoinError from abort
+            let _ = task.await;
         }
 
-        // Drop socket
-        self.socket.take();
+        // Drop the socket and its receive loop.
+        let was_bound = self.binding.get().is_some();
+        if let Some(task) = self.binding.clear() {
+            let _ = task.await; // Ignore JoinError from abort
+        }
         dns::drop_held(&self.dns_cache);
-        self.local_addr = None;
-        self.only_v6 = false;
+        // Retract a bound interface's presence, as the Ethernet transport
+        // does, so health does not go on reading it present.
+        if was_bound
+            && self.config.interface.is_some()
+            && let Some(tx) = &self.presence_tx
+        {
+            let _ = tx.try_send(crate::transport::TransportPresence {
+                transport_id: self.transport_id,
+                present: false,
+                health_relevant: true,
+            });
+        }
 
         self.state = TransportState::Down;
 
@@ -537,10 +536,9 @@ impl UdpTransport {
         // says nothing about which side is wrong. Say it here instead. The
         // other direction is left to the kernel, since a dual-stack IPv6
         // socket can send to an IPv4 address.
-        if let Some(local) = self.local_addr
-            && local.is_ipv4()
-            && socket_addr.is_ipv6()
-        {
+        let bound = self.binding.get().ok_or(TransportError::NotStarted)?;
+        let local = bound.local_addr;
+        if local.is_ipv4() && socket_addr.is_ipv6() {
             self.stats.record_send_error();
             return Err(TransportError::InvalidAddress(format!(
                 "{} is {} but this transport is bound to {} ({})",
@@ -550,9 +548,7 @@ impl UdpTransport {
                 family_name(local)
             )));
         }
-        let socket = self.socket.as_ref().ok_or(TransportError::NotStarted)?;
-
-        match socket.send_to(data, &socket_addr).await {
+        match bound.socket.send_to(data, &socket_addr).await {
             Ok(bytes_sent) => {
                 self.stats.record_send(bytes_sent);
                 trace!(
@@ -632,23 +628,21 @@ impl Transport for UdpTransport {
 
 impl Drop for UdpTransport {
     fn drop(&mut self) {
-        let had_task = self.recv_task.is_some();
-        let had_socket = self.socket.is_some();
-        if had_task || had_socket {
+        self.shutdown.store(true, Ordering::SeqCst);
+        let had_binder = self.binder_task.is_some();
+        if let Some(task) = self.binder_task.take() {
+            task.abort();
+        }
+        let had_socket = self.binding.clear().is_some();
+        if had_binder || had_socket {
             debug!(
                 transport_id = %self.transport_id,
                 state = ?self.state,
-                had_recv_task = had_task,
+                had_binder = had_binder,
                 had_socket = had_socket,
                 "UdpTransport dropped without stop_async(); cleaning up",
             );
         }
-        if let Some(task) = self.recv_task.take() {
-            task.abort();
-        }
-        self.socket.take();
-        self.local_addr = None;
-        self.only_v6 = false;
     }
 }
 

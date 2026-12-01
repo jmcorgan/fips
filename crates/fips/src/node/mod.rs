@@ -1271,9 +1271,15 @@ impl Node {
         let nostr = self.config().node.rendezvous.nostr.enabled;
         for (name, udp_config) in udp_instances {
             let transport_id = self.allocate_transport_id();
+            let bound_to_interface = udp_config.interface.is_some();
             let mut udp = UdpTransport::new(transport_id, name, udp_config, packet_tx.clone());
             if nostr {
                 udp.set_classifier(crate::nostr::classify_datagram);
+            }
+            // An instance bound to an interface reports it coming and going,
+            // as an Ethernet transport does, so node health tracks it.
+            if bound_to_interface && let Some(tx) = self.transport_presence_tx.clone() {
+                udp.set_presence_tx(tx);
             }
             transports.push(TransportHandle::Udp(udp));
         }

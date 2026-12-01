@@ -18,6 +18,16 @@ child module of its source file and can reach that file's private items.
   packets, alone and on a started instance. Being a child of `classify`,
   the module also reaches the receive loop, which is private to `mod.rs`.
 
+- `binder.rs`: tests for `binder.rs`, Linux only. An instance whose
+  interface is missing starts with no socket and reports the interface
+  absent (no privilege needed). As root, in a network namespace of each
+  test's own with a dummy interface: an instance binds when its interface
+  appears after start, one whose interface is deleted drops its socket
+  and binds again when the interface is recreated, each change reported
+  on the presence channel, and one whose interface is replaced by a new
+  one of the same name between two looks binds to the new one. The root
+  tests are `#[ignore]`d and run by `testing/root-tests.sh`.
+
 `mod.rs` and `dns.rs` still carry inline `mod tests` blocks.
 Those blocks predate the rule that unit tests live in this directory, and
 this directory's tests do not move them. The tests of `io/` live in

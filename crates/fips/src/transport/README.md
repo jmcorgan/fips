@@ -81,8 +81,8 @@ second channel.
 - `presence.rs` (Linux, macOS): the presence state machine for a
   transport bound to an interface that can come and go (`Absent`,
   `Binding`, `Present`), the `AbsencePolicy` (`required` degrades node
-  health; `optional` does not), bind backoff and the churn guard. Only
-  Ethernet uses it today.
+  health; `optional` does not), bind backoff and the churn guard. Ethernet
+  uses all of it; the UDP binder (`udp/binder.rs`) uses the bind backoff.
 - `medium.rs` (Linux, macOS): whether an interface is wired or wireless,
   from `/sys/class/net/<interface>` on Linux or the `SIOCGIFMEDIA` media
   word on macOS, read when a transport binds and never on the send path.
@@ -93,8 +93,8 @@ second channel.
   Android, a `PF_ROUTE` socket on macOS and FreeBSD); `groups::EGRESS_PATH`
   adds address and route events. Messages are not parsed: an event only
   says to re-ask. A watcher the kernel refuses never fires, so a caller
-  that selects against a poll timer degrades to polling. Used by Ethernet
-  and by the node's network monitor and path handling.
+  that selects against a poll timer degrades to polling. Used by Ethernet,
+  the UDP binder, and the node's network monitor and path handling.
 - `loopback.rs` (tests only): `LoopbackTransport`, which delivers frames
   between nodes in one process through a shared registry and unbounded
   channels, so multi-node tests do not lose handshake packets to kernel

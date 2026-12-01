@@ -121,6 +121,8 @@ mod tree_send_failure;
 #[cfg(target_os = "linux")]
 mod tun_warning;
 mod udp_dns;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod udp_iface;
 mod unit;
 mod update_peers;
 
