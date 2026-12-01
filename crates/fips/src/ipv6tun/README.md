@@ -170,7 +170,8 @@ function that holds no adapter state, so it adds no run-time crossing:
   address: `handlers/host_link.rs` calls `outbound::can_split` at its two
   refusal sites (the node-wide limit and an established session's path MTU),
   and `handlers/session.rs` calls `outbound::split` in `send_tun_packet`,
-  which sends a datagram whole or as fragments, and `outbound::reclamp` when
+  which sends a datagram whole or as fragments or, when it is over the limit
+  and cannot be split, refuses it as too big, and `outbound::reclamp` when
   it flushes the datagrams held for a new session. All three hold no adapter
   state; the re-clamp reads the node's own path MTU map, not the adapter's
   copy, which can trail it.

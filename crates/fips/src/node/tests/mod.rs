@@ -47,6 +47,7 @@ mod fsp_envelope;
 mod handshake;
 mod handshake_lines;
 mod heartbeat;
+mod held_tun;
 mod host_link;
 #[cfg(feature = "profiling")]
 mod instr_capture;

@@ -92,7 +92,7 @@ async fn stop_transports(node: &mut Node) {
 }
 
 /// An established session with MMP running, toward `remote`.
-fn install_established(node: &mut Node, remote: &Identity) {
+pub(super) fn install_established(node: &mut Node, remote: &Identity) {
     let session = crate::node::tests::session::make_noise_session(node.identity(), remote);
     let addr = *remote.node_addr();
     let mut entry =
@@ -102,7 +102,7 @@ fn install_established(node: &mut Node, remote: &Identity) {
 }
 
 /// A session this node opened toward `remote`, its handshake in flight.
-fn install_initiating(node: &mut Node, remote: &Identity) {
+pub(super) fn install_initiating(node: &mut Node, remote: &Identity) {
     let entry = crate::node::session::SessionEntry::opened_for_test(
         &remote.pubkey_full(),
         node.identity().keypair(),

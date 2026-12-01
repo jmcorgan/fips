@@ -234,9 +234,11 @@ would refuse a datagram as too big, it lets one whose packet can be
 fragmented carry on whole (`outbound::can_split`), and splits it only
 where it sends it, on an established session or when it releases the
 datagrams it held while the session was set up (`outbound::split`, which
-rebuilds the packet, fragments it and compresses each fragment). The
-adapter reports 1280 in the Packet Too Big it builds for a refusal, and
-in the one it answers itself for a destination no key names.
+rebuilds the packet, fragments it and compresses each fragment). A held
+datagram that the path known at its release is too narrow for, and that
+cannot be split for it, is answered with a Packet Too Big then rather than
+sent whole. The adapter reports 1280 in the Packet Too Big it builds for a
+refusal, and in the one it answers itself for a destination no key names.
 
 ICMP Packet Too Big generation is rate-limited by a token bucket per
 source address (a burst of 10, then 10 a second) to prevent storms from
@@ -350,7 +352,8 @@ held while its session is set up is sent when the session is
 established. A SYN-flagged segment among them is clamped again first,
 by the node's own path MTU map, which discovery has filled by then
 (`outbound::reclamp`), and any of them over the node's limit or the
-session's path MTU is sent as IPv6 fragments when it can be (see
+session's path MTU is sent as IPv6 fragments when it can be, and answered
+with a Packet Too Big when it cannot (see
 [TUN-Side ICMP Packet Too Big](#tun-side-icmp-packet-too-big)).
 
 ### Writer Thread

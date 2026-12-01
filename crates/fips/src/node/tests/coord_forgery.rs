@@ -540,9 +540,10 @@ async fn an_admitted_path_broken_starts_a_lookup_without_a_cached_identity() {
 /// The lookup a PathBroken starts must be answerable when the destination's
 /// identity is not cached. The established session holds the key its
 /// handshake authenticated, so the lookup's answer can be verified with it:
-/// the position is learned, the lookup does not run to its timeout, and
-/// packets queued for the destination are not dropped as unreachable when it
-/// would have.
+/// the position is learned, the lookup does not run to its timeout, and a
+/// packet held for the destination is sent on the session once the answer
+/// restores its route, rather than answered as unreachable when the lookup
+/// would have timed out.
 #[tokio::test]
 async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_verify() {
     // V - P1 - D, with D a real node V has an established session with but
@@ -576,6 +577,7 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
     nodes[0]
         .node
         .queue_pending_tun_packet_for_test(dest, vec![0x60; 40]);
+    let tun = super::discovery::install_tun_channel(&mut nodes[0].node);
 
     let lookup = &nodes[0].node.metrics().lookup;
     let (accepted, miss, timed_out) = (
@@ -615,7 +617,7 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
     assert!(entry.is_verified(route_now()));
 
     // Run the lookup schedule well past its end: an answered lookup has
-    // nothing left to time out, so the queued packet survives.
+    // nothing left to time out.
     for step in 1..=6 {
         nodes[0]
             .node
@@ -632,8 +634,22 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
     );
     assert_eq!(
         nodes[0].node.pending_tun_total_packets(),
+        0,
+        "the packet held for the destination is no longer held"
+    );
+    assert_eq!(
+        nodes[0]
+            .node
+            .get_session(&dest)
+            .unwrap()
+            .traffic_counters()
+            .0,
         1,
-        "the packet queued for the destination was dropped"
+        "the held packet was sent on the session once the answer restored the route"
+    );
+    assert!(
+        super::discovery::drain_tun(&tun).is_empty(),
+        "the held packet was not answered as unreachable"
     );
     cleanup_nodes(&mut nodes).await;
 }

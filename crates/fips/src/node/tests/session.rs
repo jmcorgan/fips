@@ -1058,7 +1058,7 @@ async fn test_tun_outbound_established_session() {
 /// too, as a bounded cache can drop it on a long-lived session; a lookup's
 /// answer is verified against it, so the relookup has to restore it from the
 /// session. Returns the nodes and C's address.
-async fn session_with_its_route_lost(evict_identity: bool) -> (Vec<TestNode>, NodeAddr) {
+pub(super) async fn session_with_its_route_lost(evict_identity: bool) -> (Vec<TestNode>, NodeAddr) {
     let edges = vec![(0, 1), (1, 2)];
     let mut nodes = run_tree_test(3, &edges, false).await;
     verify_tree_convergence(&nodes);
@@ -1109,7 +1109,7 @@ async fn a_tun_send_on_a_session_that_lost_its_route_looks_the_route_up_again() 
     let src = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
     let dst = fips_core::identity::Ipv6Address::from_node_addr(&node2_addr);
 
-    // This packet finds no route and is lost, but it starts the lookup.
+    // This packet finds no route; it is held behind the lookup it starts.
     nodes[0]
         .node
         .handle_tun_outbound(build_ipv6_packet(&src, &dst, b"lost"))

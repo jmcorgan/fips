@@ -60,7 +60,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   admission against the table cap and its half-open share, initiation,
   sending data, the shim port (256) used by the IPv6 adapter, session
   messages and CoordsWarmup, datagram routing, the routing hold and the
-  held TUN packets queued while a destination is looked up, and the node's
+  held TUN packets queued while a destination is looked up or while a
+  session that lost its route looks it up again, and the node's
   clocks (`now_ms`, `session_now`, `interval_ms`, `settle_now`,
   `leg_stamp`). Its inline `held_tests` module covers the hold logic.
 - `rekey.rs`: the executors of the link and session rekey machines:
