@@ -4,7 +4,7 @@ use std::time::Duration;
 use crate::Identity;
 use mdns_sd::ScopedIp;
 
-use super::{LanEvent, LanRendezvous, LanRendezvousConfig};
+use super::{AdvertFamilies, LanEvent, LanRendezvous, LanRendezvousConfig};
 
 /// Distinct service type per test run so concurrent cargo-test workers
 /// on the same machine don't cross-feed each other's adverts via the
@@ -434,6 +434,43 @@ fn an_advert_carrying_our_npub_in_another_case_is_skipped_as_our_own() {
         assert!(
             matches!(checked, Err(super::AdvertSkip::Own)),
             "an advert carrying {spelling} passed as a peer's: {checked:?}"
+        );
+    }
+}
+
+/// The advert lists only the address families the UDP socket receives: a
+/// peer handed an address of another family would dial it and never be
+/// answered. An IPv4 bind, or an IPv4-mapped one, receives IPv4 only; a
+/// wildcard `[::]` bind receives both unless `IPV6_V6ONLY` is set (the
+/// default under `net.ipv6.bindv6only=1`); an IPv6 bind to one address
+/// receives IPv6 only, whatever the option.
+/// Mutation: advertise both families for every socket.
+#[test]
+fn the_advert_lists_the_families_the_udp_socket_receives() {
+    let v4_only = AdvertFamilies {
+        ipv4: true,
+        ipv6: false,
+    };
+    let v6_only = AdvertFamilies {
+        ipv4: false,
+        ipv6: true,
+    };
+    let cases: [(&str, bool, AdvertFamilies); 8] = [
+        ("0.0.0.0:2121", false, v4_only),
+        ("192.168.1.5:2121", false, v4_only),
+        ("[::]:2121", false, AdvertFamilies::BOTH),
+        ("[::]:2121", true, v6_only),
+        ("[fe80::1%2]:2121", false, v6_only),
+        ("[2001:db8::1]:2121", true, v6_only),
+        ("[::ffff:192.168.1.5]:2121", false, v4_only),
+        ("[::ffff:192.168.1.5]:2121", true, v4_only),
+    ];
+    for (addr, only_v6, want) in cases {
+        let addr: SocketAddr = addr.parse().unwrap();
+        assert_eq!(
+            AdvertFamilies::of_socket(addr, only_v6),
+            want,
+            "{addr} with IPV6_V6ONLY={only_v6}"
         );
     }
 }

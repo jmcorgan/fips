@@ -105,6 +105,14 @@ impl UdpRawSocket {
         self.local_addr
     }
 
+    /// Whether an IPv6 socket is restricted to IPv6 (`IPV6_V6ONLY`), so a
+    /// wildcard `[::]` bind receives no IPv4. Read from the socket, since the
+    /// default follows the host (`net.ipv6.bindv6only`). `false` for an IPv4
+    /// socket, and when the option cannot be read.
+    pub fn only_v6(&self) -> bool {
+        self.local_addr.is_ipv6() && self.inner.only_v6().unwrap_or(false)
+    }
+
     /// Get the actual receive buffer size.
     pub fn recv_buffer_size(&self) -> Result<usize, TransportError> {
         self.inner
