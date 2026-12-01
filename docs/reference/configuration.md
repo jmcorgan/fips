@@ -1294,6 +1294,53 @@ BLE peers on the local radio range are discovered automatically via
 beacons — no static peer entries needed. Internet peers still require
 explicit configuration.
 
+### USB (`transports.usb.*`)
+
+A link between two nodes joined by a USB cable, over Android Open
+Accessory (AOA). One side is USB host and switches the other, an Android
+phone, into accessory mode; from then on they share a pair of bulk
+endpoints. Plugging in is the discovery: a link has no address to dial,
+so USB needs no peer entries. Each link opens with a hello carrying the
+node's key, and the node's ordinary handshake follows. A pulled cable
+removes the peer, or that path of a peer reached another way, at once.
+
+The two roles come from different places:
+
+- **Accessory** (the phone). The embedding app opens the accessory when
+  Android attaches it and hands the descriptor to the node through
+  `Node::enable_app_owned_usb()`. The app's accessory filter must match
+  the identity every FIPS host announces: manufacturer `FIPS`, model
+  `fips-link`.
+- **Host** (a desktop, or a phone holding the host role of a USB-C
+  cable). With `host: true` and a build with the `usb-host` Cargo feature,
+  the node watches the bus (Linux, macOS) and switches every device that
+  looks like a phone: one exposing an MTP, PTP or adb interface, as an
+  Android phone does in every USB mode. There is no allowlist: an Android
+  phone plugged in only to charge or for adb leaves MTP mode and shows the
+  accessory dialog, and without a FIPS app it is asked again after each
+  failed switch, up to three times per plug, and an accessory that never
+  links is reopened every 5 s while it stays plugged in. On Android, an
+  app hands the node a device it holds the host role of through the same
+  handle.
+
+No package build enables `usb-host`, and the daemon cannot obtain an
+accessory descriptor, so a packaged `fips` with `transports.usb`
+configured never forms a link. The transport is for embedders and custom
+builds.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `transports.usb.mtu` | u16 | `2048` | Link MTU, capped at one USB transfer (16384) |
+| `transports.usb.host` | bool | `false` | Act as USB host: switch phones into accessory mode and link with them. Needs the `usb-host` feature; Linux, macOS, Android |
+| `transports.usb.uri` | string | the FIPS project page | Announced to a switched phone as the accessory's URI, where Android points a phone with no app for the accessory |
+| `transports.usb.role` | string | `"normal"` | This transport's part in a link's paths; see `role` under Multipath |
+
+```yaml
+transports:
+  usb:
+    host: true
+```
+
 ## Peers (`peers[]`)
 
 Static peer list. Each entry defines a peer to connect to.
