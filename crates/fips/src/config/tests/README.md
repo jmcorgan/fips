@@ -182,9 +182,11 @@ that file and can reach its private items.
   (`GatewayConfig::warn_mesh_forwards`); a forward routed out of the LAN, or
   whose route was not looked up, draws none. The mesh interface is the name
   given (the daemon's `tun.name`), not a fixed `fips0`. A config that sets
-  any `gateway.conntrack.*` key still loads and draws one warning naming each
-  key set (`GatewayConfig::warn_conntrack`), since the gateway never applies
-  them; one that sets none draws no warning. The older gateway config tests
+  any key of the removed `gateway.conntrack` section still loads and draws
+  one warning naming each key set (`GatewayConfig::warn_conntrack`), since
+  the section never had an effect; one that sets none draws no warning, and
+  a config written back by `to_yaml` carries no `conntrack` section. The
+  older gateway config tests
   stay in `gateway.rs`'s inline `tests` module.
 
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,

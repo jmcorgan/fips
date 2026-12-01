@@ -1340,6 +1340,14 @@ end-to-end design, see
 | `gateway.global_prefix` | bool | `false` | OpenWrt only: the `fips-gateway` init script reads it, and the gateway binary does not act on it. `true` gives the LAN the unrouted global-scope address `2001:2:f1b5::1/64`, so that Android and Chrome clients send AAAA queries on a router with no upstream IPv6. Leave it off on a router with upstream IPv6: LAN clients pick the address as the source for many global destinations and those connections fail. A start with it off deletes that address and waits 15 seconds for `odhcpd` to advertise it as withdrawn. A client that formed the address from the advertisement and hears this stops choosing it. A client with a DHCPv6 lease on it does not: its connections from the address time out until the lease ends, inferred to be about 12 hours at OpenWrt's default lease time. The key does not change the LAN's `ra_default`, which the script sets to 2 while the gateway runs either way: the advertised default route is how LAN clients reach the pool with no upstream IPv6, at the cost that their connections to global IPv6 addresses there fail at once with an unreachable error from the router. See `packaging/openwrt-ipk/README.md`. |
 | `gateway.pool_grace_period` | u64 | `60` | Seconds a virtual-IP allocation is retained after its last referencing session ends, before the address is returned to the free pool. Larger values reduce churn for short-lived flows; smaller values reclaim addresses faster. |
 
+The `gateway.conntrack` section (`tcp_established`, `udp_timeout`,
+`udp_assured`, `icmp_timeout`) was removed in v0.6.0. It never had an effect:
+the gateway sets no conntrack timeout, so the host's own timeouts (the
+`net.netfilter.nf_conntrack_*_timeout*` sysctls) govern its NAT sessions. A
+config that still sets it loads, the section is ignored, and the gateway logs
+a warning naming each key set. To change a timeout, set the host's sysctl; it
+applies to every connection the host tracks, not only the gateway's.
+
 ### Gateway DNS (`gateway.dns.*`)
 
 Settings for the gateway's DNS listener and its upstream link to the
@@ -1353,23 +1361,6 @@ Non-`.fips` queries are answered with `REFUSED`.
 | `gateway.dns.listen` | string | `"[::1]:5365"` | DNS listen address. The default binds IPv6 loopback on an unprivileged port, not 5353, the mDNS port, matching the canonical deployment where another resolver on the host (dnsmasq, systemd-resolved, BIND) holds port 53 and forwards `.fips` queries to the gateway over loopback. Bind on the LAN-side IP (e.g., `"192.168.1.1:53"`) or wildcard (`"[::]:53"`) only on hosts with no other resolver on 53 and where LAN clients query the gateway directly. Queries that arrive on `fips0` are not answered, whatever the bind, including those a local resolver forwards to the gateway's `fips0` address. See [../how-to/troubleshoot-gateway.md](../how-to/troubleshoot-gateway.md). |
 | `gateway.dns.upstream` | string | `"[::1]:5354"` | Upstream FIPS daemon resolver. **Must match the daemon's `dns.bind_addr` and `dns.port`.** Defaults match the daemon defaults (`::1:5354`). A v4 upstream (`"127.0.0.1:5354"`) cannot reach a daemon bound on `[::1]:5354` — Linux IPv6 sockets bound to explicit `::1` do not accept v4-mapped traffic. If you change the daemon's `dns.bind_addr`, update this field accordingly. |
 | `gateway.dns.ttl` | u32 | `60` | TTL in seconds on AAAA responses returned to LAN clients. Smaller values let the gateway recycle pool addresses faster; larger values reduce LAN-side query traffic. A name that has never carried traffic is answered with at most the time left until TTL after its creation, and lives TTL plus `pool_grace_period` from creation however often it is queried; a name that has carried traffic is answered with the full TTL and refreshed by each query. Values above 2147483647 are treated as 2147483647. |
-
-### Conntrack (`gateway.conntrack.*`, deprecated)
-
-These keys have no effect. The gateway reads them but has never applied
-them: it sets no conntrack timeout, so the host's own timeouts (the
-`net.netfilter.nf_conntrack_*_timeout*` sysctls) govern the gateway's NAT
-sessions whatever these say. A configuration that sets them still loads,
-and the gateway warns at start, naming each key that is set. They are
-removed in 0.6.0. To change a timeout, set the host's sysctl; it applies to
-every connection the host tracks, not only the gateway's.
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `gateway.conntrack.tcp_established` | u64 | *(none)* | No effect. |
-| `gateway.conntrack.udp_timeout` | u64 | *(none)* | No effect. |
-| `gateway.conntrack.udp_assured` | u64 | *(none)* | No effect. |
-| `gateway.conntrack.icmp_timeout` | u64 | *(none)* | No effect. |
 
 ### Inbound Port Forwards (`gateway.port_forwards[]`)
 
