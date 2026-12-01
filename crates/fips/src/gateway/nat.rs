@@ -1176,7 +1176,8 @@ pub struct NatReports {
 
 /// A message to the NAT worker.
 enum WorkerMessage {
-    Command(NatCommand),
+    /// A change, and for an add whoever waits for its rules to be in place.
+    Command(NatCommand, Option<tokio::sync::oneshot::Sender<()>>),
     Stop,
 }
 
@@ -1239,7 +1240,24 @@ impl NatDriver {
     /// Queue one change.
     pub fn submit(&mut self, command: NatCommand) -> Result<(), NatError> {
         self.commands
-            .send(WorkerMessage::Command(command))
+            .send(WorkerMessage::Command(command, None))
+            .map_err(|_| NatError::WorkerStopped)
+    }
+
+    /// Queue one change and have `applied` told once its rules are in the
+    /// kernel table.
+    ///
+    /// For an add whose rebuild the kernel refuses, `applied` is kept until a
+    /// later rebuild or retry succeeds. It is dropped untold when the change
+    /// is a removal, when a removal of the same mapping overtakes it, or when
+    /// the worker stops.
+    pub fn submit_acked(
+        &mut self,
+        command: NatCommand,
+        applied: tokio::sync::oneshot::Sender<()>,
+    ) -> Result<(), NatError> {
+        self.commands
+            .send(WorkerMessage::Command(command, Some(applied)))
             .map_err(|_| NatError::WorkerStopped)
     }
 
@@ -1290,6 +1308,7 @@ fn run_worker(
 ) {
     let mut retry_log = RetryLog::default();
     let mut apply_log = RetryLog::default();
+    let mut waiting = Waiting::default();
     let mut next_retry = Instant::now() + RETRY_INTERVAL;
     let publish = |table: &dyn NatTable, report: Vec<(Ipv6Addr, Ipv6Addr)>| {
         count.store(table.mapping_count(), Ordering::Relaxed);
@@ -1301,12 +1320,16 @@ fn run_worker(
     loop {
         let wait = next_retry.saturating_duration_since(Instant::now());
         match commands.recv_timeout(wait) {
-            Ok(WorkerMessage::Command(first)) => {
+            Ok(WorkerMessage::Command(first, ack)) => {
                 let mut batch = vec![first];
+                let mut acks = vec![ack];
                 let mut stop = false;
                 for message in commands.try_iter() {
                     match message {
-                        WorkerMessage::Command(command) => batch.push(command),
+                        WorkerMessage::Command(command, ack) => {
+                            batch.push(command);
+                            acks.push(ack);
+                        }
                         WorkerMessage::Stop => {
                             stop = true;
                             break;
@@ -1315,6 +1338,7 @@ fn run_worker(
                 }
                 let applied = table.apply(&batch);
                 report_apply(&mut apply_log, &batch, &applied);
+                waiting.observe(&applied, acks);
                 publish(table.as_ref(), applied.removed);
                 if stop {
                     let _ = stopped.send(table.cleanup());
@@ -1328,11 +1352,84 @@ fn run_worker(
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                 let (result, report) = table.retry_pending();
                 report_nat_retry(&mut retry_log, &result);
+                if result.is_ok() {
+                    waiting.release_all();
+                }
                 publish(table.as_ref(), report);
                 next_retry = Instant::now() + RETRY_INTERVAL;
             }
             // The driver was dropped without a shutdown: leave the table.
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// Adds whose rules are not yet in the kernel table, each with whoever
+/// waits for them, by virtual IP.
+#[derive(Default)]
+struct Waiting {
+    adds: HashMap<Ipv6Addr, (Ipv6Addr, tokio::sync::oneshot::Sender<()>)>,
+}
+
+impl Waiting {
+    /// Take in a batch's outcomes, with the waiter (if any) for each command
+    /// in order: tell the waiters of applied adds, keep those of refused
+    /// ones, and drop the waiter of an add its own mapping's removal
+    /// overtook. A rebuild that succeeded installed every mapping in the
+    /// desired state, so it also releases every add kept from before.
+    fn observe(
+        &mut self,
+        applied: &NatApplied,
+        acks: Vec<Option<tokio::sync::oneshot::Sender<()>>>,
+    ) {
+        for ((command, result), ack) in applied.outcomes.iter().zip(acks) {
+            match (*command, ack) {
+                (
+                    NatCommand::Add {
+                        virtual_ip,
+                        mesh_addr,
+                    },
+                    Some(ack),
+                ) => {
+                    self.adds.insert(virtual_ip, (mesh_addr, ack));
+                    if result.is_ok() {
+                        self.release(virtual_ip);
+                    }
+                }
+                (
+                    NatCommand::Remove {
+                        virtual_ip,
+                        mesh_addr,
+                    },
+                    _,
+                ) => {
+                    if self
+                        .adds
+                        .get(&virtual_ip)
+                        .is_some_and(|(mapped, _)| *mapped == mesh_addr)
+                    {
+                        self.adds.remove(&virtual_ip);
+                    }
+                }
+                (NatCommand::Add { .. }, None) => {}
+            }
+        }
+        if applied.outcomes.iter().any(|(_, result)| result.is_ok()) {
+            self.release_all();
+        }
+    }
+
+    /// Tell the waiter for `virtual_ip` its rules are in place.
+    fn release(&mut self, virtual_ip: Ipv6Addr) {
+        if let Some((_, ack)) = self.adds.remove(&virtual_ip) {
+            let _ = ack.send(());
+        }
+    }
+
+    /// Tell every waiter its rules are in place.
+    fn release_all(&mut self) {
+        for (_, (_, ack)) in self.adds.drain() {
+            let _ = ack.send(());
         }
     }
 }

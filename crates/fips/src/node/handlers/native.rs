@@ -104,10 +104,11 @@ impl Node {
     /// Mirrors `handle_tun_outbound` with three differences: the destination
     /// comes from the flow rather than from a parsed IPv6 header; where the TUN
     /// path would answer with ICMPv6, nothing is reported to the client (an
-    /// oversize datagram is counted in `drop_oversize` and dropped, a send or
-    /// session-initiation failure is logged at debug, and a datagram beyond the
-    /// pending-queue bounds is dropped); and the flow's own ports are used
-    /// instead of the shim's.
+    /// oversize datagram is counted in `drop_oversize` and dropped, one for a
+    /// new destination that session admission refuses is counted in
+    /// `drop_not_admitted` and dropped, a send or session-initiation failure is
+    /// logged at debug, and a datagram beyond the pending-queue bounds is
+    /// dropped); and the flow's own ports are used instead of the shim's.
     pub(in crate::node) async fn handle_native_outbound(
         &mut self,
         key: FlowKey,
@@ -165,6 +166,15 @@ impl Node {
         // compares the key the responder authenticates by its X coordinate
         // alone, so either parity matches.
         let pubkey = peer.public_key(secp256k1::Parity::Even);
+
+        // A new entry would grow the session table, so it goes through
+        // admission as the TUN path's does: the table cap and the half-open
+        // share. A refused datagram is dropped rather than held: holding it,
+        // or starting a lookup for it, is work on a node already at a limit.
+        if !self.admit_new_session(&key.peer) {
+            self.metrics.native.drop_not_admitted.inc();
+            return;
+        }
 
         self.cache_flow_key(&key.peer, pubkey);
 

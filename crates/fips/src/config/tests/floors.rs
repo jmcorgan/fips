@@ -466,7 +466,7 @@ fn laddered(ladder: Vec<u64>) -> (Config, Vec<String>) {
 #[test]
 fn an_empty_lookup_ladder_runs_as_the_default_with_one_warning_naming_the_key() {
     let (config, warnings) = laddered(Vec::new());
-    assert_eq!(config.node.lookup.attempt_timeouts_secs, vec![1, 2, 4, 8]);
+    assert_eq!(config.node.lookup.attempt_timeouts_secs, vec![3, 3, 3, 6]);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(
         log_field(&warnings[0], "key"),

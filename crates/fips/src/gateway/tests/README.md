@@ -38,7 +38,32 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   gateway's startup probe of the daemon's resolver (`probe_upstream`): it
   passes on the daemon's own answer, ignores a datagram from another source
   or one that does not answer its question, and waits out its time on a
-  closed upstream port. These run without root, on loopback.
+  closed upstream port. It covers how the listener runs queries side by
+  side: while a `.fips` query waits on an upstream that never answers it,
+  another client's `.fips` query and a non-`.fips` query are answered at
+  once, and while as many `.fips` queries as the listener works on at once
+  (`MAX_QUERIES`) are waiting, one more gets `SERVFAIL` at once and is not
+  forwarded. It covers the wait for a new mapping's rules: a query for a
+  new name is not answered while the main loop holds the mapping's event
+  unconfirmed, and gets `SERVFAIL` once the wait runs out; a repeat query
+  for the name waits on the same mapping and both get the address once it
+  is confirmed; and a new name whose event cannot be sent gets `SERVFAIL`.
+  Tests that expect an address use `confirmed_events` (in `../dns.rs`'s
+  inline `tests` module), a channel whose new mappings are confirmed as
+  they are sent. These run without root, on loopback.
+- `events.rs` tests `../events.rs` as module `tests`: applying pool events
+  never waits on a proxy NDP change. With a shell script in a temporary
+  directory standing for `ip` and sleeping 100 ms per add, 100 new-mapping
+  events sent through a channel of the gateway's capacity are all taken off
+  it within a second, and every add still lands. An add, a removal and a
+  second add of one address apply in that order even when an add takes
+  longer than a removal, while another address's change does not wait for
+  them; and a stop abandons changes still running at its bound. A new
+  mapping is confirmed to the resolver only once the NAT worker has its
+  rules in the table and its proxy entry has been added; one whose rebuild
+  the kernel refuses is confirmed only after a later rebuild succeeds; and
+  one removed before its rules are in place is never confirmed and gets no
+  proxy entry. Runs without root; the script touches no interface.
 - `nat.rs` tests `../nat.rs` as module `tun_tests`: every rule that matches
   the TUN by interface name uses the name the manager is given, the daemon's
   `tun.name`, so with a TUN named `fipsx` no rule names `fips0` and as many
@@ -48,23 +73,39 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   the proxy NDP sysctls for its start-up warning (`proxy_on`). Proxy NDP
   counts as on when either `all/proxy_ndp` or the LAN interface's own
   `proxy_ndp` is set, off when both read zero, and unknown when neither can
-  be read. Runs without root, on a sysctl tree in a temporary directory.
+  be read. Runs without root, on a sysctl tree in a temporary directory. It
+  also covers how the start-up check of port-forward targets reads the
+  outgoing interface from `ip -6 route get` (`route_dev`): the word after
+  `dev`, or none when the answer has no `dev`; and how the proxy NDP sweep
+  reads `ip -6 neigh show proxy` (`proxy_addrs`) and tests an address
+  against the pool prefix (`in_cidr`). Root network-namespace tests, on a
+  dummy `lan0`, stand for a host after an unclean exit: a `local` pool route
+  left behind is taken over by the next start and removed by its clean stop;
+  proxy NDP entries inside the pool are removed by the start's sweep and by
+  the clean stop, and entries outside the pool are kept. With `ip` slowed by
+  a script, a proxy add still running at the stop bound, or an earlier
+  change queued ahead of the one abandoned there, is stopped with it and
+  does not land after the cleanup sweep.
 - `shutdown.rs` tests `../shutdown.rs` as module `tests`: stopping the
   gateway's tasks returns, so the cleanup after it is reached, with the real
   resolver or a stand-in with the tick's shape parked in `send` on a full
-  pool-event channel of the gateway's capacity; and that a task which does
-  not end on the signal (the real resolver waiting on a silent upstream, a
-  tick waiting on a lock) is abandoned at the stop bound. Runs without root,
-  on an IPv4 loopback listener with a fake upstream.
+  pool-event channel of the gateway's capacity, the real resolver's client
+  then getting `SERVFAIL` since no rules will come for its mapping; and that
+  a task which does not end on the signal (the real resolver waiting on a
+  silent upstream, a tick waiting on a lock) is abandoned at the stop bound.
+  Runs without root, on an IPv4 loopback listener with a fake upstream.
 
 ## Rules
 
 - Older tests in `crates/fips/src/gateway/` stay in their source files' inline
   `mod tests` blocks; new tests go here. A file that already has an inline
   `tests` module declares its file here under a different module name. The
-  inline `tests` module in `../dns.rs` exposes the query, answer and pool
-  helpers these tests share as `pub(in crate::gateway)`, so the tests of
-  other files in `crates/fips/src/gateway/` can use them too.
+  inline `tests` module in `../dns.rs` exposes the query, answer, pool and
+  confirmed event channel helpers these tests share as
+  `pub(in crate::gateway)`, so the tests of other files in
+  `crates/fips/src/gateway/` can use them too; `confirmed_events` is
+  `pub(crate)`, since the daemon resolver's interop tests in
+  `crates/fips/src/ipv6tun/dns.rs` drive the gateway too.
 - The network-namespace tests need root. They are `#[ignore]`d, so the
   normal test run skips them. `testing/root-tests.sh` runs them as root:
   GitHub CI's `test-root` job runs it under `sudo`, and local CI runs it

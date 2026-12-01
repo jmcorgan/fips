@@ -27,7 +27,9 @@ pub const EVENT_CAPACITY: usize = 64;
 /// kill 3 s after SIGTERM and systemd's `TimeoutStopSec=15`, leaving time for
 /// the final state write and the network and NAT cleanup. A normal stop takes
 /// milliseconds; a resolver waiting on a silent upstream would otherwise
-/// hold the stop for the full upstream timeout.
+/// hold the stop for the full upstream timeout. The proxy NDP changes still
+/// running after the tasks end get the same bound again, so the two waits
+/// together stay inside the OpenWrt kill.
 ///
 /// The bound only covers a task that is waiting on something asynchronous
 /// (a socket, a channel, a lock). On the gateway's current-thread runtime a

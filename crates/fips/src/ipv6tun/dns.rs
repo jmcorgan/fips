@@ -2812,10 +2812,10 @@ mod interop_tests {
     use super::*;
     use crate::Identity;
     use crate::gateway::dns::handle_query;
+    use crate::gateway::dns::tests::confirmed_events;
     use crate::gateway::pool::{PoolEvent, VirtualIpPool};
     use std::sync::Arc;
     use tokio::net::UdpSocket;
-    use tokio::sync::mpsc;
 
     /// The gateway's configured record TTL, in seconds.
     const TTL: u32 = 60;
@@ -2870,7 +2870,7 @@ mod interop_tests {
     #[tokio::test]
     async fn the_gateway_relays_a_mixed_case_query_through_the_real_daemon_and_maps_it() {
         let (daemon, handle, _dir) = spawn_daemon().await;
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let query = rd_query(0x5151, "GateWay.FIPS");
         let reply = handle_query(&query, 53000, daemon, TTL, &pool(), &event_tx)
             .await
@@ -2895,7 +2895,7 @@ mod interop_tests {
     #[tokio::test]
     async fn the_gateway_copies_rd_and_adds_an_soa_to_a_relayed_nxdomain_through_the_real_daemon() {
         let (daemon, handle, _dir) = spawn_daemon().await;
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         let pool = pool();
 
         let query = rd_query(0x5252, "GateWay.FIPS");

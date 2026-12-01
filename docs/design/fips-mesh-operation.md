@@ -214,11 +214,22 @@ where a request might arrive via both tree and fallback paths.
 
 Single-path forwarding is more fragile than flooding — if any transit node
 on the path has a stale bloom filter or loses a link, the request fails.
-To compensate, each discovery is a sequence of attempts with growing
-per-attempt timeouts. The default sequence is `[1s, 2s, 4s, 8s]`
-(configurable via `node.lookup.attempt_timeouts_secs`); the destination
-is declared unreachable only after the full sequence is exhausted (15s
-total at default).
+To compensate, each discovery is a sequence of attempts, each with its
+own timeout. The default sequence is `[3s, 3s, 3s, 6s]` (configurable via
+`node.lookup.attempt_timeouts_secs`); the destination is declared
+unreachable only after the full sequence is exhausted (15s total at
+default).
+
+Every timeout but the last is kept at least one second longer than the
+transit forward interval (below, 2s by default). A transit that forwarded
+one attempt suppresses the next for the same target from the same link peer
+within that interval. A retry leaves as little as one timeout after the
+attempt before it, and can reach a transit sooner after leaving than that
+attempt did, so a timeout equal to the interval or shorter would let the
+first transit that carried an attempt drop its retry. A node warns at
+startup when a configured timeout before the last is not longer than its
+own `forward_min_interval_secs`, which stands in for the transits' interval
+it cannot see.
 
 When the current attempt's deadline elapses without a `LookupResponse`,
 the originator sends another `LookupRequest` with a **fresh `request_id`**
@@ -474,6 +485,14 @@ independently rate-limited: at most one standalone CoordsWarmup per destination
 per `coords_response_interval_ms` (default 2000ms, configurable). This
 prevents amplification where a burst of error signals would generate a
 corresponding burst of warmup messages.
+
+A transit node never sends an error signal about an error signal. When the
+datagram it cannot route, or cannot fit on the next link, is itself a routing
+signal (FSP phase 0x0 with the U flag set), it drops it and counts it under
+`error_signals.signal_undeliverable` in `show_routing`, as well as under the
+forwarding drop it met. Routing signals carry no coordinates, so a transit on
+the return path that lacks the source's coordinates would otherwise answer
+one with CoordsRequired, sent to the node that emitted the first signal.
 
 Error signals (CoordsRequired, PathBroken, MtuExceeded) are handled
 asynchronously outside the packet receive path, allowing the RX loop to

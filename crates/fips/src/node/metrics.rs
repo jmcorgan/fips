@@ -611,6 +611,11 @@ pub struct ErrorMetrics {
     /// the per-destination limiter's map was full. The signal was still sent;
     /// what was lost is interval suppression for that destination.
     pub emit_limiter_at_capacity: Counter,
+    /// Transit routing signals this node could neither route nor fit on the
+    /// next link, dropped without a signal of their own: a node never sends a
+    /// routing signal about a routing signal. Each is also counted under the
+    /// forwarding drop it met (`drop_no_route` or `drop_mtu_exceeded`).
+    pub signal_undeliverable: Counter,
 }
 
 impl ErrorMetrics {
@@ -634,6 +639,7 @@ impl ErrorMetrics {
             emit_over_peer_budget: self.emit_over_peer_budget.get(),
             emit_over_dest_interval: self.emit_over_dest_interval.get(),
             emit_limiter_at_capacity: self.emit_limiter_at_capacity.get(),
+            signal_undeliverable: self.signal_undeliverable.get(),
             mtu_exceeded_uncorroborated: self.mtu_exceeded_uncorroborated.get(),
         }
     }
@@ -670,6 +676,7 @@ pub struct NativeMetrics {
     pub drop_listener_not_reading: Counter,
     pub drop_listener_gone: Counter,
     pub drop_oversize: Counter,
+    pub drop_not_admitted: Counter,
 }
 
 impl NativeMetrics {
@@ -731,6 +738,7 @@ impl NativeMetrics {
             drop_listener_not_reading: self.drop_listener_not_reading.get(),
             drop_listener_gone: self.drop_listener_gone.get(),
             drop_oversize: self.drop_oversize.get(),
+            drop_not_admitted: self.drop_not_admitted.get(),
         }
     }
 }
@@ -831,8 +839,9 @@ mod tests {
         assert_eq!(snap.drop_arrival_queue_full, 1);
         assert_eq!(snap.drop_listener_not_reading, 1);
         assert_eq!(snap.drop_listener_gone, 1);
-        // Nothing bumped the send-side refusal, which no DropReason reaches.
+        // Nothing bumped the send-side refusals, which no DropReason reaches.
         assert_eq!(snap.drop_oversize, 0);
+        assert_eq!(snap.drop_not_admitted, 0);
     }
 
     #[test]

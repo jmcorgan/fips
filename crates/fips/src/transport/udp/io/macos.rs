@@ -4,7 +4,12 @@
 //! delegates to. Darwin has no `SO_RXQ_OVFL` equivalent, so the drop
 //! counter is always 0 here; the batching win comes from `recvmsg_x`
 //! instead.
+//!
+//! `recvmsg_x` does not report `MSG_TRUNC` in `msghdr_x.msg_flags`, so both
+//! receive calls here detect a datagram longer than its buffer with the
+//! spill byte from `super::spill` rather than from the flags.
 
+use super::spill::{spill_iovecs, split_received};
 use super::unix::{BATCH_SIZE, sockaddr_to_socket_addr};
 use std::io;
 use std::net::SocketAddr;
@@ -13,7 +18,8 @@ use std::os::unix::io::RawFd;
 /// Darwin-private `msghdr_x` for the `recvmsg_x` / `sendmsg_x` syscalls.
 /// Layout matches `bsd/sys/socket_private.h` in xnu — same as `msghdr` plus
 /// a trailing `msg_datalen` (per-message bytes-received output, in lieu of
-/// the `msg_len` field that `mmsghdr` uses on Linux).
+/// the `msg_len` field that `mmsghdr` uses on Linux). `msg_flags` never
+/// carries `MSG_TRUNC` back from `recvmsg_x`; see `super::spill`.
 #[repr(C)]
 #[allow(non_camel_case_types)]
 struct msghdr_x {
@@ -52,24 +58,31 @@ pub(super) fn parse_drops(_msg: &libc::msghdr) -> u32 {
 ///
 /// Connected sockets do not need source-address storage, so this is the
 /// compact counterpart to [`recv_batch`] used by per-peer receive threads.
+/// `truncated` is set for a slot whose datagram did not fit its buffer,
+/// judged by the spill byte that follows each buffer.
 pub(crate) fn recvmsg_x_drain(
     fd: RawFd,
     backing: &mut [Vec<u8>],
     lens: &mut [usize],
+    truncated: &mut [bool],
 ) -> io::Result<usize> {
-    let n = backing.len().min(lens.len()).min(BATCH_SIZE);
+    let n = backing
+        .len()
+        .min(lens.len())
+        .min(truncated.len())
+        .min(BATCH_SIZE);
     if n == 0 {
         return Ok(0);
     }
 
-    let mut iovs: [libc::iovec; BATCH_SIZE] = unsafe { std::mem::zeroed() };
+    let mut spills = [[0u8; 1]; BATCH_SIZE];
+    let mut iovs: [[libc::iovec; 2]; BATCH_SIZE] = unsafe { std::mem::zeroed() };
     let mut msgs: [msghdr_x; BATCH_SIZE] = unsafe { std::mem::zeroed() };
 
     for i in 0..n {
-        iovs[i].iov_base = backing[i].as_mut_ptr() as *mut libc::c_void;
-        iovs[i].iov_len = backing[i].len();
-        msgs[i].msg_iov = &mut iovs[i];
-        msgs[i].msg_iovlen = 1;
+        iovs[i] = spill_iovecs(&mut backing[i], &mut spills[i]);
+        msgs[i].msg_iov = iovs[i].as_mut_ptr();
+        msgs[i].msg_iovlen = 2;
     }
 
     let received = loop {
@@ -91,14 +104,15 @@ pub(crate) fn recvmsg_x_drain(
         ));
     }
     for i in 0..count {
-        lens[i] = msgs[i].msg_datalen;
+        (lens[i], truncated[i]) = split_received(msgs[i].msg_datalen, backing[i].len());
     }
     Ok(count)
 }
 
 /// Receive up to `BATCH_SIZE` datagrams in a single `recvmsg_x` syscall.
-/// Same `(count, drops)` contract as the Linux `recv_batch`, except
-/// `drops` is always 0 — Darwin has no `SO_RXQ_OVFL` equivalent.
+/// Same `(count, drops)` and `truncated` contract as the Linux `recv_batch`,
+/// except `drops` is always 0 — Darwin has no `SO_RXQ_OVFL` equivalent —
+/// and `truncated` comes from the spill byte rather than `MSG_TRUNC`.
 ///
 /// `recvmsg_x` is a Darwin-private syscall (not in the public SDK) but
 /// is shipped in production xnu and is used by quinn-udp for the same
@@ -108,23 +122,29 @@ pub(super) fn recv_batch(
     bufs: &mut [&mut [u8]],
     addrs: &mut [Option<SocketAddr>],
     lens: &mut [usize],
+    truncated: &mut [bool],
 ) -> io::Result<(usize, u32)> {
-    let n = bufs.len().min(addrs.len()).min(lens.len()).min(BATCH_SIZE);
+    let n = bufs
+        .len()
+        .min(addrs.len())
+        .min(lens.len())
+        .min(truncated.len())
+        .min(BATCH_SIZE);
     if n == 0 {
         return Ok((0, 0));
     }
 
-    let mut iovs: [libc::iovec; BATCH_SIZE] = unsafe { std::mem::zeroed() };
+    let mut spills = [[0u8; 1]; BATCH_SIZE];
+    let mut iovs: [[libc::iovec; 2]; BATCH_SIZE] = unsafe { std::mem::zeroed() };
     let mut storages: [libc::sockaddr_storage; BATCH_SIZE] = unsafe { std::mem::zeroed() };
     let mut msgs: [msghdr_x; BATCH_SIZE] = unsafe { std::mem::zeroed() };
 
     for i in 0..n {
-        iovs[i].iov_base = bufs[i].as_mut_ptr() as *mut libc::c_void;
-        iovs[i].iov_len = bufs[i].len();
+        iovs[i] = spill_iovecs(bufs[i], &mut spills[i]);
         msgs[i].msg_name = &mut storages[i] as *mut _ as *mut libc::c_void;
         msgs[i].msg_namelen = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
-        msgs[i].msg_iov = &mut iovs[i];
-        msgs[i].msg_iovlen = 1;
+        msgs[i].msg_iov = iovs[i].as_mut_ptr();
+        msgs[i].msg_iovlen = 2;
         // No cmsg consumption — leave msg_control null. (msg_controllen
         // is documented as not overwritten by macOS recvmsg_x; zeroed
         // init keeps it sane.)
@@ -136,7 +156,7 @@ pub(super) fn recv_batch(
     }
     let count = r as usize;
     for i in 0..count {
-        lens[i] = msgs[i].msg_datalen;
+        (lens[i], truncated[i]) = split_received(msgs[i].msg_datalen, bufs[i].len());
         addrs[i] = sockaddr_to_socket_addr(&storages[i]).ok();
     }
 

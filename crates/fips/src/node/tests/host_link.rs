@@ -875,12 +875,15 @@ async fn a_lookup_that_times_out_for_a_destination_evicted_while_it_waited_answe
     node.register_identity(*other.node_addr(), other.pubkey_full());
     assert!(!node.has_cached_identity(target.node_addr()));
 
-    // A lookup sent at time 0 times out finally at 15 s.
+    // A lookup sent at time 0 times out finally once each rung of the
+    // configured ladder has passed.
     node.lookup.pending_lookups.insert(
         *target.node_addr(),
         crate::proto::lookup::PendingLookup::new(crate::time::at::<HostClock>(0)),
     );
-    for at in [1_100, 3_100, 7_100, 15_100] {
+    let mut at = 100;
+    for rung in node.config().node.lookup.attempt_timeouts_secs.clone() {
+        at += rung * 1000;
         node.check_pending_lookups(crate::time::at::<HostClock>(at))
             .await;
     }

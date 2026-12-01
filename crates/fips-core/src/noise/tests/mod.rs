@@ -419,6 +419,65 @@ fn cipher_state_clone_and_handed_out_key_seal_like_the_original() {
     assert!(CipherState::empty().cipher_clone().is_none());
 }
 
+/// The encrypt side refuses a plaintext whose sealed form would exceed
+/// `MAX_MESSAGE_SIZE`; the explicit-counter decrypts should refuse a
+/// ciphertext over `MAX_MESSAGE_SIZE` the same way, as `MessageTooLarge`,
+/// rather than authenticating it.
+#[test]
+fn explicit_counter_decrypts_refuse_a_ciphertext_over_max_message_size() {
+    let key = [7u8; 32];
+    let mut sender = CipherState::new(key);
+    let receiver = CipherState::new(key);
+    let plaintext = vec![0u8; MAX_MESSAGE_SIZE - TAG_SIZE + 1];
+    assert!(
+        matches!(
+            sender.encrypt_with_aad(&plaintext, b"hdr"),
+            Err(NoiseError::MessageTooLarge { .. })
+        ),
+        "precondition: the encrypt side refuses it"
+    );
+
+    // An authentic oversize ciphertext, sealed below the size guard.
+    let ct = seal(receiver.cipher_clone().as_ref(), 3, &[], &plaintext).unwrap();
+    let ct_aad = seal(receiver.cipher_clone().as_ref(), 4, b"hdr", &plaintext).unwrap();
+    assert_eq!(ct.len(), MAX_MESSAGE_SIZE + 1);
+
+    let plain = receiver.decrypt_with_counter(&ct, 3);
+    assert!(
+        matches!(plain, Err(NoiseError::MessageTooLarge { .. })),
+        "decrypt_with_counter: {:?}",
+        plain.as_ref().map(Vec::len)
+    );
+    let with_aad = receiver.decrypt_with_counter_and_aad(&ct_aad, 4, b"hdr");
+    assert!(
+        matches!(with_aad, Err(NoiseError::MessageTooLarge { .. })),
+        "decrypt_with_counter_and_aad: {:?}",
+        with_aad.as_ref().map(Vec::len)
+    );
+}
+
+/// A ciphertext of exactly `MAX_MESSAGE_SIZE` bytes, the largest the encrypt
+/// side produces, still decrypts through both explicit-counter decrypts.
+#[test]
+fn explicit_counter_decrypts_accept_a_ciphertext_of_exactly_max_message_size() {
+    let key = [7u8; 32];
+    let mut sender = CipherState::new(key);
+    let receiver = CipherState::new(key);
+    let plaintext = vec![5u8; MAX_MESSAGE_SIZE - TAG_SIZE];
+
+    let ct = sender.encrypt(&plaintext).unwrap();
+    let ct_aad = sender.encrypt_with_aad(&plaintext, b"hdr").unwrap();
+    assert_eq!(ct.len(), MAX_MESSAGE_SIZE);
+
+    assert_eq!(receiver.decrypt_with_counter(&ct, 0).unwrap(), plaintext);
+    assert_eq!(
+        receiver
+            .decrypt_with_counter_and_aad(&ct_aad, 1, b"hdr")
+            .unwrap(),
+        plaintext
+    );
+}
+
 #[test]
 fn test_session_remote_static() {
     let keypair1 = generate_keypair();
@@ -582,6 +641,49 @@ fn test_replay_window_accepts_highest_counter_an_honest_peer_can_send() {
         !window.check(u64::MAX - 1),
         "replay should still be rejected"
     );
+}
+
+/// A counter at least `REPLAY_WINDOW_SIZE` below the highest is outside the
+/// window. `check` refuses it; `accept` must not index past the bitmap, and
+/// must leave the window as it was.
+#[test]
+fn accept_of_a_counter_older_than_the_window_neither_panics_nor_moves_the_window() {
+    let mut window = ReplayWindow::new();
+    let highest = REPLAY_WINDOW_SIZE as u64 + 100;
+    window.accept(highest);
+    let old = highest - REPLAY_WINDOW_SIZE as u64;
+    assert!(!window.check(old), "precondition: check refuses it");
+
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        window.accept(old);
+    }));
+    assert!(
+        caught.is_ok(),
+        "accept panicked on an out-of-window counter"
+    );
+    assert_eq!(window.highest(), highest);
+    assert!(
+        window.check(highest - 1),
+        "the in-window counters are untouched"
+    );
+    assert!(!window.check(highest), "the highest stays marked");
+}
+
+/// The oldest counter still inside the window is marked by `accept`, so the
+/// guard sits exactly at the window's edge.
+#[test]
+fn accept_marks_the_oldest_counter_inside_the_window() {
+    let mut window = ReplayWindow::new();
+    let highest = REPLAY_WINDOW_SIZE as u64 + 100;
+    window.accept(highest);
+    let oldest = highest - (REPLAY_WINDOW_SIZE as u64 - 1);
+    assert!(
+        window.check(oldest),
+        "precondition: it is inside the window"
+    );
+
+    window.accept(oldest);
+    assert!(!window.check(oldest), "accept marks it as seen");
 }
 
 #[test]

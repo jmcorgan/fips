@@ -413,19 +413,11 @@ stays across stops and restarts while the service is enabled, because
 changing it reloads the network, which on OpenWrt 25.12 recreates
 `br-lan` and drops the LAN for a few seconds. Turning the gateway off
 deletes it: `disable` of a stopped gateway, `stop` of a disabled one
-(so `disable` then `stop` on a running gateway), and a start with
-`gateway.enabled` not true in `fips.yaml`.
-
-Run `stop` and then `disable` straight after it, and the address can
-stay. On OpenWrt 23.05.6, `stop; disable` on one line left it in all
-seven runs tried. `disable` keeps the address while the gateway runs,
-and it appears to find the gateway still exiting (inferred, not
-traced), so no stop is left to delete it. A further `stop` deletes it.
-22.03.7 deleted it in the one run tried; on 24.10 and 25.12 the two
-commands were tried only with a pause between them, which deleted it.
-Removing the package makes the same two calls and left the address on
-23.05.6 in the one run tried, with no init script left to delete it.
-Delete it by hand, as for a sysupgrade below.
+(so `stop` and `disable` in either order), a start with
+`gateway.enabled` not true in `fips.yaml`, and removing the package.
+A `disable` straight after a `stop`, as on one command line or in
+package removal, waits up to 10 seconds for the gateway to finish
+exiting and then deletes the address.
 
 A start without `gateway.global_prefix` deletes the address too, so a
 router an older package gave it loses it at the first start after the

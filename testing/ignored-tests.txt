@@ -27,6 +27,11 @@ environment   fips-mesh  gateway::dns::mesh_tests::a_lan_query_from_a_forged_mes
 environment   fips-mesh  gateway::dns::mesh_tests::a_lan_query_from_a_forged_mesh_source_is_not_answered_into_the_mesh_on_a_specific_bind  crates/fips/src/gateway/tests/dns.rs
 environment   fips-mesh  gateway::dns::mesh_tests::a_lan_query_on_a_wildcard_listener_is_still_answered_with_a_pool_address  crates/fips/src/gateway/tests/dns.rs
 environment   fips-mesh  gateway::dns::mesh_tests::a_query_arriving_on_a_recreated_fips0_is_still_not_answered  crates/fips/src/gateway/tests/dns.rs
+environment   fips-mesh  gateway::net::proxy_tests::a_pool_route_left_by_an_unclean_exit_is_removed_by_the_next_clean_stop  crates/fips/src/gateway/tests/net.rs
+environment   fips-mesh  gateway::net::proxy_tests::a_proxy_add_abandoned_at_the_stop_bound_does_not_land_after_the_cleanup_sweep  crates/fips/src/gateway/tests/net.rs
+environment   fips-mesh  gateway::net::proxy_tests::abandoning_a_chain_of_changes_to_one_address_stops_every_change_in_it  crates/fips/src/gateway/tests/net.rs
+environment   fips-mesh  gateway::net::proxy_tests::proxy_entries_in_the_pool_left_by_an_unclean_exit_are_removed_and_others_kept  crates/fips/src/gateway/tests/net.rs
+environment   fips-mesh  gateway::net::proxy_tests::the_start_sweep_removes_proxy_entries_in_the_pool_and_keeps_others  crates/fips/src/gateway/tests/net.rs
 environment   fips-mesh  ipv6tun::bsdnet::tests::a_lookup_right_after_one_that_found_no_route_reads_its_own_reply  crates/fips/src/ipv6tun/tests/bsdnet.rs
 environment   fips-mesh  ipv6tun::bsdnet::tests::a_route_added_twice_through_the_same_interface_is_accepted  crates/fips/src/ipv6tun/tests/bsdnet.rs
 environment   fips-mesh  ipv6tun::bsdnet::tests::a_route_present_through_another_interface_is_refused_and_left_in_place  crates/fips/src/ipv6tun/tests/bsdnet.rs
@@ -68,6 +73,7 @@ environment   fips-mesh  transport::ethernet::rebind_tests::beacons_resume_and_f
 environment   fips-mesh  transport::ethernet::rebind_tests::a_recreated_interface_is_rebound_for_sending_and_receiving_with_announce_off  crates/fips/src/transport/ethernet/tests/rebind.rs
 environment   fips-mesh  transport::ethernet::rebind_tests::an_interface_that_returns_with_the_same_index_is_rebound  crates/fips/src/transport/ethernet/tests/rebind.rs
 environment   fips-mesh  transport::ethernet::rebind_tests::a_socket_reports_its_bound_index_until_the_interface_is_unregistered  crates/fips/src/transport/ethernet/tests/rebind.rs
+environment   fips-mesh  mdns::tests::a_browse_only_instance_sees_an_advertising_peer_and_is_not_seen  crates/fips/src/mdns/tests.rs
 environment   fips-mesh  mdns::tests::matched_scope_peers_observe_each_other  crates/fips/src/mdns/tests.rs
 environment   fips-mesh  node::netmon::tests::a_route_change_alone_reaches_the_watcher  crates/fips/src/node/netmon/tests.rs
 environment   fips-mesh  node::netmon::tests::an_interface_going_down_is_reported_only_when_a_peer_was_reached_over_it  crates/fips/src/node/netmon/tests.rs

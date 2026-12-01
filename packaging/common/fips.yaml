@@ -30,7 +30,7 @@ node:
   # (mesh address -> coordinates). Defaults shown; uncomment to override.
   # lookup:
   #   ttl: 64
-  #   attempt_timeouts_secs: [1, 2, 4, 8]
+  #   attempt_timeouts_secs: [3, 3, 3, 6]
   #   recent_expiry_secs: 10
   #   backoff_base_secs: 0
   #   backoff_max_secs: 0
@@ -168,11 +168,6 @@ transports:
 #     upstream: "[::1]:5354"
 #     ttl: 60
 #   pool_grace_period: 60
-#   conntrack:
-#     tcp_established: 432000
-#     udp_timeout: 30
-#     udp_assured: 180
-#     icmp_timeout: 30
 
 peers: []
   # Static peers for bootstrapping (UDP or TCP):

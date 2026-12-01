@@ -6334,3 +6334,131 @@ async fn a_node_whose_tun_thread_ended_draws_no_ipv6_minimum_warning_when_a_narr
     );
     node.stop().await.unwrap();
 }
+
+// --- Which UDP binding mDNS advertises ---
+
+/// A node with LAN discovery on a service type of its own, no control socket
+/// or DNS, and the UDP bindings `udp`.
+fn lan_node_with_udp(udp: crate::config::TransportInstances<crate::config::UdpConfig>) -> Node {
+    let mut config = Config::new();
+    config.node.control.enabled = false;
+    config.dns.enabled = false;
+    config.node.rendezvous.lan.enabled = true;
+    config.node.rendezvous.lan.service_type =
+        format!("_fipstest-srv-{:08x}._udp.local.", rand::random::<u32>());
+    config.transports.udp = udp;
+    Node::new(config).unwrap()
+}
+
+/// What a node with the UDP bindings `udp` does over mDNS once started:
+/// whether LAN discovery runs, the port it advertises, and the bound port of
+/// each UDP binding with whether it accepts inbound handshakes.
+async fn lan_advert(
+    udp: crate::config::TransportInstances<crate::config::UdpConfig>,
+) -> (bool, Option<u16>, Vec<(u16, bool)>) {
+    let mut node = lan_node_with_udp(udp);
+    node.start().await.unwrap();
+    let running = node.supervisor.lan_rendezvous.is_some();
+    let advertised = node
+        .supervisor
+        .lan_rendezvous
+        .as_ref()
+        .and_then(|lan| lan.advertised_port());
+    let bindings = node
+        .transports
+        .values()
+        .filter(|h| h.transport_type().name == "udp")
+        .map(|h| {
+            let port = h.local_addr().expect("a started binding is bound").port();
+            (port, h.accept_connections())
+        })
+        .collect();
+    node.stop().await.unwrap();
+    (running, advertised, bindings)
+}
+
+fn single(
+    udp: crate::config::UdpConfig,
+) -> crate::config::TransportInstances<crate::config::UdpConfig> {
+    crate::config::TransportInstances::Single(udp)
+}
+
+#[tokio::test]
+async fn an_accepting_udp_binding_is_advertised_over_mdns() {
+    let (running, advertised, bindings) = lan_advert(single(crate::config::UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        ..Default::default()
+    }))
+    .await;
+    assert!(running, "LAN discovery must run");
+    assert_eq!(advertised, Some(bindings[0].0));
+}
+
+#[tokio::test]
+async fn an_outbound_only_udp_binding_is_not_advertised_over_mdns_and_the_node_still_browses() {
+    let (running, advertised, bindings) = lan_advert(single(crate::config::UdpConfig {
+        outbound_only: Some(true),
+        ..Default::default()
+    }))
+    .await;
+    assert!(
+        !bindings[0].1,
+        "setup: an outbound-only binding refuses handshakes"
+    );
+    assert_eq!(
+        advertised, None,
+        "advertised outbound-only UDP port {} over mDNS",
+        bindings[0].0
+    );
+    assert!(running, "the node must still browse for LAN peers");
+}
+
+#[tokio::test]
+async fn a_udp_binding_refusing_new_connections_is_not_advertised_over_mdns_and_the_node_still_browses()
+ {
+    let (running, advertised, bindings) = lan_advert(single(crate::config::UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        accept_connections: Some(false),
+        ..Default::default()
+    }))
+    .await;
+    assert!(!bindings[0].1, "setup: the binding refuses new handshakes");
+    assert_eq!(
+        advertised, None,
+        "advertised non-accepting UDP port {} over mDNS",
+        bindings[0].0
+    );
+    assert!(running, "the node must still browse for LAN peers");
+}
+
+#[tokio::test]
+async fn with_an_outbound_only_and_an_accepting_udp_binding_the_accepting_one_is_advertised() {
+    // Named instances take their ids in HashMap order, so either binding may
+    // hold the lowest id; the advert must not depend on which does.
+    let bindings = std::collections::HashMap::from([
+        (
+            "client".to_string(),
+            crate::config::UdpConfig {
+                outbound_only: Some(true),
+                ..Default::default()
+            },
+        ),
+        (
+            "listener".to_string(),
+            crate::config::UdpConfig {
+                bind_addr: Some("127.0.0.1:0".to_string()),
+                ..Default::default()
+            },
+        ),
+    ]);
+    let (running, advertised, bindings) =
+        lan_advert(crate::config::TransportInstances::Named(bindings)).await;
+    let accepting: Vec<u16> = bindings
+        .iter()
+        .filter(|(_, accepts)| *accepts)
+        .map(|(port, _)| *port)
+        .collect();
+    assert_eq!(accepting.len(), 1, "setup: {bindings:?}");
+    assert!(running, "LAN discovery must run");
+    assert_eq!(advertised, Some(accepting[0]), "{bindings:?}");
+}

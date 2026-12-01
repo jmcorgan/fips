@@ -61,7 +61,8 @@ impl ReplayWindow {
     /// Accept a counter into the window.
     ///
     /// Call this only after successful decryption to prevent
-    /// DoS attacks that exhaust the window.
+    /// DoS attacks that exhaust the window. A counter `check` refuses as too
+    /// old is ignored, leaving the window unchanged.
     #[inline]
     pub fn accept(&mut self, counter: u64) {
         if counter > self.highest {
@@ -80,6 +81,10 @@ impl ReplayWindow {
         } else {
             // Mark the counter as seen
             let diff = self.highest - counter;
+            if diff as usize >= REPLAY_WINDOW_SIZE {
+                // Outside the window: `check` refuses it; leave the window.
+                return;
+            }
             let word_idx = (diff as usize) / 64;
             let bit_idx = (diff as usize) % 64;
             self.bitmap[word_idx] |= 1u64 << bit_idx;

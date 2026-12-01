@@ -2110,10 +2110,10 @@ fn the_startup_sweep_age_filter_measures_advert_age_on_the_wall_clock() {
 /// Pin the per-attempt timeout sequence in `check_pending_lookups`.
 ///
 /// Drives the state machine deterministically through the default
-/// `node.lookup.attempt_timeouts_secs = [1, 2, 4, 8]` sequence.
+/// `node.lookup.attempt_timeouts_secs = [3, 3, 3, 6]` sequence.
 /// Asserts:
 ///   1. **Sequence timing** — retries fire at the cumulative deadlines
-///      (t=1100ms, 3100ms, 7100ms) and unreachable at t=15100ms.
+///      (t=3100ms, 6100ms, 9100ms) and unreachable at t=15100ms.
 ///   2. **Fresh `initiate_lookup` per attempt** — `req_initiated` counter
 ///      increments by exactly one on each retry. The actual `request_id`
 ///      is drawn via `rand::rng().random()` at the shell inside
@@ -2140,12 +2140,12 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
 
     let mut node = make_node();
 
-    // Default attempt_timeouts_secs is [1, 2, 4, 8]. Confirm so the test
+    // Default attempt_timeouts_secs is [3, 3, 3, 6]. Confirm so the test
     // cannot silently drift if the default changes.
     assert_eq!(
         node.config().node.lookup.attempt_timeouts_secs,
-        vec![1, 2, 4, 8],
-        "test pins the [1,2,4,8] default; update the test if the default changes"
+        vec![3, 3, 3, 6],
+        "test pins the [3,3,3,6] default; update the test if the default changes"
     );
 
     // Inject a TUN sender so the no-route Destination Unreachable is observable.
@@ -2211,24 +2211,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     let baseline_initiated = node.metrics().lookup.req_initiated.get();
     let baseline_timed_out = node.metrics().lookup.resp_timed_out.get();
 
-    // --- t = 1100ms: first retry deadline (1*1000) ---
-    node.check_pending_lookups(at::<HostClock>(1100)).await;
-    {
-        let entry = node
-            .lookup
-            .pending_lookups
-            .get(&target_addr)
-            .expect("still pending");
-        assert_eq!(entry.attempt, 2, "after retry #1, attempt should be 2");
-        assert_eq!(entry.last_sent, at::<HostClock>(1100));
-    }
-    assert_eq!(
-        node.metrics().lookup.req_initiated.get(),
-        baseline_initiated + 1,
-        "retry #1 must invoke initiate_lookup exactly once"
-    );
-
-    // --- t = 3100ms: second retry deadline (cumulative 1+2 = 3s) ---
+    // --- t = 3100ms: first retry deadline (3*1000) ---
     node.check_pending_lookups(at::<HostClock>(3100)).await;
     {
         let entry = node
@@ -2236,8 +2219,25 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .pending_lookups
             .get(&target_addr)
             .expect("still pending");
-        assert_eq!(entry.attempt, 3, "after retry #2, attempt should be 3");
+        assert_eq!(entry.attempt, 2, "after retry #1, attempt should be 2");
         assert_eq!(entry.last_sent, at::<HostClock>(3100));
+    }
+    assert_eq!(
+        node.metrics().lookup.req_initiated.get(),
+        baseline_initiated + 1,
+        "retry #1 must invoke initiate_lookup exactly once"
+    );
+
+    // --- t = 6100ms: second retry deadline (cumulative 3+3 = 6s) ---
+    node.check_pending_lookups(at::<HostClock>(6100)).await;
+    {
+        let entry = node
+            .lookup
+            .pending_lookups
+            .get(&target_addr)
+            .expect("still pending");
+        assert_eq!(entry.attempt, 3, "after retry #2, attempt should be 3");
+        assert_eq!(entry.last_sent, at::<HostClock>(6100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2245,8 +2245,8 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
         "retry #2 must invoke initiate_lookup exactly once more"
     );
 
-    // --- t = 7100ms: third retry deadline (cumulative 1+2+4 = 7s) ---
-    node.check_pending_lookups(at::<HostClock>(7100)).await;
+    // --- t = 9100ms: third retry deadline (cumulative 3+3+3 = 9s) ---
+    node.check_pending_lookups(at::<HostClock>(9100)).await;
     {
         let entry = node
             .lookup
@@ -2254,7 +2254,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 4, "after retry #3, attempt should be 4");
-        assert_eq!(entry.last_sent, at::<HostClock>(7100));
+        assert_eq!(entry.last_sent, at::<HostClock>(9100));
     }
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2262,11 +2262,11 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
         "retry #3 must invoke initiate_lookup exactly once more"
     );
 
-    // --- Just-before-final: at t=15099ms the 8s window is not yet reached ---
+    // --- Just-before-final: at t=15099ms the 6s window is not yet reached ---
     node.check_pending_lookups(at::<HostClock>(15_099)).await;
     assert!(
         node.lookup.pending_lookups.contains_key(&target_addr),
-        "8s window not yet expired: pending_lookup must persist"
+        "6s window not yet expired: pending_lookup must persist"
     );
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
@@ -2279,7 +2279,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
         "no timeout before final deadline"
     );
 
-    // --- t = 15100ms: final deadline (cumulative 1+2+4+8 = 15s) ---
+    // --- t = 15100ms: final deadline (cumulative 3+3+3+6 = 15s) ---
     // Drain any TUN frames that may have leaked from earlier steps so the
     // post-final-timeout drain observes only the unreachable-emission output.
     while tun_rx.try_recv().is_ok() {}
@@ -3364,8 +3364,11 @@ async fn a_stale_first_held_stamp_left_by_a_removal_site_that_does_not_clear_it_
         "precondition: a lookup was sent"
     );
 
+    // Each rung of the lookup ladder in turn, so the last ends the lookup.
     let t0 = node.lookup.pending_lookups[&dest].initiated;
-    for step in [1_000, 3_000, 7_000, 15_000] {
+    let mut step = 0;
+    for rung in node.config().node.lookup.attempt_timeouts_secs.clone() {
+        step += rung * 1000;
         node.check_pending_lookups(route_after(t0, step)).await;
     }
     assert_eq!(

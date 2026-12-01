@@ -1185,7 +1185,7 @@ with v0.5.x or earlier peers.
   `0.10`, as earlier release notes suggested for rolling upgrades, now runs
   at `0.20`.
 - An empty `node.lookup.attempt_timeouts_secs` now runs as the default
-  `[1, 2, 4, 8]`, and a list longer than 255 entries runs its first 255,
+  `[3, 3, 3, 6]`, and a list longer than 255 entries runs its first 255,
   each with a warning at startup. Before, an empty list made nearly every
   lookup time out at once, and a list over 255 entries ran only its length
   modulo 256 attempts.
@@ -1221,6 +1221,15 @@ with v0.5.x or earlier peers.
 - A Nostr relay subscription retried after a failed subscribe no longer
   opens a second subscription on a relay that took the first attempt, so
   that relay no longer delivers each matching event twice.
+- The default `node.lookup.attempt_timeouts_secs` is now `[3, 3, 3, 6]`,
+  still four attempts in 15 s. With the old `[1, 2, 4, 8]`, attempt 2 left 1
+  to 2 s after attempt 1, inside the 2 s `forward_min_interval_secs` of
+  every transit that had forwarded attempt 1, so it was dropped there. A
+  lookup lost past the first hop then waited for attempt 3. The first retry
+  after a lost lookup now comes at 3 s instead of 1 s. A node warns at
+  startup when a configured entry other than the last is not longer than its
+  `forward_min_interval_secs`. Only the originating node needs the new
+  default.
 
 #### Transports
 
@@ -1264,6 +1273,15 @@ with v0.5.x or earlier peers.
   address fails at once with an unreachable error from the router. On an
   IPv4-only uplink, set the key if Android or Chrome clients use the gateway:
   they send AAAA queries only with a global-scope address.
+
+### Deprecated
+
+#### Gateway
+
+- `gateway.conntrack.*` is deprecated. The settings never had an effect:
+  the gateway does not change the host's conntrack timeouts. A config that
+  sets them still loads, and the gateway warns at start naming each key
+  set. The library type `ConntrackConfig` is marked deprecated.
 
 ### Removed
 
@@ -2034,6 +2052,14 @@ with v0.5.x or earlier peers.
   `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root
   and try again. A downgrade from this release to 0.5.3 or earlier
   re-enables the gateway service.
+- Turning `fips-gateway` off with `stop` and then `disable` straight after
+  it, as on one command line, now deletes the gateway's LAN address
+  (`network.lan.ip6addr`), and so does removing the package. Before,
+  `disable` found the gateway still exiting, kept the address, and no later
+  stop came to delete it. On OpenWrt 23.05 and 24.10 the address usually
+  stayed. A `disable` straight after a `stop` now waits up to 10 seconds for
+  the gateway to exit. A router an older package left the address on still
+  needs it deleted by hand.
 
 #### Gateway
 
@@ -2061,6 +2087,35 @@ with v0.5.x or earlier peers.
 - On a non-loopback `gateway.dns.listen`, the gateway no longer sends the
   reply to a LAN query with a forged mesh (`fd00::/8`) source into the mesh.
   LAN clients with ULA addresses are still answered.
+- `fips-gateway` warns at start, naming the forward, when a
+  `gateway.port_forwards[]` target is routed out of the daemon's TUN rather
+  than a LAN interface. Such a forward loaded and was logged as applied, but
+  traffic from the mesh forwarded back into the mesh is dropped, so it never
+  carried a connection.
+- A gateway start that finds its pool route already present, left by an
+  earlier run that crashed or was killed, now takes it over, so its clean
+  stop removes it. The gateway also removes proxy NDP entries inside the
+  pool left by such a run, at start and at stop. Before, the host kept
+  claiming the old pool range after the gateway was stopped.
+- The gateway's DNS resolver answers queries side by side, with up to 64
+  `.fips` queries waiting on the daemon at once. An upstream that does not
+  answer one query no longer delays every other LAN lookup by up to 5 s
+  each. A `.fips` query that arrives while 64 are waiting gets `SERVFAIL` at
+  once.
+- The gateway adds and removes proxy NDP entries off its main loop, at most
+  eight at once, so a burst of new `.fips` names no longer holds other
+  queries' answers back while the entries are changed. At a stop, changes
+  still running after the one-second bound are abandoned and their `ip`
+  processes killed before the cleanup.
+- The gateway answers a new `.fips` name with its pool address only once the
+  address's NAT rules are in place and its proxy NDP entry has been added.
+  Before, a client that connected at once could be refused, and while the
+  kernel refused NAT rebuilds every new name got an address that did not
+  work. A query whose rules are not in place within 2 s gets `SERVFAIL`, and
+  a repeat query waits on the same rules. The wait includes the proxy NDP
+  add, so where `ip -6 neigh` is slow (about half a second per change) the
+  names of a large burst beyond the first 30 or so get `SERVFAIL`, and a
+  repeat query answers once their entries are in.
 
 #### Peer and link state
 
@@ -2398,6 +2453,9 @@ with v0.5.x or earlier peers.
 - A FilterAnnounce the link refuses as too large for its MTU is now
   reported once per peering as a warning naming the link MTU and the frame
   size. Before, it was reported only at debug level on every retry.
+- A TreeAnnounce the link refuses as too large for its MTU is now reported
+  once per peering as a warning naming the link MTU and the frame size.
+  Before, it was reported only at debug level on every retry.
 - With Nostr rendezvous enabled, out-of-range timestamps from a responder no
   longer overflow the clock-skew estimate, which panicked the traversal
   task in a debug build. An advert endpoint of a transport kind the node
@@ -2456,6 +2514,21 @@ with v0.5.x or earlier peers.
   backward step held it for as long as the step. The delay is now measured
   on the monotonic clock. The advert-age filter the sweep applies stays on
   the wall clock, since advert timestamps are wall time.
+- A transit no longer answers an undeliverable routing signal with another
+  routing signal. A CoordsRequired, PathBroken or MtuExceeded it cannot
+  route, or cannot fit on the next link, is dropped and counted in the new
+  `signal_undeliverable` key under `error_signals` in `fipsctl show
+  routing`, the control socket's `show_routing` response and fipstop.
+  Before, the transit sent a signal about it to the node that emitted the
+  first one, which normally dropped it as unbound.
+- The LAN mDNS advert now names a UDP transport that accepts inbound
+  handshakes. Before, the lowest-id UDP transport was advertised even when
+  it was `outbound_only` or had `accept_connections: false`, so LAN peers'
+  first dials were refused. A node whose UDP transports all refuse inbound
+  handshakes now advertises nothing and still browses for LAN peers and
+  dials them. `LanRendezvous::start` and `start_with_families` are
+  unchanged; the new `LanRendezvous::browse_only` and
+  `LanRendezvous::advertised_port` serve this.
 
 #### Transports
 
@@ -2549,6 +2622,16 @@ with v0.5.x or earlier peers.
   enabled, or Android) can be dialled. Before, every dial used the LE
   public address type. A peer BlueZ has no record of is still dialled as
   public.
+- With `transports.udp.mtu` set above 1600 on both ends, frames over 1600
+  bytes from a peer now arrive whole once its per-peer connected socket is
+  in use. Before, that socket read at most 1600 bytes whatever the MTU, so
+  larger frames failed authentication and were lost while the link stayed
+  up. On every receive path, a datagram longer than the receive buffer is
+  now dropped and counted in the UDP transport's new `recv_truncated`
+  counter (`fipsctl show transports`), not passed on cut short and counted
+  as a receive. The buffer is the local MTU plus 100 bytes, and at least
+  1600 on a connected socket. Peers whose MTUs differ by more than that see
+  this counter rise.
 
 #### TUN
 
@@ -2686,6 +2769,14 @@ with v0.5.x or earlier peers.
 - A native API refusal now echoes at most 512 bytes of the client's text,
   so a long bad command no longer draws a reply so large that a macOS
   local socket splits it and the daemon drops the connection.
+- Sessions started by a native API flow toward a new destination now go
+  through session admission: the `node.limits.max_sessions` cap, and the
+  half-open share (half of it). Before, a client opening flows to many
+  reachable destinations could grow the session table past the cap, after
+  which the node refused new inbound peers and TUN destinations until the
+  extra entries timed out. A datagram refused this way is dropped and
+  counted in the new `native` counter `drop_not_admitted`. The session
+  counters `table_full` and `half_open_full` say which limit refused.
 
 #### Control tools
 
@@ -2746,6 +2837,25 @@ with v0.5.x or earlier peers.
   and the verdict changed from probe to probe with clock phase. The rtt
   stage's `zero_samples` and `arith_failures` counts in `--json` change the
   same way.
+- `show_tree` reports `distance_to_us` as `null` for a peer whose
+  coordinates are under another root. Before, it reported
+  18446744073709551615, which JSON readers limited to 64-bit signed integers
+  (jansson, many `jq` builds) refuse, losing the whole reply during
+  convergence and root partitions. `fipstop` shows `-` for it.
+- `fipsctl probe` toward a destination that would need a new session now
+  fails its session stage with "session not admitted (table full or
+  half-open share used up)" when session admission refuses. Before, it
+  opened the session anyway, past `node.limits.max_sessions`.
+
+#### Library surface and internals
+
+- `ReplayWindow::accept` no longer panics on a counter `REPLAY_WINDOW_SIZE`
+  or more below the highest it has seen; it leaves the window unchanged, as
+  `check` already refuses such a counter.
+  `CipherState::decrypt_with_counter` and `decrypt_with_counter_and_aad` now
+  refuse a ciphertext larger than `MAX_MESSAGE_SIZE` with `MessageTooLarge`,
+  as the encrypt side does. The node itself never reached either; only a
+  program using the `fips-mesh` library directly could.
 
 #### Documentation
 

@@ -172,6 +172,7 @@ async fn the_connected_drain_applies_the_classifier_it_was_given() {
         socket.clone(),
         TransportId::new(1),
         peer_addr,
+        1357,
         tx,
         Arc::new(UdpStats::new()),
         Some(discard_marked),

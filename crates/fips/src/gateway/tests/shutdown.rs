@@ -1,11 +1,13 @@
 //! Tests that stopping the gateway's tasks returns, so the route, proxy NDP
 //! and NAT cleanup after it is reached.
 //!
-//! The resolver and the tick both await `send` on the bounded pool-event
-//! channel inside a `select!` arm, where their shutdown arm is not polled. A
-//! sender parked on a full channel therefore never sees the shutdown signal;
-//! only closing the channel releases it. These tests park a sender on a full
-//! channel of the gateway's real capacity and then stop.
+//! The resolver's query tasks and the tick both await `send` on the bounded
+//! pool-event channel where no shutdown arm is polled: the tick inside a
+//! `select!` arm, a query task on its own, which the resolver waits for once
+//! it is signalled. A sender parked on a full channel therefore never sees
+//! the shutdown signal; only closing the channel releases it. These tests
+//! park a sender on a full channel of the gateway's real capacity and then
+//! stop.
 //!
 //! Two more tests check the bound on the wait: a task that does not end on
 //! the signal is abandoned at [`STOP_TIMEOUT`] rather than holding the stop.
@@ -19,9 +21,7 @@
 use super::*;
 use crate::dnsmsg;
 use crate::gateway::dns;
-use crate::gateway::dns::tests::{
-    TEST_TTL, assert_pool_answer, build_answer, build_query, test_pool,
-};
+use crate::gateway::dns::tests::{TEST_TTL, build_answer, build_query, test_pool};
 use simple_dns::Packet;
 use std::net::Ipv6Addr;
 use std::sync::Arc;
@@ -124,7 +124,8 @@ where
 
 /// The real resolver, parked in `send` on a full event channel after
 /// allocating a mapping, ends on its own when stopped, and still answers the
-/// client.
+/// client: `SERVFAIL`, since the send fails and no rules will come for the
+/// mapping.
 #[tokio::test]
 async fn stopping_with_the_resolver_blocked_on_a_full_event_channel_returns_and_the_resolver_ends_on_its_own()
  {
@@ -191,7 +192,8 @@ async fn stopping_with_the_resolver_blocked_on_a_full_event_channel_returns_and_
         .await
         .expect("the client is answered once the send fails")
         .unwrap();
-    assert_pool_answer(&buf[..len]);
+    assert!(len >= 12);
+    assert_eq!(buf[3] & 0x0F, 2, "SERVFAIL, not an address with no rules");
 }
 
 /// A task with the tick's shape, parked in `send` partway through a backlog
