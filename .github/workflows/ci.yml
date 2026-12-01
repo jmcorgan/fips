@@ -296,7 +296,7 @@ jobs:
       - name: Check the nostr clock and randomness ban against its fixture
         run: bash testing/nostr-ban/test.sh
       # The no_std core fence. A workspace build unifies dependency features
-      # across members, so a feature the root crate enables can hide one the
+      # across members, so a feature fips-mesh enables can hide one the
       # core needs and does not ask for. Linting the core alone resolves only
       # its own features. Two passes, because a build that includes the core's
       # tests also gives the library its dev-dependencies' features
@@ -320,6 +320,12 @@ jobs:
         run: cargo doc -p fips-core --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      # Each workspace member on its own, so a member that relies on another's
+      # features (an inherited shared dependency without
+      # `default-features = true`) fails here instead of hiding behind the
+      # workspace build.
+      - name: Check each workspace member builds on its own
+        run: testing/check-members.sh
       - name: Build with the tick-body profiler enabled
         run: cargo build --workspace --features profiling
 
@@ -576,7 +582,7 @@ jobs:
 #   test-core       the no_std core's tests with its slow suites, and the
 #                   known-defect lane
 #   test-mutations  the mutation lane
-#   test-features   the root library tests with the optional root features,
+#   test-features   fips-mesh's library tests with its optional features,
 #                   with the fixture, and the live map audit's reach
 #   test-root       the root-only namespace tests and the interface-binding
 #                   tests with privilege, both run under sudo
@@ -731,12 +737,12 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
       # The no_std core's tests under the core's own feature resolution, so a
-      # test whose result depends on a feature only the root crate enables
+      # test whose result depends on a feature only fips-mesh enables
       # runs at least once without it. This is the one place the slow suites
       # run on every push (the rekey interleaving explorer and the
       # guard-switch meta-tests among them); the other platforms' jobs skip
       # them. Mirrored in testing/ci-local.sh, where they run with
-      # --slow-tests. The root crate's real-node walks (its `explorers`
+      # --slow-tests. The fips-mesh crate's real-node walks (its `explorers`
       # feature) run in no job here: testing/ci-local.sh runs them at the
       # internal builder's tier 2 only (--tier 2, which GitHub mirrors in all
       # else) on a tree that builds them, which next does not, and with
@@ -787,7 +793,7 @@ jobs:
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
-      # Each switch in core/src/faults.rs, turned on in a test process of its
+      # Each switch in crates/fips-core/src/faults.rs, turned on in a test process of its
       # own, must turn red the tests testing/mutations/manifest.txt names for
       # it at their assertion of the behaviour it breaks, and every named test
       # must pass with no switch; no switch may reach a normal build of fips.
@@ -854,10 +860,10 @@ jobs:
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
-      # The root crate's optional features add code the default-feature run
+      # The fips-mesh crate's optional features add code the default-feature run
       # above never compiles: `profiling` a module, a recorder and a writer
       # thread, `test-overrides` the honoured test-only configuration keys
-      # and the tests that only a build with it runs. Only the root package
+      # and the tests that only a build with it runs. Only fips-mesh
       # has these features: fips-core's lib test binary is the same with or
       # without them, and the run above already ran it. Mirrored in
       # testing/ci-local.sh.
@@ -917,13 +923,13 @@ jobs:
       # the node opens its own TUN; the DNS responder's and the gateway's tests
       # that a reply to a forged mesh source does not leave by the mesh
       # interface, which count packets with an nft counter; and the Linux TUN
-      # tests in src/ipv6tun/tests/tun.rs that create namespaces (startup never
+      # tests in crates/fips/src/ipv6tun/tests/tun.rs that create namespaces (startup never
       # takes over or deletes an interface that has the configured name, the
       # fd00::/8 policy rule is added and removed as it should be, and create
       # reports IPv6 disabled exactly when the kernel would refuse an address
       # on the TUN); and the Ethernet transport's rebind after its interface is
       # recreated, or moved to another namespace and back, in
-      # src/transport/ethernet/tests/rebind.rs, over a bridge and veth pairs.
+      # crates/fips/src/transport/ethernet/tests/rebind.rs, over a bridge and veth pairs.
       # testing/root-tests.sh holds the filters and the number of
       # tests each must pass, and fails unless every one ran and passed. Built
       # as the runner user and only the script runs under sudo, so that cargo
@@ -1198,7 +1204,7 @@ jobs:
 
       # libdbus for the host build scripts; musl-tools for the musl C
       # toolchain the `cc`-driven dependencies link against. BLE is excluded on
-      # musl by a Cargo.toml cfg, so bluer is not in this build at all.
+      # musl by a cfg in crates/fips/Cargo.toml, so bluer is not in this build at all.
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev musl-tools
 

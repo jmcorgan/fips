@@ -8,7 +8,7 @@ generator in the tree, drawn in monospace on a dark background like the
 design figures in `docs/design/diagrams/`.
 
 The encodings themselves are defined by the codecs in
-`core/src/proto/*/wire.rs` and the protocol's specification documents; these
+`crates/fips-core/src/proto/*/wire.rs` and the protocol's specification documents; these
 figures illustrate them for a reader.
 
 ## Files

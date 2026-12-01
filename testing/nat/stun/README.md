@@ -32,7 +32,7 @@ suites' failure dumps send it a probe from the nodes and routers.
 
 - It answers only what the daemon sends today: a Binding Request with no
   attributes, the 20-byte header that `create_stun_binding_request` in
-  `src/nostr/machine/stun/mod.rs` builds. A daemon change that adds
+  `crates/fips/src/nostr/machine/stun/mod.rs` builds. A daemon change that adds
   attributes to its request (for
   example a software or fingerprint attribute) would get no answer here,
   and the routed scenarios would fail as if STUN were unreachable.

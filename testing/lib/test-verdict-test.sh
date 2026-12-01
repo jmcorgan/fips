@@ -122,91 +122,91 @@ EOF
 
 # --- defect -----------------------------------------------------------------
 
-OUT=$(failed "$ID src/node/tests/settle/lane.rs:40:5:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/lane.rs:40:5:" \
     "defect: the planted behaviour is wrong")
 expect "a defect: message after the thread-id panic line is defect" 101 defect \
-    "src/node/tests/settle/lane.rs:40:5" "defect: the planted behaviour is wrong" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:40:5" "defect: the planted behaviour is wrong" <<<"$OUT"
 
-OUT=$(failed "$OLD src/node/tests/settle/lane.rs:40:5:" \
+OUT=$(failed "$OLD crates/fips/src/node/tests/settle/lane.rs:40:5:" \
     "defect: the planted behaviour is wrong")
 expect "a defect: message after the older panic line is defect" 101 defect \
-    "src/node/tests/settle/lane.rs:40:5" "defect: the planted behaviour is wrong" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:40:5" "defect: the planted behaviour is wrong" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/crossing.rs:310:9:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/crossing.rs:310:9:" \
     'assertion `left == right` failed: defect: the record is Inbound' \
     "  left: Inbound" " right: Outbound")
 expect "a defect: message behind an assert_eq! prefix is defect" 101 defect \
-    "src/node/tests/settle/crossing.rs:310:9" "defect: the record is Inbound" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/crossing.rs:310:9" "defect: the record is Inbound" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/audit.rs:88:5:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/audit.rs:88:5:" \
     "defect: incoherent at the end: [" "    RightLink {" "        node: 1," "    }," "]")
 expect "an aggregated defect: [ list is defect" 101 defect \
-    "src/node/tests/settle/audit.rs:88:5" "defect: incoherent at the end: [" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/audit.rs:88:5" "defect: incoherent at the end: [" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/fsp.rs:200:5:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/fsp.rs:200:5:" \
     "defect: no data within one exchange;" "recovered at Some(31) s")
 expect "a multi-line defect: message gives its first line" 101 defect \
-    "src/node/tests/settle/fsp.rs:200:5" "defect: no data within one exchange;" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/fsp.rs:200:5" "defect: no data within one exchange;" <<<"$OUT"
 
 OUT=$(
     printf '\nrunning 1 test\ntest %s ... FAILED\n\nfailures:\n\n---- %s stdout ----\n\n' "$T" "$T"
-    echo "thread 'tokio-runtime-worker' (3592900) panicked at src/node/mod.rs:10:5:"
+    echo "thread 'tokio-runtime-worker' (3592900) panicked at crates/fips/src/node/mod.rs:10:5:"
     echo "precondition: a spawned task's own panic"
-    echo "$ID src/node/tests/settle/lane.rs:40:5:"
+    echo "$ID crates/fips/src/node/tests/settle/lane.rs:40:5:"
     echo "defect: the planted behaviour is wrong"
     printf '\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s\n'
 )
 expect "another thread's panic before the test's own is not read" 101 defect \
-    "src/node/tests/settle/lane.rs:40:5" "defect: the planted behaviour is wrong" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:40:5" "defect: the planted behaviour is wrong" <<<"$OUT"
 
 # --- precondition -----------------------------------------------------------
 
-OUT=$(failed "$ID src/node/tests/settle/lane.rs:30:10:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/lane.rs:30:10:" \
     "precondition: the planted setup did not hold")
 expect "a precondition: message is precondition" 101 precondition \
-    "src/node/tests/settle/lane.rs:30:10" "precondition: the planted setup did not hold" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:30:10" "precondition: the planted setup did not hold" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/crossing.rs:120:5:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/crossing.rs:120:5:" \
     'assertion `left == right` failed: precondition: both ends promoted' \
     "  left: 1" " right: 2")
 expect "a precondition: message behind an assert_eq! prefix is precondition" 101 precondition \
-    "src/node/tests/settle/crossing.rs:120:5" "precondition: both ends promoted" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/crossing.rs:120:5" "precondition: both ends promoted" <<<"$OUT"
 
 # --- unmarked ---------------------------------------------------------------
 
-OUT=$(failed "$ID src/node/tests/settle/lane.rs:20:30:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/lane.rs:20:30:" \
     'called `Option::unwrap()` on a `None` value')
 expect "a bare unwrap() is unmarked" 101 unmarked \
-    "src/node/tests/settle/lane.rs:20:30" 'called `Option::unwrap()` on a `None` value' <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:20:30" 'called `Option::unwrap()` on a `None` value' <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/spanning_tree.rs:72:10:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/spanning_tree.rs:72:10:" \
     "existing loopback address must be registered")
 expect "a shared helper's plain expect is unmarked" 101 unmarked \
-    "src/node/tests/spanning_tree.rs:72:10" "existing loopback address must be registered" <<<"$OUT"
+    "crates/fips/src/node/tests/spanning_tree.rs:72:10" "existing loopback address must be registered" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/lane.rs:14:34:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/lane.rs:14:34:" \
     "attempt to subtract with overflow")
 expect "an arithmetic overflow in setup is unmarked" 101 unmarked \
-    "src/node/tests/settle/lane.rs:14:34" "attempt to subtract with overflow" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:14:34" "attempt to subtract with overflow" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/lane.rs:50:5:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/lane.rs:50:5:" \
     "assertion failed: bad.is_empty()")
 expect "an unmarked assert! is unmarked" 101 unmarked \
-    "src/node/tests/settle/lane.rs:50:5" "assertion failed: bad.is_empty()" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:50:5" "assertion failed: bad.is_empty()" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/lane.rs:50:5:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/lane.rs:50:5:" \
     "[" "    Breach," "]")
 expect "an aggregated list without the marker is unmarked" 101 unmarked \
-    "src/node/tests/settle/lane.rs:50:5" "[" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:50:5" "[" <<<"$OUT"
 
-OUT=$(failed "$ID src/node/tests/settle/lane.rs:50:5:" \
+OUT=$(failed "$ID crates/fips/src/node/tests/settle/lane.rs:50:5:" \
     "the message mentions defect: only later")
 expect "a marker not at the start of the line is unmarked" 101 unmarked \
-    "src/node/tests/settle/lane.rs:50:5" "the message mentions defect: only later" <<<"$OUT"
+    "crates/fips/src/node/tests/settle/lane.rs:50:5" "the message mentions defect: only later" <<<"$OUT"
 
 OUT=$(
     printf '\nrunning 1 test\ntest %s ... FAILED\n\nfailures:\n\n---- %s stdout ----\n\n' "$T" "$T"
-    echo "thread 'tokio-runtime-worker' (3592900) panicked at src/node/mod.rs:10:5:"
+    echo "thread 'tokio-runtime-worker' (3592900) panicked at crates/fips/src/node/mod.rs:10:5:"
     echo "defect: a spawned task's panic, not the test's"
     printf '\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s\n'
 )
@@ -214,7 +214,7 @@ expect "a failure with no panic of the test's own thread is unmarked" 101 unmark
 
 OUT=$(
     printf '\nrunning 1 test\ntest %s_longer ... FAILED\n\n' "$T"
-    echo "thread '${T}_longer' (3592801) panicked at src/node/tests/settle/lane.rs:40:5:"
+    echo "thread '${T}_longer' (3592801) panicked at crates/fips/src/node/tests/settle/lane.rs:40:5:"
     echo "defect: another test's panic, whose name extends this one's"
     printf '\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s\n'
 )
@@ -234,19 +234,19 @@ decide "" problem
 
 # A pinned entry: an existing test that cannot carry the marker, pinned to
 # the file:line of its own defect assertion.
-PIN=src/transport/ethernet/io.rs:662
-decide unmarked still-fails src/transport/ethernet/io.rs:662:14 "$PIN"
-decide unmarked problem src/transport/ethernet/io.rs:651:28 "$PIN"
-decide unmarked problem src/transport/ethernet/io.rs:6620:14 "$PIN"
-decide unmarked problem src/transport/ethernet/io.rs:66:14 "$PIN"
+PIN=crates/fips/src/transport/ethernet/io.rs:662
+decide unmarked still-fails crates/fips/src/transport/ethernet/io.rs:662:14 "$PIN"
+decide unmarked problem crates/fips/src/transport/ethernet/io.rs:651:28 "$PIN"
+decide unmarked problem crates/fips/src/transport/ethernet/io.rs:6620:14 "$PIN"
+decide unmarked problem crates/fips/src/transport/ethernet/io.rs:66:14 "$PIN"
 decide unmarked problem src/transport/ethernet/other.rs:662:14 "$PIN"
 decide unmarked problem "" "$PIN"
-decide precondition problem src/transport/ethernet/io.rs:662:14 "$PIN"
+decide precondition problem crates/fips/src/transport/ethernet/io.rs:662:14 "$PIN"
 decide norun problem "" "$PIN"
 decide timeout problem "" "$PIN"
-decide defect still-fails src/transport/ethernet/io.rs:700:9 "$PIN"
+decide defect still-fails crates/fips/src/transport/ethernet/io.rs:700:9 "$PIN"
 decide passed now-passes "" "$PIN"
-decide unmarked problem src/transport/ethernet/io.rs:662:14 ""
+decide unmarked problem crates/fips/src/transport/ethernet/io.rs:662:14 ""
 
 if [[ $CASES -lt 20 ]]; then
     echo "test-verdict-test: only $CASES case(s) ran"

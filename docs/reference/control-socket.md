@@ -127,8 +127,8 @@ write timeout is dropped and the connection closed with no response.
 
 ## Daemon Command Catalog
 
-Read-only queries are dispatched in `src/control/queries.rs`;
-mutating commands are dispatched in `src/control/commands.rs`. The
+Read-only queries are dispatched in `crates/fips/src/control/queries.rs`;
+mutating commands are dispatched in `crates/fips/src/control/commands.rs`. The
 table below lists every command currently registered.
 
 ### Read-only queries
@@ -157,7 +157,7 @@ table below lists every command currently registered.
 | `show_stats_history_all_peers` | `metric` (req per-peer name), `window`, `granularity` | `metric`, `unit`, `granularity_seconds`, `window_seconds`, `peers[]` (each with `node_addr`, `display_name`, `is_active`, `values[]`). |
 
 The schema of each query response is pinned by snapshot tests in
-`src/control/snapshots/`; intentional schema changes regenerate those
+`crates/fips/src/control/snapshots/`; intentional schema changes regenerate those
 fixtures.
 
 ### Rejection reasons
@@ -186,7 +186,7 @@ stats, surfaced through `show_metrics` (the `tree`, `bloom`,
 families carry their own counters; the `errors` family carries the
 routing-signal ones). The `mmp` and `transport` reject counters are not
 served by any query yet.
-The full per-family variant list lives in `src/node/reject.rs`; it is
+The full per-family variant list lives in `crates/fips/src/node/reject.rs`; it is
 not reproduced here to avoid duplicating the source.
 
 ### Mutating commands
@@ -273,7 +273,7 @@ default build, where the daemon answers them as unknown commands.
 ## Gateway Command Catalog
 
 `fips-gateway` exposes a separate control socket with its own command
-set. Dispatch lives in `src/gateway/control.rs`.
+set. Dispatch lives in `crates/fips/src/gateway/control.rs`.
 
 | Command | Params | `data` shape |
 | ------- | ------ | ------------ |

@@ -3,7 +3,7 @@
 Files more than one package ships, and the shell helpers more than one
 package builder sources. Nothing here builds a package by itself. Each
 builder under `packaging/` names the files it takes by path, and so do
-`Cargo.toml` (the `.deb` assets), `flake.nix` and the AUR PKGBUILDs; no
+`crates/fips/Cargo.toml` (the `.deb` assets), `flake.nix` and the AUR PKGBUILDs; no
 builder copies this directory as a whole. The OpenWrt packages are the
 exception to the sharing: they carry their own configuration under
 `../openwrt-ipk/files/` and use nothing from here.
@@ -55,7 +55,7 @@ exception to the sharing: they carry their own configuration under
 ## Rules for changing these files
 
 - A change to `fips.yaml`, `hosts` or `fips.nft` reaches every package that
-  ships the file. `src/packaging_tests.rs` reads `fips.yaml` (every cargo
+  ships the file. `crates/repo-checks/src/tests/packaging.rs` reads `fips.yaml` (every cargo
   feature it names must exist, and it must keep its `ble:` example) and
   `fips.nft` (the forward chain's shape). `../pfsense/build-pkg.sh` replaces
   the `dns:` block of `fips.yaml` with its own and fails the build when that
@@ -66,7 +66,7 @@ exception to the sharing: they carry their own configuration under
 - Every file `fips-dns-setup` writes must be removed by `fips-dns-teardown`
   under the same variable name, and by the remove paths that cannot call
   the teardown (`../debian/postrm`, the `.rpm` `%postun`,
-  `../systemd/uninstall.sh`). `src/packaging_tests.rs` checks the variable
+  `../systemd/uninstall.sh`). `crates/repo-checks/src/tests/packaging.rs` checks the variable
   names and the `.deb` and tarball paths; `testing/dns-resolver/` runs both
   scripts. The no-resolver hint must not name a distribution's package
   manager, since the script is shared across distributions.

@@ -13,7 +13,7 @@
 #
 # The window is wider than the receive loop's hold on the thread could
 # reach before the loop yielded, so this suite no longer catches that hold
-# coming back. The polling tests in src/node/tests/decrypt_replay.rs guard
+# coming back. The polling tests in crates/fips/src/node/tests/decrypt_replay.rs guard
 # it, at the window's old width.
 #
 # `lanes` is left out. The cap also guards the crossed listen socket's

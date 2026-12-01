@@ -10,7 +10,7 @@ rather than re-discovered by reading.
 The check extracts the string literals that test code matches against daemon
 log lines, reduces each to its longest literal run (patterns carry regex
 syntax), and requires that run to appear somewhere under the crate sources,
-src/ or core/src/. Anything that legitimately does not originate there —
+the src/ directory of any crate under crates/. Anything that legitimately does not originate there —
 runtime panic text, tracing's own level tokens — must be named in ALLOWED
 with a reason, so the exceptions are reviewable instead of invisible.
 
@@ -25,9 +25,9 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-# The crate sources a logged string may live in: the root crate and the no_std
-# core crate.
-SRC = [REPO / "src", REPO / "core" / "src"]
+# The crate sources a logged string may live in: every workspace crate's src/
+# (fips-mesh, the no_std core and any crate added later).
+SRC = sorted((REPO / "crates").glob("*/src"))
 TESTING = REPO / "testing"
 
 # Strings matched against log text that do not come from the crate sources,
@@ -64,13 +64,13 @@ ALLOWED = {
     ),
     "Second dial answered": (
         "emitted only on master, when the answer to a node's own later dial "
-        "moves the link (src/node/handlers/handshake.rs there); next settles "
+        "moves the link (crates/fips/src/node/handlers/handshake.rs there); next settles "
         "that as a crossed handshake and logs the Cross-connection line the "
         "same pattern also matches, and it has the harness by merge"
     ),
     "Rekey answered on the msg1's connection adopted": (
         "emitted only on master, when a peer adopts a rekey answer sent on its "
-        "msg1's connection and the link turns inbound (src/node/handlers/rekey.rs "
+        "msg1's connection and the link turns inbound (crates/fips/src/node/handlers/rekey.rs "
         "there); next keeps its own handshake shell without that answer route, "
         "and it has the harness by merge"
     ),
@@ -266,7 +266,7 @@ def main() -> int:
         f"{unscannable} unscannable, {len(dead)} dead"
     )
     if dead:
-        print("\nStrings matched against daemon logs that src/ and core/src/ never emit:\n")
+        print("\nStrings matched against daemon logs that no crates/*/src/ emits:\n")
         for rel, lineno, raw, anchor in dead:
             print(f"  {rel}:{lineno}")
             print(f"      pattern: {raw!r}")

@@ -490,7 +490,7 @@ The result is sub-second peer pairing on the same LAN.
 It is unrelated to the "LAN candidate" terminology used in the
 NAT-traversal sections above (which refers to a host's own
 locally-bound address offered as a hole-punch candidate). LAN/mDNS
-discovery is a distinct subsystem under `src/mdns/`.
+discovery is a distinct subsystem under `crates/fips/src/mdns/`.
 
 ### Role
 
@@ -523,7 +523,7 @@ LAN discovery adds two capabilities, both confined to the local link:
   first.
 
 The mDNS service type is `_fips._udp.local.`
-(`src/mdns/mod.rs:45`). Per RFC 6763 the `_udp` label denotes
+(`crates/fips/src/mdns/mod.rs:45`). Per RFC 6763 the `_udp` label denotes
 the IP transport used for the advert, not the FIPS upper protocol —
 both UDP and TCP FIPS endpoints announce under the same service type
 because the link-layer handshake travels over UDP either way. (In
@@ -545,16 +545,16 @@ by default**, so doing nothing leaves it off.
 
 ### How it works
 
-The LAN discovery runtime (`src/mdns/mod.rs`) is started
+The LAN discovery runtime (`crates/fips/src/mdns/mod.rs`) is started
 during node initialization when `node.rendezvous.lan.enabled` is true.
 It is independent of Nostr discovery and runs even when Nostr is
-disabled (`src/node/lifecycle/supervisor.rs:432-437`). Startup requires an
+disabled (`crates/fips/src/node/lifecycle/supervisor.rs:432-437`). Startup requires an
 operational UDP transport: the node advertises the port of its
 lowest-`TransportId` operational, non-bootstrap UDP transport, chosen
 deterministically so the advertised port is stable across restarts
-(`src/node/lifecycle/mod.rs:1598-1609`). If no such port exists, the
+(`crates/fips/src/node/lifecycle/mod.rs:1598-1609`). If no such port exists, the
 runtime returns `NoAdvertisedPort` and LAN discovery does not start
-(`src/mdns/mod.rs:165-167`).
+(`crates/fips/src/mdns/mod.rs:165-167`).
 
 The runtime does two things concurrently:
 
@@ -563,18 +563,18 @@ The runtime does two things concurrently:
    below. `mdns-sd`'s address auto-detection appends every non-loopback
    interface address, with `127.0.0.1` seeded so same-host peers and
    integration tests can still resolve the advert
-   (`src/mdns/mod.rs:179-212`).
+   (`crates/fips/src/mdns/mod.rs:179-212`).
 2. **Browser.** A background pump receives `ServiceResolved` events for
    the same service type. For each resolved advert it extracts the
    `npub` and `scope` TXT values, drops adverts that echo the node's own
    npub, drops cross-scope adverts (see scope filtering), drops records
    without an `npub`, and surfaces one `LanDiscoveredPeer` per routable
-   interface address (`src/mdns/mod.rs:230-297`). IPv6
+   interface address (`crates/fips/src/mdns/mod.rs:230-297`). IPv6
    unicast link-local addresses without an interface scope id are
    skipped, since they cannot be dialed unambiguously
-   (`src/mdns/mod.rs:357-370`).
+   (`crates/fips/src/mdns/mod.rs:357-370`).
 
-The TXT record carries three keys (`src/mdns/mod.rs:48-55`):
+The TXT record carries three keys (`crates/fips/src/mdns/mod.rs:48-55`):
 
 | TXT key | Contents |
 | --- | --- |
@@ -583,8 +583,8 @@ The TXT record carries three keys (`src/mdns/mod.rs:48-55`):
 | `v` | FIPS protocol version (the same `PROTOCOL_VERSION` used by the Nostr advert) |
 
 Once per node tick, the node drains browser events and acts on them in
-`poll_lan_rendezvous()` (`src/node/lifecycle/mod.rs:1131`, called from
-`src/node/dataplane/rx_loop.rs:444`). For each discovered peer it finds
+`poll_lan_rendezvous()` (`crates/fips/src/node/lifecycle/mod.rs:1131`, called from
+`crates/fips/src/node/dataplane/rx_loop.rs:444`). For each discovered peer it finds
 a UDP transport whose family matches the peer address, parses the
 `npub` into a `PeerIdentity`, skips peers it is already connected to or
 currently connecting to, and otherwise initiates a connection.
@@ -593,9 +593,9 @@ currently connecting to, and otherwise initiates a connection.
 
 LAN-discovered peers are dialed through the standard FMP outbound link
 path. `poll_lan_rendezvous()` calls `initiate_connection()`
-(`src/node/lifecycle/mod.rs:448`), which, for connectionless transports
+(`crates/fips/src/node/lifecycle/mod.rs:448`), which, for connectionless transports
 such as UDP, allocates a link and **starts the Noise IK handshake**
-(documented at `src/node/lifecycle/mod.rs:438-442`). This is the same
+(documented at `crates/fips/src/node/lifecycle/mod.rs:438-442`). This is the same
 link-layer handshake used by every other FMP connection — IK at the
 link layer per the FIPS architecture — not a different pattern for LAN
 peers.
@@ -617,7 +617,7 @@ carries a matching scope. Nodes on the same physical LAN but configured
 for different mesh networks therefore do not cross-feed each other.
 
 The scope is resolved by `lan_rendezvous_scope()`
-(`src/node/lifecycle/mod.rs:1104`): the explicit
+(`crates/fips/src/node/lifecycle/mod.rs:1104`): the explicit
 `node.rendezvous.lan.scope`, if non-empty, is used directly. Otherwise
 the node falls back to deriving a scope from the Nostr discovery `app`
 tag (stripping the `fips-overlay-v1:` prefix when present). This lets
@@ -629,7 +629,7 @@ adverts it sees on the link.
 ### Configuration
 
 LAN discovery is configured under `node.rendezvous.lan.*`
-(`src/config/node.rs:334`, `src/mdns/mod.rs:92-114`):
+(`crates/fips/src/config/node.rs:334`, `crates/fips/src/mdns/mod.rs:92-114`):
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

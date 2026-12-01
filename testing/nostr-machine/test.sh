@@ -6,7 +6,7 @@
 # sign would be an embedded build that cannot start. These fixtures pin its
 # verdicts instead.
 #
-# base.fixture is a small tree laid out as src/nostr/machine/ that passes; each
+# base.fixture is a small tree laid out as crates/fips/src/nostr/machine/ that passes; each
 # *.case beside it is a case. Both are one file holding a tree: after the
 # header, each `=== <path>` line starts a file at that path. A case's files are
 # written over a copy of the base tree. In the header, `#` lines describe the

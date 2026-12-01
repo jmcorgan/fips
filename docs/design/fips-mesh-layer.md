@@ -460,10 +460,10 @@ complete, and the handshake expires.
 
 A rekey reuses the Noise XX pattern and the framing of the initial
 handshake, sent over the link's transport address. Each link's rekey
-machine (`core/src/proto/rekey/`) runs this node's rekeys: it builds a
-fresh `HandshakeState`, sends msg1 under a fresh session index, reads the
-peer's msg2 and writes msg3, whose negotiation payload declares the session
-the rekey replaces by the index the peer receives it on. The responder
+machine (`crates/fips-core/src/proto/rekey/`) runs this node's rekeys: it builds
+a fresh `HandshakeState`, sends msg1 under a fresh session index, reads the
+peer's msg2 and writes msg3, whose negotiation payload declares the session the
+rekey replaces by the index the peer receives it on. The responder
 answers the msg1 on a fresh inbound handshake, which holds its own session
 index from msg1 on. When the msg3 reads, authenticates the peer and
 declares a session the peer's link machine holds, the current one or the
@@ -499,7 +499,7 @@ when the two ends' bits have fallen out of step.
 
 To absorb in-flight reordering across the cutover, and a peer that has not
 yet moved, the old session is not discarded immediately. Each link's rekey
-machine (`core/src/proto/rekey/`) keeps it as the previous session until 10
+machine (`crates/fips-core/src/proto/rekey/`) keeps it as the previous session until 10
 seconds after the first evidence that the peer seals under the new session,
 and never more than 120 seconds after the cutover. A responder's adoption
 is made on such a frame, so its drain is 10 seconds; an initiator's ends 10

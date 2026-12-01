@@ -1,0 +1,100 @@
+# crates/fips/src/control
+
+The node's control socket: the line-delimited JSON interface `fipsctl`,
+`fipstop` and scripts use to query and steer a running daemon. A client
+sends one request line, `{"command": ..., "params": ...}`, and reads one
+response line, `{"status": "ok"|"error", "data": ..., "message": ...}`.
+On Unix the socket is a Unix domain socket bound through
+`../utils/sockbind.rs`; on Windows it is a TCP listener on `127.0.0.1`,
+port 21210 by default, which any local user can reach. The module is
+`crate::control`, declared `pub` in `../lib.rs`.
+
+## Data flow
+
+The accept loop runs as its own task and serves each connection with
+`serve`. A request first goes to `read_handle::snapshot_dispatch`, which
+answers every read-only `show_*` query (and, in a `profiling` build, the
+`profile_tick_*` commands of `../instr/`) from snapshots the node
+publishes, without touching the node. Anything it does not answer is sent
+over an mpsc channel (`ControlMessage`) to the node's rx loop
+(`../node/dataplane/rx_loop.rs`), which calls `commands::dispatch` with
+`&mut Node` and returns the reply on a oneshot. That path carries only
+the mutating commands and the few reads that need live node state.
+
+The node publishes the snapshots from its periodic tick
+(`publish_routing_snapshot`, `publish_entities_snapshot` and
+`publish_native_snapshot` in `../node/mod.rs`, and the stats snapshot
+after the stats history tick), each into an `ArcSwap` cell the read
+handle holds. A reply from the handle is therefore the state as of the
+last tick, except for counters held in shared atomics (the metrics
+registry and the transport counters), which are read at request time.
+
+`serve` and the protocol types are shared beyond this socket: the
+gateway control socket (`../gateway/control.rs`) and the IPv6 adapter's
+status socket (`../ipv6tun/status.rs`) answer through the same `serve`,
+and the native datagram API (`../native/`) reuses `Request` and
+`Response`.
+
+## Files
+
+- `mod.rs`: `serve`, which reads one request line within 5 seconds and
+  4096 bytes (taking at most one byte past the cap, so a request with no
+  newline is refused as soon as it reaches it), dispatches it, writes one
+  response line and closes;
+  `ControlSocket` (Unix and Windows forms) and its accept loop; and
+  re-exports `compose`, `composes` and, at their old paths, the IPv6
+  adapter's `firewall_state` and `listening`.
+- `protocol.rs`: `Request` and `Response`.
+- `read_handle.rs`: `ControlReadHandle`, the node state the accept loop
+  can hold (context, metrics and the four snapshot cells), and
+  `snapshot_dispatch`, the list of commands answered off the loop.
+- `snapshot.rs`: the snapshot types the node publishes and the read
+  handle renders: `StatsSnapshot`, `RoutingSnapshot` (tree, bloom, cache,
+  routing and identity views), `EntitySnapshot` (peer, session, link,
+  connection, transport and MMP rows, shared by `Arc` between
+  publishes) and `NativeSnapshot` (native API flows and listeners). They
+  hold data, not rendered replies.
+- `queries.rs`: one renderer per `show_*` query, in two forms: one that
+  reads `&Node` directly and one (`*_from_handle`) that reads the
+  snapshots. Its inline tests hold the reply snapshot tests against
+  `snapshots/` and the tests that each off-loop render equals its
+  on-loop render byte for byte.
+- `commands.rs`: `dispatch` for what the rx loop answers: `connect`,
+  `disconnect`, `probe_start`, `probe_poll`, `probe_cancel`, and the path
+  commands `path_show`, `path_pin` and `path_unpin`. `path_show` is a read
+  that needs the path machines at the instant of the request, which no
+  snapshot carries. An unknown command is answered `unknown command: <name>`.
+- `probe.rs`: the JSON projection of a probe report, plain serde structs
+  mirroring the core's stage records. Every key is always present except
+  `rtt_ms`, `srtt_ms` and `path_mtu`; the `path` block always says
+  `computed_locally: true` and `observed: false`.
+- `compose.rs`: the client-side merge of the IPv6 adapter's `show_status`
+  keys into the node's reply, used by `fipsctl` and `fipstop`. A key the
+  node answers keeps the node's value.
+- `snapshots/`: the JSON fixtures the reply snapshot tests compare
+  against, and one request fixture; its README describes them.
+- `tests/`: unit tests kept outside their source files; its README names
+  each.
+
+## Rules for this level
+
+- **The reply schema is operator-facing.** Scripts and the two clients
+  parse these replies. A renamed, retyped or dropped field changes a
+  fixture in `snapshots/`, and the fixture diff is what reviews it.
+- **Reads go off the loop, mutations go on it.** A new pure-read `show_*`
+  query gets a snapshot branch in `snapshot_dispatch`, and its render
+  from the handle must equal its render from `&Node`; the tests in
+  `queries.rs` enumerate the read surface and check both. The rx loop
+  carries no `show_*` routing; a test in `queries.rs` reads
+  `rx_loop.rs` and fails if one appears.
+- **A snapshot is a point-in-time copy.** Its staleness is bounded by the
+  tick interval. Anything a reader needs fresher than that belongs in a
+  shared atomic or on the loop.
+- **Requests are untrusted.** `serve` caps the size and time of a request
+  before parsing it; every command handler validates its parameters and
+  answers an error rather than panicking.
+- **Keep both `show_*` forms.** The `&Node` form is the oracle the
+  off-loop form is tested against, and the form the snapshot fixtures
+  are produced from.
+- New unit tests go in `tests/`. `mod.rs`, `queries.rs`, `commands.rs`
+  and `protocol.rs` still carry older inline `mod tests` blocks.

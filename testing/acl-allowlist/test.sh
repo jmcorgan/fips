@@ -149,7 +149,7 @@ wait_for_peers_exact() {
 # `assert_log_contains` this replaced, so nothing left the check's scope.
 #
 # It should stay out of scope regardless: that check exists for strings
-# whose disappearance from src/ would let an assertion silently pass,
+# whose disappearance from crates/fips/src/ would let an assertion silently pass,
 # and every string here is a positive requirement, so a missing one
 # exhausts the poll and exits 1, which is loud.
 assert_log_line_contains_all() {
@@ -225,7 +225,7 @@ log "Checking ACL rejection logs"
 # on the rejection line is what carries the weight here: node-a rejected
 # THIS peer. The `decision=` conjunct adds no discrimination, since
 # PeerAclDecision::allowed() returns early for AllowList and DefaultAllow
-# (src/node/acl.rs:44-46), so DenyList is the only value that can reach
+# (crates/fips/src/node/acl.rs:44-46), so DenyList is the only value that can reach
 # that warn! and every rejection line carries it. It is kept because the
 # remediation prescribes it and it documents the expected decision.
 #

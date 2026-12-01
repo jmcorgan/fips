@@ -90,7 +90,7 @@ local socket — the responder discards the query without replying.
 Where the index is unknown but a TUN is up (an application-supplied TUN,
 Windows, or a device name that did not resolve), the responder recognises
 a mesh query by address instead, in
-[`mesh_query`](../../src/ipv6tun/dns.rs). Every packet the node delivers
+[`mesh_query`](../../crates/fips/src/ipv6tun/dns.rs). Every packet the node delivers
 from the mesh into its TUN carries the remote node's `fd00::/8` address
 as source and the node's own mesh address as destination. On unix a
 query addressed to the node's mesh address from any other source is
@@ -100,7 +100,7 @@ addresses go unanswered on a non-loopback bind while a TUN is up. A local
 process sending from the node's own mesh address is always answered.
 
 The check is implemented in
-[`is_mesh_interface_query`](../../src/ipv6tun/dns.rs) and prevents two
+[`is_mesh_interface_query`](../../crates/fips/src/ipv6tun/dns.rs) and prevents two
 classes of misbehaviour: a peer asking the daemon to resolve `.fips`
 names on its behalf (which would let one node use another as an
 identity-cache priming proxy), and accidental query loops where a

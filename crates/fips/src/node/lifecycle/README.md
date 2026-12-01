@@ -1,0 +1,109 @@
+# crates/fips/src/node/lifecycle
+
+Bringing the node up and down, and the I/O that starts new links: `start`,
+`stop`, the graceful drain, the outbound dial, the discovery polls that
+feed the peering reconciler, and the control API's `connect` and
+`disconnect`. The module is `node::lifecycle`, declared `pub(crate)` in
+`../mod.rs`; most of what it adds are `impl Node` methods, several of them
+the crate's public API (`Node::start`, `Node::stop`,
+`Node::finish_shutdown`, `Node::update_peers`,
+`Node::adopt_established_traversal`).
+
+## The supervisor split
+
+What to bring up, what to tear down and in which order is decided by
+`SupervisorFsm` in `supervisor.rs`, a synchronous `step(Event) ->
+Vec<Action>` machine that reads no clock and performs no I/O. `mod.rs` is
+its driver: it performs each `SpawnChild` or `StopChild` the machine names
+and reports the result back as an `Event`. The machine's children are the
+substrate the node's health is judged against: each transport (by id), the
+encrypt and decrypt worker pools, Nostr rendezvous, mDNS, the TUN device
+and the DNS responder.
+
+- **Health.** When start-up's pending set empties, the machine resolves
+  health once: no transport up is `Failed` (fatal); at least one transport
+  up but a configured optional child failed or absent is `Degraded`;
+  everything configured up is `Full`. A child that was not configured never
+  counts, and worker-pool losses are `Degraded` at most. The machine
+  carries this fork to the driver as `Action::PublishState`; the other
+  transitions of the published `NodeState` (`Starting`, `Draining`,
+  `Stopping`, `Stopped`) are direct writes in the driver.
+- **Degraded is a level.** An interface-bound transport may come up
+  absent and bind later, or unbind and rebind at runtime;
+  `Event::ChildAbsent` and `Event::ChildPresent` move it in and out of a
+  reversible set, and health is recomputed on every transition in both
+  directions. An absent transport still counts as up, so a node that boots
+  before its interface waits rather than failing. There is no restart
+  action: rebinding belongs to the transport's own binder task.
+- **Shutdown.** `stop` tears down at once: it seeds the machine at
+  `Running` from the children observed present
+  (`reconstruct_supervised_up`) and executes the teardown plan
+  (`execute_teardown`: DNS, the shutdown `Disconnect` to every peer, Nostr,
+  mDNS, transports by ascending id, the packet channels, then TUN). The
+  graceful path is `enter_drain`, called by the receive loop when its
+  shutdown signal fires: it publishes `Draining`, broadcasts one
+  `Disconnect`, and clears the peering retry schedule; the receive loop
+  owns the bounded wait, and `finish_shutdown` then runs the same teardown
+  without broadcasting again.
+- **Outside the child set.** The netmon detector (`../netmon/`) is
+  spawned after bring-up and aborted at teardown, like the runtime
+  child-liveness monitor, and is not a `Child`: its death slows recovery
+  without making the node unhealthy, so it has no place in the start plan,
+  the teardown order or the health policy.
+
+## Files
+
+- `mod.rs`: the driver. `start` (channels, transports, the supervised
+  bring-up, the netmon detector), `stop`, `enter_drain`, `finish_shutdown`
+  and `execute_teardown`; `drain_transport_presence`, which turns
+  interface presence edges into machine events; the outbound dial
+  (`initiate_peer_connections`, `initiate_peer_connection`,
+  `initiate_connection` and `initiate_connection_from`, which starts an
+  identified connection-oriented dial through `open_dial` in
+  `../dataplane/establish.rs` and sends an identified connectionless
+  dial's msg1 with `send_dial`; `poll_pending_connects`, which finishes a
+  connection-oriented dial once its connect resolves, with `send_dial` for
+  an identified leg and `start_handshake` for an anonymous one; and
+  `start_handshake`, the inline dial of anonymous discovery, whose
+  identity is learned from the XX msg2); the gate an anonymous beacon
+  meets before it is dialled (`beacon_link_busy`, `beacon_peer`); the
+  discovery polls the receive loop's tick calls
+  (`poll_transport_discovery`, `poll_nostr_rendezvous`,
+  `poll_lan_rendezvous`, the overlay sweep), each of which builds the
+  reconciler's inputs and carries out its `PeeringAction`s; the input
+  builders (`build_peering_policy`, `observe_peering`,
+  `build_peering_budget`) and the limit constants they use;
+  `update_peers`; `api_connect` and `api_disconnect`; and
+  `adopt_established_traversal`, the hand-over of a hole-punched UDP path
+  (`../handoff.rs`).
+- `supervisor.rs`: `SupervisorFsm` with its `Child`, `Event`, `Action`,
+  `Health`, `FailReason` and `SupState`, and `Supervisor`, the node's
+  `supervisor` field: the published `NodeState`, the runtime handles of
+  every child (packet channel, IPv6 adapter handles and host link, Nostr
+  and LAN rendezvous, worker pools, netmon receiver and task) and the
+  machine. Its module doc describes the bring-up and teardown order, the
+  bounded drain, the health policy and interface presence. Its tests are an
+  inline `mod tests` block driving synthetic event sequences.
+- `workers.rs`: what a crypto worker pool that started short, or lost
+  workers since, means for the node. `pool_start` keeps a pool with any
+  live worker and reports its child up only if every worker started;
+  `poll_worker_liveness`, run on the tick, reports each further loss as
+  the child exiting. Nothing restarts a worker. Unix only in effect: off
+  Unix the pools are never started. Its tests are an inline block.
+
+The peering decisions the discovery polls feed are in `../peering/`; the
+receive loop that calls the polls on its tick is `../dataplane/rx_loop.rs`.
+Node-level tests of this level's behaviour are in `../tests/`, among them
+`update_peers.rs` (the runtime peer list), `bootstrap.rs` (the traversal
+hand-over) and `unit.rs`.
+
+## Rules for this level
+
+- The machine authors the order of every spawn and teardown; the driver
+  does not reorder children itself. The drain and the immediate stop share
+  one teardown author, so the order is defined once.
+- The machine stays sans-IO: time and outcomes enter only as `Event`s.
+- A subsystem whose death should not change node health does not become a
+  `Child`.
+- New unit tests go in a separate test file, not in a further inline
+  block.

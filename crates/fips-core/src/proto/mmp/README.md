@@ -1,0 +1,48 @@
+# crates/fips-core/src/proto/mmp
+
+The metrics protocol: per-link and per-session measurements (loss,
+round-trip time, jitter, path MTU, delivery evidence), the reports
+peers exchange, and the decisions about when to report, when a link is
+alive and when to send a heartbeat. The fips-mesh crate's MMP handlers send
+and receive the reports and hold the configuration.
+
+## Files
+
+- `mod.rs`: declares the files, re-exports their public items and
+  defines `MmpMode`, which the node configuration names.
+- `core.rs`: the plain-data snapshots the shell builds
+  (`PeerLivenessSnapshot`, `LinkReportSnapshot`,
+  `SessionReportSnapshot`), `SendResult` (the outcome of a session-report
+  send, which the shell feeds back to `Mmp::plan_backoff`), `MmpAction`
+  and `BackoffUpdate`, and the `plan_*` decisions on `Mmp` over them.
+- `state.rs`: `Mmp`, the reporting anchor, and the per-peer and
+  per-session aggregates. Under `test` or the `test-hooks` feature, a
+  link state's `fresh_diff` and `dirtied`, which a test uses to say what a
+  reset carries; each type the aggregate holds compares and dirties its own
+  fields in its own file, naming every one.
+- `sender.rs`, `receiver.rs`, `metrics.rs`, `path_mtu.rs`: the sender,
+  receiver, derived-metrics and path-MTU state machines.
+- `delivery.rs`: whether a sent announce was delivered, inferred from
+  the peer's receiver reports, and the bounded resends that follow.
+- `algorithms.rs`: the estimators (jitter, smoothed RTT, dual EWMA,
+  one-way-delay trend, ETX).
+- `limits.rs`: tuning constants, including the smallest path MTU the
+  node will act on.
+- `wire.rs`: the link-layer and session-layer report codecs.
+- `tests/`: the unit tests; its README describes it.
+
+## Invariants
+
+- **Time is a `u64` millisecond argument** in every state machine here.
+- **Reports are untrusted.** A peer's report can lower a path MTU or
+  claim loss; `limits.rs` sets how far such a claim is believed.
+- **`MmpMode` spelling is configuration.** Its serde names (`full`,
+  `lightweight`, `minimal`) are what operators write in the node
+  configuration, so they do not change.
+- **The report formats are wire format** and do not change on the
+  deployed lines.
+- **The receiver counts every frame and samples only some.** Packet,
+  byte, reorder, loss and ECN counts take every frame of the link;
+  jitter, the one-way-delay trend and the timestamp echo take only a
+  frame the caller marks sampled, which on a link of several paths is
+  one that arrived on the peer's active path.

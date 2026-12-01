@@ -1,0 +1,253 @@
+[package]
+# Published on crates.io as `fips-mesh`, since `fips` there is an unrelated
+# crate. Only the package name differs: the library is still `fips` (see
+# [lib]), every binary keeps its name, and the Debian package is pinned to
+# `fips` in [package.metadata.deb], so no installed file or artifact changes.
+# The version and the shared metadata are the workspace's, in the top-level
+# Cargo.toml, where release version bumps are made.
+name = "fips-mesh"
+version.workspace = true
+edition.workspace = true
+description = "A distributed, decentralized network routing protocol for mesh nodes connecting over arbitrary transports"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["mesh", "p2p", "decentralized", "overlay-network", "nostr"]
+categories = ["network-programming", "command-line-utilities", "cryptography"]
+# What the published crate carries: the source and what builds and tests it.
+# Docs, CI, packaging and the test harness stay in the repository. Patterns are
+# anchored with `/`, since a bare name matches at any depth. The top-level
+# README is packaged through `readme` above, and this directory's own README,
+# which describes the crate for developers, is left out so it cannot replace
+# it. LICENSE is a link to the top-level file, packaged as its contents.
+include = [
+    "/src/**",
+    "/build.rs",
+    "/benches/**",
+    "/Info.plist",
+    "/LICENSE",
+]
+
+[lib]
+name = "fips"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Tick-body profiler (`crates/fips/src/instr`). Off by default: enabling it edits 26 call
+# sites in the rx loop's hot tick arm, and only a compile-time gate makes the
+# default build's neutrality a property of the generated code rather than of a
+# runtime check. Build with `--features profiling` for a measurement run.
+profiling = []
+# Test-only configuration keys (`node.cache.test_coord_ttl_secs`). Only the
+# integration test images' build enables it, under `[profile.integration]`
+# in the top-level Cargo.toml; no package build may. A build without it ignores those keys with a
+# warning.
+test-overrides = []
+# The real-node settlement explorer's walks
+# (`crates/fips/src/node/tests/settle/explore/`: the property and
+# decrypt-worker tests in `oracle.rs`, the reach and walk-bound tests in
+# `explore.rs`, and the shared schedules in `parity.rs`). Off by default, so
+# no GitHub workflow and no tier 1 run executes them; `testing/ci-local.sh`
+# turns it on at tiers 2 and 3, the internal builder's trunk-tip, landing
+# and nightly runs, and with `--explorers`, as does any `cargo test
+# --features explorers`.
+# The --all-features clippy pass lints the code it gates. Next builds no
+# real-node explorer (the module is under `#[cfg(any())]` in
+# `crates/fips/src/node/tests/settle/mod.rs`), so on next this feature
+# compiles no test and no tier of `testing/ci-local.sh` turns it on.
+explorers = []
+# The mutation lane's node switches (`fips_core::faults`, read from
+# `FIPS_NODE_FAULTS`) in a binary, for a chaos image that puts back a break so
+# the chaos assertions can be seen to red. Only that image's build enables it;
+# no package build and no integration build may. Without it every
+# `node_fault!` site is the literal `false`. A build with it logs
+# `Test hooks compiled in` when the node starts.
+test-hooks = ["fips-core/test-hooks"]
+
+[dependencies]
+ratatui = "0.30"
+secp256k1 = { workspace = true, default-features = true, features = ["rand", "global-context"] }
+# `zeroize` clears the SHA-256 and HMAC states on drop. The one fips-mesh code that
+# hashes a secret is the Tor control client's SAFECOOKIE exchange
+# (`transport::tor::control`), which keys an HMAC with the cookie. `fips-core`
+# enables both features too, so they are on in every fips-mesh build.
+sha2 = { workspace = true, default-features = true, features = ["zeroize"] }
+hmac = { workspace = true, default-features = true, features = ["zeroize"] }
+ring = { workspace = true, default-features = true }
+zeroize = { workspace = true, default-features = true, features = ["zeroize_derive"] }
+rand.workspace = true
+crossbeam-channel = "0.5"
+thiserror = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json.workspace = true
+serde_yaml.workspace = true
+dirs = "6.0"
+hex = { workspace = true, default-features = true }
+clap = { version = "4.6", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt", "macros", "signal", "sync", "net", "time", "process", "io-util"] }
+futures = "0.3"
+simple-dns = "0.11.2"
+# 0.20 picks up socket-pktinfo 0.4.1, the first release that builds on
+# FreeBSD (IP_RECVDSTADDR/IP_RECVIF instead of Linux-style IP_PKTINFO).
+mdns-sd = "0.20"
+# Interface addresses with their prefix lengths, on Linux, macOS, FreeBSD and
+# Windows. `link-local` keeps 169.254.0.0/16 and fe80::/10 addresses in the
+# read; without it a link-local LAN peer would be judged off-link.
+if-addrs = { version = "0.15", features = ["link-local"] }
+socket2 = { version = "0.6.2", features = ["all"] }
+tokio-socks = "0.5"
+portable-atomic = { version = "1", features = ["std"] }
+
+# The minimums are the releases tested: nostr-sdk 0.45 patch releases changed
+# its API (the client builder's fields), and 0.45.0 to 0.45.5 are yanked.
+nostr = { version = "0.45.7", features = ["std", "nip44"] }
+nostr-sdk = "0.45.6"
+arc-swap = "1"
+fips-core = { workspace = true, features = ["ring"] }
+
+[target.'cfg(unix)'.dependencies]
+tun = { version = "0.8.7", features = ["async"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rtnetlink = "0.21.0"
+rustables = "0.8.7"
+procfs = { version = "0.18", default-features = false }
+# Conntrack dump for kernels without /proc/net/nf_conntrack. 0.3 is the
+# release on netlink-packet-core 0.8, the version rtnetlink 0.21 uses.
+netlink-packet-netfilter = "0.3"
+netlink-packet-core = "0.8"
+netlink-sys = "0.8"
+
+# bluer/BlueZ needs glibc — see build.rs `bluer_available` cfg gate.
+[target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
+bluer = { version = "0.17", features = ["bluetoothd", "l2cap"] }
+
+# CoreBluetooth BLE backend (crates/fips/src/transport/ble/io_macos).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSStream", "NSString", "NSUUID", "NSValue"] }
+objc2-core-bluetooth = "0.3"
+dispatch2 = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+wintun = "0.5"
+windows-service = "0.8.1"
+# For WSAIoctl(SIO_UDP_CONNRESET) on the UDP socket, and IP Helper for the TUN
+# adapter's address, MTU and route. The version socket2 and tokio already pull
+# in, so the lock file gains no package.
+windows-sys = { version = "0.61", features = [
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_System_IO",
+] }
+
+[package.metadata.deb]
+# cargo-deb otherwise names the package after the crate, `fips-mesh`.
+name = "fips"
+maintainer = "Johnathan Corgan <johnathan@corganlabs.com>"
+copyright = "2026 Johnathan Corgan"
+license-file = ["../../LICENSE", "0"]
+section = "net"
+priority = "optional"
+# "$auto" runs dpkg-shlibdeps over each packaged binary and derives the real
+# dependencies, including the libc6 version floor. Written by hand this field
+# said only "libc6", which no glibc fails to satisfy, so a package whose
+# binaries needed 2.39 installed happily on a system with 2.35 and the daemon
+# then could not start. Deriving it also picks up a libdbus floor the hand
+# written list lacked, and re-derives per architecture, which matters because
+# arm64 links libdbus in all four binaries where amd64 links it in one.
+# libgcc-s1 is written by hand beside "$auto" because cargo-deb removes every
+# libgcc entry from what it derives, on the grounds that every system has one.
+# testing/check-deb-depends.sh runs dpkg-shlibdeps on every build and fails if
+# this floor differs from the derived one, so it cannot fall behind or run
+# ahead of what the binaries need.
+# systemd stays by hand: nothing links it, so nothing can derive it.
+depends = "$auto, libgcc-s1 (>= 4.2), systemd"
+# nftables is recommended, not required: only the opt-in fips-firewall.service runs nft.
+recommends = "bluez, nftables"
+extended-description = """\
+FIPS is a distributed, decentralized network routing protocol for mesh \
+nodes connecting over arbitrary transports including UDP, TCP, Ethernet, \
+Tor, and Bluetooth (BLE). It provides encrypted peer-to-peer connectivity \
+with automatic key management, TUN-based virtual networking, and .fips DNS \
+resolution."""
+# The packaging, docs and licence paths are relative to this directory. The
+# `target/release/` paths are not: cargo-deb reads them from the workspace's
+# target directory, and maps them to target/<triple>/release under --target.
+maintainer-scripts = "../../packaging/debian/"
+assets = [
+    ["target/release/fips", "/usr/bin/", "755"],
+    ["target/release/fipsctl", "/usr/bin/", "755"],
+    ["target/release/fipstop", "/usr/bin/", "755"],
+    ["../../packaging/common/fips.yaml", "/usr/share/fips/fips.yaml.example", "644"],
+    ["../../packaging/common/hosts", "/etc/fips/hosts", "644"],
+    ["../../packaging/common/fips.nft", "/etc/fips/fips.nft", "644"],
+    ["../../packaging/debian/fips.service", "/lib/systemd/system/fips.service", "644"],
+    ["../../packaging/debian/fips-dns.service", "/lib/systemd/system/fips-dns.service", "644"],
+    ["../../packaging/debian/fips-firewall.service", "/lib/systemd/system/fips-firewall.service", "644"],
+    ["../../packaging/common/fips-dns-setup", "/usr/lib/fips/fips-dns-setup", "755"],
+    ["../../packaging/common/fips-dns-teardown", "/usr/lib/fips/fips-dns-teardown", "755"],
+    ["../../packaging/debian/fips.tmpfiles", "/usr/lib/tmpfiles.d/fips.conf", "644"],
+    ["target/release/fips-gateway", "/usr/bin/", "755"],
+    ["../../packaging/debian/fips-gateway.service", "/lib/systemd/system/fips-gateway.service", "644"],
+    ["../../docs/design/fips-security.md", "/usr/share/doc/fips/fips-security.md", "644"],
+]
+conf-files = ["/etc/fips/hosts", "/etc/fips/fips.nft"]
+
+[dev-dependencies]
+# The protocol modules' test hooks, which this crate's tests call. Enabled
+# here, so they are compiled into a build that includes tests, examples or
+# benches, where dev-dependency features apply. The one other route is this
+# crate's own `test-hooks` feature, for the chaos break image; a plain build,
+# release or not, has neither.
+fips-core = { workspace = true, features = ["test-hooks"] }
+tempfile = "3.15"
+criterion = { version = "0.8.2", features = ["html_reports"] }
+tokio = { version = "1", features = ["test-util"] }
+# nostr-sdk's in-process relay, for the relay adapter's tests
+# (crates/fips/src/nostr/tests/relay.rs). A dev-dependency feature, so no package or
+# release build carries it.
+nostr-sdk = { version = "0.45.6", features = ["local-relay"] }
+
+[[bin]]
+name = "fips"
+path = "src/bin/fips.rs"
+
+[[bin]]
+name = "fipsctl"
+path = "src/bin/fipsctl.rs"
+
+[[bin]]
+name = "fips-gateway"
+path = "src/bin/fips-gateway.rs"
+
+[[bin]]
+name = "fipstop"
+path = "src/bin/fipstop/main.rs"
+
+[[bench]]
+name = "routing_next_hop"
+path = "benches/routing_next_hop.rs"
+harness = false
+
+[[bench]]
+name = "transport_addr_clone"
+path = "benches/transport_addr_clone.rs"
+harness = false
+
+[[bench]]
+name = "coord_cache"
+path = "benches/coord_cache.rs"
+harness = false
+
+[[bench]]
+name = "noise_aead"
+path = "benches/noise_aead.rs"
+harness = false

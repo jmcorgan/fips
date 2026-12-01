@@ -6,7 +6,7 @@ script that shows the tests named for each break react to it. A test that
 no break turns red is not coverage; this directory is where the break is
 written down and run.
 
-Every break is a switch: a variant of `Fault` in `core/src/faults.rs`,
+Every break is a switch: a variant of `Fault` in `crates/fips-core/src/faults.rs`,
 one list for both crates, written in the code behind `node_fault!(Name)`;
 in a normal or release build that condition is the literal `false`, so the
 branch compiles away. A test process turns it on with
@@ -88,7 +88,7 @@ from `BLE_ONLY` reds on a host without BLE, the loud direction.
 
 ## Lines whose test is a root explorer
 
-The root crate's explorer walks (`node::tests::settle::explore::oracle::`
+The fips-mesh crate's explorer walks (`node::tests::settle::explore::oracle::`
 and `::parity::`) compile only with its `explorers` feature, which no
 GitHub workflow and no tier 1 run turns on. Without
 `FIPS_MUTATION_EXPLORERS=1` the lane
@@ -99,8 +99,8 @@ its module's file, so a misspelled or renamed name is a miss in every
 build. The lane then prints the switches left with no line to run: as of
 this change `MoveSkipsWorkerOffer` and `WorldSkipsWorkerWait`, which only
 explorer lines show red, so neither the plain lane nor GitHub's mutation
-job shows them. With `FIPS_MUTATION_EXPLORERS=1` the lane builds the root
-crate's library tests with the feature and every line must resolve and
+job shows them. With `FIPS_MUTATION_EXPLORERS=1` the lane builds
+fips-mesh's library tests with the feature and every line must resolve and
 run.
 
 `FIPS_MUTATION_EXPLORERS=only` builds with the feature and runs those lines
@@ -118,10 +118,10 @@ lines, so the two stages together run every line once.
 
 Next builds no real-node explorer: its handshake is XX and the explorer is
 written for master's IK, so the module is under `#[cfg(any())]`
-(`src/node/tests/settle/explore/README.md`). Its manifest therefore has no
-line whose test is a root explorer, the lane skips nothing, and no switch
-is left without a line to run (`WorldSkipsWorkerWait` does not exist
-here). `--explorers` is refused and no tier runs the walks (`ROOT_EXPLORER`
+(`crates/fips/src/node/tests/settle/explore/README.md`). Its manifest therefore
+has no line whose test is a root explorer, the lane skips nothing, and no switch
+is left without a line to run (`WorldSkipsWorkerWait` does not exist here).
+`--explorers` is refused and no tier runs the walks (`ROOT_EXPLORER`
 in `testing/ci-local.sh`), so there is no `mutations-explorers` stage on
 next. `FIPS_MUTATION_EXPLORERS=only`
 run by hand here exits 1 before building, since no line is an explorer

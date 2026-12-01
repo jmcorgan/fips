@@ -11,7 +11,7 @@
 # its log must show "advert: peer cached" for every seeded key, and it must
 # not panic.
 #
-# This guards the order in which NostrRendezvous::start (src/nostr/runtime.rs)
+# This guards the order in which NostrRendezvous::start (crates/fips/src/nostr/runtime.rs)
 # starts the pump, the task that owns the advert cache: the relay pool's
 # notification receiver is taken before the pump can send the advert REQ.
 # Taken after it, the replay is dropped, and with no configured peers nothing
@@ -58,12 +58,12 @@ RELAY_CONTAINER="fips-nat-relay${FIPS_CI_NAME_SUFFIX:-}"
 SEED_COUNT=8
 WINDOW_SECS=10
 
-# The advert identifier is ADVERT_IDENTIFIER in src/nostr/machine/types.rs, duplicated
+# The advert identifier is ADVERT_IDENTIFIER in crates/fips/src/nostr/machine/types.rs, duplicated
 # here rather than derived: the node subscribes by it and refuses an advert
 # whose content carries another. `next` uses `fips-overlay-v1-next`, which is
 # the one line that differs between the branches' copies of this script.
 ADVERT_IDENTIFIER="fips-overlay-v1-next"
-# The kind is ADVERT_KIND in src/nostr/machine/types.rs.
+# The kind is ADVERT_KIND in crates/fips/src/nostr/machine/types.rs.
 ADVERT_KIND=37195
 # The `app` generate-configs.sh gives the lab's nodes; a seeded advert's
 # `protocol` tag must equal it.
@@ -209,7 +209,7 @@ run_test() {
         dump_diagnostics
         return 1
     fi
-    # The node logs a peer by short_npub (src/nostr/runtime.rs):
+    # The node logs a peer by short_npub (crates/fips/src/nostr/runtime.rs):
     # npub1 + the first four and last four characters after it.
     local -a seeded=()
     local npub

@@ -1,6 +1,6 @@
 # The mutation lane's manifest: one line per test, tab-separated.
 #   <break> <red|pass> <crate> <test path> [<anchor>]
-# <break> is a switch, a variant of `Fault` in core/src/faults.rs; a
+# <break> is a switch, a variant of `Fault` in crates/fips-core/src/faults.rs; a
 # break's lines are consecutive. A red line with no anchor needs the test's
 # own `defect:` assertion; an anchor (a substring of the first panic message
 # line, or the file:line the panic must be at) is for a test that predates
@@ -40,8 +40,8 @@ ForgetDialOnRefusedMsg2	red	fips-mesh	node::tests::settle::bounds::a_pending_dia
 ForgetDialOnRefusedMsg2	red	fips-mesh	node::tests::settle::bounds::a_pending_dial_keeps_its_attempt_and_bounded_state_through_replayed_msg2s
 OutputsBeforeInstall	red	fips-mesh	node::tests::decrypt_replay::a_promoted_session_reaches_the_decrypt_workers_with_the_peers_total
 MoveSkipsWorkerOffer	red	fips-mesh	node::tests::decrypt_replay::a_move_offers_the_session_it_moves_to_to_the_decrypt_workers
-YieldKeepsOwnAttempt	red	fips-core	proto::rekey::tests::fsp::every_xk_final_cell_takes_its_rows_action	core/src/proto/rekey/tests/fsp.rs:373
-YieldKeepsOwnAttempt	red	fips-core	proto::rekey::tests::fsp::late_first_handshake_setup_copy_never_moves_the_smaller_node_off_its_confirmed_epoch	core/src/proto/rekey/tests/fsp.rs:1497
+YieldKeepsOwnAttempt	red	fips-core	proto::rekey::tests::fsp::every_xk_final_cell_takes_its_rows_action	crates/fips-core/src/proto/rekey/tests/fsp.rs:373
+YieldKeepsOwnAttempt	red	fips-core	proto::rekey::tests::fsp::late_first_handshake_setup_copy_never_moves_the_smaller_node_off_its_confirmed_epoch	crates/fips-core/src/proto/rekey/tests/fsp.rs:1497
 YieldKeepsOwnAttempt	red	fips-core	proto::rekey::tests::sim::crossing_runs_converge_with_only_the_tie_break_outcomes	reported FinalNoAttempt
 YieldKeepsOwnAttempt	red	fips-core	proto::rekey::tests::sim::clean_runs_rotate_on_cadence_with_no_reject_abandon_revert_or_assumed_cutover	reported FinalNoAttempt
 YieldKeepsOwnAttempt	red	fips-mesh	node::tests::session::simultaneous_initiation_converges_with_no_rekey_armed	no setup may reach an established end
@@ -120,7 +120,7 @@ ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_show
 ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_routing_snapshot_holds_a_fresh_cache_entry_unexpired
 ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_pending_lookups_times_as_unix_milliseconds
 ShownOnMonoScale	red	fips-mesh	node::tests::route_clock::the_control_socket_shows_a_native_flows_age_from_a_unix_millisecond_stamp
-# Transport lifecycle rules (src/transport/tests/conformance and the BLE node tests).
+# Transport lifecycle rules (crates/fips/src/transport/tests/conformance and the BLE node tests).
 DrainAbortsAtOnce	red	fips-mesh	transport::conformance::tcp::a_frame_queued_just_before_a_close_reaches_the_peer	defect: a frame queued just before a close never reached the peer
 DrainAbortsAtOnce	red	fips-mesh	transport::conformance::tor::a_frame_queued_just_before_a_close_reaches_the_peer	defect: a frame queued just before a close never reached the peer
 DrainAbortsAtOnce	red	fips-mesh	transport::conformance::nym::a_frame_queued_just_before_a_close_reaches_the_peer	defect: a frame queued just before a close never reached the peer
@@ -377,7 +377,7 @@ MemoryNeverDropped	red	fips-core	proto::settle::gates::tests::gate_memory_holds_
 UnsentStaysDue	red	fips-core	proto::settle::table::tests::an_unsent_dial_resend_is_tried_again_at_the_next_tick_and_not_before
 UnsentStaysDue	red	fips-core	proto::settle::table::tests::a_failed_dial_resend_is_due_at_the_next_poll_whatever_its_instant	not one tick on
 UnsentDueAtWake	red	fips-core	proto::settle::table::tests::a_failed_dial_resend_is_due_at_the_next_poll_whatever_its_instant	does not try it again
-UnsentDueAtWake	red	fips-mesh	node::tests::udp_dns::manual_connect_to_a_hostname_whose_lookup_outlasts_the_cold_wait_sends_msg1_when_the_lookup_completes	src/node/tests/udp_dns.rs:171
+UnsentDueAtWake	red	fips-mesh	node::tests::udp_dns::manual_connect_to_a_hostname_whose_lookup_outlasts_the_cold_wait_sends_msg1_when_the_lookup_completes	crates/fips/src/node/tests/udp_dns.rs:171
 UnsentPastCap	red	fips-core	proto::settle::table::tests::a_send_failure_after_a_dials_last_resend_asks_for_no_more
 BackoffDoubles	red	fips-core	proto::settle::legs::tests::a_configured_multiplier_spaces_the_resends_as_the_node_truncates_them
 BackoffDoubles	red	fips-mesh	node::tests::discovery_msg1_cap::a_configured_peer_dialled_at_an_mdns_address_keeps_the_configured_resend_count	so the discovery cap reached a configured dial
@@ -402,9 +402,9 @@ CapNotCounted	red	fips-core	proto::settle::table::tests::a_msg1_from_a_new_ident
 CapNotCounted	red	fips-core	proto::settle::table::tests::an_answer_sent_to_a_new_identity_once_the_peer_cap_filled_is_not_installed
 CapNotCounted	red	fips-core	proto::settle::table::tests::a_dial_completing_to_a_new_identity_at_the_peer_cap_is_not_installed
 CapNotCounted	red	fips-core	proto::settle::table::tests::a_replacement_for_an_identity_not_held_at_the_peer_cap_is_refused_before_any_answer
-OutboundGated	red	fips-core	proto::settle::gates::tests::an_own_msg2_restart_goes_through_the_gate_and_is_accepted_inside_its_floors	core/src/proto/settle/tests/gates.rs:154
-IntervalTen	red	fips-core	proto::settle::gates::tests::the_default_intervals_are_the_frcs	core/src/proto/settle/tests/gates.rs:438
-# The XX flow of the settlement core (core/src/proto/fmp/flow): each switch
+OutboundGated	red	fips-core	proto::settle::gates::tests::an_own_msg2_restart_goes_through_the_gate_and_is_accepted_inside_its_floors	crates/fips-core/src/proto/settle/tests/gates.rs:154
+IntervalTen	red	fips-core	proto::settle::gates::tests::the_default_intervals_are_the_frcs	crates/fips-core/src/proto/settle/tests/gates.rs:438
+# The XX flow of the settlement core (crates/fips-core/src/proto/fmp/flow): each switch
 # is read there as xx_fault!(X) || node_fault!(X), and its core tests red
 # through the node half until a root test reaches the site.
 AnonLegNamed	red	fips-core	proto::fmp::flow::tests::msg1::an_anonymous_answer_installs_nothing_at_its_send_and_waits_for_its_msg3_after_the_peer_at_its_source_is_gone
@@ -432,7 +432,7 @@ Msg3RestartUngated	red	fips-mesh	node::tests::settle::table::replace::a_restart_
 Msg3RestartUngated	red	fips-mesh	node::tests::settle::table::replace::a_restart_msg3_replaces_the_peer_as_the_table_says_with_multipath_on
 Msg3RestartUngated	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_let_a_restart_replace_a_peering_heard_just_now
 MismatchClaimTearsDown	red	fips-core	proto::fmp::flow::tests::msg3::a_msg3_claiming_a_session_not_held_repeats_the_stored_msg2_and_leaves_the_peer
-MismatchClaimTearsDown	red	fips-mesh	node::tests::handshake_lines::repeated_duplicate_handshakes_log_three_resend_lines_then_one_suppression_notice	src/node/tests/handshake_lines.rs:106
+MismatchClaimTearsDown	red	fips-mesh	node::tests::handshake_lines::repeated_duplicate_handshakes_log_three_resend_lines_then_one_suppression_notice	crates/fips/src/node/tests/handshake_lines.rs:106
 MatchesReadAsCross	red	fips-core	proto::fmp::flow::tests::msg3::a_msg3_claiming_the_session_held_hands_the_leg_and_its_lease_to_the_peers_rekey
 MatchesReadAsCross	red	fips-mesh	node::tests::handshake::test_msg3_rekey_respond_disposes_leg_machine	rekey-responder arm stores the pending session
 SilentRefusalAnyEpoch	red	fips-core	proto::fmp::flow::tests::msg3::a_silent_identitys_msg3_is_refused_at_the_epoch_it_counted_and_promoted_at_another

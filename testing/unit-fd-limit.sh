@@ -10,7 +10,7 @@
 # needs far more descriptors than the rest, reds everywhere rather than only
 # on the host whose limit happens to be lowest. Under `cargo test` a test
 # binary runs as many tests at once as it has test threads (RUST_TEST_THREADS,
-# or else the CPU count), and the root lib suite's peak still grows by a few
+# or else the CPU count), and fips-mesh's lib suite's peak still grows by a few
 # descriptors per test thread once its settlement explorer's walks are held
 # to a fixed number per process. 512 holds that suite with room to spare up to
 # 48 test threads; past 48 the limit grows by 8 per thread, about twice the

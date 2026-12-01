@@ -7,7 +7,7 @@
 # peer, at the other's address on this bridge, is the receive path working end
 # to end.
 #
-# This is the coverage the unit tests in src/mdns/tests.rs cannot give. Their
+# This is the coverage the unit tests in crates/fips/src/mdns/tests.rs cannot give. Their
 # positive test needs two mDNS daemons in one process, which multicast
 # loopback does not support reliably, so it is #[ignore]d; the two that run
 # assert only that something was NOT seen, and would pass with the receive
@@ -88,7 +88,8 @@ resolve_image() {
     fi
     # A stale daemon would give a verdict about code that is not the tree's.
     local newer
-    newer="$(find "$REPO_ROOT/src" "$REPO_ROOT/core" "$REPO_ROOT/Cargo.toml" -newer "$bin/fips" -print -quit 2>/dev/null)"
+    newer="$(find "$REPO_ROOT/crates/fips/src" "$REPO_ROOT/crates/fips/Cargo.toml" \
+        "$REPO_ROOT/crates/fips-core" "$REPO_ROOT/Cargo.toml" -newer "$bin/fips" -print -quit 2>/dev/null)"
     if [[ -n "$newer" ]]; then
         echo "target/release/fips is older than $newer; rebuild: cargo build --release" >&2
         return 1

@@ -491,6 +491,15 @@ with v0.5.x or earlier peers.
 
 ### Changed
 
+- The source tree is now a Cargo workspace: `fips-mesh` is in `crates/fips`
+  and `fips-core` in `crates/fips-core`, under a virtual top-level
+  `Cargo.toml`. Building and testing from the top of a checkout work as
+  before, and the binaries still land in `target/`. A path dependency on a
+  local checkout now names the checkout's `crates/fips` directory, as in
+  `fips = { package = "fips-mesh", path = "../fips/crates/fips" }`, and
+  `cargo install --path` takes `crates/fips` rather than the top level.
+  Installed packages are unchanged.
+
 - Multipath is on by default (`node.path.enabled: true`). A node with two
   paths to a peer that also has it keeps both and moves between them. Set
   `node.path.enabled: false` to keep every link on one path. Such a node
@@ -857,7 +866,7 @@ with v0.5.x or earlier peers.
   declined to abort anything.
 
 - Rekey timer jitter is enabled on next's XX FMP rekey path
-  (`REKEY_JITTER_SECS = 15` at `src/node/mod.rs`), matching the
+  (`REKEY_JITTER_SECS = 15` at `crates/fips/src/node/mod.rs`), matching the
   IK-line behavior on maint/master. It had been temporarily set to
   `0` on next because variable-interval rekeys exposed three XX
   rekey-path defects that left the two endpoints on divergent Noise
@@ -2330,6 +2339,15 @@ with v0.5.x or earlier peers.
 
 #### Routing and discovery
 
+- The LAN mDNS advert now lists only the address families the advertised
+  UDP socket receives: IPv4 for an IPv4 bind, IPv6 for a `[::]` bind with
+  `IPV6_V6ONLY` set (the default under `net.ipv6.bindv6only=1`, as on
+  FreeBSD and many OpenWrt builds), and both for a dual-stack `[::]` bind.
+  Before, it listed every interface address, so a peer could dial an
+  address the node never answers on and rotate through them before
+  resolving again. `LanRendezvous::start` is unchanged; the new
+  `LanRendezvous::start_with_families` and `AdvertFamilies::of_socket`
+  take the families.
 - When no peer with a round-trip measurement reaches the smallest visible
   root, a node now adopts that root through an unmeasured peer, and on
   losing its parent it takes such a peer rather than making itself root.

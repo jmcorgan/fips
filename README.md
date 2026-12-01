@@ -328,30 +328,34 @@ and [testing/README.md](testing/README.md).
   container over a WireGuard tunnel. Only traffic destined for
   `fd00::/8` transits the sidecar; regular internet traffic
   continues to use the host network.
-- **[examples/native-echo.rs](examples/native-echo.rs)** and
-  **[examples/native-surface.rs](examples/native-surface.rs)**: two
+- **[crates/fips/examples/native-echo.rs](crates/fips/examples/native-echo.rs)** and
+  **[crates/fips/examples/native-surface.rs](crates/fips/examples/native-surface.rs)**: two
   programs on the native datagram API, built as cargo example targets
   (`cargo build --release --examples`); they run on Linux and FreeBSD.
   `native-echo` is an echo server and the reference client;
   `native-surface` asserts every public item of the client against a
-  running daemon. See [examples/README.md](examples/README.md).
+  running daemon. See
+  [crates/fips/examples/README.md](crates/fips/examples/README.md).
 
 ## Project structure
 
 ```text
-src/          Root package (fips-mesh, lib fips): library + fips, fipsctl,
-              fipstop, fips-gateway binaries
-core/         fips-core: the no_std protocol core, a workspace member the
-              root library builds on (not published)
-benches/      Criterion micro-benchmarks for the root library
-docs/         Documentation: tutorials, how-to, reference, design
-packaging/    Debian, RPM, AUR, systemd tarball, OpenWrt ipk/apk,
-              macOS .pkg, FreeBSD .pkg, pfSense .pkg, Windows ZIP,
-              NixOS module
-examples/     Native datagram API programs and deployment examples
-              (Nostr relay, mixnet Nostr relay, K8s sidecar,
-              macOS WireGuard)
-testing/      Docker-based integration test harnesses + chaos simulation
+Cargo.toml          The workspace: shared version, metadata, dependencies
+                    and build profiles
+crates/fips/        fips-mesh (lib fips): library + fips, fipsctl, fipstop,
+                    fips-gateway binaries, benchmarks, native API examples
+crates/fips-core/   fips-core: the no_std protocol core fips-mesh builds on
+                    (not published)
+crates/repo-checks/ fips-repo-checks: checks on the repository as a whole,
+                    run as unit tests (never published)
+docs/               Documentation: tutorials, how-to, reference, design
+packaging/          Debian, RPM, AUR, systemd tarball, OpenWrt ipk/apk,
+                    macOS .pkg, FreeBSD .pkg, pfSense .pkg, Windows ZIP,
+                    NixOS module
+examples/           Deployment examples (Nostr relay, mixnet Nostr relay,
+                    K8s sidecar, macOS WireGuard)
+testing/            Docker-based integration test harnesses + chaos
+                    simulation
 ```
 
 ## Status & roadmap

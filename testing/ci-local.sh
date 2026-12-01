@@ -19,7 +19,7 @@
 #                             .deb built at the start of the build stage
 #                             (deb-build, to deploy/), the core's slow
 #                             suites, the mutation lane, the musl unit tests,
-#                             the root crate's explorers, the real-node
+#                             fips-mesh's explorers, the real-node
 #                             walks (root-explorers), with the mutation
 #                             lane's explorer lines (mutations-explorers),
 #                             on a tree that builds them, which next does
@@ -83,7 +83,7 @@
 #                        too.
 #   --explorers[=root]
 #                        Also run the real-node walks, after the unit tests:
-#                        the tests the root crate compiles only with its
+#                        the tests fips-mesh compiles only with its
 #                        explorers feature (root-explorers), exactly the
 #                        tests the feature adds, read from the two builds'
 #                        test lists. The mutation lane's lines whose test is
@@ -176,11 +176,11 @@
 #   mesh-lab/        Long-running multi-host lab, not a suite.
 #   acl-allowlist/   Retired from CI 2026-07-24 as redundant, not unrunnable.
 #                    The ACL decision is exhaustively unit-tested per npub over
-#                    real loaded allow/deny files (src/node/acl.rs mod tests:
+#                    real loaded allow/deny files (crates/fips/src/node/acl.rs mod tests:
 #                    allow-wins, allowlist-miss, deny-only, deny-all,
 #                    allow_all-override), and the inbound/outbound handshake-
 #                    admission path is covered in-process over loopback
-#                    (src/node/tests/acl.rs). The Docker suite's only unique
+#                    (crates/fips/src/node/tests/acl.rs). The Docker suite's only unique
 #                    coverage was real-UDP admission, exercised by every other
 #                    real-transport suite. Still runnable by hand:
 #                    bash testing/acl-allowlist/test.sh
@@ -188,7 +188,7 @@
 #                    The inbound max_peers cap on the XX FMP handshake is
 #                    enforced at msg3 and unit-tested by
 #                    handle_msg3_silent_drops_at_cap_for_new_peer in
-#                    src/node/tests/unit.rs: it pumps an over-cap handshake
+#                    crates/fips/src/node/tests/unit.rs: it pumps an over-cap handshake
 #                    from a fresh identity into a saturated node and asserts
 #                    the path-agnostic invariant — no promotion over cap, peer
 #                    count unchanged — plus handle_msg3_admits_existing_peer_at_cap
@@ -198,16 +198,16 @@
 #                    Retired from CI 2026-07-24 as redundant, not unrunnable.
 #                    The rekey timing/choreography decision (trigger, K-bit
 #                    cutover, drain, jitter, guards) is covered by the sans-IO
-#                    poll_rekey tests (core/src/proto/fsp/tests/core.rs,
-#                    core/src/proto/fmp/tests/core.rs); the data-plane continuity
+#                    poll_rekey tests (crates/fips-core/src/proto/fsp/tests/core.rs,
+#                    crates/fips-core/src/proto/fmp/tests/core.rs); the data-plane continuity
 #                    across a real cutover by rekey_cutover_preserves_data_plane
-#                    (src/node/tests/session.rs, a real XX rekey over loopback,
+#                    (crates/fips/src/node/tests/session.rs, a real XX rekey over loopback,
 #                    the responder classifying it from the msg3 rekey marker);
 #                    the accept-off dual-init regression and the
 #                    udp.outbound_only rekey loop by the should_admit_msg1 tests
-#                    (src/node/tests/handshake.rs) and the establish_inbound /
-#                    establish_outbound decision tests (core/src/proto/fmp/tests/core.rs,
-#                    src/peer/machine.rs). Still runnable by hand:
+#                    (crates/fips/src/node/tests/handshake.rs) and the establish_inbound /
+#                    establish_outbound decision tests (crates/fips-core/src/proto/fmp/tests/core.rs,
+#                    crates/fips/src/peer/machine.rs). Still runnable by hand:
 #                    bash testing/static/scripts/rekey-test.sh
 #   mixed-profile    Retired from CI 2026-07-25 as redundant, not unrunnable.
 #                    Mixed Full/NonRouting/Leaf convergence, peer degrees and
@@ -215,7 +215,7 @@
 #                    Leaf-to-Full multi-hop pair through the Full node between
 #                    them, are covered in-process over loopback by
 #                    mixed_profile_nodes_converge_and_forward
-#                    (src/node/tests/session.rs). The in-process test covers a
+#                    (crates/fips/src/node/tests/session.rs). The in-process test covers a
 #                    superset: it asserts the multi-hop path in BOTH directions
 #                    where this suite covered one. Retired only after the
 #                    multi-hop assertion was shown to discriminate — reverting
@@ -347,9 +347,9 @@ BAREMETAL=false
 SLOW_TESTS=false
 # Whether the real-node walks run: empty for none, or root.
 EXPLORERS=""
-# Whether this tree builds the root crate's real-node explorer. Next does not:
+# Whether this tree builds fips-mesh's real-node explorer. Next does not:
 # its handshake is XX and the explorer is written for master's IK, so the
-# module is under #[cfg(any())] (src/node/tests/settle/mod.rs) and the
+# module is under #[cfg(any())] (crates/fips/src/node/tests/settle/mod.rs) and the
 # explorers feature adds no test. Here --explorers is refused and no tier
 # runs the walks.
 ROOT_EXPLORER=false
@@ -440,9 +440,9 @@ CHAOS_SUITES=(
 #   - smoke-10: a no-stressor 10-node tree-convergence sanity check (netem
 #     off, no ping). The convergence logic it exercised is covered in-process,
 #     faster and deterministically, by the loopback spanning-tree harness
-#     (src/node/tests/spanning_tree.rs: ring/star/chain/disconnected;
+#     (crates/fips/src/node/tests/spanning_tree.rs: ring/star/chain/disconnected;
 #     bloom.rs: 100-node convergence) plus end-to-end datagram delivery
-#     (src/node/tests/forwarding.rs). Real-
+#     (crates/fips/src/node/tests/forwarding.rs). Real-
 #     UDP convergence smoke still runs via static-mesh and the other chaos
 #     scenarios' baseline assertions, so no Docker coverage is lost.
 #
@@ -699,7 +699,7 @@ print_plan() {
     echo nft-syntax
     deb_early && echo deb-build
     printf '%s\n' fmt clippy clippy-default-features nostr-ban \
-        core-fence-lib core-fence core-fence-slow core-doc
+        core-fence-lib core-fence core-fence-slow core-doc member-check
     [[ "$BAREMETAL" == true ]] && echo core-baremetal
     if [[ "$CROSS_CHECK" == true ]]; then
         for t in $(bash "$SCRIPT_DIR/cross-check/check.sh" --list); do
@@ -911,7 +911,7 @@ if [[ "$BUILD_ONLY" == true && -n "$EXPLORERS" ]]; then
     usage_error "--explorers cannot be combined with --build-only"
 fi
 if [[ "$ROOT_EXPLORER" != true && -n "$EXPLORERS" ]]; then
-    usage_error "--explorers: this tree builds no real-node explorer (src/node/tests/settle/mod.rs), so there is nothing to run"
+    usage_error "--explorers: this tree builds no real-node explorer (crates/fips/src/node/tests/settle/mod.rs), so there is nothing to run"
 fi
 
 # ── Results tracking ──────────────────────────────────────────────────────
@@ -1286,7 +1286,7 @@ run_build() {
     fi
 
     # The no_std core fence. A workspace build unifies dependency features
-    # across members, so a feature the root crate enables can hide one the core
+    # across members, so a feature fips-mesh enables can hide one the core
     # needs and does not ask for. Linting the core alone resolves only its own
     # features. Two passes, because a build that includes the core's tests also
     # gives the library its dev-dependencies' features (secp256k1's rand and
@@ -1328,6 +1328,20 @@ run_build() {
         record "core-doc" 0
     else
         record "core-doc" 1
+        return 1
+    fi
+
+    # Each workspace member built on its own (testing/check-members.sh). The
+    # shared dependencies in the top-level manifest turn their default
+    # features off, so a member that needs them must ask; a workspace build
+    # hides one that does not, because fips-mesh turns them on for every
+    # member. The member list comes from cargo metadata. Mirrored in
+    # .github/workflows/ci.yml; check-ci-parity.sh holds the two to each other.
+    info "testing/check-members.sh (cargo check -p <member>, each member alone)"
+    if bash "$SCRIPT_DIR/check-members.sh" 2>&1; then
+        record "member-check" 0
+    else
+        record "member-check" 1
         return 1
     fi
 
@@ -1414,10 +1428,10 @@ run_cross_check() {
 # from testing/unit-fd-limit.sh, which .github/workflows/ci.yml reads too:
 # 512, the same on every runner up to 48 test threads, so a leak or a test
 # that needs far more descriptors than the rest reds everywhere rather than
-# only on the runner whose limit happens to be lowest. The root lib suite, the
+# only on the runner whose limit happens to be lowest. fips-mesh's lib suite, the
 # heaviest, runs as threads in one process; its settlement explorer holds its
 # walks to 16 at once per process (WALKS_AT_ONCE in
-# src/node/tests/settle/explore/explore.rs), and the suite's peak was 160
+# crates/fips/src/node/tests/settle/explore/explore.rs), and the suite's peak was 160
 # descriptors at 12 test threads, 252 at 24 and 341 at 48 (2026-11-15).
 # testing/README.md has the measurements.
 UNIT_FD_LIMIT=$(bash "$SCRIPT_DIR/unit-fd-limit.sh") || UNIT_FD_LIMIT=""
@@ -1462,7 +1476,7 @@ run_tests() {
     fi
 
     # The no_std core's tests under the core's own feature resolution, so a
-    # test whose result depends on a feature only the root crate enables runs
+    # test whose result depends on a feature only fips-mesh enables runs
     # at least once without it. Mirrored in .github/workflows/ci.yml, which
     # always runs the slow suites here; locally they need --slow-tests (or
     # FIPS_CI_SLOW_TESTS=1, which the internal builder sets); with them they
@@ -1489,14 +1503,14 @@ run_tests() {
         record "known-defect" 1
     fi
 
-    # The mutation lane: each switch in core/src/faults.rs, turned on in a
+    # The mutation lane: each switch in crates/fips-core/src/faults.rs, turned on in a
     # test process of its own, must turn red the tests
     # testing/mutations/manifest.txt names for it, at their assertion of the
     # behaviour it breaks, and every named test must pass with no switch. It
     # also checks that no switch reaches a normal build of fips. Mirrored in
     # .github/workflows/ci.yml. Tier 1 leaves it out: it has found coverage
     # gaps, never a product defect, and tier 2 runs it before a trunk moves.
-    # Its lines whose test only the root crate's explorers feature compiles
+    # Its lines whose test only fips-mesh's explorers feature compiles
     # are skipped here, and run in a stage of their own with the root
     # explorers (run_lane_explorers), in a build with that feature.
     #
@@ -1529,14 +1543,14 @@ run_tests() {
         record "mutations" "$lane_rc"
     fi
 
-    # The root crate's optional features add code the default-feature run
+    # The fips-mesh crate's optional features add code the default-feature run
     # above never compiles: `profiling` a module, a recorder and a writer
     # thread, `test-overrides` the honoured test-only configuration keys and
     # the tests that only a build with it runs. Run the library tests once
-    # more with both on so their own tests execute at all. Only the root
-    # package has these features: fips-core's lib test binary is the same with
+    # more with both on so their own tests execute at all. Only
+    # fips-mesh has these features: fips-core's lib test binary is the same with
     # or without them, and the run above already ran it. Where that run used
-    # nextest, this stage is also the only run of the root lib suite as
+    # nextest, this stage is also the only run of fips-mesh's lib suite as
     # threads in one process, a mode the code relies on, so it keeps the whole
     # root suite. Mirrored in .github/workflows/ci.yml.
     #
@@ -1711,8 +1725,8 @@ PY
     return "$rc"
 }
 
-# With --explorers (and at tiers 2 and 3), the real-node walks: the root
-# crate's explorers tests against its default build, run in the foreground
+# With --explorers (and at tiers 2 and 3), the real-node walks:
+# fips-mesh's explorers tests against its default build, run in the foreground
 # with their output streamed. Off by default, and then nothing is recorded.
 # Next builds no real-node explorer (ROOT_EXPLORER), so it never runs here.
 run_explorers() {
@@ -1724,8 +1738,8 @@ run_explorers() {
 }
 
 # With the root explorers (--explorers, --explorers=root, tier 2 or tier
-# 3), the mutation lane's lines whose test only the root
-# crate's explorers feature compiles, built with that feature, recorded as
+# 3), the mutation lane's lines whose test only
+# fips-mesh's explorers feature compiles, built with that feature, recorded as
 # mutations-explorers. The plain lane (mutations) skips those lines and keeps
 # the normal-build fence, so the two stages together run every manifest line
 # once. The lane fails when no line is an explorer walk, so a renamed module
@@ -3285,8 +3299,8 @@ run_portable_atomics() {
     record "portable-atomics" "$rc"
 }
 
-# The Nostr machine (src/nostr/machine/) names no std, tokio, tracing or
-# nostr_sdk path and nothing in the root crate outside itself. Nothing builds it without
+# The Nostr machine (crates/fips/src/nostr/machine/) names no std, tokio, tracing or
+# nostr_sdk path and nothing in fips-mesh outside itself. Nothing builds it without
 # std, so this text check is what holds that fence. Its fixtures run first, so
 # a check that stopped seeing a banned path fails here rather than passing the
 # tree. Static, about a second, and needs nothing built. Mirrored in ci.yml's
@@ -3362,7 +3376,7 @@ run_shellcheck() {
     record "shellcheck" "$rc"
 }
 
-# Every daemon log string a test matches on must still be emitted by src/.
+# Every daemon log string a test matches on must still be emitted by crates/fips/src/.
 # A stale one does not fail — it stops observing, and an expect-zero assertion
 # built on it then passes for the wrong reason.
 run_log_strings() {

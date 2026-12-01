@@ -169,8 +169,8 @@ expect_red "the known-defect lane's run line replaced by true" \
 fresh && plant .github/workflows/ci.yml \
     "          cargo test -p fips-mesh --lib --features profiling,test-overrides" \
     "          cargo test -p fips-mesh --lib --features profiling,test-overrides,explorers"
-expect_red "the root crate's explorers feature added to a test run" \
-    "runs the root crate's explorers feature"
+expect_red "fips-mesh's explorers feature added to a test run" \
+    "runs fips-mesh's explorers feature"
 
 fresh && plant .github/workflows/ci.yml \
     "          bash testing/mutations/run.sh" \
@@ -262,8 +262,8 @@ expect_red "the core's slow suites built but not run" \
 fresh && plant .github/workflows/ci.yml \
     "          cargo test -p fips-mesh --lib --features profiling,test-overrides" \
     "          cargo test -p fips-mesh --lib --features profiling,test-overrides --features \"test-overrides explorers\""
-expect_red "the root crate's explorers in a quoted, space-separated feature list" \
-    "test-features: step 'Run library tests with the optional root features enabled' runs the root crate's explorers feature"
+expect_red "fips-mesh's explorers in a quoted, space-separated feature list" \
+    "test-features: step 'Run library tests with the optional root features enabled' runs fips-mesh's explorers feature"
 
 fresh && plant .github/workflows/ci.yml \
     "          cargo test -p fips-core --features slow-tests" \
@@ -277,7 +277,7 @@ fresh && plant .github/workflows/ci.yml \
         extra: [explorers]
     name:"
 expect_red "the explorers feature supplied by a matrix value" \
-    "test-core: step 'Run the no_std core's tests on their own, with its slow suites' runs the root crate's explorers feature"
+    "test-core: step 'Run the no_std core's tests on their own, with its slow suites' runs fips-mesh's explorers feature"
 
 cp "$ROOT/.github/workflows/package-freebsd.yml" "$SCRATCH/freebsd.yml"
 fresh && cp "$SCRATCH/freebsd.yml" "$SCRATCH/tree/.github/workflows/package-freebsd.yml" \
@@ -287,7 +287,7 @@ fresh && cp "$SCRATCH/freebsd.yml" "$SCRATCH/tree/.github/workflows/package-free
     && plant .github/workflows/package-freebsd.yml \
     "            cargo test --no-run" \
     "            cargo test --no-run --features explorers"
-expect_red "the root crate's explorers in a push-started package workflow" \
+expect_red "fips-mesh's explorers in a push-started package workflow" \
     "package-freebsd.yml: build: step"
 
 # The suite jobs: each kind of leg needs the step that runs its suite, under

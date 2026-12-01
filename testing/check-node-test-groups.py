@@ -5,8 +5,8 @@ nextest runs each test in its own process, so an in-process lock cannot keep
 two tests apart. `.config/nextest.toml` does it instead with two one-at-a-time
 test groups, and this check keeps their membership honest:
 
-  node-synthetic  every test module under src/node/tests/ that opens a real
-                  socket, so a loaded host cannot drop a one-shot handshake
+  node-synthetic  every test module under src/node/tests/ of fips-mesh
+                  (crates/fips) that opens a real socket, so a loaded host cannot drop a one-shot handshake
                   while another such test floods the loopback interface, and
                   so the control socket's shared default path (TCP 21210 on
                   Windows) is bound by one test at a time;
@@ -45,7 +45,8 @@ removed) uses a primitive, or calls a flagged function, computed to a fixpoint:
 The scanned files are the modules src/node/tests/mod.rs declares (names come
 from the `mod` items, `#[path]` honoured, never from file names), the file
 modules those declare in turn, to any depth, and src/testutil.rs, the crate's
-shared test helpers. A test's name is
+shared test helpers. These paths are relative to the crate's directory,
+crates/fips, which `--crate` replaces. A test's name is
 node::tests::<module>[::<file mod>...][::<inline mod>...]::<fn>. A nested file
 module belongs to its top-level module for group membership: the group filter
 names `<module>`, and one flagged function anywhere under it flags the whole
@@ -87,7 +88,9 @@ nextest install step, so a moved directory or a reformatted filter cannot pass
 vacuously.
 
 `--survey` prints the membership with each flagged function's first reason,
-for recording; `--root DIR` checks another tree (the fixtures use it).
+for recording; `--root DIR` checks another tree, and `--crate DIR` names the
+crate's directory in it (the fixtures use both: their crate is at the top of
+their tree).
 """
 
 from __future__ import annotations
@@ -563,8 +566,8 @@ def load_children(modules: dict[str, Module], parent: str, path: Path, raw: str)
 
 
 def load_tree(root: Path) -> Tree:
-    """Read src/node/tests/mod.rs, the modules it declares (nested file modules
-    included), and src/testutil.rs."""
+    """Read src/node/tests/mod.rs under the crate directory `root`, the
+    modules it declares (nested file modules included), and src/testutil.rs."""
     tests_dir = root / "src" / "node" / "tests"
     mod_rs = tests_dir / "mod.rs"
     try:
@@ -748,7 +751,7 @@ def first_group(overrides: list[Override], pkg: str, test: str) -> str | None:
 # ── Main ────────────────────────────────────────────────────────────────────
 
 def package_name(root: Path) -> str:
-    """The root package's name from Cargo.toml."""
+    """The package's name from the Cargo.toml in its directory `root`."""
     try:
         return tomllib.loads((root / "Cargo.toml").read_text())["package"]["name"]
     except (OSError, KeyError, tomllib.TOMLDecodeError) as e:
@@ -775,10 +778,11 @@ def survey(tree: Tree, flagged_mods: dict[str, Func], holders: list[Func]) -> No
         print(f"  {f.key}: {f.flagged}")
 
 
-def run(root: Path, exemptions_path: Path, show_survey: bool) -> int:
-    """Run the check against the tree at `root`; return the exit status."""
-    pkg = package_name(root)
-    tree = load_tree(root)
+def run(root: Path, crate: Path, exemptions_path: Path, show_survey: bool) -> int:
+    """Run the check against the crate at `crate` in the tree at `root`;
+    return the exit status."""
+    pkg = package_name(root / crate)
+    tree = load_tree(root / crate)
     exemptions = load_exemptions(exemptions_path)
     flag(tree, exemptions)
     keys = {f.key for mod in tree.modules.values() for f in mod.funcs}
@@ -859,6 +863,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", type=Path, default=here.parent,
                     help="tree to check (default: this repository)")
+    ap.add_argument("--crate", type=Path, default=Path("crates") / "fips",
+                    help="the crate's directory, relative to the tree "
+                         "(default: crates/fips)")
     ap.add_argument("--exemptions", type=Path, default=None,
                     help="exemption file (default: <root>/testing/node-test-groups/"
                          "exemptions.toml)")
@@ -867,7 +874,7 @@ def main() -> int:
     args = ap.parse_args()
     exemptions = args.exemptions or args.root / "testing" / "node-test-groups" / "exemptions.toml"
     try:
-        return run(args.root, exemptions, args.survey)
+        return run(args.root, args.crate, exemptions, args.survey)
     except CannotCheck as e:
         print(f"CANNOT CHECK {e}")
         return 2

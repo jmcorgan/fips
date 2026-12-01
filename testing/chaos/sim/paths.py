@@ -70,7 +70,7 @@ def line_fields(line: str) -> dict[str, str]:
     return dict(_FIELD.findall(line))
 
 
-# The path message types, from their type byte (core/src/proto/path/mod.rs).
+# The path message types, from their type byte (crates/fips-core/src/proto/path/mod.rs).
 PROBE = 82
 ACK = 83
 CLOSE = 84
@@ -87,14 +87,14 @@ FLOOR_MIN = 1.0
 FLOOR_MAX = 30.0
 
 # The node's re-check of a path that carried the link (PATH_DEAD_RECHECK_SPAN
-# in core/src/proto/path/params.rs): a stop of a path that was the active path
+# in crates/fips-core/src/proto/path/params.rs): a stop of a path that was the active path
 # at its Dead entry, or when it last left Live since its previous stop, keeps
 # its least gap at FLOOR_MIN while a probe goes before this long after the
 # path's silence clock started (``Stop.silent``), and doubles from there. The
 # node takes the re-check once per time the path leaves Live.
 RECHECK_SPAN = 30.0
 
-# PATH_PROBE_MIN_SIZE (core/src/proto/path/wire.rs), counted as ``len`` is,
+# PATH_PROBE_MIN_SIZE (crates/fips-core/src/proto/path/wire.rs), counted as ``len`` is,
 # from the link message type byte. A Live path's own probes and their answers
 # are this size; a longer probe or answer on a Live path is the MTU search's,
 # which neither starts the silence clock nor, answered, restarts it.
@@ -143,7 +143,7 @@ def least_gaps(probes: list[float], until: float | None = None) -> list[float]:
     """The least gap before each of a stop's probes, from probe 1.
 
     The node's own recurrence (``Liveness::spend`` in
-    core/src/proto/path/live.rs): the stop sets the least gap G0 to
+    crates/fips-core/src/proto/path/live.rs): the stop sets the least gap G0 to
     FLOOR_MIN, and each probe j sent at t_j then sets Gj to FLOOR_MIN when
     t_j is before ``until`` (the re-check's end, None for a stop without
     one), else to twice G(j-1) up to FLOOR_MAX. The probe goes once the gap

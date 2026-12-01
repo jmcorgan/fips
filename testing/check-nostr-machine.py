@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Fail when the Nostr rendezvous machine reaches outside its fence.
 
-src/nostr/machine/ is written `no_std`-clean by convention: it names `core`,
-`alloc`, `fips_core` and a few allowed crates, and nothing else in the root
-crate. Nothing builds it without `std`, so this check is what holds the fence.
+crates/fips/src/nostr/machine/ is written `no_std`-clean by convention: it names `core`,
+`alloc`, `fips_core` and a few allowed crates, and nothing else in
+fips-mesh. Nothing builds it without `std`, so this check is what holds the fence.
 It reads text, not types: it is a review aid that fails CI, not a proof. It
 flags the names below and passes the rest, so a crate it does not name (`ring`,
 say) passes it.
@@ -31,7 +31,7 @@ What is flagged, in each non-test `.rs` file under the module:
     among its attributes, since its file is not scanned and would otherwise
     build into the module;
   * the macros that reach outside with no path written: println!, eprintln!,
-    print!, eprint!, dbg!, thread_local! (std-only), instr_step! (the root's
+    print!, eprint!, dbg!, thread_local! (std-only), instr_step! (fips-mesh's
     `#[macro_use]` instrumentation) and include! (pulls in unscanned code),
     also after a path (`core::include!`), and any of their names in a `use`
     item, so a macro imported under another name is flagged where it is.
@@ -55,7 +55,7 @@ is flagged even when it stays inside, toward red again; a test module gated
 by anything but exactly `#[cfg(test)]` (`#[cfg(all(test, x))]`) is flagged,
 toward red.
 
-Input: by default the files committed at HEAD under src/nostr/machine/ of the
+Input: by default the files committed at HEAD under crates/fips/src/nostr/machine/ of the
 repository holding the current directory; `--root DIR` reads a directory laid
 out as the module instead (the fixtures in testing/nostr-machine/ use it).
 
@@ -73,7 +73,7 @@ import re
 import subprocess
 import sys
 
-MODULE = "src/nostr/machine/"
+MODULE = "crates/fips/src/nostr/machine/"
 BANNED = ("std", "tokio", "tracing", "nostr_sdk", "rand", "libc", "if_addrs", "socket2", "arc_swap")
 MACROS = ("println", "eprintln", "print", "eprint", "dbg", "thread_local", "instr_step", "include")
 EXEMPT: dict[str, str] = {}

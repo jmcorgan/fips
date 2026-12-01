@@ -243,7 +243,7 @@ still lack one. Parallel work for those targets:
   substitution or a PF interface group assigned at TUN bring-up;
   this is being worked through with the macOS port.
 - **Cross-OS gateway abstraction.** `fips-gateway` is currently
-  Linux-only because `src/gateway/nat.rs` uses the `rustables`
+  Linux-only because `crates/fips/src/gateway/nat.rs` uses the `rustables`
   netlink API directly. macOS gateway support requires a PF-backed
   equivalent behind a shared backend trait. This is a larger lift
   than the static baseline and is tracked separately under the same

@@ -12,7 +12,7 @@ HEAD, and the same three in HEAD's work tree:
   test          every function under `#[test]` or `#[<crate>::test]` in a
                 tracked `.rs` file that a build reaches from a crate root
                 through `mod` declarations, by bare name;
-  switch        every variant of `core/src/faults.rs`'s `faults!` list;
+  switch        every variant of `crates/fips-core/src/faults.rs`'s `faults!` list;
   known-defect  every `known-defect` entry of `testing/ignored-tests.txt`,
                 by its test path.
 
@@ -98,7 +98,7 @@ from pathlib import Path
 
 NAME = "check-carried"
 INVENTORY = "testing/left-off-next.txt"
-FAULTS = "core/src/faults.rs"
+FAULTS = "crates/fips-core/src/faults.rs"
 IGNORED = "testing/ignored-tests.txt"
 KINDS = ("test", "switch", "known-defect")
 CLASSES = ("no-site", "next-rule", "replaced", "open")
@@ -619,7 +619,7 @@ HEALTHY_LISTING = (
     "test          no-site    dropped_on_next      src/dropped.rs\n"
     "test          next-rule  explored_on_master   src/explore.rs\n"
     "test          no-site    master_defect        src/kd.rs\n"
-    "switch        no-site    MasterSwitch         core/src/faults.rs\n"
+    "switch        no-site    MasterSwitch         crates/fips-core/src/faults.rs\n"
     "known-defect  next-rule  kd::master_defect    src/kd.rs\n"
     "test          no-site    twin_on_master       src/twin_b.rs\n"
 )
@@ -694,8 +694,8 @@ def run_cases(scratch: Path, errors: list[str]) -> None:
     expect(
         errors,
         "a switch absent and unlisted",
-        check(HEALTHY_LISTING.replace("switch        no-site    MasterSwitch         core/src/faults.rs\n", "")),
-        ["switch MasterSwitch (core/src/faults.rs) is on the merged master"],
+        check(HEALTHY_LISTING.replace("switch        no-site    MasterSwitch         crates/fips-core/src/faults.rs\n", "")),
+        ["switch MasterSwitch (crates/fips-core/src/faults.rs) is on the merged master"],
     )
     repo.write({FAULTS: planted_faults(["KeptSwitch", "MasterSwitch"])})
     expect(errors, "a listed switch now on HEAD", check(HEALTHY_LISTING), ["switch MasterSwitch is on HEAD now"])
@@ -895,10 +895,10 @@ def run_cases(scratch: Path, errors: list[str]) -> None:
 
     # The local master and origin/master lag the merge, as on the builder:
     # the verdict is the one read with them current.
-    current = check(HEALTHY_LISTING.replace("switch        no-site    MasterSwitch         core/src/faults.rs\n", ""))
+    current = check(HEALTHY_LISTING.replace("switch        no-site    MasterSwitch         crates/fips-core/src/faults.rs\n", ""))
     repo.run("branch", "-f", "master", repo.root_commit)
     repo.run("update-ref", "refs/remotes/origin/master", repo.root_commit)
-    stale = check(HEALTHY_LISTING.replace("switch        no-site    MasterSwitch         core/src/faults.rs\n", ""))
+    stale = check(HEALTHY_LISTING.replace("switch        no-site    MasterSwitch         crates/fips-core/src/faults.rs\n", ""))
     if stale != current:
         errors.append(f"with master and origin/master behind the merge: {stale}, not {current}")
 

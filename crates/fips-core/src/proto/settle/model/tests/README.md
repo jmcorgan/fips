@@ -1,0 +1,45 @@
+# crates/fips-core/src/proto/settle/model/tests
+
+Table tests for the reference model. Each cites the FRC-1201 line it reads
+(`frc-1201:<line>`, at fips-frcs `7c41380`), or names the local rule or the
+operator's decision whose value it asserts.
+
+## Files
+
+- `mod.rs`: the module list and the history builders the tests share
+  (`dial`, `msg1`, `msg2`, `frame`, `wait`, `last`, `responder`).
+- `classify.rs`: Section 5.7, one test per rule, 1 to 4.5, in order, and
+  the `FreshDisplaces` local rule's value beside rule 4.2.
+- `gates.rs`: Section 5.5: each gate edge (the unheard floor, the heard
+  interval, the dampener's ceiling), the definition of heard from, and
+  the dampener stamping values.
+- `crossing.rs`: Section 5.6: the tie-break in both address orders, the
+  own-dial rule, a msg1 after the peer is held, a msg2 with a changed
+  epoch, and the late-second-dial, late-stored-msg2 and aged-link values.
+- `close.rs`: Section 5.6's close clause and the addresses each live link
+  still needs.
+- `redial.rs`: the `DeferredRedial` local rule's values: a fresh msg1 off
+  the link answered and left pending until the peer's frame, young or
+  eligible; the floors and the slot that refuse one; the timeout that
+  drops one; the dampener stamped at the swap of a heard peering; copies
+  and resends of an armed redial; a redial whose peering is lost
+  first; and a redial on a second transport proven at the held link's
+  address, which moves the held link onto its session, against one proven
+  at its own address or from a third transport, which replaces the
+  peering, with the adopted msg1's resend and a redial within the
+  dampener of the adoption refused.
+- `roam.rs`: where the peer is, which follows the path bundle of its link
+  (the README's "Where the peer is"): a switch of the active path, the
+  bundle's follow of the path the peer is at, and a frame's roam of the
+  link's one path, which several paths, another transport or a path
+  message leave unmoved and which a node with no bundle makes from any
+  source.
+
+## Rules for changing it
+
+- A test asserts what the FRC line it cites says, or a local rule's value.
+  If the FRC line moves, re-read it and update the citation.
+- Each rule's outcome lives on one line of `judge.rs`; flipping that line
+  must red the test that cites the rule.
+- A test whose doc line says it records current behaviour is listed in
+  `../../current.txt`; rename, move or delete it only with its line there.

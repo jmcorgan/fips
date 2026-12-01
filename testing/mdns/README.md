@@ -7,7 +7,7 @@ the advert one multicasts and the other browses for, so each listing the
 other as an authenticated peer, at the other's address on that bridge, shows
 the receive path working between two processes in two network namespaces.
 
-The unit tests in `src/mdns/tests.rs` cannot show that: their positive test
+The unit tests in `crates/fips/src/mdns/tests.rs` cannot show that: their positive test
 needs two mDNS daemons in one process, which multicast loopback does not
 support reliably, so it is ignored, and the two that run assert only that
 something was not seen.
@@ -24,7 +24,7 @@ something was not seen.
 
 1. Takes the image from `FIPS_TEST_IMAGE`, or builds a small Debian 13
    image from `target/release/fips` and `fipsctl`, refusing binaries older
-   than any file under `src/`, `core/` or `Cargo.toml`.
+   than any file under `crates/fips/src/`, `crates/fips-core/` or `Cargo.toml`.
 2. Derives both identities with `testing/lib/derive_keys.py` (mesh name
    `fips-mdns`) and writes each config and key file: LAN rendezvous with
    scope `fips-mdns-test`, Nostr off, no TUN, no DNS, UDP on port 2121, and

@@ -183,7 +183,9 @@ echo "Building .deb package..."
 OUTPUT_DIR="$(mktemp -d)"
 trap 'rm -rf "${OUTPUT_DIR}"' EXIT
 
-cargo_args=(deb --output "${OUTPUT_DIR}")
+# The package is named: cargo-deb without -p picks the one workspace member
+# that has [package.metadata.deb], and refuses a workspace where two have it.
+cargo_args=(deb -p fips-mesh --output "${OUTPUT_DIR}")
 if [[ -n "${TARGET_TRIPLE}" ]]; then
     cargo_args+=(--target "${TARGET_TRIPLE}")
 fi

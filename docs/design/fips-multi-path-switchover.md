@@ -35,10 +35,10 @@
 > leaves to a node. The constants the draft marks "value proposed" are not
 > calibrated, here or there.
 
-**Component:** `core/src/proto/path` (the machine of one link's paths, its
-wire format and its rules, with no I/O), `src/node/handlers/path.rs` and
+**Component:** `crates/fips-core/src/proto/path` (the machine of one link's paths, its
+wire format and its rules, with no I/O), `crates/fips/src/node/handlers/path.rs` and
 its neighbours (the shell that feeds the machine and carries out what it
-decides), `src/config` (`node.path.*` and each transport's `role` and
+decides), `crates/fips/src/config` (`node.path.*` and each transport's `role` and
 `kind`).
 
 **Goal:** an FMP peer that can be reached over more than one transport

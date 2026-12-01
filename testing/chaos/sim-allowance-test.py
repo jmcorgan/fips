@@ -283,7 +283,9 @@ class Floor(unittest.TestCase):
         # no node setting overrides; a change there must change the harness.
         import re
 
-        params = os.path.join(HERE, "..", "..", "core", "src", "proto", "path", "params.rs")
+        params = os.path.join(
+            HERE, "..", "..", "crates", "fips-core", "src", "proto", "path", "params.rs"
+        )
         with open(params) as f:
             text = f.read()
         draft = text[text.index("pub const fn draft()"):]

@@ -1342,7 +1342,7 @@ fi
 # Verify gateway show_mappings reports both client mappings. Mapping
 # allocation happens in the DNS response path, but the gateway control
 # socket serves a snapshot that is refreshed on a 10s tick (see
-# src/bin/fips-gateway.rs tick interval). Poll up to 15s so at least
+# crates/fips/src/bin/fips-gateway.rs tick interval). Poll up to 15s so at least
 # one post-allocation snapshot tick is guaranteed to land.
 ACTIVE_COUNT="error"
 # Control socket protocol is line-delimited JSON ({"command": "..."});
@@ -2733,7 +2733,7 @@ PYEOF
 # MAPPING_CEILING live mappings, and past a burst of MAPPING_BURST new names
 # are admitted at MAPPING_RATE per second, so phases that create many
 # mappings retry the rate limit's refusals.
-POOL_RS="$SCRIPT_DIR/../../../src/gateway/pool.rs"
+POOL_RS="$SCRIPT_DIR/../../../crates/fips/src/gateway/pool.rs"
 
 # A compiled-in constant from pool.rs, or nothing if the line is not found.
 pool_const() {
@@ -2833,7 +2833,7 @@ PYEOF
 #
 # The pool holds at most MAPPING_CEILING live mappings, and past a burst of
 # MAPPING_BURST admits new names at MAPPING_RATE per second; the constants are
-# read from src/gateway/pool.rs. Restart the gateway with mappings that
+# read from crates/fips/src/gateway/pool.rs. Restart the gateway with mappings that
 # outlive the phase, make the readiness probe's mapping carry traffic, fill
 # the pool to the ceiling through the rate limit with names nobody uses, then
 # ask for 20 more new names: each replaces the oldest unused mapping, while

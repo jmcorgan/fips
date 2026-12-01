@@ -64,7 +64,7 @@ feature rather than two separate features.
 
 ### The `fips-gateway` Service
 
-The gateway is a separate binary, [`fips-gateway`](https://github.com/jmcorgan/fips/blob/master/src/bin/fips-gateway.rs),
+The gateway is a separate binary, [`fips-gateway`](https://github.com/jmcorgan/fips/blob/master/crates/fips/src/bin/fips-gateway.rs),
 not part of the FIPS daemon. It reads the same `/etc/fips/fips.yaml`
 the daemon reads (via `--config`, or the standard search path), but
 acts on the `gateway.*` block. It needs `CAP_NET_ADMIN` to install

@@ -33,10 +33,10 @@
 # them on because nine checks here drive them; check_debug_commands_gated runs a
 # second node that leaves the key alone and asserts all three are refused there.
 #
-# The echo check runs examples/native-echo.rs, which is built against the
+# The echo check runs crates/fips/examples/native-echo.rs, which is built against the
 # crate's own client module rather than against the line protocol. That makes it
 # the only check here where both ends are programs a user could have written.
-# examples/native-surface.rs is the second such program: it walks the client's
+# crates/fips/examples/native-surface.rs is the second such program: it walks the client's
 # whole public surface against a live daemon and asserts what each item reports,
 # which is the coverage a check driven from the Python line-protocol client
 # cannot give. Both image paths carry both binaries; see resolve_image and
@@ -90,7 +90,7 @@ BUILT_IMAGE=""
 PEER="npub1sjlh2c3x9w7kjsqg2ay080n2lff2uvt325vpan33ke34rn8l5jcqawh57m"
 PEER2="npub1n9lpnv0592cc2ps6nm0ca3qls642vx7yjsv35rkxqzj2vgds52sqgpverl"
 
-# How many assertions one run of examples/native-surface.rs records.
+# How many assertions one run of crates/fips/examples/native-surface.rs records.
 #
 # Deliberately brittle. The binary prints the recorder's own counter rather than
 # a literal, so comparing against this number catches an assertion block that
@@ -127,23 +127,28 @@ trap cleanup EXIT
 # Print a source file newer than `built`, and nothing when none is. The second
 # argument, when given, is the example source `built` was compiled from.
 #
-# Every binary this run depends on is built from src/, core/ and Cargo.toml,
-# and is read alongside the harness client in this directory. The Python is
+# Every binary this run depends on is built from crates/fips/src/,
+# crates/fips-core/, crates/fips/Cargo.toml and the workspace Cargo.toml, and
+# is read alongside the harness client in this directory. The Python is
 # bind-mounted live rather than built into the image, so a redesigned harness
 # would otherwise run against a stale daemon without complaint, which is
-# exactly the verdict this guard exists to prevent.
+# exactly the verdict this guard exists to prevent. The probe does not take
+# all of crates/: an edit to a bench or to another member does not relink the
+# daemon, so the rebuild the refusal prescribes could never clear it, and the
+# examples are probed one at a time, as below.
 #
 # An example is probed against its OWN .rs and no other, which is what keeps
 # the guard usable rather than merely correct. Cargo does not relink
 # target/release/fips when only an example changes, so probing the daemon
-# against all of examples/ leaves it permanently older than a just-edited
+# against all of crates/fips/examples/ leaves it permanently older than a just-edited
 # example: the run refuses, and the `cargo build --release --bins --examples`
 # the refusal prescribes does not clear the condition. Editing native-surface.rs
 # is the routine case now, so that deadlock would be hit on nearly every
 # iteration.
 stale_source() {
     local built="$1" own="${2:-}"
-    find "$REPO_ROOT/src" "$REPO_ROOT/core" "$REPO_ROOT/Cargo.toml" -newer "$built" -print -quit 2>/dev/null
+    find "$REPO_ROOT/crates/fips/src" "$REPO_ROOT/crates/fips/Cargo.toml" \
+        "$REPO_ROOT/crates/fips-core" "$REPO_ROOT/Cargo.toml" -newer "$built" -print -quit 2>/dev/null
     find "$SCRIPT_DIR" -name '*.py' -newer "$built" -print -quit 2>/dev/null
     [[ -n "$own" && "$own" -nt "$built" ]] && echo "$own"
     return 0
@@ -179,8 +184,8 @@ resolve_image() {
     # verdict about the wrong thing. Refuse rather than warn.
     local newest_source
     newest_source="$(stale_source "$binary"
-        stale_source "$echo_binary" "$REPO_ROOT/examples/native-echo.rs"
-        stale_source "$walk_binary" "$REPO_ROOT/examples/native-surface.rs")"
+        stale_source "$echo_binary" "$REPO_ROOT/crates/fips/examples/native-echo.rs"
+        stale_source "$walk_binary" "$REPO_ROOT/crates/fips/examples/native-surface.rs")"
     # The probes can each name the same file; report it once.
     newest_source="${newest_source%%$'\n'*}"
     if [[ -n "$newest_source" ]]; then
@@ -1273,7 +1278,7 @@ check_end_to_end() {
 # The example server answering a real client across the wire.
 #
 # This is the first check here where both ends are programs a user could have
-# written: the echo server is `examples/native-echo.rs` built against
+# written: the echo server is `crates/fips/examples/native-echo.rs` built against
 # `fips::native::client`, and the sender is the harness client speaking the line
 # protocol by hand. Every other two-ended check has the daemon's own debug
 # surface on one side, so nothing until now has exercised the client module

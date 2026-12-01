@@ -9,7 +9,7 @@
 # so `start` here must be idempotent: a re-run must neither fork a second
 # daemon nor disturb the one running. A link flap on a static-address
 # interface does not reach rc.newwanip; an address change does. Either
-# way the daemon handles medium changes itself (src/node/netmon/), so
+# way the daemon handles medium changes itself (crates/fips/src/node/netmon/), so
 # there is nothing to restart when an interface moves.
 #
 # Two consequences shape this script:

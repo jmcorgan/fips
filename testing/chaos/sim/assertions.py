@@ -923,7 +923,7 @@ def uncarried_downs(
     return out
 
 
-# The node's probe timeout floor (``timeout`` in core/src/proto/path/params.rs,
+# The node's probe timeout floor (``timeout`` in crates/fips-core/src/proto/path/params.rs,
 # 400 ms), which the 1300 ms switch ceiling already counts: a timeout at the
 # floor earns no allowance.
 TIMEOUT_FLOOR_MS = 400

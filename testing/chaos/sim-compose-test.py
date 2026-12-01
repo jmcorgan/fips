@@ -138,10 +138,10 @@ def case_bad_override_is_refused() -> None:
 
 def case_node_reads_these_names() -> None:
     """The node reads each variable the compose file sets, by that name."""
-    sources = "\n".join(p.read_text() for p in (ROOT / "src").rglob("*.rs"))
+    sources = "\n".join(p.read_text() for p in (ROOT / "crates" / "fips" / "src").rglob("*.rs"))
     for var in WORKER_VARS:
         if not re.search(rf'env::var\(\s*"{var}"\s*\)', sources):
-            raise Failed(f"no env::var(\"{var}\") under src/")
+            raise Failed(f"no env::var(\"{var}\") under crates/fips/src/")
 
 
 def case_key_files_mounted_for_persistent_nodes_only() -> None:
@@ -190,8 +190,8 @@ CASES: list[Callable[[], None]] = [
 
 def main() -> int:
     """Run every case and report each failure."""
-    if not (ROOT / "src").is_dir():
-        print(f"sim-compose-test: no src/ under {ROOT}", file=sys.stderr)
+    if not (ROOT / "crates" / "fips" / "src").is_dir():
+        print(f"sim-compose-test: no crates/fips/src/ under {ROOT}", file=sys.stderr)
         return 2
     bad = 0
     for case in CASES:

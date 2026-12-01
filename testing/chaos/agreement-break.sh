@@ -2,7 +2,7 @@
 # ── Chaos agreement break lane ──────────────────────────────────────────────
 # Shows that the chaos `edge_agreement` assertion catches the defect it is
 # there for. It builds a chaos image whose node switches can be turned on
-# (the root crate's `test-hooks` feature), runs one scenario on it twice at
+# (fips-mesh's `test-hooks` feature), runs one scenario on it twice at
 # once, one run with a switch set that puts back a real defect's shape and
 # one with none, and judges the two: the switch run must red at exactly the
 # clauses the defect breaks, and the other must stay green. A guard that
@@ -17,7 +17,7 @@
 #   BREAK_SCENARIO      the scenario, a path, relative to the repository root
 #                       or absolute; default testing/chaos/scenarios/tcp-mesh.yaml.
 #                       It must carry `edge_agreement`, or nothing is judged.
-#   BREAK_SWITCH        the switch list (`core/src/faults.rs`) the switch run
+#   BREAK_SWITCH        the switch list (`crates/fips-core/src/faults.rs`) the switch run
 #                       sets in FIPS_NODE_FAULTS; default MoveKeepsInboundLink
 #                       (DEFAULT_SWITCH below), the shape this guard exists
 #                       for: a crossed dial's move leaves the peer on the link

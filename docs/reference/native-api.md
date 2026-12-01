@@ -15,7 +15,7 @@ change. The API is off by default and is Unix only.
 ## Enabling it
 
 Every bound is a key under `node.native_api`. The defaults are the values
-compiled into `src/config/node.rs`.
+compiled into `crates/fips/src/config/node.rs`.
 
 | Key | Default | What it bounds |
 | --- | ------- | -------------- |

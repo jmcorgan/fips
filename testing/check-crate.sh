@@ -1,12 +1,12 @@
 #!/bin/bash
 # ── Crate publication check ─────────────────────────────────────────────────
-# Checks that the root package would publish to crates.io, without publishing
+# Checks that fips-mesh would publish to crates.io, without publishing
 # anything. crate.yml runs it on every push to maint and on every v* tag, and
 # its publish job runs only after this passes.
 #
 # What it checks:
-#   1. The package is named fips-mesh (crates.io's `fips` is an unrelated
-#      crate), and on a tag its version matches the tag: v0.5.3 needs 0.5.3,
+#   1. The workspace has a package named fips-mesh (crates.io's `fips` is an
+#      unrelated crate), and on a tag its version matches the tag: v0.5.3 needs 0.5.3,
 #      v0.5.3-rc1 needs 0.5.3-rc.1.
 #   2. The metadata crates.io enforces at upload and `cargo publish --dry-run`
 #      does not: at most five keywords, each at most 20 characters of ASCII
@@ -71,13 +71,13 @@ command -v curl >/dev/null || cant "curl not found"
 cd "$PROJECT_ROOT" || cant "cannot enter $PROJECT_ROOT"
 
 meta=$(cargo metadata --locked --no-deps --format-version 1) || cant "cargo metadata failed"
-root=$(jq -c --arg m "$PROJECT_ROOT/Cargo.toml" \
-    '.packages[] | select(.manifest_path == $m)' <<<"$meta")
-[ -n "$root" ] || cant "no package for $PROJECT_ROOT/Cargo.toml"
+# Selected by name, not by manifest path: the package is not at the top of
+# the workspace (crates/fips), and a later split may move it again.
+root=$(jq -c --arg n "$CRATE" '.packages[] | select(.name == $n)' <<<"$meta")
+[ -n "$root" ] || fail "the workspace has no package named $CRATE"
 
 name=$(jq -r .name <<<"$root")
 version=$(jq -r .version <<<"$root")
-[ "$name" = "$CRATE" ] || fail "root package is named $name, expected $CRATE"
 echo "check-crate: $name $version"
 
 # 1. Version against the tag.
@@ -85,7 +85,7 @@ case "$REF" in
     refs/tags/v*)
         tag="${REF#refs/tags/v}"
         want=$(sed -E 's/-(rc|beta|alpha)([0-9]+)$/-\1.\2/' <<<"$tag")
-        [ "$version" = "$want" ] || fail "tag v$tag needs version $want, Cargo.toml has $version"
+        [ "$version" = "$want" ] || fail "tag v$tag needs version $want, the workspace has $version"
         echo "check-crate: version matches tag v$tag"
         ;;
 esac

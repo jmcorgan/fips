@@ -144,11 +144,12 @@ cd napi-listen
 ```
 
 Point it at your FIPS checkout in `Cargo.toml`. The package is named
-`fips-mesh`; the key `fips` keeps the library's name in `use` paths:
+`fips-mesh` and sits in the checkout's `crates/fips/` directory; the key
+`fips` keeps the library's name in `use` paths:
 
 ```toml
 [dependencies]
-fips = { package = "fips-mesh", path = "/path/to/your/fips/checkout" }
+fips = { package = "fips-mesh", path = "/path/to/your/fips/checkout/crates/fips" }
 ```
 
 `src/main.rs`:

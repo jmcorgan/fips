@@ -20,8 +20,8 @@ The step scripts are Python rather than Rust so a check changes without
 rebuilding the daemon, which is what keeps the outside-in loop fast. That buys
 speed at the cost of covering nothing of the Rust surface a caller links
 against, so two compiled programs run here as well, both built on
-`fips::native::client`: `examples/native-echo.rs`, which arrived with A5 and
-serves the echo check, and `examples/native-surface.rs`, which walks the whole
+`fips::native::client`: `crates/fips/examples/native-echo.rs`, which arrived with A5 and
+serves the echo check, and `crates/fips/examples/native-surface.rs`, which walks the whole
 public surface against a live daemon.
 
 The table covers this directory and the two example programs the driver runs.
@@ -34,8 +34,8 @@ The table covers this directory and the two example programs the driver runs.
 | `node.yaml` | One node with the API enabled, no TUN, no DNS, no peers. Turns the debug commands on. Like the two below it sets `node.identity.persistent: true`; `test.sh` writes the key file it mounts as `/etc/fips/fips.key`. |
 | `node-api-off.yaml` | The same node with the API disabled, for the default-off check. |
 | `node-debug-off.yaml` | The API enabled and the debug commands left at their default, for the gate check. |
-| `../../examples/native-echo.rs` | The echo server for `check_echo_round_trip`. A program shape to copy. |
-| `../../examples/native-surface.rs` | The surface walk for `check_surface_walk`. An assertion harness, not a shape to copy. |
+| `../../crates/fips/examples/native-echo.rs` | The echo server for `check_echo_round_trip`. A program shape to copy. |
+| `../../crates/fips/examples/native-surface.rs` | The surface walk for `check_surface_walk`. An assertion harness, not a shape to copy. |
 
 ## Running
 
@@ -51,10 +51,10 @@ builds a minimal image from the locally compiled binary.
 
 The driver **refuses to run against a stale binary**. Three binaries are built
 or read from this tree, the daemon and the two examples, and each is probed
-against what it is actually built from: `src/`, `core/` and `Cargo.toml` for all three,
+against what it is actually built from: `crates/fips/src/`, `crates/fips-core/` and `Cargo.toml` for all three,
 this directory's `*.py` because the harness client is bind-mounted live rather
 than built in, and, for an example, its own `.rs` and no other. A guard rooted
-only at `src/` would let a stale example pass a check written about new code.
+only at `crates/fips/src/` would let a stale example pass a check written about new code.
 A stale binary is the worst outcome available here: the checks would run and
 report a verdict about code that is not the working tree's.
 
@@ -122,7 +122,7 @@ literal, or it holds only for the first flow the daemon ever made.
 
 ## The surface walk
 
-`check_surface_walk` runs `examples/native-surface.rs` against the shared
+`check_surface_walk` runs `crates/fips/examples/native-surface.rs` against the shared
 single node, last among the single-node checks. Its subject is the Rust surface
 rather than the wire: until it existed, `FipsStream::connect`, `connect_from`,
 `connect_at`, `FipsListener::bind` and `bind_at` had no coverage of any kind,

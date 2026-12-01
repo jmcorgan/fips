@@ -112,7 +112,7 @@ test-group = 'node-synthetic'
 # reruns the rekey explorer in its children: on master, which also reruns
 # the deployed releases' explorer, it took 94 s on core-vm, and on next 54 s
 # alone (2026-11-25). The
-# two compile with fips-core's slow-tests feature (core/Cargo.toml), which no
+# two compile with fips-core's slow-tests feature (crates/fips-core/Cargo.toml), which no
 # nextest run in CI builds; they stay listed for a hand run with it. The
 # restart test that crosses two dials in 32 orders was here while draining
 # its pairs slept in real time (92 s alone on core-vm); a drain on loopback
@@ -133,7 +133,7 @@ filter = 'test(/^(node::tests::(bloom::test_bloom_filter_convergence_100_nodes|d
 slow-timeout = { period = "60s", terminate-after = 8 }
 
 # The rekey interleaving explorer, which runs several scenarios at once,
-# takes four threads: it runs them through `bounded` in core/src/testutil.rs,
+# takes four threads: it runs them through `bounded` in crates/fips-core/src/testutil.rs,
 # a fresh thread per scenario and at most WORKERS (4) at once, and nextest
 # counts a test as one thread unless told otherwise. When fips-core's
 # explorers each started a thread per start or scenario, all at once, and

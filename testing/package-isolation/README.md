@@ -32,7 +32,7 @@ tree's code each package holds.
 ## How it decides
 
 Tree 1 is a `git clone -s` of the checkout's HEAD; tree 2 is a
-`git worktree add` of tree 1, so its root crate is recompiled on every build,
+`git worktree add` of tree 1, so its fips-mesh crate is recompiled on every build,
 as in a CI worktree. Each tree marks itself before any build: `fips --version`
 gains `isolation: root-N core-N`, with `core-N` taken from a constant added to
 the `fips-core` member, or `-` on a tree without one.

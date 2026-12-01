@@ -73,7 +73,7 @@ SURVIVAL_TAIL_SECS=3
 # What a STUN fault looks like in the fault-node's log; see stun_fault_logged.
 STUN_FAULT_RE='stun.*(timed? ?out|fail|fallback|unreachable|no address)'
 # What a successful STUN observation looks like there. The STUN client logs it
-# only when a server answered (src/nostr/stun.rs). The traversal's own
+# only when a server answered (crates/fips/src/nostr/stun.rs). The traversal's own
 # "STUN observed" line is no evidence of success: it follows every
 # observation, with reflexive=- when every server failed.
 STUN_SUCCESS_RE='STUN observation succeeded'
@@ -82,7 +82,7 @@ STUN_SUCCESS_RE='STUN observation succeeded'
 # failures well before phase 3's evidence window opens 4 s before its restart.
 P2_CLEAR_HOLD_SECS=10
 # The STUN client's response wait in a traversal attempt
-# (TRAVERSAL_STUN_TIMEOUT in src/nostr/stun.rs). A request sent under a fault
+# (TRAVERSAL_STUN_TIMEOUT in crates/fips/src/nostr/stun.rs). A request sent under a fault
 # just before it is cleared logs its failure up to this long after.
 STUN_RESPONSE_WAIT_MS=2000
 

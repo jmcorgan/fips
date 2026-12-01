@@ -9,12 +9,12 @@
 # ROOT_EXPLORER must agree with how the source declares that explorer.
 # --tier takes 1, 2 or 3 and refuses every option that changes what runs;
 # --plan needs a tier and prints that tier's stages: tier 1, which every
-# branch push runs, lists no explorer, tier 2 and tier 3 list the root
-# crate's walks and their mutation lines on a tree that builds them (on next
+# branch push runs, lists no explorer, tier 2 and tier 3 list
+# fips-mesh's walks and their mutation lines on a tree that builds them (on next
 # neither), and no tier lists fips-core's retired explorers. --part takes
 # chaos, the one part of tier 3, and needs that tier, and the part's plan
-# lists exactly its own results; the retired explorer parts, the root
-# crate's and fips-core's, are refused with exit 2, which the builder's
+# lists exactly its own results; the retired explorer parts,
+# fips-mesh's and fips-core's, are refused with exit 2, which the builder's
 # nightly probe of each reads.
 #
 # Every case invokes ci-local.sh with arguments that end during parsing, before
@@ -175,7 +175,7 @@ expect_usage_error "--explorers=root on a tree with no real-node explorer" \
 # is built again with the constant left false, the root half and the mutation
 # lines whose test is a root explorer would quietly never run. Read, not
 # built: the nearest line above `mod explore;` that is not a comment decides.
-SETTLE_MOD="$SCRIPT_DIR/../../src/node/tests/settle/mod.rs"
+SETTLE_MOD="$SCRIPT_DIR/../../crates/fips/src/node/tests/settle/mod.rs"
 root_const=$(sed -n 's/^ROOT_EXPLORER=\(true\|false\)$/\1/p' "$CI_LOCAL")
 root_attr=$(awk '/^mod explore;$/ { print prev; found = 1; exit }
     !/^[[:space:]]*\/\// { prev = $0 }
@@ -185,7 +185,7 @@ case "$root_attr" in
     "#[cfg(any())]") root_built=false ;;
     *) root_built=true ;;
 esac
-check "ROOT_EXPLORER agrees with how src/node/tests/settle/mod.rs declares mod explore" \
+check "ROOT_EXPLORER agrees with how crates/fips/src/node/tests/settle/mod.rs declares mod explore" \
     "$([ -n "$root_const" ] && [ "$root_const" = "$root_built" ] && echo 0 || echo 1)" \
     "ROOT_EXPLORER=${root_const:-unset}, module built: ${root_built:-not found}"
 

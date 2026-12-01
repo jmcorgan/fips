@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when non-test code under src/ or core/src/ uses the std 64-bit atomics.
+"""Fail when non-test code in a workspace crate's src/ uses the std 64-bit atomics.
 
 `std::sync::atomic::AtomicU64` and `AtomicI64` exist only on targets with
 64-bit atomics. The 32-bit MIPS targets the OpenWrt packages are meant to
@@ -24,7 +24,8 @@ What is flagged, read from the files committed at HEAD:
   * `sa::AtomicU64` where the file renames the module with
     `use std::sync::atomic as sa;` or `use std::sync::{atomic::{self as sa}}`.
 
-Scope is the crate sources, src/ and core/src/, minus files under a `tests/`
+Scope is the crate sources, the src/ directory of every crate under crates/
+(crates/*/src/, so a crate added later is covered), minus files under a `tests/`
 directory and files named `tests.rs` or `*_tests.rs`, which are only ever
 built for the host. A `#[cfg(test)]` module inside an ordinary file is NOT
 exempt: telling it apart needs a Rust parser, and holding test code in those
@@ -40,10 +41,10 @@ outside the crate sources, is not seen; nor is one written with a macro that
 assembles the path from pieces.
 
 Exit codes:
-    0 - no non-test file under src/ or core/src/ uses a std 64-bit atomic
+    0 - no non-test file under crates/*/src/ uses a std 64-bit atomic
     1 - at least one does; every hit is printed
-    2 - the check could not look (not a git work tree, git failed, or src/
-        and core/src/ matched no Rust files); never a pass
+    2 - the check could not look (not a git work tree, git failed, or
+        crates/*/src/ matched no Rust files); never a pass
 """
 
 from __future__ import annotations
@@ -56,7 +57,9 @@ EXEMPT: dict[str, str] = {}
 
 WIDE = ("AtomicU64", "AtomicI64")
 
-SRC_DIRS = ("src/", "core/src/")
+# A crate source is any file under crates/<crate>/src/; benches and examples
+# are not crate sources.
+SRC_RE = re.compile(r"^crates/[^/]+/src/")
 
 USE_RE = re.compile(r"\buse\s+([^;]+);", re.S)
 # Any `atomic::AtomicU64` whose `atomic` is not the tail of a longer name, so
@@ -166,11 +169,11 @@ def main() -> int:
         print("check-portable-atomics: empty work-tree root", file=sys.stderr)
         return 2
     files = [
-        f for f in git("-C", root, "ls-tree", "-r", "--name-only", "HEAD", "--", *SRC_DIRS).splitlines()
-        if f.endswith(".rs")
+        f for f in git("-C", root, "ls-tree", "-r", "--name-only", "HEAD", "--", "crates/").splitlines()
+        if SRC_RE.match(f) and f.endswith(".rs")
     ]
     if not files:
-        print("check-portable-atomics: src/ and core/src/ matched no Rust files at HEAD",
+        print("check-portable-atomics: crates/*/src/ matched no Rust files at HEAD",
               file=sys.stderr)
         return 2
 
@@ -188,7 +191,7 @@ def main() -> int:
                 findings.append(f"{path}:{line}: {what}")
 
     if scanned == 0:
-        print("check-portable-atomics: every file under src/ and core/src/ was excluded", file=sys.stderr)
+        print("check-portable-atomics: every file under crates/*/src/ was excluded", file=sys.stderr)
         return 2
 
     if findings:

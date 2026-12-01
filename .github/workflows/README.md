@@ -48,10 +48,10 @@ call are in `../scripts/`.
   (empty, with a warning, when that file is missing; never generated notes).
   A tag with a `-` in it is marked a pre-release with a fixed note.
 - `crate.yml` (Crate): on pushes to `maint`, on `v*` tags and by hand,
-  checks with `testing/check-crate.sh` that the root package would publish
+  checks with `testing/check-crate.sh` that fips-mesh would publish
   to crates.io as `fips-mesh`, and publishes it on a pushed release tag
   without a `-`; a run started by hand never publishes.
-  Only `maint` is checked: on `master` and `next` the root package depends on
+  Only `maint` is checked: on `master` and `next` fips-mesh depends on
   the unpublished `fips-core` by path, which crates.io refuses.
 - `aur-publish.yml` (AUR Publish): builds and lints the `fips` AUR package
   with makepkg and namcap in an Arch container on every trigger, from the
