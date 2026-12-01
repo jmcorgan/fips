@@ -267,3 +267,45 @@ async fn a_closed_link_under_a_standby_path_leaves_the_active_path() {
 
     cleanup_nodes(&mut nodes).await;
 }
+
+/// A link closing under one of several paths takes its pair out of the
+/// node's path listings as well as the path machine: a cable plugged in
+/// again at the same address (a host's label is its bus port) is then
+/// offered to the machine afresh, instead of being taken as a repeat of a
+/// pair it still lists until the beacon silence.
+/// Mutation: step `Gone` without dropping the pair from the listings.
+#[tokio::test]
+async fn a_pair_whose_link_closed_is_offered_again_at_its_next_report() {
+    use crate::node::handlers::path_intake::Feed;
+    use fips_core::proto::path::Input;
+
+    let (mut nodes, b, _a2, _b2) = super::paths::two_transports(1280).await;
+    let t1 = nodes[0].transport_id;
+    let b1 = nodes[1].addr.clone();
+    let listings = &mut nodes[0].node.paths.listings;
+    listings.report(b, Feed::Beacon, t1, b1.clone(), 0);
+    assert!(
+        listings
+            .listed(&b, Feed::Beacon)
+            .contains(&(t1, b1.clone())),
+        "precondition: discovery lists p"
+    );
+
+    super::paths::loopback(&nodes[0], t1).end_link(&b1);
+    nodes[0].node.read_closed_links().await;
+
+    let listings = &mut nodes[0].node.paths.listings;
+    assert!(
+        !listings
+            .listed(&b, Feed::Beacon)
+            .contains(&(t1, b1.clone())),
+        "p is no longer listed"
+    );
+    let again = listings.report(b, Feed::Beacon, t1, b1.clone(), 1000);
+    assert!(
+        matches!(&again[..], [Input::Candidate { transport, addr, .. }] if *transport == t1 && *addr == b1),
+        "p reported again is a candidate: {again:?}"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
