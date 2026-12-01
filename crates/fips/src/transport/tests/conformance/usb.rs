@@ -3,7 +3,9 @@
 //! Each link is a `UsbLink::pair`: one end is pushed to the transport's link
 //! queue, as an attached cable, and the far end is either another transport
 //! (rule 3's carrying instance) or held by the test, which plays the far
-//! node's hello by hand and then reads or writes raw transfers.
+//! node's hello by hand and then reads or writes raw transfers. Rule 1's
+//! close half also runs over the accessory backend, a descriptor link at
+//! each end of a socket pair, where the platform can wake a blocked reader.
 
 use super::*;
 use crate::config::UsbConfig;
@@ -132,6 +134,88 @@ impl Closing for Cable {
 #[tokio::test]
 pub(super) async fn a_frame_queued_just_before_a_close_reaches_the_peer() {
     super::a_frame_queued_just_before_a_close_reaches_the_peer(Cable::new().await).await;
+}
+
+/// One pooled link over the accessory backend: a descriptor link at each
+/// end of a socket pair, so the close runs through the blocking reader,
+/// writer and watcher threads an opened accessory uses, not the in-memory
+/// pair.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+struct FdCable {
+    t: UsbTransport,
+    _links: Arc<UsbLinkQueue>,
+    _rx: PacketRx,
+    far: UsbLink,
+    at: TransportAddr,
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl FdCable {
+    async fn new() -> Self {
+        let (t, links, _rx) = transport(1, 2048).await;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let near = UsbLink::from_fd(ours.into(), "acc0");
+        let mut far = UsbLink::from_fd(theirs.into(), "far");
+        let at = TransportAddr::from_string("acc0");
+        links.push(near);
+        let theirs = tokio::time::timeout(Duration::from_secs(2), far.rx.recv())
+            .await
+            .ok()
+            .flatten();
+        assert_eq!(
+            theirs.map(|h| h.len()),
+            Some(hello_for(&[0; 32]).len()),
+            "precondition: the transport sends its hello"
+        );
+        far.tx.send(hello_for(&pubkey(9))).await.unwrap();
+        assert!(pooled(&t, &at).await, "precondition: the link is pooled");
+        Self {
+            t,
+            _links: links,
+            _rx,
+            far,
+            at,
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl Closing for FdCable {
+    async fn send(&self, frame: &[u8]) -> Result<usize, TransportError> {
+        self.t.send_async(&self.at, frame).await
+    }
+
+    async fn close(&self) {
+        self.t.close_connection_async(&self.at).await;
+    }
+
+    /// One read: a lone frame on an idle socket pair arrives whole.
+    async fn far_next(&mut self) -> Option<Vec<u8>> {
+        tokio::time::timeout(Duration::from_secs(2), self.far.rx.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn far_ended(&mut self) -> bool {
+        matches!(
+            tokio::time::timeout(Duration::from_secs(5), self.far.rx.recv()).await,
+            Ok(None)
+        )
+    }
+
+    async fn finish(mut self) {
+        self.t.stop_async().await.unwrap();
+    }
+}
+
+/// Linux and Android only: the link ends, and the far end sees it, only
+/// once the watcher has woken the reader out of its blocking read, and
+/// elsewhere there is no wake signal.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+pub(super) async fn a_frame_queued_just_before_a_close_reaches_the_peer_over_a_descriptor() {
+    super::a_frame_queued_just_before_a_close_reaches_the_peer(FdCable::new().await).await;
 }
 
 impl Stopping for UsbTransport {

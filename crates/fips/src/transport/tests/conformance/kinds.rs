@@ -123,7 +123,11 @@ fn listing(handle: &TransportHandle) -> Kind {
             ),
         }),
         TransportHandle::Usb(_) => Kind::Oriented(Rules {
-            close: Cover::Instance(&[usb::a_frame_queued_just_before_a_close_reaches_the_peer]),
+            close: Cover::Instance(&[
+                usb::a_frame_queued_just_before_a_close_reaches_the_peer,
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                usb::a_frame_queued_just_before_a_close_reaches_the_peer_over_a_descriptor,
+            ]),
             stop: Cover::Instance(&[
                 usb::stopping_the_transport_ends_a_writer_still_draining_after_a_close,
             ]),

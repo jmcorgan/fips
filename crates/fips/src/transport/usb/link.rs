@@ -18,8 +18,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
+#[cfg(unix)]
+use portable_atomic::AtomicU64;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::{Notify, mpsc};
+
+#[cfg(unix)]
+use crate::transport::stream::WRITER_DRAIN_TIMEOUT;
 
 /// Largest single transfer either direction may carry.
 ///
@@ -80,9 +85,14 @@ impl UsbLink {
     /// the next one starting: Android opens the same device to start
     /// accessory mode, and it admits one opener. So a third thread watches
     /// for the transport dropping the link, or the reader or the writer
-    /// ending; it then
-    /// interrupts both with [`wake`] and joins them, and the descriptor is
-    /// closed.
+    /// ending; it then interrupts both with [`wake`] and joins them, and the
+    /// descriptor is closed.
+    ///
+    /// When it is the transport that dropped the link, as a deliberate close
+    /// does, only the reader is stopped at once. The writer is left to write
+    /// what is still queued, up to [`WRITER_DRAIN_TIMEOUT`]: it ends on its
+    /// own once the transport's writer has drained and dropped the sender,
+    /// and the frames queued last (a Disconnect, say) reach the far end.
     #[cfg(unix)]
     pub fn from_fd(fd: std::os::fd::OwnedFd, label: impl Into<String>) -> UsbLink {
         use std::io::Read;
@@ -91,18 +101,24 @@ impl UsbLink {
         let file = Arc::new(std::fs::File::from(fd));
         let (in_tx, in_rx) = mpsc::channel::<Vec<u8>>(LINK_QUEUE_DEPTH);
         let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(LINK_QUEUE_DEPTH);
-        let stop = Arc::new(AtomicBool::new(false));
+        // One flag each, so a deliberate close can stop the reader while
+        // the writer finishes its queue.
+        let reader_stop = Arc::new(AtomicBool::new(false));
+        let writer_stop = Arc::new(AtomicBool::new(false));
+        // Bytes the writer has put on the descriptor, so a drain can tell a
+        // writer still making progress from one stuck in a write.
+        let written = Arc::new(AtomicU64::new(0));
         let dropped = in_tx.clone();
         let (reader_exit, reader_exited) = tokio::sync::oneshot::channel::<()>();
         let (writer_exit, writer_exited) = tokio::sync::oneshot::channel::<()>();
 
         let reader = Arc::clone(&file);
         let reader_label = label.clone();
-        let reader_stop = Arc::clone(&stop);
+        let stop = Arc::clone(&reader_stop);
         let spawned = std::thread::Builder::new()
             .name(format!("fips-usb-rd-{label}"))
             .spawn(move || {
-                while !reader_stop.load(Ordering::Acquire) {
+                while !stop.load(Ordering::Acquire) {
                     let mut buf = vec![0u8; USB_TRANSFER_MAX];
                     match (&*reader).read(&mut buf) {
                         Ok(0) => break,
@@ -131,14 +147,15 @@ impl UsbLink {
 
         let writer = file;
         let writer_label = label.clone();
-        let writer_stop = Arc::clone(&stop);
+        let stop = Arc::clone(&writer_stop);
+        let progress = Arc::clone(&written);
         let spawned = std::thread::Builder::new()
             .name(format!("fips-usb-wr-{label}"))
             .spawn(move || {
                 let mut carried = None;
                 while let Some(first) = carried.take().or_else(|| out_rx.blocking_recv()) {
                     let chunk = gather(first, &mut out_rx, &mut carried);
-                    if let Err(e) = write_all_until(&writer, &chunk, &writer_stop) {
+                    if let Err(e) = write_all_until(&writer, &chunk, &stop, &progress) {
                         tracing::debug!(link = %writer_label, error = %e, "USB link write ended");
                         break;
                     }
@@ -165,13 +182,46 @@ impl UsbLink {
                 // until then, and while it is, the next session cannot start.
                 // Holding a sender past the reader's end would keep the
                 // receiver from seeing the link close.
-                futures::executor::block_on(futures::future::select(
+                let ended = futures::executor::block_on(futures::future::select(
                     Box::pin(dropped.closed()),
                     futures::future::select(reader_exited, writer_exited),
                 ));
+                let transport_dropped = matches!(ended, futures::future::Either::Left(_));
+                drop(ended);
                 drop(dropped);
-                stop.store(true, Ordering::Release);
-                for thread in [reader_thread, writer_thread].into_iter().flatten() {
+
+                reader_stop.store(true, Ordering::Release);
+                if let Some(thread) = reader_thread {
+                    wake(&thread, &watcher_label);
+                    let _ = thread.join();
+                }
+                // A link the transport let go of may still have frames
+                // queued for the far end: give the writer until the drain
+                // timeout to write them and end on its own, for as long as
+                // its writes make progress. One stuck in a write for
+                // `DRAIN_STALL` is stopped then, so the descriptor goes back
+                // promptly. A link that ended at the device has nothing left
+                // to write to.
+                if transport_dropped && let Some(thread) = &writer_thread {
+                    let now = std::time::Instant::now();
+                    let deadline = now + WRITER_DRAIN_TIMEOUT;
+                    let mut seen = written.load(Ordering::Acquire);
+                    let mut moved = now;
+                    while !thread.is_finished() {
+                        std::thread::sleep(DRAIN_POLL);
+                        let now = std::time::Instant::now();
+                        let count = written.load(Ordering::Acquire);
+                        if count != seen {
+                            seen = count;
+                            moved = now;
+                        }
+                        if now >= deadline || now - moved >= DRAIN_STALL {
+                            break;
+                        }
+                    }
+                }
+                writer_stop.store(true, Ordering::Release);
+                if let Some(thread) = writer_thread {
                     wake(&thread, &watcher_label);
                     let _ = thread.join();
                 }
@@ -188,15 +238,34 @@ impl UsbLink {
     }
 }
 
-/// Write all of `buf` to `file`, retrying a write a signal interrupted
-/// unless `stop` is set, when it fails with the interruption.
+/// How often a link's watcher looks whether a draining writer has ended.
 #[cfg(unix)]
-fn write_all_until(file: &std::fs::File, mut buf: &[u8], stop: &AtomicBool) -> std::io::Result<()> {
+const DRAIN_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// How long a draining writer may go without writing a byte before it is
+/// stopped: a write the far end never takes would otherwise hold the
+/// descriptor for the whole drain timeout.
+#[cfg(unix)]
+const DRAIN_STALL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Write all of `buf` to `file`, retrying a write a signal interrupted
+/// unless `stop` is set, when it fails with the interruption. Each byte
+/// written is counted in `written`.
+#[cfg(unix)]
+fn write_all_until(
+    file: &std::fs::File,
+    mut buf: &[u8],
+    stop: &AtomicBool,
+    written: &AtomicU64,
+) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
     while !buf.is_empty() {
         match (&*file).write(buf) {
             Ok(0) => return Err(ErrorKind::WriteZero.into()),
-            Ok(n) => buf = &buf[n..],
+            Ok(n) => {
+                written.fetch_add(n as u64, Ordering::Release);
+                buf = &buf[n..];
+            }
             Err(e) if e.kind() == ErrorKind::Interrupted && !stop.load(Ordering::Acquire) => {}
             Err(e) => return Err(e),
         }
@@ -556,5 +625,56 @@ mod tests {
         let mut back = Vec::new();
         reader.read_to_end(&mut back).await.unwrap();
         assert_eq!(back, b"pong");
+    }
+
+    /// A deliberate close drops the link's receiver at once but lets its
+    /// writer finish the queue: what was queued before the close, the
+    /// Disconnect last of all, still reaches the far end. The far end reads
+    /// slowly, so the writer is mid-write when the receiver goes and the
+    /// reader is woken.
+    /// Mutation: stop the writer with the reader when the receiver drops.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_receiver_lets_the_writer_finish_its_queue() {
+        use std::io::Read;
+        use std::os::unix::net::UnixStream;
+
+        const CHUNKS: usize = 64;
+        let total = CHUNKS * USB_TRANSFER_MAX;
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let link = UsbLink::from_fd(ours.into(), "acc0");
+
+        let far = tokio::task::spawn_blocking(move || {
+            theirs
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            let mut got = 0;
+            let mut buf = vec![0u8; 4096];
+            while got < total {
+                match theirs.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got += n,
+                }
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            got
+        });
+
+        // The transport's side of a close: the reader goes first, then the
+        // send loop drains into the link and drops its sender.
+        drop(link.rx);
+        for i in 0..CHUNKS {
+            link.tx
+                .send(vec![i as u8; USB_TRANSFER_MAX])
+                .await
+                .expect("the writer is still taking chunks");
+        }
+        drop(link.tx);
+
+        assert_eq!(
+            far.await.unwrap(),
+            total,
+            "every queued byte reaches the far end"
+        );
     }
 }
