@@ -90,7 +90,6 @@ const SEND_QUEUE_DEPTH: usize = 256;
 /// One established link in the pool.
 struct UsbConnection {
     id: ConnId,
-    node_addr: NodeAddr,
     send_tx: mpsc::Sender<Vec<u8>>,
     /// The writer, taken out by a deliberate close so it can finish its
     /// queue; aborted with the link otherwise.
@@ -399,7 +398,6 @@ impl UsbTransport {
         let (guard_tx, guard_rx) = tokio::sync::oneshot::channel::<()>();
         let conn = UsbConnection {
             id: next_conn_id(),
-            node_addr: NodeAddr::from_bytes([0xfe; 16]),
             send_tx: mpsc::channel(1).0,
             send_task: Some(tokio::spawn(async move {
                 let _guard = guard_tx;
@@ -589,18 +587,17 @@ async fn admit(ctx: LinkContext, link: UsbLink) {
     let id = next_conn_id();
     {
         let mut pool = ctx.pool.lock().await;
-        // One link per peer. A second one to the same node is almost always
-        // a replug whose old link has not noticed yet, so the newcomer wins;
-        // a label in use is likewise a link that has been replaced.
-        let stale: Vec<TransportAddr> = pool
-            .iter()
-            .filter(|(addr, conn)| conn.node_addr == peer_node || **addr == ta)
-            .map(|(addr, _)| addr.clone())
-            .collect();
-        for addr in stale {
-            pool.remove(&addr);
+        // A label in use is a link on the same port or accessory that has
+        // not noticed its cable go yet, so the newcomer takes its place. A
+        // link to the same node under another label is left alone: the key
+        // in a hello is a claim anyone can make before Noise has run, so it
+        // must not evict a link that may be carrying an authenticated
+        // session. A real replug ends the old link on its own within
+        // milliseconds (EIO on the accessory, a failed transfer on the host),
+        // and that end is reported to the node as usual.
+        if pool.remove(&ta).is_some() {
             ctx.stats.record_link_replaced();
-            debug!(link = %label, replaced = %addr, "USB link replaces an older link to the same peer");
+            debug!(link = %label, "USB link replaces an older link at the same label");
         }
 
         let (send_tx, send_rx) = mpsc::channel(SEND_QUEUE_DEPTH);
@@ -610,7 +607,6 @@ async fn admit(ctx: LinkContext, link: UsbLink) {
             ta.clone(),
             UsbConnection {
                 id,
-                node_addr: peer_node,
                 send_tx,
                 send_task: Some(send_task),
                 recv_task,
