@@ -375,6 +375,9 @@ changing it reloads the network, which on OpenWrt 25.12 recreates
 deletes it: `disable` of a stopped gateway, `stop` of a disabled one
 (so `stop` and `disable` in either order), a start with
 `gateway.enabled` not true in `fips.yaml`, and removing the package.
+A `disable` straight after a `stop`, as on one command line or in
+package removal, waits up to 10 seconds for the gateway to finish
+exiting and then deletes the address.
 Disabling a running gateway and then rebooting deletes nothing:
 `disable` keeps the address while the gateway runs, and a disabled
 service is neither stopped at shutdown nor started at boot. Run

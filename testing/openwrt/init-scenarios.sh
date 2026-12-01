@@ -47,6 +47,7 @@ SUPLOG=/tmp/init-supervise.log
 LINKS=/tmp/init-links
 FIPS0=$LINKS/fips0
 UBUS_REAL=/tmp/init-ubus.real
+EXITING=/tmp/init-exiting
 DHCP_STOCK=/tmp/init-dhcp.stock
 INSTROOT=/tmp/init-instroot
 PREFIX=2001:2:f1b5::1/64
@@ -55,7 +56,7 @@ RA_SAVED=/etc/fips/gateway-ra-default.saved
 
 # The number of cases in the full run, counted by hand from the list at the
 # end of this file. A run that completes fewer exits 2.
-ALL_CASES=21
+ALL_CASES=25
 
 FAILURES=0
 CASES=0
@@ -182,7 +183,8 @@ reset() {
 	kill_matching "$INIT supervise"
 	kill_matching /usr/bin/fips-gateway
 	rm -f "$CALLS" "$FDS" "$SUPLOG" /var/run/fips-gateway.pid /var/run/fips-gateway-install-hold
-	rm -f "$RA_SAVED"
+	rm -f /var/run/fips-gateway-stopping
+	rm -f "$RA_SAVED" "$EXITING"
 	mkdir -p /var/lock /var/run /etc/fips /etc/rc.d
 	cp "$INIT_GATEWAY" "$INIT" || harness_fail "cannot install $INIT_GATEWAY"
 	chmod 0755 "$INIT"
@@ -298,6 +300,32 @@ UBUS
 }
 
 ubus_real() { cp "$UBUS_REAL" /bin/ubus; }
+
+# ubus_exiting <seconds>: make ubus report the gateway's instance as running
+# for <seconds> more, as procd does after a stop while the instance it was
+# told to stop is still exiting, and then as gone.
+ubus_exiting() {
+	touch "$EXITING"
+	cat > /bin/ubus <<UBUS
+#!/bin/sh
+case "\$*" in
+"call service list"*) [ -e "$EXITING" ] && echo '{"fips-gateway":{"instances":{"instance1":{"running":true}}}}' ;;
+esac
+exit 0
+UBUS
+	chmod 0755 /bin/ubus
+	( sleep "$1"; rm -f "$EXITING" ) &
+}
+
+# took <seconds> <command...>: run the command, and succeed when it returned
+# within <seconds>, counted in the whole seconds date gives.
+took() {
+	local max="$1" t0
+	shift
+	t0=$(date +%s)
+	"$@"
+	[ $(($(date +%s) - t0)) -le "$max" ]
+}
 
 ip6addr() { uci -q get network.lan.ip6addr; }
 has_prefix() { [ "$(ip6addr)" = "$PREFIX" ]; }
@@ -434,7 +462,7 @@ disable_of_running_gateway_keeps_prefix() {
 	if precond "enable and start" enable_start && precond "the prefix is set" has_prefix; then
 		ubus_running
 		mark
-		init disable
+		check "P7: disable of a running gateway returns without waiting" took 1 init disable
 		check "P7: disable of a running gateway keeps the prefix" has_prefix
 		check "P7: disable of a running gateway does not reload the network" reloads_since_are 0
 		check "P7: the boot links are removed" test ! -L /etc/rc.d/S96fips-gateway
@@ -468,6 +496,70 @@ removal_deletes_prefix() {
 		sh "$PRERM" >/dev/null 2>&1
 		check "P9: removal deletes the prefix" no_prefix
 		check "P9: removal disables the gateway" test ! -L /etc/rc.d/S96fips-gateway
+	fi
+	finish
+}
+
+# stop, then disable at once, as typed on one line: procd still shows the
+# instance while it exits, and the disable must still delete the prefix.
+stop_then_disable_at_once_deletes_prefix() {
+	begin stop_then_disable_at_once_deletes_prefix
+	reset
+	if precond "enable and start" enable_start && precond "the prefix is set" has_prefix; then
+		ubus_exiting 3
+		mark
+		init stop
+		init disable
+		check "P13: disable waits for the exiting instance to go" test ! -e "$EXITING"
+		check "P13: disable straight after stop deletes the prefix" no_prefix
+		check "P13: disable straight after stop reloads the network once" reloads_since_are 1
+	fi
+	finish
+}
+
+# An instance that does not exit within the bound: the disable after a stop
+# still deletes the prefix, once the bound runs out.
+stop_then_disable_deletes_prefix_when_the_instance_lingers() {
+	begin stop_then_disable_deletes_prefix_when_the_instance_lingers
+	reset
+	if precond "enable and start" enable_start && precond "the prefix is set" has_prefix; then
+		ubus_running
+		init stop
+		mark
+		check "P14: disable returns within the bound and 2 s" took 4 env STOP_WAIT=2 "$INIT" disable
+		check "P14: disable after the bound deletes the prefix" no_prefix
+	fi
+	finish
+}
+
+# A stop, then a start, then disable of the running gateway: the stop is
+# over, so the disable keeps the prefix and does not wait.
+disable_after_a_stop_and_start_keeps_prefix() {
+	begin disable_after_a_stop_and_start_keeps_prefix
+	reset
+	if precond "enable and start" enable_start && precond "the prefix is set" has_prefix; then
+		init stop
+		init start
+		ubus_running
+		mark
+		check "P15: disable of the restarted gateway returns without waiting" took 1 init disable
+		check "P15: disable of the restarted gateway keeps the prefix" has_prefix
+		check "P15: disable of the restarted gateway does not reload the network" reloads_since_are 0
+	fi
+	finish
+}
+
+# Package removal while procd still shows the instance its stop ended.
+removal_deletes_prefix_while_the_instance_exits() {
+	begin removal_deletes_prefix_while_the_instance_exits
+	reset
+	if precond "enable and start" enable_start && precond "the prefix is set" has_prefix; then
+		ubus_exiting 3
+		mark
+		sh "$PRERM" >/dev/null 2>&1
+		check "P16: removal waits for the exiting instance to go" test ! -e "$EXITING"
+		check "P16: removal deletes the prefix while the instance exits" no_prefix
+		check "P16: removal disables the gateway" test ! -L /etc/rc.d/S96fips-gateway
 	fi
 	finish
 }
@@ -747,6 +839,10 @@ disable_in_image_build_changes_nothing
 disable_of_running_gateway_keeps_prefix
 start_turned_off_in_config_deletes_prefix
 removal_deletes_prefix
+stop_then_disable_at_once_deletes_prefix
+stop_then_disable_deletes_prefix_when_the_instance_lingers
+disable_after_a_stop_and_start_keeps_prefix
+removal_deletes_prefix_while_the_instance_exits
 disable_then_stop_deletes_prefix
 restart_of_disabled_gateway_keeps_prefix
 gateway_waits_for_fips0
