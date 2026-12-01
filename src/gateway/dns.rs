@@ -25,6 +25,12 @@ use crate::dnsmsg::{
 /// Timeout for upstream DNS queries.
 const UPSTREAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long a query waits for a new mapping's rules to be in place before
+/// it is answered `SERVFAIL`. A rebuild normally takes milliseconds; one the
+/// kernel is slow to acknowledge can take up to five seconds, and the
+/// client's retry then waits on the same rules.
+const RULES_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Events emitted by the DNS resolver.
 #[derive(Debug)]
 pub struct DnsAllocation {
@@ -345,11 +351,56 @@ fn mesh_arrival(
         || (ipv6_socket && arrival_ifindex.is_none())
 }
 
+/// Most `.fips` queries the resolver works on at once. Each holds an upstream
+/// socket while it waits on the daemon. A `.fips` query that arrives while
+/// this many are in flight is answered `SERVFAIL` at once.
+const MAX_QUERIES: usize = 64;
+
+/// Where a reply goes: the client, and how its query arrived.
+#[derive(Debug, Clone, Copy)]
+struct ReplyTo {
+    client: SocketAddr,
+    arrival_ifindex: Option<u32>,
+    wildcard: bool,
+}
+
+impl ReplyTo {
+    /// Send `response` to the client.
+    ///
+    /// A reply to a mesh source (fd00::/8) must not be drawn into the mesh
+    /// by the TUN's route, or a LAN query with a forged mesh source is
+    /// answered into the mesh. On a wildcard bind it is pinned to the arrival
+    /// interface; on a specific bind it is sent only when the routing table
+    /// takes it back out of that interface. The mesh index is not passed,
+    /// since with it a specific bind would withhold every LAN client holding
+    /// a ULA address, which OpenWrt LANs commonly do.
+    async fn send(&self, socket: &UdpSocket, response: &[u8]) {
+        let path = crate::upper::dns::reply_path(
+            self.client,
+            self.arrival_ifindex,
+            None,
+            self.wildcard,
+            true,
+        );
+        if let Err(e) =
+            crate::upper::dns::send_reply(socket, response, self.client, path, None).await
+        {
+            debug!(error = %e, "Failed to send DNS response");
+        }
+    }
+}
+
 /// [`serve`], dropping queries that arrive on the interface named `mesh_if`.
 ///
 /// The name is resolved to an index for each query rather than once at
 /// start: the gateway only requires the daemon's service, so a daemon that
 /// is restarted under a running gateway recreates its TUN with a new index.
+///
+/// Each `.fips` query runs on a task of its own, at most [`MAX_QUERIES`] at
+/// once, so one that waits on a slow or silent upstream holds up no other
+/// client. Every other datagram is dropped or answered here, in arrival
+/// order. On shutdown the loop stops receiving and waits for the queries in
+/// flight, so their clients are answered; the caller bounds that wait.
 async fn serve_excluding(
     socket: UdpSocket,
     upstream: SocketAddr,
@@ -363,6 +414,9 @@ async fn serve_excluding(
     // An unreadable local address counts as IPv6, the form that drops more.
     let ipv6_socket = socket.local_addr().map_or(true, |a| a.is_ipv6());
     let wildcard = crate::upper::dns::wildcard_bind(socket.local_addr());
+    let socket = std::sync::Arc::new(socket);
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_QUERIES));
+    let mut queries = tokio::task::JoinSet::new();
 
     loop {
         tokio::select! {
@@ -378,50 +432,64 @@ async fn serve_excluding(
                     );
                     continue;
                 }
-                let query_bytes = &buf[..len];
+                let reply_to = ReplyTo {
+                    client: client_addr,
+                    arrival_ifindex: arrival.ifindex,
+                    wildcard,
+                };
+                let datagram = &buf[..len];
 
-                let outcome = respond(
-                    query_bytes,
-                    client_addr.port(),
-                    upstream,
-                    ttl,
-                    &pool,
-                    &event_tx,
-                ).await;
-                let response = match outcome {
-                    Outcome::Drop(reason) => {
+                let response = match dnsmsg::screen(datagram, client_addr.port()) {
+                    Screen::Drop(reason) => {
                         debug!(src = %client_addr, len, reason = reason.as_str(), "DNS datagram dropped");
                         continue;
                     }
-                    Outcome::Refuse(rcode, bytes) => {
+                    Screen::Reply(rcode, bytes) => {
                         debug!(src = %client_addr, len, rcode = %rcode, "DNS query refused");
                         bytes
                     }
-                    Outcome::Answer(bytes) => bytes,
+                    Screen::Query(query) if extract_fips_name(&query.name).is_none() => {
+                        trace!(id = query.id, "Non-.fips query, returning REFUSED");
+                        build_refused(&query)
+                    }
+                    Screen::Query(query) => {
+                        match std::sync::Arc::clone(&slots).try_acquire_owned() {
+                            Ok(slot) => {
+                                let datagram = datagram.to_vec();
+                                let socket = std::sync::Arc::clone(&socket);
+                                let pool = std::sync::Arc::clone(&pool);
+                                let event_tx = event_tx.clone();
+                                queries.spawn(async move {
+                                    let _slot = slot;
+                                    let outcome = respond(
+                                        &datagram,
+                                        reply_to.client.port(),
+                                        upstream,
+                                        ttl,
+                                        &pool,
+                                        &event_tx,
+                                    )
+                                    .await;
+                                    if let Outcome::Refuse(_, bytes) | Outcome::Answer(bytes) = outcome {
+                                        reply_to.send(&socket, &bytes).await;
+                                    }
+                                });
+                                continue;
+                            }
+                            Err(_) => {
+                                debug!(
+                                    src = %client_addr,
+                                    limit = MAX_QUERIES,
+                                    "Too many .fips queries in flight, returning SERVFAIL"
+                                );
+                                build_servfail(&query)
+                            }
+                        }
+                    }
                 };
-
-                // A reply to a mesh source (fd00::/8) must not be drawn into
-                // the mesh by the TUN's route, or a LAN query with a forged
-                // mesh source is answered into the mesh. On a wildcard bind it
-                // is pinned to the arrival interface; on a specific bind it is
-                // sent only when the routing table takes it back out of that
-                // interface. The mesh index is not passed, since with it a
-                // specific bind would withhold every LAN client holding a ULA
-                // address, which OpenWrt LANs commonly do.
-                let path = crate::upper::dns::reply_path(
-                    client_addr,
-                    arrival.ifindex,
-                    None,
-                    wildcard,
-                    true,
-                );
-                if let Err(e) =
-                    crate::upper::dns::send_reply(&socket, &response, client_addr, path, None)
-                        .await
-                {
-                    debug!(error = %e, "Failed to send DNS response");
-                }
+                reply_to.send(&socket, &response).await;
             }
+            Some(_) = queries.join_next(), if !queries.is_empty() => {}
             _ = shutdown.changed() => {
                 info!("DNS resolver shutting down");
                 break;
@@ -429,6 +497,7 @@ async fn serve_excluding(
         }
     }
 
+    while queries.join_next().await.is_some() {}
     Ok(())
 }
 
@@ -620,7 +689,8 @@ async fn resolve_query(
         return build_nodata(&query, ttl);
     }
 
-    // Allocate virtual IP from pool
+    // Allocate virtual IP from pool. A new mapping's rules are awaited from
+    // here on; an existing one's may still be on their way.
     let mut pool_guard = pool.lock().await;
     let allocation = match pool_guard.allocate(node_addr, mesh_addr, &fips_name) {
         Ok(allocation) => allocation,
@@ -631,9 +701,14 @@ async fn resolve_query(
             return build_servfail(&query);
         }
     };
-    drop(pool_guard);
     let virtual_ip = allocation.virtual_ip;
     let is_new = allocation.is_new;
+    let ready = is_new.then(|| pool_guard.await_rules(virtual_ip));
+    let mut confirmed = match &ready {
+        Some(ready) => Some(ready.subscribe()),
+        None => pool_guard.rules_pending(virtual_ip),
+    };
+    drop(pool_guard);
 
     // A mapping replaced at the ceiling loses its rules before the new one
     // gains its own.
@@ -647,14 +722,33 @@ async fn resolve_query(
         }
     }
 
-    // Notify NAT module of new mapping
-    if is_new {
+    // Notify NAT module of new mapping. Without the event no rules will
+    // come, so the address is not given out.
+    if let Some(ready) = ready {
         let event = PoolEvent::MappingCreated {
             virtual_ip,
             mesh_addr,
+            ready,
         };
         if let Err(e) = event_tx.send(event).await {
             warn!(error = %e, "Failed to send pool event");
+            return build_servfail(&query);
+        }
+    }
+
+    // Answer with the address only once its rules are in place, so a client
+    // that connects at once does not reach a pool address with no rules.
+    if let Some(confirmed) = confirmed.as_mut() {
+        match tokio::time::timeout(RULES_WAIT, confirmed.wait_for(|in_place| *in_place)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => {
+                debug!(name = %fips_name, virtual_ip = %virtual_ip, "Mapping's rules will not be installed");
+                return build_servfail(&query);
+            }
+            Err(_) => {
+                debug!(name = %fips_name, virtual_ip = %virtual_ip, "Mapping's rules not in place in time");
+                return build_servfail(&query);
+            }
         }
     }
 
@@ -675,7 +769,7 @@ async fn resolve_query(
 mod mesh_tests;
 
 #[cfg(test)]
-pub(in crate::gateway) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use crate::gateway::pool::ConntrackSnapshot;
@@ -747,6 +841,28 @@ pub(in crate::gateway) mod tests {
         })
     }
 
+    /// A pool-event channel whose new mappings are confirmed as soon as they
+    /// are sent, as the main loop does once their rules are in place. The
+    /// events are passed on, in order, to the receiver returned. Also used
+    /// by the daemon resolver's interop tests in `src/upper/dns.rs`.
+    pub(crate) fn confirmed_events(
+        capacity: usize,
+    ) -> (mpsc::Sender<PoolEvent>, mpsc::UnboundedReceiver<PoolEvent>) {
+        let (event_tx, mut event_rx) = mpsc::channel(capacity);
+        let (passed_tx, passed_rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(event) = event_rx.recv().await {
+                if let PoolEvent::MappingCreated { ready, .. } = &event {
+                    ready.send_replace(true);
+                }
+                if passed_tx.send(event).is_err() {
+                    return;
+                }
+            }
+        });
+        (event_tx, passed_rx)
+    }
+
     pub(in crate::gateway) fn test_pool() -> std::sync::Arc<tokio::sync::Mutex<VirtualIpPool>> {
         std::sync::Arc::new(tokio::sync::Mutex::new(
             VirtualIpPool::new("fd01::/112", TEST_TTL as u64, 30).unwrap(),
@@ -803,7 +919,7 @@ pub(in crate::gateway) mod tests {
         });
 
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let response = handle_query(
             &build_query(0x1234, "test.fips"),
             53000,
@@ -841,7 +957,7 @@ pub(in crate::gateway) mod tests {
         });
 
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let response = handle_query(
             &build_query(0x1234, "test.fips"),
             53000,
@@ -875,7 +991,7 @@ pub(in crate::gateway) mod tests {
         });
 
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let response = handle_query(
             &build_query(0x1234, "test.fips"),
             53000,
@@ -906,7 +1022,7 @@ pub(in crate::gateway) mod tests {
         });
 
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let response = handle_query(
             &build_query(0x1234, "test.fips"),
             53000,
@@ -936,7 +1052,7 @@ pub(in crate::gateway) mod tests {
         });
 
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let response = handle_query(
             &build_query_of_type(0x1234, "test.fips", QTYPE::TYPE(TYPE::A)),
             53000,
@@ -997,7 +1113,7 @@ pub(in crate::gateway) mod tests {
     #[tokio::test]
     async fn an_a_query_does_not_refresh_a_never_used_mapping() {
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let aaaa = QTYPE::TYPE(TYPE::AAAA);
         let response = ask(&pool, &event_tx, 0x1234, "test.fips", "fd00::1", aaaa).await;
         let virtual_ip = assert_pool_answer(&response);
@@ -1033,7 +1149,7 @@ pub(in crate::gateway) mod tests {
     #[tokio::test]
     async fn an_a_query_refreshes_a_mapping_that_has_carried_traffic() {
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let aaaa = QTYPE::TYPE(TYPE::AAAA);
         let response = ask(&pool, &event_tx, 0x1234, "test.fips", "fd00::1", aaaa).await;
         let virtual_ip = assert_pool_answer(&response);
@@ -1073,7 +1189,7 @@ pub(in crate::gateway) mod tests {
         let pool = std::sync::Arc::new(tokio::sync::Mutex::new(
             VirtualIpPool::with_limits("fd01::/112", TEST_TTL as u64, 30, 1, 10, 10).unwrap(),
         ));
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let aaaa = QTYPE::TYPE(TYPE::AAAA);
         let first =
             assert_pool_answer(&ask(&pool, &event_tx, 0x1234, "one.fips", "fd00::1", aaaa).await);
@@ -1106,7 +1222,7 @@ pub(in crate::gateway) mod tests {
         });
 
         let pool = test_pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let response = handle_query(
             &build_query(0x1234, "test.fips"),
             53000,
@@ -1245,6 +1361,7 @@ pub(in crate::gateway) mod tests {
 /// screened.
 #[cfg(test)]
 mod screening_tests {
+    use super::tests::confirmed_events;
     use super::*;
     use simple_dns::Packet;
     use std::sync::Arc;
@@ -1423,7 +1540,7 @@ mod screening_tests {
 
     /// Ask with a fresh pool and an upstream that is never contacted.
     async fn ask_alone(datagram: &[u8], port: u16) -> Option<Vec<u8>> {
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         ask(datagram, port, no_upstream(), &pool(), &event_tx).await
     }
 
@@ -1522,7 +1639,7 @@ mod screening_tests {
     async fn a_response_for_a_fips_name_gets_no_reply_and_mints_no_mapping() {
         let (upstream, received, handle) = mesh_upstream().await;
         let pool = pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
 
         let response = query(0x1301, 0x8000, "test.fips", TYPE_AAAA, CLASS_IN);
         let reply = ask(&response, CLIENT_PORT, upstream, &pool, &event_tx).await;
@@ -1613,7 +1730,7 @@ mod screening_tests {
     async fn an_sshfp_query_for_a_fips_name_gets_nodata_with_an_soa_and_mints_no_mapping() {
         let (upstream, _, handle) = mesh_upstream().await;
         let pool = pool();
-        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (event_tx, mut event_rx) = confirmed_events(16);
         let datagram = query(0x2501, 0, "test.fips", TYPE_SSHFP, CLASS_IN);
         let reply = ask(&datagram, CLIENT_PORT, upstream, &pool, &event_tx)
             .await
@@ -1632,7 +1749,7 @@ mod screening_tests {
     #[tokio::test]
     async fn an_upstream_nxdomain_for_a_fips_is_relayed_with_an_soa_in_a_75_byte_reply() {
         let (upstream, _, handle) = fake_upstream(|q| upstream_answer(q, NXDOMAIN, None)).await;
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         let datagram = aaaa_query(0x2601, "a.fips");
         assert_eq!(datagram.len(), 24);
         let reply = ask(&datagram, CLIENT_PORT, upstream, &pool(), &event_tx)
@@ -1649,7 +1766,7 @@ mod screening_tests {
     async fn relayed(upstream_rcode: u16) -> (Vec<u8>, Vec<u8>) {
         let (upstream, _, handle) =
             fake_upstream(move |q| upstream_answer(q, upstream_rcode, None)).await;
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         let datagram = aaaa_query(0x2611, "a.fips");
         assert_eq!(datagram.len(), 24);
         let reply = ask(&datagram, CLIENT_PORT, upstream, &pool(), &event_tx)
@@ -1680,7 +1797,7 @@ mod screening_tests {
     #[tokio::test]
     async fn an_upstream_nxdomain_for_the_single_label_dot_fips_is_relayed_in_an_82_byte_reply() {
         let (upstream, _, handle) = fake_upstream(|q| upstream_answer(q, NXDOMAIN, None)).await;
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         let name = [5, b'.', b'f', b'i', b'p', b's', 0];
         let datagram = message(
             0x2701,
@@ -1702,7 +1819,7 @@ mod screening_tests {
     #[tokio::test]
     async fn an_rd_aaaa_query_for_a_fips_name_gets_rd_back_with_its_pool_address() {
         let (upstream, _, handle) = mesh_upstream().await;
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         let datagram = query(0x2801, 0x0100, "test.fips", TYPE_AAAA, CLASS_IN);
         let reply = ask(&datagram, CLIENT_PORT, upstream, &pool(), &event_tx)
             .await
@@ -1720,7 +1837,7 @@ mod screening_tests {
     #[tokio::test]
     async fn a_z_bit_aaaa_query_for_a_fips_name_gets_its_pool_address_with_z_clear() {
         let (upstream, _, handle) = mesh_upstream().await;
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         let datagram = query(0x2901, 0x0040, "test.fips", TYPE_AAAA, CLASS_IN);
         let reply = ask(&datagram, CLIENT_PORT, upstream, &pool(), &event_tx)
             .await
@@ -1735,7 +1852,7 @@ mod screening_tests {
     #[tokio::test]
     async fn an_a_query_for_a_fips_name_gets_nodata_with_an_soa_of_the_configured_ttl() {
         let (upstream, _, handle) = mesh_upstream().await;
-        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (event_tx, _event_rx) = confirmed_events(16);
         let datagram = query(0x3001, 0x0100, "test.fips", TYPE_A, CLASS_IN);
         let reply = ask(&datagram, CLIENT_PORT, upstream, &pool(), &event_tx)
             .await
@@ -1758,7 +1875,7 @@ mod screening_tests {
     async fn spawn_serve() -> (SocketAddr, UdpSocket, watch::Sender<bool>) {
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = socket.local_addr().unwrap();
-        let (event_tx, event_rx) = mpsc::channel(16);
+        let (event_tx, event_rx) = confirmed_events(16);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         tokio::spawn(async move {
             let _keep = event_rx;

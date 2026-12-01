@@ -8,7 +8,7 @@ use clap::Parser;
 #[cfg(target_os = "linux")]
 use fips::Config;
 #[cfg(target_os = "linux")]
-use fips::gateway::{control, dns, nat, net, pool, shutdown, state};
+use fips::gateway::{control, dns, events, nat, net, pool, shutdown, state};
 #[cfg(target_os = "linux")]
 use fips::version;
 #[cfg(target_os = "linux")]
@@ -104,35 +104,6 @@ fn report_unreadable_conntrack(
             error,
             "Conntrack still unreadable; every mapping reads zero sessions"
         ),
-    }
-}
-
-/// Log a proxy NDP outcome once per change of outcome: the first failure,
-/// or a changed one, at `error!` for an add and `warn!` for a removal;
-/// repeats at `debug!` with the same text; one line on recovery.
-#[cfg(target_os = "linux")]
-fn report_proxy_ndp(
-    report: nat::RetryReport,
-    add: bool,
-    virtual_ip: std::net::Ipv6Addr,
-    result: &Result<(), std::io::Error>,
-) {
-    match (report, result, add) {
-        (nat::RetryReport::Failed, Err(e), true) => {
-            error!(error = %e, virtual_ip = %virtual_ip, "Failed to add proxy NDP")
-        }
-        (nat::RetryReport::Repeated, Err(e), true) => {
-            debug!(error = %e, virtual_ip = %virtual_ip, "Failed to add proxy NDP")
-        }
-        (nat::RetryReport::Failed, Err(e), false) => {
-            warn!(error = %e, virtual_ip = %virtual_ip, "Failed to remove proxy NDP")
-        }
-        (nat::RetryReport::Repeated, Err(e), false) => {
-            debug!(error = %e, virtual_ip = %virtual_ip, "Failed to remove proxy NDP")
-        }
-        (nat::RetryReport::Recovered, _, true) => info!("Proxy NDP add recovered"),
-        (nat::RetryReport::Recovered, _, false) => info!("Proxy NDP removal recovered"),
-        _ => {}
     }
 }
 
@@ -595,6 +566,15 @@ async fn main() {
         let _ = nat_mgr.cleanup();
         std::process::exit(1);
     }
+    // Proxy NDP entries in the pool left by an earlier run that did not
+    // clean up, before any address is issued.
+    let swept = net_setup.sweep_proxy().await;
+    if swept > 0 {
+        info!(
+            count = swept,
+            "Removed proxy NDP entries in the pool left by an earlier run"
+        );
+    }
 
     // The NAT table exists by now, so a kernel that provides the proc file
     // has loaded nf_conntrack and the probe sees what the first tick will.
@@ -764,7 +744,7 @@ async fn main() {
     info!("fips-gateway running");
 
     let mut exit_code = 0;
-    let mut ndp_log = net::NdpLog::default();
+    let mut neighbours = net::Neighbours::new(gw_config.lan_interface.clone());
     loop {
         tokio::select! {
             // The NAT worker ends only on shutdown, which has not been
@@ -775,29 +755,14 @@ async fn main() {
                 exit_code = 1;
                 break;
             }
+            // Never waits: the NAT change goes to the worker thread and the
+            // proxy NDP change to a task of its own, so a burst of new names
+            // does not fill the channel and hold the resolver back.
             Some(event) = event_rx.recv() => {
-                let (command, virtual_ip) = match event {
-                    pool::PoolEvent::MappingCreated { virtual_ip, mesh_addr } => {
-                        (nat::NatCommand::Add { virtual_ip, mesh_addr }, virtual_ip)
-                    }
-                    pool::PoolEvent::MappingRemoved { virtual_ip, mesh_addr } => {
-                        (nat::NatCommand::Remove { virtual_ip, mesh_addr }, virtual_ip)
-                    }
-                };
-                if nat_driver.submit(command).is_err() {
+                if events::apply(event, &mut nat_driver, &mut neighbours).await.is_err() {
                     error!("Gateway NAT worker stopped; exiting so the service manager restarts the gateway");
                     exit_code = 1;
                     break;
-                }
-                match command {
-                    nat::NatCommand::Add { .. } => {
-                        let result = net_setup.add_proxy_ndp(virtual_ip).await;
-                        report_proxy_ndp(ndp_log.observe_add(virtual_ip, &result), true, virtual_ip, &result);
-                    }
-                    nat::NatCommand::Remove { .. } => {
-                        let result = net_setup.remove_proxy_ndp(virtual_ip).await;
-                        report_proxy_ndp(ndp_log.observe_remove(virtual_ip, &result), false, virtual_ip, &result);
-                    }
                 }
             }
             // The resolver ends only on shutdown, which has not been
@@ -874,6 +839,17 @@ async fn main() {
         None => warn!(
             "Pool tick did not stop; skipping the final pool state write, the last periodic write stands"
         ),
+    }
+
+    // Proxy NDP changes still running get the same bound as the tasks
+    // above. Those abandoned are stopped, their `ip` killed, before the
+    // cleanup sweep, which removes any entry in the pool they made.
+    let abandoned = neighbours.finish(shutdown::STOP_TIMEOUT).await;
+    if abandoned > 0 {
+        warn!(
+            abandoned,
+            "Proxy NDP changes did not finish in time; abandoning them"
+        );
     }
 
     // Clean up network and NAT

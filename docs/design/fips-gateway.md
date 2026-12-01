@@ -243,8 +243,12 @@ involving the DNS proxy or the pool.
    match: an IPv6 socket bound to `[::1]` does not accept v4-mapped
    traffic, so a `127.0.0.1:5354` upstream cannot reach a daemon
    bound on `[::1]:5354`.
-4. If the daemon is unreachable or times out (5 s), the gateway
-   replies `SERVFAIL`. If the daemon answers with an error such as
+4. Each `.fips` query waits on the daemon on a task of its own, at
+   most 64 at once, so a query held by a slow or silent upstream
+   delays no other client; a `.fips` query that arrives while 64 are
+   waiting gets `SERVFAIL` at once. Every other query is answered
+   without waiting. If the daemon is unreachable or times out (5 s),
+   the gateway replies `SERVFAIL`. If the daemon answers with an error such as
    `NXDOMAIN`, the gateway relays that response code. A relayed
    `NXDOMAIN` carries an SOA record, as NODATA does, so the client
    may cache it for up to `gateway.dns.ttl`; any other relayed error
@@ -265,9 +269,20 @@ involving the DNS proxy or the pool.
 7. If a new mapping was created, the pool emits `MappingCreated`
    (preceded by `MappingRemoved` for a mapping it replaced), which the
    main loop turns into a command for the NAT worker thread, which
-   applies queued changes in one rebuild, and into `add_proxy_ndp` on
-   the network setup. A NAT rule can land a few milliseconds after the
-   answer.
+   applies queued changes in one rebuild, and into a proxy NDP change
+   on a task of its own. The query waits until the NAT worker has the
+   mapping's rules in the kernel table and the proxy NDP entry has
+   been added, so a client that connects at once never reaches a pool
+   address with no rules. A failed proxy NDP add is logged and does not
+   hold the answer back, since a LAN that routes the pool to the gateway
+   does not need the entry. If the rules are not in place within 2 s
+   (a rebuild the kernel refused, retried every ten seconds), the query
+   gets `SERVFAIL`; a later query for the same name waits on the same
+   rules rather than being answered without them. The wait includes the
+   queue for proxy NDP changes, at most eight of which run at once, so
+   where `ip -6 neigh` is slow a burst of new names can also wait out the
+   2 s and get `SERVFAIL`, each answered by a later query once its entry
+   is in.
 8. The gateway returns an `AAAA` response containing the virtual IP,
    with the configured TTL (default 60 s) for a mapping that has
    carried traffic, and otherwise with at most the time left until
@@ -715,12 +730,19 @@ with addresses that have no rules. Repeated failures to apply NAT rules
 or proxy NDP entries log one warning or error per change of outcome,
 with the repeats at debug level. Each mapping change forks
 `ip -6 neigh` once, and a replaced mapping twice, so proxy NDP forks
-at most 20 times a second at the admission rate. The main loop makes
-these changes one at a time, and the DNS task hands them over through
-a queue of 64, so a burst of new names at the ceiling (up to 50, each
-replacing a mapping) can hold `.fips` answers back while the forks
-drain: 100 forks took 0.26 s on an x86 host, and router hardware is
-slower.
+at most 20 times a second at the admission rate. The main loop does
+not wait for them: it hands each change to a task of its own, at most
+eight running at once, with changes to one address applied in the
+order asked. The DNS task hands events over through a queue of 64,
+which therefore drains as fast as events arrive, so a burst of new
+names at the ceiling (up to 50, each replacing a mapping) does not
+hold other queries' answers back while the forks run: 100 forks took
+0.26 s on an x86 host, and router hardware is slower. A new name's own
+answer still waits for its proxy NDP entry (step 7), so it is held for
+as long as the changes queued ahead of it take, up to the 2 s bound.
+At a stop, changes still running are given one second and then
+abandoned, their `ip` killed; the cleanup that follows removes every
+proxy NDP entry in the pool.
 
 The rustables crate does not expose rule-handle tracking, so
 incremental update of individual rules is not available. Atomic

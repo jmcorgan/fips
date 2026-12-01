@@ -1,8 +1,8 @@
 //! Tests that the gateway DNS listener does not answer queries arriving on
 //! the mesh interface, that it does not send a reply to a LAN query with a
-//! forged mesh source into the mesh, and that the gateway's startup probe of
+//! forged mesh source into the mesh, that the gateway's startup probe of
 //! the daemon's resolver passes only on the daemon's answer to its own
-//! question.
+//! question, and that a query waiting on the upstream holds up no other.
 //!
 //! A listener on the wildcard address (`listen: "[::]:53"`) is reachable from
 //! the mesh through `fips0`, so without a filter any mesh node with a session
@@ -14,7 +14,9 @@
 //! namespace, beside a LAN veth to a LAN namespace, and run the real listener
 //! and `serve` inside it.
 
-use super::tests::{TEST_TTL, assert_pool_answer, build_answer, build_query, test_pool};
+use super::tests::{
+    TEST_TTL, assert_pool_answer, build_answer, build_query, confirmed_events, test_pool,
+};
 use super::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -65,7 +67,7 @@ async fn serve_drops_a_query_arriving_on_the_named_mesh_interface_and_never_forw
 
     let server = bind_listener("[::1]:0").await.unwrap();
     let to = server.local_addr().unwrap();
-    let (event_tx, mut events) = tokio::sync::mpsc::channel(16);
+    let (event_tx, mut events) = confirmed_events(16);
     let (stop, shutdown) = watch::channel(false);
     let serving = tokio::spawn(serve_excluding(
         server,
@@ -267,7 +269,7 @@ impl Drop for GatewayNetns {
 struct NetnsGateway {
     stop: Option<watch::Sender<bool>>,
     thread: Option<std::thread::JoinHandle<()>>,
-    events: tokio::sync::mpsc::Receiver<PoolEvent>,
+    events: tokio::sync::mpsc::UnboundedReceiver<PoolEvent>,
     upstream_queries: Arc<AtomicUsize>,
 }
 
@@ -280,7 +282,7 @@ impl NetnsGateway {
 
     /// Bind `listen` in namespace `ns` and serve on it, as [`Self::spawn`].
     fn spawn_on(ns: &str, listen: String) -> Self {
-        let (event_tx, events) = tokio::sync::mpsc::channel(16);
+        let (event_tx, events) = confirmed_events(16);
         let (stop, shutdown) = watch::channel(false);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let upstream_queries = Arc::new(AtomicUsize::new(0));
@@ -716,4 +718,312 @@ async fn a_lan_query_from_a_forged_mesh_source_is_not_answered_into_the_mesh_on_
         "listener bound to fdab::1",
     )
     .await;
+}
+
+/// A fake daemon resolver that answers every query with a mesh address except
+/// those for `silent`, which it takes and never answers, counting them in
+/// `held`.
+async fn answer_all_but(socket: UdpSocket, silent: &'static str, held: Arc<AtomicUsize>) {
+    let mut buf = vec![0u8; dnsmsg::MAX_DATAGRAM];
+    loop {
+        let Ok((len, src)) = socket.recv_from(&mut buf).await else {
+            return;
+        };
+        let Ok(query) = Packet::parse(&buf[..len]) else {
+            continue;
+        };
+        let name = query.questions[0].qname.to_string();
+        if name.eq_ignore_ascii_case(silent) {
+            held.fetch_add(1, Ordering::SeqCst);
+            continue;
+        }
+        let answer = build_answer(query.id(), &name, "fd12:3456::1");
+        let _ = socket.send_to(&answer, src).await;
+    }
+}
+
+/// While one client's query waits on an upstream that does not answer it,
+/// another client's `.fips` query and a third's non-`.fips` query are
+/// answered at once, not after the first query's upstream timeout.
+#[tokio::test]
+async fn a_query_held_by_a_silent_upstream_does_not_delay_other_clients_queries() {
+    const PROMPT: std::time::Duration = std::time::Duration::from_secs(1);
+    let upstream_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let upstream = upstream_socket.local_addr().unwrap();
+    let held = Arc::new(AtomicUsize::new(0));
+    let upstream_task = tokio::spawn(answer_all_but(
+        upstream_socket,
+        "slow.fips",
+        Arc::clone(&held),
+    ));
+
+    let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let to = server.local_addr().unwrap();
+    let (event_tx, events) = confirmed_events(16);
+    let _events = events;
+    let (stop, shutdown) = watch::channel(false);
+    let serving = tokio::spawn(serve(
+        server,
+        upstream,
+        TEST_TTL,
+        test_pool(),
+        event_tx,
+        shutdown,
+        "fips0".to_string(),
+    ));
+
+    let slow = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    slow.send_to(&build_query(0x5001, "slow.fips"), to)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while held.load(Ordering::SeqCst) == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the slow query reached the upstream"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let mut buf = vec![0u8; dnsmsg::MAX_DATAGRAM];
+    let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    other
+        .send_to(&build_query(0x5002, "other.fips"), to)
+        .await
+        .unwrap();
+    let len = tokio::time::timeout(PROMPT, other.recv(&mut buf))
+        .await
+        .expect("a .fips query waited behind the query held by the silent upstream")
+        .unwrap();
+    assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), 0x5002);
+    assert_pool_answer(&buf[..len]);
+
+    let refused = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    refused
+        .send_to(&build_query(0x5003, "example.com"), to)
+        .await
+        .unwrap();
+    let len = tokio::time::timeout(PROMPT, refused.recv(&mut buf))
+        .await
+        .expect("a non-.fips query waited behind the query held by the silent upstream")
+        .unwrap();
+    assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), 0x5003);
+    assert_eq!(buf[3] & 0x0F, 5, "REFUSED");
+    assert!(len >= 12);
+
+    let _ = stop.send(true);
+    serving.abort();
+    upstream_task.abort();
+}
+
+/// While as many `.fips` queries as the resolver works on at once wait on a
+/// silent upstream, one more is answered `SERVFAIL` at once, and a
+/// non-`.fips` query is still refused at once.
+#[tokio::test]
+async fn a_fips_query_past_the_in_flight_limit_gets_servfail_at_once() {
+    const PROMPT: std::time::Duration = std::time::Duration::from_secs(1);
+    let upstream_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let upstream = upstream_socket.local_addr().unwrap();
+    let held = Arc::new(AtomicUsize::new(0));
+    let upstream_task = tokio::spawn(answer_all_but(
+        upstream_socket,
+        "slow.fips",
+        Arc::clone(&held),
+    ));
+    let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let to = server.local_addr().unwrap();
+    let (event_tx, events) = confirmed_events(16);
+    let _events = events;
+    let (stop, shutdown) = watch::channel(false);
+    let serving = tokio::spawn(serve(
+        server,
+        upstream,
+        TEST_TTL,
+        test_pool(),
+        event_tx,
+        shutdown,
+        "fips0".to_string(),
+    ));
+
+    let slow = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    for id in 0..MAX_QUERIES as u16 {
+        slow.send_to(&build_query(0x7000 + id, "slow.fips"), to)
+            .await
+            .unwrap();
+    }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while held.load(Ordering::SeqCst) < MAX_QUERIES {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "only {} of {MAX_QUERIES} queries reached the upstream",
+            held.load(Ordering::SeqCst)
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let mut buf = vec![0u8; dnsmsg::MAX_DATAGRAM];
+    let over = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    over.send_to(&build_query(0x7F00, "other.fips"), to)
+        .await
+        .unwrap();
+    tokio::time::timeout(PROMPT, over.recv(&mut buf))
+        .await
+        .expect("a query past the in-flight limit waited for a slot")
+        .unwrap();
+    assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), 0x7F00);
+    assert_eq!(buf[3] & 0x0F, 2, "SERVFAIL");
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        MAX_QUERIES,
+        "it was not forwarded"
+    );
+
+    over.send_to(&build_query(0x7F01, "example.com"), to)
+        .await
+        .unwrap();
+    tokio::time::timeout(PROMPT, over.recv(&mut buf))
+        .await
+        .expect("a non-.fips query waited behind the in-flight limit")
+        .unwrap();
+    assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), 0x7F01);
+    assert_eq!(buf[3] & 0x0F, 5, "REFUSED");
+
+    let _ = stop.send(true);
+    serving.abort();
+    upstream_task.abort();
+}
+
+/// A query for a new name is not answered with the mapping's address while
+/// the main loop holds the mapping's event and has not said its rules are in
+/// place.
+#[tokio::test]
+async fn a_new_name_is_not_answered_before_its_mapping_is_confirmed() {
+    let upstream_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let upstream = upstream_socket.local_addr().unwrap();
+    let upstream_task = tokio::spawn(answer_every_query(
+        upstream_socket,
+        Arc::new(AtomicUsize::new(0)),
+    ));
+    let (event_tx, mut events) = tokio::sync::mpsc::channel(16);
+    let pool = test_pool();
+    let mut answer = tokio::spawn(async move {
+        handle_query(
+            &build_query(0x6001, "test.fips"),
+            40000,
+            upstream,
+            TEST_TTL,
+            &pool,
+            &event_tx,
+        )
+        .await
+    });
+
+    let held = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+        .await
+        .expect("the new mapping's event is sent")
+        .expect("the channel is open");
+    assert!(matches!(held, PoolEvent::MappingCreated { .. }), "{held:?}");
+    let early = tokio::time::timeout(std::time::Duration::from_millis(300), &mut answer).await;
+    assert!(
+        early.is_err(),
+        "the name was answered before its mapping was confirmed: {early:?}"
+    );
+    let late = tokio::time::timeout(RULES_WAIT * 2, &mut answer)
+        .await
+        .expect("the query is answered once its wait for the rules runs out")
+        .unwrap()
+        .expect("a reply");
+    assert_eq!(late[3] & 0x0F, 2, "SERVFAIL, not the address");
+    drop(held);
+    upstream_task.abort();
+}
+
+/// A second query for a name whose new mapping's rules are still on their
+/// way waits for them too, and both queries get the address once the
+/// mapping is confirmed.
+#[tokio::test]
+async fn a_repeat_query_for_a_name_whose_rules_are_pending_waits_for_them() {
+    let upstream_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let upstream = upstream_socket.local_addr().unwrap();
+    let upstream_task = tokio::spawn(answer_every_query(
+        upstream_socket,
+        Arc::new(AtomicUsize::new(0)),
+    ));
+    let (event_tx, mut events) = tokio::sync::mpsc::channel(16);
+    let pool = test_pool();
+    let ask = |id: u16| {
+        let pool = Arc::clone(&pool);
+        let event_tx = event_tx.clone();
+        tokio::spawn(async move {
+            handle_query(
+                &build_query(id, "test.fips"),
+                40000,
+                upstream,
+                TEST_TTL,
+                &pool,
+                &event_tx,
+            )
+            .await
+        })
+    };
+    let mut first = ask(0x6101);
+    let held = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+        .await
+        .expect("the new mapping's event is sent")
+        .expect("the channel is open");
+    let mut second = ask(0x6102);
+    let early = tokio::time::timeout(std::time::Duration::from_millis(300), &mut second).await;
+    assert!(
+        early.is_err(),
+        "a repeat query was answered before the mapping was confirmed: {early:?}"
+    );
+    assert!(
+        events.try_recv().is_err(),
+        "the repeat query minted nothing"
+    );
+
+    let PoolEvent::MappingCreated { ready, .. } = held else {
+        panic!("expected a new mapping, got {held:?}");
+    };
+    ready.send_replace(true);
+    for (task, id) in [(&mut first, 0x6101), (&mut second, 0x6102)] {
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+            .await
+            .expect("answered once confirmed")
+            .unwrap()
+            .expect("a reply");
+        assert_eq!(u16::from_be_bytes([reply[0], reply[1]]), id);
+        assert_pool_answer(&reply);
+    }
+    upstream_task.abort();
+}
+
+/// A new mapping whose event cannot be sent, because the main loop has
+/// stopped receiving, gets `SERVFAIL`: no rules will come for it.
+#[tokio::test]
+async fn a_new_name_whose_event_cannot_be_sent_gets_servfail() {
+    let upstream_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let upstream = upstream_socket.local_addr().unwrap();
+    let upstream_task = tokio::spawn(answer_every_query(
+        upstream_socket,
+        Arc::new(AtomicUsize::new(0)),
+    ));
+    let (event_tx, events) = tokio::sync::mpsc::channel(16);
+    drop(events);
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        handle_query(
+            &build_query(0x6201, "test.fips"),
+            40000,
+            upstream,
+            TEST_TTL,
+            &test_pool(),
+            &event_tx,
+        ),
+    )
+    .await
+    .expect("answered at once")
+    .expect("a reply");
+    assert_eq!(reply[3] & 0x0F, 2, "SERVFAIL");
+    upstream_task.abort();
 }

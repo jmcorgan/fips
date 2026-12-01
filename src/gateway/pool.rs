@@ -110,6 +110,10 @@ pub enum PoolEvent {
     MappingCreated {
         virtual_ip: Ipv6Addr,
         mesh_addr: Ipv6Addr,
+        /// Set to `true` once the mapping's rules are in place. The resolver
+        /// answers with `virtual_ip` only then; dropping it unset tells the
+        /// resolver the rules will not come.
+        ready: tokio::sync::watch::Sender<bool>,
     },
     /// A mapping was reclaimed — NAT rules should be removed.
     MappingRemoved {
@@ -814,6 +818,9 @@ pub struct VirtualIpPool {
     reads_seen: u32,
     /// Read snapshots this run takes before a new mapping can count traffic.
     reads_needed: u32,
+    /// Addresses of live mappings whose rules are not yet known to be in
+    /// place, each with the flag that says when they are.
+    unconfirmed: HashMap<Ipv6Addr, tokio::sync::watch::Receiver<bool>>,
 }
 
 impl VirtualIpPool {
@@ -885,6 +892,7 @@ impl VirtualIpPool {
             },
             reads_seen: 0,
             reads_needed: 0,
+            unconfirmed: HashMap::new(),
         })
     }
 
@@ -1110,6 +1118,7 @@ impl VirtualIpPool {
     /// and one given later (TTL 0 for a never-used mapping kept by traffic)
     /// is allowed the grace period, as every answer was before.
     fn start_releasing(&mut self, mapping: &VirtualIpMapping) {
+        self.unconfirmed.remove(&mapping.virtual_ip);
         let Some(offset) = self.addr_offset(mapping.virtual_ip) else {
             return;
         };
@@ -1435,6 +1444,32 @@ impl VirtualIpPool {
             ttl: u32::try_from(self.ttl_secs).unwrap_or(u32::MAX),
             evicted,
         })
+    }
+
+    /// Start waiting for the rules of the new mapping at `virtual_ip`, and
+    /// return the flag to set once they are in place.
+    ///
+    /// Until it is set, [`Self::rules_pending`] hands every query for the
+    /// address the flag to wait on.
+    pub fn await_rules(&mut self, virtual_ip: Ipv6Addr) -> tokio::sync::watch::Sender<bool> {
+        let (ready, confirmed) = tokio::sync::watch::channel(false);
+        self.unconfirmed.insert(virtual_ip, confirmed);
+        ready
+    }
+
+    /// The flag to wait on before answering with `virtual_ip`, or `None`
+    /// when its mapping's rules are known to be in place. A flag dropped
+    /// unset is still returned, so a waiter sees the rules will not come.
+    pub fn rules_pending(
+        &mut self,
+        virtual_ip: Ipv6Addr,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        let confirmed = self.unconfirmed.get(&virtual_ip)?;
+        if *confirmed.borrow() {
+            self.unconfirmed.remove(&virtual_ip);
+            return None;
+        }
+        Some(confirmed.clone())
     }
 
     /// Periodic tick — drives state transitions. Returns events for
