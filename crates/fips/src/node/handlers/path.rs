@@ -1187,6 +1187,10 @@ impl Node {
                         remote_addr = %addr,
                         "Link closed: telling the path machine"
                     );
+                    // The core forgets the pair; so must the listings, or
+                    // a link at the same address later is a repeat and
+                    // never offered again.
+                    self.paths.listings.drop_pair(&node_addr, transport, &addr);
                     let input = Input::Gone {
                         transport,
                         addr: addr.clone(),

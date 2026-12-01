@@ -249,6 +249,24 @@ async fn a_replug_ends_the_old_link_and_links_again() {
     assert_eq!(a.transport.stats().snapshot().links_replaced, 0);
 }
 
+/// A closed report names only the address. A link pooled at the address
+/// before the node reads the report withdraws it, so the node does not
+/// take the new link for the one that ended.
+/// Mutation: leave a pending closed report when a link is pooled at it.
+#[tokio::test]
+async fn a_link_pooled_again_at_an_address_withdraws_its_closed_report() {
+    let a = side(1).await;
+    let (far_old, ta) = attach_far(&a, "host/1-1", 2).await;
+    drop(far_old);
+    wait_for("old link removed", async || {
+        !a.transport.has_connection(&ta).await
+    })
+    .await;
+
+    let (_far_new, _) = attach_far(&a, "host/1-1", 2).await;
+    assert!(a.transport.take_closed_links().is_empty());
+}
+
 /// A link at a label still in use is a link on the same port that has not
 /// noticed its cable go yet: the newcomer takes its place. The node keeps
 /// using the address, so nothing is reported closed.

@@ -599,6 +599,13 @@ async fn admit(ctx: LinkContext, link: UsbLink) {
             ctx.stats.record_link_replaced();
             debug!(link = %label, "USB link replaces an older link at the same label");
         }
+        // A closed report names only the address, so one the node has not
+        // read yet for an earlier link here would be taken for this one.
+        // The address is linked again: withdraw it.
+        ctx.closed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|addr| *addr != ta);
 
         let (send_tx, send_rx) = mpsc::channel(SEND_QUEUE_DEPTH);
         let send_task = tokio::spawn(send_loop(tx, send_rx, ta.clone(), id, ctx.clone()));
