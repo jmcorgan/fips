@@ -48,8 +48,7 @@ use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(target_os = "linux")]
-#[allow(deprecated)]
-pub use gateway::{ConntrackConfig, GatewayConfig, GatewayDnsConfig, PortForward, Proto};
+pub use gateway::{GatewayConfig, GatewayDnsConfig, PortForward, Proto};
 pub use loadlog::LoadLog;
 pub use node::{
     BloomConfig, BuffersConfig, CacheConfig, ControlConfig, Grant, GrantConfig, LimitsConfig,

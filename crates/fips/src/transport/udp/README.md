@@ -21,7 +21,9 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
 
 - `mod.rs`: `UdpTransport`. `start_async` binds the configured address
   (or `0.0.0.0:0` when `outbound_only` is set, ignoring `bind_addr`),
-  optionally on `udp.interface`, and spawns the receive loop.
+  optionally on `udp.interface`, and spawns the receive loop; an instance
+  whose interface is missing comes up with no socket and its binder
+  (`binder.rs`) binds one later.
   `adopt_socket_async` starts the transport on a socket another subsystem
   already bound, keeping that socket's NAT mapping. `send_async` resolves
   the address and sends, and reports a family mismatch (an IPv4 socket
@@ -35,6 +37,22 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   drop counter. `accept_connections()` is false under `outbound_only`,
   otherwise the configured value; the node's handshake handler is the
   gate that consults it. It carries an inline `mod tests` block.
+- `binding.rs`: `Binding`, the slot the instance's socket and receive
+  loop live in, which every reader takes the socket from at the time it
+  needs it, and `Opener`, the one routine that opens a socket (on the
+  interface, if one is named), starts its receive loop and fills the slot,
+  used by `start_async`, `adopt_socket_async` and the binder.
+- `binder.rs` (Linux, macOS): the binder of an instance bound to an
+  interface, one task from start to stop. It watches the interface (a
+  link-event source where there is one, and a 1 s poll), binds when the
+  interface appears, drops the socket when the interface goes, is
+  replaced under the same name (a new index) or the receive loop ends,
+  and binds again when the interface is there. It publishes each change on
+  the node's presence channel (`set_presence_tx`), so node health reads
+  `Degraded` while the instance has no socket, as for an Ethernet
+  transport. A failed bind on a present interface is logged once and
+  retried with `presence::bind_backoff`; a failed bind at start on a
+  present interface still fails the start.
 - `classify.rs`: what happens to each received datagram before FMP sees
   it, `Fmp` or `Discard`. A subsystem registers a `Classifier` (a plain
   `fn`, so the receive loop and every drain thread can copy it) with
@@ -58,7 +76,7 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   batching and drop counting, interface binding, and the per-peer
   connected-socket fast path. Its README describes it.
 - `tests/`: unit tests kept out of the source files, today
-  `classify.rs`'s. Its README names each file.
+  `classify.rs`'s and `binder.rs`'s. Its README names each file.
 
 ## Rules for this level
 
@@ -66,6 +84,10 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   receive loop, and each connected socket's drain thread. A new receive
   path must too, or punch packets reach FMP as frames. A classifier set
   after start takes effect only at the next start or adopt.
+- A reader takes the socket from `Binding` each time and keeps no copy
+  past the send it makes, so a rebind is seen by the next send. An
+  off-task sender that holds a clone across a rebind sends on the old
+  socket, which fails once its interface is gone.
 - Nothing on the send or resolve path may wait on DNS for longer than
   `DNS_COLD_WAIT`, because those paths run on the node's receive loop.
   A lookup that needs longer finishes in its own task.

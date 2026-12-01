@@ -13,7 +13,8 @@ example `../settle/tests/`, `../peering/tests/`, `../netmon/tests.rs` and
 `../session/tests.rs`). Two files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
-`../decrypt_worker.rs`) and `reloadable.rs` (from `../reloadable.rs`).
+`../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`)
+and `reloadable.rs` (from `../reloadable.rs`).
 
 ## How the tests run
 
@@ -82,8 +83,13 @@ it holds the node to. In outline:
   liveness),
   `control.rs` (the control API's `connect` and `disconnect`),
   `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
+  `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
-  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `bootstrap.rs` (the
+  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_iface.rs` (a UDP
+  instance whose interface is missing at start), `advert_dial.rs` (an
+  open-discovery advert's host name dialed only at an address the advert
+  endpoint rule admits, by the retry schedule and by the fallback after a
+  failed NAT traversal), `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs` and `task_wait.rs`.
@@ -109,7 +115,9 @@ it holds the node to. In outline:
   `connected_udp.rs`, `rx_stall.rs`, `multi_path.rs` and
   `multi_path_handshake.rs` (index-only demux), `heartbeat.rs`,
   `link_dead_floor.rs`, `disconnect.rs`, `netmon.rs` (the reaction to a
-  network change), `mmp_chartests.rs` and `traffic_diag.rs`.
+  network change), `mmp_accounting.rs` (what a link's MMP takes from
+  the peer's reports, and what it leaves out of loss), `mmp_chartests.rs`
+  and `traffic_diag.rs`.
 - **Tree, filters, routing and lookups:** `spanning_tree.rs`,
   `tree_gate.rs`, `tree_send_failure.rs`, `bloom.rs`, `bloom_echo.rs`,
   `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
@@ -119,7 +127,10 @@ it holds the node to. In outline:
   steps of the wall clock, and the Unix-millisecond times the control
   socket shows for them).
 - **End-to-end sessions:** `session.rs` (the largest file),
-  `session_peer_coords.rs` and `fsp_envelope.rs`.
+  `session_peer_coords.rs`, `fsp_envelope.rs`, `held_tun.rs` (host
+  packets held behind a lost route or a session in setup, and their
+  release) and `native_mtu.rs` (the native API's payload bound against a
+  session's path MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.

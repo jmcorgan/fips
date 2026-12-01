@@ -2507,7 +2507,6 @@ fn long_mapping() -> serde_json::Value {
         "virtual_ip": "100.64.255.254",
         "dns_name": "npub1sx42mj99aql52aklsg70y2jmr95u7uz2p40k769aw46ppjv302kqkhmu5r.fips",
         "mesh_addr": "fd12:3456:789a:bcde:f012:3456:789a:bcde",
-        "node_addr": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
         "state": "Active", "sessions": 123456, "age_secs": 31_536_000,
         "last_ref_secs": 31_536_000, "used": true
     })
@@ -2549,7 +2548,6 @@ fn gateway_detail_lines() -> Vec<String> {
         "Virtual IP: 100.64.255.254".to_string(),
         m["dns_name"].as_str().unwrap().to_string(),
         format!("Mesh Addr: {}", m["mesh_addr"].as_str().unwrap()),
-        format!("Node Addr: {}", m["node_addr"].as_str().unwrap()),
         "State: Active".to_string(),
         "Used: yes".to_string(),
         "Sessions: 123456".to_string(),

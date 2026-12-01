@@ -193,6 +193,16 @@ Outside that window, a packet to a destination that is a direct peer or has
 a next hop, whose session setup failed on the link, is dropped unanswered
 rather than answered, so a retransmit retries the session.
 
+A packet whose send fails on an established session, because the route to
+its destination was lost, is held the same way behind the lookup that the
+failure starts, and so is the rest of a held burst when a send fails while
+it is released. Later packets to the destination are held behind them, so
+the host's order holds. They are sent on the session once the lookup
+restores the route, or once a later packet or a frame from the peer finds
+it back, and answered with Destination Unreachable when the lookup fails,
+when no lookup can run outside the 30-second window above, or at the age
+bound.
+
 ### Self-Bootstrapping
 
 SessionSetup is self-bootstrapping for routing. It carries the source's and

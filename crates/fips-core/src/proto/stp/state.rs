@@ -289,6 +289,13 @@ impl TreeState {
         self.acks.check(peer, link, now_ms)
     }
 
+    /// Record that the link frame with counter `counter` of session `epoch`
+    /// to `peer` never left this node. When it carried the outstanding
+    /// TreeAnnounce, that announce is lost and the next check resends it.
+    pub fn record_unsent(&mut self, peer: &NodeAddr, epoch: u64, counter: u64) {
+        self.acks.record_unsent(peer, epoch, counter);
+    }
+
     /// Whether a TreeAnnounce to `peer` is still awaiting confirmation.
     pub fn announce_outstanding(&self, peer: &NodeAddr) -> bool {
         self.outstanding_counter(peer).is_some()

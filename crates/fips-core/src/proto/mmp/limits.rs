@@ -45,6 +45,11 @@ pub const MIN_OWD_WINDOW_SIZE: usize = 2;
 /// per peer and per session, and nothing reads the trend beyond display.
 pub const MAX_OWD_WINDOW_SIZE: usize = 4096;
 
+/// Greatest number of counters one session's metrics hold as used for
+/// frames that never left the node and not yet covered by a report. A
+/// counter recorded past it is still counted, but reads as loss.
+pub const MAX_UNSENT_HELD: usize = 4096;
+
 /// Default operator log interval in seconds.
 pub const DEFAULT_LOG_INTERVAL_SECS: u64 = 30;
 

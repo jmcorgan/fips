@@ -92,7 +92,18 @@ here bind to the host clock.
 - `encrypt_worker.rs` (Unix): the off-loop FMP encrypt and UDP send pool.
   The loop hands each worker a prepared job (reserved counter, built
   buffer, cipher, socket, destination) and the worker seals and sends with
-  `sendmmsg` or UDP GSO, never touching `Node`.
+  `sendmmsg` or UDP GSO, never touching `Node`. A frame it gives up on has
+  its counters recorded through `unsent.rs`. Its tests are partly inline
+  and partly `tests/encrypt_worker.rs`.
+- `unsent.rs`: the link and session counters the node used for frames
+  that never left it (a failed send, or a frame a worker gave up on),
+  carried to the MMP state measuring their epoch so a report does not read
+  them as path loss. A failure on the loop pushes its record at once; a
+  worker pushes through the note its job carries. The node reads the queue
+  before it judges a ReceiverReport and on the MMP report tick, and drops a
+  record whose epoch MMP no longer measures. A link record is also given to
+  the filter and tree announce tracking, so an announce whose own frame
+  never left is resent rather than confirmed.
 - `decrypt_worker.rs` (Unix): the off-loop FMP and FSP decrypt pool. Each
   worker owns its sessions' ciphers and replay windows outright; dispatch
   is by a hash of the session key, so a session always lands on one

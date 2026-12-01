@@ -38,6 +38,7 @@ pub(crate) mod stats_history;
 #[cfg(test)]
 mod tests;
 mod tree;
+pub(crate) mod unsent;
 #[cfg(unix)]
 pub(crate) mod worker_set;
 
@@ -713,6 +714,10 @@ pub struct Node {
     routing_hold: handlers::session::RoutingHold,
     /// Log latch for `pending_tun_packets` at its destination bound.
     pending_tun_bound_log: BoundLog,
+    /// Link and session counters used for frames that never left the node,
+    /// waiting to reach the MMP state measuring their epoch. The encrypt
+    /// workers hold clones; see `unsent.rs`.
+    unsent: Arc<unsent::UnsentQueue>,
 
     /// Native API registry: which local ports are held, and where an inbound
     /// datagram goes. Reached only from the `rx_loop`, so it takes no lock.
@@ -1171,6 +1176,7 @@ impl Node {
             pending_tun_since: HashMap::new(),
             routing_hold: handlers::session::RoutingHold::default(),
             pending_tun_bound_log: BoundLog::default(),
+            unsent: Arc::default(),
             pending_native: HashMap::new(),
             native: crate::native::registry::Registry::new(crate::native::registry::Limits {
                 per_flow: config.node.native_api.pending_per_flow,
@@ -1295,9 +1301,15 @@ impl Node {
         let nostr = self.config().node.rendezvous.nostr.enabled;
         for (name, udp_config) in udp_instances {
             let transport_id = self.allocate_transport_id();
+            let bound_to_interface = udp_config.interface.is_some();
             let mut udp = UdpTransport::new(transport_id, name, udp_config, packet_tx.clone());
             if nostr {
                 udp.set_classifier(crate::nostr::classify_datagram);
+            }
+            // An instance bound to an interface reports it coming and going,
+            // as an Ethernet transport does, so node health tracks it.
+            if bound_to_interface && let Some(tx) = self.transport_presence_tx.clone() {
+                udp.set_presence_tx(tx);
             }
             transports.push(TransportHandle::Udp(udp));
         }
@@ -2249,6 +2261,8 @@ impl Node {
             peer_meta: std::sync::Arc::new(peer_meta),
             handshake: self.stats.handshake.snapshot(),
             session: self.stats.session.snapshot(),
+            mmp: self.stats.mmp.snapshot(),
+            transport: self.stats.transport.snapshot(),
         };
         self.stats_snapshot.store(std::sync::Arc::new(snapshot));
 
@@ -2893,6 +2907,7 @@ impl Node {
                     delivery_ratio_forward: metrics.delivery_ratio_forward,
                     delivery_ratio_reverse: metrics.delivery_ratio_reverse,
                     ecn_ce_count: metrics.last_ecn_ce_count(),
+                    unsent_frames: metrics.unsent_total(),
                 })
             })
             .collect();
@@ -2926,6 +2941,7 @@ impl Node {
                         loss_trend: trend(&metrics.loss_trend),
                         etx_trend: trend(&metrics.etx_trend),
                     },
+                    unsent_frames: metrics.unsent_total(),
                 })
             })
             .collect();
@@ -4539,7 +4555,13 @@ impl Node {
                                 ),
                             })?;
                     let counter = sealed.counter;
+                    let unsent = unsent::Unsent::Link {
+                        peer: *node_addr,
+                        tag: sealed.tag,
+                        counter,
+                    };
                     let Some(fmp_cipher) = sealed.key.key().cloned() else {
+                        self.unsent.push(unsent);
                         return Err(NodeError::SendFailed {
                             node_addr: *node_addr,
                             reason: "no noise session".into(),
@@ -4568,21 +4590,29 @@ impl Node {
                         stats: udp.stats().clone(),
                         drop_on_backpressure,
                         queued_at: None,
+                        unsent: Some(unsent::UnsentNote::new(self.unsent.clone(), unsent, None)),
                     });
                     let sent_bytes = match dispatched {
                         Ok(()) => predicted_bytes,
                         // The worker for this destination has exited. Seal
                         // here with the counter already reserved, so no
                         // counter is skipped, and send as the inline path does.
-                        Err(job) => {
-                            let wire = job.seal_inline().map_err(|e| NodeError::SendFailed {
-                                node_addr: *node_addr,
-                                reason: format!("encryption failed: {}", e),
-                            })?;
-                            transport
-                                .send_existing(&remote_addr, &wire)
-                                .await
-                                .map_err(&mut send_err)?
+                        Err(mut job) => {
+                            let note = job.unsent.take();
+                            let sent = match job.seal_inline() {
+                                Ok(wire) => transport
+                                    .send_existing(&remote_addr, &wire)
+                                    .await
+                                    .map_err(&mut send_err),
+                                Err(e) => Err(NodeError::SendFailed {
+                                    node_addr: *node_addr,
+                                    reason: format!("encryption failed: {}", e),
+                                }),
+                            };
+                            if sent.is_err() {
+                                note.into_iter().for_each(unsent::UnsentNote::record);
+                            }
+                            sent?
                         }
                     };
 
@@ -4626,24 +4656,34 @@ impl Node {
                 reason: format!("encryption failed: {}", link_seal_error(e)),
             })?;
         let counter = sealed.counter;
+        // The counter is used from here on: a frame that does not leave
+        // records it, so the peer's report does not read it as path loss.
+        let unsent = unsent::Unsent::Link {
+            peer: *node_addr,
+            tag: sealed.tag,
+            counter,
+        };
         let header = build_established_header(their_index, counter, flags, payload_len);
 
         // Encrypt with AAD binding to the outer header
         let ciphertext =
             fips_core::noise::seal(sealed.key.key(), counter, &header, &inner_plaintext).map_err(
-                |e| NodeError::SendFailed {
-                    node_addr: *node_addr,
-                    reason: format!("encryption failed: {}", e),
+                |e| {
+                    self.unsent.push(unsent);
+                    NodeError::SendFailed {
+                        node_addr: *node_addr,
+                        reason: format!("encryption failed: {}", e),
+                    }
                 },
             )?;
 
         let wire_packet = build_encrypted(&header, &ciphertext);
 
         // Re-borrow peer for stats update after sending
-        let transport = self
-            .transports
-            .get(&transport_id)
-            .ok_or(NodeError::TransportNotFound(transport_id))?;
+        let Some(transport) = self.transports.get(&transport_id) else {
+            self.unsent.push(unsent);
+            return Err(NodeError::TransportNotFound(transport_id));
+        };
 
         // Never connect-on-send here: this runs on the tick and forwarding
         // paths, and a dial held the rx loop for up to `connect_timeout_ms`
@@ -4655,7 +4695,10 @@ impl Node {
         let bytes_sent = self
             .nowait_on(lane, transport, link_id, &remote_addr, &wire_packet)
             .await
-            .map_err(&mut send_err)?;
+            .map_err(|e| {
+                self.unsent.push(unsent);
+                send_err(e)
+            })?;
 
         // Update send statistics
         if let Some(peer) = self.peers.get_mut(node_addr) {

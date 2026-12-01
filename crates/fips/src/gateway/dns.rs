@@ -60,9 +60,14 @@ fn extract_aaaa(packet: &Packet) -> Option<Ipv6Addr> {
     None
 }
 
-/// Derive NodeAddr from a FIPS mesh address (fd00::/8).
+/// The pool key for a FIPS mesh address (fd00::/8): the node address prefix
+/// the address carries, its first 15 bytes, with a zero last byte.
+///
+/// This is not the node's `NodeAddr`. A mesh address keeps only the first 15
+/// bytes of it (FRC-1101 Section 5.3), so the last byte cannot be recovered,
+/// and nothing outside the pool may present the key as a node address.
 /// Returns None unless the address carries the FIPS prefix.
-fn node_addr_from_mesh(mesh_addr: Ipv6Addr) -> Option<NodeAddr> {
+pub(in crate::gateway) fn node_addr_from_mesh(mesh_addr: Ipv6Addr) -> Option<NodeAddr> {
     // Ipv6Address = [0xfd, node prefix], and the prefix is the node address's
     // first 15 bytes; its last byte is not in the address, so it is zero.
     let prefix = fips_core::identity::Ipv6Address::from_bytes(mesh_addr.octets())
@@ -890,6 +895,7 @@ pub(crate) mod tests {
         // node = bytes[1..16] of mesh = [0, 0, ..., 0, 1] in first 15 bytes
         assert_eq!(bytes[14], 1);
         assert_eq!(bytes[0], 0);
+        assert_eq!(bytes[15], 0);
     }
 
     #[test]

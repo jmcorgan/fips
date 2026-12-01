@@ -457,6 +457,8 @@ pub struct TreeStatsSnapshot {
 pub struct BloomStatsSnapshot {
     pub received: u64,
     pub decode_error: u64,
+    /// Always zero: no announce can reach the check it counted
+    /// ([`BloomReject::Invalid`](crate::node::reject::BloomReject::Invalid)).
     pub invalid: u64,
     /// Announces rejected for a size class or hash count other than v1's.
     pub non_v1: u64,

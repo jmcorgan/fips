@@ -84,6 +84,7 @@ use fips_core::transport::{TransportAddr, TransportId};
 
 use super::lan::MAX_LAN_DIALS_IN_FLIGHT;
 use super::retry::{PeeringInstant, RetryState};
+use super::vet::Provenance;
 
 /// Drain/run gate derived from the supervisor's published [`NodeState`].
 /// Not a bare bool: it must also express "not yet running" (the
@@ -731,6 +732,7 @@ impl PeeringReconciler {
                 via_nostr: false,
             });
             state.reconnect = false;
+            state.source = Provenance::OpenAdvert;
             state.retry_after = Some(now);
             state.expires_at = Some(deadline(
                 now,

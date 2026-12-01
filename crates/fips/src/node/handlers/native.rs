@@ -109,19 +109,18 @@ impl Node {
     /// `drop_not_admitted` and dropped, a send or session-initiation failure is
     /// logged at debug, and a datagram beyond the pending-queue bounds is
     /// dropped); and the flow's own ports are used instead of the shim's.
+    ///
+    /// Oversize is judged by [`Self::dest_limit`], as the TUN path judges
+    /// it: the node's own limit, or the session's path MTU once it has
+    /// learned a narrower one, so a datagram the path cannot carry is dropped
+    /// here rather than at a transit on every send.
     pub(in crate::node) async fn handle_native_outbound(
         &mut self,
         key: FlowKey,
         peer: XOnlyPublicKey,
         payload: Vec<u8>,
     ) {
-        let max = self.native_max_payload() as usize;
-        if payload.len() > max {
-            debug!(
-                len = payload.len(),
-                max, "Native API datagram exceeds the path payload limit, dropping"
-            );
-            self.metrics.native.drop_oversize.inc();
+        if self.refuse_oversize(&key.peer, payload.len()) {
             return;
         }
 
@@ -220,17 +219,40 @@ impl Node {
         crate::proto::fsp::push_bounded_pending(queue, PendingNative { key, payload }, per_dest);
     }
 
+    /// Whether a native datagram of `len` bytes to `dest` is over
+    /// [`Self::dest_limit`]: it is then logged and counted in
+    /// `drop_oversize`, for the caller to drop.
+    fn refuse_oversize(&self, dest: &NodeAddr, len: usize) -> bool {
+        let max = usize::from(self.dest_limit(dest));
+        if len <= max {
+            return false;
+        }
+        debug!(
+            peer = %self.peer_display_name(dest),
+            len,
+            max,
+            "Native API datagram exceeds the payload limit to its destination, dropping"
+        );
+        self.metrics.native.drop_oversize.inc();
+        true
+    }
+
     /// Send the native datagrams held for a destination whose session is up.
     ///
     /// Called beside `flush_pending_packets` at every site that flushes the TUN
     /// queue. A separate queue means a separate flush, and forgetting one would
-    /// leave datagrams held until the session went away.
+    /// leave datagrams held until the session went away. A datagram over
+    /// [`Self::dest_limit`], which is narrower than when it was held if the
+    /// session has a path MTU by now, is dropped and counted as on a send.
     pub(in crate::node) async fn flush_pending_native(&mut self, dest: &NodeAddr) {
         let Some(held) = self.pending_native.remove(dest) else {
             return;
         };
         for entry in held {
             let bytes = entry.payload.len();
+            if self.refuse_oversize(dest, bytes) {
+                continue;
+            }
             if let Err(error) = self
                 .send_session_data(dest, entry.key.local, entry.key.remote, &entry.payload)
                 .await

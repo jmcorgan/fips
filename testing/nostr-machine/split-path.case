@@ -1,0 +1,8 @@
+# A std path split before its `::`, which #[rustfmt::skip] keeps.
+expect exit 1
+expect extra.rs:2: std path
+=== extra.rs
+#[rustfmt::skip]
+fn n() -> std
+    ::time::Instant { std
+    ::time::Instant::now() }

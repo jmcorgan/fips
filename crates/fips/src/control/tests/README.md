@@ -35,6 +35,13 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   and a default test node's read handle, no socket. The gateway's handler
   takes a concrete `UnixStream` and is tested in
   `crates/fips/src/gateway/tests/control.rs`.
+- `request_shape.rs` tests `../protocol.rs` as module `shape_tests`: the
+  shapes `Request` refuses (a top-level array, `params` that are not an
+  object, a member repeated in `params` at any depth, a repeated `command`
+  or `params`, a missing or non-string command) and the ones it reads as
+  before (no params, null params, nested params of every JSON type, and
+  unknown top-level members, still ignored), including the requests
+  `fipsctl`, `fipstop` and the native client library build.
 - `serve.rs` tests `../mod.rs` as module `serve_tests`: `serve`, the
   connection loop the node's and the gateway's control sockets and the IPv6
   adapter's status socket share. A

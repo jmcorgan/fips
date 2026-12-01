@@ -3,7 +3,8 @@
 # super::super:: and self::super:: from depth 2, a wrapped group with no inner
 # super, pub(super), core:: and alloc:: paths, a #[path] to tests/, test
 # modules under #[cfg(test)] (with a visibility, a doc comment, and either
-# attribute first), a cfg_attr with no path, include_str!, banned names inside
+# attribute first), a cfg_attr with no path, include_str!, an extern-ABI fn
+# and fn pointer type, banned names inside
 # comments, strings, raw strings, C strings and after a '"' char literal, and
 # test files that use std (test files are not scanned). It must pass.
 expect exit 0
@@ -23,6 +24,8 @@ pub(crate) fn h() -> &'static str { r#"std::"thread_local!"#  }
 pub(crate) fn k() -> &'static core::ffi::CStr { cr#"tokio::"println!"# }
 pub(crate) fn m() -> &'static core::ffi::CStr { c"std::\"include!" }
 pub(crate) const N: &str = core::include_str!("tests/data.txt");
+pub(crate) type Hook = unsafe extern "C" fn(u32) -> u32;
+pub(crate) extern "C" fn twice(x: u32) -> u32 { x * 2 }
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct Probe;
 /// The shared test helpers.

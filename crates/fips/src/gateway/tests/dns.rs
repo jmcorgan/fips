@@ -3,7 +3,8 @@
 //! the mesh interface, that it does not send a reply to a LAN query with a
 //! forged mesh source into the mesh, that the gateway's startup probe of
 //! the daemon's resolver passes only on the daemon's answer to its own
-//! question, and that a query waiting on the upstream holds up no other.
+//! question, that a query waiting on the upstream holds up no other, and
+//! that the pool key derived from a mesh address is not the node address.
 //!
 //! A listener on the wildcard address (`listen: "[::]:53"`) is reachable from
 //! the mesh through `fips0`, so without a filter any mesh node with a session
@@ -1115,4 +1116,29 @@ async fn a_new_name_whose_event_cannot_be_sent_gets_servfail() {
     .expect("a reply");
     assert_eq!(reply[3] & 0x0F, 2, "SERVFAIL");
     upstream_task.abort();
+}
+
+/// The pool key `node_addr_from_mesh` derives from a mesh address is the
+/// node's first 15 bytes and a zero: a mesh address does not carry the
+/// node address's last byte, so two nodes that differ only there share it.
+#[test]
+fn the_pool_key_keeps_a_nodes_first_15_bytes_and_zeroes_the_last() {
+    let mut bytes = [0u8; 16];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = 0x10 + i as u8;
+    }
+    let node = NodeAddr::from_bytes(bytes);
+    let mut sibling = bytes;
+    sibling[15] ^= 0xff;
+    let mesh = |n: &NodeAddr| fips_core::identity::Ipv6Address::from_node_addr(n).to_ipv6();
+
+    let key = node_addr_from_mesh(mesh(&node)).unwrap();
+    assert_eq!(key.as_bytes()[..15], bytes[..15]);
+    assert_eq!(key.as_bytes()[15], 0);
+    assert_ne!(key, node, "the key is not the node's address");
+    assert_eq!(
+        node_addr_from_mesh(mesh(&NodeAddr::from_bytes(sibling))).unwrap(),
+        key,
+        "two nodes that differ only in the last byte share a mesh address and a key"
+    );
 }

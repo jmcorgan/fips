@@ -76,6 +76,9 @@ const NODE: &[(&str, Held)] = &[
     ("pending_tun_since", Exempt(HELD)),
     ("routing_hold", Exempt(NODE_WIDE)),
     ("pending_tun_bound_log", Exempt(LATCH)),
+    // Each record names its epoch, and one whose epoch is gone is dropped
+    // when the queue is read.
+    ("unsent", Exempt(CHANNEL)),
     ("native", Exempt(NODE_WIDE)),
     ("pending_native", Exempt(HELD)),
     ("lookup", Facets(&[Facet::LookupBackoff])),

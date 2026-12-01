@@ -8,6 +8,7 @@ use fips_core::utils::index::SessionIndex;
 use std::time::Duration;
 
 mod acl;
+mod advert_dial;
 mod anon_beacon;
 mod app_tun;
 #[cfg(ble_available)]
@@ -42,19 +43,23 @@ mod fsp_envelope;
 mod handshake;
 mod handshake_lines;
 mod heartbeat;
+mod held_tun;
 mod host_link;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;
+mod link_created_at;
 mod link_dead_floor;
 mod link_index_audit;
 mod link_session_diag;
 mod link_setup_diag;
 mod lookup_echo;
+mod mmp_accounting;
 mod mmp_chartests;
 mod msg2_refused_reads;
 mod multi_path;
 mod multi_path_handshake;
+mod native_mtu;
 mod nested_signal;
 mod netmon;
 mod npub_spelling;
@@ -111,6 +116,8 @@ mod tree_send_failure;
 #[cfg(target_os = "linux")]
 mod tun_warning;
 mod udp_dns;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod udp_iface;
 mod unit;
 mod update_peers;
 

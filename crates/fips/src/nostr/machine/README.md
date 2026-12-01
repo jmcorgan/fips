@@ -21,10 +21,15 @@ it holds a list of what may not appear, so a crate on neither list (`ring`,
   `eprint!`, `dbg!`, `thread_local!` or the instrumentation macro;
 - a `crate::` path outside `crate::nostr::machine`, a `super` chain that
   climbs out of this directory, and any `super` inside a `use` group;
-- `extern crate`; `include!`, bare, as a path (`core::include!`) or imported
-  under another name; a `#[path]` other than one to `tests/<file>.rs`, and any
-  `path =` inside `#[cfg_attr]`;
-- a `mod` named `tests`, or carrying a `#[path]`, without `#[cfg(test)]`.
+- `extern crate`, `extern` blocks, and the `extern` keyword anywhere but
+  those and an extern-ABI `fn` (`extern` passed to a macro); `include!`,
+  bare, as a path (`core::include!`) or imported under another name; a
+  `#[path]` other than one to `tests/<file>.rs`, and any `path =` inside
+  `#[cfg_attr]`;
+- a `mod` named `tests`, or carrying a `#[path]`, without `#[cfg(test)]`, and
+  a `mod` a macro assembles (`mod $m;` in a `macro_rules!` body).
+
+A path, `extern crate` or macro call broken across lines is read as one line.
 
 Nothing compiles this module without `std`, so the fence is a convention held
 by `testing/check-nostr-machine.py`, which reads the committed files and runs

@@ -51,6 +51,7 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::node::handlers::path::SendReport;
+use crate::node::unsent::UnsentNote;
 #[cfg(test)]
 use crate::node::worker_set::{TestWorker, test_spawner};
 use crate::node::worker_set::{WorkerLiveness, WorkerSet, worth_logging};
@@ -178,6 +179,18 @@ pub(crate) struct FmpSendJob {
     /// Monotonic timestamp captured before dispatch into the worker
     /// queue, used only when pipeline tracing is enabled.
     pub queued_at: Option<std::time::Instant>,
+    /// What the worker records if it gives up on the frame: the link
+    /// counter, and the session counter of a session message, which the
+    /// peer would otherwise read as path loss. See `unsent.rs`.
+    pub unsent: Option<UnsentNote>,
+}
+
+/// Record every note in `notes` as a frame never sent, leaving each `None`.
+fn record_unsent(notes: &mut [Option<UnsentNote>]) {
+    notes
+        .iter_mut()
+        .filter_map(Option::take)
+        .for_each(UnsentNote::record);
 }
 
 pub(crate) struct FspSealJob {
@@ -995,6 +1008,7 @@ enum MacSendItem {
     Packet {
         packet: Vec<u8>,
         drop_on_backpressure: bool,
+        unsent: Option<UnsentNote>,
     },
     Skip,
 }
@@ -1154,6 +1168,7 @@ impl MacSequencedSendFlow {
                 MacSendItem::Packet {
                     packet,
                     drop_on_backpressure,
+                    unsent,
                 } => {
                     let _t = crate::perf_profile::Timer::start(crate::perf_profile::Stage::UdpSend);
                     rate_pacer.pace(packet.len());
@@ -1166,6 +1181,7 @@ impl MacSequencedSendFlow {
                         drop_on_backpressure,
                         &self.stats,
                     ) {
+                        unsent.into_iter().for_each(UnsentNote::record);
                         debug!(
                             socket_fd = self.key.socket_fd,
                             connected_fd = ?self.key.connected_fd,
@@ -1392,6 +1408,8 @@ fn flush_batch_sync(
         transport: TransportId,
         stats: Arc<UdpStats>,
         wire_packets: Vec<Vec<u8>>,
+        /// The note of each packet in `wire_packets`, at the same index.
+        unsent: Vec<Option<UnsentNote>>,
         drop_on_backpressure: bool,
     }
     #[cfg(unix)]
@@ -1418,12 +1436,14 @@ fn flush_batch_sync(
             stats,
             drop_on_backpressure,
             queued_at,
+            unsent,
         } = job;
         crate::perf_profile::record_since(
             crate::perf_profile::Stage::FmpWorkerQueueWait,
             queued_at,
         );
         if seal_wire(&cipher, counter, &mut wire_buf, fsp_seal).is_err() {
+            unsent.into_iter().for_each(UnsentNote::record);
             #[cfg(target_os = "macos")]
             if let Some(ticket) = macos_ticket {
                 push_mac_completion(&mut macos_completions, ticket, MacSendItem::Skip);
@@ -1439,6 +1459,7 @@ fn flush_batch_sync(
                 MacSendItem::Packet {
                     packet: wire_buf,
                     drop_on_backpressure,
+                    unsent,
                 },
             );
             continue;
@@ -1471,6 +1492,7 @@ fn flush_batch_sync(
             });
             if let Some(idx) = matched {
                 groups[idx].wire_packets.push(wire_buf);
+                groups[idx].unsent.push(unsent);
                 groups[idx].drop_on_backpressure &= drop_on_backpressure;
             } else {
                 groups.push(EncryptedGroup {
@@ -1481,6 +1503,7 @@ fn flush_batch_sync(
                     transport,
                     stats,
                     wire_packets: vec![wire_buf],
+                    unsent: vec![unsent],
                     drop_on_backpressure,
                 });
             }
@@ -1490,7 +1513,7 @@ fn flush_batch_sync(
             // Windows: encrypt worker pool isn't spawned (see
             // lifecycle/mod.rs); this function is unreachable. Drop
             // values explicitly so the compiler sees them as used.
-            let _ = (socket, dest_addr, transport, stats, wire_buf);
+            let _ = (socket, dest_addr, transport, stats, wire_buf, unsent);
         }
     }
 
@@ -1532,8 +1555,9 @@ fn flush_batch_sync(
     let mut groups = groups.into_iter();
     #[cfg(unix)]
     let abandon = |rest: std::vec::IntoIter<EncryptedGroup>| {
-        for group in rest {
+        for mut group in rest {
             group.stats.record_unsent(group.wire_packets.len() as u64);
+            record_unsent(&mut group.unsent);
         }
     };
 
@@ -1547,6 +1571,7 @@ fn flush_batch_sync(
             transport,
             stats,
             wire_packets,
+            mut unsent,
             drop_on_backpressure: _,
         } = group;
         let (fd, connected) = match connected_socket.as_ref() {
@@ -1583,6 +1608,7 @@ fn flush_batch_sync(
                 }
                 Err(err) => {
                     stats.record_unsent(wire_packets.len() as u64);
+                    record_unsent(&mut unsent);
                     report_failure(report, transport, dest_addr, &err);
                     abandon(groups);
                     return Err(format!("sendmsg+UDP_GSO failed: {err}").into());
@@ -1600,6 +1626,7 @@ fn flush_batch_sync(
                 }
                 Err(err) => {
                     stats.record_unsent((wire_packets.len() - sent) as u64);
+                    record_unsent(&mut unsent[sent..]);
                     report_failure(report, transport, dest_addr, &err);
                     abandon(groups);
                     return Err(format!("sendmmsg(2) failed: {err}").into());
@@ -1607,6 +1634,7 @@ fn flush_batch_sync(
             };
             if n == 0 {
                 stats.record_unsent((wire_packets.len() - sent) as u64);
+                record_unsent(&mut unsent[sent..]);
                 break;
             }
             stats.record_sends(n as u64, wire_bytes(&wire_packets[sent..sent + n]));
@@ -1616,7 +1644,7 @@ fn flush_batch_sync(
         }
     }
     #[cfg(all(unix, not(target_os = "linux")))]
-    while let Some(group) = groups.next() {
+    while let Some(mut group) = groups.next() {
         let mut backpressure = SendBackpressurePacer::default();
         #[cfg(target_os = "macos")]
         let (fd, connected) = match group.connected_socket.as_ref() {
@@ -1636,10 +1664,12 @@ fn flush_batch_sync(
                 &group.stats,
             ) {
                 if group.drop_on_backpressure && is_send_backpressure(&err) {
+                    record_unsent(&mut group.unsent[i..=i]);
                     continue;
                 }
                 let rest = group.wire_packets.len() - i - 1;
                 group.stats.record_unsent(rest as u64);
+                record_unsent(&mut group.unsent[i..]);
                 report_failure(report, group.transport, group.dest_addr, &err);
                 abandon(groups);
                 return Err(format!("sendto failed: {err}").into());
@@ -2126,6 +2156,10 @@ fn send_batch_raw(
 }
 
 #[cfg(all(test, unix))]
+#[path = "tests/encrypt_worker.rs"]
+mod unsent_tests;
+
+#[cfg(all(test, unix))]
 mod unix_tests {
     use super::*;
     use crate::transport::udp::io::UdpRawSocket;
@@ -2198,6 +2232,7 @@ mod unix_tests {
                 stats: Arc::new(UdpStats::new()),
                 drop_on_backpressure: true,
                 queued_at: None,
+                unsent: None,
             }];
 
             flush_direct_batch_sync(&mut batch).expect("flush ok");
@@ -2333,6 +2368,7 @@ mod unix_tests {
                 stats: Arc::new(UdpStats::new()),
                 drop_on_backpressure: true,
                 queued_at: None,
+                unsent: None,
             }];
             flush_direct_batch_sync(&mut batch).expect("flush ok");
             assert!(batch.is_empty(), "flush must drain the batch");
@@ -2465,6 +2501,7 @@ mod unix_tests {
             stats: Arc::new(UdpStats::new()),
             drop_on_backpressure: true,
             queued_at: None,
+            unsent: None,
         };
         let wire = job.seal_inline().expect("inline seal");
 
@@ -2512,6 +2549,7 @@ mod unix_tests {
             stats: Arc::new(UdpStats::new()),
             drop_on_backpressure: false,
             queued_at: None,
+            unsent: None,
         };
         let wire = job.seal_inline().expect("inline seal");
         let opened = crate::noise::open(
@@ -2551,7 +2589,7 @@ mod unix_tests {
     /// A job carrying `plaintext_len` bytes of plaintext for `dest`, sent
     /// on `socket` and counted in `stats`. Its wire packet is
     /// `ESTABLISHED_HEADER_SIZE + plaintext_len + TAG_SIZE` bytes.
-    fn counted_job(
+    pub(super) fn counted_job(
         socket: &AsyncUdpSocket,
         dest: SocketAddr,
         plaintext_len: usize,
@@ -2576,6 +2614,7 @@ mod unix_tests {
             stats: stats.clone(),
             drop_on_backpressure: false,
             queued_at: None,
+            unsent: None,
         }
     }
 
@@ -2586,7 +2625,7 @@ mod unix_tests {
 
     /// Receive datagrams on `sock` until it goes quiet, returning how many
     /// arrived.
-    fn count_received(sock: &UdpSocket) -> u64 {
+    pub(super) fn count_received(sock: &UdpSocket) -> u64 {
         sock.set_read_timeout(Some(std::time::Duration::from_millis(200)))
             .expect("set_read_timeout");
         let mut buf = [0u8; 2048];
@@ -2598,7 +2637,7 @@ mod unix_tests {
     }
 
     /// A nonblocking loopback send socket registered with `rt`'s reactor.
-    fn open_async(rt: &tokio::runtime::Runtime) -> AsyncUdpSocket {
+    pub(super) fn open_async(rt: &tokio::runtime::Runtime) -> AsyncUdpSocket {
         let _enter = rt.enter();
         UdpRawSocket::open("127.0.0.1:0".parse().unwrap(), 1 << 20, 1 << 20)
             .expect("open send socket")
@@ -3047,6 +3086,7 @@ mod tests {
                     stats: Arc::new(UdpStats::new()),
                     drop_on_backpressure: true,
                     queued_at: None,
+                    unsent: None,
                 }
             }
 
@@ -3370,6 +3410,7 @@ mod mac_ordered_tests {
             stats: Arc::new(UdpStats::new()),
             drop_on_backpressure: false,
             queued_at: None,
+            unsent: None,
         }
     }
 
@@ -3475,6 +3516,7 @@ mod mac_ordered_tests {
                 MacSendItem::Packet {
                     packet: b"undelivered".to_vec(),
                     drop_on_backpressure: false,
+                    unsent: None,
                 },
             )],
         };
@@ -3628,6 +3670,7 @@ mod pool_tests {
                 stats: Arc::new(UdpStats::new()),
                 drop_on_backpressure: false,
                 queued_at: None,
+                unsent: None,
             }
         }
     }

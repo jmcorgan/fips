@@ -685,7 +685,6 @@ fn record(p: &ActivePeer, row: DataRow) -> String {
                 p.filter_received_at()
             )
         ),
-        DataRow::FilterPending => format!("{}", p.needs_filter_update()),
         DataRow::TreePosition => format!("{:?}", (p.declaration(), p.coords())),
         DataRow::TreePending => format!("{}", p.has_pending_tree_announce()),
         DataRow::TreeStamp => format!("{:?}", p.last_tree_announce_sent_ms()),
@@ -1107,13 +1106,6 @@ pub(super) fn dirty_record(p: &mut ActivePeer, row: DataRow) {
             }
         }
         DataRow::PeerFilter => p.update_filter(crate::proto::bloom::BloomFilter::new(), 4242, 4242),
-        DataRow::FilterPending => {
-            if p.needs_filter_update() {
-                p.clear_filter_update_needed();
-            } else {
-                p.mark_filter_update_needed();
-            }
-        }
         DataRow::TreePosition => {
             let addr = *p.node_addr();
             let declaration = crate::proto::stp::ParentDeclaration::new(addr, addr, 4242, 4242);

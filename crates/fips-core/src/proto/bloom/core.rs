@@ -78,15 +78,6 @@ impl BloomFilter {
         }
     }
 
-    /// Insert raw bytes into the filter.
-    pub fn insert_bytes(&mut self, data: &[u8]) {
-        let (h1, h2) = Self::base_hashes(data);
-        for i in 0..self.hash_count {
-            let bit_index = self.bit_index(h1, h2, i);
-            self.set_bit(bit_index);
-        }
-    }
-
     /// Check if the filter might contain a NodeAddr.
     ///
     /// Returns `true` if the item might be in the set (possible false positive).

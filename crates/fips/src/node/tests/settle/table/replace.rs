@@ -80,22 +80,15 @@ pub(super) fn dial_of_its_own(node: &mut Node, peer: &NodeAddr) {
 }
 
 /// Leave the rows [`dirty`] toggles from the peering's current state unlike
-/// a new record's, so that a new record shows as a change: a new record marks
-/// its filter to be sent, and once the peering has carried frames [`dirty`]'s
-/// toggle can land on either. The pair
-/// [`dirty`] admits a path at is added to `pairs`, since the replaced bundle
-/// leaves it.
+/// a new record's, so that a new record shows as a change: on this line no
+/// row of a new record is fixed, and once the peering has carried frames
+/// [`dirty`]'s toggle can land on either. The pair [`dirty`] admits a path at
+/// is added to `pairs`, since the replaced bundle leaves it.
 pub(super) fn unlike_new(node: &mut Node, peer: &NodeAddr, pairs: &mut Vec<PathRef>) {
     let spare = super::spare(node, peer);
-    let p = node
-        .get_peer_mut(peer)
-        .expect("precondition: the node holds the peer");
-    if p.needs_filter_update() {
-        p.clear_filter_update_needed();
-    }
     assert!(
-        !p.needs_filter_update(),
-        "precondition: the record is unlike a new one"
+        node.get_peer(peer).is_some(),
+        "precondition: the node holds the peer"
     );
     if !pairs.contains(&spare) {
         pairs.push(spare);

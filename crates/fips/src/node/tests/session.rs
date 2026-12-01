@@ -1151,7 +1151,7 @@ async fn test_session_100_nodes() {
 // ============================================================================
 
 /// Build a minimal valid IPv6 packet with given source and destination addresses.
-fn build_ipv6_packet(
+pub(super) fn build_ipv6_packet(
     src: &fips_core::identity::Ipv6Address,
     dst: &fips_core::identity::Ipv6Address,
     payload: &[u8],
@@ -1274,7 +1274,7 @@ async fn test_tun_outbound_established_session() {
 /// too, as a bounded cache can drop it on a long-lived session; a lookup's
 /// answer is verified against it, so the relookup has to restore it from the
 /// session. Returns the nodes and C's address.
-async fn session_with_its_route_lost(evict_identity: bool) -> (Vec<TestNode>, NodeAddr) {
+pub(super) async fn session_with_its_route_lost(evict_identity: bool) -> (Vec<TestNode>, NodeAddr) {
     let edges = vec![(0, 1), (1, 2)];
     let mut nodes = run_tree_test(3, &edges, false).await;
     verify_tree_convergence(&nodes);
@@ -1325,7 +1325,7 @@ async fn a_tun_send_on_a_session_that_lost_its_route_looks_the_route_up_again() 
     let src = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
     let dst = fips_core::identity::Ipv6Address::from_node_addr(&node2_addr);
 
-    // This packet finds no route and is lost, but it starts the lookup.
+    // This packet finds no route; it is held behind the lookup it starts.
     nodes[0]
         .node
         .handle_tun_outbound(build_ipv6_packet(&src, &dst, b"lost"))
@@ -1762,9 +1762,11 @@ async fn frames_on_the_previous_link_session_do_not_feed_the_new_sessions_mmp() 
     );
     let new_rev = build_ipv6_packet(&fips1, &fips0, b"new session 1 to 0");
     nodes[1].node.handle_tun_outbound(new_rev.clone()).await;
+    // A report about the new session's frames, which number at least one.
+    let highest = super::paths::link_sent(&nodes[0].node, &node1_addr) - 1;
     nodes[1]
         .node
-        .send_encrypted_link_message(&node0_addr, &receiver_report_message(5))
+        .send_encrypted_link_message(&node0_addr, &receiver_report_message(highest))
         .await
         .unwrap();
     pump_until_quiet(&mut nodes).await;
@@ -1777,7 +1779,7 @@ async fn frames_on_the_previous_link_session_do_not_feed_the_new_sessions_mmp() 
     );
     assert_eq!(
         mmp.metrics.rr_counters().map(|(highest, _, _)| highest),
-        Some(5),
+        Some(highest),
         "a new-session ReceiverReport must be accepted"
     );
 
@@ -1812,11 +1814,11 @@ async fn a_worker_decrypted_frame_on_the_previous_link_session_does_not_feed_mmp
     let previous_flags = current_flags ^ FLAG_KEY_EPOCH;
 
     // A bounced worker plaintext: the 4-byte session timestamp, then a
-    // ReceiverReport about 1000 frames.
+    // ReceiverReport claiming `highest`.
     let (transport_id, remote_addr) = (nodes[0].transport_id, nodes[1].addr.clone());
-    let bounce = |receiver_idx: u32, counter: u64, fmp_flags: u8| {
+    let bounce = |receiver_idx: u32, counter: u64, highest: u64, fmp_flags: u8| {
         let mut data = 0u32.to_le_bytes().to_vec();
-        data.extend(receiver_report_message(1_000));
+        data.extend(receiver_report_message(highest));
         DecryptFallback {
             source_node_addr: node1_addr,
             transport_id,
@@ -1832,7 +1834,7 @@ async fn a_worker_decrypted_frame_on_the_previous_link_session_does_not_feed_mmp
         }
     };
 
-    let previous = bounce(previous_idx.as_u32(), 900, previous_flags);
+    let previous = bounce(previous_idx.as_u32(), 900, 1_000, previous_flags);
     nodes[0].node.process_decrypt_fallback(previous).await;
     let mmp = nodes[0].node.get_peer(&node1_addr).unwrap().mmp().unwrap();
     assert_eq!(
@@ -1846,11 +1848,13 @@ async fn a_worker_decrypted_frame_on_the_previous_link_session_does_not_feed_mmp
         "a previous-session ReceiverReport must not be processed"
     );
 
-    let current = bounce(current_idx.as_u32(), 1, current_flags);
+    // A report about the new session's frames, which number at least one.
+    let highest = super::paths::link_sent(&nodes[0].node, &node1_addr) - 1;
+    let current = bounce(current_idx.as_u32(), 1, highest, current_flags);
     nodes[0].node.process_decrypt_fallback(current).await;
     let mmp = nodes[0].node.get_peer(&node1_addr).unwrap().mmp().unwrap();
     assert_eq!(mmp.receiver.highest_counter(), 1);
-    assert_eq!(mmp.metrics.rr_counters().map(|(h, _, _)| h), Some(1_000));
+    assert_eq!(mmp.metrics.rr_counters().map(|(h, _, _)| h), Some(highest));
 
     cleanup_nodes(&mut nodes).await;
 }
@@ -8947,7 +8951,9 @@ async fn previous_epoch_report_does_not_reach_new_mmp() {
     assert!(cut_over(&nodes[0], &addr1), "node 0 must cut over");
     assert!(session_frame_decodes(&mut nodes, 0, 1).await);
     assert!(session_frame_decodes(&mut nodes, 1, 0).await);
-    send_report(&mut nodes, 0, &addr1, 5).await;
+    // A report about node 1's new-epoch frames, which number at least one.
+    let highest = nodes[1].node.get_session(&addr0).unwrap().send_counter() - 1;
+    send_report(&mut nodes, 0, &addr1, highest).await;
     pump_all(&mut nodes).await;
     let mmp = nodes[1].node.get_session(&addr0).unwrap().mmp().unwrap();
     assert!(
@@ -8956,8 +8962,183 @@ async fn previous_epoch_report_does_not_reach_new_mmp() {
     );
     assert_eq!(
         mmp.metrics.rr_counters().map(|(highest, _, _)| highest),
-        Some(5),
+        Some(highest),
         "a new-epoch ReceiverReport must be accepted"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// The highest counter of the last ReceiverReport `nodes[at]`'s session MMP
+/// toward `peer` took.
+fn session_reference(nodes: &[TestNode], at: usize, peer: &NodeAddr) -> Option<u64> {
+    let mmp = nodes[at].node.get_session(peer)?.mmp()?;
+    mmp.metrics.rr_counters().map(|(highest, _, _)| highest)
+}
+
+/// A session ReceiverReport under the current epoch that claims session
+/// counters the receiving node has not yet used is refused: it does not
+/// become the reference, so the next honest report is still taken.
+#[tokio::test]
+async fn a_session_report_claiming_counters_never_sent_is_refused() {
+    let mut nodes = rekey_pair([false, false], None).await;
+    let addr0 = *nodes[0].node.node_addr();
+    let addr1 = *nodes[1].node.node_addr();
+    for _ in 0..3 {
+        assert!(session_frame_decodes(&mut nodes, 1, 0).await);
+    }
+    let used = nodes[1].node.get_session(&addr0).unwrap().send_counter();
+    assert!(used >= 3, "precondition: node 1 sent session frames");
+
+    send_report(&mut nodes, 0, &addr1, used - 2).await;
+    pump_all(&mut nodes).await;
+    assert_eq!(
+        session_reference(&nodes, 1, &addr0),
+        Some(used - 2),
+        "precondition: an honest report is taken"
+    );
+
+    send_report(&mut nodes, 0, &addr1, used + 1_000_000).await;
+    pump_all(&mut nodes).await;
+    assert_eq!(
+        session_reference(&nodes, 1, &addr0),
+        Some(used - 2),
+        "a report claiming counters never sent must not become the reference"
+    );
+
+    let used = nodes[1].node.get_session(&addr0).unwrap().send_counter();
+    send_report(&mut nodes, 0, &addr1, used - 1).await;
+    pump_all(&mut nodes).await;
+    assert_eq!(
+        session_reference(&nodes, 1, &addr0),
+        Some(used - 1),
+        "the next honest report must still be taken"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// Have `nodes[from]` send a session ReceiverReport on every session whose
+/// report is due, with the report intervals at zero, and deliver it.
+async fn session_reports(nodes: &mut [TestNode], from: usize) {
+    for entry in nodes[from].node.sessions.values_mut() {
+        if let Some(mmp) = entry.mmp_mut() {
+            mmp.sender.update_report_interval_with_bounds(1_000, 0, 0);
+            mmp.receiver.update_report_interval_with_bounds(1_000, 0, 0);
+        }
+    }
+    nodes[from].node.check_session_mmp_reports().await;
+    pump_all(nodes).await;
+}
+
+/// A session message whose link send failed after its session counter was
+/// reserved never left the node. The destination sees the counter as a
+/// gap, but the session's forward loss must not count it: ten failed sends
+/// between ten delivered ones read as no loss.
+#[tokio::test]
+async fn session_sends_that_failed_locally_do_not_read_as_loss() {
+    let mut nodes = rekey_pair([false, false], None).await;
+    let addr1 = *nodes[1].node.node_addr();
+    assert!(session_frame_decodes(&mut nodes, 0, 1).await);
+    session_reports(&mut nodes, 1).await;
+    let reference = |nodes: &[TestNode]| session_reference(nodes, 0, &addr1);
+    assert!(
+        reference(&nodes).is_some(),
+        "precondition: node 0 holds a session report from node 1"
+    );
+
+    for _ in 0..10 {
+        let failed = nodes[0]
+            .node
+            .send_session_data(&addr1, 0, 0, &[0u8; 2_000])
+            .await;
+        assert!(failed.is_err(), "precondition: the link refuses the frame");
+        nodes[0]
+            .node
+            .send_session_data(&addr1, 0, 0, b"small")
+            .await
+            .expect("a small send is taken");
+    }
+    pump_all(&mut nodes).await;
+    let before = reference(&nodes);
+    session_reports(&mut nodes, 1).await;
+    assert_ne!(reference(&nodes), before, "precondition: a new report");
+
+    let mmp = nodes[0].node.get_session(&addr1).unwrap().mmp().unwrap();
+    assert_eq!(
+        mmp.metrics.delivery_ratio_forward, 1.0,
+        "counters of messages that never left must not read as path loss"
+    );
+    assert_eq!(
+        mmp.metrics.unsent_total(),
+        10,
+        "each failed message is counted"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// Session messages node 0's session MMP toward `peer` has recorded as
+/// never sent, over its life.
+fn session_unsent(nodes: &[TestNode], peer: &NodeAddr) -> u64 {
+    let mmp = nodes[0].node.get_session(peer).and_then(|e| e.mmp());
+    mmp.expect("node 0 holds session MMP for the peer")
+        .metrics
+        .unsent_total()
+}
+
+/// A record of a session message that never left names the epoch it was
+/// sealed under. One the node drains after the session has cut over to a new
+/// epoch is dropped: its counter says nothing about the new epoch's
+/// counters. A record under the new epoch is taken, so the drain does reach
+/// the session's metrics.
+#[tokio::test]
+async fn an_unsent_record_of_a_replaced_session_epoch_is_dropped() {
+    use crate::node::unsent::Unsent;
+
+    let mut nodes = rekey_pair([true, false], None).await;
+    let addr1 = *nodes[1].node.node_addr();
+    let old = current_epoch(&nodes[0], &addr1).expect("node 0 has a current epoch");
+    start_rekey(&mut nodes, 0).await;
+    pump_until_quiet(&mut nodes).await;
+    assert!(cut_over(&nodes[0], &addr1), "precondition: node 0 cut over");
+    assert!(session_frame_decodes(&mut nodes, 0, 1).await);
+    assert!(session_frame_decodes(&mut nodes, 1, 0).await);
+    let new = current_epoch(&nodes[0], &addr1).expect("node 0 has a current epoch");
+    assert_ne!(old, new, "precondition: the session moved to a new epoch");
+    assert!(
+        nodes[0]
+            .node
+            .sessions
+            .get_mut(&addr1)
+            .and_then(|e| e.epoch_mmp(new))
+            .is_some(),
+        "precondition: node 0's session MMP measures the new epoch"
+    );
+
+    let before = session_unsent(&nodes, &addr1);
+    nodes[0].node.unsent.push(Unsent::Session {
+        dest: addr1,
+        tag: old,
+        counter: 0,
+    });
+    nodes[0].node.drain_unsent();
+    assert_eq!(
+        session_unsent(&nodes, &addr1),
+        before,
+        "a record of the replaced epoch must not reach the new metrics"
+    );
+
+    nodes[0].node.unsent.push(Unsent::Session {
+        dest: addr1,
+        tag: new,
+        counter: 0,
+    });
+    nodes[0].node.drain_unsent();
+    assert_eq!(
+        session_unsent(&nodes, &addr1),
+        before + 1,
+        "control: a record of the current epoch is taken"
     );
 
     cleanup_nodes(&mut nodes).await;

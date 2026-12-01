@@ -72,6 +72,14 @@ can connect. See the security note in
 One JSON object per line, terminated by `\n`. Maximum request size is
 4096 bytes; longer requests are dropped with `request too large`.
 
+A request must be a JSON object naming `command` once and `params` at most
+once. `params`, when present and not `null`, must be a JSON object, and no
+object inside it may name a member twice. Anything else, such as a top-level
+array, a `params` array, a repeated `command` or `params`, or a member given
+twice inside `params`, is refused with `invalid request: <reason>` before the
+command is looked at. Any other top-level member is ignored, even when
+repeated.
+
 ```json
 {"command": "<name>", "params": {<object>}}
 ```
@@ -142,7 +150,7 @@ table below lists every command currently registered.
 | `show_tree` | — | `my_node_addr`, `root`, `root_npub` (bech32 npub of the current tree root), `is_root`, `depth`, `my_coords[]`, `parent`, `parent_display_name`, `declaration_sequence`, `declaration_signed`, `peer_tree_count`, `peers[]`, `stats`. Each peer: `node_addr`, `display_name`, and, once its coordinates are known, `depth`, `root`, `coords[]` and `distance_to_us` (tree hops from this node; `null` when the peer is under another root, where no tree distance exists). |
 | `show_sessions` | — | `sessions[]` — `remote_addr`, `identity` (`proven` once a handshake has authenticated the peer's key, `unproven` before that), `npub` (present only when `identity` is `proven`), `display_name`, `state` (`established`, `initiating`, `awaiting_msg3`, `unknown`), `is_initiator`, `last_activity_ms`, `stats`, optional `mmp`, `current_k_bit`, `is_draining`. |
 | `show_bloom` | — | `own_node_addr`, `is_leaf_only`, `sequence`, `leaf_dependent_count`, `leaf_dependents[]`, `peer_filters[]` (each row carries `tree_role`: `parent`, `child` or `none`), `uptree_fill_ratio` (fill ratio of the last filter actually sent to the tree parent), `uptree_estimated_count` (cardinality estimate of that uptree filter — this node's whole subtree under split-horizon, not the mesh; both are `null` for a root node or before the first announce), `stats`. |
-| `show_mmp` | — | `peers[]` (link-layer per peer), `sessions[]` (session-layer per session). Each entry includes loss/RTT/ETX/goodput, smoothed values, trends. |
+| `show_mmp` | — | `peers[]` (link-layer per peer), `sessions[]` (session-layer per session). Each entry includes loss/RTT/ETX/goodput, smoothed values, trends, and `unsent_frames`: frames (link layer) or messages (session layer) the node used a counter for but never sent, because the send failed or the frame was dropped before it. The peer sees those counters as gaps; the loss rate and ETX do not count them as loss, except a counter recorded only after the report covering it was taken, or one past the node's caps on records held; those are still read as loss. |
 | `show_cache` | — | `count`, `max_entries`, `fill_ratio`, `default_ttl_ms`, `expired`, `avg_age_ms`, `entries[]` — per-destination coords, depth, age, last-used, optional `path_mtu`. |
 | `show_connections` | — | `connections[]` — pending handshakes: `link_id`, `direction`, `handshake_state`, `started_at_ms`, `idle_ms`, `resend_count`, optional `expected_peer`. |
 | `show_transports` | — | `transports[]` — `transport_id`, `type`, `state`, `mtu`, `name`, `local_addr`, optional `tor_mode`, `onion_address`, `tor_monitoring`, `stats`, and `interface` for interface-bound transports. `interface` carries `name` (the configured netdev), `presence` (`absent` / `binding` / `present`), `carrier` (whether the link has `IFF_RUNNING`; presence is `IFF_UP`, so a bound interface with no carrier is normal, and only a link of more than one path acts on it), `policy` (`required` / `optional`), `since_secs` (how long the current presence phase has been held), `binds` (successful binds since the transport was created — `1` after a clean start, more means it has rebound) and `failed_attempts` (failed binds since the last success). Absent entirely for transports that are not bound to a named interface, rather than reported as a permanently-`present` interface named `""`. Note that `state` describes the *transport* (`up` once started) and `interface.presence` describes the *socket*: an `up` transport whose interface is `absent` is started and waiting, which is a normal state and not a failure. |
@@ -150,7 +158,7 @@ table below lists every command currently registered.
 | `show_identity_cache` | — | `entries[]`, `count`, `max_entries`. Each entry: `node_addr`, `npub`, `display_name`, `ipv6_addr`, `last_seen_ms`, `age_ms`. |
 | `show_native_flows` | — | `flows[]`, `listeners[]`, `stats` (the `native` counter family). Each flow: `flow_id`, `peer` (the peer's npub, which is its address; always present, because the flow carries the key its client named or its session authenticated), `peer_addr` (the 16-byte node address in hex — a truncated hash of the same key, kept because it is what `show_sessions` and `show_routing` key on), `local_port`, `remote_port`, `state` (`established` / `pending_accept`), `queued` (datagrams the node is holding for the flow), `age_ms` (time since the flow reached its current state: opened for a flow this node opened, accepted for one taken off a listener, announced for one still pending — accepting a pending flow restarts the clock). Each listener: `local_port`, `backlog`. |
 | `show_stats_list` | — | `metrics[]` (each with `name`, `unit`, `scope`), `fast_ring_seconds`, `slow_ring_minutes`, `peer_retention_seconds`. |
-| `show_metrics` | — | Flat snapshot of every counter family: `forwarding`, `discovery` (a deprecated alias of `lookup`), `lookup`, `tree`, `bloom`, `congestion`, `errors`, `native` and `dataplane` from the metrics registry, read live, and `handshake` and `session`, which the main loop keeps and publishes each tick, so they are as of the last tick. Each value is that family's counter snapshot object. Counter-only — gauges/histograms that need the live node are excluded. Served off the main loop. Silent-rejection sites classify their reason as a typed `RejectReason` and increment the matching per-family counter exposed here — see [Rejection reasons](#rejection-reasons). |
+| `show_metrics` | — | Flat snapshot of every counter family: `forwarding`, `discovery` (a deprecated alias of `lookup`), `lookup`, `tree`, `bloom`, `congestion`, `errors`, `native` and `dataplane` from the metrics registry, read live, and `handshake`, `session`, `mmp` (`decode_error`, `unknown_peer`) and `transport` (`inbound_cap_exceeded`), which the main loop keeps and publishes each tick, so they are as of the last tick. Each value is that family's counter snapshot object. Counter-only — gauges/histograms that need the live node are excluded. Served off the main loop. Silent-rejection sites classify their reason as a typed `RejectReason` and increment the matching per-family counter exposed here — see [Rejection reasons](#rejection-reasons). |
 | `show_stats_history` | `metric` (req), `peer` (req for per-peer metrics), `window` (`<N>s` / `<N>m` / `<N>h`, default `10m`), `granularity` (`1s` / `1m`, default `1s`) | A single `Series`: `metric`, `unit`, `granularity_seconds`, `values[]`. |
 | `show_stats_all_history` | `peer` (optional npub), `window`, `granularity` | `granularity_seconds`, `window_seconds`, `peer`, `series[]` (one per metric). |
 | `show_stats_peers` | — | `peers[]`, `count`. Each entry: `npub`, `node_addr`, `display_name`, `is_active`, `first_seen_secs_ago`, `last_contact_secs_ago`. |
@@ -182,10 +190,9 @@ subsystem split of the metrics:
 
 Each rejection increments the corresponding counter in its family's
 stats, surfaced through `show_metrics` (the `tree`, `bloom`,
-`discovery`, `forwarding`, `dataplane`, `handshake` and `session`
-families carry their own counters; the `errors` family carries the
-routing-signal ones). The `mmp` and `transport` reject counters are not
-served by any query yet.
+`discovery`, `forwarding`, `dataplane`, `handshake`, `session`, `mmp`
+and `transport` families carry their own counters; the `errors` family
+carries the routing-signal ones).
 The full per-family variant list lives in `crates/fips/src/node/reject.rs`; it is
 not reproduced here to avoid duplicating the source.
 
@@ -278,7 +285,7 @@ set. Dispatch lives in `crates/fips/src/gateway/control.rs`.
 | Command | Params | `data` shape |
 | ------- | ------ | ------------ |
 | `show_gateway` | — | `pool_total`, `pool_allocated`, `pool_active`, `pool_draining`, `pool_free`, `pool_evicted` (mappings replaced at the ceiling since start), `pool_releasing` (addresses removed and waiting until no answer or conntrack entry can name them, including addresses held after a restart), `pool_refused` (new names refused at the ceiling, by exhaustion or while a pool state write is pending, since start), `nat_mappings`, `dns_listen`, `uptime_secs`, `pool_cidr`, `lan_interface`, `dns_upstream`, `dns_ttl`, `pool_grace_period`. |
-| `show_mappings` | — | `mappings[]` — `virtual_ip`, `mesh_addr`, `node_addr`, `dns_name`, `state` (`Allocated`, `Active`, `Draining`), `sessions`, `age_secs`, `last_ref_secs`, `used` (whether a reply from the mesh address has been seen). |
+| `show_mappings` | — | `mappings[]` — `virtual_ip`, `mesh_addr` (the mapped node's mesh address, which identifies it; until v0.6.0 a `node_addr` field also appeared, holding only the 15 bytes the mesh address carries with a zero last byte), `dns_name`, `state` (`Allocated`, `Active`, `Draining`), `sessions`, `age_secs`, `last_ref_secs`, `used` (whether a reply from the mesh address has been seen). |
 
 Until the first snapshot has been published (very early in startup),
 both commands return `gateway not yet initialized`.

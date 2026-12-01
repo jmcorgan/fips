@@ -35,7 +35,6 @@ fn test_active_peer_creation() {
     assert_eq!(peer.identity().node_addr(), identity.node_addr());
     assert_eq!(peer.link_id(), LinkId::new(1));
     assert_eq!(peer.authenticated_at(), 1000);
-    assert!(peer.needs_filter_update()); // New peers need filter
 }
 
 #[test]
@@ -119,15 +118,14 @@ fn test_bloom_filter() {
     let target = make_node_addr(42);
 
     assert!(!peer.may_reach(&target));
-    assert!(peer.filter_is_stale(2000, 500));
+    assert_eq!(peer.filter_received_at(), 0);
 
     let mut filter = BloomFilter::new();
     filter.insert(&target);
     peer.update_filter(filter, 1, 1500);
 
     assert!(peer.may_reach(&target));
-    assert!(!peer.filter_is_stale(1800, 500));
-    assert!(peer.filter_is_stale(2500, 500));
+    assert_eq!(peer.filter_received_at(), 1500);
 }
 
 #[test]
@@ -137,20 +135,6 @@ fn test_timing() {
 
     assert_eq!(peer.connection_duration(2000), 1000);
     assert_eq!(peer.idle_time(2000), 1000);
-}
-
-#[test]
-fn test_filter_update_flag() {
-    let identity = make_peer_identity();
-    let mut peer = ActivePeer::new(identity, LinkId::new(1), 1000);
-
-    assert!(peer.needs_filter_update()); // New peer
-
-    peer.clear_filter_update_needed();
-    assert!(!peer.needs_filter_update());
-
-    peer.mark_filter_update_needed();
-    assert!(peer.needs_filter_update());
 }
 
 #[test]
@@ -995,7 +979,7 @@ fn a_cross_connection_move_resets_the_link_mmp_observer_as_a_cutover_does() {
 fn a_cross_connection_move_accepts_the_peers_receiver_reports_on_the_new_session() {
     let (_a, mut b) = ends();
     let metrics = &mut b.peer.mmp_mut().expect("link MMP state").metrics;
-    let _ = metrics.process_receiver_report(&peer_report(199, 200), 0, 1_000);
+    let _ = metrics.process_receiver_report(&peer_report(199, 200), u64::MAX, 0, 1_000);
     assert_eq!(
         metrics.rr_counters(),
         Some((199, 200, 0)),
@@ -1005,7 +989,7 @@ fn a_cross_connection_move_accepts_the_peers_receiver_reports_on_the_new_session
     cross_move(&mut b);
 
     let metrics = &mut b.peer.mmp_mut().expect("link MMP state").metrics;
-    let (_, log) = metrics.process_receiver_report(&peer_report(4, 205), 0, 2_000);
+    let (_, log) = metrics.process_receiver_report(&peer_report(4, 205), u64::MAX, 0, 2_000);
     assert!(
         !matches!(log, crate::proto::mmp::RrLog::Stale { .. }),
         "the peer's first report on the new session is not dropped as stale"

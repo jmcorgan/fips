@@ -27,7 +27,7 @@ and the held LAN candidates (`lan`).
 
 ## Files
 
-- `mod.rs`: the module doc and the four declarations.
+- `mod.rs`: the module doc and the five declarations.
 - `reconcile.rs`: the decision core. `reconcile` runs four layers in
   priority order: the mandatory floor (configured auto-connect peers and
   the retry-dial phase), the overlay pool (Nostr open discovery, which only
@@ -48,7 +48,8 @@ and the held LAN candidates (`lan`).
   reschedule a retry. The module doc states the cadence contract: the
   driver fills only the input relevant to each cadence slot.
 - `retry.rs`: `RetryState`, one peer's entry in the retry schedule
-  (count, next attempt, reconnect flag, expiry), and `PeeringClock`, the
+  (count, next attempt, reconnect flag, expiry, and where its addresses
+  came from), and `PeeringClock`, the
   monotonic host clock the schedule runs on, so a system clock step neither
   holds nor fires a retry. The schedule lives in the reconciler, not on a
   connection, because each redial makes a fresh connection and the backoff
@@ -76,6 +77,15 @@ and the held LAN candidates (`lan`).
   `configured_only` and `disabled` policies. The per-tick push sends a
   changed set; `update_peers` pushes at once; a started engine is given the
   set before its first await.
+- `vet.rs`: `Provenance`, where a dial's addresses came from, and
+  `vet_open_address`, the dial-time check of an open-discovery candidate's
+  addresses. The overlay layer marks its entries `OpenAdvert`; the retry
+  slot and the fallback after a failed NAT traversal pass the mark to the
+  dial, which resolves each UDP or TCP address (the UDP transport's cache,
+  or a TCP lookup bounded to 250 ms) and dials it at the first resolved
+  address the advert endpoint rule admits, as a numeric address, or not at
+  all on that attempt. Configured peers, the control API and an update to
+  a peer's configuration dial as `Held`, as given.
 - `tests/`: unit tests for `reconcile.rs` declared as its child module
   `claim_tests`; its own README describes them. `reconcile.rs` still
   carries an older inline `mod tests` block as well.
@@ -84,7 +94,8 @@ Node-level tests that drive real dials through this level are in
 `../tests/`, for example `anon_beacon.rs` (anonymous beacons from a peer
 the node is already linked with), `dial_origin.rs` (where a dial came
 from), `lan_label.rs` (forged mDNS adverts),
-`startup_sweep_clock.rs` (the Nostr startup sweep's clock) and the retry
+`startup_sweep_clock.rs` (the Nostr startup sweep's clock), `advert_dial.rs`
+(the dial-time check of open-discovery addresses) and the retry
 schedule tests in `unit.rs`.
 
 ## Rules for this level

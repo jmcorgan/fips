@@ -15,6 +15,9 @@ use crate::node::reject::{RejectReason, SessionReject};
 use crate::node::session::{
     SealFailure, SessionClock, SessionEntry, SessionInstant, session_params,
 };
+use crate::node::unsent::Unsent;
+#[cfg(unix)]
+use crate::node::unsent::UnsentNote;
 use crate::node::{Node, NodeError};
 #[cfg(unix)]
 use crate::proto::fmp::wire::{ESTABLISHED_HEADER_SIZE, FLAG_KEY_EPOCH, build_established_header};
@@ -1553,6 +1556,9 @@ impl Node {
 
         // Convert to link-layer ReceiverReport for MmpMetrics processing
         let rr: ReceiverReport = ReceiverReport::from(&session_rr);
+        // Counters of messages that never left must reach the metrics before
+        // the report that covers them.
+        self.drain_unsent();
 
         let now = Self::session_now();
         let peer_name = self.peer_display_name(src_addr);
@@ -1567,15 +1573,19 @@ impl Node {
         };
 
         let our_timestamp_ms = entry.session_timestamp(now);
+        let sent = entry.send_counter();
 
         let Some(mmp) = entry.epoch_mmp(tag) else {
             trace!(src = %peer_name, "SessionReceiverReport under a retired epoch, dropped");
             return;
         };
 
-        let (_first_rtt, rr_log) =
-            mmp.metrics
-                .process_receiver_report(&rr, our_timestamp_ms, crate::time::mono_ms());
+        let (_first_rtt, rr_log) = mmp.metrics.process_receiver_report(
+            &rr,
+            sent,
+            our_timestamp_ms,
+            crate::time::mono_ms(),
+        );
         // Re-emit the operator trace the core used to log mid-decision.
         super::mmp::log_rr_outcome(&rr, our_timestamp_ms, rr_log);
 
@@ -2051,12 +2061,18 @@ impl Node {
     /// place. The identity is cached from the session first: the answer is
     /// verified against it, and on a long-lived session it may have been
     /// evicted.
-    pub(in crate::node) async fn relookup_lost_route(&mut self, dest: &NodeAddr) {
+    ///
+    /// Returns what the lookup gate decided, or `None` when `dest` still has
+    /// a next hop and no lookup was asked for.
+    pub(in crate::node) async fn relookup_lost_route(
+        &mut self,
+        dest: &NodeAddr,
+    ) -> Option<LookupOutcomeKind> {
         if self.find_next_hop(dest).is_some() {
-            return;
+            return None;
         }
         self.cache_session_identity(dest);
-        self.maybe_initiate_lookup(dest).await;
+        Some(self.maybe_initiate_lookup(dest).await.kind())
     }
 
     /// Count, without acting on, the two ways an admitted PathBroken can
@@ -2571,6 +2587,11 @@ impl Node {
             .seal_frame(now, flags, msg_type, &port_payload)
             .map_err(|e| seal_error(*dest_addr, e))?;
         entry.data_sent(now, &local);
+        let unsent = Unsent::Session {
+            dest: *dest_addr,
+            tag: frame.tag,
+            counter: frame.counter,
+        };
 
         // Assemble: header(12) + [coords] + ciphertext
         let mut fsp_payload = Vec::with_capacity(FSP_HEADER_SIZE + frame.ciphertext.len() + 200);
@@ -2585,7 +2606,8 @@ impl Node {
         let mut datagram = SessionDatagram::new(my_addr, *dest_addr, fsp_payload)
             .with_ttl(self.config().node.session.default_ttl);
 
-        self.send_session_datagram(&mut datagram).await?;
+        self.send_session_datagram_or_record(&mut datagram, unsent)
+            .await?;
 
         // Re-borrow after send (which borrowed &mut self)
         if let Some(entry) = self.sessions.get_mut(dest_addr) {
@@ -2766,27 +2788,48 @@ impl Node {
             SESSION_DATAGRAM_HEADER_SIZE + FSP_HEADER_SIZE + coords_size + fsp.plaintext.len();
         let fmp_inner_len = 4 + link_plaintext_len + fips_core::noise::TAG_SIZE;
 
+        // The session counter is used from here on: a message that does not
+        // leave records it, so the destination's report does not read it as
+        // path loss.
+        let fsp_unsent = Unsent::Session {
+            dest: *dest_addr,
+            tag: fsp.tag,
+            counter: fsp.counter,
+        };
+
         // FMP counter + header (the AAD for the outer AEAD seal), with the
         // send key, from the link's rekey machine, which fixes them for the
         // session `their_index`, the K-bit and the timestamp were read from.
-        let (fmp_counter, fmp_cipher) = {
-            let peer = self
-                .peers
-                .get_mut(&next_hop_addr)
-                .ok_or(NodeError::PeerNotFound(next_hop_addr))?;
-            let sealed = peer
-                .seal(crate::peer::peer_now())
-                .map_err(|e| NodeError::SendFailed {
-                    node_addr: next_hop_addr,
-                    reason: format!(
-                        "counter reservation failed: {}",
-                        crate::node::link_seal_error(e)
-                    ),
-                })?;
+        let (fmp_counter, fmp_cipher, fmp_unsent) = {
+            let Some(peer) = self.peers.get_mut(&next_hop_addr) else {
+                self.unsent.push(fsp_unsent);
+                return Err(NodeError::PeerNotFound(next_hop_addr));
+            };
+            let sealed = match peer.seal(crate::peer::peer_now()) {
+                Ok(sealed) => sealed,
+                Err(e) => {
+                    self.unsent.push(fsp_unsent);
+                    return Err(NodeError::SendFailed {
+                        node_addr: next_hop_addr,
+                        reason: format!(
+                            "counter reservation failed: {}",
+                            crate::node::link_seal_error(e)
+                        ),
+                    });
+                }
+            };
+            let fmp_unsent = Unsent::Link {
+                peer: next_hop_addr,
+                tag: sealed.tag,
+                counter: sealed.counter,
+            };
             let Some(fmp_cipher) = sealed.key.key().cloned() else {
+                // The fallback reserves counters of its own.
+                self.unsent.push(fsp_unsent);
+                self.unsent.push(fmp_unsent);
                 return Ok(false);
             };
-            (sealed.counter, fmp_cipher)
+            (sealed.counter, fmp_cipher, fmp_unsent)
         };
         let fmp_header =
             build_established_header(their_index, fmp_counter, fmp_flags, fmp_inner_len as u16);
@@ -2862,6 +2905,11 @@ impl Node {
             // sustained congestion.
             drop_on_backpressure: true,
             queued_at: None,
+            unsent: Some(UnsentNote::new(
+                self.unsent.clone(),
+                fmp_unsent,
+                Some(fsp_unsent),
+            )),
         });
         if let Err(job) = dispatched {
             self.send_refused_job_inline(*job, transport_id, &remote_addr, next_hop_addr)
@@ -2880,24 +2928,29 @@ impl Node {
     #[cfg(unix)]
     async fn send_refused_job_inline(
         &self,
-        job: crate::node::encrypt_worker::FmpSendJob,
+        mut job: crate::node::encrypt_worker::FmpSendJob,
         transport_id: fips_core::transport::TransportId,
         remote_addr: &fips_core::transport::TransportAddr,
         next_hop_addr: NodeAddr,
     ) {
+        // A packet that does not leave records its counters.
+        let unsent = job.unsent.take();
         let wire = match job.seal_inline() {
             Ok(wire) => wire,
             Err(error) => {
                 debug!(next_hop = %next_hop_addr, %error, "Inline seal of session data failed");
+                unsent.into_iter().for_each(UnsentNote::record);
                 return;
             }
         };
         let Some(transport) = self.transports.get(&transport_id) else {
             debug!(next_hop = %next_hop_addr, "Transport gone before inline send of session data");
+            unsent.into_iter().for_each(UnsentNote::record);
             return;
         };
         if let Err(error) = transport.send_existing(remote_addr, &wire).await {
             debug!(next_hop = %next_hop_addr, %error, "Inline send of session data failed");
+            unsent.into_iter().for_each(UnsentNote::record);
         }
     }
 
@@ -2960,6 +3013,11 @@ impl Node {
         let frame = entry
             .seal_frame(now, 0, msg_type, payload)
             .map_err(|e| seal_error(*dest_addr, e))?;
+        let unsent = Unsent::Session {
+            dest: *dest_addr,
+            tag: frame.tag,
+            counter: frame.counter,
+        };
 
         // Assemble: header(12) + ciphertext (no coords)
         let mut fsp_payload = Vec::with_capacity(FSP_HEADER_SIZE + frame.ciphertext.len());
@@ -2970,7 +3028,8 @@ impl Node {
         let mut datagram = SessionDatagram::new(my_addr, *dest_addr, fsp_payload)
             .with_ttl(self.config().node.session.default_ttl);
 
-        self.send_session_datagram(&mut datagram).await?;
+        self.send_session_datagram_or_record(&mut datagram, unsent)
+            .await?;
 
         // Record in MMP sender state (no touch — MMP reports don't reset idle timer)
         if let Some(entry) = self.sessions.get_mut(dest_addr)
@@ -3021,6 +3080,11 @@ impl Node {
         let frame = entry
             .seal_frame(now, FSP_FLAG_CP, msg_type, &[])
             .map_err(|e| seal_error(*dest_addr, e))?;
+        let unsent = Unsent::Session {
+            dest: *dest_addr,
+            tag: frame.tag,
+            counter: frame.counter,
+        };
 
         // Assemble: header(12) + coords + ciphertext
         let coords_size = coords_wire_size(&my_coords) + coords_wire_size(&dest_coords);
@@ -3035,7 +3099,8 @@ impl Node {
         let mut datagram = SessionDatagram::new(my_addr, *dest_addr, fsp_payload)
             .with_ttl(self.config().node.session.default_ttl);
 
-        self.send_session_datagram(&mut datagram).await?;
+        self.send_session_datagram_or_record(&mut datagram, unsent)
+            .await?;
 
         // Record in MMP (infrastructure traffic — no idle timer touch)
         if let Some(entry) = self.sessions.get_mut(dest_addr)
@@ -3047,6 +3112,21 @@ impl Node {
 
         debug!(dest = %self.peer_display_name(dest_addr), "Sent standalone CoordsWarmup");
         Ok(())
+    }
+
+    /// [`Self::send_session_datagram`] for a datagram carrying a session
+    /// message sealed on the counter `unsent` names: a send that fails
+    /// records the counter as used for a message that never left.
+    pub(in crate::node) async fn send_session_datagram_or_record(
+        &mut self,
+        datagram: &mut SessionDatagram,
+        unsent: Unsent,
+    ) -> Result<(), NodeError> {
+        let sent = self.send_session_datagram(datagram).await;
+        if sent.is_err() {
+            self.unsent.push(unsent);
+        }
+        sent
     }
 
     /// Route and send a SessionDatagram through the mesh.
@@ -3165,9 +3245,11 @@ impl Node {
     /// `dest_pubkey` as cached and `peer` as the adapter named it, or queue
     /// it while the destination's session is set up.
     ///
-    /// Sends through an established session, queues behind one still being
-    /// set up, and otherwise initiates a session and queues. When the
-    /// initiation fails it starts discovery and queues while a lookup is
+    /// Sends through an established session, behind anything still held for
+    /// the destination, and holds the datagram behind a lookup for the route
+    /// when the send fails (see [`Self::hold_for_relookup`]). Queues behind a
+    /// session still being set up, and otherwise initiates a session and
+    /// queues. When the initiation fails it starts discovery and queues while a lookup is
     /// running or routing is still converging. Otherwise it answers the
     /// datagram as having no route, or, when the destination has a route and
     /// only the setup failed, drops it unanswered for a retransmit to retry.
@@ -3183,13 +3265,22 @@ impl Node {
         // Check for established session
         if let Some(entry) = self.sessions.get(&dest_addr) {
             if entry.is_established() {
-                let limit = self.tun_limit(&dest_addr);
+                // Datagrams held behind a lost route go first, so the host's
+                // order holds. The queue exists, so the hold is not refused.
+                if self.pending_tun_packets.contains_key(&dest_addr) {
+                    let _ = self.queue_pending_packet(dest_addr, peer, payload);
+                    self.flush_pending_packets(&dest_addr).await;
+                    return;
+                }
+                let limit = self.dest_limit(&dest_addr);
                 if let Err(e) = self
                     .send_tun_packet(&dest_addr, &peer, &payload, limit)
                     .await
                 {
                     debug!(dest = %self.peer_display_name(&dest_addr), error = %e, "Failed to send TUN packet via session");
-                    self.relookup_lost_route(&dest_addr).await;
+                    let mut unsent = HeldTun::new(peer);
+                    unsent.payloads.push_back(payload);
+                    self.hold_for_relookup(&dest_addr, unsent).await;
                 }
                 return;
             }
@@ -3379,23 +3470,8 @@ impl Node {
         peer: PeerKey,
         packet: Vec<u8>,
     ) -> Held {
-        let max_dests = self.config().node.session.pending_max_destinations;
         let is_new = !self.pending_tun_packets.contains_key(&dest_addr);
-        if is_new && self.pending_tun_packets.len() >= max_dests {
-            debug!(
-                dest = %self.peer_display_name(&dest_addr),
-                reason = "held-destination-table-full",
-                "Held TUN packet refused"
-            );
-            self.stats_mut().record_reject(RejectReason::Session(
-                SessionReject::PendingDestinationsFull,
-            ));
-            if self.pending_tun_bound_log.refused(1) {
-                warn!(
-                    bound = max_dests,
-                    "Held-packet destination table full; packets to new destinations are refused"
-                );
-            }
+        if !self.held_table_admits(&dest_addr) {
             return Held::Refused;
         }
 
@@ -3412,30 +3488,145 @@ impl Node {
         Held::Queued
     }
 
-    /// Flush pending packets for a destination whose session just reached Established.
-    async fn flush_pending_packets(&mut self, dest_addr: &NodeAddr) {
-        let Some(HeldTun { peer, payloads }) = self.pending_tun_packets.remove(dest_addr) else {
-            return;
-        };
-        let limit = self.tun_limit(dest_addr);
-        for mut payload in payloads {
-            if let Some(mss) = self.reclamp_held_syn(&peer, &mut payload) {
-                debug!(dest = %self.peer_display_name(dest_addr), max_mss = mss, "Clamped held TCP SYN again at release");
-            }
-            if let Err(e) = self
-                .send_tun_packet(dest_addr, &peer, &payload, limit)
-                .await
-            {
-                debug!(dest = %self.peer_display_name(dest_addr), error = %e, "Failed to send queued TUN packet");
-                break;
-            }
+    /// Send the packets held for a destination whose session is established:
+    /// when it has just reached Established, on a frame received on it, and
+    /// behind a new packet from the host. A send that fails holds it and the
+    /// rest behind a lookup for the route (see [`Self::hold_for_relookup`]).
+    pub(in crate::node) async fn flush_pending_packets(&mut self, dest_addr: &NodeAddr) {
+        if let Some(unsent) = self.send_held(dest_addr).await {
+            self.hold_for_relookup(dest_addr, unsent).await;
         }
     }
 
-    /// The largest payload a host's datagram to `dest_addr` may be sent as:
-    /// the node's own payload limit, or the session's path MTU as a payload
-    /// limit when that is smaller.
-    fn tun_limit(&self, dest_addr: &NodeAddr) -> u16 {
+    /// Send the packets held for `dest_addr` on its session, in order, and
+    /// return those left unsent when a send fails, the failed one first.
+    /// The held queue is removed either way, and with it the destination's
+    /// age once everything was sent.
+    async fn send_held(&mut self, dest_addr: &NodeAddr) -> Option<HeldTun> {
+        let mut held = self.pending_tun_packets.remove(dest_addr)?;
+        let limit = self.dest_limit(dest_addr);
+        while let Some(mut payload) = held.payloads.pop_front() {
+            if let Some(mss) = self.reclamp_held_syn(&held.peer, &mut payload) {
+                debug!(dest = %self.peer_display_name(dest_addr), max_mss = mss, "Clamped held TCP SYN again at release");
+            }
+            if let Err(e) = self
+                .send_tun_packet(dest_addr, &held.peer, &payload, limit)
+                .await
+            {
+                debug!(
+                    dest = %self.peer_display_name(dest_addr),
+                    error = %e,
+                    unsent = held.len() + 1,
+                    "Failed to send queued TUN packet"
+                );
+                held.payloads.push_front(payload);
+                return Some(held);
+            }
+        }
+        self.pending_tun_since.remove(dest_addr);
+        None
+    }
+
+    /// Hold `unsent`, datagrams whose send on `dest_addr`'s established
+    /// session failed, behind the lookup that a lost route starts, as a
+    /// datagram to a destination with no session is held behind discovery.
+    ///
+    /// The lookup's answer sends them on the session (see
+    /// [`Self::retry_session_after_discovery`]), as does the next datagram
+    /// from the host or frame from the peer that finds the route back; its
+    /// timeout, or the held-packet age bound, answers them with no route.
+    /// When no lookup will run and routing has converged, nothing would send
+    /// them, so they are answered now, as [`held_fate`] decides for a
+    /// destination with no session. A send that failed with a next hop in
+    /// place was not for want of a route: the datagrams are held for the
+    /// next send that succeeds, or the age bound.
+    async fn hold_for_relookup(&mut self, dest_addr: &NodeAddr, unsent: HeldTun) {
+        let kind = self.relookup_lost_route(dest_addr).await;
+        let in_hold = self.routing_hold_active(crate::time::mono_now());
+        let fate = kind.map_or(HeldFate::Hold, |kind| held_fate(kind, in_hold, false));
+        if fate == HeldFate::Answer {
+            debug!(
+                dest = %self.peer_display_name(dest_addr),
+                kind = ?kind,
+                released = unsent.len(),
+                reason = "no-lookup",
+                "No lookup pending for a session's lost route, answering no route"
+            );
+            self.refuse(unsent.no_route());
+            return;
+        }
+        if !self.hold_again(*dest_addr, unsent) {
+            return;
+        }
+        match kind {
+            Some(LookupOutcomeKind::Sent) => self.restamp_held(dest_addr, Restamp::LookupSent),
+            Some(LookupOutcomeKind::Deduplicated) => {
+                self.restamp_held(dest_addr, Restamp::LookupRidden);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `dest_addr`'s packets may be held: it already has a queue, or
+    /// fewer than `node.session.pending_max_destinations` destinations do.
+    /// A refusal is logged and counted.
+    fn held_table_admits(&mut self, dest_addr: &NodeAddr) -> bool {
+        let max_dests = self.config().node.session.pending_max_destinations;
+        if self.pending_tun_packets.contains_key(dest_addr)
+            || self.pending_tun_packets.len() < max_dests
+        {
+            return true;
+        }
+        debug!(
+            dest = %self.peer_display_name(dest_addr),
+            reason = "held-destination-table-full",
+            "Held TUN packet refused"
+        );
+        self.stats_mut().record_reject(RejectReason::Session(
+            SessionReject::PendingDestinationsFull,
+        ));
+        if self.pending_tun_bound_log.refused(1) {
+            warn!(
+                bound = max_dests,
+                "Held-packet destination table full; packets to new destinations are refused"
+            );
+        }
+        false
+    }
+
+    /// Put `unsent` back at the head of `dest_addr`'s held queue, oldest
+    /// first, keeping the destination's age when it has one. Bounded as
+    /// [`Self::queue_pending_packet`] bounds the queue, dropping the oldest
+    /// over `pending_packets_per_dest`. Returns `false`, having answered them
+    /// with no route, when [`Self::held_table_admits`] refuses the
+    /// destination.
+    fn hold_again(&mut self, dest_addr: NodeAddr, unsent: HeldTun) -> bool {
+        if !self.held_table_admits(&dest_addr) {
+            self.refuse(unsent.no_route());
+            return false;
+        }
+        self.pending_tun_since
+            .entry(dest_addr)
+            .or_insert_with(|| HeldStamp::new(crate::time::mono_now()));
+        let per_dest = self.config().node.session.pending_packets_per_dest;
+        let HeldTun { peer, payloads } = unsent;
+        let queue = self
+            .pending_tun_packets
+            .entry(dest_addr)
+            .or_insert_with(|| HeldTun::new(peer));
+        for payload in payloads.into_iter().rev() {
+            queue.payloads.push_front(payload);
+        }
+        while queue.payloads.len() > per_dest {
+            queue.payloads.pop_front();
+        }
+        true
+    }
+
+    /// The largest payload a datagram to `dest_addr`, from the host or a
+    /// native API flow, may be sent as: the node's own payload limit, or the
+    /// session's path MTU as a payload limit when that is smaller.
+    pub(in crate::node) fn dest_limit(&self, dest_addr: &NodeAddr) -> u16 {
         let limit = self.native_max_payload();
         self.sessions
             .get(dest_addr)
@@ -3445,11 +3636,14 @@ impl Node {
             })
     }
 
-    /// Send a host's datagram on an established session: as IPv6 fragments
-    /// when it is over `limit` and `outbound::split` splits it, otherwise
-    /// whole. Fragments are sent in order and the first failure stops the
-    /// rest, so there is one result per original datagram; a destination
-    /// left with part of a packet drops it at its reassembly timeout.
+    /// Send a host's datagram on an established session: whole when it fits
+    /// `limit`, as IPv6 fragments when it is over and `outbound::split`
+    /// splits it, and otherwise not at all: the host is answered with Packet
+    /// Too Big at `limit`, as the IPv6 adapter's datagrams over an
+    /// established session's path are refused before they reach a session.
+    /// Fragments are sent in order and the first failure stops the rest, so
+    /// there is one result per original datagram; a destination left with
+    /// part of a packet drops it at its reassembly timeout.
     async fn send_tun_packet(
         &mut self,
         dest_addr: &NodeAddr,
@@ -3457,23 +3651,36 @@ impl Node {
         payload: &[u8],
         limit: u16,
     ) -> Result<(), NodeError> {
-        if payload.len() > usize::from(limit)
-            && let Some(fragments) =
-                outbound::split(payload, peer, self.mesh_addr(), limit, rand::random())
-        {
-            trace!(
+        if payload.len() <= usize::from(limit) {
+            return self.send_shim(dest_addr, payload).await;
+        }
+        let Some(fragments) =
+            outbound::split(payload, peer, self.mesh_addr(), limit, rand::random())
+        else {
+            debug!(
                 dest = %self.peer_display_name(dest_addr),
                 len = payload.len(),
                 limit,
-                fragments = fragments.len(),
-                "Fragmenting TUN packet for a path under the IPv6 minimum"
+                "TUN packet over the path and not splittable, answering Packet Too Big"
             );
-            for fragment in &fragments {
-                self.send_shim(dest_addr, fragment).await?;
-            }
+            self.refuse(Refusal::TooBig {
+                peer: *peer,
+                payload_limit: limit,
+                payload: payload.to_vec(),
+            });
             return Ok(());
+        };
+        trace!(
+            dest = %self.peer_display_name(dest_addr),
+            len = payload.len(),
+            limit,
+            fragments = fragments.len(),
+            "Fragmenting TUN packet for a path under the IPv6 minimum"
+        );
+        for fragment in &fragments {
+            self.send_shim(dest_addr, fragment).await?;
         }
-        self.send_shim(dest_addr, payload).await
+        Ok(())
     }
 
     /// Clamp a held TCP SYN again with the path MTU known at release.
@@ -3526,12 +3733,34 @@ impl Node {
             }
         };
 
-        // Skip if a session already exists or this node is already
-        // initiating one; its establishment or timeout settles the held
-        // packets. The peer's setups alone do not count, as in
-        // `initiate_session`.
-        if let Some(existing) = self.sessions.get(&dest_addr)
-            && (existing.is_established() || existing.is_initiating())
+        // An established session whose send failed holds its datagrams
+        // behind this lookup: send them now the route is back. The lookup
+        // has ended, so what still cannot be sent is answered.
+        if self
+            .sessions
+            .get(&dest_addr)
+            .is_some_and(|existing| existing.is_established())
+        {
+            if let Some(unsent) = self.send_held(&dest_addr).await {
+                self.pending_tun_since.remove(&dest_addr);
+                debug!(
+                    dest = %self.peer_display_name(&dest_addr),
+                    released = unsent.len(),
+                    reason = "send-failed-after-lookup",
+                    "Held TUN packets still unsent after discovery, answering no route"
+                );
+                self.refuse(unsent.no_route());
+            }
+            return;
+        }
+
+        // Skip if this node is already initiating a session; its
+        // establishment or timeout settles the held packets. The peer's
+        // setups alone do not count, as in `initiate_session`.
+        if self
+            .sessions
+            .get(&dest_addr)
+            .is_some_and(|existing| existing.is_initiating())
         {
             return;
         }

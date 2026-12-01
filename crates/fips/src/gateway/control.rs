@@ -160,7 +160,6 @@ fn build_show_mappings(snapshot: &GatewaySnapshot) -> Response {
             serde_json::json!({
                 "virtual_ip": m.virtual_ip.to_string(),
                 "mesh_addr": m.mesh_addr.to_string(),
-                "node_addr": m.node_addr.to_string(),
                 "dns_name": m.dns_name,
                 "state": mapping_state_str(m.state),
                 "sessions": m.session_count,

@@ -504,10 +504,15 @@ of the table, half of `max_sessions`. The datagram is then dropped, counted in
 destination are dropped the same way while admission keeps refusing. The
 session counters `table_full` and `half_open_full` say which limit refused.
 
-**An outbound datagram after the MTU has fallen.** `max_payload()` is a
-snapshot taken at setup. The daemon re-checks each outbound datagram against
-the node's current limit and drops it silently if the transport MTU has since
-fallen.
+**An outbound datagram after the MTU has fallen, or over a narrower path.**
+`max_payload()` is a snapshot of the node's own limit taken at setup. The
+daemon re-checks each outbound datagram, and each one held while its session
+was set up when the session comes up, against the node's current limit and
+the path MTU the session has learned, whichever is smaller. It drops one over
+that bound silently, counted in `drop_oversize`. A path narrower than the
+node's own links is learned from the first datagram a transit cannot carry,
+which that transit drops; the later ones are dropped by the daemon. The client
+is not told of either drop.
 
 **An empty datagram sent just before a close, on Linux.** A program that sends
 a zero-length datagram and then drops its `FipsStream` may have the daemon read
@@ -542,7 +547,8 @@ readable at any time through the control socket.
 
 `drop_oversize` and `drop_not_admitted` are not in this table, because they
 are not dispatch refusals. Each counts an **outbound** datagram the daemon
-discarded: `drop_oversize` when the transport MTU had fallen below it,
+discarded: `drop_oversize` when the transport MTU or the session's path MTU
+was below it,
 `drop_not_admitted` when session admission refused the session it would have
 started. Both cases are described above.
 
@@ -598,6 +604,14 @@ A request is:
 
 Every command requires `params`. A request without the key is refused with
 `command '<name>' requires params`.
+
+The request must be a JSON object naming `command` and `params` once each,
+and `params` a JSON object holding only the members its command names, each
+once. Any other top-level member is ignored, even when repeated. A top-level
+array, positional `params` (an array), a repeated `command` or `params`, a
+member given twice inside `params` and a member the command does not name are
+all refused with `EINVAL`: the first four as `invalid request: <reason>`, an
+unknown member as `invalid params for '<name>': unknown field ...`.
 
 A command line is capped at 8192 bytes. A longer one ends the connection with
 `native API command too large`. **That is the only condition that ends the

@@ -1378,25 +1378,12 @@ impl ActivePeer {
         self.data.filter_received_at
     }
 
-    /// Check if this peer's filter is stale.
-    pub fn filter_is_stale(&self, current_time_ms: u64, stale_threshold_ms: u64) -> bool {
-        if self.data.filter_received_at == 0 {
-            return true;
-        }
-        current_time_ms.saturating_sub(self.data.filter_received_at) > stale_threshold_ms
-    }
-
     /// Check if a destination might be reachable through this peer.
     pub fn may_reach(&self, node_addr: &NodeAddr) -> bool {
         match &self.data.inbound_filter {
             Some(filter) => filter.contains(node_addr),
             None => false,
         }
-    }
-
-    /// Check if we need to send this peer a filter update.
-    pub fn needs_filter_update(&self) -> bool {
-        self.data.pending_filter_update
     }
 
     // === Statistics Accessors ===
@@ -1687,20 +1674,11 @@ impl ActivePeer {
     }
 
     /// Clear peer's inbound filter.
-    pub fn clear_filter(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn clear_filter(&mut self) {
         self.data.inbound_filter = None;
         self.data.filter_sequence = 0;
         self.data.filter_received_at = 0;
-    }
-
-    /// Mark that we need to send this peer a filter update.
-    pub fn mark_filter_update_needed(&mut self) {
-        self.data.pending_filter_update = true;
-    }
-
-    /// Clear the pending filter update flag.
-    pub fn clear_filter_update_needed(&mut self) {
-        self.data.pending_filter_update = false;
     }
 
     // === Rekey (Key Rotation) ===

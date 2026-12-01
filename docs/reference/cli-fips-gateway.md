@@ -51,8 +51,8 @@ from this.
 `fips-gateway` reads the same `fips.yaml` as `fips`; the gateway is
 configured under the top-level `gateway:` block. The block must
 include at minimum `enabled: true`, `pool`, and `lan_interface`. For
-each field — pool, LAN interface, DNS listener, conntrack overrides,
-and inbound `port_forwards[]` — see the
+each field — pool, LAN interface, DNS listener, and inbound
+`port_forwards[]` — see the
 [Gateway section](configuration.md#gateway-gateway) of the
 configuration reference.
 

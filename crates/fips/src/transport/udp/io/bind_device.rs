@@ -81,6 +81,17 @@ pub(super) fn bind_to_interface(fd: RawFd, name: &str, v4: bool) -> io::Result<(
     Ok(())
 }
 
+/// The index of the interface named `name`, or `None` when no interface
+/// has that name. A deleted and recreated interface comes back under a new
+/// index, which is how a socket bound to the old one is told apart.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn interface_index(name: &str) -> Option<u32> {
+    let c_name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: `c_name` is a valid NUL-terminated string for the call's duration.
+    let index = unsafe { libc::if_nametoindex(c_name.as_ptr()) };
+    (index != 0).then_some(index)
+}
+
 /// Bind `fd` to the interface named `name`: not supported on this platform.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) fn bind_to_interface(_fd: RawFd, name: &str, _v4: bool) -> io::Result<()> {

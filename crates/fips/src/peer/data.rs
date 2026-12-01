@@ -56,8 +56,6 @@ pub(super) struct PeerData {
     pub(super) filter_sequence: u64,
     /// When we received their last filter (Unix milliseconds).
     pub(super) filter_received_at: u64,
-    /// Whether we owe them a filter update.
-    pub(super) pending_filter_update: bool,
 
     // === Statistics ===
     /// When this peer was authenticated (Unix milliseconds), as shown to
@@ -129,9 +127,8 @@ pub(super) struct PeerData {
 
 impl PeerData {
     /// The record of a peer authenticated at `authenticated_at` and promoted
-    /// at `now`: nothing known of the peer yet, a filter owed, no MMP, and the
-    /// full profile with both reports sent until a negotiation says
-    /// otherwise.
+    /// at `now`: nothing known of the peer yet, no MMP, and the full
+    /// profile with both reports sent until a negotiation says otherwise.
     pub(super) fn new(authenticated_at: u64, now: PeerInstant) -> Self {
         Self {
             declaration: None,
@@ -142,7 +139,6 @@ impl PeerData {
             inbound_filter: None,
             filter_sequence: 0,
             filter_received_at: 0,
-            pending_filter_update: true, // Send filter on new connection
             authenticated_at,
             link_stats: LinkStats::new(),
             last_seen: authenticated_at,
@@ -179,7 +175,6 @@ impl PeerData {
             inbound_filter,
             filter_sequence,
             filter_received_at,
-            pending_filter_update: _,
             authenticated_at: _,
             link_stats: _,
             last_seen: _,
@@ -275,8 +270,7 @@ impl PeerData {
                     | DataCell::Drop => unsettled(row, t),
                 },
                 // Rows only a new record or the record's end changes.
-                DataRow::FilterPending
-                | DataRow::TreePending
+                DataRow::TreePending
                 | DataRow::TreeStamp
                 | DataRow::TreeInterval
                 | DataRow::Heard
@@ -330,7 +324,6 @@ impl PeerData {
             inbound_filter: _,
             filter_sequence: _,
             filter_received_at: _,
-            pending_filter_update: _,
             authenticated_at: _,
             link_stats: _,
             last_seen: _,
@@ -362,10 +355,9 @@ impl PeerData {
 
 /// Every row of the record, in the order `settle` applies them. A test holds
 /// it to the table's own list.
-const ROWS: [DataRow; 15] = [
+const ROWS: [DataRow; 14] = [
     DataRow::Mmp,
     DataRow::PeerFilter,
-    DataRow::FilterPending,
     DataRow::TreePosition,
     DataRow::TreePending,
     DataRow::TreeStamp,

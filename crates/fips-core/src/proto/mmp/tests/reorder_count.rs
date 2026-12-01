@@ -33,7 +33,7 @@ fn a_reorder_count_crossing_u32_max_does_not_make_the_next_report_stale() {
     let mut rx = ReceiverState::new(32);
     let mut metrics = MmpMetrics::new();
     let first = report_with(&mut rx, 1, 5, u64::from(u32::MAX) - 1);
-    let (_, log) = metrics.process_receiver_report(&first, 100_000, 2_000);
+    let (_, log) = metrics.process_receiver_report(&first, u64::MAX, 100_000, 2_000);
     assert!(
         !matches!(log, RrLog::Stale { .. }),
         "precondition: the first report is accepted"
@@ -43,7 +43,7 @@ fn a_reorder_count_crossing_u32_max_does_not_make_the_next_report_stale() {
         second.cumulative_packets_recv > first.cumulative_packets_recv,
         "precondition: the packet counters advance"
     );
-    let (_, log) = metrics.process_receiver_report(&second, 100_000, 3_000);
+    let (_, log) = metrics.process_receiver_report(&second, u64::MAX, 100_000, 3_000);
     assert!(
         !matches!(log, RrLog::Stale { .. }),
         "defect: a reorder count crossing u32::MAX made a fresh report look stale"

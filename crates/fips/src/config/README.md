@@ -79,7 +79,7 @@ their bounds.
   `nat`), whose offers the node answers under the `configured_only` and
   `disabled` policies.
 - `gateway.rs`: `GatewayConfig`, `GatewayDnsConfig`, `PortForward`,
-  `Proto` and `ConntrackConfig`, the `gateway` section. Compiled on Linux
+  `Proto`, the `gateway` section. Compiled on Linux
   only. `testing/openwrt/scenarios.sh` reads this file's text.
 - `floors.rs`: the bounds and `Config::apply_floors`. A value outside its
   bound is not refused: the node runs at the bound and logs one warning

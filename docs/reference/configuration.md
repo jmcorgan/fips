@@ -888,7 +888,7 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 | `transports.udp.advertise_on_nostr` | bool | `false` | Include this UDP transport in Nostr endpoint adverts. Implicitly forced false when `outbound_only: true`. |
 | `transports.udp.public` | bool | `false` | If advertised: `true` publishes direct `host:port`; `false` publishes `udp:nat` rendezvous |
 | `transports.udp.external_addr` | string | *(none)* | Explicit advertise-as override. Bare IP (`"203.0.113.45"` — bind port is appended) or full `host:port`. Takes precedence over the bound address and STUN autodiscovery. Useful when the public IP isn't on a local interface (cloud 1:1 NAT, EIP) or to skip STUN for a deterministic value. |
-| `transports.udp.interface` | string | *(none)* | Bind the socket to one interface (e.g. `en0`), making this instance one path. Two instances bound to two interfaces give a peer reachable over both two paths. **Linux** binds both directions (`SO_BINDTODEVICE`); a non-root embedder on a kernel before 5.7 needs `CAP_NET_RAW` (the packaged service runs as root). **macOS** binds egress only (`IP_BOUND_IF`): inbound on a wildcard `bind_addr` still arrives from any interface, so a bound instance also receives frames that arrived on another NIC (filtering by `IP_RECVIF` is planned). **Android, iOS and every other platform**: unsupported; naming an interface fails at start. The name must be 1 to 15 bytes with no `/`, whitespace or control characters; this is checked when the config is loaded. The interface must exist when the daemon starts: unlike an Ethernet transport, an interface-bound UDP instance is not retried when its interface appears later, and it gets no presence or carrier signal while running. |
+| `transports.udp.interface` | string | *(none)* | Bind the socket to one interface (e.g. `en0`), making this instance one path. Two instances bound to two interfaces give a peer reachable over both two paths. **Linux** binds both directions (`SO_BINDTODEVICE`); a non-root embedder on a kernel before 5.7 needs `CAP_NET_RAW` (the packaged service runs as root). **macOS** binds egress only (`IP_BOUND_IF`): inbound on a wildcard `bind_addr` still arrives from any interface, so a bound instance also receives frames that arrived on another NIC (filtering by `IP_RECVIF` is planned). **Android, iOS and every other platform**: unsupported; naming an interface fails at start. The name must be 1 to 15 bytes with no `/`, whitespace or control characters; this is checked when the config is loaded. An instance whose interface is missing at start comes up without a socket, as an Ethernet transport does, and the node is `Degraded` until it binds: it binds when the interface appears, drops its socket when the interface goes away or is recreated under the same name, and binds again when it is back. A node whose only transport it is still starts. Presence is the interface existing: no carrier signal is read, and `show_transports` shows no presence for a UDP instance. |
 | `transports.udp.outbound_only` | bool | `false` | Pure-client posture. When `true`, the transport binds to `0.0.0.0:0` (kernel-assigned ephemeral port) regardless of `bind_addr`, refuses inbound handshake msg1, and is never advertised on Nostr regardless of `advertise_on_nostr`. |
 | `transports.udp.accept_connections` | bool | `true` | Accept inbound handshake msg1 from new peers. Combine with `outbound_only: false` and `accept_connections: false` (plus `auto_connect` on peer entries) for a node that initiates outbound links but rejects fresh inbound handshakes. The handshake handler carves out msg1 from peers already established on this transport so rekey continues to work. This flag does not stop a link made through an inbound Nostr traversal offer: after the hole punch the node dials the offerer itself, so the handshake is outbound. Which offers are answered at all is set by `node.rendezvous.nostr.policy` (under the default `configured_only`, only configured peers that use Nostr traversal); of the offers answered, only the peer ACL refuses the peer: list it in `peers.deny`, or put `ALL` in `peers.deny` to admit only the peers in `peers.allow`. |
 
@@ -1343,6 +1343,14 @@ end-to-end design, see
 | `gateway.global_prefix` | bool | `false` | OpenWrt only: the `fips-gateway` init script reads it, and the gateway binary does not act on it. `true` gives the LAN the unrouted global-scope address `2001:2:f1b5::1/64`, so that Android and Chrome clients send AAAA queries on a router with no upstream IPv6. Leave it off on a router with upstream IPv6: LAN clients pick the address as the source for many global destinations and those connections fail. A start with it off deletes that address and waits 15 seconds for `odhcpd` to advertise it as withdrawn. A client that formed the address from the advertisement and hears this stops choosing it. A client with a DHCPv6 lease on it does not: its connections from the address time out until the lease ends, inferred to be about 12 hours at OpenWrt's default lease time. The key does not change the LAN's `ra_default`, which the script sets to 2 while the gateway runs either way: the advertised default route is how LAN clients reach the pool with no upstream IPv6, at the cost that their connections to global IPv6 addresses there fail at once with an unreachable error from the router. See `packaging/openwrt-ipk/README.md`. |
 | `gateway.pool_grace_period` | u64 | `60` | Seconds a virtual-IP allocation is retained after its last referencing session ends, before the address is returned to the free pool. Larger values reduce churn for short-lived flows; smaller values reclaim addresses faster. |
 
+The `gateway.conntrack` section (`tcp_established`, `udp_timeout`,
+`udp_assured`, `icmp_timeout`) was removed in v0.6.0. It never had an effect:
+the gateway sets no conntrack timeout, so the host's own timeouts (the
+`net.netfilter.nf_conntrack_*_timeout*` sysctls) govern its NAT sessions. A
+config that still sets it loads, the section is ignored, and the gateway logs
+a warning naming each key set. To change a timeout, set the host's sysctl; it
+applies to every connection the host tracks, not only the gateway's.
+
 ### Gateway DNS (`gateway.dns.*`)
 
 Settings for the gateway's DNS listener and its upstream link to the
@@ -1356,23 +1364,6 @@ Non-`.fips` queries are answered with `REFUSED`.
 | `gateway.dns.listen` | string | `"[::1]:5365"` | DNS listen address. The default binds IPv6 loopback on an unprivileged port, not 5353, the mDNS port, matching the canonical deployment where another resolver on the host (dnsmasq, systemd-resolved, BIND) holds port 53 and forwards `.fips` queries to the gateway over loopback. Bind on the LAN-side IP (e.g., `"192.168.1.1:53"`) or wildcard (`"[::]:53"`) only on hosts with no other resolver on 53 and where LAN clients query the gateway directly. Queries that arrive on `fips0` are not answered, whatever the bind, including those a local resolver forwards to the gateway's `fips0` address. See [../how-to/troubleshoot-gateway.md](../how-to/troubleshoot-gateway.md). |
 | `gateway.dns.upstream` | string | `"[::1]:5354"` | Upstream FIPS daemon resolver. **Must match the daemon's `dns.bind_addr` and `dns.port`.** Defaults match the daemon defaults (`::1:5354`). A v4 upstream (`"127.0.0.1:5354"`) cannot reach a daemon bound on `[::1]:5354` — Linux IPv6 sockets bound to explicit `::1` do not accept v4-mapped traffic. If you change the daemon's `dns.bind_addr`, update this field accordingly. |
 | `gateway.dns.ttl` | u32 | `60` | TTL in seconds on AAAA responses returned to LAN clients. Smaller values let the gateway recycle pool addresses faster; larger values reduce LAN-side query traffic. A name that has never carried traffic is answered with at most the time left until TTL after its creation, and lives TTL plus `pool_grace_period` from creation however often it is queried; a name that has carried traffic is answered with the full TTL and refreshed by each query. Values above 2147483647 are treated as 2147483647. |
-
-### Conntrack (`gateway.conntrack.*`, deprecated)
-
-These keys have no effect. The gateway reads them but has never applied
-them: it sets no conntrack timeout, so the host's own timeouts (the
-`net.netfilter.nf_conntrack_*_timeout*` sysctls) govern the gateway's NAT
-sessions whatever these say. A configuration that sets them still loads,
-and the gateway warns at start, naming each key that is set. They are
-removed in 0.6.0. To change a timeout, set the host's sysctl; it applies to
-every connection the host tracks, not only the gateway's.
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `gateway.conntrack.tcp_established` | u64 | *(none)* | No effect. |
-| `gateway.conntrack.udp_timeout` | u64 | *(none)* | No effect. |
-| `gateway.conntrack.udp_assured` | u64 | *(none)* | No effect. |
-| `gateway.conntrack.icmp_timeout` | u64 | *(none)* | No effect. |
 
 ### Inbound Port Forwards (`gateway.port_forwards[]`)
 

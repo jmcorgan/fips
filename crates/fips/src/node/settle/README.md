@@ -52,7 +52,8 @@ field, at once.
   `(transport, address)` pair to the link at it (`open`, `close`, `forget`;
   the path driver's `follow`, `claim` and `unclaim`; `get_mut`; `index` for
   reads of the lookup, and under `cfg(test)` `raw_index`). Its doc carries
-  the warning about the lookup's key form. `used` is the node's close rule:
+  the warning about the lookup's key form. `open` and `bind` stamp a link's
+  creation time when it has none. `used` is the node's close rule:
   whether a live link other than the one closing uses a pair, a held link by
   its bundle's proven paths and any other by its setup pair. `Node::in_use`
   asks it with each held peer's bundle, and `Node::close_unused` closes a

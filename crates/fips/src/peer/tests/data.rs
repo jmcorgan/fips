@@ -129,11 +129,11 @@ fn assert_new_record(name: &str, peer: &mut ActivePeer, before: PeerInstant, wan
     );
     assert!(peer.inbound_filter().is_none(), "{name}: inbound filter");
     assert_eq!(peer.filter_sequence(), 0, "{name}: filter sequence");
-    assert!(
-        peer.filter_is_stale(0, u64::MAX),
+    assert_eq!(
+        peer.filter_received_at(),
+        0,
         "{name}: a filter was received"
     );
-    assert!(peer.needs_filter_update(), "{name}: a filter is owed");
 
     assert_eq!(peer.authenticated_at(), AUTHENTICATED_AT, "{name}: auth");
     assert_eq!(
@@ -316,7 +316,6 @@ fn dirtied(at: At) -> PeerData {
         inbound_filter: Some(filter),
         filter_sequence: 6,
         filter_received_at: 31_000,
-        pending_filter_update: false,
         authenticated_at: 2_000,
         link_stats: stats_with(11),
         last_seen: 32_000,
@@ -366,7 +365,6 @@ fn rows(data: &PeerData) -> Vec<(DataRow, String)> {
         inbound_filter,
         filter_sequence,
         filter_received_at,
-        pending_filter_update,
         authenticated_at,
         link_stats,
         last_seen,
@@ -394,7 +392,6 @@ fn rows(data: &PeerData) -> Vec<(DataRow, String)> {
             DataRow::PeerFilter,
             format!("{inbound_filter:?} {filter:?} {filter_sequence} {filter_received_at}"),
         ),
-        (DataRow::FilterPending, format!("{pending_filter_update}")),
         (
             DataRow::TreePosition,
             format!("{declaration:?} {ancestry:?}"),
@@ -685,15 +682,6 @@ fn a_restart_clears_the_peers_filter_and_tree_position_and_keeps_the_counters() 
         after.pending_tree_announce,
         "defect: a restart dropped the pending tree announce"
     );
-
-    // A filter owed stays owed: the dirtied records owe none.
-    let mut owed = dirtied(At::now());
-    owed.pending_filter_update = true;
-    owed.settle(&t, NOW_MS);
-    assert!(
-        owed.pending_filter_update,
-        "defect: a restart cleared the filter owed"
-    );
 }
 
 #[test]
@@ -925,8 +913,8 @@ fn destructure_scans(source: &str) {
     let fields = declared_fields(source);
     assert_eq!(
         fields.len(),
-        27,
-        "precondition: the scan reads the record's 27 fields"
+        26,
+        "precondition: the scan reads the record's 26 fields"
     );
     assert_eq!(
         destructure_faults(source),

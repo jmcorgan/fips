@@ -44,7 +44,12 @@ and the native datagram API (`../native/`) reuses `Request` and
   `ControlSocket` (Unix and Windows forms) and its accept loop; and
   re-exports `compose`, `composes` and, at their old paths, the IPv6
   adapter's `firewall_state` and `listening`.
-- `protocol.rs`: `Request` and `Response`.
+- `protocol.rs`: `Request` and `Response`. `Request` reads only a JSON
+  object, with `command` once, `params` at most once and a `params` that
+  is an object with unique keys at every depth; every socket that reads a
+  `Request` (this one, the gateway's, the IPv6 adapter's status socket and
+  the native API) refuses any other shape when the line is read. Any other
+  top-level member is ignored, even when repeated.
 - `read_handle.rs`: `ControlReadHandle`, the node state the accept loop
   can hold (context, metrics and the four snapshot cells), and
   `snapshot_dispatch`, the list of commands answered off the loop.

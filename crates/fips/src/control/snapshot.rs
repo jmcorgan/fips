@@ -12,8 +12,9 @@
 //!   counts), plus
 //!   `peer_aliases` (copied from the node's display-name map on each tick;
 //!   it changes when `update_peers` replaces the peer list), and
-//! - the handshake and session reject counters, which `NodeStats` keeps on
-//!   the rx_loop as plain integers, copied so `show_metrics` can serve them.
+//! - the handshake, session, MMP and transport reject counters, which
+//!   `NodeStats` keeps on the rx_loop as plain integers, copied so
+//!   `show_metrics` can serve them.
 //!
 //! The snapshot holds *data*, not rendered `Response` envelopes:
 //! rendering happens in the control task off the rx_loop. Staleness is bounded
@@ -26,7 +27,9 @@ use std::sync::Arc;
 
 use crate::node::NodeState;
 use crate::node::acl::PeerAclStatus;
-use crate::node::stats::{HandshakeStatsSnapshot, SessionStatsSnapshot};
+use crate::node::stats::{
+    HandshakeStatsSnapshot, MmpStatsSnapshot, SessionStatsSnapshot, TransportStatsSnapshot,
+};
 use crate::node::stats_history::StatsHistory;
 use fips_core::identity::NodeAddr;
 use secp256k1::XOnlyPublicKey;
@@ -82,6 +85,12 @@ pub(crate) struct StatsSnapshot {
     /// The FSP session reject counters, copied from `NodeStats` at publish
     /// time for `show_metrics`, as `handshake` is.
     pub session: SessionStatsSnapshot,
+    /// The MMP report reject counters, copied from `NodeStats` at publish
+    /// time for `show_metrics`, as `handshake` is.
+    pub mmp: MmpStatsSnapshot,
+    /// The node-level transport reject counters, copied from `NodeStats` at
+    /// publish time for `show_metrics`, as `handshake` is.
+    pub transport: TransportStatsSnapshot,
 }
 
 /// Cross-subsystem metadata for one peer tracked in the stats-history rings,
@@ -120,6 +129,8 @@ impl StatsSnapshot {
             peer_meta: Arc::new(HashMap::new()),
             handshake: HandshakeStatsSnapshot::default(),
             session: SessionStatsSnapshot::default(),
+            mmp: MmpStatsSnapshot::default(),
+            transport: TransportStatsSnapshot::default(),
         }
     }
 }
@@ -888,6 +899,9 @@ pub(crate) struct MmpPeerRow {
     pub delivery_ratio_forward: f64,
     pub delivery_ratio_reverse: f64,
     pub ecn_ce_count: u32,
+    /// Link frames that never left the node, which the loss rate does not
+    /// count.
+    pub unsent_frames: u64,
 }
 
 /// MMP trend labels for a session's session-layer block in `show_mmp` (each
@@ -916,6 +930,9 @@ pub(crate) struct MmpSessionRow {
     /// `sqi`: present only when both `srtt_ms` and `smoothed_etx` are present.
     pub sqi: Option<f64>,
     pub trends: MmpSessionTrends,
+    /// Session messages that never left the node, which the loss rate does
+    /// not count.
+    pub unsent_frames: u64,
 }
 
 /// Reconcile a freshly-projected entity table against the previously published

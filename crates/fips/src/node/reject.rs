@@ -79,15 +79,21 @@ pub enum TreeReject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BloomReject {
-    /// `FilterAnnounce::decode` returned an error. Tracked via
+    /// `FilterAnnounce::decode` returned an error other than a size class
+    /// that is not v1's. Tracked via
     /// [`BloomStats::decode_error`](crate::node::stats::BloomStats).
     DecodeError,
-    /// Announce passed decode but the filter/size_class pair is
-    /// internally inconsistent (`is_valid()` returned false). Tracked
-    /// via [`BloomStats::invalid`](crate::node::stats::BloomStats).
+    /// The filter does not match the announce's size class or hash count.
+    /// Tracked via [`BloomStats::invalid`](crate::node::stats::BloomStats).
+    ///
+    /// Frozen at zero: decode builds the filter from exactly the bytes the
+    /// size class names, under the announced hash count, so a decoded
+    /// announce always matches itself, and nothing records this reason any
+    /// more. The variant and its counter stay so an operator reading a
+    /// dashboard across versions does not lose the series.
     Invalid,
-    /// Announce advertises a non-v1-compliant size class or hash count.
-    /// Tracked via
+    /// Announce advertises a size class (refused by decode) or a hash count
+    /// other than v1's. Tracked via
     /// [`BloomStats::non_v1`](crate::node::stats::BloomStats).
     NonV1,
     /// Announce arrived from a peer with no `ActivePeer` record on

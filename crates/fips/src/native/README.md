@@ -39,7 +39,10 @@ socket's `show_native_flows` (`../control/`).
   (`check_bindable`: 0 to 255 protocol, up to 1023 FIPS standard
   services, ephemeral from 49152) and the errno each error maps to. Pure:
   no I/O, no node state. It reuses the control socket's `Request` and
-  `Response` envelope.
+  `Response` envelope, so a request is a JSON object naming `command` and
+  `params` once each, with an object `params` whose keys are unique at
+  every depth, and other top-level members are ignored; each command's
+  params struct also refuses a member it does not name.
 - `registry.rs`: `Registry`, which ports are held and where an inbound
   datagram goes. Decisions over maps only; the caller passes time in, as
   an instant of the host's monotonic clock (`HostInstant`, which the node
@@ -100,5 +103,6 @@ on `client/` (`crates/fips/examples/native-echo.rs`, `crates/fips/examples/nativ
 - **The node address never reaches a client.** The 16-byte node address
   is a truncated hash that travels on the wire; this API hands a client
   only the key or its npub.
-- New unit tests go in `tests/`; `mod.rs`, `registry.rs`, `protocol.rs`,
+- New unit tests go in `tests/` (and `client/tests/` for the client);
+  `mod.rs`, `registry.rs`, `protocol.rs`,
   `seqpacket.rs` and `fdpass.rs` still carry inline `mod tests` blocks.

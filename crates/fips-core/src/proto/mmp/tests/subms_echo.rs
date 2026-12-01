@@ -26,7 +26,7 @@ fn report(timestamp_echo: u32, dwell_time: u16) -> ReceiverReport {
 fn an_echo_one_millisecond_ahead_of_our_clock_counts_as_sub_millisecond() {
     // echo 1000 + dwell 5 == our 1004 + 1: the sample is -1 ms.
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&report(1_000, 5), 1_004, 0);
+    m.process_receiver_report(&report(1_000, 5), u64::MAX, 1_004, 0);
     assert_eq!(
         (m.rtt_zero(), m.rtt_arith_fail()),
         (1, 0),
@@ -40,7 +40,7 @@ fn an_echo_one_millisecond_ahead_of_our_clock_counts_as_sub_millisecond() {
 fn an_echo_two_milliseconds_ahead_of_our_clock_still_counts_as_a_bad_echo() {
     // echo 1000 + dwell 5 == our 1003 + 2: truncation cannot produce -2 ms.
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&report(1_000, 5), 1_003, 0);
+    m.process_receiver_report(&report(1_000, 5), u64::MAX, 1_003, 0);
     assert_eq!((m.rtt_zero(), m.rtt_arith_fail()), (0, 1));
 }
 
@@ -58,7 +58,7 @@ fn an_honest_report_on_a_sub_millisecond_path_counts_as_sub_millisecond() {
     assert_eq!((rr.timestamp_echo, rr.dwell_time), (100, 1));
 
     let mut m = MmpMetrics::new();
-    m.process_receiver_report(&rr, 100, 0);
+    m.process_receiver_report(&rr, u64::MAX, 100, 0);
     assert_eq!(
         (m.rtt_zero(), m.rtt_arith_fail()),
         (1, 0),

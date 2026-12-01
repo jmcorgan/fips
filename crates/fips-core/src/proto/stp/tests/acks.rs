@@ -20,12 +20,14 @@ const E1: u64 = 0x0e01;
 /// Second session.
 const E2: u64 = 0x0e02;
 
-/// A report's cumulative counters.
+/// A report's cumulative counters, with no counter used for a frame that
+/// never left.
 fn rr(highest: u64, received: u64, reordered: u32) -> Option<RrCounters> {
     Some(RrCounters {
         highest,
         received,
         reordered,
+        unsent: 0,
     })
 }
 
@@ -240,4 +242,27 @@ fn test_tree_ack_fallback_resends_once_per_lineage() {
     let resends = t.hold(5, FALLBACK_MS, 120_000, quiet);
     assert_eq!(resends, vec![(FALLBACK_MS, ResendReason::Timeout)]);
     assert_eq!(FALLBACK_MS, 30_000);
+}
+
+/// When the counter that never left is the tree announce's own, the
+/// announce never reached the peer: the report takes the counter out of its
+/// span by count and would confirm the announce, so the record against it
+/// makes it a loss instead.
+#[test]
+fn test_tree_ack_announce_whose_own_frame_never_left_is_resent_as_lost() {
+    let mut t = Track::new();
+    t.send(5, 12, link(E1, 13, rr(9, 10, 0)), 0);
+    t.state.record_unsent(&t.peer, E1, 12);
+    // 10..=14 were used; 12 never left; the other four arrived.
+    let covering = Some(RrCounters {
+        highest: 14,
+        received: 14,
+        reordered: 0,
+        unsent: 1,
+    });
+    assert_eq!(
+        t.check(link(E1, 15, covering), 1_000),
+        Some(ResendReason::Loss)
+    );
+    assert!(t.outstanding(), "a lost announce stays outstanding");
 }

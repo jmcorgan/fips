@@ -1,0 +1,8 @@
+# Foreign code reached through an extern block, with no banned name written.
+expect exit 1
+expect extra.rs:1: extern block
+=== extra.rs
+extern "C" {
+    fn getpid() -> i32;
+}
+pub fn pid() -> i32 { unsafe { getpid() } }

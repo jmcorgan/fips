@@ -11,7 +11,7 @@
 //! effect fails at once instead of reaching the network.
 
 use super::*;
-use crate::config::UdpConfig;
+use crate::config::{Config, UdpConfig};
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1};
 use crate::transport::udp::{TestResolver, UdpTransport};
 use crate::transport::{TransportError, TransportHandle};
@@ -29,7 +29,10 @@ const RECV_BOUND: Duration = Duration::from_secs(5);
 
 /// A test resolver that answers `answer` for every name, after `gate` is
 /// released when there is one.
-fn resolver(gate: Option<Arc<Notify>>, answer: Result<SocketAddr, String>) -> TestResolver {
+pub(super) fn resolver(
+    gate: Option<Arc<Notify>>,
+    answer: Result<SocketAddr, String>,
+) -> TestResolver {
     Arc::new(move |_| {
         let gate = gate.clone();
         let answer = answer.clone();
@@ -44,8 +47,13 @@ fn resolver(gate: Option<Arc<Notify>>, answer: Result<SocketAddr, String>) -> Te
 
 /// A running node whose only transport is a started UDP transport on
 /// loopback that resolves hostnames through `hook`.
-async fn hooked_node(hook: TestResolver) -> (Node, SocketAddr) {
-    let mut node = make_node();
+pub(super) async fn hooked_node(hook: TestResolver) -> (Node, SocketAddr) {
+    hooked_node_with(Config::new(), hook).await
+}
+
+/// As [`hooked_node`], for a node built from `config`.
+pub(super) async fn hooked_node_with(config: Config, hook: TestResolver) -> (Node, SocketAddr) {
+    let mut node = make_node_with(config);
     let (tx, rx) = packet_channel(1024);
     let cfg = UdpConfig {
         bind_addr: Some("127.0.0.1:0".to_string()),
@@ -67,14 +75,14 @@ async fn hooked_node(hook: TestResolver) -> (Node, SocketAddr) {
 /// `RECV_BOUND`. The gated resolver is released only after the dial returns,
 /// so a dial that awaits the lookup inline would otherwise hang the test
 /// instead of failing it.
-async fn capped<T>(fut: impl std::future::Future<Output = T>) -> T {
+pub(super) async fn capped<T>(fut: impl std::future::Future<Output = T>) -> T {
     timeout(RECV_BOUND, fut)
         .await
         .expect("the node did not return: it waited on DNS inline")
 }
 
 /// A peer: a non-blocking socket on loopback and an identity to dial.
-fn peer() -> (std::net::UdpSocket, SocketAddr, Identity) {
+pub(super) fn peer() -> (std::net::UdpSocket, SocketAddr, Identity) {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind peer");
     sock.set_nonblocking(true).unwrap();
     let addr = sock.local_addr().unwrap();
@@ -83,7 +91,7 @@ fn peer() -> (std::net::UdpSocket, SocketAddr, Identity) {
 
 /// The next datagram on `sock`, waiting up to `RECV_BOUND` while letting the
 /// transport's lookup task run.
-async fn recv(sock: &std::net::UdpSocket) -> (Vec<u8>, SocketAddr) {
+pub(super) async fn recv(sock: &std::net::UdpSocket) -> (Vec<u8>, SocketAddr) {
     let mut buf = [0u8; 2048];
     timeout(RECV_BOUND, async {
         loop {
@@ -101,7 +109,7 @@ async fn recv(sock: &std::net::UdpSocket) -> (Vec<u8>, SocketAddr) {
 }
 
 /// Whether `sock` has nothing waiting, read from the kernel buffer.
-fn empty(sock: &std::net::UdpSocket) -> bool {
+pub(super) fn empty(sock: &std::net::UdpSocket) -> bool {
     let mut buf = [0u8; 2048];
     matches!(sock.recv_from(&mut buf), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
 }
@@ -123,12 +131,12 @@ fn leg_toward(node: &Node, target: &NodeAddr) -> LinkId {
 }
 
 /// Whether `bytes` is a handshake msg1.
-fn is_msg1(bytes: &[u8]) -> bool {
+pub(super) fn is_msg1(bytes: &[u8]) -> bool {
     CommonPrefix::parse(bytes).is_some_and(|p| p.phase == PHASE_MSG1)
 }
 
 /// Stop every transport, so no lookup task outlives the test's sockets.
-async fn stop_all(node: &mut Node) {
+pub(super) async fn stop_all(node: &mut Node) {
     for (_, t) in node.transports.iter_mut() {
         t.stop().await.ok();
     }

@@ -5,8 +5,10 @@
 //! to the shell so the operator `trace!` points can fire there rather than
 //! mid-decision. All time inputs are injected `u64` milliseconds.
 
+use super::MAX_UNSENT_HELD;
 use super::algorithms::{DualEwma, SrttEstimator, compute_etx};
 use super::wire::ReceiverReport;
+use alloc::collections::VecDeque;
 
 // ============================================================================
 // ReceiverReport processing outcome (observability hoisted to the shell)
@@ -36,6 +38,19 @@ pub enum RrLog {
     /// The report carried an echo but the derived RTT was invalid (wrapped /
     /// non-positive).
     InvalidRtt,
+    /// The report was refused: it claims a highest counter at or above
+    /// `sent`, the next counter this session would send. It describes
+    /// another session or is false, so it moved no metric and did not become
+    /// the reference for later deltas.
+    Overclaim { sent: u64 },
+}
+
+impl RrLog {
+    /// Whether the report was refused rather than taken: a stale or
+    /// duplicate report, or one claiming counters never sent.
+    pub fn refused(&self) -> bool {
+        matches!(self, Self::Stale { .. } | Self::Overclaim { .. })
+    }
 }
 
 // ============================================================================
@@ -80,6 +95,17 @@ pub struct MmpMetrics {
     /// Whether we have a previous ReceiverReport for delta computation.
     has_prev_rr: bool,
 
+    // --- Counters used for frames that never left this node ---
+    /// Such counters of the current session above the reference report's
+    /// highest counter (all of them before the first report), ascending.
+    /// The next accepted report takes those it covers out of its span.
+    unsent: VecDeque<u64>,
+    /// Such counters of the current session at or below the reference
+    /// report's highest counter: the ones accepted reports took out.
+    unsent_settled: u64,
+    /// Such counters recorded over the metrics' life, whatever came of them.
+    unsent_total: u64,
+
     // --- State for reverse delivery ratio delta computation ---
     /// Previous reverse-side cumulative packets received (our receiver state).
     prev_reverse_packets: u64,
@@ -123,6 +149,8 @@ impl MmpMetrics {
         self.prev_rr_ms = None;
         self.has_prev_rr = false;
         self.delivery_ratio_forward = 1.0;
+        self.unsent.clear();
+        self.unsent_settled = 0;
         self.prev_reverse_packets = 0;
         self.prev_reverse_highest = 0;
         self.has_prev_reverse = false;
@@ -148,6 +176,9 @@ impl MmpMetrics {
             prev_rr_reorder: 0,
             prev_rr_ms: None,
             has_prev_rr: false,
+            unsent: VecDeque::new(),
+            unsent_settled: 0,
+            unsent_total: 0,
             prev_reverse_packets: 0,
             prev_reverse_highest: 0,
             has_prev_reverse: false,
@@ -159,10 +190,48 @@ impl MmpMetrics {
         }
     }
 
+    /// Record that this session used `counter` for a frame that never left
+    /// this node: the send failed, or the frame was dropped before it.
+    ///
+    /// The peer sees such a counter as a gap, which is not path loss, so the
+    /// report that covers it takes it out of its counter span. A counter at
+    /// or below the reference report's highest counter has been judged
+    /// already and is only counted.
+    pub fn record_unsent(&mut self, counter: u64) {
+        self.unsent_total += 1;
+        if self.has_prev_rr && counter <= self.prev_rr_highest_counter {
+            return;
+        }
+        if self.unsent.len() >= MAX_UNSENT_HELD {
+            return;
+        }
+        // Counters are recorded mostly in order; a late one from an
+        // off-task sender is placed by search.
+        if let Err(at) = self.unsent.binary_search(&counter) {
+            self.unsent.insert(at, counter);
+        }
+    }
+
+    /// Take out of the held unsent counters those at or below `highest`,
+    /// settling them, and return how many there were.
+    fn settle_unsent(&mut self, highest: u64) -> u64 {
+        let mut covered = 0;
+        while self.unsent.front().is_some_and(|&c| c <= highest) {
+            self.unsent.pop_front();
+            covered += 1;
+        }
+        self.unsent_settled += covered;
+        covered
+    }
+
     /// Process an incoming ReceiverReport (from the peer about our traffic).
     ///
-    /// `our_timestamp_ms` is the current session-relative time in ms (for RTT).
-    /// `now_ms` is the injected monotonic time in ms (for goodput rate).
+    /// `sent` is the next counter this session would send: the peer cannot
+    /// have received a counter at or above it. (The report's cumulative
+    /// packet and byte counts run across sessions, so they have no such
+    /// bound.) `our_timestamp_ms` is the current session-relative time in ms
+    /// (for RTT). `now_ms` is the injected monotonic time in ms (for goodput
+    /// rate).
     ///
     /// Returns `(first_srtt, log)`: `first_srtt` is `true` if this report
     /// produced the first SRTT measurement (transition from uninitialized to
@@ -171,13 +240,22 @@ impl MmpMetrics {
     pub fn process_receiver_report(
         &mut self,
         rr: &ReceiverReport,
+        sent: u64,
         our_timestamp_ms: u32,
         now_ms: u64,
     ) -> (bool, RrLog) {
         let had_srtt = self.srtt.initialized();
-        // Counted before the stale/duplicate return below: this counter means
-        // "a report arrived at all", not "a report was useful".
+        // Counted before the returns below: this counter means "a report
+        // arrived at all", not "a report was useful".
         self.reports_seen += 1;
+
+        // A report about counters this session has not used yet describes
+        // another session (a rekey race) or is false. Taken, it would clamp
+        // ETX and, as the reference, make every later honest report look
+        // regressed until the send counter passed the claim.
+        if rr.highest_counter >= sent {
+            return (false, RrLog::Overclaim { sent });
+        }
 
         if self.has_prev_rr {
             let counters_regressed = rr.highest_counter < self.prev_rr_highest_counter
@@ -250,11 +328,14 @@ impl MmpMetrics {
         }
 
         // --- Loss rate from cumulative counters ---
-        // Delta: frames the peer should have received vs. actually received
+        // Delta: frames the peer should have received vs. actually received.
+        // Counters used for frames that never left are no frames sent.
+        let unsent = self.settle_unsent(rr.highest_counter);
         if self.has_prev_rr {
             let counter_span = rr
                 .highest_counter
-                .saturating_sub(self.prev_rr_highest_counter);
+                .saturating_sub(self.prev_rr_highest_counter)
+                .saturating_sub(unsent);
             let packets_delta = rr
                 .cumulative_packets_recv
                 .saturating_sub(self.prev_rr_cum_packets);
@@ -395,6 +476,19 @@ impl MmpMetrics {
         ))
     }
 
+    /// Counters of the current session used for frames that never left this
+    /// node, at or below the last accepted report's highest counter.
+    pub fn rr_unsent(&self) -> u64 {
+        self.unsent_settled
+    }
+
+    /// Counters used for frames that never left this node, over the
+    /// metrics' life: local send failures and drops, which the loss rate
+    /// does not count.
+    pub fn unsent_total(&self) -> u64 {
+        self.unsent_total
+    }
+
     /// ReceiverReports processed, including stale and duplicate ones.
     pub fn reports_seen(&self) -> u64 {
         self.reports_seen
@@ -452,6 +546,9 @@ impl MmpMetrics {
             prev_rr_reorder,
             prev_rr_ms,
             has_prev_rr,
+            unsent,
+            unsent_settled,
+            unsent_total,
             prev_reverse_packets,
             prev_reverse_highest,
             has_prev_reverse,
@@ -543,6 +640,17 @@ impl MmpMetrics {
             "metrics.has_prev_rr",
             *has_prev_rr == fresh.has_prev_rr,
         );
+        note(&mut out, "metrics.unsent", *unsent == fresh.unsent);
+        note(
+            &mut out,
+            "metrics.unsent_settled",
+            *unsent_settled == fresh.unsent_settled,
+        );
+        note(
+            &mut out,
+            "metrics.unsent_total",
+            *unsent_total == fresh.unsent_total,
+        );
         note(
             &mut out,
             "metrics.prev_reverse_packets",
@@ -602,6 +710,9 @@ impl MmpMetrics {
             prev_rr_reorder: 2,
             prev_rr_ms: Some(5_000),
             has_prev_rr: true,
+            unsent: VecDeque::from([112, 115]),
+            unsent_settled: 3,
+            unsent_total: 5,
             prev_reverse_packets: 90,
             prev_reverse_highest: 95,
             has_prev_reverse: true,

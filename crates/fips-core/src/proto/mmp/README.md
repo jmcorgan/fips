@@ -35,7 +35,19 @@ and receive the reports and hold the configuration.
 
 - **Time is a `u64` millisecond argument** in every state machine here.
 - **Reports are untrusted.** A peer's report can lower a path MTU or
-  claim loss; `limits.rs` sets how far such a claim is believed.
+  claim loss; `limits.rs` sets how far such a claim is believed. A
+  ReceiverReport is judged against the caller's next send counter, and
+  one claiming a counter at or above it is refused, since no frame
+  carrying that counter was sent. Its cumulative packet and byte counts
+  run across sessions and have no such bound.
+- **A counter used for a frame that never left is not loss.** The shell
+  records such counters with `MmpMetrics::record_unsent`; the report that
+  covers one takes it out of its counter span, and `delivery.rs` takes it
+  out of an announce's span through `RrCounters::unsent`. A counter
+  recorded after a report already covered it is only counted. That count
+  does not say which counters they were, so the shell also gives each
+  one to `Acks::record_unsent`: an announce whose own frame never left
+  is resent as lost rather than confirmed.
 - **`MmpMode` spelling is configuration.** Its serde names (`full`,
   `lightweight`, `minimal`) are what operators write in the node
   configuration, so they do not change.

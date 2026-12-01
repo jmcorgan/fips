@@ -536,8 +536,8 @@ failure is downstream.
   virtual-IP pool lifecycle (Allocated -> Active -> Draining ->
   reclaimed), DNS resolution flow, conntrack integration.
 - [../reference/configuration.md § Gateway](../reference/configuration.md#gateway-gateway)
-  — Every field of the `gateway:` block, including the conntrack
-  timeout overrides not used in this tutorial.
+  — Every field of the `gateway:` block, including those not used in
+  this tutorial.
 - [../reference/cli-fips-gateway.md](../reference/cli-fips-gateway.md)
   — The `fips-gateway` binary's CLI options, exit codes, and
   environment variables.

@@ -243,8 +243,8 @@ fn get_mappings(app: &App) -> Vec<serde_json::Value> {
 }
 
 /// The stable key of each mapping row, in display order: its virtual IP and
-/// the node it maps to, since a released virtual IP can be handed to another
-/// node.
+/// the mesh address it maps to, since a released virtual IP can be handed to
+/// another node.
 pub(super) fn row_keys(app: &App) -> Vec<String> {
     get_mappings(app)
         .iter()
@@ -252,7 +252,7 @@ pub(super) fn row_keys(app: &App) -> Vec<String> {
             format!(
                 "{} {}",
                 helpers::str_field(m, "virtual_ip"),
-                helpers::str_field(m, "node_addr")
+                helpers::str_field(m, "mesh_addr")
             )
         })
         .collect()
@@ -413,7 +413,6 @@ fn detail_lines(app: &App) -> Vec<Line<'static>> {
         helpers::kv_line("Virtual IP", helpers::str_field(m, "virtual_ip")),
         helpers::kv_line("DNS Name", helpers::str_field(m, "dns_name")),
         helpers::kv_line("Mesh Addr", helpers::str_field(m, "mesh_addr")),
-        helpers::kv_line("Node Addr", helpers::str_field(m, "node_addr")),
         Line::from(vec![
             Span::styled("    State: ", Style::default().fg(Color::DarkGray)),
             Span::styled(

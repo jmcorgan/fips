@@ -15,7 +15,11 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   `read timeout`. A 16 MiB request gets `request too large` at once rather
   than after the handler drains it. The client reads one reply line only: a
   read past it fails with a connection reset once the handler has closed
-  with request bytes unread. Runs without root.
+  with request bytes unread. It also checks that `show_mappings`, given a
+  mapping keyed as a `.fips` answer keys it, carries no `node_addr`, and
+  never the padded pool key: a mesh address carries only 15 bytes of the
+  node address, so the reply names the node by `mesh_addr`. Runs without
+  root.
 - `dns.rs` tests `../dns.rs` as module `mesh_tests`: the gateway forwards
   only names whose last wire label is `fips` and refuses the rest, a single
   label holding a dot among them; and the gateway DNS
@@ -48,6 +52,9 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   unconfirmed, and gets `SERVFAIL` once the wait runs out; a repeat query
   for the name waits on the same mapping and both get the address once it
   is confirmed; and a new name whose event cannot be sent gets `SERVFAIL`.
+  It also checks the pool key `node_addr_from_mesh` derives from a mesh
+  address: the node's first 15 bytes and a zero, shared by two nodes that
+  differ only in the last byte, so it is not the node's address.
   Tests that expect an address use `confirmed_events` (in `../dns.rs`'s
   inline `tests` module), a channel whose new mappings are confirmed as
   they are sent. These run without root, on loopback.

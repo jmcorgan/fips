@@ -55,6 +55,7 @@ TEST_GROUPS=(
     "18|node::tests::tun_warning:: ipv6tun::dns:: gateway::dns::mesh_tests::"
     "13|ipv6tun::tun::name_tests::"
     "4|transport::ethernet::rebind_tests::"
+    "4|transport::udp::binder::tests:: node::tests::udp_iface::"
 )
 
 # The tools the tests in the groups above run: ip for the namespaces and the

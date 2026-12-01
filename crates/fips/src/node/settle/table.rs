@@ -109,8 +109,6 @@ listed! {
         Mmp,
         /// The peer's filter, its sequence and when it was received.
         PeerFilter,
-        /// `pending_filter_update`.
-        FilterPending,
         /// The peer's declaration and ancestry.
         TreePosition,
         /// `pending_tree_announce`.
@@ -612,7 +610,6 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
             DataRow::ReplayBase => DataCell::Base,
             DataRow::Mmp
             | DataRow::PeerFilter
-            | DataRow::FilterPending
             | DataRow::TreePosition
             | DataRow::TreePending
             | DataRow::TreeStamp
@@ -629,7 +626,6 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
             DataRow::HsLines => DataCell::Roll,
             DataRow::ReplayBase => DataCell::Base,
             DataRow::PeerFilter
-            | DataRow::FilterPending
             | DataRow::TreePosition
             | DataRow::TreePending
             | DataRow::TreeStamp
@@ -643,7 +639,6 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
         Transition::Restarted => match row {
             DataRow::PeerFilter | DataRow::TreePosition => DataCell::Clear,
             DataRow::Mmp
-            | DataRow::FilterPending
             | DataRow::TreePending
             | DataRow::TreeStamp
             | DataRow::TreeInterval

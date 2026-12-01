@@ -159,12 +159,15 @@ with v0.5.x or earlier peers.
   Linux binds both directions (`SO_BINDTODEVICE`); macOS binds egress only
   (`IP_BOUND_IF`), so inbound on a wildcard `bind_addr` still arrives from
   any interface there, and naming an interface elsewhere is an error at
-  start. The interface must exist when the daemon starts: unlike an
-  Ethernet transport, an interface-bound UDP instance is not retried when
-  its interface appears later. The name is checked when the config is
-  loaded: an empty name, one over 15 bytes, or one holding `/`,
-  whitespace or a control character is refused, for UDP as for Ethernet
-  (an empty name would otherwise bind a Linux socket to no interface).
+  start. An instance whose interface is missing at start comes up without a
+  socket, as an Ethernet transport does, and the node is Degraded until it
+  binds: it binds when the interface appears, drops its socket when the
+  interface goes away or is recreated under the same name, and binds again
+  when it returns. A node whose only transport it is still starts. The name
+  is checked when the config is loaded: an empty name, one over 15 bytes,
+  or one holding `/`, whitespace or a control character is refused, for
+  UDP as for Ethernet (an empty name would otherwise bind a Linux socket
+  to no interface).
 
 - Dynamic interface binding for the Ethernet transport. An interface-bound
   transport is now a long-lived object that is *sometimes bound*: the interface
@@ -290,6 +293,32 @@ with v0.5.x or earlier peers.
   `our_session_index`, while no session is held. Each end of a link lists the
   other's own index as the peer's, so two nodes' listings show whether their
   two ends hold the same session.
+
+- The daemon can own and roll its log file, for supervisors that cannot rotate
+  its output. `node.log_file`, or the `--log-file` flag that overrides it,
+  sends the log to a file instead of stdout. The file is rolled by size at
+  `node.log_max_size_mb` (default 10) and keeps `node.log_max_files` rolled
+  files (default 4, at most 100) as `<name>.1` to `<name>.N`; the live file
+  keeps its name, so `tail -F` follows it. Unset, logging stays on stdout,
+  which journald and syslog already rotate.
+
+- `show_metrics` (`fipsctl stats metrics`) serves five more counter
+  families. `dataplane` counts the encrypted frames dropped on the receive
+  path before they are authenticated, which nothing counted before:
+  `unknown_index`, a frame naming a session index this node has not
+  allocated, as the peer of a diverged link produces when it keeps sealing
+  for a session this node retired; `orphaned_index`, an index left pointing
+  at a removed peer; and `decrypt_queue_full`, a frame dropped because its
+  decrypt worker's queue was full, which only a rate-limited warning
+  reported. `handshake`, `session`, `mmp` (`decode_error`, `unknown_peer`)
+  and `transport` (`inbound_cap_exceeded`) serve the handshake, FSP
+  session, MMP report and node-level transport reject counters, which were
+  kept but served by no query; they are as of the last tick, where the other
+  families are read live. In `handshake`, `max_peers` counts the inbound
+  handshakes refused at the peer cap, which were counted as `bad_state`.
+  The fields `rekey_pending`, `rekey_tiebreak`, `answered_before` and
+  `off_link` are also served, and stay at zero on the Noise XX line, which
+  has no refusal of those kinds.
 
 #### Node lifecycle
 
@@ -463,31 +492,6 @@ with v0.5.x or earlier peers.
   been run on pfSense Plus 26.03.1 and 26.07. ARM stays
   build-it-yourself because rustup ships no toolchain for it. See
   `packaging/pfsense/README.md`.
-
-- The daemon can own and roll its log file, for supervisors that cannot rotate
-  its output. `node.log_file`, or the `--log-file` flag that overrides it,
-  sends the log to a file instead of stdout. The file is rolled by size at
-  `node.log_max_size_mb` (default 10) and keeps `node.log_max_files` rolled
-  files (default 4, at most 100) as `<name>.1` to `<name>.N`; the live file
-  keeps its name, so `tail -F` follows it. Unset, logging stays on stdout,
-  which journald and syslog already rotate.
-
-- `show_metrics` (`fipsctl stats metrics`) serves three more counter
-  families. `dataplane` counts the encrypted frames dropped on the receive
-  path before they are authenticated, which nothing counted before:
-  `unknown_index`, a frame naming a session index this node has not
-  allocated, as the peer of a diverged link produces when it keeps sealing
-  for a session this node retired; `orphaned_index`, an index left pointing
-  at a removed peer; and `decrypt_queue_full`, a frame dropped because its
-  decrypt worker's queue was full, which only a rate-limited warning
-  reported. `handshake` and
-  `session` serve the handshake and FSP session reject counters, which were
-  kept but served by no query; they are as of the last tick, where the other
-  families are read live. In `handshake`, `max_peers` counts the inbound
-  handshakes refused at the peer cap, which were counted as `bad_state`.
-  The fields `rekey_pending`, `rekey_tiebreak`, `answered_before` and
-  `off_link` are also served, and stay at zero on the Noise XX line, which
-  has no refusal of those kinds.
 
 ### Changed
 
@@ -958,6 +962,24 @@ with v0.5.x or earlier peers.
   `fips::control::queries::show_status` returns the node's keys only. Where
   a transport's MTU is below 110 bytes, too small for any IPv6 packet,
   `effective_ipv6_mtu` now reads 33 rather than the transport MTU less 77.
+- **Breaking for programs that write to the local sockets directly**: a
+  request to the daemon's or gateway's control socket, the IPv6 adapter's
+  status socket or the native API socket must be one JSON object with
+  `command` and `params` each named once, and its `params`, when present and
+  not `null`, a JSON object with no member named twice at any depth. A
+  top-level array, `params` that are not an object, and a repeated
+  `command`, `params` or `params` member are refused with
+  `invalid request: ...`; before, an array was read as a request and a
+  repeated member took its last value. The native API's `params` also
+  refuse a member their command does not name. `fipsctl`, `fipstop` and the
+  native client library already send only this form. Unknown top-level
+  members are still ignored.
+- **Breaking for programs that read the gateway control socket directly**:
+  `show_mappings` no longer carries `node_addr`. The gateway knows a node
+  only by its mesh address, which holds the first 15 bytes of the node
+  address, so the field was those bytes with a zero last byte and did not
+  match the daemon's value for the node in 255 of 256 cases. Use
+  `mesh_addr`. fipstop's gateway view no longer shows a Node Addr line.
 - **Breaking for configurations layered across several search-path files**:
   run without `--config`, `fips` now layers `tun.enabled`, `dns.enabled` and
   `node.identity.persistent` across the config files on its search path like
@@ -1274,15 +1296,6 @@ with v0.5.x or earlier peers.
   IPv4-only uplink, set the key if Android or Chrome clients use the gateway:
   they send AAAA queries only with a global-scope address.
 
-### Deprecated
-
-#### Gateway
-
-- `gateway.conntrack.*` is deprecated. The settings never had an effect:
-  the gateway does not change the host's conntrack timeouts. A config that
-  sets them still loads, and the gateway warns at start naming each key
-  set. The library type `ConntrackConfig` is marked deprecated.
-
 ### Removed
 
 - The `node.rekey.enabled` setting, deprecated in v0.5.3. No setting now
@@ -1322,6 +1335,18 @@ with v0.5.x or earlier peers.
   `IdentityConfig::nsec`, `Config::has_identity` and
   `IdentitySource::Config` are gone, and `Config::create_identity` always
   generates a new identity.
+
+- The `gateway.conntrack` settings (`tcp_established`, `udp_timeout`,
+  `udp_assured`, `icmp_timeout`), deprecated in v0.5.4. They never had an
+  effect: the gateway does not change the host's conntrack timeouts.
+  **Upgrade note:** a config that still sets the section loads, the section
+  is ignored and is not written back by `Config::to_yaml`, and the gateway
+  warns at start naming each key set. Set the host's
+  `net.netfilter.nf_conntrack_*` sysctls to change a timeout.
+  **Source-breaking for consumers of the library crate**:
+  `fips::config::ConntrackConfig` and `GatewayConfig`'s `conntrack` field
+  are gone, and `GatewayConfig` can no longer be built with a struct
+  literal outside the crate; deserialize it instead.
 
 - **Source-breaking for consumers of the library crate**: `ActivePeer`'s
   session-slot and rekey methods are no longer public. The methods that read
@@ -2301,6 +2326,18 @@ with v0.5.x or earlier peers.
   address in the node's link index was skipped, so failover through it waited
   for the quiet peer to be removed. A beacon is now skipped only at the
   address of a handshake in progress or of a peer whose link is live.
+- A link or session MMP receiver report claiming a frame counter this node
+  has not yet sent is now refused. Before, it drove ETX to its 100 clamp
+  and became the reference for later reports. Every honest report after it
+  was then dropped as stale, so round-trip time, loss and ETX stopped
+  updating until the send counter passed the claim.
+- A frame counter this node used for a frame that never left it, because
+  the send failed locally or an encrypt worker dropped or abandoned the
+  frame, no longer counts as path loss. Before, each such counter read as
+  a lost frame at the next receiver report, raising loss, ETX and link
+  cost, and could make an announce resend on a loss that was local. An
+  announce whose own frame never left is still resent. `show_mmp` now shows
+  these frames per peer and per session as `unsent_frames`.
 
 #### Sessions and rekey
 
@@ -2762,6 +2799,18 @@ with v0.5.x or earlier peers.
   interface with the kernel's bare "File exists", instead of naming that
   interface.
 
+- A host packet whose send fails on an established session, as when a link
+  change loses the route to its destination, is now held while the node
+  looks the route up again and sent once the route is back, instead of
+  being dropped with no answer. The rest of a burst held behind a new
+  session is held the same way when one of its sends fails. Packets held
+  this way are answered with ICMPv6 Destination Unreachable when the lookup
+  fails, at the held-packet age bound, or at once when no lookup can run. A
+  packet held while its session was set up that is larger than the path
+  the session knows by its release, and cannot be sent as IPv6 fragments,
+  is now answered with Packet Too Big instead of being sent whole for a
+  transit node to drop.
+
 #### Native datagram API
 
 - `ce_received` now counts congestion-marked datagrams delivered to native
@@ -2777,6 +2826,13 @@ with v0.5.x or earlier peers.
   extra entries timed out. A datagram refused this way is dropped and
   counted in the new `native` counter `drop_not_admitted`. The session
   counters `table_full` and `half_open_full` say which limit refused.
+- A native API datagram within the node's payload limit but larger than
+  the session's path can carry is now dropped by the sending node and
+  counted in `drop_oversize` once the session has learned the narrower
+  path, and so is a held datagram over the path known when its session
+  comes up. Before, every such datagram was sent and dropped at the narrow
+  transit for the life of the flow. The client is still not told of the
+  drop.
 
 #### Control tools
 
@@ -2846,6 +2902,14 @@ with v0.5.x or earlier peers.
   fails its session stage with "session not admitted (table full or
   half-open share used up)" when session admission refuses. Before, it
   opened the session anyway, past `node.limits.max_sessions`.
+- `show_links` reports each link's creation time in `created_at_ms`, and
+  fipstop's link detail shows its age. Before, no link was stamped, so
+  every link reported 0 and fipstop showed `-`.
+- `show_bloom`'s `non_v1` counter counts a FilterAnnounce with a size
+  class other than v1's, including an out-of-range one. Such an announce
+  was counted as `decode_error`, so `non_v1` saw only a non-v1 hash count.
+  The `invalid` counter stays and is always 0: no announce can reach the
+  check it counted.
 
 #### Library surface and internals
 
@@ -3114,6 +3178,9 @@ with v0.5.x or earlier peers.
   is now refused:
   - an IPv4-mapped IPv6 address of an excluded range
     (`[::ffff:10.0.0.1]:2121`);
+  - an IPv4-compatible (`[::10.0.0.1]`) or IPv4-translated
+    (`[::ffff:0:10.0.0.1]`) IPv6 address, and a NAT64 address
+    (`[64:ff9b::10.0.0.1]`) of an excluded IPv4 address;
   - a host whose last label is a number (`127.1`, `2130706433`,
     `0x7f000001`, `010.0.0.1`), which the system resolver reads as an IPv4
     address;
@@ -3126,11 +3193,17 @@ with v0.5.x or earlier peers.
   - an address in `0.0.0.0/8`, `240.0.0.0/4` or `2001:db8::/32`;
   - a Tor endpoint that is not a version 3 onion with a port.
 
-  Single-label names are still accepted. A host name is not checked for
-  what it resolves to, so a name that resolves to a private or loopback
-  address is still dialed. An advert left with no usable endpoint is
-  refused, as before. The same rule now trims the node's own advert before
-  it is published; no FIPS release publishes an endpoint in these forms.
+  Single-label names are still accepted. An advert left with no usable
+  endpoint is refused, as before. The same rule now trims the node's own
+  advert before it is published; no FIPS release publishes an endpoint in
+  these forms.
+- Under `policy: open`, a UDP or TCP host name in the advert of a node this
+  node is not configured to dial is resolved before it is dialed, and
+  dialed only at a resolved address the advert endpoint rule accepts for an
+  IP address; a name that resolves only to loopback, private, link-local or
+  another refused address is not dialed. This covers the fallback dial
+  after a failed NAT traversal too. A configured peer's addresses and
+  `fipsctl connect` are dialed as given.
 
 #### OpenWrt
 

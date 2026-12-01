@@ -14,7 +14,7 @@ decode announcements, call `BloomState`, and send what it returns.
 - `state.rs`: `BloomState`, the per-peer inbound filters, the outgoing
   filter computation, the decision of when to send an update, and the
   history of filters sent to each peer.
-- `limits.rs`: the filter size, the size classes and the hash count.
+- `limits.rs`: the filter size, the v1 size class and the hash count.
 - `wire.rs`: `FilterAnnounce` and its codec.
 - `tests/`: the unit tests; its README describes it.
 

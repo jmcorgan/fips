@@ -252,6 +252,8 @@ pub(crate) enum SealFailure {
 /// One session message sealed under the current epoch, with the header
 /// fields and inner-header timestamp that epoch fixed.
 pub(crate) struct SealedFrame {
+    /// The epoch the message was sealed under.
+    pub(crate) tag: EpochTag,
     /// The counter the message was sealed on.
     pub(crate) counter: u64,
     /// The inner-header timestamp, counted from the epoch's base.
@@ -284,6 +286,8 @@ pub(crate) struct PromptFrame {
 /// seals it off this task: the reserved counter, a copy of the send key,
 /// the header and the plaintext to seal, each fixed by that epoch.
 pub(crate) struct ReservedFrame {
+    /// The epoch the counter was reserved under.
+    pub(crate) tag: EpochTag,
     /// The counter reserved for the message.
     pub(crate) counter: u64,
     /// The send key to seal it with.
@@ -752,9 +756,8 @@ impl SessionEntry {
             .and_then(|keys| keys.view().current.map(|cur| cur.started))
     }
 
-    /// Frames sealed under the current epoch so far; zero before the
-    /// session is established.
-    #[cfg(test)]
+    /// Frames sealed under the current epoch so far, which is also the next
+    /// counter it would send; zero before the session is established.
     pub(crate) fn send_counter(&self) -> u64 {
         self.keys().map_or(0, SessionRekey::sent)
     }
@@ -800,6 +803,7 @@ impl SessionEntry {
             fips_core::noise::seal(sealed.key.key(), sealed.counter, &header, &plaintext)
                 .map_err(SealFailure::Noise)?;
         Ok(SealedFrame {
+            tag: sealed.tag,
             counter: sealed.counter,
             timestamp,
             header,
@@ -826,6 +830,7 @@ impl SessionEntry {
         };
         let (timestamp, header, plaintext) = self.frame(&sealed, flags, msg_type, body);
         Ok(Some(ReservedFrame {
+            tag: sealed.tag,
             counter: sealed.counter,
             key,
             timestamp,

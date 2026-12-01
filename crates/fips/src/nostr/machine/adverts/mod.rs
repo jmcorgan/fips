@@ -27,8 +27,36 @@ pub mod publisher;
 /// never-punchable ranges plus the private and documentation ones, which are
 /// useless to a peer that found the advert on a relay, and the reserved ones
 /// of [`is_reserved_ip`].
+///
+/// An IPv6 address that carries an IPv4 address in its last 32 bits is
+/// judged by where a dial to it lands. An IPv4-mapped (`::ffff:0:0/96`) or
+/// NAT64 (`64:ff9b::/96`) address is judged by the IPv4 address it carries:
+/// the host's stack or a NAT64 gateway delivers to that address, and a
+/// DNS64 resolver gives a public IPv4-only host a NAT64 address. An
+/// IPv4-compatible (`::/96`) or IPv4-translated (`::ffff:0:0:0/96`) address
+/// is refused whatever it carries: no public host is reached at one, and a
+/// host with a `sit` tunnel or SIIT translator can deliver it to the IPv4
+/// address, loopback included.
 pub fn is_unroutable_direct_advert_ip(ip: IpAddr) -> bool {
+    if let IpAddr::V6(v6) = ip {
+        let s = v6.segments();
+        let compatible = s[..6] == [0; 6];
+        let translated = s[..4] == [0; 4] && s[4] == 0xffff && s[5] == 0;
+        if compatible || translated {
+            return true;
+        }
+        let nat64 = s[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+        if let Some(v4) = v6.to_ipv4_mapped().or(nat64.then(|| last_ipv4(v6))) {
+            return is_unroutable_direct_advert_ip(IpAddr::V4(v4));
+        }
+    }
     is_never_punchable_ip(ip) || is_private_ip(ip) || is_doc_ip(ip) || is_reserved_ip(ip)
+}
+
+/// The IPv4 address in the last 32 bits of `v6`.
+fn last_ipv4(v6: Ipv6Addr) -> Ipv4Addr {
+    let o = v6.octets();
+    Ipv4Addr::new(o[12], o[13], o[14], o[15])
 }
 
 /// Ranges no host is reachable at on the public internet: `0.0.0.0/8`,

@@ -42,20 +42,7 @@ const DEFAULT_DNS_TTL: u32 = 60;
 /// Default pool grace period in seconds.
 const DEFAULT_GRACE_PERIOD: u64 = 60;
 
-/// Default conntrack TCP established timeout (5 days).
-const DEFAULT_CT_TCP_ESTABLISHED: u64 = 432_000;
-
-/// Default conntrack UDP timeout (unreplied).
-const DEFAULT_CT_UDP_TIMEOUT: u64 = 30;
-
-/// Default conntrack UDP assured timeout (bidirectional).
-const DEFAULT_CT_UDP_ASSURED: u64 = 180;
-
-/// Default conntrack ICMP timeout.
-const DEFAULT_CT_ICMP_TIMEOUT: u64 = 30;
-
 /// Gateway configuration (`gateway.*`).
-#[allow(deprecated)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayConfig {
     /// Enable the gateway (`gateway.enabled`, default: false).
@@ -82,9 +69,12 @@ pub struct GatewayConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool_grace_period: Option<u64>,
 
-    /// Conntrack timeout settings, which have no effect.
-    #[serde(default)]
-    pub conntrack: ConntrackConfig,
+    /// COMPAT (drop at the v2 cutover): the removed `gateway.conntrack`
+    /// section, read only so that [`GatewayConfig::warn_conntrack`] can warn
+    /// that it is ignored. Never re-serialized. An explicit null loads as
+    /// `None` and is not warned about, since it sets nothing.
+    #[serde(default, rename = "conntrack", skip_serializing)]
+    pub(crate) legacy_conntrack: Option<serde_yaml::Value>,
 
     /// Inbound mesh port forwarding rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -117,29 +107,30 @@ impl GatewayConfig {
         Ok(())
     }
 
-    /// Warn, once and naming each key, when any `gateway.conntrack.*` key is
-    /// set, and return the keys named.
+    /// Warn, once and naming each key, when the removed `gateway.conntrack`
+    /// section sets anything, and return the keys named.
     ///
-    /// The gateway never applies them: the host's own conntrack timeouts
-    /// stay in force. The keys still load, so a configuration that sets them
-    /// keeps working.
-    #[allow(deprecated)]
-    pub fn warn_conntrack(&self) -> Vec<&'static str> {
-        let ct = &self.conntrack;
-        let keys: Vec<&'static str> = [
-            ("gateway.conntrack.tcp_established", ct.tcp_established),
-            ("gateway.conntrack.udp_timeout", ct.udp_timeout),
-            ("gateway.conntrack.udp_assured", ct.udp_assured),
-            ("gateway.conntrack.icmp_timeout", ct.icmp_timeout),
-        ]
-        .into_iter()
-        .filter_map(|(key, value)| value.map(|_| key))
-        .collect();
+    /// The section never had an effect: the gateway does not change the
+    /// host's conntrack timeouts. It is ignored rather than refused, so a
+    /// configuration written for an older release keeps loading.
+    pub fn warn_conntrack(&self) -> Vec<String> {
+        let keys: Vec<String> = match &self.legacy_conntrack {
+            None => Vec::new(),
+            Some(serde_yaml::Value::Mapping(map)) => map
+                .iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(key, _)| match key.as_str() {
+                    Some(name) => format!("gateway.conntrack.{name}"),
+                    None => "gateway.conntrack".to_string(),
+                })
+                .collect(),
+            Some(_) => vec!["gateway.conntrack".to_string()],
+        };
         if !keys.is_empty() {
             tracing::warn!(
                 keys = %keys.join(", "),
-                "gateway.conntrack settings have no effect: the gateway does not change the \
-                 host's conntrack timeouts, and the settings are removed in 0.6.0"
+                "gateway.conntrack is removed and ignored: it never had an effect, and the \
+                 host's own conntrack timeouts apply. Delete it from the config."
             );
         }
         keys
@@ -260,63 +251,11 @@ impl GatewayDnsConfig {
     }
 }
 
-/// Conntrack timeout settings (`gateway.conntrack.*`).
-///
-/// Parsed but never applied: the gateway sets no conntrack timeout, so the
-/// host's own timeouts stay in force whatever these say. The gateway warns at
-/// start when any is set ([`GatewayConfig::warn_conntrack`]).
-#[deprecated(
-    since = "0.5.4",
-    note = "gateway.conntrack.* has never had an effect and is removed in 0.6.0"
-)]
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ConntrackConfig {
-    /// TCP established timeout in seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tcp_established: Option<u64>,
-
-    /// UDP unreplied timeout in seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub udp_timeout: Option<u64>,
-
-    /// UDP assured (bidirectional) timeout in seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub udp_assured: Option<u64>,
-
-    /// ICMP timeout in seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icmp_timeout: Option<u64>,
-}
-
-#[allow(deprecated)]
-impl ConntrackConfig {
-    /// TCP established timeout (default: 432000s / 5 days).
-    pub fn tcp_established(&self) -> u64 {
-        self.tcp_established.unwrap_or(DEFAULT_CT_TCP_ESTABLISHED)
-    }
-
-    /// UDP unreplied timeout (default: 30s).
-    pub fn udp_timeout(&self) -> u64 {
-        self.udp_timeout.unwrap_or(DEFAULT_CT_UDP_TIMEOUT)
-    }
-
-    /// UDP assured timeout (default: 180s).
-    pub fn udp_assured(&self) -> u64 {
-        self.udp_assured.unwrap_or(DEFAULT_CT_UDP_ASSURED)
-    }
-
-    /// ICMP timeout (default: 30s).
-    pub fn icmp_timeout(&self) -> u64 {
-        self.icmp_timeout.unwrap_or(DEFAULT_CT_ICMP_TIMEOUT)
-    }
-}
-
 #[cfg(test)]
 #[path = "tests/gateway_prefix.rs"]
 mod prefix_tests;
 
 #[cfg(test)]
-#[allow(deprecated)]
 mod tests {
     use super::*;
 
@@ -334,8 +273,6 @@ lan_interface: "eth0"
         assert_eq!(config.dns.upstream(), "[::1]:5354");
         assert_eq!(config.dns.ttl(), 60);
         assert_eq!(config.grace_period(), 60);
-        assert_eq!(config.conntrack.tcp_established(), 432_000);
-        assert_eq!(config.conntrack.udp_timeout(), 30);
     }
 
     #[test]
@@ -386,20 +323,12 @@ dns:
   upstream: "127.0.0.1:5354"
   ttl: 120
 pool_grace_period: 30
-conntrack:
-  tcp_established: 3600
-  udp_timeout: 60
 "#;
         let config: GatewayConfig = serde_yaml::from_str(yaml).unwrap();
         assert!(config.enabled);
         assert_eq!(config.dns.listen(), "192.168.1.1:53");
         assert_eq!(config.dns.ttl(), 120);
         assert_eq!(config.grace_period(), 30);
-        assert_eq!(config.conntrack.tcp_established(), 3600);
-        assert_eq!(config.conntrack.udp_timeout(), 60);
-        // Unset fields use defaults
-        assert_eq!(config.conntrack.udp_assured(), 180);
-        assert_eq!(config.conntrack.icmp_timeout(), 30);
     }
 
     #[test]
@@ -532,7 +461,6 @@ port_forwards:
 
 #[cfg(test)]
 #[path = "tests/gateway.rs"]
-#[allow(deprecated)]
 mod warning_tests;
 
 /// The `gateway.dns.ttl` setting read through its accessor.

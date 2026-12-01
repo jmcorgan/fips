@@ -1289,6 +1289,9 @@ impl TransportHandle {
         match self {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             TransportHandle::Ethernet(t) => t.presence() == ethernet::Presence::Present,
+            // An interface-bound instance has no socket while its interface
+            // is missing; every other instance has one from start to stop.
+            TransportHandle::Udp(t) => t.local_addr().is_some(),
             _ => true,
         }
     }

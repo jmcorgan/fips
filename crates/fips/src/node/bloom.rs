@@ -3,10 +3,12 @@
 //! Handles building, sending, and receiving FilterAnnounce messages,
 //! including debounced propagation to peers.
 
+use crate::proto::Error as ProtoError;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::bloom::FilterAnnounce;
 use crate::proto::mmp::delivery::{LinkEvidence, RrCounters};
 use fips_core::identity::NodeAddr;
+use fips_core::noise::NoiseSession;
 
 use super::reject::BloomReject;
 use super::{Node, NodeError, diag};
@@ -44,6 +46,14 @@ pub(super) fn new_seq_origin() -> (u64, std::time::Instant) {
         rand::rng().random_range(1..1u64 << 62),
         std::time::Instant::now(),
     )
+}
+
+/// The identity of link session `session` that announce delivery tracking
+/// compares counters within: the first eight bytes of its handshake hash.
+pub(super) fn link_epoch(session: &NoiseSession) -> u64 {
+    let mut epoch = [0u8; 8];
+    epoch.copy_from_slice(&session.handshake_hash()[..8]);
+    u64::from_le_bytes(epoch)
 }
 
 impl Node {
@@ -168,9 +178,6 @@ impl Node {
         );
         self.bloom_state.record_update_sent(*peer_addr, now_ms);
         self.bloom_state.record_sent_filter(*peer_addr, sent_filter);
-        if let Some(peer) = self.peers.get_mut(peer_addr) {
-            peer.clear_filter_update_needed();
-        }
 
         Ok(())
     }
@@ -252,21 +259,23 @@ impl Node {
     pub(super) async fn handle_filter_announce(&mut self, from: &NodeAddr, payload: &[u8]) {
         self.metrics().bloom.received.inc();
 
+        // Decode refuses a size class other than v1's, so that refusal is
+        // counted as non-v1 rather than malformed. A decoded announce's
+        // filter always matches its size class and hash count; only the hash
+        // count can still be other than v1's.
         let announce = match FilterAnnounce::decode(payload) {
             Ok(a) => a,
             Err(e) => {
-                self.metrics().bloom.record_reject(BloomReject::DecodeError);
+                let reason = match e {
+                    ProtoError::BadSizeClass { .. } => BloomReject::NonV1,
+                    _ => BloomReject::DecodeError,
+                };
+                self.metrics().bloom.record_reject(reason);
                 debug!(from = %self.peer_display_name(from), error = %e, "Malformed FilterAnnounce");
                 return;
             }
         };
 
-        // Validate
-        if !announce.is_valid() {
-            self.metrics().bloom.record_reject(BloomReject::Invalid);
-            debug!(from = %self.peer_display_name(from), "FilterAnnounce filter/size_class mismatch");
-            return;
-        }
         if !announce.is_v1_compliant() {
             self.metrics().bloom.record_reject(BloomReject::NonV1);
             debug!(
@@ -439,17 +448,19 @@ impl Node {
     pub(super) fn link_evidence(&self, peer_addr: &NodeAddr) -> Option<LinkEvidence> {
         let peer = self.peers.get(peer_addr)?;
         let session = peer.noise_session()?;
-        let mut epoch = [0u8; 8];
-        epoch.copy_from_slice(&session.handshake_hash()[..8]);
-        let rr = peer.mmp().and_then(|mmp| mmp.metrics.rr_counters()).map(
-            |(highest, received, reordered)| RrCounters {
-                highest,
-                received,
-                reordered,
-            },
-        );
+        let rr = peer.mmp().and_then(|mmp| {
+            let unsent = mmp.metrics.rr_unsent();
+            mmp.metrics
+                .rr_counters()
+                .map(|(highest, received, reordered)| RrCounters {
+                    highest,
+                    received,
+                    reordered,
+                    unsent,
+                })
+        });
         Some(LinkEvidence {
-            epoch: u64::from_le_bytes(epoch),
+            epoch: link_epoch(session),
             next_counter: session.current_send_counter(),
             rr,
         })
