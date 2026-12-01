@@ -469,7 +469,7 @@ There is no acknowledgement, no retransmission, no ordering guarantee and no
 flow control between the two ends. A program that needs confirmation gets it
 from the peer, in the payload.
 
-Five places lose data with nothing reported to the client.
+Six places lose data with nothing reported to the client.
 
 **A full per-flow queue.** Inbound datagrams beyond `pending_per_flow` are
 dropped with a trace log and no client-visible signal. A program that stops
@@ -492,6 +492,15 @@ which a further datagram evicts the oldest one held, and at
 `node.session.pending_max_destinations` destinations, past which a new
 destination's datagram is dropped outright. The defaults are 16 and 256.
 Neither eviction reaches the caller.
+
+**An outbound datagram to a new destination that session admission refuses.**
+A datagram that would start a session goes through the same admission as any
+other new session. Admission refuses it when the table is at
+`node.limits.max_sessions`, or when half-open sessions already fill their share
+of the table, half of `max_sessions`. The datagram is then dropped, counted in
+`drop_not_admitted`, and neither held nor looked up. Later sends to the same
+destination are dropped the same way while admission keeps refusing. The
+session counters `table_full` and `half_open_full` say which limit refused.
 
 **An outbound datagram after the MTU has fallen.** `max_payload()` is a
 snapshot taken at setup. The daemon re-checks each outbound datagram against
@@ -529,9 +538,11 @@ no reply reports one. The texts are visible only through the debug `arrive`
 command, which reports `dropped: <text>` as its outcome; the counters are
 readable at any time through the control socket.
 
-`drop_oversize` is a ninth counter and is not in this table, because it is not a
-dispatch refusal: it counts an **outbound** datagram the daemon discarded when
-the transport MTU had fallen below it, which is the fourth case above.
+`drop_oversize` and `drop_not_admitted` are not in this table, because they
+are not dispatch refusals. Each counts an **outbound** datagram the daemon
+discarded: `drop_oversize` when the transport MTU had fallen below it,
+`drop_not_admitted` when session admission refused the session it would have
+started. Both cases are described above.
 
 ### No framing, in either direction
 

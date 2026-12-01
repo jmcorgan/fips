@@ -494,9 +494,9 @@ pub struct CongestionStatsSnapshot {
 ///
 /// Nine of the `drop_*` fields are one per
 /// [`DropReason`](crate::native::link::DropReason) variant, so a variant added
-/// later has nowhere to hide. `drop_oversize` is the tenth and has no reason
-/// because it is refused on the send side, before the registry sees the
-/// datagram.
+/// later has nowhere to hide. `drop_oversize` and `drop_not_admitted` have no
+/// reason because they are refused on the send side, before the registry sees
+/// the datagram.
 ///
 /// Present on every platform even though the API builds only on Linux and
 /// FreeBSD, so `show_metrics` carries one schema everywhere and a consumer does
@@ -521,6 +521,7 @@ pub struct NativeStatsSnapshot {
     pub drop_listener_not_reading: u64,
     pub drop_listener_gone: u64,
     pub drop_oversize: u64,
+    pub drop_not_admitted: u64,
 }
 
 #[cfg(test)]

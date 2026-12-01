@@ -651,6 +651,7 @@ pub struct NativeMetrics {
     pub drop_listener_not_reading: Counter,
     pub drop_listener_gone: Counter,
     pub drop_oversize: Counter,
+    pub drop_not_admitted: Counter,
 }
 
 impl NativeMetrics {
@@ -712,6 +713,7 @@ impl NativeMetrics {
             drop_listener_not_reading: self.drop_listener_not_reading.get(),
             drop_listener_gone: self.drop_listener_gone.get(),
             drop_oversize: self.drop_oversize.get(),
+            drop_not_admitted: self.drop_not_admitted.get(),
         }
     }
 }
@@ -771,8 +773,9 @@ mod tests {
         assert_eq!(snap.drop_arrival_queue_full, 1);
         assert_eq!(snap.drop_listener_not_reading, 1);
         assert_eq!(snap.drop_listener_gone, 1);
-        // Nothing bumped the send-side refusal, which no DropReason reaches.
+        // Nothing bumped the send-side refusals, which no DropReason reaches.
         assert_eq!(snap.drop_oversize, 0);
+        assert_eq!(snap.drop_not_admitted, 0);
     }
 
     #[test]

@@ -385,6 +385,15 @@ impl Node {
                     );
                     return;
                 }
+                // A probe's session grows the table like any other, so it
+                // goes through admission: the table cap and the half-open
+                // share.
+                if !self.admit_new_session(&job.target) {
+                    job.session_error = Some(
+                        "session not admitted (table full or half-open share used up)".to_string(),
+                    );
+                    return;
+                }
                 match self.initiate_session(job.target, job.pubkey).await {
                     Ok(()) => {
                         job.owned_created_at =
