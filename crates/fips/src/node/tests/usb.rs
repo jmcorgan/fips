@@ -309,3 +309,86 @@ async fn a_pair_whose_link_closed_is_offered_again_at_its_next_report() {
 
     cleanup_nodes(&mut nodes).await;
 }
+
+/// Ask the control socket at `path` for its peer listing, as `fipsctl`
+/// does; `None` while nothing answers there.
+#[cfg(unix)]
+async fn peer_count(path: &std::path::Path) -> Option<usize> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::UnixStream::connect(path).await.ok()?;
+    stream
+        .write_all(b"{\"command\":\"show_peers\"}\n")
+        .await
+        .ok()?;
+    stream.shutdown().await.ok()?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.ok()?;
+    let reply: serde_json::Value = serde_json::from_str(reply.trim()).ok()?;
+    reply["data"]["peers"].as_array().map(Vec::len)
+}
+
+/// A node with one USB transport and nothing else bound but its control
+/// socket at `control`.
+#[cfg(unix)]
+fn usb_only_config(control: &std::path::Path) -> crate::Config {
+    let mut config = crate::Config::new();
+    config.transports.usb = crate::config::TransportInstances::Single(UsbConfig::default());
+    config.node.control.enabled = true;
+    config.node.control.socket_path = control.to_string_lossy().into_owned();
+    config.dns.enabled = false;
+    config
+}
+
+/// The wiring end to end, as a started node runs it: the node hands its
+/// USB transports its closed-link Notify when it creates them, and its rx
+/// loop wakes on it and removes the peer of a pulled cable, well inside
+/// the 30 s link-dead timeout. Nothing here calls `read_closed_links`.
+/// Mutation: create the USB transport without the node's Notify; or drop
+/// the rx loop's branch that wakes on it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_running_node_removes_a_pulled_cables_peer_without_waiting_for_link_dead() {
+    let dir = tempfile::tempdir().unwrap();
+    let (control_a, control_b) = (dir.path().join("a.sock"), dir.path().join("b.sock"));
+    let mut node_a = make_node_with(usb_only_config(&control_a));
+    let mut node_b = make_node_with(usb_only_config(&control_b));
+    let usb_a = node_a.enable_app_owned_usb();
+    let usb_b = node_b.enable_app_owned_usb();
+    node_a.start().await.unwrap();
+    node_b.start().await.unwrap();
+
+    let (a, b, relays) = cable("acc0", "host/1-1");
+    usb_a.link(a);
+    usb_b.link(b);
+
+    let watch = async {
+        let until = async |control: &std::path::Path, want: usize, within: Duration| {
+            let poll = async {
+                while peer_count(control).await != Some(want) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            tokio::time::timeout(within, poll).await.is_ok()
+        };
+        assert!(
+            until(&control_a, 1, Duration::from_secs(15)).await
+                && until(&control_b, 1, Duration::from_secs(15)).await,
+            "precondition: the cable peers the two nodes"
+        );
+        for relay in relays {
+            relay.abort();
+        }
+        assert!(
+            until(&control_a, 0, Duration::from_secs(5)).await
+                && until(&control_b, 0, Duration::from_secs(5)).await,
+            "a pulled cable's peer is removed within seconds, not at link-dead"
+        );
+    };
+    tokio::select! {
+        result = node_a.run_rx_loop() => panic!("node A's rx loop exited: {result:?}"),
+        result = node_b.run_rx_loop() => panic!("node B's rx loop exited: {result:?}"),
+        () = watch => {}
+    }
+    node_a.stop().await.unwrap();
+    node_b.stop().await.unwrap();
+}
