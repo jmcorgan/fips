@@ -128,7 +128,7 @@ fn an_empty_lookup_ladder_runs_as_the_default_with_one_warning_naming_the_key() 
     let mut config = Config::default();
     config.node.lookup.attempt_timeouts_secs = Vec::new();
     let warnings = floor_warnings(&mut config);
-    assert_eq!(config.node.lookup.attempt_timeouts_secs, vec![1, 2, 4, 8]);
+    assert_eq!(config.node.lookup.attempt_timeouts_secs, vec![3, 3, 3, 6]);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(has_field(&warnings[0], "key", LADDER_KEY), "{warnings:?}");
 }

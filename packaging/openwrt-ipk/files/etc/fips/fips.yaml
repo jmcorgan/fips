@@ -14,7 +14,7 @@ node:
   # (mesh address -> coordinates). Defaults shown; uncomment to override.
   # lookup:
   #   ttl: 64
-  #   attempt_timeouts_secs: [1, 2, 4, 8]
+  #   attempt_timeouts_secs: [3, 3, 3, 6]
   #   recent_expiry_secs: 10
   #   backoff_base_secs: 0
   #   backoff_max_secs: 0

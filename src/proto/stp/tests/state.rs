@@ -1516,3 +1516,18 @@ fn a_node_whose_only_remaining_peer_is_abandoned_takes_it_rather_than_becoming_r
     assert_eq!(parent_of(&a), make_node_addr(5));
     assert!(!a.is_shunned(&make_node_addr(5)));
 }
+
+#[test]
+fn the_tree_announce_mtu_warning_is_given_once_per_peering_and_again_after_the_peer_is_removed() {
+    let mut state = make_tree_state(0, &[0]);
+    let peer = make_node_addr(1);
+    let other = make_node_addr(2);
+
+    assert!(state.warn_mtu(&peer), "first refusal for a peering warns");
+    assert!(!state.warn_mtu(&peer), "a retry does not warn again");
+    assert!(state.warn_mtu(&other), "another peer warns on its own");
+
+    state.remove_peer(&peer);
+    assert!(state.warn_mtu(&peer), "a new peering warns again");
+    assert!(!state.warn_mtu(&other));
+}

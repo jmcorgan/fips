@@ -262,7 +262,12 @@ pub struct LookupConfig {
     /// Each entry is the time to wait for a response before sending the next
     /// LookupRequest (with a fresh request_id). Sequence length determines the
     /// total number of attempts before declaring the destination unreachable.
-    /// Default `[1, 2, 4, 8]` gives 4 attempts and a 15s total budget.
+    /// Default `[3, 3, 3, 6]` gives 4 attempts and a 15s total budget.
+    ///
+    /// A transit that forwarded one attempt refuses another for the same
+    /// target from the same link peer for `forward_min_interval_secs`, so each
+    /// entry that comes before another attempt is kept at least one second
+    /// longer than the shipped 2 s forward interval; see [`Self::warn_rungs`].
     #[serde(default = "LookupConfig::default_attempt_timeouts_secs")]
     pub attempt_timeouts_secs: Vec<u64>,
     /// Dedup cache expiry in seconds (`node.lookup.recent_expiry_secs`).
@@ -288,7 +293,7 @@ impl Default for LookupConfig {
     fn default() -> Self {
         Self {
             ttl: 64,
-            attempt_timeouts_secs: vec![1, 2, 4, 8],
+            attempt_timeouts_secs: vec![3, 3, 3, 6],
             recent_expiry_secs: 10,
             backoff_base_secs: 0,
             backoff_max_secs: 0,
@@ -302,7 +307,7 @@ impl LookupConfig {
         64
     }
     fn default_attempt_timeouts_secs() -> Vec<u64> {
-        vec![1, 2, 4, 8]
+        vec![3, 3, 3, 6]
     }
     fn default_recent_expiry_secs() -> u64 {
         10
@@ -315,6 +320,31 @@ impl LookupConfig {
     }
     fn default_forward_min_interval_secs() -> u64 {
         2
+    }
+
+    /// Warn once when a rung of `attempt_timeouts_secs` that comes before
+    /// another attempt is not longer than `forward_min_interval_secs`.
+    ///
+    /// A transit that forwarded one attempt suppresses the next if it arrives
+    /// within the transit's forward interval, and the retry leaves as little
+    /// as one rung after the attempt before it. The interval that matters is
+    /// the transits', which this node cannot see; its own is the best stand-in
+    /// it has. The ladder is not changed.
+    pub(crate) fn warn_rungs(&self) {
+        let interval = self.forward_min_interval_secs;
+        let ladder = &self.attempt_timeouts_secs;
+        let retries = &ladder[..ladder.len().saturating_sub(1)];
+        if retries.iter().any(|&rung| rung <= interval) {
+            tracing::warn!(
+                target: "fips::config",
+                key = "node.lookup.attempt_timeouts_secs",
+                ladder = ?ladder,
+                interval,
+                "a lookup retry rung is not longer than node.lookup.forward_min_interval_secs; \
+                 a transit that forwarded the attempt before it may suppress the retry. Make \
+                 every rung but the last at least one second longer than the forward interval"
+            );
+        }
     }
 }
 
@@ -1609,3 +1639,7 @@ owd_window_size: 48
         assert_eq!(port, 21210);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/lookup_ladder.rs"]
+mod lookup_ladder;

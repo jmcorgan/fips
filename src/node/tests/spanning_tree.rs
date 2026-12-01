@@ -187,6 +187,19 @@ pub(super) struct TestNode {
     pub(super) addr: TransportAddr,
 }
 
+/// Replace node `i`'s loopback transport with one of the same id and address
+/// whose MTU is `mtu`, so a test can narrow a link after the mesh has formed
+/// over a wider one.
+pub(super) fn set_loopback_mtu(nodes: &mut [TestNode], i: usize, mtu: u16) {
+    let tid = nodes[i].transport_id;
+    let transport =
+        LoopbackTransport::with_mtu(tid, nodes[i].addr.clone(), mtu, LOOPBACK_REGISTRY.clone());
+    nodes[i]
+        .node
+        .transports
+        .insert(tid, TransportHandle::Loopback(transport));
+}
+
 /// Create a test node with an in-process loopback transport.
 pub(super) async fn make_test_node() -> TestNode {
     make_test_node_with_mtu(1280).await

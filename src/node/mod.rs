@@ -890,10 +890,13 @@ impl Node {
     /// Create a new node from configuration.
     ///
     /// Values outside their bounds are replaced first, with a warning; see
-    /// `Config::apply_floors`. Each configured peer's npub is then held in
-    /// canonical form; see `PeerConfig::canonicalize_npub`.
+    /// `Config::apply_floors`. A lookup retry ladder that a transit's forward
+    /// limit may cut short is warned about too; see `LookupConfig::warn_rungs`.
+    /// Each configured peer's npub is then held in canonical form; see
+    /// `PeerConfig::canonicalize_npub`.
     pub fn new(mut config: Config) -> Result<Self, NodeError> {
         config.apply_floors();
+        config.node.lookup.warn_rungs();
         config.canonicalize_peer_npubs();
         config.validate()?;
         let identity = config.create_identity()?;
@@ -1075,6 +1078,7 @@ impl Node {
     /// [`Node::new`]; see `Config::apply_floors`.
     pub fn with_identity(identity: Identity, mut config: Config) -> Result<Self, NodeError> {
         config.apply_floors();
+        config.node.lookup.warn_rungs();
         config.canonicalize_peer_npubs();
         config.validate()?;
         let node_addr = *identity.node_addr();

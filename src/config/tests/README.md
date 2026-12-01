@@ -17,6 +17,16 @@ source file and can reach that file's private items.
   the default ladder, and a ladder over 255 entries runs its first 255, each
   with one warning; the default ladder and a 255-entry ladder are left alone.
   A second `apply_floors` call changes nothing and warns nothing.
+- `lookup_ladder.rs`: tests for the lookup retry ladder against the transit
+  forward limit, declared from `node.rs` as `mod lookup_ladder`. With the
+  default ladder and forward interval, a transit that forwarded one attempt
+  forwards the next however late the originator's tick falls, and with up to
+  999 ms of difference in the two attempts' path delays; a rung equal to the
+  interval is suppressed with 200 ms of difference. The default keeps four
+  attempts and a 15 s budget. `LookupConfig::warn_rungs` warns once, naming
+  the key and the interval, when a rung before the last is not longer than
+  `forward_min_interval_secs`, and stays quiet for the default, a short last
+  rung and a single rung; `Node::new` gives that warning.
 - `native_flows.rs`: tests for the native API flow ceiling in
   `Config::validate`, declared from `mod.rs` as `mod native_flows`. A
   `node.native_api.max_flows` of 0 is refused at load, naming the key, and 1,

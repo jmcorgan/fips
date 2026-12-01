@@ -41,6 +41,7 @@ mod lan_label;
 mod lookup_echo;
 mod mmp_chartests;
 mod msg2_refused_reads;
+mod nested_signal;
 mod npub_spelling;
 mod probe;
 mod rekey_parity;
@@ -53,6 +54,7 @@ mod spanning_tree;
 mod stored_msg2;
 mod tcp;
 mod tree_gate;
+mod tree_mtu;
 mod tree_send_failure;
 #[cfg(target_os = "linux")]
 mod tun_warning;

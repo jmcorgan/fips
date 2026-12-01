@@ -134,6 +134,21 @@ impl Node {
             if let Some(peer) = self.peers.get_mut(peer_addr) {
                 peer.mark_tree_announce_pending();
             }
+            // On this link every retry is refused too, so say so once.
+            if let NodeError::MtuExceeded {
+                packet_size, mtu, ..
+            } = &e
+                && self.tree_state.warn_mtu(peer_addr)
+            {
+                warn!(
+                    peer = %self.peer_display_name(peer_addr),
+                    mtu = *mtu,
+                    packet_size = *packet_size,
+                    "TreeAnnounce refused by the link as too large; the peer will not \
+                     learn this node's tree position while the link MTU stays below the \
+                     frame size"
+                );
+            }
             return Err(e);
         }
 

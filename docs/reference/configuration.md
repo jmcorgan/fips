@@ -266,11 +266,11 @@ the current coordinates of a mesh address the node already knows.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `node.lookup.ttl` | u8 | `64` | Hop limit for LookupRequest forwarding |
-| `node.lookup.attempt_timeouts_secs` | array&lt;u64&gt; | `[1, 2, 4, 8]` | Per-attempt timeouts. Each entry is the deadline for one `LookupRequest` before sending the next attempt with a fresh `request_id`. Length determines total attempt count; default gives 4 attempts and a 15s total budget. An empty list runs as the default, and entries beyond the 255th are dropped, each with a warning |
+| `node.lookup.attempt_timeouts_secs` | array&lt;u64&gt; | `[3, 3, 3, 6]` | Per-attempt timeouts. Each entry is the deadline for one `LookupRequest` before sending the next attempt with a fresh `request_id`. Length determines total attempt count; default gives 4 attempts and a 15s total budget. An empty list runs as the default, and entries beyond the 255th are dropped, each with a warning. Every entry but the last should be at least one second longer than the transits' `forward_min_interval_secs`, or a transit that forwarded one attempt may drop the next; the default is sized for the shipped 2s interval, and the node warns at startup when an entry before the last is not longer than its own `forward_min_interval_secs` |
 | `node.lookup.recent_expiry_secs` | u64 | `10` | Dedup cache expiry for recent request IDs |
 | `node.lookup.backoff_base_secs` | u64 | `0` | Optional post-failure suppression base in seconds; doubles per consecutive failure. `0` disables (default); the per-attempt sequence is the only retry pacing |
 | `node.lookup.backoff_max_secs` | u64 | `0` | Cap on optional post-failure backoff |
-| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer |
+| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer. Raising it above the retry timeouts lets a transit drop lookup retries; see `attempt_timeouts_secs` |
 
 ### Peer Rendezvous (`node.rendezvous.*`)
 
@@ -1222,7 +1222,7 @@ node:
     identity_size: 10000
   lookup:
     ttl: 64
-    attempt_timeouts_secs: [1, 2, 4, 8]
+    attempt_timeouts_secs: [3, 3, 3, 6]
     recent_expiry_secs: 10
     backoff_base_secs: 0
     backoff_max_secs: 0
