@@ -513,7 +513,7 @@ fn the_link_detail_follows_its_link_when_one_is_inserted_above_it() {
 fn mapping(vip: &str, node: &str) -> Value {
     json!({
         "virtual_ip": vip, "dns_name": format!("{node}.fips"), "mesh_addr": format!("fd00::{node}"),
-        "node_addr": node, "state": "Active", "sessions": 1, "age_secs": 10, "last_ref_secs": 1,
+        "state": "Active", "sessions": 1, "age_secs": 10, "last_ref_secs": 1,
     })
 }
 
@@ -551,6 +551,38 @@ fn the_gateway_selection_follows_its_mapping_when_one_is_inserted_above_it() {
 }
 
 #[test]
+fn the_gateway_detail_closes_when_its_virtual_ip_is_handed_to_another_node() {
+    let rt = runtime();
+    let node = json!({"show_status": {"npub": "npub1node"}});
+    let before = Snapshot::new(
+        &rt,
+        node.clone(),
+        json!({
+            "show_gateway": {"pool_total": 10, "pool_allocated": 1},
+            "show_mappings": {"mappings": [mapping("100.64.0.1", "a1")]},
+        }),
+    );
+    let after = Snapshot::new(
+        &rt,
+        node,
+        json!({
+            "show_gateway": {"pool_total": 10, "pool_allocated": 1},
+            "show_mappings": {"mappings": [mapping("100.64.0.1", "b2")]},
+        }),
+    );
+
+    let mut app = opened(&rt, Tab::Gateway, &before);
+    app.select_next();
+    app.open_detail();
+    assert!(shows(&screen(&mut app), "Mesh Addr: fd00::a1"));
+
+    after.refresh(&rt, &mut app);
+    let rows = screen(&mut app);
+    assert!(app.detail_view.is_none(), "{}", rows.join("\n"));
+    assert!(!shows(&rows, "Mesh Addr: fd00::b2"), "{}", rows.join("\n"));
+}
+
+#[test]
 fn the_gateway_detail_shows_its_mapping_and_closes_when_the_mapping_goes_away() {
     let rt = runtime();
     let node = json!({"show_status": {"npub": "npub1node"}});
@@ -576,7 +608,8 @@ fn the_gateway_detail_shows_its_mapping_and_closes_when_the_mapping_goes_away() 
     app.open_detail();
     let rows = screen(&mut app);
     assert!(shows(&rows, "Mapping Detail"), "{}", rows.join("\n"));
-    assert!(shows(&rows, "Node Addr: a1"), "{}", rows.join("\n"));
+    assert!(shows(&rows, "Mesh Addr: fd00::a1"), "{}", rows.join("\n"));
+    assert!(!shows(&rows, "Node Addr"), "{}", rows.join("\n"));
 
     after.refresh(&rt, &mut app);
     let rows = screen(&mut app);

@@ -84,6 +84,7 @@ it holds the node to. In outline:
   liveness),
   `control.rs` (the control API's `connect` and `disconnect`),
   `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
+  `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, the inputs

@@ -947,7 +947,7 @@ print(json.dumps(a))
         "$nd_one0"$'\n'"$nd_one1" proxy_dev fd01::1 || fails=$((fails + 1))
 
     local maps_one
-    maps_one='{"status":"ok","data":{"mappings":[{"virtual_ip":"fd01::1","mesh_addr":"fd3c:9a51:7e02:4b18::2","node_addr":"0a1b2c3d4e5f60718293a4b5c6d7e8f9","dns_name":"npub1example.fips","state":"active","sessions":0,"age_secs":3,"last_ref_secs":3}]}}'
+    maps_one='{"status":"ok","data":{"mappings":[{"virtual_ip":"fd01::1","mesh_addr":"fd3c:9a51:7e02:4b18::2","dns_name":"npub1example.fips","state":"active","sessions":0,"age_secs":3,"last_ref_secs":3}]}}'
     gw_case "server_mapped: one mapping to the server" 0 1 "$maps_one" \
         server_mapped fd3c:9a51:7e02:4b18:0:0:0:2 || fails=$((fails + 1))
     gw_case "server_mapped: a mapping to another node" 0 0 "$maps_one" \

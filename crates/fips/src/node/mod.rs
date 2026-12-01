@@ -2213,6 +2213,8 @@ impl Node {
             peer_meta: std::sync::Arc::new(peer_meta),
             handshake: self.stats.handshake.snapshot(),
             session: self.stats.session.snapshot(),
+            mmp: self.stats.mmp.snapshot(),
+            transport: self.stats.transport.snapshot(),
         };
         self.stats_snapshot.store(std::sync::Arc::new(snapshot));
 

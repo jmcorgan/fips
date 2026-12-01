@@ -2516,9 +2516,9 @@ pub fn show_listening_sockets(node: &Node) -> Value {
 /// stay on the rx_loop path. This is the Prometheus-exporter enabler — an
 /// automated scraper reads this without ever touching the hot path.
 ///
-/// The registry families are read live. `handshake` and `session` are kept
-/// on the rx_loop's `NodeStats`, so they are read from the tick-published
-/// stats snapshot and are as of the last tick.
+/// The registry families are read live. `handshake`, `session`, `mmp` and
+/// `transport` are kept on the rx_loop's `NodeStats`, so they are read from
+/// the tick-published stats snapshot and are as of the last tick.
 pub(crate) fn show_metrics_from_handle(handle: &super::read_handle::ControlReadHandle) -> Value {
     let m = handle.metrics();
     let stats = handle.stats();
@@ -2535,6 +2535,8 @@ pub(crate) fn show_metrics_from_handle(handle: &super::read_handle::ControlReadH
         "dataplane": m.dataplane.snapshot(),
         "handshake": &stats.handshake,
         "session": &stats.session,
+        "mmp": &stats.mmp,
+        "transport": &stats.transport,
     })
 }
 
@@ -3169,12 +3171,14 @@ mod tests {
     /// golden fixture this pins the *shape*: every counter family appears
     /// as a key, each maps to an object, and a representative counter key
     /// is present in each family. This catches family renames / drops
-    /// without flaking on live values. The two families copied from
+    /// without flaking on live values. The four families copied from
     /// `NodeStats` at the stats publish are then shown to carry a recorded
     /// reject, each in its own family, once the publish has run.
     #[test]
     fn show_metrics_serves_every_family_and_the_node_stats_families_from_the_last_publish() {
-        use crate::node::reject::{HandshakeReject, RejectReason, SessionReject};
+        use crate::node::reject::{
+            HandshakeReject, MmpReject, RejectReason, SessionReject, TransportReject,
+        };
 
         let mut node = build_test_node();
         let handle = node.control_read_handle();
@@ -3194,6 +3198,8 @@ mod tests {
             ("dataplane", "unknown_index"),
             ("handshake", "bad_state"),
             ("session", "rekey_armed"),
+            ("mmp", "decode_error"),
+            ("transport", "inbound_cap_exceeded"),
         ];
         assert_eq!(
             obj.len(),
@@ -3224,6 +3230,10 @@ mod tests {
             .record_reject(RejectReason::Handshake(HandshakeReject::OffLink));
         node.stats_mut()
             .record_reject(RejectReason::Session(SessionReject::RekeyHeld));
+        node.stats_mut()
+            .record_reject(RejectReason::Mmp(MmpReject::UnknownPeer));
+        node.stats_mut()
+            .record_reject(RejectReason::Transport(TransportReject::PayloadLenMismatch));
         node.record_stats_history();
         let value = show_metrics_from_handle(&handle);
         assert_eq!(
@@ -3231,9 +3241,21 @@ mod tests {
                 value["handshake"]["off_link"].as_u64(),
                 value["handshake"]["bad_state"].as_u64(),
                 value["session"]["rekey_held"].as_u64(),
+                value["mmp"]["unknown_peer"].as_u64(),
+                value["mmp"]["decode_error"].as_u64(),
+                value["transport"]["payload_len_mismatch"].as_u64(),
+                value["transport"]["inbound_cap_exceeded"].as_u64(),
             ),
-            (Some(1), Some(0), Some(1)),
-            "a recorded handshake and session reject must be served from the next publish"
+            (
+                Some(1),
+                Some(0),
+                Some(1),
+                Some(1),
+                Some(0),
+                Some(1),
+                Some(0)
+            ),
+            "a recorded handshake, session, mmp and transport reject must be served from the next publish"
         );
     }
 

@@ -30,7 +30,8 @@ field, at once.
 - `links.rs`: `LinkTable`, the node's links and the reverse lookup from a
   `(transport, address)` pair to the link at it, each writer taking the
   core (`Node.core`), whose records it reads and never writes outside a
-  test: `bind` and `open` add a link the core numbered or opened, `close`
+  test: `bind` and `open` add a link the core numbered or opened, stamping
+  its creation time when it has none, `close`
   and `forget` drop one the core retired, `held`, the path driver's
   `follow`, `claimed` and `unclaimed`, and `stepped` rebuild the lookup
   after a step of the core; `turned` gives a link the direction the core's

@@ -52,6 +52,7 @@ mod host_link;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;
+mod link_created_at;
 mod link_dead_floor;
 mod link_index_audit;
 mod link_session_diag;

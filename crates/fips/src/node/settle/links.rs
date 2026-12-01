@@ -101,7 +101,8 @@ reads!(LinkTable, links, HashMap<LinkId, Link>);
 impl LinkTable {
     /// A new link outside any handshake: the link is added, and the core
     /// records it, set up at its pair and held by its handshake leg.
-    pub(in crate::node) fn open(&mut self, core: &mut Core, link: Link) {
+    pub(in crate::node) fn open(&mut self, core: &mut Core, mut link: Link) {
+        stamp(&mut link);
         let id = link.link_id();
         let key = (link.transport_id(), link.remote_addr().clone());
         let dir = match link.direction() {
@@ -121,7 +122,8 @@ impl LinkTable {
 
     /// A new link, which the core opened a record for and numbered `no`,
     /// at a dial or an admitted msg1: the link is added under that number.
-    pub(in crate::node) fn bind(&mut self, core: &mut Core, link: Link, no: LinkNo) {
+    pub(in crate::node) fn bind(&mut self, core: &mut Core, mut link: Link, no: LinkNo) {
+        stamp(&mut link);
         let id = link.link_id();
         #[cfg(test)]
         {
@@ -671,5 +673,14 @@ pub(in crate::node) fn pair(key: &AddrKey) -> Pair {
     Pair {
         transport: key.0,
         addr: key.1.clone(),
+    }
+}
+
+/// A link entering the table carries the wall time it was created at: the
+/// dial, the answered msg1 and the redial build it with none, and
+/// `show_links` publishes the time as `created_at_ms`.
+fn stamp(link: &mut Link) {
+    if link.created_at() == 0 {
+        link.set_created_at(crate::time::wall_ms());
     }
 }

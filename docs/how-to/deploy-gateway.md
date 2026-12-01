@@ -499,7 +499,7 @@ echo '{"command":"show_mappings"}' | sudo nc -U /run/fips/gateway.sock
 `pool_active`, `pool_draining`, `pool_free`), `nat_mappings`,
 `dns_listen`, `uptime_secs`, and the active config snapshot.
 `show_mappings` returns the per-allocation list with virtual IP, mesh
-address, npub-derived `node_addr`, dns name, state (`Allocated`,
+address (which identifies the node), dns name, state (`Allocated`,
 `Active`, `Draining`), session count, and ages. For the full schema
 see [../reference/control-socket.md#gateway-command-catalog](../reference/control-socket.md#gateway-command-catalog).
 
