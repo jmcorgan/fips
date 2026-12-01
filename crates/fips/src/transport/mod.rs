@@ -1576,8 +1576,9 @@ impl TransportHandle {
 
     /// Links that ended on their own since the last call (the far end gone,
     /// a cable pulled), for transports that can tell. Drained by the node's
-    /// fast path tick, which acts on the loss at once instead of waiting
-    /// out the link-dead timeout. Empty for every other transport.
+    /// rx loop when the transport pokes the closed-link Notify the node
+    /// handed it, so the loss is acted on at once instead of after the
+    /// link-dead timeout; no tick reads it. Empty for every other transport.
     pub fn take_closed_links(&self) -> Vec<TransportAddr> {
         match self {
             TransportHandle::Usb(t) => t.take_closed_links(),
