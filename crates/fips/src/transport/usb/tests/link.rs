@@ -18,6 +18,7 @@ async fn link_read_joins_and_splits_chunks() {
     assert_eq!(rest, [4, 5]);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn gather_fills_a_transfer_and_carries_the_overflow() {
     let (tx, mut rx) = mpsc::channel(8);

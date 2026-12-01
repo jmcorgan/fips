@@ -1518,9 +1518,9 @@ run_tests() {
     # map writers. check-audit-reach.py holds them to its floors.
     local reach_rows
     reach_rows=$(mktemp "/tmp/ci-audit-reach.XXXXXX")
-    info "cargo test -p fips-mesh --lib --features profiling,test-overrides"
+    info "cargo test -p fips-mesh --lib --features profiling,test-overrides,usb-host"
     if FIPS_AUDIT_REACH="$reach_rows" with_fd_limit python3 "$peak" \
-        cargo test -p fips-mesh --lib --features profiling,test-overrides 2>&1; then
+        cargo test -p fips-mesh --lib --features profiling,test-overrides,usb-host 2>&1; then
         record "unit-tests-profiling" 0
     else
         record "unit-tests-profiling" 1

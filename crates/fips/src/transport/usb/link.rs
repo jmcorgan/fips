@@ -365,6 +365,8 @@ fn wake_signal() -> Option<libc::c_int> {
 /// packet size, is what sets a link's throughput. A chunk that would overflow
 /// the transfer is left in `carried` to start the next one. Chunk boundaries
 /// carry no meaning on a link — it is a byte stream — so joining is safe.
+/// Unix only: its callers are the descriptor writer and the host role.
+#[cfg(unix)]
 pub(crate) fn gather(
     first: Vec<u8>,
     queue: &mut mpsc::Receiver<Vec<u8>>,
