@@ -1031,3 +1031,14 @@ impl Node {
         self.identity_cache.handled(report.seq);
     }
 }
+
+/// Compile-time check that the rx loop's future is `Send`, so an embedder can
+/// spawn it on a multi-thread runtime. Handlers hold `&dyn Facts` across an
+/// await, which keeps the future `Send` only while `Facts: Sync`. Built
+/// outside `cfg(test)` only, where `Node` holds test state that is not `Sync`.
+#[cfg(not(test))]
+#[allow(dead_code)]
+fn _assert_rx_loop_is_send(node: &mut Node) {
+    fn require_send<T: Send>(_: T) {}
+    require_send(node.run_rx_loop());
+}
