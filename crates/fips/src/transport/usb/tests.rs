@@ -211,20 +211,91 @@ async fn our_own_key_echoed_back_is_refused() {
     );
 }
 
-#[tokio::test]
-async fn a_replug_replaces_the_old_link_to_the_same_peer() {
-    let (a, b, ta_a, _) = cabled().await;
-    let (again_a, again_b) = UsbLink::pair("acc1", "host/1-1");
-    a.links.push(again_a);
-    b.links.push(again_b);
-
-    let ta_again = TransportAddr::from_string("acc1");
-    wait_for("new link pooled", async || {
-        a.transport.has_connection(&ta_again).await
+/// Attach a link labelled `label` to `side` and play its far end by hand:
+/// send the hello of the node `seed`, and wait until the link is pooled.
+/// The returned far end keeps the link up until it is dropped, as a cable.
+async fn attach_far(side: &Side, label: &str, seed: u8) -> (UsbLink, TransportAddr) {
+    let (near, far) = UsbLink::pair(label, "far");
+    side.links.push(near);
+    far.tx.send(hello_for(&test_pubkey(seed))).await.unwrap();
+    let ta = TransportAddr::from_string(label);
+    wait_for("link pooled", async || {
+        side.transport.has_connection(&ta).await
     })
     .await;
-    assert!(!a.transport.has_connection(&ta_a).await);
-    assert_eq!(a.transport.stats().snapshot().links_replaced, 1);
+    (far, ta)
+}
+
+/// A replug ends the old link on its own: the accessory's read fails, or
+/// the host's transfer does, as the cable comes out. The old link leaves
+/// the pool and is reported closed, and the new one is pooled beside
+/// nothing.
+/// Mutation: report no closed link when a reader ends.
+#[tokio::test]
+async fn a_replug_ends_the_old_link_and_links_again() {
+    let a = side(1).await;
+    let (far_old, ta_old) = attach_far(&a, "acc0", 2).await;
+
+    drop(far_old);
+    wait_for("old link removed", async || {
+        !a.transport.has_connection(&ta_old).await
+    })
+    .await;
+    let (_far_new, ta_new) = attach_far(&a, "acc1", 2).await;
+
+    assert!(!a.transport.has_connection(&ta_old).await);
+    assert!(a.transport.has_connection(&ta_new).await);
+    assert_eq!(a.transport.take_closed_links(), vec![ta_old]);
+    assert_eq!(a.transport.stats().snapshot().links_replaced, 0);
+}
+
+/// A link at a label still in use is a link on the same port that has not
+/// noticed its cable go yet: the newcomer takes its place. The node keeps
+/// using the address, so nothing is reported closed.
+/// Mutation: keep the older link at a label in use.
+#[tokio::test]
+async fn a_link_at_a_label_in_use_replaces_the_older_one() {
+    let a = side(1).await;
+    let (_far_old, ta) = attach_far(&a, "host/1-1", 2).await;
+    let (near, far_new) = UsbLink::pair("host/1-1", "far");
+    a.links.push(near);
+    far_new.tx.send(hello_for(&test_pubkey(2))).await.unwrap();
+
+    wait_for("older link replaced", async || {
+        a.transport.stats().snapshot().links_replaced == 1
+    })
+    .await;
+    assert!(a.transport.has_connection(&ta).await);
+    assert!(a.transport.take_closed_links().is_empty());
+}
+
+/// The key in a hello is a claim anyone can make before Noise has run, so
+/// a hello naming a linked peer's key must not take that peer's link out
+/// of the pool: a device plugged in to claim it would otherwise cut a
+/// working, authenticated link, again and again.
+/// Mutation: evict pooled links to the node the new hello names.
+#[tokio::test]
+async fn an_unproven_hello_claiming_a_linked_peers_key_leaves_its_link_pooled() {
+    let a = side(1).await;
+    let (mut far, ta) = attach_far(&a, "acc0", 2).await;
+    let (_claimant, ta_claimant) = attach_far(&a, "host/1-1", 2).await;
+
+    assert!(
+        a.transport.has_connection(&ta).await,
+        "the genuine link stays"
+    );
+    assert!(a.transport.has_connection(&ta_claimant).await);
+    assert!(a.transport.take_closed_links().is_empty());
+    assert_eq!(a.transport.stats().snapshot().links_replaced, 0);
+
+    // And it still carries traffic.
+    let frame = fmp_frame(8, 0x5a);
+    a.transport.send_async(&ta, &frame).await.unwrap();
+    let mut got = Vec::new();
+    while got.len() < HELLO_SIZE + frame.len() {
+        got.extend(far.rx.recv().await.expect("link open"));
+    }
+    assert_eq!(&got[HELLO_SIZE..], &frame[..]);
 }
 
 #[tokio::test]

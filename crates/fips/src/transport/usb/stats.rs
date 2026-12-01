@@ -23,7 +23,8 @@ pub struct UsbStats {
     /// Links dropped because the hello failed: timeout, bad magic or
     /// version, an invalid key, or our own key echoed back.
     pub hello_failures: AtomicU64,
-    /// Links that displaced an older link to the same peer.
+    /// Links that displaced an older link at the same label (port or
+    /// accessory) that had not yet noticed its cable go.
     pub links_replaced: AtomicU64,
 }
 
