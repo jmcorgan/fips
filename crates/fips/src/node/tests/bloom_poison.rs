@@ -4,7 +4,8 @@
 //! then call handle_filter_announce directly with crafted FilterAnnounce
 //! payloads. Focused on the ingress check semantics; broader
 //! filter-exchange behavior is covered by the multi-node tests in
-//! bloom.rs.
+//! bloom.rs. An announce of a size class or hash count other than v1's is
+//! counted as `non_v1`, and a malformed one as `decode_error`.
 
 use super::*;
 use crate::peer::ActivePeer;
@@ -241,4 +242,64 @@ async fn test_m1_rejects_a_sparse_filter_announced_with_hash_count_other_than_fi
         "setup: the announce is self-consistent"
     );
     assert_rejected_as_non_v1(&announce).await;
+}
+
+/// A FilterAnnounce payload (msg_type stripped) declaring `size_class`,
+/// with an empty filter of exactly the length that class names. A class
+/// past the largest defined one (3) names no length, so it gets the v1
+/// class's 1 KiB: decode refuses the class before it reads the filter.
+fn payload_of_size_class(size_class: u8) -> Vec<u8> {
+    let mut payload = 1u64.to_le_bytes().to_vec();
+    payload.push(DEFAULT_HASH_COUNT);
+    payload.push(size_class);
+    let filter_len = if size_class <= 3 {
+        512usize << size_class
+    } else {
+        1024
+    };
+    payload.extend(std::iter::repeat_n(0u8, filter_len));
+    payload
+}
+
+#[tokio::test]
+async fn a_filter_announce_of_a_size_class_other_than_v1_counts_as_non_v1_not_decode_error() {
+    for size_class in [0u8, 2, 3, 4, 255] {
+        let mut node = make_node();
+        let peer_addr = inject_peer(&mut node);
+        let bloom = &node.metrics().bloom;
+        let before = (bloom.non_v1.get(), bloom.decode_error.get());
+
+        node.handle_filter_announce(&peer_addr, &payload_of_size_class(size_class))
+            .await;
+
+        let bloom = &node.metrics().bloom;
+        assert_eq!(
+            (bloom.non_v1.get(), bloom.decode_error.get()),
+            (before.0 + 1, before.1),
+            "size class {size_class}: non_v1 counts it and decode_error does not"
+        );
+        assert_eq!(
+            bloom.accepted.get(),
+            0,
+            "size class {size_class}: not accepted"
+        );
+        let peer = node.get_peer(&peer_addr).expect("peer still present");
+        assert!(
+            peer.inbound_filter().is_none(),
+            "size class {size_class}: nothing stored"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_truncated_v1_filter_announce_still_counts_as_decode_error() {
+    let mut node = make_node();
+    let peer_addr = inject_peer(&mut node);
+    let mut payload = payload_of_size_class(1);
+    payload.pop();
+
+    node.handle_filter_announce(&peer_addr, &payload).await;
+
+    let bloom = &node.metrics().bloom;
+    assert_eq!((bloom.decode_error.get(), bloom.non_v1.get()), (1, 0));
 }

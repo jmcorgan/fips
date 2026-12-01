@@ -3,6 +3,7 @@
 //! Handles building, sending, and receiving FilterAnnounce messages,
 //! including debounced propagation to peers.
 
+use crate::proto::Error as ProtoError;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::bloom::FilterAnnounce;
 use crate::proto::mmp::delivery::{LinkEvidence, RrCounters};
@@ -177,9 +178,6 @@ impl Node {
         );
         self.bloom_state.record_update_sent(*peer_addr, now_ms);
         self.bloom_state.record_sent_filter(*peer_addr, sent_filter);
-        if let Some(peer) = self.peers.get_mut(peer_addr) {
-            peer.clear_filter_update_needed();
-        }
 
         Ok(())
     }
@@ -261,21 +259,23 @@ impl Node {
     pub(super) async fn handle_filter_announce(&mut self, from: &NodeAddr, payload: &[u8]) {
         self.metrics().bloom.received.inc();
 
+        // Decode refuses a size class other than v1's, so that refusal is
+        // counted as non-v1 rather than malformed. A decoded announce's
+        // filter always matches its size class and hash count; only the hash
+        // count can still be other than v1's.
         let announce = match FilterAnnounce::decode(payload) {
             Ok(a) => a,
             Err(e) => {
-                self.metrics().bloom.record_reject(BloomReject::DecodeError);
+                let reason = match e {
+                    ProtoError::BadSizeClass { .. } => BloomReject::NonV1,
+                    _ => BloomReject::DecodeError,
+                };
+                self.metrics().bloom.record_reject(reason);
                 debug!(from = %self.peer_display_name(from), error = %e, "Malformed FilterAnnounce");
                 return;
             }
         };
 
-        // Validate
-        if !announce.is_valid() {
-            self.metrics().bloom.record_reject(BloomReject::Invalid);
-            debug!(from = %self.peer_display_name(from), "FilterAnnounce filter/size_class mismatch");
-            return;
-        }
         if !announce.is_v1_compliant() {
             self.metrics().bloom.record_reject(BloomReject::NonV1);
             debug!(

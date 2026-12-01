@@ -212,23 +212,6 @@ fn test_bloom_filter_from_slice() {
 }
 
 #[test]
-fn test_bloom_filter_insert_bytes_contains_bytes() {
-    let mut filter = BloomFilter::new();
-    let data1 = b"hello world";
-    let data2 = b"goodbye";
-
-    assert!(!filter.contains_bytes(data1));
-
-    filter.insert_bytes(data1);
-    assert!(filter.contains_bytes(data1));
-    assert!(!filter.contains_bytes(data2));
-
-    filter.insert_bytes(data2);
-    assert!(filter.contains_bytes(data1));
-    assert!(filter.contains_bytes(data2));
-}
-
-#[test]
 fn test_bloom_filter_estimated_count_saturated() {
     // Create a small filter with all bits set
     let bytes = vec![0xFF; 8]; // all bits set
@@ -322,14 +305,25 @@ fn test_bloom_filter_bit_indices_match_double_hashing_formula() {
     }
 
     let configs = [(1024usize, 5u8), (8192usize, 7u8)];
-    let inputs: [&[u8]; 4] = [b"", b"alpha", b"the quick brown fox", &[0u8, 1, 2, 3, 255]];
+    let mut counting = [0u8; 16];
+    for (i, b) in counting.iter_mut().enumerate() {
+        *b = i as u8;
+    }
+    let inputs = [
+        [0u8; 16],
+        [0xFF; 16],
+        counting,
+        *make_node_addr(255).as_bytes(),
+    ];
 
     for (num_bits, hash_count) in configs {
-        for data in inputs {
+        for bytes in inputs {
+            let node = NodeAddr::from_bytes(bytes);
+            let data = node.as_bytes().as_slice();
             let mut filter = BloomFilter::with_params(num_bits, hash_count).unwrap();
             let expected = expected_indices(data, num_bits, hash_count);
 
-            filter.insert_bytes(data);
+            filter.insert(&node);
 
             // Every expected bit is set.
             for &idx in &expected {
@@ -354,6 +348,7 @@ fn test_bloom_filter_bit_indices_match_double_hashing_formula() {
             );
 
             // contains reports the inserted item as present.
+            assert!(filter.contains(&node));
             assert!(filter.contains_bytes(data));
         }
     }
@@ -467,10 +462,10 @@ fn overlap_is_one_against_itself_and_against_any_subset_of_it() {
 #[test]
 fn overlap_is_zero_for_filters_with_no_bit_in_common() {
     let mut a = BloomFilter::new();
-    a.insert_bytes(b"x");
+    a.insert(&counted(u16::MAX));
     let mut b = BloomFilter::new();
     for i in 0u16..512 {
-        b.insert_bytes(&i.to_le_bytes());
+        b.insert(&counted(i));
     }
     // Keep only the bits of b that a does not have.
     let disjoint_bits: Vec<u8> = b
@@ -490,9 +485,17 @@ fn overlap_is_undefined_against_an_empty_filter_or_across_sizes() {
     assert_eq!(a.overlap(&BloomFilter::new()), None);
     // Non-empty, so only the size difference can make it undefined.
     let mut small = BloomFilter::with_params(1024, DEFAULT_HASH_COUNT).unwrap();
-    small.insert_bytes(b"x");
+    small.insert(&counted(u16::MAX));
     assert_eq!(a.overlap(&small), None);
     assert_eq!(small.overlap(&a), None);
+}
+
+/// The address whose first two bytes are `i`, little-endian, and the rest
+/// zero.
+fn counted(i: u16) -> NodeAddr {
+    let mut bytes = [0u8; 16];
+    bytes[..2].copy_from_slice(&i.to_le_bytes());
+    NodeAddr::from_bytes(bytes)
 }
 
 /// A filter holding `count` distinct addresses whose first byte is `tag`,
@@ -561,7 +564,7 @@ fn echo_is_false_across_sizes_against_an_empty_filter_and_for_a_saturated_one() 
     let sent = entries(0xA1, 0, 1000);
     let mut other_size = BloomFilter::with_params(1024, DEFAULT_HASH_COUNT).unwrap();
     for i in 0u16..100 {
-        other_size.insert_bytes(&i.to_le_bytes());
+        other_size.insert(&counted(i));
     }
     // Above the floor, so only the size difference can decide it.
     assert!(other_size.count_ones() >= crate::proto::bloom::ECHO_MIN_BITS);

@@ -86,9 +86,9 @@ pub(super) fn dial_of_its_own(node: &mut Node, peer: &NodeAddr) {
 }
 
 /// Leave the rows [`dirty`] toggles from the peering's current state unlike
-/// a new record's, so that a new record shows as a change: a new record marks
-/// its filter to be sent and starts its spin bit clear, and once the peering
-/// has carried frames [`dirty`]'s toggle can land on either. The pair
+/// a new record's, so that a new record shows as a change: a new record
+/// starts its spin bit clear, and once the peering has carried frames
+/// [`dirty`]'s toggle can land on either. The pair
 /// [`dirty`] admits a path at is added to `pairs`, since the replaced bundle
 /// leaves it.
 pub(super) fn unlike_new(node: &mut Node, peer: &NodeAddr, pairs: &mut Vec<PathRef>) {
@@ -96,9 +96,6 @@ pub(super) fn unlike_new(node: &mut Node, peer: &NodeAddr, pairs: &mut Vec<PathR
     let p = node
         .get_peer_mut(peer)
         .expect("precondition: the node holds the peer");
-    if p.needs_filter_update() {
-        p.clear_filter_update_needed();
-    }
     if let Some(m) = p.mmp_mut()
         && !m.spin_bit.tx_bit()
     {
@@ -109,7 +106,7 @@ pub(super) fn unlike_new(node: &mut Node, peer: &NodeAddr, pairs: &mut Vec<PathR
             .rx_observe(seen, (1 << 40) + 1, crate::time::mono_ms());
     }
     assert!(
-        !p.needs_filter_update() && p.mmp().is_some_and(|m| m.spin_bit.tx_bit()),
+        p.mmp().is_some_and(|m| m.spin_bit.tx_bit()),
         "precondition: the record is unlike a new one"
     );
     if !pairs.contains(&spare) {
