@@ -204,6 +204,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `answered_before` and `off_link`, so `bad_state` keeps only the
   remaining causes.
 
+- A USB transport (`transports.usb`) over Android Open Accessory links: two
+  nodes joined by a USB cable form a link with nothing else to configure.
+  One side is USB host and switches the other into accessory mode; each
+  link opens with a 37-byte hello (`FUSB`, version 1, the x-only key) so
+  the node can start Noise IK, and FMP frames follow, packed into transfers
+  of up to 16 KiB. The accessory side is driven by an embedder:
+  `Node::enable_app_owned_usb` returns a `UsbAttach` that takes an opened
+  accessory descriptor, a prebuilt `UsbLink`, or (Android) a USB device the
+  app holds the host role of. The host side watches the bus on Linux and
+  macOS with `transports.usb.host: true` and the new `usb-host` Cargo
+  feature, and switches anything that looks like a phone; a phone app must
+  filter on the accessory identity `FIPS` / `fips-link`. A pulled cable
+  removes the peer, or the path, at once instead of after the link-dead
+  timeout. No package build enables `usb-host`, and the daemon has no way
+  to obtain an accessory descriptor, so a packaged `fips` with
+  `transports.usb` configured forms no link: the transport is for embedders
+  and custom builds. See `docs/reference/configuration.md` and
+  `crates/fips/src/transport/usb/README.md`.
+
 #### Node lifecycle
 
 - Transport-medium change detection, controlled by the new `node.netmon.*`

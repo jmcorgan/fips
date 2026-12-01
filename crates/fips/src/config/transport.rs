@@ -1002,6 +1002,10 @@ pub struct UsbConfig {
     /// Act as USB host: watch the bus for phones, switch them into Android
     /// Open Accessory mode and link with them. Needs a build with the
     /// `usb-host` feature. Default: false.
+    ///
+    /// Every device that looks like a phone (an MTP, PTP or adb interface)
+    /// is switched; there is no allowlist. A phone plugged in only to charge
+    /// or for adb leaves MTP mode and shows the accessory dialog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<bool>,
 
