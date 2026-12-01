@@ -40,6 +40,13 @@ INSTALL_HOLD=/var/run/fips-gateway-install-hold
 # (fips0 by default), before starting the gateway; 30, as the gateway's own
 # wait. Overridable from the environment for the init script scenarios.
 FIPS0_WAIT="${FIPS0_WAIT:-30}"
+# Left by a stop, and cleared by the next start, so a disable can tell an
+# instance that is still exiting after a stop from one that runs on.
+STOPPING=/var/run/fips-gateway-stopping
+# Seconds a disable right after a stop waits for procd's instance to exit:
+# procd kills the supervise shell 5 s after its SIGTERM, so 10 leaves a
+# margin. Overridable from the environment for the init script scenarios.
+STOP_WAIT="${STOP_WAIT:-10}"
 
 # Global-scope IPv6 prefix assigned to the LAN (see lan_iface) so
 # Android/Chrome clients believe they have full IPv6 and actually send AAAA
@@ -58,9 +65,9 @@ FIPS0_WAIT="${FIPS0_WAIT:-30}"
 # is enabled: changing it reloads the network, which on OpenWrt 25.12 recreates
 # br-lan and drops the LAN for a few seconds. Turning the gateway off deletes
 # it: disable (below), a stop of a disabled service (stop_service), a start
-# with the gateway turned off in fips.yaml, and a start without
-# gateway.global_prefix. Package removal's prerm runs stop, then disable, which
-# on OpenWrt 23.05.6 left the prefix; see disable.
+# with the gateway turned off in fips.yaml, a start without
+# gateway.global_prefix, and package removal, whose prerm runs stop and then
+# disable.
 GLOBAL_PREFIX="2001:2:f1b5::1/64"
 # Seconds a start waits after deleting the prefix, before it restarts odhcpd.
 # odhcpd withdraws a removed prefix in the RAs that follow, and a restart loses
@@ -76,6 +83,8 @@ PREFIX_WAIT=15
 RA_SAVED=/etc/fips/gateway-ra-default.saved
 
 start_service() {
+	rm -f "$STOPPING"
+
 	# OpenWrt's generic postinst enables and starts every init script a
 	# package ships. A package built from the SDK feed Makefile runs it, and
 	# its preinst leaves this hold unless the gateway was enabled, so that
@@ -138,6 +147,10 @@ start_service() {
 }
 
 stop_service() {
+	# For disable: until the next start, a running instance is one that is
+	# exiting. Only for the stop action itself, as below.
+	[ "${action:-}" = stop ] && touch "$STOPPING" 2>/dev/null
+
 	# Restore dnsmasq .fips forwarding back to the daemon.
 	dns_locked dnsmasq_swap_fips_upstream "$DAEMON_DNS_PORT"
 
@@ -163,9 +176,14 @@ stop_service() {
 # Disabling also turns the gateway off, so the LAN prefix is deleted too,
 # except in an image build (IPKG_INSTROOT names the image's root, and the
 # build host's uci must not be touched) and while procd still runs the
-# gateway, which must keep its prefix; its stop deletes it then. A disable
-# straight after a stop seems to land here too, with the gateway still exiting:
-# on OpenWrt 23.05.6 the prefix stayed, as no further stop comes.
+# gateway, which must keep its prefix; its stop deletes it then.
+#
+# procd goes on showing the instance for a moment after a stop, while it
+# exits, so a disable straight after a stop (the two typed on one line, or
+# the prerm on package removal) would take it for a running gateway and
+# leave the prefix with no stop to come. After a stop it waits up to
+# $STOP_WAIT seconds for the instance to go, and then deletes the prefix
+# whether or not it has.
 # shellcheck disable=SC2154 # rc.common sets initscript before sourcing this
 disable() {
 	name="$(basename "${initscript}")"
@@ -173,8 +191,21 @@ disable() {
 	rm -f "$IPKG_INSTROOT"/etc/rc.d/K??"$name"
 
 	[ -n "${IPKG_INSTROOT:-}" ] && return 0
-	procd_running "$name" && return 0
+	if procd_running "$name"; then
+		[ -e "$STOPPING" ] || return 0
+		exit_wait "$name"
+	fi
 	prefix_remove
+	return 0
+}
+
+# Wait up to $STOP_WAIT seconds for procd's instance of service $1 to exit.
+exit_wait() {
+	local waited=0
+	while procd_running "$1" && [ "$waited" -lt "$STOP_WAIT" ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
 	return 0
 }
 

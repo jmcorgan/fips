@@ -678,12 +678,43 @@ impl ReceiveErrorBackoff {
     }
 }
 
+/// Bytes of receive buffer per datagram on the wildcard listen socket: the
+/// local MTU and 100 bytes of headroom for a peer configured a little larger.
+pub(crate) fn recv_buffer_len(mtu: u16) -> usize {
+    mtu as usize + 100
+}
+
+/// Drop a datagram the kernel cut short to fit its receive buffer.
+///
+/// Its AEAD check would fail, and the decrypt-failure path keeps no trace of
+/// why. Counted in `recv_truncated` instead of as a receive. Returns whether
+/// the datagram was dropped, so the caller skips it.
+pub(crate) fn drop_truncated(
+    truncated: bool,
+    stats: &UdpStats,
+    transport_id: TransportId,
+    remote_addr: &dyn std::fmt::Display,
+    len: usize,
+) -> bool {
+    if truncated {
+        stats.record_truncated();
+        debug!(
+            transport_id = %transport_id,
+            remote_addr = %remote_addr,
+            bytes = len,
+            "Dropping a UDP datagram larger than the receive buffer"
+        );
+    }
+    truncated
+}
+
 /// UDP receive loop - runs as a spawned task.
 ///
 /// Drains the kernel UDP queue in 32-packet bursts via `recvmmsg` (Linux) or
 /// `recvmsg_x` (macOS) to amortise the per-syscall + per-task-wakeup overhead.
 /// Other unix targets and Windows fall through to single-packet `recv_from`.
-/// Either way every datagram is forwarded to `packet_tx` in arrival order.
+/// Either way every datagram is forwarded to `packet_tx` in arrival order,
+/// except one too large for its buffer, which is dropped and counted.
 async fn udp_receive_loop(
     socket: AsyncUdpSocket,
     transport_id: TransportId,
@@ -698,13 +729,14 @@ async fn udp_receive_loop(
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         const BATCH: usize = 32;
-        let buf_size = mtu as usize + 100;
+        let buf_size = recv_buffer_len(mtu);
         // One Vec per recvmmsg / recvmsg_x slot. When a packet lands, move the
         // filled buffer directly into ReceivedPacket and install a fresh empty
         // buffer for the next syscall, avoiding a per-packet memcpy.
         let mut backing: Vec<Vec<u8>> = (0..BATCH).map(|_| vec![0u8; buf_size]).collect();
         let mut addrs: [Option<std::net::SocketAddr>; BATCH] = std::array::from_fn(|_| None);
         let mut lens: [usize; BATCH] = [0; BATCH];
+        let mut truncated: [bool; BATCH] = [false; BATCH];
 
         loop {
             // Build mutable slice references for the syscall layer.
@@ -715,7 +747,10 @@ async fn udp_receive_loop(
                 std::array::from_fn(|_| iter.next().unwrap().as_mut_slice())
             };
 
-            match socket.recv_batch(&mut bufs, &mut addrs, &mut lens).await {
+            match socket
+                .recv_batch(&mut bufs, &mut addrs, &mut lens, &mut truncated)
+                .await
+            {
                 Ok((count, kernel_drops)) => {
                     error_backoff.reset();
                     stats.set_kernel_drops(kernel_drops as u64);
@@ -724,6 +759,9 @@ async fn udp_receive_loop(
                         let Some(remote_addr) = addrs[i] else {
                             continue;
                         };
+                        if drop_truncated(truncated[i], &stats, transport_id, &remote_addr, len) {
+                            continue;
+                        }
                         stats.record_recv(len);
 
                         // Peek before swap — punch probes / acks are
@@ -781,14 +819,17 @@ async fn udp_receive_loop(
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let mut buf = vec![0u8; mtu as usize + 100];
+        let mut buf = vec![0u8; recv_buffer_len(mtu)];
 
         loop {
             match socket.recv_from(&mut buf).await {
-                Ok((len, remote_addr, kernel_drops)) => {
+                Ok((len, remote_addr, kernel_drops, truncated)) => {
                     error_backoff.reset();
-                    stats.record_recv(len);
                     stats.set_kernel_drops(kernel_drops as u64);
+                    if drop_truncated(truncated, &stats, transport_id, &remote_addr, len) {
+                        continue;
+                    }
+                    stats.record_recv(len);
 
                     if classify(classifier, &buf[..len]) == DatagramClass::Discard {
                         trace!(

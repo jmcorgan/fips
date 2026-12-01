@@ -125,6 +125,7 @@ impl Node {
             recv_buf,
             send_buf,
             interface,
+            mtu,
             packet_tx,
             stats,
             classifier,
@@ -147,12 +148,14 @@ impl Node {
             let send_buf = udp.send_buf_size();
             let interface = udp.interface().map(str::to_string);
             let tx = udp.clone_packet_tx();
+            let mtu = crate::transport::Transport::mtu(udp);
             (
                 peer_sa,
                 local,
                 recv_buf,
                 send_buf,
                 interface,
+                mtu,
                 tx,
                 udp.stats().clone(),
                 udp.classifier(),
@@ -183,6 +186,7 @@ impl Node {
             socket.clone(),
             transport_id,
             peer_socket_addr,
+            mtu,
             packet_tx,
             stats,
             classifier,

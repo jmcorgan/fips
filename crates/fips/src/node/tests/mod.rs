@@ -60,6 +60,7 @@ mod mmp_chartests;
 mod msg2_refused_reads;
 mod multi_path;
 mod multi_path_handshake;
+mod nested_signal;
 mod netmon;
 mod npub_spelling;
 mod path_accept;
@@ -92,6 +93,7 @@ mod rx_stall;
 mod second_path_msg1;
 mod send_report;
 mod session;
+mod session_admission;
 mod session_peer_coords;
 mod settle;
 mod short_plaintext;
@@ -107,7 +109,9 @@ pub(in crate::node) mod survivors;
 mod task_wait;
 mod tcp;
 mod traffic_diag;
+mod tree_distance_json;
 mod tree_gate;
+mod tree_mtu;
 mod tree_send_failure;
 #[cfg(target_os = "linux")]
 mod tun_warning;
@@ -222,6 +226,7 @@ pub(super) fn install_connected_udp(
         socket.clone(),
         transport_id,
         peer_sa,
+        1357,
         packet_tx,
         std::sync::Arc::new(crate::transport::udp::UdpStats::new()),
         None,

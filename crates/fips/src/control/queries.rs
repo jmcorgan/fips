@@ -656,6 +656,16 @@ pub(crate) fn show_links_from_handle(handle: &super::read_handle::ControlReadHan
     json!({ "links": links })
 }
 
+/// A tree distance for the control socket: `null` across roots, where
+/// `distance_to` answers `usize::MAX`, which an `i64` JSON reader refuses.
+fn tree_distance(distance: usize) -> Value {
+    if distance == usize::MAX {
+        Value::Null
+    } else {
+        json!(distance)
+    }
+}
+
 /// `show_tree` — Spanning tree state.
 pub fn show_tree(node: &Node) -> Value {
     let tree = node.tree_state();
@@ -686,7 +696,7 @@ pub fn show_tree(node: &Node) -> Value {
                 peer_json["depth"] = json!(coords.depth());
                 peer_json["root"] = json!(hex::encode(coords.root_id().as_bytes()));
                 peer_json["coords"] = json!(coord_path);
-                peer_json["distance_to_us"] = json!(my_coords.distance_to(coords));
+                peer_json["distance_to_us"] = tree_distance(my_coords.distance_to(coords));
             }
             peer_json
         })
@@ -748,7 +758,7 @@ pub(crate) fn show_tree_from_handle(handle: &super::read_handle::ControlReadHand
                 peer_json["depth"] = json!(coords.depth);
                 peer_json["root"] = json!(hex::encode(coords.root.as_bytes()));
                 peer_json["coords"] = json!(coord_path);
-                peer_json["distance_to_us"] = json!(coords.distance_to_us);
+                peer_json["distance_to_us"] = tree_distance(coords.distance_to_us);
             }
             peer_json
         })

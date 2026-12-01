@@ -14,7 +14,9 @@
 //! socket feeds), and exit cleanly when the parent signals shutdown
 //! via a self-pipe. Each datagram is counted in the transport's
 //! `UdpStats`, as the wildcard socket counts its own, so the transport's
-//! receive counters cover every datagram it receives.
+//! receive counters cover every datagram it receives. Buffers are sized
+//! from the transport's MTU, and a datagram the kernel still cut short is
+//! dropped and counted in `recv_truncated`, as on the wildcard socket.
 //!
 //! Future: when the full data-plane shard lands, this per-peer thread
 //! becomes a `epoll_wait` arm inside the shard's event loop instead
@@ -23,7 +25,7 @@
 
 use super::socket::ConnectedPeerSocket;
 use crate::transport::udp::classify::classify;
-use crate::transport::udp::{Classifier, DatagramClass, UdpStats};
+use crate::transport::udp::{Classifier, DatagramClass, UdpStats, drop_truncated, recv_buffer_len};
 use crate::transport::{PacketTx, ReceivedPacket};
 use fips_core::transport::{TransportAddr, TransportId};
 use std::io;
@@ -59,11 +61,13 @@ impl PeerRecvDrain {
     /// the stop pipe fires; the thread exits; its `Arc` releases.
     /// If the parent also releases its `Arc`, the socket's `Drop`
     /// closes the kernel fd. `stats` is the owning UDP transport's, so
-    /// datagrams read here are counted with the rest of its traffic.
+    /// datagrams read here are counted with the rest of its traffic, and
+    /// `mtu` is its MTU, which sizes the receive buffers.
     pub fn spawn(
         socket: Arc<ConnectedPeerSocket>,
         transport_id: TransportId,
         peer_addr: SocketAddr,
+        mtu: u16,
         packet_tx: PacketTx,
         stats: Arc<UdpStats>,
         classifier: Option<Classifier>,
@@ -83,6 +87,7 @@ impl PeerRecvDrain {
                     socket_clone,
                     transport_id,
                     peer_addr,
+                    buffer_len(mtu),
                     packet_tx,
                     stats,
                     classifier,
@@ -149,12 +154,21 @@ struct StopSignal {
     flag: Arc<AtomicBool>,
 }
 
+/// Bytes of receive buffer per datagram for a transport with this MTU: what
+/// the wildcard listen socket allows, and at least 1600, which covers a
+/// peer configured somewhat above the 1357-byte default.
+fn buffer_len(mtu: u16) -> usize {
+    recv_buffer_len(mtu).max(1600)
+}
+
 /// The drain thread's main loop. Runs until `stop` is set + the
 /// stop-pipe is written to (Drop does both in order).
+#[allow(clippy::too_many_arguments)]
 fn drain_loop(
     socket: Arc<ConnectedPeerSocket>,
     transport_id: TransportId,
     peer_addr: SocketAddr,
+    buf_len: usize,
     packet_tx: PacketTx,
     stats: Arc<UdpStats>,
     classifier: Option<Classifier>,
@@ -172,9 +186,9 @@ fn drain_loop(
     );
 
     const BATCH: usize = 32;
-    const BUF_SIZE: usize = 1600; // covers any practical FIPS MTU.
-    let mut backing: Vec<Vec<u8>> = (0..BATCH).map(|_| vec![0u8; BUF_SIZE]).collect();
+    let mut backing: Vec<Vec<u8>> = (0..BATCH).map(|_| vec![0u8; buf_len]).collect();
     let mut lens: [usize; BATCH] = [0; BATCH];
+    let mut truncated: [bool; BATCH] = [false; BATCH];
     let packet_addr = TransportAddr::from_socket_addr(peer_addr);
 
     loop {
@@ -240,7 +254,7 @@ fn drain_loop(
         }
 
         // Drain whatever is currently queued in the kernel.
-        let n = drain_packets(socket_fd, &mut backing, &mut lens);
+        let n = drain_packets(socket_fd, &mut backing, &mut lens, &mut truncated);
         let count = match n {
             Ok(c) => c,
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
@@ -253,6 +267,9 @@ fn drain_loop(
         for i in 0..count {
             let len = lens[i];
             if len == 0 {
+                continue;
+            }
+            if drop_truncated(truncated[i], &stats, transport_id, &peer_addr, len) {
                 continue;
             }
             stats.record_recv(len);
@@ -270,7 +287,7 @@ fn drain_loop(
             // Move the filled buffer out, refill the slot with a
             // fresh one. Same zero-copy pattern the wildcard listen
             // socket uses (see `transport/udp/mod.rs::run_receive_loop`).
-            let mut data = std::mem::replace(&mut backing[i], vec![0u8; BUF_SIZE]);
+            let mut data = std::mem::replace(&mut backing[i], vec![0u8; buf_len]);
             data.truncate(len);
             let packet = ReceivedPacket::new(transport_id, packet_addr.clone(), data);
             // Drain runs on a std::thread, packet_tx is tokio::mpsc::Sender;
@@ -366,25 +383,45 @@ fn set_nonblocking_cloexec(fd: RawFd) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn drain_packets(fd: RawFd, backing: &mut [Vec<u8>], lens: &mut [usize]) -> io::Result<usize> {
-    recvmmsg_drain(fd, backing, lens)
+fn drain_packets(
+    fd: RawFd,
+    backing: &mut [Vec<u8>],
+    lens: &mut [usize],
+    truncated: &mut [bool],
+) -> io::Result<usize> {
+    recvmmsg_drain(fd, backing, lens, truncated)
 }
 
 #[cfg(target_os = "macos")]
-fn drain_packets(fd: RawFd, backing: &mut [Vec<u8>], lens: &mut [usize]) -> io::Result<usize> {
-    crate::transport::udp::io::recvmsg_x_drain(fd, backing, lens)
+fn drain_packets(
+    fd: RawFd,
+    backing: &mut [Vec<u8>],
+    lens: &mut [usize],
+    truncated: &mut [bool],
+) -> io::Result<usize> {
+    crate::transport::udp::io::recvmsg_x_drain(fd, backing, lens, truncated)
 }
 
 /// One-shot `recvmmsg(2)` on a non-blocking fd. Returns the number of
-/// datagrams received (0 on no data ready). Same minimal-overhead
+/// datagrams received (0 on no data ready), and sets `truncated` for a slot
+/// whose datagram did not fit its buffer. Same minimal-overhead
 /// shape as the wildcard listen socket's `recv_batch` helper but
 /// without the kernel-drop counter cmsg (the listen socket samples
 /// that for the congestion detector; per-peer sockets share the
 /// kernel-wide UDP socket-buffer accounting already).
 #[cfg(target_os = "linux")]
-fn recvmmsg_drain(fd: RawFd, backing: &mut [Vec<u8>], lens: &mut [usize]) -> io::Result<usize> {
+fn recvmmsg_drain(
+    fd: RawFd,
+    backing: &mut [Vec<u8>],
+    lens: &mut [usize],
+    truncated: &mut [bool],
+) -> io::Result<usize> {
     const BATCH: usize = 32;
-    let n = backing.len().min(lens.len()).min(BATCH);
+    let n = backing
+        .len()
+        .min(lens.len())
+        .min(truncated.len())
+        .min(BATCH);
     if n == 0 {
         return Ok(0);
     }
@@ -421,6 +458,7 @@ fn recvmmsg_drain(fd: RawFd, backing: &mut [Vec<u8>], lens: &mut [usize]) -> io:
     let count = r as usize;
     for i in 0..count {
         lens[i] = msgs[i].msg_len as usize;
+        truncated[i] = msgs[i].msg_hdr.msg_flags & libc::MSG_TRUNC != 0;
     }
     Ok(count)
 }
@@ -456,6 +494,7 @@ mod tests {
 
         let mut backing: Vec<Vec<u8>> = (0..PACKETS).map(|_| vec![0u8; 64]).collect();
         let mut lens = [0usize; PACKETS];
+        let mut truncated = [false; PACKETS];
         let deadline = std::time::Instant::now() + Duration::from_secs(1);
         let mut count = 0;
         while count < PACKETS {
@@ -463,6 +502,7 @@ mod tests {
                 receiver.as_raw_fd(),
                 &mut backing[count..],
                 &mut lens[count..],
+                &mut truncated[count..],
             ) {
                 Ok(received) => count += received,
                 Err(error)
@@ -544,6 +584,7 @@ mod tests {
             socket.clone(),
             transport_id,
             peer_addr,
+            1357,
             tx,
             stats.clone(),
             None,
@@ -592,6 +633,7 @@ mod tests {
             socket.clone(),
             TransportId::new(42),
             peer_addr,
+            1357,
             tx,
             stats.clone(),
             None,

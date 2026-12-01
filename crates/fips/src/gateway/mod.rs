@@ -6,6 +6,7 @@
 pub mod conntrack;
 pub mod control;
 pub mod dns;
+pub mod events;
 pub mod nat;
 pub mod net;
 pub mod pool;

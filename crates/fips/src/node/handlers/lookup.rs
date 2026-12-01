@@ -846,7 +846,7 @@ impl Node {
     ///
     /// Called periodically from the tick handler. The lookup state machine
     /// runs through `node.lookup.attempt_timeouts_secs` (default
-    /// `[1, 2, 4, 8]`): each entry is the deadline for one attempt. When the
+    /// `[3, 3, 3, 6]`): each entry is the deadline for one attempt. When the
     /// current attempt's deadline elapses:
     /// - If more entries remain: send the next attempt with a fresh
     ///   `request_id`.

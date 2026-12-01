@@ -193,6 +193,56 @@ async fn matched_scope_peers_observe_each_other() {
     assert_eq!(observed_a.addr.port(), 61101);
 }
 
+/// A browse-only instance sees an advertising peer on the same service type
+/// and scope, and is not seen by it: it registers no advert.
+///
+/// Ignored by default for the reason `matched_scope_peers_observe_each_other`
+/// is: two `ServiceDaemon` instances in one process rely on multicast
+/// loopback, which varies across platforms. Run it with `--ignored` where
+/// that works.
+#[ignore = "two mDNS daemons in one process depend on the host's multicast loopback; run on a host where it works"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browse_only_instance_sees_an_advertising_peer_and_is_not_seen() {
+    let identity_a = Identity::generate();
+    let identity_b = Identity::generate();
+
+    let service = isolated_service_type("browse-only");
+
+    let lan_a = LanRendezvous::browse_only(
+        &identity_a,
+        Some("scope-shared".to_string()),
+        AdvertFamilies::BOTH,
+        config_for(service.clone()),
+    )
+    .await
+    .expect("start a");
+    let lan_b = LanRendezvous::start(
+        &identity_b,
+        Some("scope-shared".to_string()),
+        61302,
+        config_for(service.clone()),
+    )
+    .await
+    .expect("start b");
+    assert_eq!(lan_a.advertised_port(), None);
+    assert_eq!(lan_b.advertised_port(), Some(61302));
+
+    let observed_b =
+        wait_for_peer(&lan_a, identity_b.npub().as_str(), Duration::from_secs(10)).await;
+    let observed_a =
+        wait_for_peer(&lan_b, identity_a.npub().as_str(), Duration::from_secs(3)).await;
+
+    lan_a.shutdown().await;
+    lan_b.shutdown().await;
+
+    let observed_b = observed_b.expect("a browse-only instance must see the advertising peer");
+    assert_eq!(observed_b.addr.port(), 61302);
+    assert!(
+        observed_a.is_none(),
+        "a browse-only instance must not be advertised"
+    );
+}
+
 /// Different scopes on the same service type must be filtered out by
 /// the browser — peer in scope X does not surface to a browser in
 /// scope Y, even if both adverts arrive on the same multicast group.

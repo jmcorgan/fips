@@ -267,6 +267,16 @@ dig @<gateway-lan-addr> hostname.fips AAAA
 If this hangs, the LAN-side firewall is blocking DNS, or the LAN
 route to the gateway is missing.
 
+**Step 4.** If the daemon answers but the gateway gives `SERVFAIL` for
+new names only, check the gateway log for `Failed to add NAT rules`.
+The gateway answers a new name only once its NAT rules are in place,
+so while the kernel refuses the rebuild every new name gets `SERVFAIL`
+until a retry, every ten seconds, succeeds. It also waits for the new
+name's proxy NDP entry. If no NAT error is logged but a burst of new
+names gets `SERVFAIL` and a repeat query answers, time
+`ip -6 neigh add proxy`: the gateway runs at most eight at once and
+waits 2 s.
+
 ### Ping works but TCP does not
 
 Symptom: `ping6 <virtual-ip>` succeeds from a LAN client, but TCP

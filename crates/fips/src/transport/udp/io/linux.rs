@@ -56,8 +56,10 @@ pub(super) fn parse_drops(msg: &libc::msghdr) -> u32 {
 /// Receive up to `BATCH_SIZE` datagrams in a single `recvmmsg` syscall.
 ///
 /// Returns `(count, kernel_drops)`. Caller pre-sizes `bufs` (each must be
-/// at least the configured MTU) and the matching `addrs` / `lens` slices;
-/// on return, slots `[0..count)` are valid.
+/// at least the configured MTU) and the matching `addrs` / `lens` /
+/// `truncated` slices; on return, slots `[0..count)` are valid. A slot whose
+/// datagram did not fit its buffer has `truncated` set, and its bytes are
+/// only the part that fit.
 ///
 /// `kernel_drops` is the `SO_RXQ_OVFL` cumulative counter sampled from the
 /// cmsg chain of the FIRST datagram in the batch. The counter is monotonic
@@ -70,8 +72,14 @@ pub(super) fn recv_batch(
     bufs: &mut [&mut [u8]],
     addrs: &mut [Option<SocketAddr>],
     lens: &mut [usize],
+    truncated: &mut [bool],
 ) -> io::Result<(usize, u32)> {
-    let n = bufs.len().min(addrs.len()).min(lens.len()).min(BATCH_SIZE);
+    let n = bufs
+        .len()
+        .min(addrs.len())
+        .min(lens.len())
+        .min(truncated.len())
+        .min(BATCH_SIZE);
     if n == 0 {
         return Ok((0, 0));
     }
@@ -117,6 +125,7 @@ pub(super) fn recv_batch(
     let count = r as usize;
     for i in 0..count {
         lens[i] = msgs[i].msg_len as usize;
+        truncated[i] = msgs[i].msg_hdr.msg_flags & libc::MSG_TRUNC != 0;
         addrs[i] = sockaddr_to_socket_addr(&storages[i]).ok();
     }
 

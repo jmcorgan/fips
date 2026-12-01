@@ -21,14 +21,20 @@
 //! silent under `-D warnings`; the assertions below are what makes the
 //! difference between binding it and dropping it observable.
 //!
-//! The tests at the end check that datagrams the node receives through a
+//! The tests after those check that datagrams the node receives through a
 //! connected socket's drain, and sends through the encrypt workers on
 //! either kind of socket, are counted once in the UDP transport's stats,
 //! and that the encrypt-worker path refuses a frame over the UDP MTU as the
 //! inline path does. One checks that a connected socket's drain applies
-//! the datagram classifier registered with its UDP transport. The last
+//! the datagram classifier registered with its UDP transport. Another
 //! checks that a won crossed handshake, which starts the link's path
 //! machine again, keeps the active path's socket.
+//!
+//! The last ones check the receive side against the configured MTU: a
+//! connected socket's drain reads a frame as long as `udp.mtu` allows whole,
+//! and at least 1600 bytes at a smaller MTU, and on both the drain and the
+//! wildcard listen socket a datagram too long for its buffer is dropped and
+//! counted in `recv_truncated` rather than handed to FMP cut short.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::crossed_dial::{Crossed, Dial, cross_dials, hand};
@@ -1057,4 +1063,160 @@ async fn the_inline_and_worker_paths_both_reset_the_count_on_a_frame_too_short_f
             "a {len}-byte plaintext was attributed to the path as a frame"
         );
     }
+}
+
+/// A promoted peer on a real loopback UDP transport with the given MTU,
+/// and a plain socket standing in for the peer. With `connected` set, the
+/// node's own tick activation installs the peer's connected socket, so the
+/// peer's datagrams are read by its drain thread rather than by the wildcard
+/// listen socket. Returns the node, the peer's address, the transport's local
+/// address and stats, the packet channel it feeds, and the peer's socket.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn udp_peer_with_mtu(
+    mtu: u16,
+    connected: bool,
+) -> (
+    Node,
+    NodeAddr,
+    std::net::SocketAddr,
+    std::sync::Arc<crate::transport::udp::UdpStats>,
+    crate::transport::PacketRx,
+    std::net::UdpSocket,
+) {
+    use crate::config::UdpConfig;
+    use crate::transport::udp::UdpTransport;
+
+    let transport_id = TransportId::new(1);
+    let (mut node, node_addr, _, _) = promoted_peer_with_the_far_side_session(transport_id);
+    let (tx, rx) = packet_channel(64);
+    let udp_cfg = UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        mtu: Some(mtu),
+        ..Default::default()
+    };
+    let mut udp = UdpTransport::new(transport_id, None, udp_cfg, tx);
+    udp.start_async().await.unwrap();
+    let local = udp.local_addr().unwrap();
+    let stats = udp.stats().clone();
+    node.transports
+        .insert(transport_id, TransportHandle::Udp(udp));
+
+    let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    node.get_peer_mut(&node_addr).unwrap().set_current_addr(
+        transport_id,
+        TransportAddr::from_string(&remote.local_addr().unwrap().to_string()),
+    );
+    if connected {
+        node.activate_connected_udp_sessions().await;
+        assert!(
+            node.get_peer(&node_addr).unwrap().connected_udp().is_some(),
+            "precondition: the tick activation installed a connected socket"
+        );
+    }
+    (node, node_addr, local, stats, rx, remote)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn stop_udp_peer(mut node: Node, node_addr: NodeAddr) {
+    node.clear_connected_udp_for_peer(&node_addr);
+    for (_, t) in node.transports.iter_mut() {
+        t.stop().await.ok();
+    }
+}
+
+/// Every datagram the transport delivers within `wait`, as lengths.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn delivered_lengths(rx: &mut crate::transport::PacketRx, wait: Duration) -> Vec<usize> {
+    let mut lens = Vec::new();
+    while let Ok(Some(packet)) = tokio::time::timeout(wait, rx.recv()).await {
+        lens.push(packet.data.len());
+    }
+    lens
+}
+
+/// With `udp.mtu` above 1600 on both ends, a frame over 1600 bytes from an
+/// established peer arrives whole once the peer's connected socket is
+/// installed, as it does on the wildcard listen socket before that.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_2000_byte_frame_on_a_peers_connected_socket_arrives_whole_with_a_2100_byte_udp_mtu() {
+    let (node, node_addr, local, _stats, mut rx, remote) = udp_peer_with_mtu(2100, true).await;
+
+    let frame: Vec<u8> = (0..2000u32).map(|i| i as u8).collect();
+    remote.send_to(&frame, local).unwrap();
+    let packet = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("the frame was not delivered")
+        .expect("packet channel closed");
+    assert_eq!(
+        packet.data.len(),
+        frame.len(),
+        "the connected socket's drain cut the frame short"
+    );
+    assert_eq!(packet.data, frame);
+    stop_udp_peer(node, node_addr).await;
+}
+
+/// At the default `udp.mtu` the connected drain still reads a 1600-byte frame
+/// whole, as it did before its buffers were sized from the MTU: a peer
+/// configured somewhat larger than this node loses nothing once its connected
+/// socket is installed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_1600_byte_frame_on_a_peers_connected_socket_arrives_whole_at_the_default_udp_mtu() {
+    let (node, node_addr, local, stats, mut rx, remote) = udp_peer_with_mtu(1357, true).await;
+
+    let frame: Vec<u8> = (0..1600u32).map(|i| i as u8).collect();
+    remote.send_to(&frame, local).unwrap();
+    let packet = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("the frame was not delivered")
+        .expect("packet channel closed");
+    assert_eq!(packet.data, frame, "the frame arrives whole");
+    let counted = stats.snapshot();
+    assert_eq!(counted.recv_truncated, 0, "nothing was cut");
+    assert_eq!(counted.packets_recv, 1);
+    stop_udp_peer(node, node_addr).await;
+}
+
+/// A datagram longer than the connected drain's buffer is not handed on cut
+/// short: it would fail its AEAD check and vanish with nothing to say why.
+/// It is counted as truncated instead, and not as a receive.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_datagram_longer_than_the_connected_drains_buffer_is_dropped_and_counted_as_truncated() {
+    let (node, node_addr, local, stats, mut rx, remote) = udp_peer_with_mtu(1357, true).await;
+
+    remote.send_to(&[0x5A; 9000], local).unwrap();
+    remote.send_to(&[0xA5; 100], local).unwrap();
+    assert_eq!(
+        delivered_lengths(&mut rx, Duration::from_millis(500)).await,
+        vec![100],
+        "only the datagram that fit may be delivered"
+    );
+    let counted = stats.snapshot();
+    assert_eq!(counted.recv_truncated, 1, "the dropped datagram is counted");
+    assert_eq!(counted.packets_recv, 1, "and is not counted as a receive");
+    stop_udp_peer(node, node_addr).await;
+}
+
+/// The same on the wildcard listen socket, whose buffers are sized from the
+/// local MTU, for a peer configured with a larger MTU. A datagram of exactly
+/// the buffer's length still arrives.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_datagram_longer_than_the_listen_sockets_buffer_is_dropped_and_counted_as_truncated() {
+    let (node, node_addr, local, stats, mut rx, remote) = udp_peer_with_mtu(1357, false).await;
+
+    remote.send_to(&[0x5A; 1357 + 100 + 1], local).unwrap();
+    remote.send_to(&[0xA5; 1357 + 100], local).unwrap();
+    assert_eq!(
+        delivered_lengths(&mut rx, Duration::from_millis(500)).await,
+        vec![1357 + 100],
+        "only the datagram that fit may be delivered"
+    );
+    let counted = stats.snapshot();
+    assert_eq!(counted.recv_truncated, 1, "the dropped datagram is counted");
+    assert_eq!(counted.packets_recv, 1, "and is not counted as a receive");
+    stop_udp_peer(node, node_addr).await;
 }

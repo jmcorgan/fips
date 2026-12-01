@@ -411,11 +411,11 @@ the current coordinates of a mesh address the node already knows.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `node.lookup.ttl` | u8 | `64` | Hop limit for LookupRequest forwarding |
-| `node.lookup.attempt_timeouts_secs` | array&lt;u64&gt; | `[1, 2, 4, 8]` | Per-attempt timeouts. Each entry is the deadline for one `LookupRequest` before sending the next attempt with a fresh `request_id`. Length determines total attempt count; default gives 4 attempts and a 15s total budget. An empty list runs as the default, and entries beyond the 255th are dropped, each with a warning |
+| `node.lookup.attempt_timeouts_secs` | array&lt;u64&gt; | `[3, 3, 3, 6]` | Per-attempt timeouts. Each entry is the deadline for one `LookupRequest` before sending the next attempt with a fresh `request_id`. Length determines total attempt count; default gives 4 attempts and a 15s total budget. An empty list runs as the default, and entries beyond the 255th are dropped, each with a warning. Every entry but the last should be at least one second longer than the transits' `forward_min_interval_secs`, or a transit that forwarded one attempt may drop the next; the default is sized for the shipped 2s interval, and the node warns at startup when an entry before the last is not longer than its own `forward_min_interval_secs` |
 | `node.lookup.recent_expiry_secs` | u64 | `10` | Dedup cache expiry for recent request IDs |
 | `node.lookup.backoff_base_secs` | u64 | `0` | Optional post-failure suppression base in seconds; doubles per consecutive failure. `0` disables (default); the per-attempt sequence is the only retry pacing |
 | `node.lookup.backoff_max_secs` | u64 | `0` | Cap on optional post-failure backoff |
-| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer |
+| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer. Raising it above the retry timeouts lets a transit drop lookup retries; see `attempt_timeouts_secs` |
 
 ### Peer Rendezvous (`node.rendezvous.*`)
 
@@ -513,7 +513,10 @@ by an mDNS reflector is not dialled. New LAN dials are paced: at most 8
 handshakes to unconfigured LAN peers are in flight at once, and at most
 2 to any one address.
 LAN discovery requires an active UDP transport (peers dial the
-advertised UDP port to begin the handshake).
+advertised UDP port to begin the handshake). The advertised port is that of
+the lowest-id UDP transport that accepts inbound handshakes. A node whose UDP
+transports are all `outbound_only` or `accept_connections: false` advertises
+nothing, but still browses for LAN peers and dials the ones it finds.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -868,7 +871,7 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). |
-| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet |
+| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other |
 | `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value, and the daemon warns when clamped. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
 | `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value, and the daemon warns when clamped. |
 | `transports.udp.advertise_on_nostr` | bool | `false` | Include this UDP transport in Nostr endpoint adverts. Implicitly forced false when `outbound_only: true`. |
@@ -1351,20 +1354,22 @@ Non-`.fips` queries are answered with `REFUSED`.
 | `gateway.dns.upstream` | string | `"[::1]:5354"` | Upstream FIPS daemon resolver. **Must match the daemon's `dns.bind_addr` and `dns.port`.** Defaults match the daemon defaults (`::1:5354`). A v4 upstream (`"127.0.0.1:5354"`) cannot reach a daemon bound on `[::1]:5354` — Linux IPv6 sockets bound to explicit `::1` do not accept v4-mapped traffic. If you change the daemon's `dns.bind_addr`, update this field accordingly. |
 | `gateway.dns.ttl` | u32 | `60` | TTL in seconds on AAAA responses returned to LAN clients. Smaller values let the gateway recycle pool addresses faster; larger values reduce LAN-side query traffic. A name that has never carried traffic is answered with at most the time left until TTL after its creation, and lives TTL plus `pool_grace_period` from creation however often it is queried; a name that has carried traffic is answered with the full TTL and refreshed by each query. Values above 2147483647 are treated as 2147483647. |
 
-### Conntrack (`gateway.conntrack.*`)
+### Conntrack (`gateway.conntrack.*`, deprecated)
 
-Linux conntrack timeout overrides for the gateway's NAT table. These
-adjust the kernel-default timeouts for NAT sessions installed by the
-gateway. All values are in seconds; omit any field to inherit the
-gateway's built-in default (which itself usually matches the kernel
-default for that protocol).
+These keys have no effect. The gateway reads them but has never applied
+them: it sets no conntrack timeout, so the host's own timeouts (the
+`net.netfilter.nf_conntrack_*_timeout*` sysctls) govern the gateway's NAT
+sessions whatever these say. A configuration that sets them still loads,
+and the gateway warns at start, naming each key that is set. They are
+removed in 0.6.0. To change a timeout, set the host's sysctl; it applies to
+every connection the host tracks, not only the gateway's.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `gateway.conntrack.tcp_established` | u64 | `432000` | TCP established-state timeout (5 days). Long-lived TCP flows (SSH, persistent HTTP) keep their NAT mapping alive for at least this long without traffic. |
-| `gateway.conntrack.udp_timeout` | u64 | `30` | UDP unreplied timeout. Applied until reply traffic is observed in the reverse direction. |
-| `gateway.conntrack.udp_assured` | u64 | `180` | UDP assured (bidirectional) timeout. Applied once reply traffic has been observed. |
-| `gateway.conntrack.icmp_timeout` | u64 | `30` | ICMP echo / error timeout. |
+| `gateway.conntrack.tcp_established` | u64 | *(none)* | No effect. |
+| `gateway.conntrack.udp_timeout` | u64 | *(none)* | No effect. |
+| `gateway.conntrack.udp_assured` | u64 | *(none)* | No effect. |
+| `gateway.conntrack.icmp_timeout` | u64 | *(none)* | No effect. |
 
 ### Inbound Port Forwards (`gateway.port_forwards[]`)
 
@@ -1384,7 +1389,7 @@ operator recipe.
 |-----------|------|---------|-------------|
 | `gateway.port_forwards[].listen_port` | u16 | *(required)* | Port on `fips0` that mesh peers connect to. Must be non-zero. The `(listen_port, proto)` pair must be unique across the list. |
 | `gateway.port_forwards[].proto` | string | *(required)* | Transport protocol: `tcp` or `udp`. |
-| `gateway.port_forwards[].target` | string | *(required)* | LAN destination as IPv6 `[addr]:port` (e.g., `"[fd12:3456::10]:80"`). IPv4 targets are rejected at config-load time. |
+| `gateway.port_forwards[].target` | string | *(required)* | LAN destination as IPv6 `[addr]:port` (e.g., `"[fd12:3456::10]:80"`). IPv4 targets are rejected at config-load time. The gateway must route the target out of a LAN interface, not `fips0`: traffic from the mesh forwarded back into the mesh is dropped, so a mesh address never works as a target. A ULA target such as the example is inside `fd00::/8`, which the daemon routes to `fips0`, so it works only with a more specific route to it on the LAN. The gateway looks up each target's route at start and warns, naming the forward, when it leaves by `fips0`. |
 
 ### Gateway Example
 
@@ -1401,9 +1406,6 @@ gateway:
     upstream: "[::1]:5354"
     ttl: 60
   pool_grace_period: 60
-  conntrack:
-    tcp_established: 432000
-    udp_assured: 180
   port_forwards:
     - listen_port: 8080
       proto: tcp
@@ -1588,7 +1590,7 @@ node:
     identity_size: 10000
   lookup:
     ttl: 64
-    attempt_timeouts_secs: [1, 2, 4, 8]
+    attempt_timeouts_secs: [3, 3, 3, 6]
     recent_expiry_secs: 10
     backoff_base_secs: 0
     backoff_max_secs: 0

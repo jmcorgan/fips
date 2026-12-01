@@ -6392,7 +6392,7 @@ async fn make_setup_limited_pair(burst: u32, rate: f64) -> Vec<TestNode> {
 /// the link peer the limiter keys on, and its coordinate-cache warming is
 /// what gives the forged address a route, without which the ack send fails
 /// and the entry is never inserted even in unlimited code.
-async fn deliver_forged_setup_over_link(nodes: &mut [TestNode]) {
+pub(super) async fn deliver_forged_setup_over_link(nodes: &mut [TestNode]) {
     let node0_addr = *nodes[0].node.node_addr();
     let node1_addr = *nodes[1].node.node_addr();
     let forged_src = *Identity::generate().node_addr();
@@ -6544,7 +6544,7 @@ async fn test_a_drained_stranger_bucket_still_admits_a_setup_naming_an_establish
 
 /// Build a two-node routable mesh with the session table capped for a test
 /// and the setup limiter opened wide, so the cap is the only thing refusing.
-async fn make_session_capped_pair(max_sessions: usize) -> Vec<TestNode> {
+pub(super) async fn make_session_capped_pair(max_sessions: usize) -> Vec<TestNode> {
     let configs = (0..2)
         .map(|_| {
             let mut config = Config::new();

@@ -11,6 +11,25 @@ child module of its source file and can reach that file's private items.
   with `SO_BINDTODEVICE`; they need the `lo` interface and kernel 5.7 or
   later (or `CAP_NET_RAW` on an older kernel).
 
+- `unix.rs`: tests for `unix.rs`, declared from it as
+  `#[cfg(test)] #[path = "tests/unix.rs"] mod truncation_tests;`, since
+  `unix.rs` still carries an inline `mod tests` block: the
+  single-datagram `UdpRawSocket::recv_from`, the receive path on Unix
+  targets without batching (FreeBSD, Android), reports a datagram longer
+  than its buffer as truncated, and one that fills the buffer exactly as
+  whole. The receive loop drops a truncated datagram rather than hand FMP
+  a cut-short frame. Runs on every Unix target, without root, on IPv4
+  loopback.
+
+- `spill.rs`: tests for `spill.rs`: a datagram longer than its receive
+  buffer reaches the one-byte spill iovec behind it and is reported as
+  truncated from the byte count alone, without `MSG_TRUNC`, and one that
+  fills its buffer exactly is reported whole. The pure split runs
+  everywhere; the socket tests use plain `recvmsg` on any Unix target,
+  and on macOS the `darwin` submodule drives `recvmsg_x_drain` and
+  `recv_batch` through the real `recvmsg_x`, whose `msghdr_x.msg_flags`
+  never carries `MSG_TRUNC`.
+
 `mod.rs`, `unix.rs` and the files under `connected/` still carry inline
 `mod tests` blocks. Those blocks predate the rule that unit tests live in
 this directory, and this directory's tests do not move them; a test written

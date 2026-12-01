@@ -48,6 +48,7 @@ use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(target_os = "linux")]
+#[allow(deprecated)]
 pub use gateway::{ConntrackConfig, GatewayConfig, GatewayDnsConfig, PortForward, Proto};
 pub use loadlog::LoadLog;
 pub use node::{
@@ -4764,7 +4765,7 @@ node:
         assert_eq!(config.node.lookup.backoff_base_secs, 4);
         assert_eq!(config.node.lookup.backoff_max_secs, 30);
         // Unset legacy scalar leaves the new-table default intact.
-        assert_eq!(config.node.lookup.attempt_timeouts_secs, vec![1, 2, 4, 8]);
+        assert_eq!(config.node.lookup.attempt_timeouts_secs, vec![3, 3, 3, 6]);
         // The compat block is consumed by normalize.
         assert!(config.node.discovery.is_none());
     }

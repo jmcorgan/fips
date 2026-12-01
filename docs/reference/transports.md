@@ -20,6 +20,7 @@ module.
 | `send_errors` / `recv_errors` | Send/receive failures |
 | `mtu_exceeded` | Packets rejected for MTU violation |
 | `kernel_drops` | Kernel `SO_RXQ_OVFL` drop count (feeds ECN congestion detection) |
+| `recv_truncated` | Datagrams dropped because they were longer than the receive buffer (the local MTU plus 100 bytes, and at least 1600 on a peer's connected socket); not counted in `packets_recv` |
 
 ## TCP
 

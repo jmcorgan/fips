@@ -65,6 +65,9 @@ pub struct TreeState {
     /// moment and the drop, or the parent would not have been dropped.
     /// Bounded by the peer table.
     shunned: BTreeMap<NodeAddr, u64>,
+    /// Peers already warned about a TreeAnnounce their link refused as too
+    /// large, until the peering ends. Bounded by the peer table.
+    mtu_warned: BTreeSet<NodeAddr>,
 }
 
 impl TreeState {
@@ -91,6 +94,7 @@ impl TreeState {
             flap: FlapDampener::new(),
             unconfirmed: None,
             shunned: BTreeMap::new(),
+            mtu_warned: BTreeSet::new(),
         }
     }
 
@@ -177,9 +181,19 @@ impl TreeState {
         self.acks.remove(peer_id);
         self.announced.remove(peer_id);
         self.shunned.remove(peer_id);
+        self.mtu_warned.remove(peer_id);
         if self.unconfirmed.is_some_and(|(p, _)| p == *peer_id) {
             self.unconfirmed = None;
         }
+    }
+
+    /// Whether a refused-as-too-large TreeAnnounce to `peer` should be
+    /// warned about: true the first time for a peering, false after that
+    /// until `remove_peer` drops the peer. A refused send stays pending and
+    /// is retried every tick, so without this the warning would repeat every
+    /// tick.
+    pub fn warn_mtu(&mut self, peer: &NodeAddr) -> bool {
+        self.mtu_warned.insert(*peer)
     }
 
     /// The current parent, with the monotonic ms it was taken, while nothing

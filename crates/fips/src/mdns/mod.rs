@@ -174,11 +174,13 @@ impl AdvertFamilies {
     }
 }
 
-/// Running mDNS responder + browser bound to the node's UDP advert port.
+/// Running mDNS browser, with a responder bound to the node's UDP advert
+/// port unless it was started browse-only.
 pub struct LanRendezvous {
     daemon: ServiceDaemon,
     own_npub: String,
-    instance_fullname: String,
+    /// The registered advert's full name and port; `None` when browsing only.
+    advert: Option<(String, u16)>,
     events_rx: Mutex<tokio::sync::mpsc::UnboundedReceiver<LanEvent>>,
     event_pump: tokio::task::JoinHandle<()>,
 }
@@ -222,11 +224,45 @@ impl LanRendezvous {
         families: AdvertFamilies,
         config: LanRendezvousConfig,
     ) -> Result<Arc<Self>, LanRendezvousError> {
+        // A disabled config is refused as such by `launch`, ahead of the port.
+        if config.enabled && advertised_port == 0 {
+            return Err(LanRendezvousError::NoAdvertisedPort);
+        }
+        Self::launch(identity, scope, Some(advertised_port), families, config).await
+    }
+
+    /// Start the mDNS browser alone, advertising nothing, on interfaces of
+    /// `families`: those of the UDP socket the node dials from.
+    ///
+    /// For a node whose UDP bindings all refuse inbound handshakes
+    /// (`outbound_only`, or `accept_connections: false`): an advert would
+    /// name a port that refuses a stranger's first message, but the node can
+    /// still find LAN peers and dial them itself.
+    pub async fn browse_only(
+        identity: &Identity,
+        scope: Option<String>,
+        families: AdvertFamilies,
+        config: LanRendezvousConfig,
+    ) -> Result<Arc<Self>, LanRendezvousError> {
+        Self::launch(identity, scope, None, families, config).await
+    }
+
+    /// The UDP port the responder advertises; `None` when browsing only.
+    pub fn advertised_port(&self) -> Option<u16> {
+        self.advert.as_ref().map(|(_, port)| *port)
+    }
+
+    /// Start the browser, and the responder for `advertised_port` when there
+    /// is one.
+    async fn launch(
+        identity: &Identity,
+        scope: Option<String>,
+        advertised_port: Option<u16>,
+        families: AdvertFamilies,
+        config: LanRendezvousConfig,
+    ) -> Result<Arc<Self>, LanRendezvousError> {
         if !config.enabled {
             return Err(LanRendezvousError::Disabled);
-        }
-        if advertised_port == 0 {
-            return Err(LanRendezvousError::NoAdvertisedPort);
         }
 
         let daemon = ServiceDaemon::new().map_err(|e| LanRendezvousError::Daemon(e.to_string()))?;
@@ -239,45 +275,13 @@ impl LanRendezvous {
         }
 
         let npub = identity.npub();
-        let instance_name = advert_label(&npub);
-        let host_name = format!("{instance_name}.local.");
-
-        let mut props: HashMap<String, String> = HashMap::new();
-        props.insert(TXT_KEY_NPUB.to_string(), npub.clone());
-        if let Some(s) = scope.as_deref()
-            && !s.is_empty()
-        {
-            props.insert(TXT_KEY_SCOPE.to_string(), s.to_string());
-        }
-        props.insert(
-            TXT_KEY_VERSION.to_string(),
-            TXT_PROTOCOL_VERSION.to_string(),
-        );
-
-        // The host address is seeded with loopback *and* enable_addr_auto()
-        // is called: the loopback seed makes the advert resolve for
-        // same-host peers (and same-host integration tests) while the
-        // auto-flag still appends every non-loopback interface address
-        // mdns-sd discovers. Belt-and-braces because addr_auto alone
-        // skips loopback by default on some platforms. The seed is of a
-        // family the socket receives.
-        let loopback_seed = if families.ipv4 { "127.0.0.1" } else { "::1" };
-        let service_info = ServiceInfo::new(
-            &config.service_type,
-            &instance_name,
-            &host_name,
-            loopback_seed,
-            advertised_port,
-            Some(props),
-        )
-        .map_err(|e| LanRendezvousError::Register(e.to_string()))?
-        .enable_addr_auto();
-
-        let instance_fullname = service_info.get_fullname().to_string();
-
-        daemon
-            .register(service_info)
-            .map_err(|e| LanRendezvousError::Register(e.to_string()))?;
+        let advert = match advertised_port {
+            Some(port) => Some((
+                Self::register(&daemon, &npub, scope.as_deref(), port, families, &config)?,
+                port,
+            )),
+            None => None,
+        };
 
         let browse_rx = daemon
             .browse(&config.service_type)
@@ -350,19 +354,77 @@ impl LanRendezvous {
             }
         });
 
-        info!(
-            instance = %instance_fullname,
-            port = advertised_port,
-            scope = ?scope,
-            "lan: mDNS discovery started"
-        );
+        match &advert {
+            Some((instance, port)) => info!(
+                instance = %instance,
+                port = *port,
+                scope = ?scope,
+                "lan: mDNS discovery started"
+            ),
+            None => info!(
+                scope = ?scope,
+                "lan: mDNS discovery started browsing only; no UDP transport accepts \
+                 inbound handshakes, so this node is not advertised"
+            ),
+        }
         Ok(Arc::new(Self {
             daemon,
             own_npub: npub,
-            instance_fullname,
+            advert,
             events_rx: Mutex::new(events_rx),
             event_pump,
         }))
+    }
+
+    /// Register this node's advert for `port` and return its full name.
+    fn register(
+        daemon: &ServiceDaemon,
+        npub: &str,
+        scope: Option<&str>,
+        port: u16,
+        families: AdvertFamilies,
+        config: &LanRendezvousConfig,
+    ) -> Result<String, LanRendezvousError> {
+        let instance_name = advert_label(npub);
+        let host_name = format!("{instance_name}.local.");
+
+        let mut props: HashMap<String, String> = HashMap::new();
+        props.insert(TXT_KEY_NPUB.to_string(), npub.to_string());
+        if let Some(s) = scope
+            && !s.is_empty()
+        {
+            props.insert(TXT_KEY_SCOPE.to_string(), s.to_string());
+        }
+        props.insert(
+            TXT_KEY_VERSION.to_string(),
+            TXT_PROTOCOL_VERSION.to_string(),
+        );
+
+        // The host address is seeded with loopback *and* enable_addr_auto()
+        // is called: the loopback seed makes the advert resolve for
+        // same-host peers (and same-host integration tests) while the
+        // auto-flag still appends every non-loopback interface address
+        // mdns-sd discovers. Belt-and-braces because addr_auto alone
+        // skips loopback by default on some platforms. The seed is of a
+        // family the socket receives.
+        let loopback_seed = if families.ipv4 { "127.0.0.1" } else { "::1" };
+        let service_info = ServiceInfo::new(
+            &config.service_type,
+            &instance_name,
+            &host_name,
+            loopback_seed,
+            port,
+            Some(props),
+        )
+        .map_err(|e| LanRendezvousError::Register(e.to_string()))?
+        .enable_addr_auto();
+
+        let instance_fullname = service_info.get_fullname().to_string();
+
+        daemon
+            .register(service_info)
+            .map_err(|e| LanRendezvousError::Register(e.to_string()))?;
+        Ok(instance_fullname)
     }
 
     /// Bech32 npub published by this node.
@@ -382,7 +444,9 @@ impl LanRendezvous {
 
     /// Tear down the responder, browser, and event pump.
     pub async fn shutdown(self: &Arc<Self>) {
-        if let Err(e) = self.daemon.unregister(&self.instance_fullname) {
+        if let Some((instance, _)) = &self.advert
+            && let Err(e) = self.daemon.unregister(instance)
+        {
             warn!(error = %e, "lan: unregister failed");
         }
         if let Err(e) = self.daemon.shutdown() {

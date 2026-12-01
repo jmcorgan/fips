@@ -104,6 +104,16 @@ that file and can reach its private items.
   its warning on every `apply_floors` call. `floors.rs` has no inline test
   block, so it declares this file as its `mod tests`, and the tests are
   `floors::tests`.
+- `lookup_ladder.rs`: tests for the lookup retry ladder against the transit
+  forward limit, declared from `node.rs` as `mod lookup_ladder`. With the
+  default ladder and forward interval, a transit that forwarded one attempt
+  forwards the next however late the originator's tick falls, and with up to
+  999 ms of difference in the two attempts' path delays; a rung equal to the
+  interval is suppressed with 200 ms of difference. The default keeps four
+  attempts and a 15 s budget. `LookupConfig::warn_rungs` warns once, naming
+  the key and the interval, when a rung before the last is not longer than
+  `forward_min_interval_secs`, and stays quiet for the default, a short last
+  rung and a single rung; `Node::new` gives that warning.
 - `native_flows.rs`: tests for the native API flow ceiling in
   `Config::validate` (`mod.rs`). A `node.native_api.max_flows` of 0 is
   refused at load, naming the key, and 1, the smallest working ceiling, is
@@ -165,6 +175,17 @@ that file and can reach its private items.
   dialled addresses. The node answers offers only from these peers under
   the `configured_only` and `disabled` policies. `peer.rs` still carries an
   inline test block, so it declares this file as `mod nostr_peers`.
+- `gateway.rs`: tests for the gateway's start-up warnings about its
+  configuration (`gateway.rs`), declared from that file as
+  `mod warning_tests`. A port forward whose target the host routes out of the
+  mesh interface draws one warning naming its listen port and target
+  (`GatewayConfig::warn_mesh_forwards`); a forward routed out of the LAN, or
+  whose route was not looked up, draws none. The mesh interface is the name
+  given (the daemon's `tun.name`), not a fixed `fips0`. A config that sets
+  any `gateway.conntrack.*` key still loads and draws one warning naming each
+  key set (`GatewayConfig::warn_conntrack`), since the gateway never applies
+  them; one that sets none draws no warning. The older gateway config tests
+  stay in `gateway.rs`'s inline `tests` module.
 
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,
 `mod tick_setting`, `mod removed_nsec`, `mod ephemeral_refusal`,

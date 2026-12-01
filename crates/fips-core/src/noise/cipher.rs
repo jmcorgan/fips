@@ -295,7 +295,9 @@ impl CipherState {
     ///
     /// This is used when the counter comes from the wire format rather than
     /// an internal counter. The counter must be validated by a replay window
-    /// before calling this method.
+    /// before calling this method. A ciphertext over `MAX_MESSAGE_SIZE`, which
+    /// no encrypt here produces, is refused with `MessageTooLarge` before it is
+    /// authenticated.
     pub fn decrypt_with_counter(
         &self,
         ciphertext: &[u8],
@@ -309,6 +311,12 @@ impl CipherState {
             return Err(NoiseError::MessageTooShort {
                 expected: TAG_SIZE,
                 got: ciphertext.len(),
+            });
+        }
+        if ciphertext.len() > MAX_MESSAGE_SIZE {
+            return Err(NoiseError::MessageTooLarge {
+                size: ciphertext.len(),
+                max: MAX_MESSAGE_SIZE,
             });
         }
 
@@ -344,7 +352,8 @@ impl CipherState {
     ///
     /// Combines explicit counter (from wire format) with AAD verification.
     /// The AAD must match exactly what was used during encryption or the
-    /// AEAD tag verification will fail.
+    /// AEAD tag verification will fail. A ciphertext over `MAX_MESSAGE_SIZE`
+    /// is refused with `MessageTooLarge`, as by `decrypt_with_counter`.
     pub fn decrypt_with_counter_and_aad(
         &self,
         ciphertext: &[u8],
@@ -359,6 +368,12 @@ impl CipherState {
             return Err(NoiseError::MessageTooShort {
                 expected: TAG_SIZE,
                 got: ciphertext.len(),
+            });
+        }
+        if ciphertext.len() > MAX_MESSAGE_SIZE {
+            return Err(NoiseError::MessageTooLarge {
+                size: ciphertext.len(),
+                max: MAX_MESSAGE_SIZE,
             });
         }
 

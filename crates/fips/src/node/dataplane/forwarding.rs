@@ -129,7 +129,11 @@ impl Node {
                     bytes = payload.len(),
                     "Dropping transit SessionDatagram: no route to destination"
                 );
-                self.send_routing_error(from, &original).await;
+                if is_routing_signal(datagram_ref.payload) {
+                    self.drop_undeliverable_signal();
+                } else {
+                    self.send_routing_error(from, &original).await;
+                }
             }
             RouteOutcome::Forward {
                 next_hop,
@@ -163,8 +167,12 @@ impl Node {
                         self.metrics()
                             .forwarding
                             .record_reject_bytes(ForwardingReject::MtuExceeded, payload.len());
-                        self.send_mtu_exceeded_error(from, dest, datagram_ref.src_addr, mtu)
-                            .await;
+                        if is_routing_signal(datagram_ref.payload) {
+                            self.drop_undeliverable_signal();
+                        } else {
+                            self.send_mtu_exceeded_error(from, dest, datagram_ref.src_addr, mtu)
+                                .await;
+                        }
                     }
                     Err(e) => {
                         self.metrics()
@@ -432,6 +440,16 @@ impl Node {
         }
     }
 
+    /// Count a transit routing signal this node could not forward, and send
+    /// nothing about it: a node never sends a routing signal about a routing
+    /// signal (FRC-1501 Section 4.6.1). Answering one would send a signal
+    /// naming the original source to the node that emitted the first one,
+    /// which almost never holds a session with that source and drops it.
+    fn drop_undeliverable_signal(&mut self) {
+        self.metrics().errors.signal_undeliverable.inc();
+        debug!("Dropping undeliverable transit routing signal without a signal of its own");
+    }
+
     /// Generate and send a routing error signal back to the datagram's source.
     ///
     /// If we have cached coords for the destination, send PathBroken (we know
@@ -670,4 +688,12 @@ impl Node {
             );
         }
     }
+}
+
+/// Whether a SessionDatagram payload is a routing signal: an FSP
+/// established-phase message with the U (unencrypted) flag set, which is how
+/// CoordsRequired, PathBroken and MtuExceeded travel.
+fn is_routing_signal(payload: &[u8]) -> bool {
+    FspCommonPrefix::parse(payload)
+        .is_some_and(|p| p.phase == FSP_PHASE_ESTABLISHED && p.is_unencrypted())
 }

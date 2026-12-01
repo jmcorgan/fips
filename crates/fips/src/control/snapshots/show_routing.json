@@ -50,6 +50,7 @@
       "mtu_exceeded_uncorroborated": 0,
       "path_broken": 0,
       "path_mtu_notif_below_floor": 0,
+      "signal_undeliverable": 0,
       "unbound_broken": 0,
       "unbound_coords": 0,
       "unbound_forged": 0,

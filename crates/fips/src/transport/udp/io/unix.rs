@@ -236,15 +236,17 @@ impl UdpRawSocket {
 
     /// Synchronous receive with `SO_RXQ_OVFL` ancillary data parsing.
     ///
-    /// Returns `(bytes_read, source_addr, kernel_drops)`. The `kernel_drops`
-    /// value is a cumulative counter since socket creation; it is 0 if
-    /// `SO_RXQ_OVFL` is not supported.
+    /// Returns `(bytes_read, source_addr, kernel_drops, truncated)`. The
+    /// `kernel_drops` value is a cumulative counter since socket creation; it
+    /// is 0 if `SO_RXQ_OVFL` is not supported. `truncated` is set when the
+    /// datagram did not fit `buf`, whose bytes are then only the part that
+    /// fit.
     ///
     /// The production receive path on Linux/macOS uses `recv_batch`
     /// (recvmmsg / recvmsg_x); this single-packet variant remains for
     /// other unix targets and for the local `tests` module.
     #[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
-    pub fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr, u32)> {
+    pub fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr, u32, bool)> {
         let fd = self.inner.as_raw_fd();
 
         let mut iov = libc::iovec {
@@ -272,21 +274,24 @@ impl UdpRawSocket {
         let addr = sockaddr_to_socket_addr(&src_addr)?;
 
         let drops = sys::parse_drops(&msg);
+        let truncated = msg.msg_flags & libc::MSG_TRUNC != 0;
 
-        Ok((n as usize, addr, drops))
+        Ok((n as usize, addr, drops, truncated))
     }
 
     /// Receive up to `BATCH_SIZE` datagrams in a single syscall —
     /// `recvmmsg` on Linux, `recvmsg_x` on macOS. See the per-platform
-    /// implementations for the full `(count, drops)` contract.
+    /// implementations for the full `(count, drops)` and `truncated`
+    /// contract.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn recv_batch(
         &self,
         bufs: &mut [&mut [u8]],
         addrs: &mut [Option<SocketAddr>],
         lens: &mut [usize],
+        truncated: &mut [bool],
     ) -> std::io::Result<(usize, u32)> {
-        sys::recv_batch(self.inner.as_raw_fd(), bufs, addrs, lens)
+        sys::recv_batch(self.inner.as_raw_fd(), bufs, addrs, lens, truncated)
     }
 
     /// Wrap this socket in a tokio `AsyncFd` for async I/O.
@@ -338,17 +343,18 @@ impl AsyncUdpSocket {
         }
     }
 
-    /// Receive a payload, source address, and kernel drop counter.
+    /// Receive a payload, source address, kernel drop counter, and whether
+    /// the datagram was cut to fit `buf`.
     ///
-    /// Returns `(bytes_read, source_addr, kernel_drops)`. On Linux/macOS
-    /// the production receive path uses `recv_batch`; this single-packet
-    /// variant remains for other unix targets and for the local `tests`
-    /// module.
+    /// Returns `(bytes_read, source_addr, kernel_drops, truncated)`. On
+    /// Linux/macOS the production receive path uses `recv_batch`; this
+    /// single-packet variant remains for other unix targets and for the local
+    /// `tests` module.
     #[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
     pub async fn recv_from(
         &self,
         buf: &mut [u8],
-    ) -> Result<(usize, SocketAddr, u32), TransportError> {
+    ) -> Result<(usize, SocketAddr, u32, bool), TransportError> {
         loop {
             let mut guard = self
                 .inner
@@ -366,14 +372,16 @@ impl AsyncUdpSocket {
 
     /// Drain up to `BATCH_SIZE` datagrams from the kernel via
     /// `recvmmsg` (Linux) or `recvmsg_x` (macOS). Returns
-    /// `(count, kernel_drops)`; same buffer / addr / len contract as
-    /// `UdpRawSocket::recv_batch`. `kernel_drops` is always 0 on macOS.
+    /// `(count, kernel_drops)`; same buffer / addr / len / truncated
+    /// contract as `UdpRawSocket::recv_batch`. `kernel_drops` is always 0 on
+    /// macOS.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub async fn recv_batch(
         &self,
         bufs: &mut [&mut [u8]],
         addrs: &mut [Option<SocketAddr>],
         lens: &mut [usize],
+        truncated: &mut [bool],
     ) -> Result<(usize, u32), TransportError> {
         loop {
             let mut guard = self
@@ -382,7 +390,7 @@ impl AsyncUdpSocket {
                 .await
                 .map_err(|e| TransportError::RecvFailed(format!("readable wait: {}", e)))?;
 
-            match guard.try_io(|inner| inner.get_ref().recv_batch(bufs, addrs, lens)) {
+            match guard.try_io(|inner| inner.get_ref().recv_batch(bufs, addrs, lens, truncated)) {
                 Ok(Ok((0, _))) => {
                     // Spurious wakeup or no datagrams ready — yield
                     // back to the reactor instead of busy-looping.
@@ -433,6 +441,10 @@ pub(super) fn sockaddr_to_socket_addr(
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/unix.rs"]
+mod truncation_tests;
 
 #[cfg(test)]
 mod tests {
