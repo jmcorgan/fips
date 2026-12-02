@@ -39,6 +39,11 @@ can reach that file's private items.
   nor in the retry book once it has gone unseen for the age limit, and
   keeps the address of a pooled link. Declared from `mod.rs` as
   `mod retry_tests`.
+- `dial_backoff.rs`: tests for the hold-off on the node's own dials in
+  `mod.rs`: a refused or stalled address is not dialled again until its
+  backoff is due, a dial that reaches the peer clears it, and a send during
+  the key exchange starts no second dial. Declared from `mod.rs` as
+  `mod dial_backoff_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
   removes, and which LE address type a dial uses. Declared from
