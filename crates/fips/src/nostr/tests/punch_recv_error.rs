@@ -28,10 +28,13 @@ use std::time::{Duration, Instant};
 
 use super::super::PunchHint;
 use super::super::machine::punch::attempt::{Attempt, PunchOut};
+#[cfg(target_os = "linux")]
 use super::super::machine::punch::build_punch_packet;
 use super::super::sockets::bind_on;
 use super::super::traversal::now_ms;
-use super::super::types::{BootstrapError, PunchPacketKind};
+use super::super::types::BootstrapError;
+#[cfg(target_os = "linux")]
+use super::super::types::PunchPacketKind;
 use crate::time::HostInstant;
 
 /// How long each attempt here is given before it may end.
