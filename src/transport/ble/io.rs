@@ -292,6 +292,10 @@ pub struct MockBleIo {
     scan_tx: tokio::sync::mpsc::Sender<ScanAdvert>,
     scan_rx: std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<ScanAdvert>>>,
     connect_handler: std::sync::Mutex<Option<ConnectHandler>>,
+    /// How long `connect` takes before the handler answers.
+    ///
+    /// Simulates a peer that never answers within the connect timeout.
+    connect_delay: std::sync::Mutex<Option<std::time::Duration>>,
     /// PSM `listen` reports back, overriding the requested one.
     ///
     /// Simulates a platform that assigns the PSM itself.
@@ -315,6 +319,7 @@ impl MockBleIo {
             scan_tx,
             scan_rx: std::sync::Mutex::new(Some(scan_rx)),
             connect_handler: std::sync::Mutex::new(None),
+            connect_delay: std::sync::Mutex::new(None),
             bound_psm: std::sync::Mutex::new(None),
             advertised_psm: std::sync::Mutex::new(None),
             stop_scans: std::sync::atomic::AtomicUsize::new(0),
@@ -356,6 +361,11 @@ impl MockBleIo {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Make every outbound connect take `delay` before the handler answers.
+    pub fn set_connect_delay(&self, delay: std::time::Duration) {
+        *self.connect_delay.lock().unwrap_or_else(|e| e.into_inner()) = Some(delay);
+    }
+
     /// Set a handler for outbound connect calls.
     pub fn set_connect_handler<F>(&self, handler: F)
     where
@@ -389,6 +399,10 @@ impl BleIo for MockBleIo {
     }
 
     async fn connect(&self, addr: &BleAddr, psm: u16) -> Result<Self::Stream, TransportError> {
+        let delay = *self.connect_delay.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
         let handler = self
             .connect_handler
             .lock()
