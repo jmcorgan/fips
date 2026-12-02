@@ -16,6 +16,13 @@ source file already has a `mod tests` block, so the names would clash.
   nor in the retry book once it has gone unseen for the age limit, and
   keeps the address of a pooled link. Declared from `mod.rs` as
   `mod retry_tests`.
+- `dial_backoff.rs`: tests for the node-dial backoff in `mod.rs`
+  (`DialBackoffs`, and its use in `connect_async` and
+  `connection_state_sync`): held-off dials, the first retry after a
+  refusal, the doubling waits and their cap, clearing on a completed dial,
+  the bounded book, timeouts and stalled key exchanges, and the `Failed`
+  state the node reads while a dial is held off. Declared from `mod.rs` as
+  `mod dial_backoff_tests`.
 - `unproven.rs`: tests for the pool's account of channels on which no
   handshake has completed, in `pool.rs`: when `unproven` names a
   never-verified link, that `hold` starts its timeout again, and that a link

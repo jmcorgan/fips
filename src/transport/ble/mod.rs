@@ -154,6 +154,9 @@ pub struct BleTransport<I: BleIo> {
     pool: Arc<Mutex<ConnectionPool<Arc<I::Stream>>>>,
     /// Pending connection attempts.
     connecting: Arc<Mutex<HashMap<TransportAddr, ConnectingEntry>>>,
+    /// Addresses whose last dials failed, and when the next may start. See
+    /// [`DialBackoff`].
+    dial_backoff: DialBackoffs,
     /// Channel for delivering received packets to Node.
     packet_tx: PacketTx,
     /// Accept loop task handle.
@@ -174,6 +177,129 @@ pub struct BleTransport<I: BleIo> {
     /// so the node layer can initiate the IK handshake.
     /// Temporary — removed when FMP switches to XX.
     local_pubkey: Option<[u8; 32]>,
+}
+
+/// The wait after an address's first failed dial. Doubled per consecutive
+/// failure, up to [`DIAL_BACKOFF_MAX`]. A refused dial's wait runs from when
+/// the dial was asked for, so the first retry after a refusal comes as soon
+/// as the node's own send retry did before (about a second for a
+/// handshake), and a dial refused once by chance costs nothing extra. A
+/// timeout or a failed key exchange is timed from the failure: the 10 s
+/// connect timeout would outlast the first waits.
+const DIAL_BACKOFF_BASE: std::time::Duration = std::time::Duration::from_secs(1);
+/// The longest wait between dials to an address that keeps failing.
+const DIAL_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(60);
+/// How early a dial may come before its wait is over and still go ahead.
+/// The node retries on a timer tick, and where in its tick handling a send
+/// reaches `connect_async` varies from tick to tick; without this, a retry
+/// a few milliseconds earlier in its tick than the refused dial was would
+/// wait a whole tick more. Shortens no wait by more than a tenth of
+/// [`DIAL_BACKOFF_BASE`].
+const DIAL_BACKOFF_SLACK: std::time::Duration = std::time::Duration::from_millis(100);
+/// Addresses [`DialBackoffs`] keeps. Link addresses rotate and anyone in
+/// radio range can offer new ones; past this the one due soonest goes, which
+/// at worst lets that address be dialled early. No measured basis.
+const MAX_DIAL_BACKOFFS: usize = 256;
+
+/// One address's run of failed dials.
+#[derive(Debug, Clone, Copy)]
+struct DialBackoff {
+    /// Consecutive failed dials.
+    failures: u32,
+    /// No dial before this.
+    retry_at: tokio::time::Instant,
+}
+
+/// Backoff for the node's dials ([`BleTransport::connect_async`]), by link
+/// address.
+///
+/// Every send to an address with no connection starts a dial, so a peer
+/// that refuses or never answers was dialled on every send retry: about
+/// once a second, for as long as the node kept trying it. On some Android
+/// Bluetooth stacks a steady run of failing LE connects ends with the
+/// controller timing out and the whole Bluetooth process restarting. A
+/// failed dial now holds off the next one to that address, doubling from
+/// [`DIAL_BACKOFF_BASE`] to [`DIAL_BACKOFF_MAX`]. A dial fails when its
+/// connect is refused or never answered, or when its key exchange fails or
+/// stalls. A dial whose key exchange completes clears the address's entry
+/// (with no local key there is no exchange, and a connect clears it).
+///
+/// Two cases are not backed off. A peer that completes the key exchange and
+/// then closes the link, and a link our own pool declines after the
+/// exchange, both count as completed dials, so such an address is dialled
+/// on every send as before.
+///
+/// Only the node's own dials clear an entry. An inbound link or a scan
+/// probe that reaches the address leaves it in place, so the node's next
+/// dial there, should that link drop, can wait up to [`DIAL_BACKOFF_MAX`];
+/// that delay is bounded and accepted. The scan loop's probes keep their
+/// own retry book and are not affected.
+#[derive(Debug, Clone, Default)]
+struct DialBackoffs(Arc<std::sync::Mutex<HashMap<TransportAddr, DialBackoff>>>);
+
+impl DialBackoffs {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TransportAddr, DialBackoff>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether a dial to `addr` must wait at `now`.
+    fn waiting(&self, addr: &TransportAddr, now: tokio::time::Instant) -> bool {
+        self.waiting_after(addr, now).is_some()
+    }
+
+    /// If a dial to `addr` must wait at `now`, the consecutive failures that
+    /// made it wait. A dial within [`DIAL_BACKOFF_SLACK`] of its time is due.
+    fn waiting_after(&self, addr: &TransportAddr, now: tokio::time::Instant) -> Option<u32> {
+        self.lock()
+            .get(addr)
+            .filter(|b| now + DIAL_BACKOFF_SLACK < b.retry_at)
+            .map(|b| b.failures)
+    }
+
+    /// A dial to `addr` failed, its wait running from `now`.
+    fn failed(&self, addr: &TransportAddr, now: tokio::time::Instant) {
+        let mut book = self.lock();
+        // A run that went quiet for longer than the longest wait is over: an
+        // address that failed once long ago starts again from the base.
+        let failures = match book.get(addr) {
+            Some(b) if now.saturating_duration_since(b.retry_at) < DIAL_BACKOFF_MAX => {
+                b.failures.saturating_add(1)
+            }
+            _ => 1,
+        };
+        let wait = DIAL_BACKOFF_BASE
+            .saturating_mul(1u32 << (failures - 1).min(6))
+            .min(DIAL_BACKOFF_MAX);
+        if !book.contains_key(addr) && book.len() >= MAX_DIAL_BACKOFFS {
+            book.retain(|_, b| now < b.retry_at);
+            if book.len() >= MAX_DIAL_BACKOFFS
+                && let Some(soonest) = book
+                    .iter()
+                    .min_by_key(|(_, b)| b.retry_at)
+                    .map(|(a, _)| a.clone())
+            {
+                book.remove(&soonest);
+            }
+        }
+        book.insert(
+            addr.clone(),
+            DialBackoff {
+                failures,
+                retry_at: now + wait,
+            },
+        );
+    }
+
+    /// A dial to `addr` completed its key exchange, or connected where there
+    /// is no key to exchange.
+    fn succeeded(&self, addr: &TransportAddr) {
+        self.lock().remove(addr);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.lock().len()
+    }
 }
 
 /// A pending background connection attempt.
@@ -200,6 +326,7 @@ impl<I: BleIo> BleTransport<I> {
             io: Arc::new(io),
             pool: Arc::new(Mutex::new(ConnectionPool::new(max_conns, verify_grace))),
             connecting: Arc::new(Mutex::new(HashMap::new())),
+            dial_backoff: DialBackoffs::default(),
             packet_tx,
             accept_task: None,
             scan_probe_task: None,
@@ -605,6 +732,15 @@ impl<I: BleIo> BleTransport<I> {
             }
         }
 
+        // Failed lately and not due again? Every send to an unconnected
+        // address lands here, so without this a peer that refuses is dialled
+        // on every retry of every send to it — once a second for a handshake.
+        // A refused dial's wait runs from here; see `DIAL_BACKOFF_BASE`.
+        let dialled_at = tokio::time::Instant::now();
+        if self.dial_backoff.waiting(addr, dialled_at) {
+            return Ok(());
+        }
+
         let ble_addr = BleAddr::parse(
             addr.as_str()
                 .ok_or_else(|| TransportError::InvalidAddress("not valid UTF-8".into()))?,
@@ -621,6 +757,7 @@ impl<I: BleIo> BleTransport<I> {
         let addr_clone = addr.clone();
         let local_pubkey = self.local_pubkey;
         let neighbor_buffer = Arc::clone(&self.neighbor_buffer);
+        let dial_backoff = self.dial_backoff.clone();
 
         let task = tokio::spawn(async move {
             let result = tokio::time::timeout(
@@ -629,9 +766,11 @@ impl<I: BleIo> BleTransport<I> {
             )
             .await;
 
-            // Remove from connecting pool
-            connecting.lock().await.remove(&addr_clone);
-
+            // The entry in `connecting` stays until the dial's outcome is
+            // recorded: in the pool, or in the backoff book. Removed any
+            // earlier, a send in between finds neither and dials again, which
+            // during a stalled pubkey exchange is once a second for up to
+            // `PUBKEY_EXCHANGE_TIMEOUT_SECS`.
             match result {
                 Ok(Ok(stream)) => {
                     let send_mtu = stream.send_mtu();
@@ -650,6 +789,8 @@ impl<I: BleIo> BleTransport<I> {
                             }
                             Err(e) => {
                                 stats.record_pubkey_exchange_failure();
+                                dial_backoff.failed(&addr_clone, tokio::time::Instant::now());
+                                connecting.lock().await.remove(&addr_clone);
                                 debug!(
                                     addr = %addr_clone,
                                     role = "central",
@@ -661,6 +802,9 @@ impl<I: BleIo> BleTransport<I> {
                             }
                         }
                     }
+                    // The key exchange completed: whatever happens to this
+                    // link next, the address is dialled again at once.
+                    dial_backoff.succeeded(&addr_clone);
 
                     let receive = receive_loop(
                         reader,
@@ -688,6 +832,7 @@ impl<I: BleIo> BleTransport<I> {
                         held_from: admitted,
                     };
 
+                    connecting.lock().await.remove(&addr_clone);
                     let mut pool = pool.lock().await;
                     let outcome = pool_link(&mut pool, &addr_clone, conn, admitted, receive);
                     let max = pool.max_connections();
@@ -710,6 +855,12 @@ impl<I: BleIo> BleTransport<I> {
                 }
                 Ok(Err(e)) => {
                     stats.record_connect_error();
+                    // Timed from the dial, so a refusal that took a while
+                    // does not push the first retry past the node's next
+                    // send. If the refusal took longer than the wait, the
+                    // address is due at once.
+                    dial_backoff.failed(&addr_clone, dialled_at);
+                    connecting.lock().await.remove(&addr_clone);
                     debug!(
                         addr = %addr_clone, role = "central", outcome = "connect-error",
                         error = %e, "BLE connect failed"
@@ -717,6 +868,8 @@ impl<I: BleIo> BleTransport<I> {
                 }
                 Err(_) => {
                     stats.record_connect_timeout();
+                    dial_backoff.failed(&addr_clone, tokio::time::Instant::now());
+                    connecting.lock().await.remove(&addr_clone);
                     debug!(
                         addr = %addr_clone, role = "central", outcome = "connect-timeout",
                         "BLE connect timeout"
@@ -747,6 +900,18 @@ impl<I: BleIo> BleTransport<I> {
             && connecting.contains_key(addr)
         {
             return ConnectionState::Connecting;
+        }
+
+        // The last dial failed and the next is held off: `connect_async`
+        // returned without dialling, and the node should see that as the
+        // failure it is rather than as a dial it cannot find.
+        if let Some(failures) = self
+            .dial_backoff
+            .waiting_after(addr, tokio::time::Instant::now())
+        {
+            return ConnectionState::Failed(format!(
+                "dial backing off after {failures} failed dial(s)"
+            ));
         }
 
         ConnectionState::None
@@ -1978,6 +2143,10 @@ async fn scan_probe_loop<I: io::BleIo>(
 #[cfg(test)]
 #[path = "tests/retry.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "tests/dial_backoff.rs"]
+mod dial_backoff_tests;
 
 #[cfg(test)]
 mod tests {
