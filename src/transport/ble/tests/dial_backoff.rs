@@ -278,3 +278,39 @@ fn a_full_book_of_live_entries_drops_the_one_due_soonest() {
     assert!(!held.contains_key(&soonest));
     assert!((0..MAX_DIAL_BACKOFFS - 1).all(|i| held.contains_key(&nth(i))));
 }
+
+/// Many dials that fail at once, as with the adapter off or the Bluetooth
+/// stack restarting: each finished dial removes its own entry from
+/// `connecting`, so no address is left reading `Connecting` for good. On
+/// this runtime (the daemon's flavour) the caller's coop budget runs out
+/// at some of the inserts, which lets those dials end before their entry
+/// is in place unless the insert holds the lock the task removes under.
+#[tokio::test]
+async fn a_dial_that_fails_at_once_leaves_no_entry_in_connecting() {
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    let near = BleAddr::parse("hci0/AA:BB:CC:DD:EE:01").unwrap();
+    let io = MockBleIo::new("hci0", near);
+    io.set_connect_handler(|_addr, _psm| Err(TransportError::ConnectionRefused));
+    let t = BleTransport::new(TransportId::new(1), None, BleConfig::default(), io, tx);
+    let n = 2000u32;
+    for i in 0..n {
+        let a = TransportAddr::from_string(&format!(
+            "hci0/02:00:00:00:{:02X}:{:02X}",
+            (i >> 8) & 0xff,
+            i & 0xff
+        ));
+        t.connect_async(&a).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let stuck = t
+        .connecting
+        .lock()
+        .await
+        .values()
+        .filter(|e| e.task.is_finished())
+        .count();
+    assert_eq!(
+        stuck, 0,
+        "{stuck} of {n} addresses are stuck in `connecting`"
+    );
+}

@@ -724,12 +724,13 @@ impl<I: BleIo> BleTransport<I> {
             }
         }
 
-        // Already connecting?
-        {
-            let connecting = self.connecting.lock().await;
-            if connecting.contains_key(addr) {
-                return Ok(());
-            }
+        // Already connecting? The guard is held until the new dial's entry
+        // is inserted, so the dial task's own removal, which takes this lock,
+        // cannot run before the insert and leave the entry behind for good.
+        // Nothing below awaits while it is held.
+        let mut pending = self.connecting.lock().await;
+        if pending.contains_key(addr) {
+            return Ok(());
         }
 
         // Failed lately and not due again? Every send to an unconnected
@@ -878,10 +879,7 @@ impl<I: BleIo> BleTransport<I> {
             }
         });
 
-        self.connecting
-            .lock()
-            .await
-            .insert(addr.clone(), ConnectingEntry { task });
+        pending.insert(addr.clone(), ConnectingEntry { task });
 
         Ok(())
     }
