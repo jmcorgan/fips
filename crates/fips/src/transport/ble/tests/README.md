@@ -34,6 +34,16 @@ items.
   `TransportHandle::has_connection`). It reports a pooled channel, and
   asking starts no connect. It takes `test_addr` and `make_transport` from
   `mod.rs`'s inline `mod tests` block.
+- `dial_backoff.rs`: tests for the node-dial backoff in `mod.rs`
+  (`DialBackoffs`, and its use in `connect_async` and
+  `connection_state_sync`): held-off dials, the first retry after a
+  refusal, the doubling waits and their cap, clearing on a completed dial,
+  the bounded book, timeouts, and the `Failed` state the node reads while a
+  dial is held off. It also checks that every dial takes its own entry out
+  of `connecting` when it ends: one that fails at once, and one whose
+  connect completes and whose link is pooled, held beside the channel the
+  peer dialled to us, or refused by a full pool. Declared from `mod.rs` as
+  `mod dial_backoff_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
   removes, and which LE address type a dial uses. Declared from

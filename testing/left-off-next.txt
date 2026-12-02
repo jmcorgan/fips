@@ -622,6 +622,13 @@ switch        next-rule  BleReceiveBeforeAdmission  crates/fips-core/src/faults.
 # mark_verified has no mismatch to refuse.
 test          next-rule  mark_verified_ignores_a_link_that_claimed_another_node  crates/fips/src/transport/ble/pool.rs
 
+# The node-dial backoff's tests of master's key exchange and its arbitration after it. next's
+# dial runs no pubkey exchange, so a dial ends at its connect and has no exchange to stall, and
+# no duplicate-node decline. A dial at an address another channel holds ends held beside it.
+test          no-site    a_stalled_key_exchange_is_dialled_once_then_backs_off  crates/fips/src/transport/ble/tests/dial_backoff.rs
+test          no-site    a_dial_declined_because_its_peer_is_already_linked_leaves_no_entry_in_connecting  crates/fips/src/transport/ble/tests/dial_backoff.rs
+test          replaced   a_dial_refused_because_another_nodes_link_took_its_address_leaves_no_entry_in_connecting  crates/fips/src/transport/ble/tests/dial_backoff.rs  a_dial_held_beside_the_peers_own_channel_leaves_no_entry_in_connecting
+
 # crates/fips/src/node/tests/settle/cells.rs and settle/restart.rs: next deleted both. Their drivers
 # build master's msg1 promotion and restart, and the cells they read (the replayed-msg1
 # memory, the unheard floor, the spin role) are not on next.

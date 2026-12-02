@@ -55,7 +55,9 @@ that adds its backend and its arm in the cascade.
     neighbor buffer.
   - `connect_async`: the node's dial, a background connect at the PSM the
     peer advertised (else the configured one); a send with no channel
-    starts it and fails at once. `settle_link` passes the node's verdict on
+    starts it and fails at once. An address whose dials keep failing is
+    held off by `DialBackoffs`, and `connection_state_sync` reports it
+    `Failed` meanwhile. `settle_link` passes the node's verdict on
     which direction to keep to the pool. `mark_verified` and
     `clear_verified` record which address an active peer uses.
   - `accept_loop`: accepts channels and offers each to the pool.
@@ -68,9 +70,9 @@ that adds its backend and its arm in the cascade.
     exists because BlueZ reports an address once per discovery session.
   - `send_loop` and `receive_loop`: the per-connection writer and the
     framed reader. Each removes only its own channel, by id.
-  - It declares `close_tests`, `lane_tests`, `retry_tests` and
-    `connection_tests` from `tests/`, and still carries an inline
-    `mod tests` block.
+  - It declares `close_tests`, `lane_tests`, `retry_tests`,
+    `connection_tests` and `dial_backoff_tests` from `tests/`, and still
+    carries an inline `mod tests` block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),
   `BleStream`, `BleAcceptor`, `BleScanner` and `ScanAdvert`, and the
@@ -159,6 +161,13 @@ that adds its backend and its arm in the cascade.
 - A learned PSM is forgotten only when a dial at that PSM is refused,
   never on a timeout: on BlueZ nothing would re-learn it, since
   `DeviceAdded` fires once per discovery session.
+- The node's dials back off per address, apart from the probe's retry
+  book: a refused or timed-out dial holds off the next one to that
+  address for 1 s, doubling to 60 s, in a book of at most 256 addresses,
+  and a dial whose connect completes clears it. A dial's entry in
+  `connecting` is inserted under the same guard as the check before it,
+  and every way the dial ends removes it, so no address is left reading
+  `Connecting` once its dial is over (`tests/dial_backoff.rs`).
 - A send only queues. Path messages have their own queue, which the
   writer drains first, so a data queue that is full does not refuse them
   (`tests/lane.rs`). A writer or reader removes only its own channel, by
