@@ -2367,6 +2367,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kernel detaches the socket when the interface leaves, so the node heard
   nothing on that interface until it was restarted.
 
+- A BLE peer that refuses the connect, never answers it, or fails or
+  stalls the key exchange is no longer dialled on every send to it. Every
+  send to an address with no connection started a dial, so a node
+  retrying a handshake dialled such a peer about once a second for as
+  long as it kept trying; on an Android tablet a run of these ended with
+  the Bluetooth controller timing out and Android restarting the
+  Bluetooth process. A failed dial now holds off the next one to that
+  address, doubling from 1 s to 60 s, and a dial whose key exchange
+  completes clears it. A peer that completes the key exchange and then
+  closes the link, or whose link our own pool declines, is still dialled
+  on every send, as before. The scan loop's probes keep their own retry
+  book.
+
+- A BLE address whose dial failed at once (an adapter that is off, or a
+  Bluetooth stack restarting) could be left reading as connecting, and
+  was then never dialled again until the transport restarted.
+
 - A UDP peer configured by hostname is now dialed at the first address the
   resolver returns in the transport socket's own address family, and at the
   resolver's first answer only when none is in that family. Before, the

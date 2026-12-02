@@ -905,6 +905,10 @@ bound. Both bounds matter more here than on other transports because BLE
 hardware caps concurrent connections at roughly four to ten, so a
 handful of unreachable addresses can starve discovery of everything
 behind them.
+The node's own dials, which any send to an address with no link starts,
+keep a separate per-address backoff: 1 s after a failed dial, doubling to
+60 s, for at most 256 addresses, and `connection_state` reports `Failed`
+for an address while its next dial is held off.
 
 Inbound connections are admitted off the accept loop, with
 `INBOUND_HANDSHAKE_INFLIGHT` handshakes allowed at once and the oldest
