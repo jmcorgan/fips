@@ -23,17 +23,18 @@ second channel.
 
 - `TransportHandle`: an enum with one arm per transport (`Udp`, `Tcp`,
   `Tor`, `Nym`, `Ethernet` on Linux and macOS, `Ble` under
-  `ble_available`, `Loopback` in tests), and the async methods the node
-  calls: `start`, `stop`, `send`, `send_existing` (never dials),
+  `ble_available`, `Usb`, `Loopback` in tests), and the async methods the
+  node calls: `start`, `stop`, `send`, `send_existing` (never dials),
   `send_lane`, `connect` and `connection_state`, `close_connection`,
-  `discover`, `mark_verified` and `clear_verified`, `congestion`,
+  `discover`, `take_closed_links` (links that ended on their own, which
+  only USB reports), `mark_verified` and `clear_verified`, `congestion`,
   `transport_stats` and `live_stats`, and accessors for MTU, state,
   role, path kind, medium, local address and interface presence. It is
   an enum rather than a trait object so that it can offer async methods,
   which the synchronous `Transport` trait cannot express. Each method
   matches every arm; adding a transport means adding its arm to each.
 - `Transport`: a synchronous trait every transport also implements. The
-  UDP, TCP, Tor, Nym, Ethernet and BLE transports all return
+  UDP, TCP, Tor, Nym, Ethernet, BLE and USB transports all return
   `NotSupported` from its `start`, `stop` and `send`; the node uses the
   handle's async methods instead.
 - `TransportError`: the error every transport returns. `is_transient()`
@@ -62,7 +63,7 @@ second channel.
   block.
 - `framing.rs`: `read_fmp_packet`, which recovers frame boundaries from a
   byte stream using the 4-byte FMP prefix (version and phase, flags,
-  payload length), for TCP, Tor, Nym and BLE. `RECV_CEILING` (`u16::MAX`)
+  payload length), for TCP, Tor, Nym, BLE and USB. `RECV_CEILING` (`u16::MAX`)
   is the receive bound every stream transport uses. A first byte that is
   not a FIPS version (a TLS ClientHello, say) is an error, not a frame.
 - `stream.rs`: lifecycle rules for the stream transports' per-connection
@@ -100,8 +101,8 @@ second channel.
   channels, so multi-node tests do not lose handshake packets to kernel
   UDP buffers under load. Unbounded on purpose: the test harness drains
   only after firing a whole handshake burst.
-- `udp/`, `tcp/`, `ethernet/`, `ble/`, `tor/`, `nym/`: one directory per
-  transport, each with a README.
+- `udp/`, `tcp/`, `ethernet/`, `ble/`, `tor/`, `nym/`, `usb/`: one
+  directory per transport, each with a README.
 - `socks5/`: the dialer, pool and loops Tor and Nym share. Not a transport
   itself.
 - `tests/`: unit tests for the files at this level and the conformance

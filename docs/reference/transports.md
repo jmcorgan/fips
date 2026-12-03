@@ -107,6 +107,20 @@ Nym is outbound-only (no inbound listener), so there are no
 | `duplicate_node_declines` | Connections declined beside another link to the same node: a verified one at any link address, or an unverified one at the same link address or still racing the newcomer in the opposite direction |
 | `duplicate_link_replacements` | Links replaced by a racing second link to the same peer: both ends keep the one the smaller node dialled |
 
+## USB
+
+| Counter | Description |
+| ------- | ----------- |
+| `packets_sent` / `bytes_sent` | Packets queued on a pooled link |
+| `transfers_sent` | Writes put on a link; fewer than `packets_sent` when the writer joined several packets into one transfer |
+| `packets_recv` / `bytes_recv` | Packets read off a link |
+| `send_errors` / `recv_errors` | Send/receive failures |
+| `mtu_exceeded` | Packets rejected for MTU violation |
+| `links_attached` | Links handed to the transport by a host backend or the embedder |
+| `links_established` | Links that completed the hello and joined the pool |
+| `hello_failures` | Links dropped because the hello failed: timeout, bad magic or version, an invalid key, or our own key echoed back |
+| `links_replaced` | Links that displaced an older link at the same label (port or accessory) that had not yet noticed its cable go |
+
 ## See also
 
 - [../design/fips-transport-layer.md](../design/fips-transport-layer.md)

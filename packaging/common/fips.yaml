@@ -139,6 +139,12 @@ transports:
   #   auto_connect: true
   #   accept_connections: true
 
+  # USB transport over Android Open Accessory, for embedders and custom
+  # builds: no package build includes the `usb-host` feature, and the daemon
+  # cannot be handed an accessory, so this forms no link in a packaged fips.
+  # usb:
+  #   host: true          # needs a build with --features usb-host
+
   # Nym transport — outbound-only connections through the Nym mixnet for
   # sender/receiver privacy. This is a privacy posture, not a NAT-traversal
   # or failover transport: it only dials out (no inbound listener) and is

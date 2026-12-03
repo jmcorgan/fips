@@ -19,7 +19,7 @@ use fips_core::transport::{TransportAddr, TransportId};
 
 #[cfg(ble_available)]
 use super::ble;
-use super::{nym, tcp, tor};
+use super::{nym, tcp, tor, usb};
 
 /// How a transport kind meets one rule.
 enum Cover {
@@ -122,6 +122,26 @@ fn listing(handle: &TransportHandle) -> Kind {
                  a frame above it, so a frame the sender admits is within the receiver's bound",
             ),
         }),
+        TransportHandle::Usb(_) => Kind::Oriented(Rules {
+            close: Cover::Instance(&[
+                usb::a_frame_queued_just_before_a_close_reaches_the_peer,
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                usb::a_frame_queued_just_before_a_close_reaches_the_peer_over_a_descriptor,
+            ]),
+            stop: Cover::Instance(&[
+                usb::stopping_the_transport_ends_a_writer_still_draining_after_a_close,
+            ]),
+            idle: Cover::Exempt(
+                "a USB link is pooled only once the far end's hello has arrived, and one whose \
+                 far end sends nothing is dropped unpooled at HELLO_TIMEOUT (5 s), so no silent \
+                 far end holds a pooled link; a link exists only while its cable is attached, \
+                 one per cable",
+            ),
+            bound: Cover::Instance(&[
+                usb::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered,
+                usb::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes,
+            ]),
+        }),
         #[cfg(test)]
         TransportHandle::Loopback(_) => Kind::TestDouble(
             "an in-process test double, not a transport the rules govern, whatever type a test \
@@ -158,6 +178,13 @@ fn every_kind() -> Vec<TransportHandle> {
             id,
             None,
             NymConfig::default(),
+            tx.clone(),
+        )),
+        TransportHandle::Usb(crate::transport::usb::UsbTransport::new(
+            id,
+            None,
+            crate::config::UsbConfig::default(),
+            std::sync::Arc::new(crate::transport::usb::UsbLinkQueue::new()),
             tx.clone(),
         )),
         TransportHandle::Loopback(LoopbackTransport::new(

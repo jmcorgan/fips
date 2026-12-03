@@ -415,6 +415,12 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
           cargo ndk -t arm64-v8a -t armeabi-v7a clippy --lib -- -D warnings
+      # The USB host role takes Android-only paths (devices an app is handed
+      # by UsbManager) that no other target compiles.
+      - name: Clippy the library for Android with the USB host role
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          cargo ndk -t arm64-v8a -t armeabi-v7a clippy -p fips-mesh --lib --features usb-host -- -D warnings
 
   build:
     name: Build (${{ matrix.os }})
@@ -864,7 +870,8 @@ jobs:
       # The fips-mesh crate's optional features add code the default-feature run
       # above never compiles: `profiling` a module, a recorder and a writer
       # thread, `test-overrides` the honoured test-only configuration keys
-      # and the tests that only a build with it runs. Only fips-mesh
+      # and the tests that only a build with it runs, `usb-host` the USB
+      # transport's host role and its unit tests. Only fips-mesh
       # has these features: fips-core's lib test binary is the same with or
       # without them, and the run above already ran it. Mirrored in
       # testing/ci-local.sh.
@@ -878,7 +885,7 @@ jobs:
           FIPS_AUDIT_REACH: ${{ runner.temp }}/audit-reach.txt
         run: |
           ulimit -Sn "$(bash testing/unit-fd-limit.sh)"
-          cargo test -p fips-mesh --lib --features profiling,test-overrides
+          cargo test -p fips-mesh --lib --features profiling,test-overrides,usb-host
 
       - name: Check the reach of the live map audit
         run: python3 testing/check-audit-reach.py "${{ runner.temp }}/audit-reach.txt"
@@ -1125,6 +1132,13 @@ jobs:
 
       - name: Run unit tests
         run: cargo nextest run --all --profile ci
+
+      # The USB transport's host role watches the bus over nusb's macOS
+      # backend, which no other job compiles; its unit tests run here too.
+      - name: Clippy and test the USB host role on macOS
+        run: |
+          cargo clippy -p fips-mesh --all-targets --features usb-host -- -D warnings
+          cargo test -p fips-mesh --lib --features usb-host transport::usb
 
       # The TUN interface setup's tests, as root: a route added twice through
       # one interface is accepted, one through another interface is refused, a
