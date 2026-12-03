@@ -250,7 +250,12 @@ build_rpm() {
     # so it exists only on the runner that built the package, and a CI leg that
     # was handed the .deb as an artifact cannot pull it. Every Debian-family
     # base image carries dpkg-deb, and FIPS_BUILD_IMAGE is one that any runner
-    # can pull.
+    # can pull. Pulled first by pull_pinned, which retries the pull and bounds
+    # each attempt: the implicit pull of a `docker run` does neither.
+    if ! pull_pinned "$FIPS_BUILD_IMAGE"; then
+        fail "could not pull $FIPS_BUILD_IMAGE to recover the binaries from the .deb"
+        return 1
+    fi
     if ! docker run --rm "${CI_LABELS[@]}" \
         -v "$deb_dir":/deb:ro -v "$bin_dir":/bin-out \
         -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \

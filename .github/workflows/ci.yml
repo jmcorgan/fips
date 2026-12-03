@@ -184,6 +184,11 @@ jobs:
       # run_dockerrun by hand.
       - name: Run container start retry unit tests
         run: bash testing/lib/docker-run-test.sh
+      # Hermetic: docker and sleep stubbed, no containers, about ten seconds.
+      # retry_build's messages and pull_pinned's bound on each pull. Kept in
+      # step with ci-local.sh's run_retry_build_test by hand.
+      - name: Run image build retry unit tests
+        run: bash testing/lib/retry-build-test.sh
       # Runs the packaging workflows' own version derivations on a release
       # tag, a candidate tag and a branch. Not a matrix suite either, so it is
       # kept in step with ci-local.sh's run_package_versions by hand.

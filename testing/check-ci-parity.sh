@@ -439,6 +439,7 @@ STEPS = {
         "Run NAT lab relay start and guard unit tests": "relay-verdict",
         "Run RPM install network budget unit tests": "rpm-budget",
         "Run container start retry unit tests": "docker-run",
+        "Run image build retry unit tests": "retry-build",
         "Check the package versions derived for tags and branches": "package-versions",
         "Check the flaky-test reporter against its fixtures": "nextest-flaky",
         "Check the node test groups guard against its fixtures": "node-test-groups",
@@ -591,6 +592,7 @@ CMDS = {
     ("ci-parity", "Run RPM install network budget unit tests"):
         ["testing/rpm-install/budget-test.sh"],
     ("ci-parity", "Run container start retry unit tests"): ["testing/lib/docker-run-test.sh"],
+    ("ci-parity", "Run image build retry unit tests"): ["testing/lib/retry-build-test.sh"],
     ("ci-parity", "Check the package versions derived for tags and branches"):
         ["testing/check-package-versions.sh"],
     ("ci-parity", "Check the flaky-test reporter against its fixtures"):

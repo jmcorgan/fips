@@ -609,6 +609,7 @@ GUARDS=(
     "run_wait_converge wait-converge"
     "run_relay_verdict_test relay-verdict"
     "run_dockerrun docker-run"
+    "run_retry_build_test retry-build"
     "run_package_versions package-versions"
     "run_nextest_flaky nextest-flaky"
     "run_node_test_groups node-test-groups"
@@ -3517,6 +3518,21 @@ run_rpm_budget_test() {
     info "[rpm-budget] Running the RPM install network budget unit tests"
     bash "$SCRIPT_DIR/rpm-install/budget-test.sh" || rc=$?
     record "rpm-budget" "$rc"
+    return 0
+}
+
+# Unit tests for retry_build's messages and pull_pinned's bound on each pull,
+# in testing/lib/image-build.sh. Hermetic: docker and sleep are stubbed, no
+# containers, about ten seconds. Every suite's image builds retry through
+# retry_build, and the RPM suite and its packaging pull their pinned images
+# through pull_pinned, whose bound is all that stops a stalled pull holding a
+# run to its job's limit, so it is gated here, before anything is built.
+# Mirrored in ci.yml's ci-parity job by hand.
+run_retry_build_test() {
+    local rc=0
+    info "[retry-build] Running the image build retry unit tests"
+    bash "$SCRIPT_DIR/lib/retry-build-test.sh" || rc=$?
+    record "retry-build" "$rc"
     return 0
 }
 

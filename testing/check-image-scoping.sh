@@ -78,7 +78,9 @@ RUN_SUFFIX='${FIPS_CI_NAME_SUFFIX:-}'
 # Individually justified references, as "<path under testing/>::<text the line
 # must contain>". The exemption is scoped to the reference, not to the file: a
 # NEW shared-tag or shared-context reference added anywhere in one of these
-# files is still a violation.
+# files is still a violation. An entry whose file is no longer tracked, or
+# whose text no line of that file contains, is stale and fails the guard, so
+# an exemption cannot outlive the reference it was written for.
 #
 # A whole-file exemption would not be honest here: ci-cleanup.sh is reached
 # from ci-local.sh, invoked to reap, and its references only pick the
@@ -130,6 +132,11 @@ ALLOWED_REFS=(
     # pull deadline, the same shape: a file named docker in its scratch
     # directory, first on PATH, that answers pull and builds nothing.
     'rpm-install/budget-test.sh::STUB_DOCKER="$WORK/dockerbin/docker"'
+
+    # The image build retry test's stand-in docker client for pull_pinned,
+    # the same shape: a file named docker in its scratch directory, first on
+    # PATH, that answers inspect, pull and tag and builds nothing.
+    'lib/retry-build-test.sh::STUB_DOCKER="$WORK/dockerbin/docker"'
 
     # The lanes test's stand-in docker client for foreign_runs, the same
     # shape: a file named docker in its scratch directory, first on PATH, that
@@ -193,6 +200,26 @@ allowed_ref() {
     done
     return 1
 }
+
+# Stale exemptions: the file must be tracked, and some line of it must still
+# contain the entry's text.
+declare -A tracked_set=()
+for f in "${files[@]}"; do
+    tracked_set["${f#testing/}"]=1
+done
+for entry in "${ALLOWED_REFS[@]}"; do
+    path="${entry%%::*}"
+    frag="${entry#*::}"
+    if [[ -z "${tracked_set[$path]:-}" ]]; then
+        echo "FAIL allowed reference names testing/$path, which is not a tracked file; remove it:"
+        echo "     $entry"
+        violations=$((violations + 1))
+    elif ! grep -qF -- "$frag" "$SCRIPT_DIR/$path"; then
+        echo "FAIL allowed reference matches no line of testing/$path; remove it:"
+        echo "     $entry"
+        violations=$((violations + 1))
+    fi
+done
 
 for f in "${files[@]}"; do
     rel="${f#testing/}"
@@ -260,7 +287,7 @@ done
 if [[ $violations -gt 0 ]]; then
     echo ""
     echo "check-image-scoping: $violations unscoped reference(s) to the shared test image,"
-    echo "the shared build context, or a run-scoped tag."
+    echo "the shared build context or a run-scoped tag, or stale allowed references."
     echo "Read FIPS_TEST_IMAGE (default \${FIPS_TEST_IMAGE:-fips-test:latest}) for the image"
     echo "and FIPS_BUILD_CONTEXT (default \${FIPS_BUILD_CONTEXT:-../docker}) for the context,"
     echo "and end a tag starting ${RUN_SCOPED_TAGS[*]} with $RUN_SUFFIX."

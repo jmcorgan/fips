@@ -1,10 +1,9 @@
 #!/bin/bash
 # Unit tests for the RPM install suite's network budget: the --deadline and
 # --label handling in packaging/rpm/dnf-bounded.sh and its exit status when
-# the budget refuses a retry, and retry_build's refusal of a late retry and
-# its messages with no deadline, off and on GitHub Actions, within_budget and
-# budget_fail_line, in testing/lib/image-build.sh, and test.sh's setup_fail,
-# which must use budget_fail_line. Also dnf-bounded.sh's
+# the budget refuses a retry, and retry_build's refusal of a late retry,
+# within_budget and budget_fail_line, in testing/lib/image-build.sh, and
+# test.sh's setup_fail, which must use budget_fail_line. Also dnf-bounded.sh's
 # retry after a repository's metadata failed, which must leave the failed
 # mirror out of every repository; its --cache copy-back failing partway; its
 # report of a seeded cache dnf would not read; and the bound the budget puts
@@ -23,6 +22,8 @@
 #
 # What it does not assert: the per-attempt report line's wording beyond the
 # budget's own phrases, so a change to that line elsewhere does not break it.
+# retry_build's messages with no deadline, and pull_pinned's bound on each
+# pull, are testing/lib/retry-build-test.sh's.
 #
 # Run:
 #   ./budget-test.sh
@@ -282,6 +283,9 @@ run_retry() {
 }
 
 echo
+# Cases 9 and 10, retry_build's messages with no deadline, moved to
+# testing/lib/retry-build-test.sh; the numbers are kept so the remaining cases
+# are named as before.
 echo "== Case 8: retry_build does not start a retry the budget cannot hold =="
 export FIPS_CI_DEADLINE=$(($(now) + 25))
 run_retry 1 0
@@ -299,31 +303,6 @@ expect_rc "bad deadline" 1
 expect_calls "bad deadline" 1 "the build ran"
 expect_has "bad deadline" "not retried: FIPS_CI_DEADLINE is not an integer"
 unset FIPS_CI_DEADLINE
-
-echo
-echo "== Case 9: with no deadline, retry_build says what it always said =="
-# Off GitHub Actions, so these lines are the same wherever the suite runs;
-# case 10 covers the annotation GitHub Actions adds.
-unset GITHUB_ACTIONS
-run_retry 1 0
-expect_rc "unset, recovered" 0
-expect_has "unset, recovered" "image-build: docker build -t x failed on attempt 1 of 3 (exit 1); retrying in 10s
-image-build: docker build -t x recovered on attempt 2 of 3
-rc=0 builds=2"
-run_retry 1 1 1
-expect_rc "unset, all failed" 1
-expect_has "unset, all failed" "image-build: docker build -t x failed on attempt 1 of 3 (exit 1); retrying in 10s
-image-build: docker build -t x failed on attempt 2 of 3 (exit 1); retrying in 20s
-image-build: docker build -t x failed on all 3 attempts (last exit 1)
-rc=1 builds=3"
-
-echo
-echo "== Case 10: on GitHub Actions, a recovery is also raised as a warning =="
-GITHUB_ACTIONS=true run_retry 1 0
-expect_rc "actions, recovered" 0
-expect_has "actions, recovered" "image-build: docker build -t x recovered on attempt 2 of 3
-::warning::image-build: docker build -t x recovered on attempt 2 of 3
-rc=0 builds=2"
 
 # --- dnf-bounded: a retry after a repository's metadata failed ----------
 

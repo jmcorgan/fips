@@ -2,13 +2,14 @@
 # Shared helpers for building test images and starting test containers.
 #
 # Source this file to get dump_output(), run_quiet(), build_inline(),
-# retry_build(), budget_allows_retry(), within_budget(), budget_fail_line()
-# and shared_tmpdir(), the CI_LABELS array, and CI_BUILD_PROXY from
-# build-proxy.sh beside it:
+# retry_build(), pull_pinned(), budget_allows_retry(), within_budget(),
+# budget_fail_line() and shared_tmpdir(), the CI_LABELS array, and
+# CI_BUILD_PROXY from build-proxy.sh beside it:
 #   source "$SCRIPT_DIR/../lib/image-build.sh"
 #   echo "$dockerfile" | run_quiet "docker build -t $tag" \
 #       docker build -t "$tag" -f - "$REPO_ROOT"
 #   retry_build "docker build $tag" docker build -t "$tag" "$context"
+#   pull_pinned "$FIPS_BUILD_IMAGE" || exit 1
 #   dir="$(shared_tmpdir --sweep "$REPO_ROOT/target" my-suite)" || exit 2
 #   docker run -d "${CI_LABELS[@]}" --name "$name" "$image"
 #
@@ -132,6 +133,54 @@ retry_build() {
         sleep "$wait"
         attempt=$((attempt + 1))
     done
+}
+
+# Make the pinned image REF present, pulling it on a miss, and give it a fixed
+# local tag. For an image a suite or a packaging script runs by digest, so the
+# pull is not left to an implicit `docker run`, which is neither retried nor
+# bounded.
+#
+# Each pull attempt is bounded by FIPS_PULL_TIMEOUT seconds (180 by default)
+# and retried by retry_build, because a stalled pull does not fail on its own:
+# it holds the step until the job's own limit, with nothing to say why. Three
+# attempts with their waits end within 3 x FIPS_PULL_TIMEOUT + 30 s, plus the
+# 10 s timeout gives each to stop. Every message goes to stderr.
+#
+# A pulled image has no tag of its own when REF names it by digest, and the
+# Docker daemon then lists it as dangling, which `docker image prune -f` on a
+# builder removes. The fixed tag fips-ci-pinned/<name>:<tag>-<digest prefix>
+# keeps it. It is no run's artifact, so it carries no run label and is not a
+# run-scoped tag (testing/check-image-scoping.sh). A REF without a digest, such
+# as a local candidate image, gets no fixed tag.
+#
+# Returns 0 when the image is present, and the last pull's status when not.
+pull_pinned() {
+    local ref="$1" rc=0
+    if [ -z "$ref" ]; then
+        echo "pull_pinned: usage: pull_pinned REF" >&2
+        return 2
+    fi
+    if ! docker image inspect "$ref" >/dev/null 2>&1; then
+        retry_build "docker pull $ref" \
+            timeout -k 10 "${FIPS_PULL_TIMEOUT:-180}" docker pull --quiet "$ref" >&2 || rc=$?
+        [ "$rc" -eq 0 ] || return "$rc"
+    fi
+    case "$ref" in
+        *@sha256:*) ;;
+        *) return 0 ;;
+    esac
+    local name="${ref%%@*}" digest="${ref#*@sha256:}" tag=""
+    # A colon after the last slash starts the tag; one before it is a
+    # registry's port.
+    if [[ "${name##*/}" == *:* ]]; then
+        tag="${name##*:}"
+        name="${name%:*}"
+    fi
+    local fixed="fips-ci-pinned/${name##*/}:${tag:+$tag-}${digest:0:12}"
+    docker tag "$ref" "$fixed" >/dev/null 2>&1 || {
+        echo "pull_pinned: could not tag $ref as $fixed; a dangling-image prune may remove it" >&2
+    }
+    return 0
 }
 
 # Whether retry_build may start another attempt of LABEL after a pause of WAIT

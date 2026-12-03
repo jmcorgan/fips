@@ -242,7 +242,9 @@ that failed its report says why. `budget-test.sh` tests the budget, the mirror
 exclusion, the cache copy-back's failure path, the seed check and the pull's
 bound with dnf and docker stubbed, in under a minute. Both CI runners run it:
 GitHub's ci-parity job, and `ci-local.sh` just before rpm-install, at tier 2
-and up.
+and up. The pull of `FIPS_BUILD_IMAGE`, which recovers the binaries from the
+`.deb`, goes through `pull_pinned` (`lib/image-build.sh`), which bounds each
+attempt.
 
 ### [boringtun/](boringtun/) -- WireGuard Throughput Baseline
 
@@ -271,7 +273,10 @@ daemon refuses (three attempts, 2 s apart), and reports a start that never
 succeeds as an `INFRASTRUCTURE:` line naming Docker's error, so a daemon
 refusal under side load is not read as FIPS failing to start. Its hermetic
 test, [`lib/docker-run-test.sh`](lib/docker-run-test.sh), runs in local CI's
-guards and in GitHub CI's ci-parity job. `lib/` also holds the hermetic tests
+guards and in GitHub CI's ci-parity job, as does
+[`lib/retry-build-test.sh`](lib/retry-build-test.sh), the test of
+`retry_build` and of `pull_pinned`, which pulls a digest-pinned image with
+each attempt bounded. `lib/` also holds the hermetic tests
 of `ci-local.sh` itself, which run the same way:
 [`lib/ci-args-test.sh`](lib/ci-args-test.sh) for its options,
 [`lib/ci-plan-test.sh`](lib/ci-plan-test.sh) for its plan check (Tiers,
