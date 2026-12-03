@@ -59,12 +59,6 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$REPO_ROOT/packaging/build-floor.env"
 
 CACHE_DIR="$SCRIPT_DIR/.cache"
-# The AlmaLinux metadata, downloaded once per run and shared by the packaging
-# steps, which still install their tools from a mirror: both packaging calls
-# and the cpio install mount DNF_CACHE (build-rpm-container.sh --dnf-cache,
-# dnf-bounded.sh --cache). Only this run's: cleared when it starts and when it
-# ends, so nothing is reused across runs.
-DNF_CACHE="$CACHE_DIR/dnf"
 RPM_PATH=""
 DEB_PATH=""
 
@@ -83,35 +77,6 @@ DNF_TIMEOUT=${DNF_TIMEOUT:-600}
 UPGRADE_DNF_TIMEOUT=${UPGRADE_DNF_TIMEOUT:-120}
 UPGRADE_TRANSACTION_CEILING=${UPGRADE_TRANSACTION_CEILING:-45}
 
-# The packaging steps' dnf, which still reaches a mirror, is bounded per
-# attempt and retried, through packaging/rpm/dnf-bounded.sh: a stalled mirror
-# holds a step silently and does not fail it. DNF_BOUND is the bound
-# build-rpm-container.sh puts on its own dnf, set from the slow jobs that
-# still passed on GitHub, and the cpio install for the upgrade uses it too.
-DNF_BOUND=${DNF_BOUND:-720}
-
-# The network budget: one deadline for every setup step that reaches a mirror.
-# The bounds above are per attempt, and the setup runs several such steps one
-# after another, so their sum can pass a CI step's limit with none of them
-# firing; slow mirrors did that on GitHub, and the job ended with no check run
-# and nothing to say why. The deadline is set once, when the first such step
-# starts, and exported as FIPS_CI_DEADLINE (epoch seconds) to dnf-bounded.sh,
-# build-rpm-container.sh and retry_build, which bound every attempt by the time
-# left and start no retry that cannot finish. A step that runs out fails here,
-# naming itself, while the CI step still has time to report it.
-#
-# A caller with a limit of its own sets DNF_BUDGET below that limit by at
-# least the time the checks need (about two minutes when healthy; the GitHub
-# job and ci-local.sh leave ten). The default suits a hand run.
-DNF_BUDGET=${DNF_BUDGET:-1800}
-if ! [[ "$DNF_BUDGET" =~ ^[1-9][0-9]*$ ]]; then
-    echo "DNF_BUDGET must be a positive number of seconds, not '$DNF_BUDGET'" >&2
-    exit 2
-fi
-# Only start_budget sets it: one inherited from an outer run would bound this
-# run by somebody else's clock.
-unset FIPS_CI_DEADLINE
-
 # The test-time dnf calls (install, erase, upgrade) take nothing from a
 # repository: every repository in the runtime images is disabled, and
 # boot_scenario checks that none is enabled. So the install resolves the
@@ -125,34 +90,6 @@ log()  { echo "=== $*"; }
 pass() { echo "  PASS: $*"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
 skip() { echo "  SKIP: $*"; SKIP=$((SKIP + 1)); }
-
-# Remove the shared dnf cache. Everything in it is written as the user running
-# this (dnf-bounded.sh --cache), so a plain removal suffices; returns 1 if
-# anything is left anyway.
-clear_dnf_cache() {
-    rm -rf "$DNF_CACHE" 2>/dev/null
-    [ ! -e "$DNF_CACHE" ]
-}
-
-# Start the network budget's clock, once; see DNF_BUDGET.
-start_budget() {
-    [ -n "${FIPS_CI_DEADLINE:-}" ] && return 0
-    FIPS_CI_DEADLINE=$(($(date +%s) + DNF_BUDGET))
-    export FIPS_CI_DEADLINE
-    log "Network budget: ${DNF_BUDGET} s, until $(date -u -d "@$FIPS_CI_DEADLINE" +%FT%TZ)"
-    return 0
-}
-
-# Record a setup step's failure. When the budget is spent, or too nearly spent
-# for a retry, that is the cause, and the FAIL line says so and names the
-# step (budget_fail_line, in testing/lib/image-build.sh); dnf-bounded's own
-# report, printed above it, names the mirrors.
-#
-# Args: <step> <message>
-setup_fail() {
-    fail "$(budget_fail_line "$1" "$2" "$DNF_BUDGET")"
-    return 0
-}
 
 # The bounds testing/lib/systemd-scenario.sh reads, with deb-install's values,
 # so the two suites boot, start and time out the same way. EXEC_TIMEOUT is set
@@ -215,7 +152,9 @@ build_rpm() {
     # was handed the .deb as an artifact cannot pull it. Every Debian-family
     # base image carries dpkg-deb, and FIPS_BUILD_IMAGE is one that any runner
     # can pull. Pulled first by pull_pinned, which retries the pull and bounds
-    # each attempt: the implicit pull of a `docker run` does neither.
+    # each attempt: the implicit pull of a `docker run` does neither. With the
+    # tools image and the runtime images, it is one of the three pulls that
+    # are the suite's only network use.
     if ! pull_pinned "$FIPS_BUILD_IMAGE"; then
         fail "could not pull $FIPS_BUILD_IMAGE to recover the binaries from the .deb"
         return 1
@@ -235,13 +174,12 @@ build_rpm() {
         return 1
     fi
 
-    start_budget
     log "Packaging them with --no-build, the path the release workflow takes"
     local rc=0 out
     out=$("$REPO_ROOT/packaging/rpm/build-rpm-container.sh" \
-        --no-build --bin-dir "$bin_dir" --output-dir "$rpm_dir" --dnf-cache "$DNF_CACHE") || rc=$?
+        --no-build --bin-dir "$bin_dir" --output-dir "$rpm_dir") || rc=$?
     if [ "$rc" -ne 0 ]; then
-        setup_fail "packaging tools" "build-rpm-container.sh --no-build exited $rc"
+        fail "build-rpm-container.sh --no-build exited $rc"
         return 1
     fi
     pass "build-rpm-container.sh --no-build exited 0"
@@ -324,7 +262,9 @@ declare -A IMAGE_REF=()
 # is the recipe's hash, and logs "<ref> -> <image id>". Fetched here rather
 # than per scenario, a stalled pull costs the run one pull_pinned bound: per
 # scenario, each scenario using the stalled image would wait it out again,
-# past the outer timeouts, which allow for one.
+# past the outer timeouts, which allow for one. The tools image is fetched for
+# the upgrade, whose make_next_package unpacks a --rpm package in it; on a run
+# that built its own package it is present already and costs nothing.
 fetch_images() {
     local scenario id ids=()
     for scenario in "$@"; do
@@ -332,14 +272,14 @@ fetch_images() {
             almalinux9) ids+=(el9) ;;
             fedora) ids+=(fedora44) ;;
             no-resolver) ids+=(el9-bare) ;;
-            upgrade) ids+=(el9) ;;
+            upgrade) ids+=(el9 tools) ;;
         esac
     done
     for id in "${ids[@]}"; do
         [ -n "${IMAGE_REF[$id]:-}" ] && continue
         log "Fetching the $id image"
         if ! IMAGE_REF[$id]=$("$IMAGES" --fetch "$id"); then
-            setup_fail "image $id" "could not resolve, pull or verify the $id image (above)"
+            fail "could not resolve, pull or verify the $id image (above)"
             return 1
         fi
     done
@@ -359,7 +299,7 @@ boot_scenario() {
         return 1
     fi
     if ! build_runtime_image "$image" "$base_ref"; then
-        setup_fail "runtime image $id" "runtime image build failed for $base_ref"
+        fail "runtime image build failed for $base_ref"
         return 1
     fi
 
@@ -782,15 +722,16 @@ make_next_package() {
     mkdir -p "$next_dir" "$bin_dir"
 
     if [ ! -x "$bin_dir/fips" ]; then
+        # rpm2cpio and cpio are in the packaging tools image.
+        local tools="${IMAGE_REF[tools]:-}"
+        if [ -z "$tools" ]; then
+            fail "the packaging tools image was not fetched, so $(basename "$RPM_PATH") cannot be unpacked"
+            return 1
+        fi
         if ! docker run --rm "${CI_LABELS[@]}" \
             -v "$(dirname "$RPM_PATH")":/rpm:ro -v "$bin_dir":/bin-out \
-            -v "$REPO_ROOT/packaging/rpm/dnf-bounded.sh":/dnf-bounded.sh:ro \
-            -v "$DNF_CACHE":/dnf-cache \
             -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
-            "$FIPS_RPM_BUILD_IMAGE" bash -euo pipefail -c "
-                bash /dnf-bounded.sh --attempts 3 --bound $DNF_BOUND \\
-                    --deadline $FIPS_CI_DEADLINE --cache /dnf-cache --label 'cpio for the upgrade' -- \\
-                    install -y --setopt=install_weak_deps=False cpio
+            "$tools" bash -euo pipefail -c "
                 cd \$(mktemp -d) # mount-tmpdir: runs inside the container, never mounted
                 rpm2cpio /rpm/$(basename "$RPM_PATH") | cpio -idm --quiet
                 for binary in fips fipsctl fipstop fips-gateway; do
@@ -798,7 +739,7 @@ make_next_package() {
                 done
                 chown \"\$HOST_UID:\$HOST_GID\" /bin-out/*
             " >&2; then
-            setup_fail "cpio for the upgrade" "could not recover the binaries from $(basename "$RPM_PATH")"
+            fail "could not recover the binaries from $(basename "$RPM_PATH") for the upgrade"
             return 1
         fi
     fi
@@ -810,11 +751,10 @@ make_next_package() {
     local rc=0
     NEXT_RPM=$("$REPO_ROOT/packaging/rpm/build-rpm-container.sh" \
         --no-build --bin-dir "$bin_dir" --version "${version}-999" \
-        --output-dir "$next_dir" --dnf-cache "$DNF_CACHE") || rc=$?
+        --output-dir "$next_dir") || rc=$?
     NEXT_RPM=$(tail -n 1 <<<"$NEXT_RPM")
     if [ "$rc" -ne 0 ] || [ -z "$NEXT_RPM" ] || [ ! -f "$NEXT_RPM" ]; then
-        setup_fail "packaging tools for the Release-999 package" \
-            "could not build the higher-Release package for the upgrade (exit $rc)"
+        fail "could not build the higher-Release package for the upgrade (exit $rc)"
         return 1
     fi
     return 0
@@ -942,19 +882,7 @@ while [ $# -gt 0 ]; do
 done
 [ ${#SCENARIOS[@]} -eq 0 ] && read -ra SCENARIOS <<<"$ALL_SCENARIOS"
 
-# A cache left by an earlier run, killed before its own cleanup, is never
-# reused: its metadata may be days old.
-if ! clear_dnf_cache; then
-    fail "could not clear $DNF_CACHE, left by an earlier run"
-    echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"
-    exit 1
-fi
-mkdir -p "$DNF_CACHE"
-trap 'clear_dnf_cache || echo "WARNING: could not remove $DNF_CACHE" >&2' EXIT
-
 build_rpm || { echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"; exit 1; }
-# Under --rpm nothing above reached a mirror, and the clock starts here.
-start_budget
 fetch_images "${SCENARIOS[@]}" || { echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"; exit 1; }
 
 for scenario in "${SCENARIOS[@]}"; do

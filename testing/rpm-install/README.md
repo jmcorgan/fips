@@ -2,9 +2,10 @@
 
 The RPM install suite: the `fips-mesh` package installed with dnf in systemd
 containers, and checked for what an operator on AlmaLinux 9 or Fedora meets.
-`testing/README.md` describes the suite's scenarios, its network budget and
-the mirror exclusion in detail; this file says what is here and what holds
-it together.
+`testing/README.md` describes the suite's scenarios in detail; this file
+says what is here and what holds it together. No scenario reaches a
+distribution mirror: each runs on a prebuilt image pinned by digest, and the
+package is built in a pinned tools image (`images/README.md`).
 
 The package under test is built the way the release builds it: the `.deb` is
 built in the pinned container, its binaries are recovered, and
@@ -27,17 +28,6 @@ other branch), so this suite is where it is exercised.
   Each per-run scenario image is built `FROM` that image with the repository
   root as its context, copying the package from `.cache/`. It prints a
   passed, failed and skipped count and exits non-zero on any failure.
-- `budget-test.sh`: unit tests for the network budget, run with dnf and
-  docker replaced by stand-in scripts and no containers or network, in under
-  a minute. It covers the `--deadline` and `--label` handling, the exit
-  status after a refused retry, the failed-mirror retry across repositories,
-  the `--cache` copy-back's failure path and the seed check in
-  `packaging/rpm/dnf-bounded.sh`; `retry_build`'s refusal of a late retry,
-  `within_budget` and `budget_fail_line` in `testing/lib/image-build.sh`;
-  that `test.sh`'s `setup_fail` uses `budget_fail_line`; and the bound on
-  `build-rpm-container.sh`'s pull of the packaging image. `retry_build`'s
-  messages with no deadline, and `pull_pinned`, through which `test.sh`
-  pulls `FIPS_BUILD_IMAGE`, are tested by `testing/lib/retry-build-test.sh`.
 - `images/`: the recipes of the suite's prebuilt runtime images and
   `images.sh`, which builds candidates, resolves and checks the pinned
   images, and applies a refresh's pins; its README says how the images are
@@ -45,20 +35,20 @@ other branch), so this suite is where it is exercised.
 - `.gitignore`: ignores `.cache/`.
 - `.cache/` (not committed): the run's working files. `deb/`, `bin/` and
   `rpm/` hold the `.deb`, the binaries recovered from it and the package
-  built from them, emptied each time the package is built. `dnf/` is the
-  AlmaLinux metadata the packaging steps share, cleared when the run starts
-  and when it ends, so nothing is reused across runs. `rpm-for-image` is the
-  package copied in for an image build and removed after it.
+  built from them, emptied each time the package is built; `next/` holds the
+  higher-Release package for the upgrade. `rpm-for-image` is the package
+  copied in for an image build and removed after it.
 
 ## How it is run
 
 - GitHub: the `rpm-install` job in `.github/workflows/ci.yml`, one leg per
   scenario, each running `test.sh --deb` on the `.deb` the `deb-package` job
-  built, with `DNF_BUDGET=1800` under a 40-minute step. `budget-test.sh` runs
-  in the ci-parity job.
-- Local: `testing/ci-local.sh` runs `budget-test.sh` and then `test.sh --deb`
-  on the `.deb` it shares with deb-install and dns-resolver, at tier 2 and up,
-  with `DNF_BUDGET=1200` under its 1800 s limit.
+  built, under a 20-minute step.
+- Local: `testing/ci-local.sh` runs `test.sh --deb` on the `.deb` it shares
+  with deb-install and dns-resolver, at tier 2 and up, under its 1200 s
+  limit.
+- Refresh: `.github/workflows/rpm-images.yml` runs the whole suite on
+  candidate images before it pushes them (`images/README.md`).
 
 `testing/check-ci-parity.sh` compares the two runners' scenario sets through
 `ALL_SCENARIOS` in `test.sh`, and `testing/check-image-scoping.sh` fails on an
@@ -75,10 +65,11 @@ image tag here that does not carry the run's suffix.
   hang the run instead of failing it. The upgrade bound is the tighter one on
   purpose: `%postun` queues the restart with `--no-block`, so the transaction
   should return in seconds.
-- Packaging steps that reach a mirror go through `dnf-bounded.sh` and inside the
-  one deadline, `FIPS_CI_DEADLINE`, set at the first such step. A new setup
-  step that reaches the network belongs inside it too, or a slow mirror can
-  again run the CI step out of time with no line saying why.
+- The suite's only network use is pulling pinned images, each through
+  `pull_pinned` (`testing/lib/image-build.sh`), which bounds every attempt.
+  A new setup step that reaches the network is bounded the same way, or a
+  stalled registry can again run the CI step out of time with no line
+  saying why.
 - No check pipes into `grep -q` or another reader that can stop early: under
   `pipefail` the writer can die of SIGPIPE after the match and the check
   fails although the text matched. Checks match on a here-string or on

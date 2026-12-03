@@ -31,9 +31,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$SCRIPT_DIR/image-build.sh"
 # shellcheck source=SCRIPTDIR/image-build.sh
 source "$LIB"
-# retry_build's network-budget deadline is the RPM suite's alone; one inherited
-# from a caller would change what these cases see.
-unset FIPS_CI_DEADLINE
 
 WORK=$(mktemp -d) || exit 2
 trap 'rm -rf "$WORK"' EXIT

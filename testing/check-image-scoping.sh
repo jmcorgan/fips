@@ -128,11 +128,6 @@ ALLOWED_REFS=(
     # a build context, and no image is built or run.
     'chaos/veth-host-test.sh::SHIM="$WORK/bin/docker"'
 
-    # The RPM budget test's stand-in docker client for the packaging image's
-    # pull deadline, the same shape: a file named docker in its scratch
-    # directory, first on PATH, that answers pull and builds nothing.
-    'rpm-install/budget-test.sh::STUB_DOCKER="$WORK/dockerbin/docker"'
-
     # The image build retry test's stand-in docker client for pull_pinned,
     # the same shape: a file named docker in its scratch directory, first on
     # PATH, that answers inspect, pull and tag and builds nothing.

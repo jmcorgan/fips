@@ -215,40 +215,16 @@ pulled; its recipe label is checked against the recipe it should come from.
 The per-run image built on top of it holds the package, so its tag carries
 the run's suffix, as the container names do, and the scenario removes it
 when it ends;
-`check-image-scoping.sh` fails on an unsuffixed `fips-rpm-test` tag. The dnf
-steps that package the RPM still install their tools from a mirror, through
-`packaging/rpm/dnf-bounded.sh`, which bounds each attempt and prints its time
-and mirrors; they share one dnf cache under `.cache/dnf`, always written as
-the user running the suite and never reused across runs.
-
-Those per-attempt bounds do not add up to anything a CI step can hold, so the
-whole setup also runs inside one network budget, `DNF_BUDGET` (1800 s by
-default; the GitHub job sets 1800 s under a 40-minute step, `ci-local.sh` 1200
-s under its 1800 s limit). The clock starts at the first step that reaches a
-mirror and is handed down as `FIPS_CI_DEADLINE`: every attempt is bounded by
-the time left, the packaging image's pull included, no retry starts that
-cannot finish, and a setup that runs out, or stops with under 50 s left, when
-a refused retry may have stopped it, fails with a line naming the step and
-the budget, below dnf-bounded's report of the mirrors, while the CI step
-still has time to report it. A failure that is not the network's keeps its
-own exit status.
-
-A retry after a repository's metadata failed to load leaves out the mirror
-that served it, for every repository: dnf 4 does not move on to another mirror
-when `repomd.xml` fails to parse, so without that one broken mirror at the top
-of the list fails every attempt within seconds, and a mirror serving empty
-metadata for one repository does for the others, so leaving it out of one at a
-time spent an attempt on each. dnf-bounded fetches each repository's mirror
-list once, inside the budget, drops every mirror that has failed so far, and
-points the remaining attempts at the rest; a repository it cannot do that for
-(a metalink, or a list it cannot fetch) is retried as it is, and for the one
-that failed its report says why. `budget-test.sh` tests the budget, the mirror
-exclusion, the cache copy-back's failure path, the seed check and the pull's
-bound with dnf and docker stubbed, in under a minute. Both CI runners run it:
-GitHub's ci-parity job, and `ci-local.sh` just before rpm-install, at tier 2
-and up. The pull of `FIPS_BUILD_IMAGE`, which recovers the binaries from the
-`.deb`, goes through `pull_pinned` (`lib/image-build.sh`), which bounds each
-attempt.
+`check-image-scoping.sh` fails on an unsuffixed `fips-rpm-test` tag. The
+package itself is built in the pinned packaging tools image, which has
+rpm-build, systemd-rpm-macros and cpio installed and every repository
+disabled too, so the suite's only network use is three image pulls
+(`FIPS_BUILD_IMAGE`, the tools image and the runtime images). Each goes
+through `pull_pinned` ([`lib/image-build.sh`](lib/image-build.sh)), which
+retries a failed pull and bounds each attempt at `FIPS_PULL_TIMEOUT` (180 s),
+so a pull that stalls fails inside the harness, naming the image, within
+600 s; the GitHub job's 20-minute step and `ci-local.sh`'s 1200 s limit sit
+above a healthy run plus that.
 
 ### [boringtun/](boringtun/) -- WireGuard Throughput Baseline
 
@@ -407,10 +383,10 @@ internal builder runs for each kind of commit:
   (`root-explorers`) with the mutation lane's explorer lines
   (`mutations-explorers`), and every integration suite but the
   nightly-only chaos scenarios, with the chaos runner's veth host-command
-  test run just before the chaos suites and the RPM network budget test just
-  before rpm-install. This is the set GitHub's `ci.yml` runs too, but for
-  the walks and their mutation lines, which run on the internal builder only
-  (operator, 2026-11-24), and it runs those two tests among its guards.
+  test run just before the chaos suites. This is the set GitHub's `ci.yml`
+  runs too, but for the walks and their mutation lines, which run on the
+  internal builder only (operator, 2026-11-24), and it runs that test among
+  its guards.
 - **Tier 3, the nightly run of each trunk tip:** tier 2 and the nightly
   extras: a
   batch of every CI chaos scenario, three runs each, the same batch of the
@@ -479,7 +455,7 @@ stage made), and a failed image build does not stop them:
 
 - `L1`: openwrt-scripts, tarball-install.
 - `L2`: deb-install.
-- `L3`: dns-resolver, rpm-budget, rpm-install.
+- `L3`: dns-resolver, rpm-install.
 
 Beside them the `prep` lane makes the integration build and the test images
 (`build-integration`). When it succeeds, three more lanes start on those

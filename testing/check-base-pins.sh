@@ -93,8 +93,6 @@ ALLOWED = {
     'testing/glibc-floor/test.sh::FIPS_BUILD_IMAGE="ubuntu:22.04"':
         "a fixture copy of build-floor.env for the floor check's own test; "
         "nothing is built from it",
-    "testing/rpm-install/budget-test.sh::runtime image almalinux:9":
-        "a step label in the stubbed dnf runs of the budget test; nothing is pulled",
 }
 
 PIN = "@sha256:"

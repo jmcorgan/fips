@@ -37,6 +37,11 @@
 #                       fips-rpm-candidate/<id>:<id>-<hash>), check each of the
 #                       recipe's PACKAGES is installed and that no repository
 #                       is enabled, and print its ref.
+#   --describe ID       Print, as key=value lines, what the refresh workflow
+#                       needs to know of an image without reading this tree:
+#                       recipe_id (<id>-<hash>), local (the --build tag),
+#                       dest (the registry tag without its date and run),
+#                       pin_var and arches.
 #   --packages REF      Print the image's /usr/share/fips-ci/packages.txt.
 #   --compare A.rpm B.rpm
 #                       Compare two packages' scriptlets, requires, provides,
@@ -362,6 +367,23 @@ mode_build() {
     echo "$tag"
 }
 
+mode_describe() {
+    local id="$1" h
+    known_id "$id" || return 2
+    load_pins || return 2
+    h=$(recipe_hash "$id") || return 2
+    echo "id=$id"
+    echo "recipe_id=$id-$h"
+    echo "local=fips-rpm-candidate/$id:$id-$h"
+    echo "dest=$REGISTRY_REPO:$id-$h"
+    echo "pin_var=$(pin_var "$id")"
+    if [ "$id" = tools ]; then
+        echo "arches=amd64 arm64"
+    else
+        echo "arches=amd64"
+    fi
+}
+
 mode_packages() {
     docker run --rm "${CI_LABELS[@]}" --network none --entrypoint cat "$1" \
         /usr/share/fips-ci/packages.txt
@@ -482,7 +504,7 @@ mode_print_pins() {
 }
 
 usage() {
-    sed -n '2,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,70p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 main() {
@@ -505,6 +527,7 @@ main() {
             fi
             mode_build "$id" "$tag"
             ;;
+        --describe) mode_describe "${1:?missing image id}" ;;
         --packages) mode_packages "${1:?missing image ref}" ;;
         --compare) mode_compare "${1:?missing package}" "${2:?missing package}" ;;
         --apply) mode_apply "${1:?missing pins file}" ;;
