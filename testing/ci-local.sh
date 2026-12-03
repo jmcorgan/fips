@@ -24,11 +24,9 @@
 #                             lane's explorer lines (mutations-explorers),
 #                             on a tree that builds them, which next does
 #                             not (see --explorers), and every integration
-#                             suite, with the
-#                             self-tests of the chaos runner's veth setup
-#                             (veth-host) and of the RPM suite's network
-#                             budget (rpm-budget) run beside the suites they
-#                             serve.
+#                             suite, with the self-test of the chaos runner's
+#                             veth setup (veth-host) run beside the suites it
+#                             serves.
 #                          3  the nightly run of each trunk tip: tier 2, a
 #                             chaos batch of each CI scenario and of the
 #                             nightly-only ones (NIGHTLY_CHAOS), and the long
@@ -649,6 +647,7 @@ GUARDS=(
     "run_wait_converge wait-converge"
     "run_relay_verdict_test relay-verdict"
     "run_dockerrun docker-run"
+    "run_retry_build_test retry-build"
     "run_package_versions package-versions"
     "run_nextest_flaky nextest-flaky"
     "run_node_test_groups node-test-groups"
@@ -660,10 +659,9 @@ GUARDS=(
     "run_paritytest ci-parity-test"
     "run_fwtable fw-table"
 )
-# Two self-tests are not guards: veth-host runs with the chaos suites and
-# rpm-budget before rpm-install (in their integration lanes, lane_L4 and
-# lane_L3), since each tests only the harness of the suites it runs beside
-# and takes about a minute.
+# One self-test is not a guard: veth-host runs with the chaos suites (in their
+# integration lane, lane_L4), since it tests only the harness of the suites it
+# runs beside and takes about a minute.
 
 # The nightly chaos runs, one entry per line in CHAOS_SUITES' form: each CI
 # scenario and each nightly-only one NIGHTLY_CHAOS_RUNS times, as
@@ -750,7 +748,7 @@ print_plan() {
         printf '%s\n' "${STUN_FAULTS_SUITES[@]}" "${MEDIUM_CHANGE_SUITES[@]}" veth-host
         for entry in "${CHAOS_SUITES[@]}"; do echo "chaos-${entry%% *}"; done
         printf '%s\n' "${NATIVE_API_SUITES[@]}" "${MDNS_SUITES[@]}" \
-            "${DNS_RESOLVER_SUITES[@]}" "${DEB_INSTALL_SUITES[@]}" rpm-budget \
+            "${DNS_RESOLVER_SUITES[@]}" "${DEB_INSTALL_SUITES[@]}" \
             "${RPM_INSTALL_SUITES[@]}"
         [[ "$WITH_TOR" == true ]] && printf '%s\n' "${TOR_SUITES[@]}"
     fi
@@ -2670,15 +2668,18 @@ run_deb_install() {
 # release workflow takes, and the one a defect once shipped on because nothing
 # else reached it. Bounded for the same reason deb-install is.
 #
-# RPM_INSTALL_BUDGET is the harness's network budget (DNF_BUDGET in
-# testing/rpm-install/test.sh), which bounds every setup step that reaches a
-# mirror, across all four scenarios. It must stay below RPM_INSTALL_TIMEOUT by
-# the time the checks need, so a setup that runs out fails inside the harness,
-# naming the step, rather than being killed here with no verdict. It covers the
-# setup of all four scenarios and the checks of the first three, which run
-# between them; the last scenario's checks get the 600 s left.
-RPM_INSTALL_TIMEOUT=${RPM_INSTALL_TIMEOUT:-1800}
-RPM_INSTALL_BUDGET=${RPM_INSTALL_BUDGET:-1200}
+# The suite reaches no mirror: its only network use is pulling three pinned
+# images (FIPS_BUILD_IMAGE, the packaging tools image and the runtime images),
+# each attempt bounded by pull_pinned at FIPS_PULL_TIMEOUT (180 s), so one pull
+# stalled on every attempt ends within 3 x (180 + 10) + 30 = 600 s and fails
+# inside the harness, naming the image. The suite fetches each image once,
+# before its first scenario, and stops at the first that fails, so a stall
+# costs that bound once however many scenarios share the image.
+# RPM_INSTALL_TIMEOUT sits above a healthy run (about 100 s for all four
+# scenarios on core-vm with the images present, 2026-12-03) plus that 600 s,
+# with room for the pulls themselves and a loaded host, so a stalled pull is
+# reported by the harness rather than killed here with no verdict.
+RPM_INSTALL_TIMEOUT=${RPM_INSTALL_TIMEOUT:-1200}
 run_rpm_install() {
     if ! build_ci_deb rpm-install; then
         record "rpm-install" "$CI_DEB_RC"
@@ -2686,8 +2687,7 @@ run_rpm_install() {
     fi
     local deb="$CI_DEB_PATH" rc=0
     info "[rpm-install] Running RPM install test over the binaries in $deb"
-    DNF_BUDGET="$RPM_INSTALL_BUDGET" timeout "$RPM_INSTALL_TIMEOUT" \
-        bash testing/rpm-install/test.sh --deb "$deb" 2>&1 || rc=$?
+    timeout "$RPM_INSTALL_TIMEOUT" bash testing/rpm-install/test.sh --deb "$deb" 2>&1 || rc=$?
     if [[ $rc -eq 124 ]]; then
         echo "  ERROR: rpm-install exceeded ${RPM_INSTALL_TIMEOUT}s and was killed;" >&2
         echo "         no verdict was reached, so this is not an assertion failure." >&2
@@ -3021,9 +3021,7 @@ lane_L3() {
     # DNS resolver multi-distro suite (heavy — per-distro systemd images)
     lane_step dns-resolver run_dns_resolver
 
-    # Rpm-install suite (reuses the .deb's binaries through the release
-    # path), after the self-test of its network budget
-    lane_step rpm-budget run_rpm_budget_test
+    # Rpm-install suite (reuses the .deb's binaries through the release path)
     lane_step rpm-install run_rpm_install
     return 0
 }
@@ -3560,17 +3558,18 @@ run_relay_verdict_test() {
     return 0
 }
 
-# Unit tests for the RPM install suite's network budget: dnf-bounded.sh's
-# deadline and its retry after a metadata failure, and retry_build's refusal
-# of a late retry. Hermetic: dnf and docker are stubbed, no containers,
-# under a minute. Run by lane_L3 just before rpm-install, so a
-# run that does not reach that suite does not spend the time. Kept in step
-# with the ci.yml step of the same name by hand, like run_relay_verdict_test.
-run_rpm_budget_test() {
+# Unit tests for retry_build's messages and pull_pinned's bound on each pull,
+# in testing/lib/image-build.sh. Hermetic: docker and sleep are stubbed, no
+# containers, about ten seconds. Every suite's image builds retry through
+# retry_build, and the RPM suite and its packaging pull their pinned images
+# through pull_pinned, whose bound is all that stops a stalled pull holding a
+# run to its job's limit, so it is gated here, before anything is built.
+# Mirrored in ci.yml's ci-parity job by hand.
+run_retry_build_test() {
     local rc=0
-    info "[rpm-budget] Running the RPM install network budget unit tests"
-    bash "$SCRIPT_DIR/rpm-install/budget-test.sh" || rc=$?
-    record "rpm-budget" "$rc"
+    info "[retry-build] Running the image build retry unit tests"
+    bash "$SCRIPT_DIR/lib/retry-build-test.sh" || rc=$?
+    record "retry-build" "$rc"
     return 0
 }
 

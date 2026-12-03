@@ -157,20 +157,18 @@ declared in [build-floor.env](build-floor.env), packages those, and checks the
 glibc requirement of the finished package against the declared floor. So the
 RPM carries the same objects as the `.deb` and the tarball, and a package built
 above the floor fails there rather than at a user's `dnf install`. rpmbuild
-runs in `FIPS_RPM_BUILD_IMAGE` (AlmaLinux 9, pinned by digest), which supplies
-two things a build host may lack: rpmbuild itself, and systemd-rpm-macros,
-without which the spec's `%systemd_post` would not expand and the package would
-ship scriptlets that quietly do nothing. Docker is the only host prerequisite.
-Installing those two downloads the whole AlmaLinux repository metadata, so it
-runs through [rpm/dnf-bounded.sh](rpm/dnf-bounded.sh): each of three attempts
-is bounded (`DNF_BOUND`, 720 s), and each prints its time, transfer rates and
-mirrors. A retry after a repository's metadata failed leaves out the mirror it
-came from, for every repository, since dnf would otherwise ask the same broken
-mirror again. A caller with a time limit of its own, such as the RPM install
-suite under CI, also sets `FIPS_CI_DEADLINE`, the end of its network budget in
-epoch seconds; every attempt, and the pull of the build image, is then bounded
-by the time left as well, and no retry starts that cannot finish. The release
-workflow and `make rpm` set none.
+runs in `FIPS_RPM_TOOLS_IMAGE`, `FIPS_RPM_BUILD_IMAGE` (AlmaLinux 9, pinned
+by digest) with two things a build host may lack already installed: rpmbuild
+itself, and systemd-rpm-macros, without which the spec's `%systemd_post` would
+not expand and the package would ship scriptlets that quietly do nothing
+([rpm/Dockerfile.tools](rpm/Dockerfile.tools)). Every repository in it is
+disabled, so packaging reaches no mirror, and the tools that write a release
+artifact are fixed by the pin rather than by whatever a mirror served that
+day. It is a multi-arch image pinned by digest, built and pushed by the RPM
+image refresh workflow, which compares the RPM it builds with the one the
+current pin builds on both architectures before pushing
+(`testing/rpm-install/images/README.md`); it is pulled with each attempt
+bounded. Docker is the only host prerequisite.
 
 `make rpm-host` packages whatever the host toolchain built. Like `deb-host` it
 is for local iteration and not for anything anyone else installs; nothing

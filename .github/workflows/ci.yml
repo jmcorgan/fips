@@ -180,18 +180,16 @@ jobs:
       # reason as the convergence-gate step above.
       - name: Run NAT lab relay start and guard unit tests
         run: bash testing/lib/relay-verdict-test.sh
-      # Hermetic: dnf and docker stubbed, no containers, under a minute. Kept
-      # in step with ci-local.sh's run_rpm_budget_test by hand, for the same
-      # reason as the convergence-gate step above. ci-local.sh
-      # runs it just before rpm-install, at tier 2; every run here is tier 2,
-      # and this job is off the critical path, so it stays with the guards.
-      - name: Run RPM install network budget unit tests
-        run: bash testing/rpm-install/budget-test.sh
       # Hermetic: docker and sleep stubbed, no containers. The native API
       # suite's container start retry. Kept in step with ci-local.sh's
       # run_dockerrun by hand.
       - name: Run container start retry unit tests
         run: bash testing/lib/docker-run-test.sh
+      # Hermetic: docker and sleep stubbed, no containers, about ten seconds.
+      # retry_build's messages and pull_pinned's bound on each pull. Kept in
+      # step with ci-local.sh's run_retry_build_test by hand.
+      - name: Run image build retry unit tests
+        run: bash testing/lib/retry-build-test.sh
       # Runs the packaging workflows' own version derivations on a release
       # tag, a candidate tag and a branch. Not a matrix suite either, so it is
       # kept in step with ci-local.sh's run_package_versions by hand.
@@ -2193,17 +2191,13 @@ jobs:
           name: fips-deb-amd64
           path: _deb
 
-      # The scenario's setup downloads the AlmaLinux metadata through several
-      # dnf steps, each bounded per attempt, and slow mirrors have taken their
-      # sum past this step's limit with no bound firing. DNF_BUDGET bounds the
-      # whole setup instead (testing/rpm-install/test.sh): it must stay below
-      # the limit by the time the checks need, here 600 s against the one to
-      # two minutes they take, so a setup that runs out fails inside the
-      # harness, naming the step, before GitHub ends the job.
+      # The scenario reaches no mirror: its only network use is pulling three
+      # pinned images, each attempt bounded by pull_pinned (180 s), so a pull
+      # stalled on every attempt fails inside the harness within 600 s. The
+      # limit sits above a healthy leg plus that, so a stalled pull is
+      # reported by the harness, naming the image, before GitHub ends the job.
       - name: Run rpm-install scenario
-        timeout-minutes: 40
-        env:
-          DNF_BUDGET: 1800
+        timeout-minutes: 20
         run: |
           deb=$(find _deb -maxdepth 1 -type f -name 'fips_*.deb' | sort | head -1)
           [ -n "$deb" ] || { echo "no .deb in the downloaded artifact" >&2; exit 1; }

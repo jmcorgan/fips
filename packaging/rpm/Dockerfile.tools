@@ -1,0 +1,36 @@
+# The image that packages the RPM: FIPS_RPM_BUILD_IMAGE with rpm-build,
+# systemd-rpm-macros and cpio installed. build-rpm-container.sh runs
+# build-rpm.sh and testing/check-rpm-floor.sh in it, for the release workflow,
+# `make rpm` and the RPM install suite alike, and the suite's upgrade scenario
+# takes binaries back out of a package with its rpm2cpio and cpio.
+#
+# Built only by testing/rpm-install/images/images.sh --build, which passes BASE
+# (FIPS_RPM_BUILD_IMAGE) and RECIPE_ID, for amd64 and arm64, and pushed only by
+# the refresh workflow, .github/workflows/rpm-images.yml, after the RPM built in
+# it has been compared with the one the current pin builds. Used by digest,
+# from FIPS_RPM_TOOLS_IMAGE in packaging/build-floor.env. The recipe hash in
+# that pin's tag is taken over this file's bytes and the BASE pin, so any edit
+# here, or a move of FIPS_RPM_BUILD_IMAGE, reds check-base-pins.sh until the
+# image is refreshed. See testing/rpm-install/images/README.md.
+#
+# PACKAGES is read by images.sh, which checks each is installed; it is not a
+# build argument anything passes. systemd-rpm-macros is what expands the
+# spec's %systemd_post; without it the package ships scriptlets that do
+# nothing.
+#
+# The last RUN disables every repository, so a packaging step that would reach
+# a mirror fails instead.
+ARG BASE
+FROM ${BASE}
+ARG RECIPE_ID
+ARG PACKAGES="rpm-build systemd-rpm-macros cpio"
+RUN timeout 900 dnf install -y --setopt=install_weak_deps=False ${PACKAGES}
+RUN mkdir -p /usr/share/fips-ci && rpm -qa | sort >/usr/share/fips-ci/packages.txt
+RUN for f in /etc/yum.repos.d/*.repo /etc/distro.repos.d/*.repo /usr/share/dnf5/repos.d/*.repo; do \
+        [ -f "$f" ] || continue; \
+        sed -i -e '/^[[:space:]]*enabled[[:space:]]*=/d' \
+            -e 's/^\[\(.*\)\][[:space:]]*$/[\1]\nenabled=0/' "$f" || exit 1; \
+    done && \
+    dnf clean all
+LABEL org.opencontainers.image.source=https://github.com/jmcorgan/fips \
+      org.corganlabs.fips.rpm-image=${RECIPE_ID}

@@ -42,6 +42,17 @@ call are in `../scripts/`.
   object to exist, then uploads the assets and their checksums. The OpenWrt
   jobs also upload each package to Blossom and publish a NIP-94 event on
   tags, using `../scripts/install-nak.sh` and `../scripts/blossom-upload.sh`.
+- `rpm-images.yml` (RPM images): builds the RPM install suite's prebuilt
+  runtime images and the packaging tools image from their recipes, runs the
+  whole suite on the candidates, compares the RPM built in the tools
+  candidate with the one master's release path builds on amd64 and arm64
+  (a run by hand with `accept_tools_diff` accepts a difference), and only
+  then pushes them to the GHCR package `fips-rpm-images` and
+  reports the pin lines. On a push to `ci/rpm-images` and by hand; a monthly
+  scheduled run builds and tests without pushing, to show drift. Only its
+  push job may write packages, and it runs no build code. It never commits:
+  the pins are applied with `testing/rpm-install/images/images.sh --apply`
+  on a branch (`testing/rpm-install/images/README.md`).
 - `release.yml` (Release Object): on a `v*` tag, or by hand for a named tag,
   creates the GitHub Release the packaging workflows wait for, unless it
   already exists. A stable tag's body is `docs/releases/release-notes-<tag>.md`

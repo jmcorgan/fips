@@ -204,46 +204,28 @@ recovered from the container-built `.deb` and packaged with
 PATH` supplies that `.deb`, as `ci-local.sh` and the GitHub job do; `--rpm
 PATH` tests a package as given.
 
-Each scenario image holds the package, so its tag carries the run's suffix, as
-the container names do, and the scenario removes it when it ends;
-`check-image-scoping.sh` fails on an unsuffixed `fips-rpm-test` tag. The dnf
-steps that set a scenario up, the packaging tools and the image's packages, go
-through `packaging/rpm/dnf-bounded.sh`, which bounds each attempt and prints
-its time and mirrors. The AlmaLinux metadata is downloaded once per run: the
-packaging steps share one dnf cache under `.cache/dnf`, always written as the
-user running the suite and never reused across runs, and each EL9 image starts
-from its metadata files and downloads only packages. The image keeps its
-repository metadata, and the install, erase and upgrade read it rather than
-fetching it again.
-
-Those per-attempt bounds do not add up to anything a CI step can hold, so the
-whole setup also runs inside one network budget, `DNF_BUDGET` (1800 s by
-default; the GitHub job sets 1800 s under a 40-minute step, `ci-local.sh` 1200
-s under its 1800 s limit). The clock starts at the first step that reaches a
-mirror and is handed down as `FIPS_CI_DEADLINE`: every attempt is bounded by
-the time left, the packaging image's pull included, no retry starts that
-cannot finish, and a setup that runs out, or stops with under 50 s left, when
-a refused retry may have stopped it, fails with a line naming the step and
-the budget, below dnf-bounded's report of the mirrors, while the CI step
-still has time to report it. A failure that is not the network's keeps its
-own exit status. The image build receives the deadline as a build secret, so
-it does not change the image's cache key, and reports a repository whose
-metadata the seed it starts from does not hold.
-
-A retry after a repository's metadata failed to load leaves out the mirror
-that served it, for every repository: dnf 4 does not move on to another mirror
-when `repomd.xml` fails to parse, so without that one broken mirror at the top
-of the list fails every attempt within seconds, and a mirror serving empty
-metadata for one repository does for the others, so leaving it out of one at a
-time spent an attempt on each. dnf-bounded fetches each repository's mirror
-list once, inside the budget, drops every mirror that has failed so far, and
-points the remaining attempts at the rest; a repository it cannot do that for
-(a metalink, or a list it cannot fetch) is retried as it is, and for the one
-that failed its report says why. `budget-test.sh` tests the budget, the mirror
-exclusion, the cache copy-back's failure path, the seed check and the pull's
-bound with dnf and docker stubbed, in under a minute. Both CI runners run it:
-GitHub's ci-parity job, and `ci-local.sh` just before rpm-install, at tier 2
-and up.
+Each scenario runs on a prebuilt runtime image pinned by digest
+([`rpm-install/images/`](rpm-install/images/)): AlmaLinux 9 with or without
+systemd-resolved, or Fedora 44, with every package the scenario needs
+already installed and every repository disabled. No scenario reaches a
+distribution mirror: the install, erase and upgrade resolve against the
+packages the image holds, and the suite fails a scenario whose container has
+a repository enabled. Each image is pulled once, before the first scenario,
+with each attempt bounded, and the run stops at the first that cannot be
+pulled; its recipe label is checked against the recipe it should come from.
+The per-run image built on top of it holds the package, so its tag carries
+the run's suffix, as the container names do, and the scenario removes it
+when it ends;
+`check-image-scoping.sh` fails on an unsuffixed `fips-rpm-test` tag. The
+package itself is built in the pinned packaging tools image, which has
+rpm-build, systemd-rpm-macros and cpio installed and every repository
+disabled too, so the suite's only network use is three image pulls
+(`FIPS_BUILD_IMAGE`, the tools image and the runtime images). Each goes
+through `pull_pinned` ([`lib/image-build.sh`](lib/image-build.sh)), which
+retries a failed pull and bounds each attempt at `FIPS_PULL_TIMEOUT` (180 s),
+so a pull that stalls fails inside the harness, naming the image, within
+600 s; the GitHub job's 20-minute step and `ci-local.sh`'s 1200 s limit sit
+above a healthy run plus that.
 
 ### [boringtun/](boringtun/) -- WireGuard Throughput Baseline
 
@@ -272,7 +254,10 @@ daemon refuses (three attempts, 2 s apart), and reports a start that never
 succeeds as an `INFRASTRUCTURE:` line naming Docker's error, so a daemon
 refusal under side load is not read as FIPS failing to start. Its hermetic
 test, [`lib/docker-run-test.sh`](lib/docker-run-test.sh), runs in local CI's
-guards and in GitHub CI's ci-parity job. `lib/` also holds the hermetic tests
+guards and in GitHub CI's ci-parity job, as does
+[`lib/retry-build-test.sh`](lib/retry-build-test.sh), the test of
+`retry_build` and of `pull_pinned`, which pulls a digest-pinned image with
+each attempt bounded. `lib/` also holds the hermetic tests
 of `ci-local.sh` itself, which run the same way:
 [`lib/ci-args-test.sh`](lib/ci-args-test.sh) for its options,
 [`lib/ci-plan-test.sh`](lib/ci-plan-test.sh) for its plan check (Tiers,
@@ -401,10 +386,10 @@ internal builder runs for each kind of commit:
   (`mutations-explorers`), which next does not build (below), and every
   integration suite but the
   nightly-only chaos scenarios, with the chaos runner's veth host-command
-  test run just before the chaos suites and the RPM network budget test just
-  before rpm-install. This is the set GitHub's `ci.yml` runs too, but for
-  the walks and their mutation lines, which run on the internal builder only
-  (operator, 2026-11-24), and it runs those two tests among its guards.
+  test run just before the chaos suites. This is the set GitHub's `ci.yml`
+  runs too, but for the walks and their mutation lines, which run on the
+  internal builder only (operator, 2026-11-24), and it runs that test among
+  its guards.
 - **Tier 3, the nightly run of each trunk tip:** tier 2 and the nightly
   extras: a
   batch of every CI chaos scenario, three runs each, the same batch of the
@@ -473,7 +458,7 @@ stage made), and a failed image build does not stop them:
 
 - `L1`: openwrt-scripts, tarball-install.
 - `L2`: deb-install.
-- `L3`: dns-resolver, rpm-budget, rpm-install.
+- `L3`: dns-resolver, rpm-install.
 
 Beside them the `prep` lane makes the integration build and the test images
 (`build-integration`). When it succeeds, three more lanes start on those
@@ -587,6 +572,15 @@ pin beside the digest the registry serves now. It also covers the two
 sidecar examples, `examples/sidecar-nostr-relay/` and
 `examples/sidecar-nostr-mixnet-relay/`, including the default of an `ARG`
 a `FROM` takes its image from: users build those as published.
+
+The RPM install suite's prebuilt images, pinned in `base-images.env` and
+`../packaging/build-floor.env` beside their bases, are checked further by
+[`rpm-install/images/images.sh`](rpm-install/images/images.sh) `--check`,
+which `check-base-pins.sh` runs after its own planted fixture for it: each
+pin's tag carries the hash of the recipe and base it was built from, so a
+recipe or a base pin that moved without a refresh is red until the refresh
+workflow has built new images and their pins are applied
+([`rpm-install/images/README.md`](rpm-install/images/README.md)).
 
 ### An apt proxy for image builds (`FIPS_CI_APT_PROXY`)
 

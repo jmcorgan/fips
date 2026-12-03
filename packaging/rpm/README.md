@@ -19,10 +19,12 @@ declares `Conflicts: fips`.
   in the same pinned image, or with `--no-build` takes them from
   `target/release` or `--bin-dir` (the release workflow recovers them from
   the `.deb`), then runs `build-rpm.sh` with `--bin-dir` inside
-  `FIPS_RPM_BUILD_IMAGE` from `../build-floor.env`, which supplies
-  `rpmbuild` and `systemd-rpm-macros`. Afterwards it runs
-  `testing/check-rpm-floor.sh` on the package. Docker is the only host
-  requirement.
+  `FIPS_RPM_TOOLS_IMAGE` from `../build-floor.env`, which supplies
+  `rpmbuild` and `systemd-rpm-macros` already installed, so packaging
+  reaches no mirror. The image is pulled and its recipe label checked by
+  `testing/rpm-install/images/images.sh --fetch tools`. Afterwards it runs
+  `testing/check-rpm-floor.sh` on the package in the same image. Docker is
+  the only host requirement.
 - `build-rpm.sh`: runs `rpmbuild -bb fips.spec` over binaries already
   built, passing the source tree and binary directory with `--define`.
   Also `make rpm-host`, which packages the host's own build and checks no
@@ -40,14 +42,12 @@ declares `Conflicts: fips`.
   gateway on upgrade, and on the last erase removes `/run/fips` and the
   resolver files `fips-dns-setup` may have written. Dependencies are
   derived by rpmbuild from the binaries.
-- `dnf-bounded.sh`: runs one dnf command in an RPM-family container with a
-  wall-clock bound per attempt, retries, an optional job-wide deadline, an
-  optional shared cache, and a report of the time, transfer rates and
-  mirrors of each attempt; a retry after a repository's metadata failed
-  leaves out the mirror it came from, for every repository, and a seeded
-  cache that dnf would not read is reported. `build-rpm-container.sh` uses it to
-  install `rpm-build` and `systemd-rpm-macros`, and `testing/rpm-install/`
-  and `testing/ci-local.sh` use it too.
+- `Dockerfile.tools`: the recipe of the packaging tools image,
+  `FIPS_RPM_BUILD_IMAGE` with `rpm-build`, `systemd-rpm-macros` and `cpio`
+  installed and every repository disabled, for amd64 and arm64. Built and
+  pushed by the refresh workflow and pinned as `FIPS_RPM_TOOLS_IMAGE` in
+  `../build-floor.env`; `testing/rpm-install/images/images.sh` and its README
+  say how it is refreshed.
 
 ## Rules for changing these files
 

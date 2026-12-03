@@ -1,0 +1,34 @@
+# The RPM install suite's el9 runtime image: AlmaLinux 9 with systemd-resolved
+# enabled, for the almalinux9 and upgrade scenarios.
+#
+# Built only by images.sh --build, which passes BASE (the pin named in
+# images.sh for this recipe) and RECIPE_ID, and pushed only by the refresh
+# workflow, .github/workflows/rpm-images.yml, after the suite has passed on it.
+# The suite runs it by digest, from the pin in testing/base-images.env. The
+# recipe hash in that pin's tag is taken over this file's bytes and the BASE
+# pin, so any edit here, or a move of BASE, reds check-base-pins.sh until the
+# image is refreshed (images.sh --check). See README.md beside this file.
+#
+# PACKAGES is read by images.sh, which checks each is installed; it is not a
+# build argument anything passes.
+#
+# The last RUN disables every repository, so the image is offline by itself: a
+# test-time dnf call that needs a repository fails red whatever flags it was
+# given, rather than reaching a mirror. testing/rpm-install/test.sh checks that
+# `dnf repolist --enabled` lists nothing in each scenario container.
+ARG BASE
+FROM ${BASE}
+ARG RECIPE_ID
+ARG PACKAGES="systemd iproute dbus-daemon bind-utils procps-ng systemd-resolved"
+RUN timeout 900 dnf install -y --setopt=install_weak_deps=False ${PACKAGES} \
+    && systemctl enable systemd-resolved
+RUN mkdir -p /usr/share/fips-ci && rpm -qa | sort >/usr/share/fips-ci/packages.txt
+RUN for f in /etc/yum.repos.d/*.repo /etc/distro.repos.d/*.repo /usr/share/dnf5/repos.d/*.repo; do \
+        [ -f "$f" ] || continue; \
+        sed -i -e '/^[[:space:]]*enabled[[:space:]]*=/d' \
+            -e 's/^\[\(.*\)\][[:space:]]*$/[\1]\nenabled=0/' "$f" || exit 1; \
+    done && \
+    dnf clean all
+LABEL org.opencontainers.image.source=https://github.com/jmcorgan/fips \
+      org.corganlabs.fips.rpm-image=${RECIPE_ID}
+CMD ["/usr/sbin/init"]

@@ -14,11 +14,11 @@ context of the CI pipeline.
   carry; `dump_output` and `run_quiet`, which keep a command quiet on
   success and print everything it said on failure; `build_inline`, a build
   from a Dockerfile on stdin; `retry_build`, which runs a whole image build
-  again after a registry or mirror failure, within the time
-  `FIPS_CI_DEADLINE` leaves (`budget_allows_retry`); `within_budget`, which
-  bounds a network step with no bound of its own, such as a `docker pull`,
-  by that time; `budget_fail_line`, the RPM suite's FAIL line for a setup
-  step the budget may have stopped; `shared_tmpdir`, the
+  again after a registry or mirror failure; `pull_pinned`, which
+  pulls a digest-pinned image on a miss, retried and with each attempt
+  bounded by `FIPS_PULL_TIMEOUT` (180 s by default), and gives it the fixed
+  local tag `fips-ci-pinned/<name>:<tag>-<digest prefix>` so a prune of
+  dangling images does not remove it; `shared_tmpdir`, the
   temporary directory a `docker run -v` source must be made with (under a
   private `/tmp` the Docker daemon cannot see a `mktemp -d` path); and
   `CI_BUILD_PROXY`, by sourcing `build-proxy.sh`.
@@ -135,6 +135,7 @@ containers) and takes seconds or less.
 | `wait-converge-test.sh` | `wait_until_connected`, on a fake clock, and once on the real one | both CI runners' guards |
 | `relay-verdict-test.sh` | `relay_lab_start`, `relay_start_gate` and `assert_relay` | both CI runners' guards |
 | `docker-run-test.sh` | `run_container` | both CI runners' guards |
+| `retry-build-test.sh` | `retry_build`'s messages, `pull_pinned`'s bound on a stalled pull and its fixed tag, and that the RPM install suite pulls a stalled image once and stops | both CI runners' guards |
 | `ci-args-test.sh` | `ci-local.sh`'s options, `--tier`, `--plan` and `--part`, and how it wires its lanes | both CI runners' guards |
 | `ci-plan-test.sh` | `ci-local.sh`'s check that a green tier run records exactly its plan | both CI runners' guards |
 | `ci-lanes-test.sh` | `lanes.sh` and the teardown under it, with planted lanes; `load-annotate.py`'s lane windows | both CI runners' guards |

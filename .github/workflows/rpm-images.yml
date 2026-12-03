@@ -1,0 +1,377 @@
+name: RPM images
+
+# Builds, tests and pushes the RPM install suite's prebuilt images: the three
+# runtime images and the packaging tools image
+# (testing/rpm-install/images/README.md). Nothing is pushed until it has been
+# tested, so no broken candidate reaches the package, which is never pruned.
+#
+#   build          one job per image and architecture: build the candidate with
+#                  images.sh --build, which checks every recipe package is
+#                  installed and no repository is enabled, and save it.
+#   suite          the whole RPM install suite, building its own .deb, on the
+#                  amd64 candidates through FIPS_RPM_IMAGE_<ID> and
+#                  FIPS_RPM_CANDIDATE=1; the image IDs the suite logs must be
+#                  the candidates'.
+#   tools-compare  on amd64 and arm64: the RPM built in the candidate tools
+#                  image against the one master's release path builds, from
+#                  the same binaries. Once a tools pin has landed, that is the
+#                  current tools pin. Any difference in scriptlets, requires,
+#                  provides, files or flags fails the job and is shown in the
+#                  summary for a person to accept; a run by hand with
+#                  accept_tools_diff set reports it without failing.
+#   push           only after all of the above: push, build the tools index,
+#                  pull each pushed digest back, check from the registry that
+#                  it carries the tested image's config digest, and write the
+#                  pin lines. It checks out nothing and runs no build code,
+#                  and it is the only job that may write packages.
+#   report         the pin lines, and each image's package list against
+#                  master's pin's, in the summary.
+#
+# The scheduled run is the drift check: it builds and tests candidates from the
+# packages the mirrors serve now and pushes nothing; its report shows what
+# changed. GitHub runs a schedule only from the default branch.
+#
+# This workflow never commits. Pins are applied with images.sh --apply on a
+# branch, which lands through normal CI. It names no image itself: every image
+# comes from testing/rpm-install/images/images.sh, which check-base-pins.sh
+# relies on.
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the tested images to GHCR
+        type: boolean
+        default: true
+      accept_tools_diff:
+        description: Report a difference in the RPM the tools candidate builds without failing, so the images can be pushed
+        type: boolean
+        default: false
+  push:
+    branches: [ci/rpm-images]
+  schedule:
+    - cron: '23 5 7 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rpm-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.id }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: el9, arch: amd64, runner: ubuntu-latest }
+          - { id: el9-bare, arch: amd64, runner: ubuntu-latest }
+          - { id: fedora44, arch: amd64, runner: ubuntu-latest }
+          - { id: tools, arch: amd64, runner: ubuntu-latest }
+          - { id: tools, arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Build and check the candidate
+        env:
+          ID: ${{ matrix.id }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          images=testing/rpm-install/images/images.sh
+          mkdir -p _meta _image
+          bash "$images" --describe "$ID" >_meta/describe
+          ref=$(bash "$images" --build "$ID")
+          [ "$ref" = "$(sed -n 's/^local=//p' _meta/describe)" ]
+          echo "arch=$ARCH" >>_meta/describe
+          echo "image_id=$(docker image inspect --format '{{.Id}}' "$ref")" >>_meta/describe
+          bash "$images" --packages "$ref" >_meta/packages.txt
+          docker save "$ref" -o _image/image.tar
+          # The image ID is the config digest in Docker's classic store and the
+          # manifest digest in the containerd store, and runners differ, so
+          # the push job checks the config digest, read from the saved image.
+          config=$(tar -xOf _image/image.tar manifest.json | jq -r '.[0].Config')
+          echo "config=sha256:$(tar -xOf _image/image.tar "$config" | sha256sum | cut -d' ' -f1)" >>_meta/describe
+          cat _meta/describe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rpm-image-meta-${{ matrix.id }}-${{ matrix.arch }}
+          path: _meta/
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rpm-image-${{ matrix.id }}-${{ matrix.arch }}
+          path: _image/
+          retention-days: 7
+
+  suite:
+    name: RPM install suite on the candidates
+    runs-on: ubuntu-latest
+    needs: [build]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: rpm-image-*-amd64
+          path: _images
+
+      # Every amd64 candidate stands in for its pin, the tools image included,
+      # so the suite runs on nothing but candidates. images.sh honours the
+      # override here because this is the refresh workflow.
+      - name: Run the suite and check which images it ran
+        run: |
+          set -uo pipefail
+          export FIPS_RPM_CANDIDATE=1
+          ids=()
+          for d in _images/rpm-image-meta-*-amd64; do
+            id=$(sed -n 's/^id=//p' "$d/describe")
+            name=$(sed -n 's/^local=//p' "$d/describe")
+            docker load -i "_images/rpm-image-$id-amd64/image.tar"
+            var="FIPS_RPM_IMAGE_$(tr 'a-z-' 'A-Z_' <<<"$id")"
+            export "$var=$name"
+            ids+=("$id")
+          done
+          rc=0
+          bash testing/rpm-install/test.sh 2>&1 | tee _suite.log || rc=$?
+          for id in "${ids[@]}"; do
+            want=$(sed -n 's/^image_id=//p' "_images/rpm-image-meta-$id-amd64/describe")
+            got=$(sed -n "s/^images: $id: .* -> //p" _suite.log | sort -u)
+            if [ -z "$got" ]; then
+              echo "::error::the suite never logged the $id image it ran"
+              rc=1
+            elif [ "$got" != "$want" ]; then
+              echo "::error::the suite ran $id as $(tr '\n' ' ' <<<"$got"), not the candidate $want"
+              rc=1
+            else
+              echo "$id ran as the candidate, $want"
+            fi
+          done
+          exit "$rc"
+
+  tools-compare:
+    name: Compare the RPM built in the tools candidate (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    needs: [build]
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: rpm-image-*tools-${{ matrix.arch }}
+          path: _images
+
+      # A full build, so the binaries are this architecture's own. They are
+      # then taken back out of the candidate's package and packaged again by
+      # master's release path, so both packages hold the same binaries and
+      # differ only in the tools that packaged them.
+      #
+      # The baseline is always master's tree, never this one. On master the
+      # tools pin and its recipe agree, because check-base-pins.sh holds them
+      # together, so once a pin has landed master's path is the current tools
+      # pin (and before that, master's live-dnf build). This tree's pin cannot
+      # serve: on a refresh that changes Dockerfile.tools or
+      # FIPS_RPM_BUILD_IMAGE, its label no longer matches this tree's recipe,
+      # and images.sh --fetch refuses it.
+      - name: Build the RPM with both tools images and compare them
+        env:
+          ARCH: ${{ matrix.arch }}
+          ACCEPT: ${{ github.event_name == 'workflow_dispatch' && inputs.accept_tools_diff }}
+        run: |
+          set -euo pipefail
+          images=testing/rpm-install/images/images.sh
+          meta=_images/rpm-image-meta-tools-$ARCH
+          docker load -i "_images/rpm-image-tools-$ARCH/image.tar"
+          cand=$(sed -n 's/^local=//p' "$meta/describe")
+          version="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml | sed 's/-dev$//')-1"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          mkdir -p _cand _bins _base
+          FIPS_RPM_CANDIDATE=1 FIPS_RPM_IMAGE_TOOLS="$cand" \
+            bash packaging/rpm/build-rpm-container.sh --version "$version" --output-dir _cand >_cand.path
+          docker run --rm -v "$PWD/_cand":/rpm:ro -v "$PWD/_bins":/bin-out \
+            -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" "$cand" bash -euo pipefail -c '
+              cd "$(mktemp -d)" # mount-tmpdir: inside the container, never mounted
+              rpm2cpio /rpm/fips-mesh-*.rpm | cpio -idm --quiet
+              for b in fips fipsctl fipstop fips-gateway; do install -m 0755 "usr/bin/$b" "/bin-out/$b"; done
+              chown "$HOST_UID:$HOST_GID" /bin-out/*'
+          git fetch --no-tags --depth=1 origin master
+          git worktree add _master FETCH_HEAD
+          echo "Baseline: master $(git -C _master rev-parse --short HEAD)'s release path" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash _master/packaging/rpm/build-rpm-container.sh --no-build --bin-dir "$PWD/_bins" \
+            --version "$version" --output-dir "$PWD/_base" >_base.path
+          rc=0
+          FIPS_RPM_CANDIDATE=1 FIPS_RPM_IMAGE_TOOLS="$cand" \
+            bash "$images" --compare "$(tail -n 1 _base.path)" "$(tail -n 1 _cand.path)" >_compare.txt || rc=$?
+          {
+            echo "### RPM built in the tools candidate ($ARCH)"
+            echo '```'
+            cat _compare.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          cat _compare.txt
+          # Exit 1 is a difference, which a person may accept by running the
+          # workflow by hand with accept_tools_diff; exit 2 is a failure to
+          # compare, which nothing accepts.
+          if [ "$rc" -eq 1 ] && [ "$ACCEPT" = true ]; then
+            echo "::warning::the RPM built in the tools candidate ($ARCH) differs from master's; accepted by accept_tools_diff" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+            rc=0
+          fi
+          exit "$rc"
+
+  push:
+    name: Push the tested images
+    runs-on: ubuntu-latest
+    needs: [build, suite, tools-compare]
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.push) }}
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: rpm-image-*
+          path: _images
+
+      - name: Push, pull back and write the pins
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          RUN: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          date=$(date -u +%Y%m%d)
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          field() { sed -n "s/^$2=//p" "_images/rpm-image-meta-$1/describe"; }
+          # Push one tested image and print its digest. It is tagged by the
+          # name its archive carries, since its image ID changes when it is
+          # loaded into a daemon with the other image store.
+          push_one() {
+            local key="$1" tag="$2" out
+            docker load -i "_images/rpm-image-$key/image.tar" >/dev/null
+            docker tag "$(field "$key" local)" "$tag"
+            out=$(docker push "$tag")
+            echo "$out" >&2
+            sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' <<<"$out" | tail -n 1
+          }
+          # Print the config digest the registry holds for REF on PLATFORM,
+          # going through the index when REF is one.
+          config_of() {
+            local ref="$1" platform="$2" raw digest
+            raw=$(docker buildx imagetools inspect --raw "$ref") || return 1
+            if jq -e '.manifests' <<<"$raw" >/dev/null; then
+              digest=$(jq -r --arg os "${platform%/*}" --arg arch "${platform#*/}" \
+                '.manifests[] | select(.platform.os == $os and .platform.architecture == $arch) | .digest' <<<"$raw")
+              [ "$(wc -l <<<"$digest")" = 1 ] && [ -n "$digest" ] || return 1
+              raw=$(docker buildx imagetools inspect --raw "${ref%@*}@$digest") || return 1
+            fi
+            jq -er '.config.digest' <<<"$raw"
+          }
+          # Pull REF for PLATFORM and check it carries the config digest WANT.
+          verify() {
+            local ref="$1" platform="$2" want="$3" got
+            [ -n "$want" ] || { echo "::error::no tested config digest for $ref"; return 1; }
+            docker pull --quiet --platform "$platform" "$ref" >/dev/null
+            got=$(config_of "$ref" "$platform") || got="(none: no single $platform manifest)"
+            if [ "$got" != "$want" ]; then
+              echo "::error::$ref ($platform) has config $got, not the tested $want"
+              return 1
+            fi
+            echo "$ref ($platform) is the tested image, config $want"
+          }
+          : >pins.txt
+          bad=0
+          for id in el9 el9-bare fedora44; do
+            tag="$(field "$id-amd64" dest)-$date-$RUN"
+            digest=$(push_one "$id-amd64" "$tag")
+            [ -n "$digest" ] || { echo "::error::no digest for $tag"; exit 1; }
+            verify "$tag@$digest" linux/amd64 "$(field "$id-amd64" config)" || bad=1
+            echo "$(field "$id-amd64" pin_var)=\"$tag@$digest\"" >>pins.txt
+          done
+          tag="$(field tools-amd64 dest)-$date-$RUN"
+          amd=$(push_one tools-amd64 "$tag-amd64")
+          arm=$(push_one tools-arm64 "$tag-arm64")
+          [ -n "$amd" ] && [ -n "$arm" ] || { echo "::error::no digest for a tools image"; exit 1; }
+          docker buildx imagetools create -t "$tag" "$tag-amd64@$amd" "$tag-arm64@$arm"
+          index=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          verify "$tag@$index" linux/amd64 "$(field tools-amd64 config)" || bad=1
+          verify "$tag@$index" linux/arm64 "$(field tools-arm64 config)" || bad=1
+          echo "$(field tools-amd64 pin_var)=\"$tag@$index\"" >>pins.txt
+          cat pins.txt
+          exit "$bad"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rpm-image-pins
+          path: pins.txt
+          retention-days: 90
+
+  report:
+    name: Report
+    runs-on: ubuntu-latest
+    needs: [build, suite, tools-compare, push]
+    if: ${{ always() && needs.build.result == 'success' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: rpm-image-meta-*
+          path: _meta
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ needs.push.result == 'success' }}
+        with:
+          name: rpm-image-pins
+          path: _pins
+
+      # The package lists are compared with master's pins, fetched by master's
+      # images.sh: this tree's pin for a recipe it changed no longer matches
+      # that recipe, and images.sh --fetch refuses it.
+      - name: Pins and package changes
+        env:
+          SUITE: ${{ needs.suite.result }}
+          COMPARE: ${{ needs['tools-compare'].result }}
+          PUSHED: ${{ needs.push.result }}
+        run: |
+          set -uo pipefail
+          images=testing/rpm-install/images/images.sh
+          git fetch --no-tags --depth=1 origin master && git worktree add _master FETCH_HEAD
+          {
+            echo "## RPM images"
+            echo "suite: $SUITE; tools comparison: $COMPARE; push: $PUSHED"
+            if [ -f _pins/pins.txt ]; then
+              echo "### Pin lines (apply with images.sh --apply)"
+              echo '```'
+              cat _pins/pins.txt
+              echo '```'
+            fi
+            for d in _meta/rpm-image-meta-*-amd64; do
+              id=$(sed -n 's/^id=//p' "$d/describe")
+              echo "### Packages in $id against master's pin"
+              echo '```'
+              if ref=$(bash _master/"$images" --fetch "$id" 2>/dev/null); then
+                diff <(bash "$images" --packages "$ref") "$d/packages.txt" && echo "(no change)"
+              else
+                echo "(no pin on master to compare with)"
+              fi
+              echo '```'
+            done
+          } >>"$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
