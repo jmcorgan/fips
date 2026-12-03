@@ -46,33 +46,32 @@ replaced. Only one radio ever feeds a slot.
   `Listener` and `PublishOutcome` (the L2CAP listener's publish state), and
   `spawn_pumps` with the `ChannelRead` and `ChannelWrite` traits, the two
   blocking threads per channel that move bytes between a platform stream
-  and the bridge. It carries an inline `mod tests` block.
+  and the bridge.
 - `corebluetooth.rs` (macOS only): `MacRadio`, the only code that speaks
   Objective-C. It owns a `CBCentralManager` (scan, dial) and a
   `CBPeripheralManager` (listen, advertise, serve the GATT PSM), both
   delivering callbacks on one private serial dispatch queue; every
   CoreBluetooth call is made on that queue, and all CoreBluetooth state is
   in one `QueueState` only the queue touches. Also `start_daemon_radio`
-  and `run_agent`. It carries an inline `mod tests` block.
+  and `run_agent`.
 - `agent.rs`: the agent's side, `run`, written against `BleIo` rather than
   CoreBluetooth: on macOS it runs over `RadioIo` and the in-process radio,
   and in tests over `MockBleIo`, which is how it is tested end to end on
   any host. It connects only once the radio is up, ends the session when
   the radio goes down or comes back on another PSM, and reconnects with a
   delay from 2 s up to 60 s. It serves only a socket answered by the
-  expected user; `run_agent` passes root. It carries an inline `mod tests`
-  block.
+  expected user; `run_agent` passes root.
 - `agent_proto.rs`: the wire protocol between daemon and agent (`VERSION`
   2): the `BleRadio` commands and the bridge's `deliver_*` callbacks
   flattened into frames of `len: u32 BE | tag: u8 | payload`, at most
   `MAX_FRAME` (128 KiB), with a hello frame of at most 16 bytes. Channels
-  are named by the agent's identifier for them. It carries an inline
-  `mod tests` block.
+  are named by the agent's identifier for them.
 - `agent_server.rs`: `AgentServer`, the daemon's side. One agent at a
   time: a second that says hello while one is live is answered
   `Frame::Busy` and dropped. Plain threads: one accepting, one reading
   each connection, one writing its control frames, and one pulling each
   open channel's outbound bytes.
+- `tests/`: the unit tests for the files here; its README describes it.
 
 ## Rules for this level
 

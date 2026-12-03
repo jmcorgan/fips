@@ -87,11 +87,11 @@ environment   fips-mesh  node::tests::claim_slots::a_dropped_peer_is_redialled_o
 environment   fips-mesh  node::tests::claim_slots::a_dropped_peer_is_redialled_on_its_first_retry_when_no_claims_are_made  crates/fips/src/node/tests/claim_slots.rs
 environment   fips-mesh  node::tests::claim_slots::a_dropped_peer_is_redialled_on_its_first_retry_while_claims_of_a_connected_peer_continue  crates/fips/src/node/tests/claim_slots.rs
 environment   fips-mesh  node::tests::tun_warning::start_with_a_system_tun_warns_once_when_the_udp_mtu_is_too_small_for_a_1280_byte_ipv6_packet_and_not_at_the_default  crates/fips/src/node/tests/tun_warning.rs
-environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::the_radio_comes_up_on_hardware  crates/fips/src/transport/ble/io_macos/corebluetooth.rs
-environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::dials_a_peer_on_hardware  crates/fips/src/transport/ble/io_macos/corebluetooth.rs
-environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::a_blocked_reader_exits_when_its_stream_is_dropped_on_hardware  crates/fips/src/transport/ble/io_macos/corebluetooth.rs
-environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::a_blocked_writer_exits_when_its_stream_is_dropped_on_hardware  crates/fips/src/transport/ble/io_macos/corebluetooth.rs
-helper        fips-mesh  transport::ble::io_macos::corebluetooth::tests::sink_on_hardware  crates/fips/src/transport/ble/io_macos/corebluetooth.rs
+environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::the_radio_comes_up_on_hardware  crates/fips/src/transport/ble/io_macos/tests/corebluetooth.rs
+environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::dials_a_peer_on_hardware  crates/fips/src/transport/ble/io_macos/tests/corebluetooth.rs
+environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::a_blocked_reader_exits_when_its_stream_is_dropped_on_hardware  crates/fips/src/transport/ble/io_macos/tests/corebluetooth.rs
+environment   fips-mesh  transport::ble::io_macos::corebluetooth::tests::a_blocked_writer_exits_when_its_stream_is_dropped_on_hardware  crates/fips/src/transport/ble/io_macos/tests/corebluetooth.rs
+helper        fips-mesh  transport::ble::io_macos::corebluetooth::tests::sink_on_hardware  crates/fips/src/transport/ble/io_macos/tests/corebluetooth.rs
 long-running  fips-mesh  node::tests::discovery::test_discovery_100_nodes  crates/fips/src/node/tests/discovery.rs
 benchmark     fips-mesh  node::tests::app_tun::app_owned_tun_throughput_between_two_nodes  crates/fips/src/node/tests/app_tun.rs
 benchmark     fips-mesh  transport::udp::io::tests::bench_udp_recv_amortization  crates/fips/src/transport/udp/io/mod.rs
