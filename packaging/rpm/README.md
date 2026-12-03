@@ -40,6 +40,12 @@ declares `Conflicts: fips`.
   gateway on upgrade, and on the last erase removes `/run/fips` and the
   resolver files `fips-dns-setup` may have written. Dependencies are
   derived by rpmbuild from the binaries.
+- `Dockerfile.tools`: the recipe of the packaging tools image,
+  `FIPS_RPM_BUILD_IMAGE` with `rpm-build`, `systemd-rpm-macros` and `cpio`
+  installed and every repository disabled, for amd64 and arm64. Built and
+  pushed by the refresh workflow and pinned as `FIPS_RPM_TOOLS_IMAGE` in
+  `../build-floor.env`; `testing/rpm-install/images/images.sh` and its README
+  say how it is refreshed.
 - `dnf-bounded.sh`: runs one dnf command in an RPM-family container with a
   wall-clock bound per attempt, retries, an optional job-wide deadline, an
   optional shared cache, and a report of the time, transfer rates and

@@ -36,16 +36,27 @@
 # rest of examples/ (example deployments for users that nothing here builds,
 # not yet pinned), and the workflows: the only images they name are the
 # archlinux containers of the AUR publish jobs, which build no test image.
-# This file is not scanned either: its fixtures name unpinned images on
-# purpose.
+# The RPM image refresh workflow names none itself; every image it builds,
+# tests or pushes comes from testing/rpm-install/images/images.sh, which reads
+# the pins scanned here, so keep image names out of that workflow. This file
+# is not scanned either: its fixtures name unpinned images on purpose.
+#
+# The RPM install suite's prebuilt images are checked further, by
+# testing/rpm-install/images/images.sh --check: each pin's tag carries the
+# hash of the recipe and base it was built from, and a recipe or base that
+# moved without a refresh is a violation too. Before that check runs on this
+# tree, it is run on a scratch copy of the recipes and env files with pins
+# made to match, then with a recipe edited, a base moved, a tag's hash
+# changed and a digest stripped, and must go green and then red each time.
 #
 # --current prints, for each pinned name:tag, the digest it is pinned to and
 # the one the registry serves now, read with `docker buildx imagetools
 # inspect`; it changes nothing. The guard runs its planted fixtures first, so
 # a guard that has stopped seeing an unpinned base fails rather than passing.
 #
-# Exit 0 = every base pinned. Exit 1 = an unpinned reference. Exit 2 = the
-# guard could not run, or its own fixtures did not behave; never a pass.
+# Exit 0 = every base pinned. Exit 1 = an unpinned reference, or an RPM image
+# pin that does not match its recipe. Exit 2 = the guard could not run, or its
+# own fixtures did not behave; never a pass.
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
 
@@ -266,3 +277,85 @@ if problems or stale:
 print(f"check-base-pins: every CI base image is pinned by digest ({len(files(root))} files scanned)")
 sys.exit(0)
 PY
+scan_rc=$?
+[ "$MODE" = current ] && exit "$scan_rc"
+
+IMAGES="$ROOT/testing/rpm-install/images/images.sh"
+IMAGE_PINS="el9:RPM_EL9_IMAGE el9-bare:RPM_EL9_BARE_IMAGE fedora44:RPM_FEDORA44_IMAGE tools:FIPS_RPM_TOOLS_IMAGE"
+
+# The planted fixture for images.sh --check: a scratch copy of the recipes and
+# the two env files, given pins that match them, must pass, and each break must
+# fail. Prints each expectation that did not hold; returns 2 if any did not,
+# or if the fixture could not be set up.
+images_fixture() {
+    local tmp f id var h rc bad=0
+    local data=(testing/base-images.env packaging/build-floor.env
+        testing/rpm-install/images/Dockerfile.el9 testing/rpm-install/images/Dockerfile.el9-bare
+        testing/rpm-install/images/Dockerfile.fedora44 packaging/rpm/Dockerfile.tools)
+    tmp=$(mktemp -d) || return 2
+    for f in "${data[@]}"; do
+        if ! { mkdir -p "$tmp/tree/$(dirname "$f")" "$tmp/orig/$(dirname "$f")" \
+            && cp "$ROOT/$f" "$tmp/tree/$f"; }; then
+            rm -rf "$tmp"
+            return 2
+        fi
+    done
+    : >"$tmp/pins"
+    for f in $IMAGE_PINS; do
+        id="${f%%:*}" var="${f#*:}"
+        h=$(bash "$IMAGES" --root "$tmp/tree" --hash "$id" 2>/dev/null) || {
+            echo "  images.sh --hash $id failed on the scratch copy"
+            rm -rf "$tmp"
+            return 2
+        }
+        printf '%s="ghcr.io/jmcorgan/fips-rpm-images:%s-20260101-1@sha256:%s"\n' \
+            "$var" "$h" "$(printf 'f%.0s' {1..64})" >>"$tmp/pins"
+    done
+    if ! bash "$IMAGES" --root "$tmp/tree" --apply "$tmp/pins" >/dev/null 2>&1; then
+        echo "  images.sh --apply refused pins made to match the recipes"
+        bad=1
+    fi
+    for f in "${data[@]}"; do cp "$tmp/tree/$f" "$tmp/orig/$f"; done
+    # expect <name> <exit status>: run --check on the scratch tree, then put
+    # every file back.
+    expect() {
+        rc=0
+        bash "$IMAGES" --root "$tmp/tree" --check >"$tmp/out" 2>&1 || rc=$?
+        if [ "$rc" != "$2" ]; then
+            echo "  fixture '$1': images.sh --check exited $rc, expected $2:"
+            sed 's/^/    /' "$tmp/out"
+            bad=1
+        fi
+        for f in "${data[@]}"; do cp "$tmp/orig/$f" "$tmp/tree/$f"; done
+    }
+    expect "pins that match" 0
+    echo "# a recipe edited without a refresh" >>"$tmp/tree/testing/rpm-install/images/Dockerfile.el9"
+    expect "recipe edited" 1
+    sed -i 's/^\(ALMALINUX9=.*@sha256:\)[0-9a-f]\{64\}/\1'"$(printf '0%.0s' {1..64})"'/' \
+        "$tmp/tree/testing/base-images.env"
+    expect "base moved" 1
+    sed -i 's/^\(RPM_FEDORA44_IMAGE="[^:]*:fedora44-\)[0-9a-f]\{12\}/\1000000000000/' \
+        "$tmp/tree/testing/base-images.env"
+    expect "only the tag's hash changed" 1
+    sed -i 's/^\(FIPS_RPM_TOOLS_IMAGE="[^@]*\)@sha256:[0-9a-f]*/\1/' "$tmp/tree/packaging/build-floor.env"
+    expect "digest stripped" 1
+    rm -rf "$tmp"
+    [ "$bad" -eq 0 ] || return 2
+    return 0
+}
+
+images_rc=0
+if ! out=$(images_fixture); then
+    echo "check-base-pins: the RPM image check's planted fixture did not behave; nothing was checked:" >&2
+    echo "$out" >&2
+    images_rc=2
+else
+    bash "$IMAGES" --check || images_rc=$?
+fi
+if [ "$scan_rc" -eq 2 ] || [ "$images_rc" -eq 2 ]; then
+    exit 2
+fi
+if [ "$scan_rc" -ne 0 ] || [ "$images_rc" -ne 0 ]; then
+    exit 1
+fi
+exit 0

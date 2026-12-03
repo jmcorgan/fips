@@ -170,7 +170,11 @@ mirror again. A caller with a time limit of its own, such as the RPM install
 suite under CI, also sets `FIPS_CI_DEADLINE`, the end of its network budget in
 epoch seconds; every attempt, and the pull of the build image, is then bounded
 by the time left as well, and no retry starts that cannot finish. The release
-workflow and `make rpm` set none.
+workflow and `make rpm` set none. `build-floor.env` also pins `FIPS_RPM_TOOLS_IMAGE`,
+`FIPS_RPM_BUILD_IMAGE` with those tools already installed and every
+repository disabled ([rpm/Dockerfile.tools](rpm/Dockerfile.tools)), built and
+pushed by the RPM image refresh workflow
+(`testing/rpm-install/images/README.md`).
 
 `make rpm-host` packages whatever the host toolchain built. Like `deb-host` it
 is for local iteration and not for anything anyone else installs; nothing

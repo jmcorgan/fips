@@ -588,6 +588,15 @@ sidecar examples, `examples/sidecar-nostr-relay/` and
 `examples/sidecar-nostr-mixnet-relay/`, including the default of an `ARG`
 a `FROM` takes its image from: users build those as published.
 
+The RPM install suite's prebuilt images, pinned in `base-images.env` and
+`../packaging/build-floor.env` beside their bases, are checked further by
+[`rpm-install/images/images.sh`](rpm-install/images/images.sh) `--check`,
+which `check-base-pins.sh` runs after its own planted fixture for it: each
+pin's tag carries the hash of the recipe and base it was built from, so a
+recipe or a base pin that moved without a refresh is red until the refresh
+workflow has built new images and their pins are applied
+([`rpm-install/images/README.md`](rpm-install/images/README.md)).
+
 ### An apt proxy for image builds (`FIPS_CI_APT_PROXY`)
 
 A host with an apt cache sets `FIPS_CI_APT_PROXY=http://<host>:<port>`, and

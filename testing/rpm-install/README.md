@@ -35,6 +35,10 @@ other branch), so this suite is where it is exercised.
   `build-rpm-container.sh`'s pull of the packaging image. `retry_build`'s
   messages with no deadline, and `pull_pinned`, through which `test.sh`
   pulls `FIPS_BUILD_IMAGE`, are tested by `testing/lib/retry-build-test.sh`.
+- `images/`: the recipes of the suite's prebuilt runtime images and
+  `images.sh`, which builds candidates, resolves and checks the pinned
+  images, and applies a refresh's pins; its README says how the images are
+  refreshed.
 - `.gitignore`: ignores `.cache/`.
 - `.cache/` (not committed): the run's working files. `deb/`, `bin/` and
   `rpm/` hold the `.deb`, the binaries recovered from it and the package

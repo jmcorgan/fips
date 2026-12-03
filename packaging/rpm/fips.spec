@@ -50,6 +50,10 @@ Source0:        %{name}-%{version}.tar.gz
 # Shipped by systemd, needed by the scriptlets below.
 BuildRequires:  systemd-rpm-macros
 
+# A new Requires (or Requires(post)) must also be installed in the RPM install
+# suite's prebuilt runtime images, which have every repository disabled: add
+# it to the recipes in testing/rpm-install/images/ and refresh them, or the
+# suite's installs fail with "nothing provides" (images/README.md there).
 Requires:       systemd
 # The FITS viewer owns /usr/bin/fips, so the two cannot both be installed. rpm
 # would refuse on the file conflict anyway; saying so here makes the refusal
