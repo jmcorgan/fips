@@ -443,6 +443,7 @@ STEPS = {
         "Check the flaky-test reporter against its fixtures": "nextest-flaky",
         "Check the node test groups guard against its fixtures": "node-test-groups",
         "Check every socket node test module is in its nextest group": "node-test-groups",
+        "Check the mutation lane's job pool against its cases": "mutation-pool",
         "Check the glibc floor check against its cases": "glibc-floor",
         "Check ci-local.sh's argument handling": "ci-args",
         "Check ci-local.sh's plan check against planted results": "ci-plan",
@@ -597,6 +598,8 @@ CMDS = {
         ["testing/node-test-groups/test.sh"],
     ("ci-parity", "Check every socket node test module is in its nextest group"):
         ["testing/check-node-test-groups.py"],
+    ("ci-parity", "Check the mutation lane's job pool against its cases"):
+        ["testing/mutations/pool-test.sh"],
     ("ci-parity", "Check the glibc floor check against its cases"): ["testing/glibc-floor/test.sh"],
     ("ci-parity", "Check ci-local.sh's argument handling"): ["testing/lib/ci-args-test.sh"],
     ("ci-parity", "Check ci-local.sh's plan check against planted results"):

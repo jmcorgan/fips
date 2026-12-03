@@ -310,10 +310,19 @@ cd "$PROJECT_ROOT" || exit 1
 # arguments for this script's own image builds, and only those.
 # shellcheck source=SCRIPTDIR/lib/build-proxy.sh
 . "$SCRIPT_DIR/lib/build-proxy.sh"
+# tree_kill, which the teardown uses to stop everything this run started,
+# and run_bg, which runs the mutation lane in the background so a signal's
+# trap runs at once.
+# shellcheck source=SCRIPTDIR/lib/proc-tree.sh
+. "$SCRIPT_DIR/lib/proc-tree.sh"
 
 # ── Configuration ──────────────────────────────────────────────────────────
 
 PARALLEL_JOBS=4
+# How many tests the plain mutation lane runs at once (FIPS_MUTATION_JOBS in
+# testing/mutations/run.sh), within the nextest test groups. The explorer
+# lane stays at 1: every one of its tests is in one serial group.
+MUTATION_JOBS=4
 BUILD_ONLY=false
 TEST_ONLY=false
 SKIP_INTEGRATION=false
@@ -597,6 +606,7 @@ GUARDS=(
     "run_package_versions package-versions"
     "run_nextest_flaky nextest-flaky"
     "run_node_test_groups node-test-groups"
+    "run_mutation_pool mutation-pool"
     "run_glibc_floor glibc-floor"
     "run_ciargs ci-args"
     "run_ciplan ci-plan"
@@ -999,8 +1009,6 @@ load_sampler() {
 # the snapshot rather than the export for the reason given above.
 ci_chaos_suffix() { printf -- '-%s%s' "$1" "$CI_RUN_NAME_SUFFIX"; }
 
-# PIDs of in-flight parallel chaos children (subshells). The trap signals these.
-CI_CHAOS_PIDS=()
 CI_CLEANED=0
 
 # Best-effort, BOUNDED teardown of every docker resource THIS run may have
@@ -1019,18 +1027,16 @@ ci_teardown() {
     fi
     [[ "$CI_LOAD_LOG_OWNED" -eq 1 ]] && rm -f "$CI_LOAD_LOG"
 
-    # 1. Propagate to parallel chaos children and reap them (bounded).
-    if [[ ${#CI_CHAOS_PIDS[@]} -gt 0 ]]; then
-        kill -TERM "${CI_CHAOS_PIDS[@]}" 2>/dev/null || true
-        local _end=$(( SECONDS + 10 )) _p
-        for _p in "${CI_CHAOS_PIDS[@]}"; do
-            while kill -0 "$_p" 2>/dev/null && (( SECONDS < _end )); do
-                sleep 0.3
-            done
-        done
-        kill -KILL "${CI_CHAOS_PIDS[@]}" 2>/dev/null || true
-        wait "${CI_CHAOS_PIDS[@]}" 2>/dev/null || true
-    fi
+    # 1. Stop every process this run started and reap them (bounded):
+    #    TERM to every descendant of this script, up to 10 s for them to go,
+    #    a second look for any child a suite's own TERM handler forked, then
+    #    KILL (testing/lib/proc-tree.sh). That covers the parallel chaos
+    #    children, the mutation lane and each test it runs, and the GNU
+    #    `timeout` processes, which move into process groups of their own
+    #    but stay in the tree. The load sampler is already stopped.
+    local _keep=()
+    [[ -n "$CI_LOAD_PID" ]] && _keep=(-x "$CI_LOAD_PID")
+    tree_kill "$$" "${_keep[@]}"
 
     # 2. Remove all compose projects + direct-run resources + per-run images
     #    for this run, plus any host veth interface a chaos scenario was
@@ -1478,6 +1484,12 @@ run_tests() {
     # never bind-mounted, and removed after; one that cannot be unpacked reds
     # the stage. A run with no package, or a host without dpkg-deb, leaves the
     # lane to build its own, as GitHub's does.
+    #
+    # It runs MUTATION_JOBS tests at once, never two that nextest keeps in one
+    # serial test group (testing/mutations/README.md); GitHub's job leaves
+    # run.sh's default of 1. Both mutation stages run through run_bg, so this
+    # script waits in `wait` and a TERM runs its trap at once, which stops the
+    # lane and its tests, rather than after the lane has run to its end.
     if [[ "$MUTATIONS" == true ]]; then
         local fence_dir="" fence_bin="" lane_rc=0
         if [[ -n "$CI_DEB_PATH" ]] && command -v dpkg-deb >/dev/null 2>&1; then
@@ -1493,8 +1505,9 @@ run_tests() {
             info "no package in this run; the mutation lane builds its own fips for its fence"
         fi
         if [[ $lane_rc -eq 0 ]]; then
-            info "testing/mutations/run.sh"
-            FIPS_MUTATION_FENCE_BIN="$fence_bin" with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1 \
+            info "testing/mutations/run.sh (FIPS_MUTATION_JOBS=$MUTATION_JOBS)"
+            FIPS_MUTATION_FENCE_BIN="$fence_bin" FIPS_MUTATION_JOBS="$MUTATION_JOBS" \
+                run_bg with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1 \
                 || lane_rc=1
         fi
         [[ -n "$fence_dir" ]] && rm -rf "$fence_dir"
@@ -1700,11 +1713,12 @@ run_explorers() {
 # mutations-explorers. The plain lane (mutations) skips those lines and keeps
 # the normal-build fence, so the two stages together run every manifest line
 # once. The lane fails when no line is an explorer walk, so a renamed module
-# cannot turn this stage into a run of nothing.
+# cannot turn this stage into a run of nothing. It runs one test at a time,
+# run.sh's default: every explorer line is in one serial test group.
 run_lane_explorers() {
     [[ "$EXPLORERS" == root ]] || return 0
     info "testing/mutations/run.sh (FIPS_MUTATION_EXPLORERS=only)"
-    if FIPS_MUTATION_EXPLORERS=only with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1; then
+    if FIPS_MUTATION_EXPLORERS=only run_bg with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1; then
         record "mutations-explorers" 0
     else
         record "mutations-explorers" 1
@@ -2661,7 +2675,6 @@ run_chaos_set() {
             run_chaos "$name" "${args[@]}" >"$logfile" 2>&1
         ) &
         pids+=($!)
-        CI_CHAOS_PIDS+=("$!")
         suite_names+=("$name:$logfile")
         running=$((running + 1))
     done
@@ -2687,9 +2700,6 @@ run_chaos_set() {
         fi
         rm -f "$logfile"
     done
-    # All chaos children have been waited on; clear so a later signal does
-    # not try to kill already-reaped PIDs.
-    CI_CHAOS_PIDS=()
     # The next sequential suite's window starts here, not at the last
     # suite before the chaos block.
     load_mark barrier
@@ -3486,6 +3496,20 @@ run_node_test_groups() {
         python3 "$SCRIPT_DIR/check-node-test-groups.py" || rc=$?
     fi
     record "node-test-groups" "$rc"
+    return 0
+}
+
+# The mutation lane's job pool (testing/mutations/pool.sh) against its cases:
+# results come back in submission order and to the right line, a lost result
+# is a miss, a nextest test group is honoured, the group lookup reads the
+# config's own filters, and a TERM stops every test the lane started. Hermetic
+# (fake jobs, no build), about 45 seconds, most of it waiting to see that a
+# stopped job never finishes. Mirrored in ci.yml's ci-parity job by hand.
+run_mutation_pool() {
+    local rc=0
+    info "[mutation-pool] Checking the mutation lane's job pool against its cases"
+    bash "$SCRIPT_DIR/mutations/pool-test.sh" || rc=$?
+    record "mutation-pool" "$rc"
     return 0
 }
 

@@ -55,6 +55,25 @@ context of the CI pipeline.
   classify one library test run in its own process by where it failed
   (`defect:`, `precondition:`, unmarked, timeout, no run). Sourced by
   `../known-defect-lane.sh` and `../mutations/run.sh`.
+- `proc-tree.sh`: stopping a cancelled run's background work as a whole.
+  `tree_snapshot`, every descendant of a PID from one `ps` listing;
+  `tree_kill`, which sends TERM to a snapshot of the tree and to named
+  process groups, waits up to 10 s, takes a second snapshot (a suite's TERM
+  handler may fork a cleanup child after the first), and sends KILL to both
+  snapshots and the groups; `env_sweep`, the backstop for a parent killed
+  without running its trap, which kills every process exec'd with this
+  run's `FIPS_CI_RUN_ID` in its environment (a forked bash subshell is not
+  one of them); `tree_watchdog`, run in the background beside a job that
+  leads a process group of its own, which stops the job's tree and group
+  once the process that started it is gone without running its trap;
+  `_proc_start` and `_proc_is`, which tell a PID from a later process given
+  the same number by its start time; and `run_bg`, which runs a command in
+  the background and waits on it, so the caller's trap runs at once on a
+  signal rather than after a foreground command returns. Linux only: it
+  reads `ps` and `/proc`. `../ci-local.sh`'s teardown stops the run with
+  `tree_kill` and runs both mutation stages through `run_bg`;
+  `../mutations/pool.sh` stops its jobs with `tree_kill`, and gives each a
+  `tree_watchdog`.
 - `tool-hint.sh`: `tool_hint <tool>`, one line naming the package that
   provides a tool a guard found missing, on Debian and Ubuntu, Fedora and
   Arch. The guards source it only inside their missing-tool branch and only
@@ -100,7 +119,8 @@ containers) and takes seconds or less.
 
 "Both CI runners" is a guard of `ci-local.sh` and a step of GitHub CI's
 ci-parity job. `../check-shellcheck.sh` lints `test-verdict.sh`,
-`test-verdict-test.sh`, `agreement-break-test.sh` and `tool-hint.sh`.
+`test-verdict-test.sh`, `agreement-break-test.sh`, `tool-hint.sh` and
+`proc-tree.sh`.
 
 ## Rules for changing it
 

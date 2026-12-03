@@ -77,6 +77,24 @@ The guard also reads the per-test limits in the same file. Each profile's
 `terminate-after`; without it a hung test runs until the job's timeout cancels
 the job, and no result names the test. `limit-lost.case` shows this firing.
 
+## The `--serial-groups` mode
+
+`check-node-test-groups.py --serial-groups` checks nothing. The mutation lane
+(`testing/mutations/run.sh`) uses it to run its tests several at a time
+without putting two tests side by side that nextest keeps apart. It reads
+`<package><TAB><test>` lines on stdin and prints, for each in order,
+`<group><TAB><max-threads>` for the first test-group override of the default
+profile that matches (nextest takes the first), or `-<TAB>0` for none, with
+the number of lines in each group on stderr. It matches with the guard's own
+filter parser, so the filters are read in one place. It exits 2 on a config
+it cannot parse, a malformed line, a group whose `max-threads` is not a
+positive integer, or a socket group (every group the default profile's
+overrides name but `node-large`) that matches none of the lines, so a lane
+whose filters stopped matching cannot run those tests side by side.
+`node-large` is not required: no mutation line takes the large lock. Its
+cases are in `testing/mutations/pool-test.sh` (case l), since the lane is its
+one consumer.
+
 ## Files
 
 - `exemptions.toml`: `[[exempt]]` entries for primitive uses that open no

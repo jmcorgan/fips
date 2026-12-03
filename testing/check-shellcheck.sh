@@ -19,8 +19,9 @@
 # agreement break lane ci-local.sh runs and its judge's test
 # (testing/chaos/agreement-break.sh, testing/lib/agreement-break-test.sh),
 # over the local CI guards that check the nftables ruleset, the package
-# versions and the glibc floor, with the package-hint helper they share, and
-# over the WireGuard example's container entrypoint
+# versions and the glibc floor, with the package-hint helper they share, over
+# the process-tree teardown library (testing/lib/proc-tree.sh), and over the
+# WireGuard example's container entrypoint
 # (examples/wireguard-sidecar-macos/entrypoint-sidecar.sh).
 #
 # This is the one copy of that lint. The OpenWrt Package workflow calls it
@@ -55,9 +56,10 @@
 #     agreement break scripts, testing/check-nft-syntax.sh,
 #     testing/check-package-versions.sh,
 #     testing/check-glibc-floor.sh, testing/glibc-floor/test.sh,
-#     testing/lib/tool-hint.sh and the WireGuard example's
-#     entrypoint-sidecar.sh as bash, with no exclusions, following what each
-#     sources (-x), so a sourced helper is checked as the script uses it.
+#     testing/lib/tool-hint.sh, testing/lib/proc-tree.sh and the WireGuard
+#     example's entrypoint-sidecar.sh as bash, with no exclusions, following
+#     what each sources (-x), so a sourced helper is checked as the script
+#     uses it.
 #     They are CI and example scripts, not shipped ones, and the sh
 #     exclusion set below misfires on bash.
 #
@@ -119,6 +121,8 @@ BASH_TARGETS=(
     "testing/lib/test-verdict.sh"
     "testing/lib/test-verdict-test.sh"
     "testing/mutations/run.sh"
+    "testing/mutations/pool.sh"
+    "testing/mutations/pool-test.sh"
     "testing/install-shellcheck.sh"
     "testing/cross-check/zig-cc"
     "testing/cross-check/zig-ar"
@@ -126,6 +130,7 @@ BASH_TARGETS=(
     "testing/lib/agreement-break-test.sh"
     "testing/check-nft-syntax.sh"
     "testing/lib/tool-hint.sh"
+    "testing/lib/proc-tree.sh"
     "testing/check-package-versions.sh"
     "testing/check-glibc-floor.sh"
     "testing/glibc-floor/test.sh"

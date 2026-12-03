@@ -200,6 +200,10 @@ jobs:
         run: bash testing/node-test-groups/test.sh
       - name: Check every socket node test module is in its nextest group
         run: python3 testing/check-node-test-groups.py
+      # The mutation lane's job pool against its cases, with fake jobs; no
+      # build. Kept in step with ci-local.sh's run_mutation_pool by hand.
+      - name: Check the mutation lane's job pool against its cases
+        run: bash testing/mutations/pool-test.sh
       # The glibc floor check's cases, built from the host's own true
       # executable. Not a matrix suite, so it is kept in step with
       # ci-local.sh's run_glibc_floor by hand.

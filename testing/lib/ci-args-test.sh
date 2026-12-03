@@ -12,7 +12,10 @@
 # takes chaos, the one part of tier 3, and needs that tier, and the part's
 # plan lists exactly its own results; the retired explorer parts,
 # fips-mesh's and fips-core's, are refused with exit 2, which the builder's
-# nightly probe of each reads.
+# nightly probe of each reads. A few checks read ci-local.sh's source for
+# wiring no parse shows: the agreement break lane's placement, and that both
+# mutation stages run through run_bg and the teardown stops the whole process
+# tree.
 #
 # Every case invokes ci-local.sh with arguments that end during parsing, before
 # the load sampler, traps, containers or any build, so the suite is hermetic and
@@ -134,6 +137,22 @@ check "run_suite has an arm for agreement-break" \
 # the --skip-chaos guard.
 check "run_integration runs agreement-break after the chaos scenarios, skipped with them" \
     "$(sed -n '/^run_integration() {$/,/^}$/p' "$CI_LOCAL" | sed -n '/^    if \[\[ "\$SKIP_CHAOS" != true \]\]; then$/,/^    fi$/p' | grep -A1 -x '        run_chaos_set "\${CHAOS_SUITES\[@\]}"' | grep -qx '        run_agreement_break' && echo 0 || echo 1)"
+# Both mutation stages run in the background through run_bg, so a TERM to
+# this script runs its trap at once rather than after the lane has run to its
+# end, and the teardown stops the lane and its tests by walking the process
+# tree. Neither shows in a parse, so the source is read: every line that runs
+# testing/mutations/run.sh runs it through run_bg, and there are two.
+mut_calls=$(grep -E '^[^#]*bash "\$SCRIPT_DIR/mutations/run\.sh"' "$CI_LOCAL")
+check "both mutation stages run testing/mutations/run.sh through run_bg" \
+    "$([[ $(grep -c . <<<"$mut_calls") -eq 2 ]] && ! grep -qv 'run_bg with_fd_limit bash ' <<<"$mut_calls" && echo 0 || echo 1)" \
+    "$(grep -c . <<<"$mut_calls") call(s)"
+teardown=$(sed -n '/^ci_teardown() {$/,/^}$/p' "$CI_LOCAL")
+kill_at=$(grep -n '^    tree_kill "\$\$"' <<<"$teardown" | head -1 | cut -d: -f1)
+reap_at=$(grep -n 'ci-cleanup\.sh' <<<"$teardown" | head -1 | cut -d: -f1)
+check "ci_teardown stops the process tree with tree_kill before the docker reap" \
+    "$([[ -n "$kill_at" && -n "$reap_at" && "$kill_at" -lt "$reap_at" ]] && echo 0 || echo 1)" \
+    "tree_kill at ${kill_at:-none}, ci-cleanup.sh at ${reap_at:-none}"
+
 # The builder asks for the bare-metal stage by environment, not by option.
 FIPS_CI_BAREMETAL=1 expect_usage_error "--rerun with FIPS_CI_BAREMETAL=1" \
     "--rerun cannot be combined with --baremetal" --rerun firewall

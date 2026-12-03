@@ -112,6 +112,22 @@ and every node-settle call to a socket helper outside it, for recording;
 `--root DIR` checks another tree, and `--crate DIR` names the crate's
 directory in it (the fixtures use both: their crate is at the top of
 their tree).
+
+`--serial-groups` checks nothing. It answers, for the mutation lane
+(testing/mutations/run.sh), which group nextest would put each of a list of
+tests in, so the lane can run tests side by side and still keep a group's
+tests one at a time. It reads `<package><TAB><test>` lines on stdin and
+prints, for each in order, `<group><TAB><max-threads>` for the first
+test-group override of the default profile that matches it (nextest takes the
+first), or `-<TAB>0` for none, matching with the same filter parser as the
+check, so no copy of the filters exists anywhere else. The number of lines
+in each group goes to stderr. It exits 2 when the config cannot be parsed, a
+line is not two tab-separated fields, a group's max-threads is not a positive
+integer, or a socket group (every group the default profile's overrides name
+other than node-large) matches none of the lines: a list that reaches no
+socket group is a sign the filters stopped matching, and the lane would then
+run those tests side by side. node-large is not required, since no mutation
+line takes the large lock.
 """
 
 from __future__ import annotations
@@ -927,6 +943,52 @@ def first_group(overrides: list[Override], pkg: str, test: str) -> str | None:
     return next((o.group for o in overrides if o.matches(pkg, test)), None)
 
 
+def group_caps(path: Path) -> dict[str, int]:
+    """Each test group's max-threads from [test-groups], or raise CannotCheck."""
+    try:
+        groups = tomllib.loads(path.read_text()).get("test-groups", {})
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise CannotCheck(f"cannot read {path}: {e}") from e
+    caps = {}
+    for g, table in groups.items():
+        cap = table.get("max-threads") if isinstance(table, dict) else None
+        if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
+            raise CannotCheck(f"{path}: test group {g} has max-threads {cap!r}, "
+                              "not a positive integer")
+        caps[g] = cap
+    return caps
+
+
+def serial_groups(root: Path, lines: list[str]) -> tuple[list[str], dict[str, int]]:
+    """The group and max-threads nextest's default profile gives each
+    `<package><TAB><test>` line, and the number of lines per group."""
+    path = root / ".config" / "nextest.toml"
+    profiles, _, _ = load_config(path)
+    overrides = profiles["default"]
+    caps = group_caps(path)
+    out, counts = [], {}
+    for n, line in enumerate(lines, 1):
+        fields = line.rstrip("\n").split("\t")
+        if len(fields) != 2 or not all(fields):
+            raise CannotCheck(f"stdin line {n}: expected <package><TAB><test>, got {line!r}")
+        group = first_group(overrides, *fields)
+        if group is None:
+            out.append("-\t0")
+        elif group not in caps:
+            raise CannotCheck(f"{path}: override names test group {group}, "
+                              "which [test-groups] does not define")
+        else:
+            out.append(f"{group}\t{caps[group]}")
+        key = group or "-"
+        counts[key] = counts.get(key, 0) + 1
+    socket = sorted({o.group for o in overrides} - {GROUP_LARGE})
+    unmatched = [g for g in socket if g not in counts]
+    if unmatched:
+        raise CannotCheck(f"no line is in {', '.join(unmatched)}; the filters in {path} "
+                          "match none of these tests, so they would run side by side")
+    return out, counts
+
+
 # ── Main ────────────────────────────────────────────────────────────────────
 
 def package_name(root: Path) -> str:
@@ -1077,12 +1139,25 @@ def main() -> int:
                          "exemptions.toml)")
     ap.add_argument("--survey", action="store_true",
                     help="print the membership and each module's first reason")
+    ap.add_argument("--serial-groups", action="store_true",
+                    help="check nothing; print the group of each <package><TAB><test> "
+                         "line on stdin (see the module docstring)")
     args = ap.parse_args()
     exemptions = args.exemptions or args.root / "testing" / "node-test-groups" / "exemptions.toml"
     try:
+        if args.serial_groups:
+            out, counts = serial_groups(args.root, sys.stdin.readlines())
+            for line in out:
+                print(line)
+            print("serial-groups: " + ", ".join(
+                f"{'no group' if g == '-' else g} {n}" for g, n in sorted(counts.items())),
+                file=sys.stderr)
+            return 0
         return run(args.root, args.crate, exemptions, args.survey)
     except CannotCheck as e:
-        print(f"CANNOT CHECK {e}")
+        # In --serial-groups mode stdout is the answer, so the reason goes
+        # to stderr, where the lane prints it.
+        print(f"CANNOT CHECK {e}", file=sys.stderr if args.serial_groups else sys.stdout)
         return 2
 
 

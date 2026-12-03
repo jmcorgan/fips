@@ -657,7 +657,18 @@ shows the script tells a red test from a green one. It runs in the
 unit-test stage, here (recorded as `mutations`) and in GitHub CI's Linux
 job, after the known-defect lane. On a host whose build has no BLE
 transport the lines behind `ble_available` are skipped and counted. It
-prints each break's wall time and the total.
+prints each break's test time summed and the total.
+
+`FIPS_MUTATION_JOBS` runs several of its tests at once (default 1); local
+CI runs the plain lane at 4 (`MUTATION_JOBS`) and the explorer lane and
+GitHub at 1. The pool ([`mutations/pool.sh`](mutations/pool.sh)) never runs
+two tests side by side that a nextest test group of `max-threads = 1` keeps
+apart, which it learns from `check-node-test-groups.py --serial-groups`
+reading `.config/nextest.toml`; never runs a test beside itself; prints
+results in queue order; and counts a test whose job left no result as a
+miss. Its cases, [`mutations/pool-test.sh`](mutations/pool-test.sh), are a
+guard on both runners (`mutation-pool`).
+[`mutations/README.md`](mutations/README.md) has the rules.
 
 ### The chaos agreement break lane (`chaos/agreement-break.sh`)
 
@@ -932,10 +943,18 @@ a banner saying it is not a full local CI verdict.
 ### Preemption-safety and exit codes
 
 `ci-local.sh` is safe to cancel mid-run. A signal trap tears down *every*
-compose project the run started (not just the current suite) and reaps
-any in-flight parallel chaos children, bounded by a `timeout` so a stuck
-`compose down` cannot wedge the trap. Exit codes distinguish a cancelled
-run from a failing one:
+compose project the run started (not just the current suite), bounded by a
+`timeout` so a stuck `compose down` cannot wedge the trap. Before that it
+stops every process the run started, with `tree_kill` from
+[`lib/proc-tree.sh`](lib/proc-tree.sh): TERM to every descendant, up to
+10 s, a second look for any child a suite's own TERM handler forked, then
+KILL. That reaches the parallel chaos children, the mutation lane and each
+test it runs, and GNU `timeout`, which moves into a process group of its
+own. The mutation lane runs in the background (`run_bg`) with the script
+waiting on it, so a TERM runs the trap at once; other stages, such as the
+unit tests and the builds, still run in the foreground, and a TERM to the
+script's PID waits for the current one to end. Exit codes distinguish a
+cancelled run from a failing one:
 
 | Code | Meaning |
 | ---- | ------- |
