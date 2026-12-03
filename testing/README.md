@@ -203,17 +203,23 @@ recovered from the container-built `.deb` and packaged with
 PATH` supplies that `.deb`, as `ci-local.sh` and the GitHub job do; `--rpm
 PATH` tests a package as given.
 
-Each scenario image holds the package, so its tag carries the run's suffix, as
-the container names do, and the scenario removes it when it ends;
+Each scenario runs on a prebuilt runtime image pinned by digest
+([`rpm-install/images/`](rpm-install/images/)): AlmaLinux 9 with or without
+systemd-resolved, or Fedora 44, with every package the scenario needs
+already installed and every repository disabled. No scenario reaches a
+distribution mirror: the install, erase and upgrade resolve against the
+packages the image holds, and the suite fails a scenario whose container has
+a repository enabled. Each image is pulled once, before the first scenario,
+with each attempt bounded, and the run stops at the first that cannot be
+pulled; its recipe label is checked against the recipe it should come from.
+The per-run image built on top of it holds the package, so its tag carries
+the run's suffix, as the container names do, and the scenario removes it
+when it ends;
 `check-image-scoping.sh` fails on an unsuffixed `fips-rpm-test` tag. The dnf
-steps that set a scenario up, the packaging tools and the image's packages, go
-through `packaging/rpm/dnf-bounded.sh`, which bounds each attempt and prints
-its time and mirrors. The AlmaLinux metadata is downloaded once per run: the
-packaging steps share one dnf cache under `.cache/dnf`, always written as the
-user running the suite and never reused across runs, and each EL9 image starts
-from its metadata files and downloads only packages. The image keeps its
-repository metadata, and the install, erase and upgrade read it rather than
-fetching it again.
+steps that package the RPM still install their tools from a mirror, through
+`packaging/rpm/dnf-bounded.sh`, which bounds each attempt and prints its time
+and mirrors; they share one dnf cache under `.cache/dnf`, always written as
+the user running the suite and never reused across runs.
 
 Those per-attempt bounds do not add up to anything a CI step can hold, so the
 whole setup also runs inside one network budget, `DNF_BUDGET` (1800 s by
@@ -225,9 +231,7 @@ cannot finish, and a setup that runs out, or stops with under 50 s left, when
 a refused retry may have stopped it, fails with a line naming the step and
 the budget, below dnf-bounded's report of the mirrors, while the CI step
 still has time to report it. A failure that is not the network's keeps its
-own exit status. The image build receives the deadline as a build secret, so
-it does not change the image's cache key, and reports a repository whose
-metadata the seed it starts from does not hold.
+own exit status.
 
 A retry after a repository's metadata failed to load leaves out the mirror
 that served it, for every repository: dnf 4 does not move on to another mirror

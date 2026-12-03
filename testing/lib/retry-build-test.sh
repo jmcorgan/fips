@@ -3,7 +3,8 @@
 # retry_build says about a recovered and a failed build, off and on GitHub
 # Actions, that a first-attempt success says nothing, and that pull_pinned
 # bounds each attempt of a pull that stalls, pulls only on a miss, and gives a
-# pulled image its fixed local tag.
+# pulled image its fixed local tag; and that the RPM install suite pulls a
+# stalled image once and stops, rather than once per scenario.
 #
 # The build is a counting stand-in function, and sleep is a stand-in that only
 # records the pause. docker is a stand-in script on PATH: `image inspect`
@@ -12,8 +13,8 @@
 # registry that accepts the connection and never answers, and `tag` records
 # its arguments. The stall case runs pull_pinned in a bash of its own under
 # a 40 s limit, so a pull_pinned that stops bounding its attempts reds here
-# rather than hanging the run. No containers and no network; about ten
-# seconds.
+# rather than hanging the run; the suite case runs test.sh the same way,
+# under 120 s. No containers and no network; about fifteen seconds.
 #
 # Run:
 #   ./retry-build-test.sh
@@ -231,6 +232,53 @@ STUB_PRESENT=1 run_pull "$ref"
 expect_rc "$name" 0
 grep -qxF "tag $ref fips-ci-pinned/tools:bbbbbbbbbbbb" "$STUB_LOG"
 check "$name: tagged fips-ci-pinned/tools:bbbbbbbbbbbb" $? "$(grep '^tag ' "$STUB_LOG" | tr '\n' '|')"
+
+# --- The RPM install suite's fetches -------------------------------------
+
+# testing/rpm-install/test.sh fetches every image its scenarios run on before
+# the first scenario, once each, and stops at the first that fails. Fetched
+# per scenario instead, one stalled image would be pulled again by every
+# scenario that uses it, each time up to pull_pinned's whole bound, past the
+# outer timeout that is sized for one. The suite runs from a copy of the files
+# it reads, with well-formed pins of its own in the copied env files, so the
+# case needs no real pin and writes nothing in this tree; --rpm takes a stand-in
+# package, so nothing is built and the fetches are the suite's first docker use.
+SUITE="$WORK/suite"
+mkdir -p "$SUITE/testing/rpm-install" "$SUITE/packaging/rpm"
+cp -r "$SCRIPT_DIR" "$SUITE/testing/lib"
+cp -r "$SCRIPT_DIR/../rpm-install/images" "$SCRIPT_DIR/../rpm-install/test.sh" "$SUITE/testing/rpm-install/"
+cp "$SCRIPT_DIR/../base-images.env" "$SUITE/testing/"
+cp "$SCRIPT_DIR/../../packaging/build-floor.env" "$SUITE/packaging/"
+cp "$SCRIPT_DIR/../../packaging/rpm/Dockerfile.tools" "$SUITE/packaging/rpm/"
+for pin in RPM_EL9_IMAGE:el9 RPM_EL9_BARE_IMAGE:el9-bare RPM_FEDORA44_IMAGE:fedora44 \
+    FIPS_RPM_TOOLS_IMAGE:tools; do
+    sed -i "s|^${pin%%:*}=.*|${pin%%:*}=\"ghcr.io/jmcorgan/fips-rpm-images:${pin#*:}-0123456789ab-20260101-1@sha256:$(printf 'c%.0s' {1..64})\"|" \
+        "$SUITE/testing/base-images.env" "$SUITE/packaging/build-floor.env"
+done
+: >"$WORK/stand-in.rpm"
+
+echo
+echo "== Case 8: the RPM install suite pulls a stalled image once, then stops =="
+name="suite stall"
+rm -f "$STUB_LOG"
+start=$SECONDS
+RC=0
+# shellcheck disable=SC2016  # expanded by the inner bash, from its arguments
+OUT=$(env -u FIPS_RPM_CANDIDATE -u FIPS_RPM_IMAGE_EL9 -u FIPS_RPM_IMAGE_EL9_BARE \
+    -u FIPS_RPM_IMAGE_FEDORA44 -u FIPS_RPM_IMAGE_TOOLS \
+    PATH="$WORK/dockerbin:$PATH" FIPS_PULL_TIMEOUT=2 STUB_PRESENT=0 STUB_PULL=stall \
+    timeout -k 5 120 bash -c 'sleep() { return 0; }; export -f sleep; bash "$1" --rpm "$2"' \
+    _ "$SUITE/testing/rpm-install/test.sh" "$WORK/stand-in.rpm" 2>&1) || RC=$?
+TOOK=$((SECONDS - start))
+CALLS=$(grep -c '^pull ' "$STUB_LOG" 2>/dev/null)
+[ "$CALLS" -eq 3 ]
+check "$name: one image's pull started 3 times, and no other was pulled" $? \
+    "$(grep '^pull ' "$STUB_LOG" | sed 's/@sha256:.*//' | sort | uniq -c | tr -s ' ' | tr '\n' '|')"
+[ "$RC" -ne 0 ] && [ "$RC" -ne 124 ]
+check "$name: the suite fails on its own, not at the limit" $? "exit $RC"
+expect_has "$name" "failed on all 3 attempts"
+[ "$TOOK" -le 15 ]
+check "$name: ended within 15 s" $? "${TOOK}s"
 
 # --- Summary ----------------------------------------------------------
 echo

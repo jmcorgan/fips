@@ -19,11 +19,14 @@ other branch), so this suite is where it is exercised.
   the binaries from a given container-built `.deb`, `--rpm PATH` tests a
   package as given, and with neither it builds the `.deb` itself. It sources
   `testing/lib/systemd-container.sh`, `testing/lib/systemd-scenario.sh`,
-  `testing/lib/image-build.sh`, `testing/base-images.env` (the pinned base
-  images its inline Dockerfiles build from) and `packaging/build-floor.env`.
-  Each scenario image is built with the repository root as its context,
-  copying `packaging/rpm/dnf-bounded.sh` and files from `.cache/`. It prints
-  a passed, failed and skipped count and exits non-zero on any failure.
+  `testing/lib/image-build.sh` and `packaging/build-floor.env`, and takes
+  each scenario's prebuilt runtime image from `images/images.sh --fetch`.
+  It fetches every image the chosen scenarios use once, before the first
+  scenario, and stops at the first that fails, so a stalled pull costs the
+  run one bounded pull rather than one per scenario.
+  Each per-run scenario image is built `FROM` that image with the repository
+  root as its context, copying the package from `.cache/`. It prints a
+  passed, failed and skipped count and exits non-zero on any failure.
 - `budget-test.sh`: unit tests for the network budget, run with dnf and
   docker replaced by stand-in scripts and no containers or network, in under
   a minute. It covers the `--deadline` and `--label` handling, the exit
@@ -43,11 +46,9 @@ other branch), so this suite is where it is exercised.
 - `.cache/` (not committed): the run's working files. `deb/`, `bin/` and
   `rpm/` hold the `.deb`, the binaries recovered from it and the package
   built from them, emptied each time the package is built. `dnf/` is the
-  AlmaLinux metadata the packaging steps share and `dnf-seed/` the metadata
-  files alone, which each EL9 runtime image starts from; the dnf cache is
-  cleared when the run starts and when it ends, so nothing is reused across
-  runs. `rpm-for-image` is the package copied in for an image build and
-  removed after it.
+  AlmaLinux metadata the packaging steps share, cleared when the run starts
+  and when it ends, so nothing is reused across runs. `rpm-for-image` is the
+  package copied in for an image build and removed after it.
 
 ## How it is run
 
@@ -65,12 +66,16 @@ image tag here that does not carry the run's suffix.
 
 ## Rules for changing it
 
+- No scenario reaches a mirror. A package a scenario needs goes in the
+  recipe of its prebuilt image (`images/`), and the images are refreshed;
+  every repository in those images is disabled, and the suite fails a
+  scenario whose container has one enabled.
 - Every dnf call is bounded. An install or upgrade that blocks in a scriptlet
   is one of the defects the suite exists to catch, and an unbounded call would
   hang the run instead of failing it. The upgrade bound is the tighter one on
   purpose: `%postun` queues the restart with `--no-block`, so the transaction
   should return in seconds.
-- Setup steps that reach a mirror go through `dnf-bounded.sh` and inside the
+- Packaging steps that reach a mirror go through `dnf-bounded.sh` and inside the
   one deadline, `FIPS_CI_DEADLINE`, set at the first such step. A new setup
   step that reaches the network belongs inside it too, or a slow mirror can
   again run the CI step out of time with no line saying why.
