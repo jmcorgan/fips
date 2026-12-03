@@ -126,9 +126,7 @@ fn slow_ip(dir: &Path, add_secs: &str, del_secs: &str) -> (PathBuf, PathBuf) {
          echo \"$3 $5\" >> {}\n",
         calls.display()
     );
-    std::fs::write(&program, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testutil::write_script(&program, &script);
     (program, calls)
 }
 

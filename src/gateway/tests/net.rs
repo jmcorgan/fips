@@ -223,16 +223,13 @@ fn the_start_sweep_removes_proxy_entries_in_the_pool_and_keeps_others() {
 /// proxy NDP add and then runs the real `ip`, so an add is still running
 /// when a stop's bound runs out.
 fn slow_proxy_add(dir: &std::path::Path, delay: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let program = dir.join("ip");
-    std::fs::write(
+    crate::testutil::write_script(
         &program,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \"$*\" in *neigh*add*proxy*) sleep {delay} ;; esac\nexec ip \"$@\"\n"
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     program
 }
 
