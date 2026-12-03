@@ -1,0 +1,44 @@
+# via_helper, a module whose socket traffic node-settle has not been shown to
+# allow, is moved from node-synthetic into node-settle, where it would run
+# beside node-synthetic's tests.
+expect exit 1
+expect FAIL [profile.default] via_helper is named in node-settle, which holds only path_control and settle
+expect FAIL [profile.ci] via_helper is named in node-settle
+expect FAIL [profile.ci] node::tests::via_helper::reaches_a_socket_through_an_aliased_import runs in node-settle, needs node-synthetic
+=== .config/nextest.toml
+nextest-version = { required = "0.9.149" }
+
+[test-groups]
+node-large = { max-threads = 1 }
+node-synthetic = { max-threads = 1 }
+node-settle = { max-threads = 1 }
+
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(big::test_big_100_nodes|big::test_big_via_helper|sock_direct::test_sock_100_nodes)$/)'
+test-group = 'node-large'
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(helpers|rx_shutdown|via_connected|pathed|sock_direct|via_testutil|via_two_hops|on_another_trunk)::/)'
+test-group = 'node-synthetic'
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle|via_helper)::/)'
+test-group = 'node-settle'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(big::test_big_100_nodes|big::test_big_via_helper|sock_direct::test_sock_100_nodes)$/)'
+test-group = 'node-large'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(helpers|rx_shutdown|via_connected|pathed|sock_direct|via_testutil|via_two_hops|on_another_trunk)::/)'
+test-group = 'node-synthetic'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle|via_helper)::/)'
+test-group = 'node-settle'

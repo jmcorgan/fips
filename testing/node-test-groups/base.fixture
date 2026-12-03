@@ -8,13 +8,22 @@
 # modules whose comments, strings, raw strings and Vec methods only look like
 # socket use (quiet, vec_drain); a BLE transport over the in-process mock
 # radio, which opens no socket (ble_mock); an exempted never-started transport
-# (never_started); and an undeclared file (orphan.rs). It must pass, with
-# exactly these memberships.
+# (never_started); and an undeclared file (orphan.rs). The settle and
+# path_control modules run in node-settle: between them they use each socket
+# kind it allows without an entry (TCP transport and listener, a connected
+# UDP socket and its wrapper, an Ethernet transport), and settle holds the
+# started pair and the call to an outside socket helper that their
+# [[settle_allow]] entries allow. It must pass, with exactly these
+# memberships.
 expect exit 0
-expect check-node-test-groups: 8 socket module(s) (9 tests) in node-synthetic, 3 lock holder(s) in node-large, both profiles; nextest pinned to 0.9.149
-expect test modules declared: 13
+expect check-node-test-groups: 8 socket module(s) (9 tests) in node-synthetic, 2 (6 tests) in node-settle, 3 lock holder(s) in node-large, both profiles; nextest pinned to 0.9.149
+expect test modules declared: 15
+expect node-settle (2):
 expect not flagged (5): big ble_mock never_started quiet vec_drain
 expect note: exemption for gone::from_this_trunk matches no function in this tree
+expect note: settle_allow for settle::gone::from_this_trunk matches no function in this tree
+expect node-settle calls to socket helpers outside it (1):
+expect   settle::clock::a_msg1_is_injected_on_the_udp_harness -> helpers::bound_transport: uses UdpTransport
 expect-absent FAIL
 expect-absent orphan
 === .config/nextest.toml
@@ -23,6 +32,7 @@ nextest-version = { required = "0.9.149" }
 [test-groups]
 node-large = { max-threads = 1 }
 node-synthetic = { max-threads = 1 }
+node-settle = { max-threads = 1 }
 
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -38,6 +48,10 @@ test-group = 'node-large'
 filter = 'package(fips-mesh) & test(/^node::tests::(helpers|rx_shutdown|via_connected|pathed|sock_direct|via_helper|via_testutil|via_two_hops|on_another_trunk)::/)'
 test-group = 'node-synthetic'
 
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
+
 [[profile.ci.overrides]]
 filter = 'package(fips-mesh) & test(/^node::tests::(big::test_big_100_nodes|big::test_big_via_helper|sock_direct::test_sock_100_nodes)$/)'
 test-group = 'node-large'
@@ -45,6 +59,10 @@ test-group = 'node-large'
 [[profile.ci.overrides]]
 filter = 'package(fips-mesh) & test(/^node::tests::(helpers|rx_shutdown|via_connected|pathed|sock_direct|via_helper|via_testutil|via_two_hops|on_another_trunk)::/)'
 test-group = 'node-synthetic'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
 
 [[profile.ci.overrides]]
 filter = 'test(slow)'
@@ -71,6 +89,22 @@ reason = "Fixture: the transport is constructed and never started, so no socket 
 [[exempt]]
 fn = "gone::from_this_trunk"
 primitive = "UdpSocket"
+reason = "Fixture: names a function this tree lacks, which is only a note."
+
+[[settle_allow]]
+fn = "settle::live::two_started_nodes_pass"
+kinds = ["start()", "run_rx_loop"]
+reason = "Fixture: the started pair, with its control socket off."
+
+[[settle_allow]]
+fn = "settle::clock::a_msg1_is_injected_on_the_udp_harness"
+via = "helpers::bound_transport"
+kinds = ["UdpTransport"]
+reason = "Fixture: the outside UDP harness, whose msg1s are injected rather than sent."
+
+[[settle_allow]]
+fn = "settle::gone::from_this_trunk"
+kinds = ["UdpSocket"]
 reason = "Fixture: names a function this tree lacks, which is only a note."
 === src/node/tests/big.rs
 use super::*;
@@ -137,10 +171,12 @@ mod big;
 mod ble_mock;
 mod helpers;
 mod never_started;
+mod path_control;
 #[path = "renamed_file.rs"]
 mod pathed;
 mod quiet;
 mod rx_shutdown;
+mod settle;
 #[cfg(target_os = "linux")]
 mod sock_direct;
 mod vec_drain;
@@ -186,6 +222,15 @@ fn a_dead_transport_fails_to_send() {
 async fn never_compiled() {
     let _ = tokio::net::UdpSocket::bind("127.0.0.1:0").await;
 }
+=== src/node/tests/path_control.rs
+use super::*;
+
+/// Reaches TCP through settle's helper, which stays inside node-settle's
+/// modules, so it needs no entry.
+#[tokio::test]
+async fn crossed_dial_pairs_listed() {
+    let _t = super::settle::tcp_node().await;
+}
 === src/node/tests/quiet.rs
 use super::*;
 
@@ -225,6 +270,80 @@ use super::*;
 async fn drives_the_rx_loop_until_shutdown() {
     let mut node = make_node();
     let _ = node.run_rx_loop_with_shutdown(std::future::pending()).await;
+}
+=== src/node/tests/settle/clock.rs
+use super::*;
+use crate::transport::ethernet::EthernetTransport;
+
+/// An Ethernet transport on an interface no host has.
+async fn absent_ethernet() -> EthernetTransport {
+    let mut eth = EthernetTransport::new(TransportId::new(1), None, EthernetConfig::default(), tx());
+    let _ = eth.start_async().await;
+    eth
+}
+
+#[tokio::test]
+async fn an_absent_interface_holds_its_leg() {
+    let _e = absent_ethernet().await;
+}
+
+/// Reaches a UDP transport through a helper outside settle: allowed by its
+/// [[settle_allow]] entry, via helpers::bound_transport.
+#[tokio::test]
+async fn a_msg1_is_injected_on_the_udp_harness() {
+    let _t = super::super::helpers::bound_transport().await;
+}
+=== src/node/tests/settle/live.rs
+use super::*;
+
+/// The started pair: allowed by its [[settle_allow]] entry.
+#[tokio::test]
+async fn two_started_nodes_pass() {
+    let mut a = make_node();
+    a.start().await.unwrap();
+    let _ = a.run_rx_loop().await;
+}
+=== src/node/tests/settle/mod.rs
+// Fixture settle module: a directory module whose files reach only the
+// sockets node-settle allows, and the two uses exemptions.toml allows.
+use super::*;
+use crate::transport::tcp::TcpTransport;
+
+mod clock;
+mod live;
+mod table;
+
+/// A TCP transport on loopback, bound once started.
+pub(super) async fn tcp_node() -> TcpTransport {
+    let mut t = TcpTransport::new(TransportId::new(1), None, TcpConfig::default(), tx());
+    t.start_async().await.unwrap();
+    t
+}
+
+/// A listener a dial can reach.
+fn listener() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
+#[tokio::test]
+async fn a_tcp_dial_settles() {
+    let _t = tcp_node().await;
+    let _l = listener();
+}
+=== src/node/tests/settle/table.rs
+use super::*;
+
+/// A connected UDP socket aimed at the discard port: no handshake crosses it.
+fn dirty_socket() -> crate::transport::udp::ConnectedPeerSocket {
+    let local: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let discard: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let owned = crate::transport::udp::open_connected_fd(local, discard, 65_536, 65_536).unwrap();
+    crate::transport::udp::ConnectedPeerSocket::from_fd(owned, discard, local)
+}
+
+#[test]
+fn a_dirty_row_holds_its_socket() {
+    let _s = dirty_socket();
 }
 === src/node/tests/sock_direct.rs
 use super::*;

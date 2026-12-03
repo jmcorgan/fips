@@ -1,0 +1,34 @@
+# A second settle test starts a node, binding through its Config (the control
+# socket included); only the pair in live.rs has an entry for that.
+expect exit 1
+expect FAIL settle::clock::a_started_node_holds_its_leg uses start() (line 26), which node-settle does not allow
+expect-absent FAIL settle::live::
+expect check-node-test-groups: 1 finding(s)
+=== src/node/tests/settle/clock.rs
+use super::*;
+use crate::transport::ethernet::EthernetTransport;
+
+/// An Ethernet transport on an interface no host has.
+async fn absent_ethernet() -> EthernetTransport {
+    let mut eth = EthernetTransport::new(TransportId::new(1), None, EthernetConfig::default(), tx());
+    let _ = eth.start_async().await;
+    eth
+}
+
+#[tokio::test]
+async fn an_absent_interface_holds_its_leg() {
+    let _e = absent_ethernet().await;
+}
+
+/// Reaches a UDP transport through a helper outside settle: allowed by its
+/// [[settle_allow]] entry, via helpers::bound_transport.
+#[tokio::test]
+async fn a_msg1_is_injected_on_the_udp_harness() {
+    let _t = super::super::helpers::bound_transport().await;
+}
+
+#[tokio::test]
+async fn a_started_node_holds_its_leg() {
+    let mut node = make_node();
+    node.start().await.unwrap();
+}

@@ -23,10 +23,13 @@ and `reloadable.rs` (from `../reloadable.rs`).
   `cfg(ble_available)` (set by `build.rs` where a BLE backend exists),
   `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs` on Unix, and
   `instr_capture.rs` on the `profiling` feature.
-- **nextest groups.** `.config/nextest.toml` runs two groups one test at
+- **nextest groups.** `.config/nextest.toml` runs three groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
   UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
   receive loop, which binds the control socket's shared default path);
+  `node-settle` holds `settle` and `path_control`, whose sockets carry no
+  lone one-shot msg1 and bind no control socket, so they run beside
+  `node-synthetic` (the `settle` README lists what they may open);
   `node-large` holds the 100-node tests, which take
   `lock_large_network_test()` from `spanning_tree.rs`. Everything else
   runs in parallel. `testing/check-node-test-groups.py` recomputes the
@@ -144,7 +147,9 @@ it holds the node to. In outline:
   source file.
 - A module that opens a real socket, or starts a node or its receive loop,
   must be in the `node-synthetic` filters in `.config/nextest.toml`;
-  `testing/check-node-test-groups.py` fails until it is.
+  `testing/check-node-test-groups.py` fails until it is. `settle` and
+  `path_control` are the exception: they are in `node-settle`, and the
+  guard holds them to the socket kinds that group allows.
 - Prefer the loopback transport and the test clock (`crate::time`) over
   real sockets and real time; tests that drive a node on a frozen clock
   call `Node::tick` to run its timers in the daemon's order.

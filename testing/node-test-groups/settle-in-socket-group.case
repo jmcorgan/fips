@@ -1,0 +1,43 @@
+# settle is left in node-synthetic's filter, which matches first, so its tests
+# run there instead of in node-settle.
+expect exit 1
+expect FAIL [profile.default] node::tests::settle::a_tcp_dial_settles runs in node-synthetic, needs node-settle
+expect FAIL [profile.ci] node::tests::settle::clock::an_absent_interface_holds_its_leg runs in node-synthetic, needs node-settle
+expect-absent node::tests::path_control::crossed_dial_pairs_listed runs
+=== .config/nextest.toml
+nextest-version = { required = "0.9.149" }
+
+[test-groups]
+node-large = { max-threads = 1 }
+node-synthetic = { max-threads = 1 }
+node-settle = { max-threads = 1 }
+
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(big::test_big_100_nodes|big::test_big_via_helper|sock_direct::test_sock_100_nodes)$/)'
+test-group = 'node-large'
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(helpers|rx_shutdown|via_connected|pathed|sock_direct|via_helper|via_testutil|via_two_hops|on_another_trunk|settle)::/)'
+test-group = 'node-synthetic'
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control)::/)'
+test-group = 'node-settle'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(big::test_big_100_nodes|big::test_big_via_helper|sock_direct::test_sock_100_nodes)$/)'
+test-group = 'node-large'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(helpers|rx_shutdown|via_connected|pathed|sock_direct|via_helper|via_testutil|via_two_hops|on_another_trunk|settle)::/)'
+test-group = 'node-synthetic'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control)::/)'
+test-group = 'node-settle'

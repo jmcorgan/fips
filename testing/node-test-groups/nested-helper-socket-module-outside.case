@@ -7,6 +7,7 @@ expect FAIL [profile.ci] node::tests::nested::inner::reaches_a_socket_through_an
 nextest-version = { required = "0.9.149" }
 
 [test-groups]
+node-settle = { max-threads = 1 }
 node-large = { max-threads = 1 }
 node-synthetic = { max-threads = 1 }
 
@@ -29,6 +30,14 @@ test-group = 'node-synthetic'
 [[profile.ci.overrides]]
 filter = 'test(slow)'
 slow-timeout = "120s"
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
 === src/node/tests/mod.rs
 // Fixture tree for testing/check-node-test-groups.py. It is never compiled;
 // the check reads it as text.
@@ -38,10 +47,12 @@ mod big;
 mod helpers;
 mod nested;
 mod never_started;
+mod path_control;
 #[path = "renamed_file.rs"]
 mod pathed;
 mod quiet;
 mod rx_shutdown;
+mod settle;
 #[cfg(target_os = "linux")]
 mod sock_direct;
 mod vec_drain;

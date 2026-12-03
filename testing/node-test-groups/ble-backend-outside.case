@@ -16,10 +16,12 @@ mod ble_radio;
 mod ble_real;
 mod helpers;
 mod never_started;
+mod path_control;
 #[path = "renamed_file.rs"]
 mod pathed;
 mod quiet;
 mod rx_shutdown;
+mod settle;
 #[cfg(target_os = "linux")]
 mod sock_direct;
 mod vec_drain;

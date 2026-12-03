@@ -3,9 +3,10 @@
 Peer settlement tests on real nodes: how two nodes that dial each other,
 restart, or rekey end up holding one session on one link, and what each node
 keeps per peer across those changes. The module is `node::tests::settle`,
-declared in `../mod.rs`; it runs in nextest's `node-synthetic` group (a
-`settle` override in `.config/nextest.toml`), because some of its files open
-real TCP sockets.
+declared in `../mod.rs`; it runs in nextest's `node-settle` group with
+`path_control` (an override in `.config/nextest.toml`), one test at a time,
+because some of its files open real sockets. The group runs beside
+`node-synthetic`, so what those sockets may be is limited (Rules, below).
 
 ## The multipath setting
 
@@ -298,9 +299,32 @@ a finding to report, not a reason to bring an exemption back.
 - A new known-defect test gets its inventory line in the same change, naming
   its full path, `node::tests::settle::<file>::<fn>`. Run it through the lane
   (or `verdict`) and check it is classified `defect` for the reason it states.
-- A test that opens a socket needs nothing more: the whole module is in
-  `node-synthetic`, and `testing/check-node-test-groups.py` reads the files
-  `mod.rs` declares.
+- A test here may open only the sockets `node-settle` allows, because the
+  group runs beside `node-synthetic`'s tests:
+  - a TCP transport or listener on 127.0.0.1 (`TcpTransport`,
+    `TcpListener`);
+  - a connected UDP socket aimed at the discard port, which carries no
+    handshake (`open_connected_fd`, `ConnectedPeerSocket`);
+  - an Ethernet transport on an interface no host has
+    (`EthernetTransport`).
+
+  Anything else needs an entry in the `[[settle_allow]]` table of
+  `testing/node-test-groups/exemptions.toml` that says why its traffic
+  cannot drop a lone one-shot msg1 beside another test's and binds no
+  shared control path. Two tests have one today:
+  - `live::two_started_nodes_on_a_real_pool_pass_the_live_audit`, the one
+    started UDP pair (`start()` and the receive loop), whose control socket
+    is off;
+  - `clock::a_forward_wall_clock_step_does_not_let_a_msg1_replace_a_peering_heard_just_now`,
+    which reaches a UDP transport and socket through
+    `link_setup_diag::established_from` and injects its msg1s rather than
+    sending them.
+
+  A call to a socket helper outside `settle` and `path_control` needs an
+  entry naming that helper in `via`, whatever it opens.
+  `testing/check-node-test-groups.py` reads the files `mod.rs` declares and
+  fails on anything else; `testing/node-test-groups/README.md` describes the
+  table.
 - A test whose doc line says it records current behaviour is listed in the
   settlement core's `current.txt` (`crates/fips-core/src/proto/settle/`); rename, move or
   delete it only with its line there.

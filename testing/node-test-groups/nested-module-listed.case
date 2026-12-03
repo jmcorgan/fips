@@ -2,7 +2,7 @@
 # lock, listed in both groups by its top-level name and its nested test path.
 # The guard must read the nested file and pass.
 expect exit 0
-expect check-node-test-groups: 9 socket module(s) (11 tests) in node-synthetic, 4 lock holder(s) in node-large, both profiles; nextest pinned to 0.9.149
+expect check-node-test-groups: 9 socket module(s) (11 tests) in node-synthetic, 2 (6 tests) in node-settle, 4 lock holder(s) in node-large, both profiles; nextest pinned to 0.9.149
 expect   nested: nested::inner::opens_a_socket_from_a_nested_file uses UdpSocket
 expect   nested::inner::test_nested_100_nodes: calls lock_large_network_test()
 expect-absent FAIL
@@ -10,6 +10,7 @@ expect-absent FAIL
 nextest-version = { required = "0.9.149" }
 
 [test-groups]
+node-settle = { max-threads = 1 }
 node-large = { max-threads = 1 }
 node-synthetic = { max-threads = 1 }
 
@@ -38,6 +39,14 @@ test-group = 'node-synthetic'
 [[profile.ci.overrides]]
 filter = 'test(slow)'
 slow-timeout = { period = "60s", terminate-after = 8 }
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
 === src/node/tests/mod.rs
 // Fixture tree for testing/check-node-test-groups.py. It is never compiled;
 // the check reads it as text.
@@ -47,10 +56,12 @@ mod big;
 mod helpers;
 mod nested;
 mod never_started;
+mod path_control;
 #[path = "renamed_file.rs"]
 mod pathed;
 mod quiet;
 mod rx_shutdown;
+mod settle;
 #[cfg(target_os = "linux")]
 mod sock_direct;
 mod vec_drain;

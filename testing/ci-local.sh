@@ -3468,11 +3468,13 @@ run_nextest_flaky() {
 }
 
 # The node test groups in .config/nextest.toml: every test module that opens a
-# real socket must be in node-synthetic and every lock_large_network_test()
-# holder in node-large, or nextest runs them beside each other. Local CI runs
-# nextest's default profile when cargo-nextest is installed (cargo test
-# otherwise), so a drifted group matters here too, yet a run that happens to
-# pass would not show it; the check reads the source and the config instead.
+# real socket must be in node-synthetic (settle and path_control in
+# node-settle, held to the sockets it allows) and every
+# lock_large_network_test() holder in node-large, or nextest runs them beside
+# each other. Local CI runs nextest's default profile when cargo-nextest is
+# installed (cargo test otherwise), so a drifted group matters here too, yet a
+# run that happens to pass would not show it; the check reads the source and
+# the config instead.
 # Its fixtures run first, so a check that stopped seeing socket modules fails
 # here rather than passing the tree. Static, about a second, and needs nothing
 # built. Mirrored in ci.yml's ci-parity job by hand.

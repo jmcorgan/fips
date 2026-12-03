@@ -1,0 +1,71 @@
+# One settle file holds two inline mods. `a` defines a Rig::new that opens
+# nothing; `b` imports helpers::Rig, whose Rig::new starts a UDP transport,
+# and calls it. Inline mods are separate modules, so b's call means the
+# helpers Rig and is flagged; a's Rig, in the same file, does not hide it.
+expect exit 1
+expect node-settle calls to socket helpers outside it (1):
+expect FAIL settle::inl::b::open_rig calls helpers::Rig::new
+expect check-node-test-groups: 1 finding(s)
+=== src/node/tests/helpers.rs
+use super::*;
+use crate::transport::udp::UdpTransport;
+
+pub(super) struct Rig {
+    transport: UdpTransport,
+}
+
+impl Rig {
+    pub(super) async fn new() -> Self {
+        let mut t = UdpTransport::new(TransportId::new(1), None, UdpConfig::default(), tx());
+        t.start_async().await.unwrap();
+        Self { transport: t }
+    }
+}
+=== src/node/tests/settle/mod.rs
+use super::*;
+use crate::transport::tcp::TcpTransport;
+
+mod clock;
+mod inl;
+mod live;
+mod table;
+
+pub(super) async fn tcp_node() -> TcpTransport {
+    let mut t = TcpTransport::new(TransportId::new(1), None, TcpConfig::default(), tx());
+    t.start_async().await.unwrap();
+    t
+}
+
+fn listener() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
+#[tokio::test]
+async fn a_tcp_dial_settles() {
+    let _t = tcp_node().await;
+    let _l = listener();
+}
+=== src/node/tests/settle/inl.rs
+use super::*;
+
+mod a {
+    pub(super) struct Rig;
+    impl Rig {
+        pub(super) fn new() -> Self {
+            Rig
+        }
+    }
+}
+
+mod b {
+    use crate::node::tests::helpers::Rig;
+
+    async fn open_rig() -> Rig {
+        Rig::new().await
+    }
+
+    #[tokio::test]
+    async fn the_udp_rig_starts() {
+        let _r = open_rig().await;
+    }
+}

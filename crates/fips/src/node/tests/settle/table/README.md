@@ -6,7 +6,7 @@ state before and after, and holds each row against the row's cell at the
 transition the site made. A wrong cell, a wrong row, or a site that does not
 do what the table says turns the test red at a message starting `defect:`.
 The module is `node::tests::settle::table`, declared in `../mod.rs`, and runs
-in the `node-synthetic` group with the rest of `settle`.
+in the `node-settle` group with the rest of `settle`.
 
 ## Files
 

@@ -2,14 +2,18 @@
 """Fail when a node test that needs to run alone is outside its nextest group.
 
 nextest runs each test in its own process, so an in-process lock cannot keep
-two tests apart. `.config/nextest.toml` does it instead with two one-at-a-time
-test groups, and this check keeps their membership honest:
+two tests apart. `.config/nextest.toml` does it instead with three
+one-at-a-time test groups, and this check keeps their membership honest:
 
   node-synthetic  every test module under src/node/tests/ of fips-mesh
                   (crates/fips) that opens a real socket, so a loaded host cannot drop a one-shot handshake
                   while another such test floods the loopback interface, and
                   so the control socket's shared default path (TCP 21210 on
                   Windows) is bound by one test at a time;
+  node-settle     the flagged modules in SETTLE_MODULES (settle and
+                  path_control), which run one at a time beside
+                  node-synthetic, so they may reach only the socket kinds in
+                  SETTLE_KINDS, plus what a [[settle_allow]] entry allows;
   node-large      every test that takes `lock_large_network_test()`, so the
                   100-node tests stay mutually exclusive across processes as
                   they are across threads.
@@ -17,9 +21,10 @@ test groups, and this check keeps their membership honest:
 Without it the groups are an allow-list that goes stale the day the next
 socket test lands, and nothing says so until a loaded runner drops a packet.
 
-A module needs node-synthetic when any function in it is flagged. A function
-is flagged when its text (signature and body, comments and string contents
-removed) uses a primitive, or calls a flagged function, computed to a fixpoint:
+A module needs node-synthetic (node-settle for those in SETTLE_MODULES) when
+any function in it is flagged. A function is flagged when its text (signature
+and body, comments and string contents removed) uses a primitive, or calls a
+flagged function, computed to a fixpoint:
 
   primitives  a non-loopback transport (UdpTransport, TcpTransport,
               EthernetTransport), or a BLE backend that reaches a real radio
@@ -37,6 +42,9 @@ removed) uses a primitive, or calls a flagged function, computed to a fixpoint:
   calls       `f(`, `path::f(` and `Type::f(` resolved through the module's own
               functions, its `use` items (aliases, groups and globs) and
               `super`/`self`/`crate::node::tests`/`crate::testutil` paths;
+              a `Type::f(` (or `Self::f(`) means the caller's own file
+              module's type when it has a `Type::f`, and every scanned type
+              of that name only otherwise;
               `.f(` matches every scanned method named f whose impl type is
               named somewhere in the calling file (so a Vec's `.drain(` is not
               a test helper's); a bare `f` passed as an argument counts as a
@@ -53,12 +61,22 @@ names `<module>`, and one flagged function anywhere under it flags the whole
 module. node-large holds the tests that call `lock_large_network_test(`
 directly or through a flagged helper.
 
+node-settle's functions are checked further. Where flagging stops at a
+function's first primitive, this collects every primitive a settle or
+path_control function uses, and every one each flagged callee outside those
+modules reaches, transitively. A primitive outside SETTLE_KINDS needs a
+[[settle_allow]] entry in the exemptions file (`fn`, `kinds`, `reason`, and
+`via` naming the outside callee for a kind reached through one), and a call to
+any flagged function outside the two modules needs an entry naming it in
+`via`. So a future socket test cannot enter node-settle unnoticed. A module
+named in node-settle's filter that is not in SETTLE_MODULES is a finding.
+
 Each profile's test-group overrides are checked in order, as nextest applies
 them (the first matching override sets the group). The filters must have one
 of two shapes, anchored and package-scoped, and anything else is a filter this
 check cannot evaluate, so it exits 2 rather than guess:
 
-  package(<pkg>) & test(/^node::tests::(m1|m2|...)::/)          node-synthetic
+  package(<pkg>) & test(/^node::tests::(m1|m2|...)::/)          node-synthetic, node-settle
   package(<pkg>) & test(/^node::tests::(m::t1|m::t2|...)$/)     node-large
 
 A module or test a filter names that this tree lacks is fine: one file serves
@@ -70,7 +88,8 @@ A function whose primitive use opens no socket (a transport built and never
 started, say) is exempted in testing/node-test-groups/exemptions.toml, one
 entry per function and primitive, each with its reason. An exemption with no
 reason exits 2; one naming a function this tree lacks is a note, for the same
-reason as above.
+reason as above. The same holds for a [[settle_allow]] entry, which also exits
+2 on an unknown kind or a function outside SETTLE_MODULES.
 
 The pinned nextest version is checked too: `nextest-version.required` in the
 config must equal the version of every `tool: nextest@<ver>` install step in
@@ -81,15 +100,17 @@ So is a per-test limit that has lost `terminate-after`: each profile's own
 test runs until the job's timeout cancels the job and no result names it.
 
 Exit 0: every flagged module and every lock holder is in its group, in both
-profiles. Exit 1: a finding. Exit 2: the check could not run meaningfully:
-no test modules, no flagged module, no lock holder, a filter of another shape,
-a missing group, an unreadable file, an exemption without a reason, or no
-nextest install step, so a moved directory or a reformatted filter cannot pass
-vacuously.
+profiles, and node-settle reaches nothing it does not allow. Exit 1: a
+finding. Exit 2: the check could not run meaningfully: no test modules, no
+flagged module, no lock holder, a filter of another shape, a missing group or
+group override, an unreadable file, an exemption or settle_allow entry without
+a reason, or no nextest install step, so a moved directory or a reformatted
+filter cannot pass vacuously.
 
 `--survey` prints the membership with each flagged function's first reason,
-for recording; `--root DIR` checks another tree, and `--crate DIR` names the
-crate's directory in it (the fixtures use both: their crate is at the top of
+and every node-settle call to a socket helper outside it, for recording;
+`--root DIR` checks another tree, and `--crate DIR` names the crate's
+directory in it (the fixtures use both: their crate is at the top of
 their tree).
 """
 
@@ -104,7 +125,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 GROUP_SOCKET = "node-synthetic"
+GROUP_SETTLE = "node-settle"
 GROUP_LARGE = "node-large"
+SOCKET_GROUPS = (GROUP_SOCKET, GROUP_SETTLE)
+# settle and path_control run in node-settle, one test at a time but beside
+# node-synthetic. Their sockets carry no lone one-shot msg1 beside another:
+# TCP on loopback, connected UDP sockets aimed at the discard port that carry
+# no handshake, and an Ethernet transport on an interface no host has. They
+# never bind the control socket's shared path. SETTLE_KINDS are the
+# primitives their functions may reach without an entry; anything else needs
+# a [[settle_allow]] entry in exemptions.toml that states its traffic, and a
+# module joins node-settle only by an edit here that does the same.
+SETTLE_MODULES = frozenset({"settle", "path_control"})
+SETTLE_KINDS = frozenset({"TcpTransport", "TcpListener", "open_connected_fd",
+                          "ConnectedPeerSocket", "EthernetTransport"})
 PROFILES = ("default", "ci")
 LOCK_FN = "lock_large_network_test"
 TESTS_PREFIX = "node::tests::"
@@ -428,11 +462,32 @@ class Tree:
         self.modules = modules
         self.methods: dict[str, list[Func]] = {}
         self.by_type: dict[tuple[str, str], list[Func]] = {}
+        self.calls: dict[int, list[Func]] = {}
         for mod in modules.values():
             for f in mod.funcs:
                 if f.impl_type:
                     self.methods.setdefault(f.name, []).append(f)
                     self.by_type.setdefault((f.impl_type, f.name), []).append(f)
+
+    def callees_of(self, f: Func) -> list[Func]:
+        """`callees(f)`, computed once per function."""
+        if id(f) not in self.calls:
+            self.calls[id(f)] = self.callees(f)
+        return self.calls[id(f)]
+
+    def typed(self, f: Func, type_name: str, name: str) -> list[Func]:
+        """The methods a `Type::name` call in `f` may reach.
+
+        A type is named by its last path segment, so two modules may each
+        define a `Rig`. When `f`'s own module, at `f`'s own inline `mod` path,
+        has a `Type::name`, the call means that one; only otherwise does it
+        match every scanned type of the name. The inline path counts because
+        two inline mods in one file are separate modules: one may define a
+        `Rig` while the other imports a different one.
+        """
+        found = self.by_type.get((type_name, name), [])
+        own = [c for c in found if c.module == f.module and c.inline == f.inline]
+        return own or found
 
     def module_for(self, base: str, depth: int, path: list[str]) -> str | None:
         """The scanned module a path names from inside `base`, or None.
@@ -508,9 +563,9 @@ class Tree:
             if target is not None:
                 out += self.lookup(target, name, set())
             elif path[-1] == "Self" and f.impl_type:
-                out += self.by_type.get((f.impl_type, name), [])
+                out += self.typed(f, f.impl_type, name)
             else:
-                out += self.by_type.get((path[-1], name), [])
+                out += self.typed(f, path[-1], name)
         for m in FN_ARG_RE.finditer(f.text, after_name):
             out += self.lookup(f.module, m.group(1), set())
         return [c for c in out if c is not f]
@@ -595,14 +650,28 @@ class Exemption:
     reason: str
 
 
-def load_exemptions(path: Path) -> list[Exemption]:
-    """Read the exemption file; a missing file means no exemptions."""
+@dataclass
+class SettleAllow:
+    """Socket kinds one node-settle function may reach beyond SETTLE_KINDS."""
+
+    key: str
+    kinds: frozenset[str]
+    via: str | None      # the outside callee they are reached through, if any
+    reason: str
+
+
+def read_exemptions(path: Path) -> dict:
+    """Read the exemption file; a missing file is an empty one."""
     if not path.is_file():
-        return []
+        return {}
     try:
-        data = tomllib.loads(path.read_text())
+        return tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise CannotCheck(f"cannot read exemptions {path}: {e}") from e
+
+
+def load_exemptions(data: dict, path: Path) -> list[Exemption]:
+    """The file's [[exempt]] entries."""
     out = []
     known = {name for name, _ in PRIMITIVES}
     for entry in data.get("exempt", []):
@@ -614,13 +683,33 @@ def load_exemptions(path: Path) -> list[Exemption]:
     return out
 
 
+def load_settle_allows(data: dict, path: Path) -> list[SettleAllow]:
+    """The file's [[settle_allow]] entries."""
+    out = []
+    known = {name for name, _ in PRIMITIVES}
+    for entry in data.get("settle_allow", []):
+        key, kinds, via = entry.get("fn"), entry.get("kinds"), entry.get("via")
+        reason = entry.get("reason")
+        if (not isinstance(key, str) or top_of(key) not in SETTLE_MODULES
+                or not isinstance(kinds, list) or not kinds
+                or any(k not in known for k in kinds)
+                or not (via is None or (isinstance(via, str) and via))
+                or not isinstance(reason, str) or not reason.strip()):
+            raise CannotCheck(
+                f"{path}: settle_allow {entry!r} needs fn in one of "
+                f"{sorted(SETTLE_MODULES)}, kinds from {sorted(known)}, an optional "
+                "via naming the outside callee, and a non-empty reason")
+        out.append(SettleAllow(key, frozenset(kinds), via, reason.strip()))
+    return out
+
+
 # ── Flagging ────────────────────────────────────────────────────────────────
 
 def flag(tree: Tree, exemptions: list[Exemption]) -> None:
     """Flag socket users and lock holders, each to a fixpoint."""
     exempt = {(e.key, e.primitive) for e in exemptions}
     funcs = [f for mod in tree.modules.values() for f in mod.funcs]
-    calls = {id(f): tree.callees(f) for f in funcs}
+    calls = {id(f): tree.callees_of(f) for f in funcs}
     for f in funcs:
         for prim, pattern in PRIMITIVES:
             if (f.key, prim) in exempt:
@@ -644,6 +733,94 @@ def flag(tree: Tree, exemptions: list[Exemption]) -> None:
                     changed = True
 
 
+def own_kinds(f: Func, exempt: set[tuple[str, str]]) -> dict[str, int]:
+    """Every primitive `f` uses in its own text, with the line of its first use."""
+    out = {}
+    for prim, pattern in PRIMITIVES:
+        hit = pattern.search(f.text)
+        if hit and (f.key, prim) not in exempt:
+            out[prim] = f.line + f.text.count("\n", 0, hit.start())
+    return out
+
+
+def reached_kinds(tree: Tree, start: Func, exempt: set[tuple[str, str]]) -> set[str]:
+    """Every primitive `start` uses or reaches through its callees, transitively."""
+    kinds: set[str] = set()
+    seen: set[int] = set()
+    stack = [start]
+    while stack:
+        f = stack.pop()
+        if id(f) in seen:
+            continue
+        seen.add(id(f))
+        kinds |= own_kinds(f, exempt).keys()
+        stack.extend(tree.callees_of(f))
+    return kinds
+
+
+def in_settle(f: Func) -> bool:
+    """Whether `f` is in a module node-settle holds."""
+    return top_of(f.module) in SETTLE_MODULES
+
+
+def settle_outside_calls(tree: Tree) -> list[tuple[Func, Func]]:
+    """Each (settle function, flagged callee outside the settle modules), once."""
+    pairs: dict[tuple[int, int], tuple[Func, Func]] = {}
+    for mod in tree.modules.values():
+        for f in mod.funcs:
+            if in_settle(f):
+                for c in tree.callees_of(f):
+                    if c.flagged and not in_settle(c):
+                        pairs.setdefault((id(f), id(c)), (f, c))
+    return list(pairs.values())
+
+
+def socket_group(module: str) -> str:
+    """The serial group a flagged top-level module belongs in."""
+    return GROUP_SETTLE if module in SETTLE_MODULES else GROUP_SOCKET
+
+
+def check_settle(tree: Tree, exemptions: list[Exemption],
+                 allows: list[SettleAllow]) -> list[str]:
+    """Findings for node-settle functions that reach a socket it does not allow.
+
+    `flag()` stops at a function's first primitive; this collects every kind a
+    settle or path_control function uses itself, and for each flagged callee
+    outside those modules every kind that callee reaches. A kind outside
+    SETTLE_KINDS needs a [[settle_allow]] entry for the function (one with
+    `via` for a kind reached through that callee), and every flagged outside
+    callee needs an entry naming it in `via`, whatever it reaches.
+    """
+    exempt = {(e.key, e.primitive) for e in exemptions}
+    problems = []
+    for mod in tree.modules.values():
+        for f in mod.funcs:
+            if not in_settle(f):
+                continue
+            entries = [a for a in allows if a.key == f.key]
+            direct = SETTLE_KINDS.union(*(a.kinds for a in entries if a.via is None))
+            for kind, line in sorted(own_kinds(f, exempt).items()):
+                if kind not in direct:
+                    problems.append(
+                        f"{f.key} uses {kind} (line {line}), which {GROUP_SETTLE} does "
+                        "not allow; state its traffic in a [[settle_allow]] entry, or "
+                        "move the test to a module in another group")
+    for f, c in settle_outside_calls(tree):
+        via = [a for a in allows if a.key == f.key and a.via == c.key]
+        if not via:
+            problems.append(
+                f"{f.key} calls {c.key}, a socket helper outside "
+                f"{' and '.join(sorted(SETTLE_MODULES))} ({c.flagged}), with no "
+                "[[settle_allow]] entry naming it in via")
+            continue
+        extra = reached_kinds(tree, c, exempt) - SETTLE_KINDS.union(*(a.kinds for a in via))
+        if extra:
+            problems.append(
+                f"{f.key} reaches {', '.join(sorted(extra))} through {c.key}, which "
+                "its [[settle_allow]] entry does not list")
+    return problems
+
+
 # ── Config ──────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -662,13 +839,14 @@ class Override:
 
 def parse_filter(group: str, flt: str, where: str) -> Override:
     """Parse one of the two accepted filter shapes, or raise CannotCheck."""
-    shape = {GROUP_SOCKET: SYNTH_RE, GROUP_LARGE: LARGE_RE}.get(group)
+    shape = {GROUP_SOCKET: SYNTH_RE, GROUP_SETTLE: SYNTH_RE, GROUP_LARGE: LARGE_RE}.get(group)
     m = shape.fullmatch(flt) if shape else None
     if not m:
         raise CannotCheck(
             f"{where}: filter {flt!r} for test-group {group!r} is not a shape this "
             "check can evaluate; expected "
-            "package(<pkg>) & test(/^node::tests::(m1|m2)::/) for node-synthetic, "
+            "package(<pkg>) & test(/^node::tests::(m1|m2)::/) for node-synthetic "
+            "and node-settle, "
             "package(<pkg>) & test(/^node::tests::(m::t1|m::t2)$/) for node-large")
     regex_src = re.search(r"test\(/(.*)/\)$", flt).group(1)
     return Override(group, m.group("pkg"), m.group("alts").split("|"), re.compile(regex_src))
@@ -682,7 +860,7 @@ def load_config(path: Path) -> tuple[dict[str, list[Override]], str, list[str]]:
         raise CannotCheck(f"cannot read {path}: {e}") from e
     problems = []
     groups = data.get("test-groups", {})
-    for g in (GROUP_SOCKET, GROUP_LARGE):
+    for g in (GROUP_SOCKET, GROUP_SETTLE, GROUP_LARGE):
         if g not in groups:
             raise CannotCheck(f"{path}: [test-groups] has no {g}")
         if groups[g].get("max-threads") != 1:
@@ -713,8 +891,9 @@ def load_config(path: Path) -> tuple[dict[str, list[Override]], str, list[str]]:
                 raise CannotCheck(f"{where}: a test-group override must have a filter "
                                   "and no platform for this check to evaluate it")
             overrides.append(parse_filter(o["test-group"], o["filter"], where))
-        if not any(o.group == GROUP_SOCKET for o in overrides):
-            raise CannotCheck(f"{path}: [profile.{p}] has no {GROUP_SOCKET} override")
+        for g in SOCKET_GROUPS:
+            if not any(o.group == g for o in overrides):
+                raise CannotCheck(f"{path}: [profile.{p}] has no {g} override")
         if not any(o.group == GROUP_LARGE for o in overrides):
             raise CannotCheck(f"{path}: [profile.{p}] has no {GROUP_LARGE} override")
         profiles[p] = overrides
@@ -762,10 +941,12 @@ def survey(tree: Tree, flagged_mods: dict[str, Func], holders: list[Func]) -> No
     """Print the membership and the reason each module is in it."""
     test_mods = [m for m in tree.modules if m not in ("", "testutil") and "::" not in m]
     print(f"test modules declared: {len(test_mods)}")
-    print(f"node-synthetic ({len(flagged_mods)}):")
-    for name in sorted(flagged_mods):
-        f = flagged_mods[name]
-        print(f"  {name}: {f.key} {f.flagged}")
+    for group in SOCKET_GROUPS:
+        names = sorted(n for n in flagged_mods if socket_group(n) == group)
+        print(f"{group} ({len(names)}):")
+        for name in names:
+            f = flagged_mods[name]
+            print(f"  {name}: {f.key} {f.flagged}")
     print(f"not flagged ({len(test_mods) - len(flagged_mods)}): "
           + " ".join(sorted(m for m in test_mods if m not in flagged_mods)))
     print(f"node-large ({len(holders)}):")
@@ -776,6 +957,10 @@ def survey(tree: Tree, flagged_mods: dict[str, Func], holders: list[Func]) -> No
     print(f"flagged helpers ({len(helpers)}):")
     for f in helpers:
         print(f"  {f.key}: {f.flagged}")
+    outside = settle_outside_calls(tree)
+    print(f"{GROUP_SETTLE} calls to socket helpers outside it ({len(outside)}):")
+    for f, c in outside:
+        print(f"  {f.key} -> {c.key}: {c.flagged}")
 
 
 def run(root: Path, crate: Path, exemptions_path: Path, show_survey: bool) -> int:
@@ -783,11 +968,17 @@ def run(root: Path, crate: Path, exemptions_path: Path, show_survey: bool) -> in
     return the exit status."""
     pkg = package_name(root / crate)
     tree = load_tree(root / crate)
-    exemptions = load_exemptions(exemptions_path)
+    data = read_exemptions(exemptions_path)
+    exemptions = load_exemptions(data, exemptions_path)
+    allows = load_settle_allows(data, exemptions_path)
     flag(tree, exemptions)
     keys = {f.key for mod in tree.modules.values() for f in mod.funcs}
     notes = [f"note: exemption for {e.key} matches no function in this tree"
              for e in exemptions if e.key not in keys]
+    notes += [f"note: settle_allow for {a.key} matches no function in this tree"
+              for a in allows if a.key not in keys]
+    notes += [f"note: settle_allow for {a.key} names via {a.via}, which matches no "
+              "function in this tree" for a in allows if a.via and a.via not in keys]
 
     # Each top-level test module with the functions of every file under it.
     by_top: dict[str, list[Func]] = {}
@@ -819,21 +1010,33 @@ def run(root: Path, crate: Path, exemptions_path: Path, show_survey: bool) -> in
         problems.append(f"{f.test_name} is a flagged test in mod.rs itself; a module "
                         "filter cannot place it, so move it into a test module")
 
+    problems += check_settle(tree, exemptions, allows)
+
     for p, overrides in profiles.items():
-        listed = {n for o in overrides if o.group == GROUP_SOCKET for n in o.names}
+        listed = {n: o.group for o in reversed(overrides) if o.group in SOCKET_GROUPS
+                  for n in o.names}
+        for o in overrides:
+            if o.group != GROUP_SETTLE:
+                continue
+            for n in o.names:
+                if n not in SETTLE_MODULES:
+                    problems.append(
+                        f"[profile.{p}] {n} is named in {GROUP_SETTLE}, which holds only "
+                        f"{' and '.join(sorted(SETTLE_MODULES))}; a module joins it only "
+                        "through SETTLE_MODULES in this check, with its traffic stated")
         for name, funcs in by_top.items():
             tests = [f for f in funcs if f.is_test]
             if name in flagged_mods:
                 why = flagged_mods[name]
                 for f in tests:
-                    want = GROUP_LARGE if f.large else GROUP_SOCKET
+                    want = GROUP_LARGE if f.large else socket_group(name)
                     got = first_group(overrides, pkg, f.test_name)
                     if got != want:
                         problems.append(
                             f"[profile.{p}] {f.test_name} runs in {got or 'no group'}, "
                             f"needs {want}: module {name} is flagged ({why.key} {why.flagged})")
             elif name in listed and p == "ci":
-                notes.append(f"note: {name} is named in {GROUP_SOCKET} but not flagged "
+                notes.append(f"note: {name} is named in {listed[name]} but not flagged "
                              "in this tree (another trunk may flag it)")
         for f in holders:
             if top_of(f.module) in flagged_mods:
@@ -845,15 +1048,18 @@ def run(root: Path, crate: Path, exemptions_path: Path, show_survey: bool) -> in
 
     for n in notes:
         print(n)
-    tests_in = sum(1 for m in flagged_mods for f in by_top[m] if f.is_test)
+    tests_in = {g: sum(1 for m in flagged_mods if socket_group(m) == g
+                       for f in by_top[m] if f.is_test) for g in SOCKET_GROUPS}
+    mods_in = {g: sum(1 for m in flagged_mods if socket_group(m) == g) for g in SOCKET_GROUPS}
     if problems:
         for msg in problems:
             print(f"FAIL {msg}")
         print(f"check-node-test-groups: {len(problems)} finding(s)")
         return 1
-    print(f"check-node-test-groups: {len(flagged_mods)} socket module(s) "
-          f"({tests_in} tests) in {GROUP_SOCKET}, {len(holders)} lock holder(s) in "
-          f"{GROUP_LARGE}, both profiles; nextest pinned to {required}")
+    print(f"check-node-test-groups: {mods_in[GROUP_SOCKET]} socket module(s) "
+          f"({tests_in[GROUP_SOCKET]} tests) in {GROUP_SOCKET}, {mods_in[GROUP_SETTLE]} "
+          f"({tests_in[GROUP_SETTLE]} tests) in {GROUP_SETTLE}, {len(holders)} lock "
+          f"holder(s) in {GROUP_LARGE}, both profiles; nextest pinned to {required}")
     return 0
 
 
