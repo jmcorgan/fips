@@ -896,9 +896,10 @@ result directory; the image and the context copy are removed at the end.
 `agreement-break.sh --judge <dir>` judges a results directory alone, and
 `testing/lib/agreement-break-test.sh` runs it on planted directories, one per
 outcome, with no container. Local CI runs the lane as its `agreement-break`
-suite, after the chaos scenarios and skipped with them, with the defaults
-above (`testing/ci-local.sh --only agreement-break` runs it alone); GitHub
-CI runs the assertion in the scenarios and not the lane.
+suite, beside the chaos scenarios in another integration lane and skipped
+with them, with the defaults above (`testing/ci-local.sh --only
+agreement-break` runs it alone); GitHub CI runs the assertion in the
+scenarios and not the lane.
 
 The sim passes `FIPS_NODE_FAULTS` to every node when it is set in the sim's
 own environment, and nothing when it is not (`sim/compose.py`). Only the

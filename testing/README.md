@@ -463,19 +463,32 @@ plan.
 Without `--only` or `--rerun`, the integration stage (stage 3) runs its
 suites in lanes that run beside each other, from
 [`lib/lanes.sh`](lib/lanes.sh). Each lane is a function in `ci-local.sh`,
-`lane_<name>`, that runs its suites in their usual order:
+`lane_<name>`, that runs its suites in the order listed. Three start with
+the stage, because none of their suites needs the test images or the build
+context (the three that install the package reuse the `.deb` the build
+stage made), and a failed image build does not stop them:
 
-- `pkg` starts with the stage: openwrt-scripts, tarball-install,
-  dns-resolver, deb-install, rpm-budget and rpm-install. None of them needs
-  the test images or the build context, and the three that install the
-  package reuse the `.deb` the build stage made. A failed image build does
-  not stop them.
-- `lab` makes the integration build and the test images
-  (`build-integration`), then runs every other suite: the static
-  topologies, gateway, firewall, iface-binding, the NAT scenarios,
-  stun-faults, medium-change, veth-host, the chaos scenarios (still
-  `-j`/`PARALLEL_JOBS` at a time) and agreement-break, native-api and mdns.
-  A failed build stops this lane, and its own result is the red.
+- `L1`: openwrt-scripts, tarball-install.
+- `L2`: deb-install.
+- `L3`: dns-resolver, rpm-budget, rpm-install.
+
+Beside them the `prep` lane makes the integration build and the test images
+(`build-integration`). When it succeeds, three more lanes start on those
+images; when it fails, they do not, and its own result is the red:
+
+- `L4`: veth-host, then the chaos scenarios (still `-j`/`PARALLEL_JOBS` at
+  a time), both skipped with `--skip-chaos`.
+- `L5`: agreement-break (skipped with `--skip-chaos`), firewall,
+  iface-binding, medium-change, native-api, mdns.
+- `L6`: static-mesh, static-chain, gateway, then the NAT scenarios and
+  stun-faults.
+
+The static topologies, and the NAT scenarios with the STUN faults, each
+share a compose project, generated node configs and claimed networks, so
+each family stays in order in one lane. veth-host stays just before the
+chaos scenarios it tests the runner of. agreement-break runs beside them
+rather than after them: it builds its break image in a build context of its
+own and reads nothing of theirs.
 
 The Tor suites, opt-in, run after every lane has ended. `--only` and
 `--rerun` run their one suite in sequence, as before.
@@ -743,8 +756,8 @@ set empty with a green no-switch run. The judge is
 `agreement-break.sh --judge <dir>`, and
 [`lib/agreement-break-test.sh`](lib/agreement-break-test.sh) tests it on
 planted result directories. Local CI runs the lane as the `agreement-break`
-suite, in the `lab` integration lane after the chaos scenarios and skipped
-with them (`--skip-chaos`), at
+suite, in integration lane `L5` beside the chaos scenarios and skipped with
+them (`--skip-chaos`), at
 tier 2 and above, with its default switch and scenario; `ci-local.sh --only
 agreement-break` or `--rerun agreement-break` runs it alone. GitHub CI does
 not run it (`check-ci-parity.sh` lists it as local-only, with the reason): it

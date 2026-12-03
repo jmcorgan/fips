@@ -14,10 +14,11 @@
 # fips-mesh's and fips-core's, are refused with exit 2, which the builder's
 # nightly probe of each reads. A few checks read ci-local.sh's source for
 # wiring no parse shows. The integration stage's wiring: run_integration runs
-# its suites through lanes_run, every suite in a lane function goes through
-# lane_step, the integration build is the first step of lane_lab, the break
-# lane follows the chaos scenarios there, the chaos throttle waits only on
-# its own children, the teardown stops the lanes before the docker cleanup,
+# its suites through lanes_run with the integration build as its prep lane,
+# every suite in a lane function goes through lane_step, veth-host comes just
+# before the chaos scenarios and the break lane sits in a lane of its own,
+# both skipped with --skip-chaos, the chaos throttle waits only on its own
+# children, the teardown stops the lanes before the docker cleanup,
 # ci-cleanup.sh --processes runs env_sweep, and ci-local.sh restarts with its
 # run id in its environment before setting its traps. And both mutation
 # stages run through run_bg.
@@ -140,22 +141,29 @@ check "run_suite has an arm for agreement-break" \
 # The plan is printed by print_plan, apart from what runs, so the stage itself
 # is read. The integration suites run in lanes (lib/lanes.sh), whose own test
 # (ci-lanes-test.sh) cannot see how ci-local.sh calls them, so the wiring is
-# read here. The break lane runs in lane_lab after the chaos scenarios, inside
-# the --skip-chaos guard, and run_integration starts that lane.
+# read here.
 fn_body() { sed -n "/^$1() {\$/,/^}\$/p" "$CI_LOCAL"; }
 lane_bodies() { awk '/^lane_[A-Za-z0-9_]*\(\) \{$/,/^}$/' "$CI_LOCAL"; }
-check "lane_lab runs agreement-break after the chaos scenarios, skipped with them" \
-    "$(fn_body lane_lab | sed -n '/^    if \[\[ "\$SKIP_CHAOS" != true \]\]; then$/,/^    fi$/p' | grep -A1 -x '        lane_step chaos run_chaos_set "\${CHAOS_SUITES\[@\]}"' | grep -qx '        lane_step agreement-break run_agreement_break' && echo 0 || echo 1)"
+skip_chaos_guards() { sed -n '/^    if \[\[ "\$SKIP_CHAOS" != true \]\]; then$/,/^    fi$/p'; }
+# The veth host-command test stays just before the chaos scenarios, in one
+# --skip-chaos guard of lane_L4. The break lane used to run after them; it
+# now runs beside them in lane_L5, inside a --skip-chaos guard of its own,
+# since nothing in it reads their state and keeping it after them would put
+# it on the stage's longest path.
+check "lane_L4 runs veth-host just before the chaos scenarios, in one --skip-chaos guard" \
+    "$(g=$(fn_body lane_L4 | skip_chaos_guards); [ "$(grep -c '^    if ' <<<"$g")" -eq 1 ] && grep -A1 -x '        lane_step veth-host run_veth_host' <<<"$g" | grep -qx '        lane_step chaos run_chaos_set "\${CHAOS_SUITES\[@\]}"' && echo 0 || echo 1)"
+check "lane_L5 runs agreement-break inside a --skip-chaos guard" \
+    "$(fn_body lane_L5 | skip_chaos_guards | grep -qx '        lane_step agreement-break run_agreement_break' && echo 0 || echo 1)"
 # Past its --only branch, run_integration runs the stage through lanes_run,
 # and the integration build is a lane's first step or lanes_run's prep, never
 # a foreground call that would hold the run's trap until it returned.
 ri_lanes="$(fn_body run_integration | awk '/^    if \[\[ -n "\$ONLY_SUITE" \]\]; then$/ { skip = 1 } skip && /^    fi$/ { skip = 0; next } !skip')"
-check "run_integration runs the stage through lanes_run, naming lab" \
-    "$(grep -E '^    lanes_run ' <<<"$ri_lanes" | grep -qw lab && echo 0 || echo 1)"
-check "outside --only, prepare_images is only lane_lab's first step or lanes_run's prep" \
-    "$( { grep -v '^ *#' <<<"$ri_lanes" | grep -w prepare_images | grep -vE '^    lanes_run .* -- prepare_images -- '; lane_bodies | grep -v '^ *#' | grep -w prepare_images | grep -vx '    lane_step build prepare_images || return'; } | grep -q . && echo 1 || echo 0)"
-check "lane_lab starts with the integration build" \
-    "$(fn_body lane_lab | grep -v '^ *#' | grep -v '^ *$' | sed -n 2p | grep -qx '    lane_step build prepare_images || return' && echo 0 || echo 1)"
+check "run_integration runs the stage through lanes_run, naming L4 and L5" \
+    "$(grep -E '^    lanes_run ' <<<"$ri_lanes" | grep -w L4 | grep -qw L5 && echo 0 || echo 1)"
+check "outside --only, prepare_images is only lanes_run's prep" \
+    "$( { grep -v '^ *#' <<<"$ri_lanes" | grep -w prepare_images | grep -vE '^    lanes_run .* -- prepare_images -- '; lane_bodies | grep -v '^ *#' | grep -w prepare_images; } | grep -q . && echo 1 || echo 0)"
+check "run_integration's lanes_run names prepare_images as its prep" \
+    "$(grep -qE '^    lanes_run .* -- prepare_images -- ' <<<"$ri_lanes" && echo 0 || echo 1)"
 # Every suite a lane runs goes through lane_step, which writes the live
 # "[lane <lane>] begin <suite>" line the run log is read by.
 n_lanes=$(lane_bodies | grep -c '^lane_[A-Za-z0-9_]*() {$')
@@ -265,8 +273,8 @@ expect_plan "--tier 2 --plan" \
     "root-tests mutations musl-tests root-explorers mutations-explorers build-integration chaos-tcp-mesh agreement-break rpm-install deb-build" \
     "chaos-batch1-tcp-mesh chaos-maelstrom tor-socks5 build" \
     --tier 2 --plan
-# The break lane runs after the chaos scenarios, whose run it follows in the
-# integration stage, so it comes after the last of them.
+# The plan lists the break lane after the chaos scenarios, whose --skip-chaos
+# switch it shares; in the stage it runs beside them, in another lane.
 check "--tier 2 --plan: agreement-break comes after the chaos scenarios" \
     "$(invoke --tier 2 --plan; a=$(grep -nx agreement-break <<<"$OUT" | cut -d: -f1); c=$(grep -n '^chaos-' <<<"$OUT" | tail -n 1 | cut -d: -f1); [ -n "$a" ] && [ -n "$c" ] && [ "$a" -gt "$c" ] && echo 0 || echo 1)"
 # The .deb is the release build at tier 2, so it comes first in the build

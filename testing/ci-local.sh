@@ -462,10 +462,12 @@ MDNS_SUITES=(mdns)
 DEB_INSTALL_SUITES=(deb-install)
 RPM_INSTALL_SUITES=(rpm-install)
 TOR_SUITES=(tor-socks5 tor-directory)
-# The chaos agreement break lane (testing/chaos/agreement-break.sh), run after
-# the chaos scenarios and skipped with them. Not named chaos-*, since that
-# prefix means one scenario to run_suite and to the load annotation, and this
-# is two scenario runs on a break image the lane builds itself.
+# The chaos agreement break lane (testing/chaos/agreement-break.sh), skipped
+# with the chaos scenarios. It runs beside them, in another integration lane
+# (lane_L5), not after them: nothing in it reads their state. Not named
+# chaos-*, since that prefix means one scenario to run_suite and to the load
+# annotation, and this is two scenario runs on a break image the lane builds
+# itself.
 AGREEMENT_BREAK_SUITES=(agreement-break)
 
 # ── Colors ─────────────────────────────────────────────────────────────────
@@ -619,8 +621,8 @@ GUARDS=(
     "run_fwtable fw-table"
 )
 # Two self-tests are not guards: veth-host runs with the chaos suites and
-# rpm-budget before rpm-install (in their integration lanes, lane_lab and
-# lane_pkg), since each tests only the harness of the suites it runs beside
+# rpm-budget before rpm-install (in their integration lanes, lane_L4 and
+# lane_L3), since each tests only the harness of the suites it runs beside
 # and takes about a minute.
 
 # The nightly chaos runs, one entry per line in CHAOS_SUITES' form: each CI
@@ -2938,7 +2940,7 @@ run_integration() {
     fi
 
     load_mark begin stage3
-    lanes_run pkg -- -- lab
+    lanes_run L1 L2 L3 -- prepare_images -- L4 L5 L6
     # The next sequential suite's window starts here, not inside a lane.
     load_mark barrier
 
@@ -2950,36 +2952,82 @@ run_integration() {
     load_mark end stage3
 }
 
-# The package suites, from the stage's start: none needs the test images or
-# the build context, and the three that install the package reuse the .deb
-# the build stage made (deb_early). A failed image build does not stop them.
-lane_pkg() {
+# The package suites run from the stage's start, in three lanes: none needs
+# the test images or the build context, and the three that install the
+# package reuse the .deb the build stage made (deb_early). A failed image
+# build does not stop them.
+lane_L1() {
     # The OpenWrt scenarios need no FIPS binary and no test image, so a
     # packaging regression is reported in seconds.
     lane_step openwrt-scripts run_openwrt_scripts
     # The tarball install scenarios use stub binaries and their own systemd
     # image.
     lane_step tarball-install run_tarball_install
+    return 0
+}
 
+lane_L2() {
+    # Deb-install multi-distro suite (heavy — builds .deb + per-distro install)
+    lane_step deb-install run_deb_install
+    return 0
+}
+
+lane_L3() {
     # DNS resolver multi-distro suite (heavy — per-distro systemd images)
     lane_step dns-resolver run_dns_resolver
 
-    # Deb-install multi-distro suite (heavy — builds .deb + per-distro install)
-    lane_step deb-install run_deb_install
-
-    # Rpm-install suite (reuses that .deb's binaries through the release
+    # Rpm-install suite (reuses the .deb's binaries through the release
     # path), after the self-test of its network budget
     lane_step rpm-budget run_rpm_budget_test
     lane_step rpm-install run_rpm_install
     return 0
 }
 
-# The suites that run on the test images: the integration build and the
-# images first, then every suite in its order. A failed build stops the lane;
-# its own record is the red.
-lane_lab() {
-    lane_step build prepare_images || return
+# The suites on the test images start once the prep lane's integration build
+# and images are ready, in three lanes. A suite family that shares a compose
+# project, its generated node configs or its claimed networks stays in one
+# lane, in order: the static topologies, and the NAT scenarios with the STUN
+# faults.
 
+# The chaos scenarios (parallel, throttled), after the self-test of the
+# runner's veth setup, which stays just before them.
+lane_L4() {
+    if [[ "$SKIP_CHAOS" != true ]]; then
+        lane_step veth-host run_veth_host
+        lane_step chaos run_chaos_set "${CHAOS_SUITES[@]}"
+    fi
+    return 0
+}
+
+lane_L5() {
+    # The chaos agreement break lane, beside the chaos scenarios rather than
+    # after them (AGREEMENT_BREAK_SUITES), and skipped with them. It builds
+    # its break image in a build context of its own.
+    if [[ "$SKIP_CHAOS" != true ]]; then
+        lane_step agreement-break run_agreement_break
+    fi
+
+    # Firewall baseline
+    lane_step firewall run_firewall
+
+    # Dynamic interface binding
+    lane_step iface-binding run_iface_binding
+
+    # Transport-medium change (sequential — owns its own compose project)
+    local _suite
+    for _suite in "${MEDIUM_CHANGE_SUITES[@]}"; do
+        lane_step "$_suite" run_medium_change
+    done
+
+    # Native datagram API (light — one single-node run plus a two-node pair)
+    lane_step native-api run_native_api
+
+    # mDNS LAN discovery (light — one two-node pair, seconds when healthy)
+    lane_step mdns run_mdns
+    return 0
+}
+
+lane_L6() {
     # Static topologies (sequential — profiles share container names)
     local topo
     for topo in "${STATIC_SUITES[@]}"; do
@@ -2988,12 +3036,6 @@ lane_lab() {
 
     # Gateway
     lane_step gateway run_gateway
-
-    # Firewall baseline
-    lane_step firewall run_firewall
-
-    # Dynamic interface binding
-    lane_step iface-binding run_iface_binding
 
     # NAT scenarios (sequential — each owns its compose project)
     local scenario
@@ -3006,25 +3048,6 @@ lane_lab() {
     for _suite in "${STUN_FAULTS_SUITES[@]}"; do
         lane_step "$_suite" run_stun_faults
     done
-
-    # Transport-medium change (sequential — owns its own compose project)
-    for _suite in "${MEDIUM_CHANGE_SUITES[@]}"; do
-        lane_step "$_suite" run_medium_change
-    done
-
-    # Chaos scenarios (parallel, throttled), after the self-test of the
-    # runner's veth setup
-    if [[ "$SKIP_CHAOS" != true ]]; then
-        lane_step veth-host run_veth_host
-        lane_step chaos run_chaos_set "${CHAOS_SUITES[@]}"
-        lane_step agreement-break run_agreement_break
-    fi
-
-    # Native datagram API (light — one single-node run plus a two-node pair)
-    lane_step native-api run_native_api
-
-    # mDNS LAN discovery (light — one two-node pair, seconds when healthy)
-    lane_step mdns run_mdns
     return 0
 }
 
@@ -3486,7 +3509,7 @@ run_relay_verdict_test() {
 # Unit tests for the RPM install suite's network budget: dnf-bounded.sh's
 # deadline and its retry after a metadata failure, and retry_build's refusal
 # of a late retry. Hermetic: dnf and docker are stubbed, no containers,
-# under a minute. Run by lane_pkg just before rpm-install, so a
+# under a minute. Run by lane_L3 just before rpm-install, so a
 # run that does not reach that suite does not spend the time. Kept in step
 # with the ci.yml step of the same name by hand, like run_relay_verdict_test.
 run_rpm_budget_test() {
@@ -3644,7 +3667,7 @@ run_fwtable() {
 # host command gets, a timed-out helper is removed by name and the command
 # retried once unless it took effect, and an aborted setup prints NOT SCORED.
 # Hermetic, and takes about a minute, most of it the shortened bound of the
-# cases that time a helper out. Run by lane_lab just before the chaos suites,
+# cases that time a helper out. Run by lane_L4 just before the chaos suites,
 # and skipped with them.
 run_veth_host() {
     local rc=0
