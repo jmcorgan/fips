@@ -1,0 +1,16 @@
+# The outside helper the clock test is allowed to call now also binds an OS
+# UDP socket, which its [[settle_allow]] entry does not list.
+expect exit 1
+expect FAIL settle::clock::a_msg1_is_injected_on_the_udp_harness reaches UdpSocket through helpers::bound_transport, which its [[settle_allow]] entry does not list
+expect check-node-test-groups: 1 finding(s)
+=== src/node/tests/helpers.rs
+use super::*;
+use crate::transport::udp::UdpTransport;
+
+/// A started UDP transport on loopback, and a peer socket beside it.
+pub(super) async fn bound_transport() -> UdpTransport {
+    let mut t = UdpTransport::new(TransportId::new(1), None, UdpConfig::default(), tx());
+    t.start_async().await.unwrap();
+    let _peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    t
+}

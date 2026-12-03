@@ -377,6 +377,39 @@ impl Blackhole {
     }
 }
 
+/// Write `script` to `path` as an executable, from a child process, so a test
+/// can run it as a stand-in for a system program.
+///
+/// Writing it from the test process would leave this process holding a
+/// descriptor open for writing to the file. A test on another thread that
+/// forks in that moment hands the descriptor to its child, which keeps it
+/// until the child execs, and an exec of the script meanwhile fails with
+/// `ETXTBSY` ("Text file busy"). Libtest runs tests on many threads and many
+/// of them fork. Written from a child, the file is never open for writing in
+/// this process, so no fork here can carry such a descriptor.
+#[cfg(target_os = "linux")]
+pub(crate) fn write_script(path: &std::path::Path, script: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
+}
+
 /// Run a command and panic unless it succeeds.
 ///
 /// For root network-namespace tests, which set up their topology with `ip`

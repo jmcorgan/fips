@@ -1,0 +1,24 @@
+# A settle test opens a UDP transport of its own, a kind node-settle does not
+# allow without an entry: it could send a lone one-shot msg1 beside
+# node-synthetic's.
+expect exit 1
+expect FAIL settle::table::opens_its_own_udp_transport uses UdpTransport (line 15), which node-settle does not allow
+expect check-node-test-groups: 1 finding(s)
+=== src/node/tests/settle/table.rs
+use super::*;
+
+/// A connected UDP socket aimed at the discard port: no handshake crosses it.
+fn dirty_socket() -> crate::transport::udp::ConnectedPeerSocket {
+    let local: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let discard: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let owned = crate::transport::udp::open_connected_fd(local, discard, 65_536, 65_536).unwrap();
+    crate::transport::udp::ConnectedPeerSocket::from_fd(owned, discard, local)
+}
+
+#[tokio::test]
+async fn opens_its_own_udp_transport() {
+    let _s = dirty_socket();
+    let mut t =
+        crate::transport::udp::UdpTransport::new(TransportId::new(2), None, UdpConfig::default(), tx());
+    t.start_async().await.unwrap();
+}

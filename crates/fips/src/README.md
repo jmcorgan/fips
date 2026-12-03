@@ -82,8 +82,10 @@ Each directory has its own README.
   version and the git hash and target `build.rs` sets.
 - `testutil.rs` (tests only): crate-wide test helpers: node addresses
   from one byte, log capture (`capture_logs`, `LogCapture`), a TCP
-  address whose SYNs go unanswered, and the network namespace helpers
-  (`run_ok`, `in_netns`) the root-only tests use.
+  address whose SYNs go unanswered, the network namespace helpers
+  (`run_ok`, `in_netns`) the root-only tests use, and `write_script`,
+  which writes a stand-in for a system program from a child process so
+  that no fork in the test process can hold it open for writing.
 
 ## Rules for this level
 

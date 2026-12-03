@@ -130,6 +130,11 @@ ALLOWED_REFS=(
     # pull deadline, the same shape: a file named docker in its scratch
     # directory, first on PATH, that answers pull and builds nothing.
     'rpm-install/budget-test.sh::STUB_DOCKER="$WORK/dockerbin/docker"'
+
+    # The lanes test's stand-in docker client for foreign_runs, the same
+    # shape: a file named docker in its scratch directory, first on PATH, that
+    # answers ps and builds nothing.
+    'lib/ci-lanes-test.sh::STUB_DOCKER="$STUB/docker"'
 )
 
 # This guard is the one file that must contain the patterns it looks for, so it

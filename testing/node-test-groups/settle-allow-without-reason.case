@@ -1,0 +1,21 @@
+# The started pair's entry has no reason, so nothing says why its traffic is
+# safe beside node-synthetic.
+expect exit 2
+expect CANNOT CHECK
+expect needs fn in one of ['path_control', 'settle'], kinds from
+=== exemptions.toml
+[[exempt]]
+fn = "never_started::built_but_never_started"
+primitive = "UdpTransport"
+reason = "Fixture: the transport is constructed and never started, so no socket is bound."
+
+[[settle_allow]]
+fn = "settle::clock::a_msg1_is_injected_on_the_udp_harness"
+via = "helpers::bound_transport"
+kinds = ["UdpTransport"]
+reason = "Fixture: the outside UDP harness, whose msg1s are injected rather than sent."
+
+[[settle_allow]]
+fn = "settle::live::two_started_nodes_pass"
+kinds = ["start()", "run_rx_loop"]
+reason = "  "

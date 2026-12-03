@@ -20,10 +20,17 @@ with it, and the whole lane runs against one build.
   `test_bins`; a self-check of its own decision on two planted switches;
   every named test once with no switch; then each switch's lines against
   that build. Each test runs as its own process under a timeout and is
-  classified with that library's `verdict`. It prints each break's wall
-  time, each test's class and first message line, and the total. Exit 0
-  when every line held, 1 on a miss, 2 when it could not run. The header
-  of the script states the rules.
+  classified with that library's `verdict`. It prints each test's class and
+  first message line, each break's test time summed, and the total. Exit 0
+  when every line held, 1 on a miss, 2 when it could not run or was stopped
+  by a signal while its tests ran. The header of the script states the rules.
+- `pool.sh`: the job pool `run.sh` runs its tests through, sourced by it
+  (below). Needs bash 5.1 or later and exits 2 below it.
+- `pool-test.sh`: the pool's cases, with fake jobs that sleep and write
+  markers; nothing is built. A guard on both CI runners: local CI records it
+  as `mutation-pool`, and GitHub CI runs it in its `ci-parity` job. About
+  45 seconds, most of it waiting to see that a stopped job never
+  finishes.
 - `manifest.txt`: one line per test, tab-separated:
   `<break> <red|pass> <crate> <test path> [<anchor>]`, where `<break>` is
   the switch's variant name.
@@ -60,6 +67,9 @@ with it, and the whole lane runs against one build.
   the same decision as a red manifest line. A wrong decision exits 1 before
   any manifest line runs, so a healthy run exits 0 and a planted miss never
   appears as a manifest miss.
+  A self-check run whose job ends with no result is a self-check miss too,
+  though `PlantedGreen`'s expected decision, not held, is what a missing
+  result would otherwise give.
 
 - The fence builds the `fips` binary as a user would
   (`cargo build -p fips-mesh --bin fips`) and requires the name
@@ -73,6 +83,72 @@ with it, and the whole lane runs against one build.
   users install; a run with no package lets the lane build its own, as
   GitHub's `test-mutations` job does, since it starts before its package
   exists.
+
+## Several tests at once (`FIPS_MUTATION_JOBS`)
+
+`FIPS_MUTATION_JOBS=<n>` runs up to n tests at once; the default, 1, is a
+serial run. Any value but a positive integer exits 2 before anything is
+built. Local CI runs its plain lane at 4 (`MUTATION_JOBS` in
+`testing/ci-local.sh`), and its explorer lane, and GitHub's
+`test-mutations` job, at the default.
+
+- **The nextest test groups bind the pool.** `.config/nextest.toml` keeps
+  the node tests that open a real socket one at a time (`node-synthetic`,
+  and `settle` and `path_control` in `node-settle`, one at a time beside
+  them), and the lane keeps them one at a time too: no more of a group's tests
+  run at once than its `max-threads`. Above width 1, `run.sh` asks
+  `../check-node-test-groups.py --serial-groups` for the group of the
+  self-check's tests and of every manifest line, once, before anything is
+  built. That reads the config with the guard's own filter parser and
+  prints the number of lines in each group, which the lane prints. A lookup
+  that fails, gives a different number of lines, or finds no line in a
+  socket group exits 2, so the lane never runs those tests side by side
+  without it. Every line is looked up whatever `FIPS_MUTATION_ONLY` picks,
+  so that last check is made against the whole manifest. At width 1 the
+  lookup is skipped. The lane prints the counts the lookup gives, so a
+  run's log shows how many of its lines a group holds.
+- **A test never runs beside itself**, as libtest and nextest never run
+  it: two jobs for the same crate and test never overlap.
+- **One queue.** The no-switch runs, in manifest order, then each break's
+  lines in manifest order, are one queue; neither phase depends on the
+  other's order. The lowest-numbered test a slot may take starts first, and
+  a test its group blocks is passed over rather than leaving the slot idle.
+  The self-check runs through the same pool, at the same width, before any
+  manifest line.
+- **Output is in queue order.** Each result is printed once it and every
+  result before it are in, so the log reads as a serial run's and still
+  streams. Each result is checked to name the crate, test and switch of the
+  line it is printed for; a mismatch is a miss, so a result can never be
+  scored against another line. A test whose job ends with no result (it was
+  killed) is a miss, and so is a pool that hands back fewer results than it
+  had tests.
+- **Per-break time is summed.** With tests running at once a break has no
+  wall time of its own, so its closing line is `<break>: N s summed`, the
+  sum of its tests' times.
+- **A signal stops every test.** A TERM, INT or HUP to `run.sh` while its
+  tests run (the self-check and the manifest lines) stops every
+  descendant (`../lib/proc-tree.sh`'s `tree_kill`: TERM, up to 10 s, a
+  second look for a child a test's own TERM handler forked, then KILL) and
+  exits 2. Before then `run.sh` sets no trap, and a signal during its
+  preflight, group lookup, fence or build ends it with the signal's default
+  action; under local CI the teardown stops what it started. Each job
+  forwards a TERM it gets to its `timeout`, which GNU `timeout` needs
+  because it moves into a process group of its own. Local
+  CI runs the lane in the background (`run_bg`) and waits, so a TERM to
+  `ci-local.sh` runs its teardown at once, and the teardown stops the
+  lane's whole tree.
+- **A kill no trap sees stops every test too.** The internal builder stops
+  a run with TERM to its process group and KILL to it milliseconds later,
+  so no trap finishes. Each job therefore leads a process group of its own,
+  which that KILL does not reach, with a watchdog beside it in another
+  (`../lib/proc-tree.sh`'s `tree_watchdog`, the one each integration lane
+  has): once the pool's shell is gone, the watchdog stops the job, its
+  `timeout` and the test within about half a second. Without it the
+  `timeout`, which leaves the job's group, ran its test to the end after
+  the run was gone, up to `FIPS_MUTATION_TIMEOUT`. `pool-test.sh` case o
+  stops a stand-in run that way.
+- **The fd limit** applies per process, so each test still runs under
+  `testing/unit-fd-limit.sh`'s soft limit, as before.
 
 ## Hosts with no BLE transport
 
@@ -135,6 +211,7 @@ the unit-test stage of local CI (`testing/ci-local.sh`, recorded as
 `test-mutations` job; `testing/check-ci-parity.sh` holds the two to each
 other. `FIPS_MUTATION_ONLY=<break>` runs one break.
 `FIPS_MUTATION_TIMEOUT` sets the per-test limit (default 120 s).
+`FIPS_MUTATION_JOBS` sets how many tests run at once (default 1, above).
 
 ## Rules for changing it
 
@@ -157,4 +234,7 @@ other. `FIPS_MUTATION_ONLY=<break>` runs one break.
   record. Write a `red` anchor before the break is first run, from the
   test's own assertion, so the run checks the anchor rather than supplying
   it.
-- `run.sh` is linted by `testing/check-shellcheck.sh`.
+- `run.sh`, `pool.sh` and `pool-test.sh` are linted by
+  `testing/check-shellcheck.sh`.
+- A change to how the pool schedules, collects or stops its jobs gets a
+  case in `pool-test.sh` that fails without it.

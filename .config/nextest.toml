@@ -17,9 +17,10 @@ nextest-version = { required = "0.9.143" }
 #
 # The limit is spelled out in both profiles rather than inherited from
 # [profile.default], as the test groups below are. Only nextest applies it:
-# `cargo test` has no per-test limit, so the internal builder (which has no
-# nextest) and the workflow's `cargo test` steps are held only by their run or
-# job bounds.
+# `cargo test` has no per-test limit, so a `cargo test` run (local CI on a host
+# without nextest, or a workflow's `cargo test` step) is held only by its run or
+# job bound. The internal builder runs nextest (`cargo nextest run --all`), so
+# the limit holds there.
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
 
@@ -51,9 +52,9 @@ junit = { path = "junit.xml" }
 retries = 2
 
 # nextest runs each test in its own process, so an in-process Tokio mutex
-# cannot keep two tests apart. These two groups do it instead, each running
-# one test at a time; the two groups run alongside each other and alongside
-# every other test.
+# cannot keep two tests apart. These three groups do it instead, each running
+# one test at a time; the groups run alongside each other and alongside every
+# other test.
 #
 #   node-large      the tests that take lock_large_network_test(): the
 #                   100-node tests, compute-bound and mutually exclusive.
@@ -64,6 +65,21 @@ retries = 2
 #                   socket's shared default path). Under load the loopback
 #                   stack can drop a lone one-shot msg1 when several such
 #                   tests flood it at once.
+#   node-settle     the settle and path_control modules, which open real
+#                   sockets of a narrower kind: TCP on 127.0.0.1; connected
+#                   UDP sockets aimed at the discard port 127.0.0.1:9, which
+#                   carry no handshake; an Ethernet transport on the absent
+#                   interface fips-absent-x0; one started UDP pair, which
+#                   dials with production's retries and has the control
+#                   socket off; and, on master, one test whose UDP msg1s
+#                   are injected rather than sent, its socket only taking
+#                   the node's replies. So no msg1 sent there is a lone
+#                   one-shot msg1 beside another, and the control socket's
+#                   shared path is never bound there, and the group runs
+#                   beside node-synthetic. testing/check-node-test-groups.py
+#                   allows only those kinds in these modules; anything else
+#                   needs an entry in testing/node-test-groups/exemptions.toml
+#                   that states its traffic.
 #
 # The other node tests use the in-process loopback transport, or a BLE
 # transport over the in-process mock radio, and run in parallel. The
@@ -80,6 +96,7 @@ retries = 2
 [test-groups]
 node-large = { max-threads = 1 }
 node-synthetic = { max-threads = 1 }
+node-settle = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'package(fips-mesh) & test(/^node::tests::(bloom::test_bloom_filter_convergence_100_nodes|discovery::test_discovery_100_nodes|routing::test_routing_reachability_100_nodes|routing::test_routing_source_only_coords_100_nodes|session::test_session_100_nodes)$/)'
@@ -91,7 +108,7 @@ test-group = 'node-synthetic'
 
 [[profile.default.overrides]]
 filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
-test-group = 'node-synthetic'
+test-group = 'node-settle'
 
 [[profile.ci.overrides]]
 filter = 'package(fips-mesh) & test(/^node::tests::(bloom::test_bloom_filter_convergence_100_nodes|discovery::test_discovery_100_nodes|routing::test_routing_reachability_100_nodes|routing::test_routing_source_only_coords_100_nodes|session::test_session_100_nodes)$/)'
@@ -103,7 +120,7 @@ test-group = 'node-synthetic'
 
 [[profile.ci.overrides]]
 filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
-test-group = 'node-synthetic'
+test-group = 'node-settle'
 
 # The known-slow tests get 480 s instead of 300: the five 100-node tests (the
 # node-large group; test_discovery_100_nodes is ignored by default and takes

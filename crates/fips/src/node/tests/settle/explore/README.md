@@ -22,7 +22,7 @@ The real-node explorer and its world: two or three real `Node`s on one
 transport, driven by a schedule a test writes as data, and the core's named
 starts run on them, each scripted and then varied. The module is
 `node::tests::settle::explore`, declared in `../mod.rs`. It runs in nextest's
-`node-synthetic` group with the rest of `settle`, since its TCP worlds open
+`node-settle` group with the rest of `settle`, since its TCP worlds open
 real sockets.
 
 The walks, `oracle.rs`, `parity.rs` and the reach and walk-bound tests of
@@ -264,7 +264,7 @@ start 9's defects pinned and the mixed world walked, at a one-minute load of
 11 to 16 on 12 cores: the whole module, 47 tests, took 47 to 49 s of wall
 time in three runs under `cargo test`, where it took 39 s before start 26
 and the mixed world. It runs inside the default lane's 120 s, in
-nextest's `node-synthetic` group with the rest of `settle`. Nothing here is
+nextest's `node-settle` group with the rest of `settle`. Nothing here is
 `long-running`.
 
 ## How many walks run at once

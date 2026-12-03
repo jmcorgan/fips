@@ -208,6 +208,10 @@ jobs:
         run: bash testing/node-test-groups/test.sh
       - name: Check every socket node test module is in its nextest group
         run: python3 testing/check-node-test-groups.py
+      # The mutation lane's job pool against its cases, with fake jobs; no
+      # build. Kept in step with ci-local.sh's run_mutation_pool by hand.
+      - name: Check the mutation lane's job pool against its cases
+        run: bash testing/mutations/pool-test.sh
       # The glibc floor check's cases, built from the host's own true
       # executable. Not a matrix suite, so it is kept in step with
       # ci-local.sh's run_glibc_floor by hand.
@@ -222,6 +226,11 @@ jobs:
       # lists. Hermetic. Kept in step with ci-local.sh's run_ciplan by hand.
       - name: Check ci-local.sh's plan check against planted results
         run: bash testing/lib/ci-plan-test.sh
+      # ci-local.sh's integration lanes (testing/lib/lanes.sh) and their
+      # teardown, against planted lanes and stand-in parents. Hermetic. Kept
+      # in step with ci-local.sh's run_cilanes by hand.
+      - name: Check ci-local.sh's integration lanes against planted lanes
+        run: bash testing/lib/ci-lanes-test.sh
       # The Node struct re-declares no field NodeContext holds. Static. Kept
       # in step with ci-local.sh's node-context-guard by hand.
       - name: Check the Node struct declares no NodeContext field

@@ -121,6 +121,10 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   build with `cargo test --lib --no-run` and run the test binary under
   `sudo` with `--ignored`. They use the crate-wide namespace helpers in
   `crates/fips/src/testutil.rs` (`run_ok`, `in_netns`).
+- A script that stands for `ip` is written with `testutil::write_script`,
+  not `std::fs::write`. A script written from the test process can fail to
+  run with `ETXTBSY` when another test forks while it is being written; see
+  that function.
 - The listener resolves the mesh interface's index, and on a specific bind
   probes the reply's route, in the calling thread's network namespace for
   every query, so a namespace test runs `serve` on a thread inside the

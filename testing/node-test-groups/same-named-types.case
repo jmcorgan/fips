@@ -1,0 +1,104 @@
+# Three modules define a Rig with a Rig::new: helpers (outside the settle
+# modules) on a UDP transport, settle::rig_own on nothing, settle::rig_udp on
+# a UDP transport of its own. A Type::method call means the caller's own
+# module's type when it has one, so rig_own's helper is not flagged through
+# helpers::Rig::new, while rig_udp's helper is flagged through its own.
+expect exit 1
+expect   settle::rig_udp::open_rig: calls settle::rig_udp::Rig::new
+expect FAIL settle::rig_udp::Rig::new uses UdpTransport (line 9), which node-settle does not allow
+expect-absent settle::rig_own::open_rig
+expect-absent -> helpers::Rig::new
+expect check-node-test-groups: 1 finding(s)
+=== src/node/tests/helpers.rs
+use super::*;
+use crate::transport::udp::UdpTransport;
+
+/// A started UDP transport on loopback: binds a real socket.
+pub(super) async fn bound_transport() -> UdpTransport {
+    let mut t = UdpTransport::new(TransportId::new(1), None, UdpConfig::default(), tx());
+    t.start_async().await.unwrap();
+    t
+}
+
+pub(super) struct Rig {
+    transport: UdpTransport,
+}
+
+impl Rig {
+    pub(super) async fn new() -> Self {
+        Self { transport: bound_transport().await }
+    }
+}
+=== src/node/tests/settle/mod.rs
+// Fixture settle module: a directory module whose files reach only the
+// sockets node-settle allows, and the two uses exemptions.toml allows.
+use super::*;
+use crate::transport::tcp::TcpTransport;
+
+mod clock;
+mod live;
+mod rig_own;
+mod rig_udp;
+mod table;
+
+/// A TCP transport on loopback, bound once started.
+pub(super) async fn tcp_node() -> TcpTransport {
+    let mut t = TcpTransport::new(TransportId::new(1), None, TcpConfig::default(), tx());
+    t.start_async().await.unwrap();
+    t
+}
+
+/// A listener a dial can reach.
+fn listener() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
+#[tokio::test]
+async fn a_tcp_dial_settles() {
+    let _t = tcp_node().await;
+    let _l = listener();
+}
+=== src/node/tests/settle/rig_own.rs
+use super::*;
+
+struct Rig {
+    node: Node,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self { node: make_node() }
+    }
+}
+
+fn open_rig() -> Rig {
+    Rig::new()
+}
+
+#[test]
+fn its_own_rig_is_in_process() {
+    let _r = open_rig();
+}
+=== src/node/tests/settle/rig_udp.rs
+use super::*;
+
+struct Rig {
+    transport: crate::transport::udp::UdpTransport,
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let mut t = crate::transport::udp::UdpTransport::new(TransportId::new(4), None, UdpConfig::default(), tx());
+        t.start_async().await.unwrap();
+        Self { transport: t }
+    }
+}
+
+async fn open_rig() -> Rig {
+    Rig::new().await
+}
+
+#[tokio::test]
+async fn its_own_rig_is_on_udp() {
+    let _r = open_rig().await;
+}

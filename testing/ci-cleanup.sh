@@ -83,6 +83,31 @@
 #                                       it the sweep reaches every simulation
 #                                       veth name on the host, including a
 #                                       bare `chaos.sh` run's live ones
+#   ci-cleanup.sh --run-id ID --processes
+#                                       Instead of any docker work, kill every
+#                                       process whose environment carries
+#                                       FIPS_CI_RUN_ID=ID (env_sweep in
+#                                       lib/proc-tree.sh), other than this
+#                                       script and its ancestors. The
+#                                       backstop for a run whose ci-local.sh
+#                                       was killed without running its trap:
+#                                       the watchdogs stop the
+#                                       integration lanes and the mutation
+#                                       lane's tests, and this kills what
+#                                       they do not reach, a GNU
+#                                       timeout outside the lanes or a
+#                                       process that left a lane's tree and
+#                                       group. Run it before that run's
+#                                       docker reap, the order ci-local.sh's
+#                                       teardown keeps, so nothing still
+#                                       running recreates what the reap
+#                                       removed. It goes by environment
+#                                       alone: a process the caller wants
+#                                       kept must not carry the run's id.
+#                                       Refused (exit 1) while the run's live
+#                                       marker, $FIPS_CI_LIVE_DIR/ID.live
+#                                       (default /run/fips-ci), names a live
+#                                       PID; needs --run-id (exit 2 without)
 #
 # Safe to run when there is nothing to reap, and safe to run repeatedly.
 # Also reachable as `ci-local.sh --reap`.
@@ -107,6 +132,7 @@ VETH_SUFFIXES=""           # empty AND no --run-id: every simulation veth name
 # advertises as the remedy for orphaned interfaces would be a permanent no-op.
 VETH_IMAGE=""
 PROJECT_PREFIX_GIVEN=0
+PROCESSES=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -116,10 +142,33 @@ while [[ $# -gt 0 ]]; do
         --images)         IMAGES="$2"; shift 2 ;;
         --veth-suffixes)  VETH_SUFFIXES="$2"; shift 2 ;;
         --veth-image)     VETH_IMAGE="$2"; shift 2 ;;
+        --processes)      PROCESSES=1; shift ;;
         -h|--help)        sed -n '2,/^set /{ /^set /d; s/^# \?//; p }' "$0"; exit 0 ;;
         *)                echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
+
+# --processes: a run's processes, not its docker resources (usage above).
+if [[ "$PROCESSES" -eq 1 ]]; then
+    if [[ -z "$RUN_ID" ]]; then
+        echo "ci-cleanup.sh: --processes requires --run-id; it never sweeps every run" >&2
+        exit 2
+    fi
+    live_marker="${FIPS_CI_LIVE_DIR:-/run/fips-ci}/${RUN_ID}.live"
+    if [[ -r "$live_marker" ]]; then
+        live_pid=""
+        read -r live_pid _ <"$live_marker" || true
+        if [[ "$live_pid" =~ ^[0-9]+$ && -d "/proc/$live_pid" ]]; then
+            echo "ci-cleanup.sh: run $RUN_ID is live (pid $live_pid, $live_marker);" \
+                "its own teardown stops its processes, so --processes does nothing" >&2
+            exit 1
+        fi
+    fi
+    # shellcheck source=SCRIPTDIR/lib/proc-tree.sh
+    . "$SCRIPT_DIR/lib/proc-tree.sh"
+    env_sweep "$RUN_ID"
+    exit $?
+fi
 
 # A reap scoped on one axis and broad on the other still destroys every
 # concurrent run, because both selectors run. Close both half-scoped states

@@ -1,0 +1,31 @@
+# path_control calls a socket helper outside the two settle modules. The
+# helper opens only a TCP transport, a kind node-settle allows, but a call
+# out of the group needs an entry naming the callee in via whatever it reaches.
+expect exit 1
+expect FAIL path_control::crossed_dial_pairs_listed calls helpers::tcp_transport, a socket helper outside path_control and settle (uses TcpTransport (line 12)), with no [[settle_allow]] entry naming it in via
+expect check-node-test-groups: 1 finding(s)
+=== src/node/tests/helpers.rs
+use super::*;
+use crate::transport::udp::UdpTransport;
+
+/// A started UDP transport on loopback: binds a real socket.
+pub(super) async fn bound_transport() -> UdpTransport {
+    let mut t = UdpTransport::new(TransportId::new(1), None, UdpConfig::default(), tx());
+    t.start_async().await.unwrap();
+    t
+}
+
+/// A started TCP transport on loopback.
+pub(super) async fn tcp_transport() -> crate::transport::tcp::TcpTransport {
+    let mut t = crate::transport::tcp::TcpTransport::new(TransportId::new(2), None, TcpConfig::default(), tx());
+    t.start_async().await.unwrap();
+    t
+}
+=== src/node/tests/path_control.rs
+use super::*;
+
+/// Reaches TCP through a helper outside the settle modules.
+#[tokio::test]
+async fn crossed_dial_pairs_listed() {
+    let _t = super::helpers::tcp_transport().await;
+}

@@ -335,10 +335,23 @@ cd "$PROJECT_ROOT" || exit 1
 # arguments for this script's own image builds, and only those.
 # shellcheck source=SCRIPTDIR/lib/build-proxy.sh
 . "$SCRIPT_DIR/lib/build-proxy.sh"
+# tree_kill and env_sweep, with which the teardown stops everything this run
+# started, and run_bg, which runs the mutation lane in the background so a
+# signal's trap runs at once.
+# shellcheck source=SCRIPTDIR/lib/proc-tree.sh
+. "$SCRIPT_DIR/lib/proc-tree.sh"
+# lanes_run and lanes_teardown: the integration stage's parallel lanes. Exits
+# 2 under a bash older than 5.1.
+# shellcheck source=SCRIPTDIR/lib/lanes.sh
+. "$SCRIPT_DIR/lib/lanes.sh"
 
 # ── Configuration ──────────────────────────────────────────────────────────
 
 PARALLEL_JOBS=4
+# How many tests the plain mutation lane runs at once (FIPS_MUTATION_JOBS in
+# testing/mutations/run.sh), within the nextest test groups. The explorer
+# lane stays at 1: every one of its tests is in one serial group.
+MUTATION_JOBS=4
 BUILD_ONLY=false
 TEST_ONLY=false
 SKIP_INTEGRATION=false
@@ -484,14 +497,16 @@ TOR_SUITES=(tor-socks5 tor-directory)
 # annotation, and this is two scenario runs on a break image the lane builds
 # itself.
 #
-# Off on next: known to --only and --rerun, left out of the default run and
-# the plan. On master it runs after the chaos scenarios. On next tcp-mesh's
-# both-dial edges cross and the healthy run is green, but the lane's switch
-# (MoveKeepsInboundLink) acts at the move at a dial's msg2, and next's
-# tcp-mesh crossings settle at the peer's msg3: in the runs of 2026-11-22
-# every crossing did, so the switch run stayed green too and the lane
-# reported a miss. It returns to the default run when it has a switch that
-# breaks next's crossing in the shape its judge expects.
+# Off on next: known to --only and --rerun, left out of the default run, the
+# plan and the integration lanes. On master it runs beside the chaos
+# scenarios, in another lane (lane_L5), and is skipped with them. On next
+# tcp-mesh's both-dial edges cross and the healthy run is green, but the
+# lane's switch (MoveKeepsInboundLink) acts at the move at a dial's msg2, and
+# next's tcp-mesh crossings settle at the peer's msg3: in the runs of
+# 2026-11-22 every crossing did, so the switch run stayed green too and the
+# lane reported a miss. It returns to the default run, in lane_L5 as on
+# master, when it has a switch that breaks next's crossing in the shape its
+# judge expects.
 AGREEMENT_BREAK_SUITES=(agreement-break)
 
 # ── Colors ─────────────────────────────────────────────────────────────────
@@ -637,15 +652,18 @@ GUARDS=(
     "run_package_versions package-versions"
     "run_nextest_flaky nextest-flaky"
     "run_node_test_groups node-test-groups"
+    "run_mutation_pool mutation-pool"
     "run_glibc_floor glibc-floor"
     "run_ciargs ci-args"
     "run_ciplan ci-plan"
+    "run_cilanes ci-lanes"
     "run_paritytest ci-parity-test"
     "run_fwtable fw-table"
 )
 # Two self-tests are not guards: veth-host runs with the chaos suites and
-# rpm-budget before rpm-install (run_integration), since each tests only the
-# harness of the suites it runs beside and takes about a minute.
+# rpm-budget before rpm-install (in their integration lanes, lane_L4 and
+# lane_L3), since each tests only the harness of the suites it runs beside
+# and takes about a minute.
 
 # The nightly chaos runs, one entry per line in CHAOS_SUITES' form: each CI
 # scenario and each nightly-only one NIGHTLY_CHAOS_RUNS times, as
@@ -819,6 +837,8 @@ if [[ "${FIPS_CI_ROOT_TESTS:-}" == 1 ]]; then
 fi
 TIER="${FIPS_CI_TIER:-}"
 
+# The arguments as given, for the one restart below (Per-run isolation).
+CI_ARGV=("$@")
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --build-only)       BUILD_ONLY=true; GIVEN+=("$1"); shift ;;
@@ -961,6 +981,19 @@ CI_RUN_ID="$(printf '%s' "$CI_RUN_ID" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0
 CI_RUN_ID="$(printf '%s' "$CI_RUN_ID" | sed -E 's/^[^a-z0-9]+//')"
 [[ -z "$CI_RUN_ID" ]] && CI_RUN_ID="r$$"
 
+# Start again, once, with the run id in the environment. The integration
+# stage's lanes are forked subshells, and a fork carries the environment its
+# process was exec'd with, not what bash has exported since, so without this
+# a lane's /proc/<pid>/environ would lack FIPS_CI_RUN_ID. That variable is how
+# `ci-cleanup.sh --run-id <id> --processes` finds a run's processes after its
+# parent was killed without running its trap. Each lane's watchdog (lanes.sh)
+# stops the lane first; the sweep is for what the watchdog misses, and a lane
+# it missed would go on to start its next suite. A caller that passes a clean
+# FIPS_CI_RUN_ID needs no restart.
+if [[ "${FIPS_CI_RUN_ID:-}" != "$CI_RUN_ID" ]]; then
+    FIPS_CI_RUN_ID="$CI_RUN_ID" exec "$BASH" "$SCRIPT_DIR/ci-local.sh" "${CI_ARGV[@]}"
+fi
+
 CI_PROJECT_PREFIX="fipsci_${CI_RUN_ID}"
 CI_IMAGE_TEST="fips-test:${CI_RUN_ID}"
 CI_IMAGE_APP="fips-test-app:${CI_RUN_ID}"
@@ -1020,7 +1053,22 @@ fi
 CI_LOAD_PID=""
 
 # Append one window line (begin/end <suite>, or barrier) to the load log.
-load_mark() { echo "$(date +%s.%N) $*" >> "$CI_LOAD_LOG" 2>/dev/null || true; }
+# Inside an integration lane the line carries lane=<name>, so a suite's window
+# starts at its own lane's previous mark rather than another lane's.
+load_mark() { echo "$(date +%s.%N) $*${CI_LANE:+ lane=$CI_LANE}" >> "$CI_LOAD_LOG" 2>/dev/null || true; }
+
+# The number of other CI runs with a container up, or ? when docker ps fails:
+# a failed listing has counted nothing, and reading it as 0 would call a busy
+# host idle.
+foreign_runs() {
+    local out
+    if ! out="$(docker ps --filter "label=$CI_LABEL" --format '{{.Label "com.corganlabs.fips-ci.run"}}' 2>/dev/null)"; then
+        echo '?'
+        return 0
+    fi
+    printf '%s\n' "$out" | sort -u | grep -cvx -e "$CI_RUN_ID" -e ''
+    return 0
+}
 
 # Sample CPU pressure and foreign CI runs every 5 s until killed.
 load_sampler() {
@@ -1028,9 +1076,8 @@ load_sampler() {
     load_mark barrier
     while true; do
         psi="$(awk '/^some/ { for (i = 1; i <= NF; i++) if ($i ~ /^total=/) { sub("total=", "", $i); print $i } }' /proc/pressure/cpu 2>/dev/null)"
-        runs="$(docker ps --filter "label=$CI_LABEL" --format '{{.Label "com.corganlabs.fips-ci.run"}}' 2>/dev/null \
-            | sort -u | grep -cvx -e "$CI_RUN_ID" -e '')"
-        echo "$(date +%s.%N) psi ${psi:-none} runs ${runs:-0} load1 $(cut -d' ' -f1 /proc/loadavg)" >> "$CI_LOAD_LOG"
+        runs="$(foreign_runs)"
+        echo "$(date +%s.%N) psi ${psi:-none} runs ${runs:-?} load1 $(cut -d' ' -f1 /proc/loadavg)" >> "$CI_LOAD_LOG"
         sleep 5
     done
 }
@@ -1041,8 +1088,6 @@ load_sampler() {
 # the snapshot rather than the export for the reason given above.
 ci_chaos_suffix() { printf -- '-%s%s' "$1" "$CI_RUN_NAME_SUFFIX"; }
 
-# PIDs of in-flight parallel chaos children (subshells). The trap signals these.
-CI_CHAOS_PIDS=()
 CI_CLEANED=0
 
 # Best-effort, BOUNDED teardown of every docker resource THIS run may have
@@ -1061,18 +1106,14 @@ ci_teardown() {
     fi
     [[ "$CI_LOAD_LOG_OWNED" -eq 1 ]] && rm -f "$CI_LOAD_LOG"
 
-    # 1. Propagate to parallel chaos children and reap them (bounded).
-    if [[ ${#CI_CHAOS_PIDS[@]} -gt 0 ]]; then
-        kill -TERM "${CI_CHAOS_PIDS[@]}" 2>/dev/null || true
-        local _end=$(( SECONDS + 10 )) _p
-        for _p in "${CI_CHAOS_PIDS[@]}"; do
-            while kill -0 "$_p" 2>/dev/null && (( SECONDS < _end )); do
-                sleep 0.3
-            done
-        done
-        kill -KILL "${CI_CHAOS_PIDS[@]}" 2>/dev/null || true
-        wait "${CI_CHAOS_PIDS[@]}" 2>/dev/null || true
-    fi
+    # 1. Stop everything this run started, bounded: the integration lanes
+    #    and their suites, chaos children inside a lane or in this shell, the
+    #    mutation lane and each test it runs, the GNU timeout processes that
+    #    move into process groups of their own, and a child a suite's TERM
+    #    handler forks while it cleans up (lanes.sh, proc-tree.sh). The
+    #    sampler is left out; step 0 stopped it. Each lane log not yet
+    #    printed is printed here.
+    lanes_teardown -x "$CI_LOAD_PID"
 
     # 2. Remove all compose projects + direct-run resources + per-run images
     #    for this run, plus any host veth interface a chaos scenario was
@@ -1520,6 +1561,12 @@ run_tests() {
     # never bind-mounted, and removed after; one that cannot be unpacked reds
     # the stage. A run with no package, or a host without dpkg-deb, leaves the
     # lane to build its own, as GitHub's does.
+    #
+    # It runs MUTATION_JOBS tests at once, never two that nextest keeps in one
+    # serial test group (testing/mutations/README.md); GitHub's job leaves
+    # run.sh's default of 1. Both mutation stages run through run_bg, so this
+    # script waits in `wait` and a TERM runs its trap at once, which stops the
+    # lane and its tests, rather than after the lane has run to its end.
     if [[ "$MUTATIONS" == true ]]; then
         local fence_dir="" fence_bin="" lane_rc=0
         if [[ -n "$CI_DEB_PATH" ]] && command -v dpkg-deb >/dev/null 2>&1; then
@@ -1535,8 +1582,9 @@ run_tests() {
             info "no package in this run; the mutation lane builds its own fips for its fence"
         fi
         if [[ $lane_rc -eq 0 ]]; then
-            info "testing/mutations/run.sh"
-            FIPS_MUTATION_FENCE_BIN="$fence_bin" with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1 \
+            info "testing/mutations/run.sh (FIPS_MUTATION_JOBS=$MUTATION_JOBS)"
+            FIPS_MUTATION_FENCE_BIN="$fence_bin" FIPS_MUTATION_JOBS="$MUTATION_JOBS" \
+                run_bg with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1 \
                 || lane_rc=1
         fi
         [[ -n "$fence_dir" ]] && rm -rf "$fence_dir"
@@ -1743,12 +1791,14 @@ run_explorers() {
 # mutations-explorers. The plain lane (mutations) skips those lines and keeps
 # the normal-build fence, so the two stages together run every manifest line
 # once. The lane fails when no line is an explorer walk, so a renamed module
-# cannot turn this stage into a run of nothing. Next has no root half
-# (ROOT_EXPLORER) and its manifest no explorer line, so it never runs here.
+# cannot turn this stage into a run of nothing. It runs one test at a time,
+# run.sh's default: every explorer line is in one serial test group. Next has
+# no root half (ROOT_EXPLORER) and its manifest no explorer line, so it never
+# runs here.
 run_lane_explorers() {
     [[ "$EXPLORERS" == root ]] || return 0
     info "testing/mutations/run.sh (FIPS_MUTATION_EXPLORERS=only)"
-    if FIPS_MUTATION_EXPLORERS=only with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1; then
+    if FIPS_MUTATION_EXPLORERS=only run_bg with_fd_limit bash "$SCRIPT_DIR/mutations/run.sh" 2>&1; then
         record "mutations-explorers" 0
     else
         record "mutations-explorers" 1
@@ -2674,7 +2724,7 @@ run_chaos_set() {
     info "Running $# chaos scenarios (max $PARALLEL_JOBS parallel)"
     local pids=() entry
     local suite_names=()
-    local running=0
+    local inflight=()
 
     for entry in "$@"; do
         # Parse: "display-name scenario [flags...]"
@@ -2692,10 +2742,12 @@ run_chaos_set() {
         # docker's default pool (172.17-31 / 192.168) and of the
         # fixed-subnet suites in 172.x.
 
-        # Throttle: wait for a slot
-        while [[ $running -ge $PARALLEL_JOBS ]]; do
-            wait -n -p done_pid 2>/dev/null || true
-            running=$((running - 1))
+        # Throttle: wait for a slot. Only this set's own children are
+        # waited on: a bare `wait -n` reaps any child of the shell, so a lane
+        # ending beside the set would free a slot and run one scenario too
+        # many (lanes.sh).
+        while [[ ${#inflight[@]} -ge $PARALLEL_JOBS ]]; do
+            lanes_wait_any inflight
         done
 
         # Run in background, capture output to temp file
@@ -2705,9 +2757,8 @@ run_chaos_set() {
             run_chaos "$name" "${args[@]}" >"$logfile" 2>&1
         ) &
         pids+=($!)
-        CI_CHAOS_PIDS+=("$!")
+        inflight+=("$!")
         suite_names+=("$name:$logfile")
-        running=$((running + 1))
     done
 
     # Wait for all and collect results
@@ -2731,11 +2782,9 @@ run_chaos_set() {
         fi
         rm -f "$logfile"
     done
-    # All chaos children have been waited on; clear so a later signal does
-    # not try to kill already-reaped PIDs.
-    CI_CHAOS_PIDS=()
     # The next sequential suite's window starts here, not at the last
-    # suite before the chaos block.
+    # suite before the chaos block. Inside a lane the barrier carries the
+    # lane's tag, so it does not cut another lane's windows.
     load_mark barrier
     return 0
 }
@@ -2915,97 +2964,132 @@ prepare_images() {
     return 0
 }
 
-# Determine which suites to run and execute them
+# Determine which suites to run and execute them. A single suite (--only,
+# --rerun) runs here in sequence. Otherwise the suites run in lanes
+# (lanes.sh): each lane is a function below, lane_<name>, that runs its
+# suites in order, every one through lane_step, and the lanes run beside each
+# other. Tor, opt-in, runs last, after every lane has ended.
 run_integration() {
     stage "Stage 3: Integration Tests"
 
-    # First, and before the build context: the OpenWrt scenarios need no FIPS
-    # binary and no test image, so a packaging regression is reported in
-    # seconds rather than after the image build.
-    if [[ -z "$ONLY_SUITE" ]]; then
-        run_openwrt_scripts
-    elif [[ "$ONLY_SUITE" == "openwrt-scripts" ]]; then
-        run_openwrt_scripts
-        return
-    fi
-
-    # Also ahead of the build context, for the same reason: the tarball
-    # install scenarios use stub binaries and their own systemd image.
-    if [[ -z "$ONLY_SUITE" ]]; then
-        run_tarball_install
-    elif [[ "$ONLY_SUITE" == "tarball-install" ]]; then
-        run_tarball_install
-        return
-    fi
-
-    prepare_images || return
-
-    # Single suite mode
     if [[ -n "$ONLY_SUITE" ]]; then
+        # The OpenWrt scenarios and the tarball install scenarios need no
+        # FIPS binary and no test image, so neither waits for the build.
+        case "$ONLY_SUITE" in
+            openwrt-scripts) run_openwrt_scripts; return ;;
+            tarball-install) run_tarball_install; return ;;
+        esac
+        prepare_images || return
         run_suite "$ONLY_SUITE"
         return
     fi
 
-    # Static topologies (sequential — profiles share container names)
-    for topo in "${STATIC_SUITES[@]}"; do
-        local topology="${topo#static-}"
-        run_static "$topology"
-    done
-
-    # Gateway
-    run_gateway
-
-    # Firewall baseline
-    run_firewall
-
-    # Dynamic interface binding
-    run_iface_binding
-
-    # NAT scenarios (sequential — each owns its compose project)
-    for scenario in "${NAT_SUITES[@]}"; do
-        run_nat "$scenario"
-    done
-
-    # STUN fault-injection (sequential — shares the NAT compose project)
-    for _suite in "${STUN_FAULTS_SUITES[@]}"; do
-        run_stun_faults
-    done
-
-    # Transport-medium change (sequential — owns its own compose project)
-    for _suite in "${MEDIUM_CHANGE_SUITES[@]}"; do
-        run_medium_change
-    done
-
-    # Chaos scenarios (parallel, throttled), after the self-test of the
-    # runner's veth setup
-    if [[ "$SKIP_CHAOS" != true ]]; then
-        run_veth_host
-        run_chaos_set "${CHAOS_SUITES[@]}"
-        # No run_agreement_break here on next (AGREEMENT_BREAK_SUITES).
-    fi
-
-    # Native datagram API (light — one single-node run plus a two-node pair)
-    run_native_api
-
-    # mDNS LAN discovery (light — one two-node pair, seconds when healthy)
-    run_mdns
-
-    # DNS resolver multi-distro suite (heavy — per-distro systemd images)
-    run_dns_resolver
-
-    # Deb-install multi-distro suite (heavy — builds .deb + per-distro install)
-    run_deb_install
-
-    # Rpm-install suite (reuses that .deb's binaries through the release
-    # path), after the self-test of its network budget
-    run_rpm_budget_test
-    run_rpm_install
+    load_mark begin stage3
+    lanes_run L1 L2 L3 -- prepare_images -- L4 L5 L6
+    # The next sequential suite's window starts here, not inside a lane.
+    load_mark barrier
 
     # Tor (opt-in via --with-tor; depends on live Tor network)
     if [[ "$WITH_TOR" == true ]]; then
         run_tor_socks5
         run_tor_directory
     fi
+    load_mark end stage3
+}
+
+# The package suites run from the stage's start, in three lanes: none needs
+# the test images or the build context, and the three that install the
+# package reuse the .deb the build stage made (deb_early). A failed image
+# build does not stop them.
+lane_L1() {
+    # The OpenWrt scenarios need no FIPS binary and no test image, so a
+    # packaging regression is reported in seconds.
+    lane_step openwrt-scripts run_openwrt_scripts
+    # The tarball install scenarios use stub binaries and their own systemd
+    # image.
+    lane_step tarball-install run_tarball_install
+    return 0
+}
+
+lane_L2() {
+    # Deb-install multi-distro suite (heavy — builds .deb + per-distro install)
+    lane_step deb-install run_deb_install
+    return 0
+}
+
+lane_L3() {
+    # DNS resolver multi-distro suite (heavy — per-distro systemd images)
+    lane_step dns-resolver run_dns_resolver
+
+    # Rpm-install suite (reuses the .deb's binaries through the release
+    # path), after the self-test of its network budget
+    lane_step rpm-budget run_rpm_budget_test
+    lane_step rpm-install run_rpm_install
+    return 0
+}
+
+# The suites on the test images start once the prep lane's integration build
+# and images are ready, in three lanes. A suite family that shares a compose
+# project, its generated node configs or its claimed networks stays in one
+# lane, in order: the static topologies, and the NAT scenarios with the STUN
+# faults.
+
+# The chaos scenarios (parallel, throttled), after the self-test of the
+# runner's veth setup, which stays just before them.
+lane_L4() {
+    if [[ "$SKIP_CHAOS" != true ]]; then
+        lane_step veth-host run_veth_host
+        lane_step chaos run_chaos_set "${CHAOS_SUITES[@]}"
+    fi
+    return 0
+}
+
+lane_L5() {
+    # No agreement-break here on next: off by default (AGREEMENT_BREAK_SUITES).
+    # On master the lane starts with it, skipped with the chaos scenarios.
+
+    # Firewall baseline
+    lane_step firewall run_firewall
+
+    # Dynamic interface binding
+    lane_step iface-binding run_iface_binding
+
+    # Transport-medium change (sequential — owns its own compose project)
+    local _suite
+    for _suite in "${MEDIUM_CHANGE_SUITES[@]}"; do
+        lane_step "$_suite" run_medium_change
+    done
+
+    # Native datagram API (light — one single-node run plus a two-node pair)
+    lane_step native-api run_native_api
+
+    # mDNS LAN discovery (light — one two-node pair, seconds when healthy)
+    lane_step mdns run_mdns
+    return 0
+}
+
+lane_L6() {
+    # Static topologies (sequential — profiles share container names)
+    local topo
+    for topo in "${STATIC_SUITES[@]}"; do
+        lane_step "$topo" run_static "${topo#static-}"
+    done
+
+    # Gateway
+    lane_step gateway run_gateway
+
+    # NAT scenarios (sequential — each owns its compose project)
+    local scenario
+    for scenario in "${NAT_SUITES[@]}"; do
+        lane_step "nat-$scenario" run_nat "$scenario"
+    done
+
+    # STUN fault-injection (sequential — shares the NAT compose project)
+    local _suite
+    for _suite in "${STUN_FAULTS_SUITES[@]}"; do
+        lane_step "$_suite" run_stun_faults
+    done
+    return 0
 }
 
 # Run a single named suite
@@ -3170,7 +3254,10 @@ print_summary() {
     done
 
     echo ""
-    python3 "$SCRIPT_DIR/lib/load-annotate.py" "$CI_LOAD_LOG" --run 2>&1 | sed 's/^/  /'
+    # The run's load line, and, when the integration lanes ran, the stage's
+    # window (UTC epoch seconds) with its foreign runs and peak stall, which
+    # a gate run joins with the builder's own record of its slots.
+    python3 "$SCRIPT_DIR/lib/load-annotate.py" "$CI_LOAD_LOG" --run --stage3 2>&1 | sed 's/^/  /'
     echo -e "  ${BOLD}Total: $total  Passed: $passed  Failed: $failed${RESET}"
     echo ""
 
@@ -3476,7 +3563,7 @@ run_relay_verdict_test() {
 # Unit tests for the RPM install suite's network budget: dnf-bounded.sh's
 # deadline and its retry after a metadata failure, and retry_build's refusal
 # of a late retry. Hermetic: dnf and docker are stubbed, no containers,
-# under a minute. Run by run_integration just before rpm-install, so a
+# under a minute. Run by lane_L3 just before rpm-install, so a
 # run that does not reach that suite does not spend the time. Kept in step
 # with the ci.yml step of the same name by hand, like run_relay_verdict_test.
 run_rpm_budget_test() {
@@ -3525,11 +3612,13 @@ run_nextest_flaky() {
 }
 
 # The node test groups in .config/nextest.toml: every test module that opens a
-# real socket must be in node-synthetic and every lock_large_network_test()
-# holder in node-large, or nextest runs them beside each other. Local CI runs
-# nextest's default profile when cargo-nextest is installed (cargo test
-# otherwise), so a drifted group matters here too, yet a run that happens to
-# pass would not show it; the check reads the source and the config instead.
+# real socket must be in node-synthetic (settle and path_control in
+# node-settle, held to the sockets it allows) and every
+# lock_large_network_test() holder in node-large, or nextest runs them beside
+# each other. Local CI runs nextest's default profile when cargo-nextest is
+# installed (cargo test otherwise), so a drifted group matters here too, yet a
+# run that happens to pass would not show it; the check reads the source and
+# the config instead.
 # Its fixtures run first, so a check that stopped seeing socket modules fails
 # here rather than passing the tree. Static, about a second, and needs nothing
 # built. Mirrored in ci.yml's ci-parity job by hand.
@@ -3541,6 +3630,20 @@ run_node_test_groups() {
         python3 "$SCRIPT_DIR/check-node-test-groups.py" || rc=$?
     fi
     record "node-test-groups" "$rc"
+    return 0
+}
+
+# The mutation lane's job pool (testing/mutations/pool.sh) against its cases:
+# results come back in submission order and to the right line, a lost result
+# is a miss, a nextest test group is honoured, the group lookup reads the
+# config's own filters, and a TERM stops every test the lane started. Hermetic
+# (fake jobs, no build), about 45 seconds, most of it waiting to see that a
+# stopped job never finishes. Mirrored in ci.yml's ci-parity job by hand.
+run_mutation_pool() {
+    local rc=0
+    info "[mutation-pool] Checking the mutation lane's job pool against its cases"
+    bash "$SCRIPT_DIR/mutations/pool-test.sh" || rc=$?
+    record "mutation-pool" "$rc"
     return 0
 }
 
@@ -3577,6 +3680,19 @@ run_ciplan() {
     return 0
 }
 
+# The integration stage's lanes (lib/lanes.sh): planted lanes that red, die
+# or lose their results must red the run, a TERM or INT must leave nothing of
+# a lane alive, a lane's watchdog must stop it when its parent is killed
+# outright, and the backstop must kill what left the lane's tree and group.
+# Hermetic, under a minute. Mirrored in ci.yml's ci-parity job by hand.
+run_cilanes() {
+    local rc=0
+    info "[ci-lanes] Checking the integration lanes against planted lanes"
+    bash "$SCRIPT_DIR/lib/ci-lanes-test.sh" || rc=$?
+    record "ci-lanes" "$rc"
+    return 0
+}
+
 # The parity check itself, against planted divergences in a scratch copy:
 # a step or suite on one runner only, and an exception removed, must each
 # fail it. Hermetic, a few seconds. Mirrored in ci.yml's ci-parity job by
@@ -3605,8 +3721,8 @@ run_fwtable() {
 # host command gets, a timed-out helper is removed by name and the command
 # retried once unless it took effect, and an aborted setup prints NOT SCORED.
 # Hermetic, and takes about a minute, most of it the shortened bound of the
-# cases that time a helper out. Run by run_integration just before the chaos
-# suites, and skipped with them.
+# cases that time a helper out. Run by lane_L4 just before the chaos suites,
+# and skipped with them.
 run_veth_host() {
     local rc=0
     info "[veth-host] Checking the chaos veth host-command bound against its cases"

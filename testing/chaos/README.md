@@ -896,10 +896,10 @@ result directory; the image and the context copy are removed at the end.
 `agreement-break.sh --judge <dir>` judges a results directory alone, and
 `testing/lib/agreement-break-test.sh` runs it on planted directories, one per
 outcome, with no container. Local CI on master runs the lane as its
-`agreement-break` suite, after the chaos scenarios and skipped with them,
-with the defaults above; on next it is off in the default run, since its
-switch acts at the move at a dial's msg2 and next's tcp-mesh crossings
-settle at the peer's msg3, so the switch run stays green
+`agreement-break` suite, beside the chaos scenarios in another integration
+lane and skipped with them, with the defaults above; on next it is off in the
+default run, since its switch acts at the move at a dial's msg2 and next's
+tcp-mesh crossings settle at the peer's msg3, so the switch run stays green
 (`testing/ci-local.sh --only agreement-break` runs it alone). GitHub CI runs
 the assertion in the scenarios and not the lane.
 

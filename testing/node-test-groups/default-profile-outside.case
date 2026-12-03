@@ -7,6 +7,7 @@ expect-absent FAIL [profile.ci]
 nextest-version = { required = "0.9.149" }
 
 [test-groups]
+node-settle = { max-threads = 1 }
 node-large = { max-threads = 1 }
 node-synthetic = { max-threads = 1 }
 
@@ -25,3 +26,11 @@ test-group = 'node-large'
 [[profile.ci.overrides]]
 filter = 'package(fips-mesh) & test(/^node::tests::(helpers|rx_shutdown|via_connected|pathed|sock_direct|via_helper|via_testutil|via_two_hops|on_another_trunk)::/)'
 test-group = 'node-synthetic'
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'

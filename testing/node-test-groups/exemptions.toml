@@ -1,4 +1,6 @@
-# Primitive uses that open no socket, for testing/check-node-test-groups.py.
+# Exemptions for testing/check-node-test-groups.py: [[exempt]] entries for
+# primitive uses that open no socket, then [[settle_allow]] entries for the
+# sockets a node-settle test may reach.
 #
 # Each entry exempts one primitive in one function, named as the check
 # reports it (<module>[::<inline mod>][::<impl type>]::<fn>). Any other
@@ -11,3 +13,27 @@
 fn = "heartbeat::a_failing_peer_is_retried_after_the_gap_and_not_before"
 primitive = "UdpTransport"
 reason = "The UDP transport is built and never started, so its send fails with NotStarted before any socket exists; the test's nodes use the in-process loopback transport."
+
+# Sockets a node-settle test may reach beyond the kinds the check allows
+# there without an entry (TcpTransport, TcpListener, open_connected_fd,
+# ConnectedPeerSocket, EthernetTransport). node-settle runs beside
+# node-synthetic, so each entry says why its traffic cannot drop a lone
+# one-shot msg1 beside another test's and binds no shared control path.
+#
+# Each entry names a function in settle or path_control (`fn`, as the check
+# reports it), the primitives it may reach (`kinds`), the callee outside those
+# modules it reaches them through (`via`, left out for the function's own
+# uses), and a reason. A flagged callee outside the two modules needs an entry
+# naming it in `via`, whatever it reaches. One naming a function this branch
+# lacks is reported as a note.
+
+[[settle_allow]]
+fn = "settle::live::two_started_nodes_on_a_real_pool_pass_the_live_audit"
+kinds = ["start()", "run_rx_loop"]
+reason = "The one started UDP pair in node-settle. Its nodes are built from app_tun::app_tun_config, which turns the control socket off, so no shared control path is bound; the dial is production's, with its retries, so a dropped msg1 is sent again rather than failing the test."
+
+[[settle_allow]]
+fn = "settle::clock::a_forward_wall_clock_step_does_not_let_a_msg1_replace_a_peering_heard_just_now"
+via = "link_setup_diag::established_from"
+kinds = ["UdpTransport", "UdpSocket"]
+reason = "established_from starts a UdpTransport on 127.0.0.1:0 and binds a peer UdpSocket, but no msg1 crosses either: they are injected with handle_msg1 and deliver_logged, and the peer socket only receives the node's msg2 and TreeAnnounce, which are drained without assertion. Nothing calls start(), so no control socket is bound."

@@ -9,6 +9,7 @@ expect check-node-test-groups: 2 finding(s)
 nextest-version = { required = "0.9.149" }
 
 [test-groups]
+node-settle = { max-threads = 1 }
 node-large = { max-threads = 1 }
 node-synthetic = { max-threads = 1 }
 
@@ -37,3 +38,11 @@ test-group = 'node-synthetic'
 [[profile.ci.overrides]]
 filter = 'test(slow)'
 slow-timeout = "120s"
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'

@@ -4,6 +4,7 @@ expect nextest-version.required must be an exact version
 === .config/nextest.toml
 
 [test-groups]
+node-settle = { max-threads = 1 }
 node-large = { max-threads = 1 }
 node-synthetic = { max-threads = 1 }
 
@@ -26,3 +27,11 @@ test-group = 'node-synthetic'
 [[profile.ci.overrides]]
 filter = 'test(slow)'
 slow-timeout = "120s"
+
+[[profile.default.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'
+
+[[profile.ci.overrides]]
+filter = 'package(fips-mesh) & test(/^node::tests::(path_control|settle)::/)'
+test-group = 'node-settle'

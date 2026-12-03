@@ -40,12 +40,23 @@
 #      on and goes through the same `held` decision as a red manifest line
 #      with no anchor; the decision must be the one SELF gives. PlantedRed's
 #      test must be decided held, and PlantedGreen's, a test that passes,
-#      must be decided not held. A wrong decision exits 1 before any manifest
-#      line runs.
+#      must be decided not held. A wrong decision, or a run that leaves no
+#      result, exits 1 before any manifest line runs. It runs through the
+#      same pool, at the same width, as the lines below.
 #   4. Every test the manifest names runs once with no switch and must pass,
 #      unless testing/ignored-tests.txt marks it known-defect.
 #   5. The switch lines, each test in its own process, classified with
 #      testing/lib/test-verdict.sh.
+# Steps 4 and 5 are one queue: the no-switch runs in manifest order, then
+# each break's lines in manifest order. FIPS_MUTATION_JOBS of them run at
+# once (pool.sh), but never two tests nextest's default profile puts in one
+# test group of max-threads 1, and never one test beside itself: the group of
+# every line comes from testing/check-node-test-groups.py --serial-groups,
+# which reads .config/nextest.toml with the same filter parser the group
+# guard uses. Each test's result is printed in queue order whatever order the
+# tests end in, and each result is checked to name the crate, test and
+# switch of the line it is printed for, so a result can never be scored
+# against another line. A test whose job ends with no result is a miss.
 #
 # A `red` line holds when the test fails at the behaviour the break breaks:
 #   - with no anchor, the class must be `defect` (the test's own `defect:`
@@ -60,6 +71,12 @@
 #
 # Environment:
 #   FIPS_MUTATION_TIMEOUT  seconds per test run (default 120)
+#   FIPS_MUTATION_JOBS     how many tests run at once (default 1, today's
+#                          serial run, which skips the group lookup). Any
+#                          value but a positive integer exits 2. Local CI
+#                          sets it for the plain lane only (MUTATION_JOBS in
+#                          testing/ci-local.sh); GitHub's test-mutations job
+#                          leaves the default.
 #   FIPS_MUTATION_ONLY     run only the break of this name (for trying one)
 #   FIPS_MUTATION_FENCE_BIN  a fips binary for the normal-build fence to read
 #                          instead of building one; testing/ci-local.sh passes
@@ -80,11 +97,23 @@
 # FIPS_NODE_FAULTS from the caller's environment is ignored: the lane sets
 # it per run.
 #
+# A TERM, INT or HUP while the lane's tests run stops every test the lane
+# started (pool.sh's pool_stop) and exits 2. Before then (the preflight, the
+# group lookup, the fence, the build) the lane sets no trap, and the signal's
+# default action ends it.
+#
 # Exit 0 = every manifest line held. Exit 1 = a line missed, the preflight,
-# the fence or the self-check failed, a test name did not resolve, or a named
-# test failed with no switch. Exit 2 = the lane could not run (a build failed
-# or named no binary, manifest or switch list unreadable).
+# the fence or the self-check failed, a test name did not resolve, a named
+# test failed with no switch, or a test's job ended with no result. Exit 2 =
+# the lane could not run (a build failed or named no binary, manifest or
+# switch list unreadable, FIPS_MUTATION_JOBS not a positive integer, the
+# group lookup failed) or was stopped by a signal while its tests ran.
 # ─────────────────────────────────────────────────────────────────────────────
+# pool.sh's pool_run calls lane_job, lane_key, lane_emit and
+# self_emit by name, which shellcheck reads as unreachable (SC2317 under
+# 0.9.0) or never invoked (SC2329 under 0.11.0, the version
+# testing/install-shellcheck.sh pins).
+# shellcheck disable=SC2317,SC2329
 set -uo pipefail
 unset FIPS_NODE_FAULTS
 
@@ -94,6 +123,7 @@ MANIFEST="$SCRIPT_DIR/manifest.txt"
 FAULTS="$PROJECT_ROOT/crates/fips-core/src/faults.rs"
 INVENTORY="$PROJECT_ROOT/testing/ignored-tests.txt"
 LIMIT="${FIPS_MUTATION_TIMEOUT:-120}"
+JOBS="${FIPS_MUTATION_JOBS:-1}"
 ONLY="${FIPS_MUTATION_ONLY:-}"
 EXPLORERS="${FIPS_MUTATION_EXPLORERS:-}"
 
@@ -102,12 +132,18 @@ case "$EXPLORERS" in
     "" | 1 | only) ;;
     *) echo "mutation-lane: FIPS_MUTATION_EXPLORERS takes 1 or only, not: $EXPLORERS" >&2; exit 2 ;;
 esac
+if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "mutation-lane: FIPS_MUTATION_JOBS takes a positive integer, not: $JOBS" >&2
+    exit 2
+fi
 for f in "$MANIFEST" "$FAULTS" "$INVENTORY"; do
     [[ -r "$f" ]] || { echo "mutation-lane: cannot read $f" >&2; exit 2; }
 done
 
 # shellcheck source-path=SCRIPTDIR source=../lib/test-verdict.sh disable=SC1091
 source "$SCRIPT_DIR/../lib/test-verdict.sh"
+# shellcheck source-path=SCRIPTDIR source=pool.sh
+source "$SCRIPT_DIR/pool.sh"
 
 # The self-check: <switch> <decision held must give> <planted test>, each test
 # under node::tests::settle::lane. Neither switch has a manifest line;
@@ -234,6 +270,43 @@ if [[ "$EXPLORERS" == only ]]; then
         echo "mutation-lane: no manifest line's test is an explorer walk; nothing to run"
         exit 1
     fi
+fi
+
+# The nextest test group of each self-check test and each manifest line, by
+# index: S_GROUP/S_CAP and M_GROUP/M_CAP, - and 0 for none. Every line is
+# looked up, whichever FIPS_MUTATION_ONLY or the explorer-only mode picks, so
+# the lookup's own check, that each socket group matches some line, is made
+# against the whole manifest. At width 1 nothing runs beside anything else,
+# and the lookup is skipped.
+declare -a S_GROUP=() S_CAP=() M_GROUP=() M_CAP=()
+if [[ "$JOBS" -gt 1 ]]; then
+    groups_out=$(mktemp "${TMPDIR:-/tmp}/mutation-groups.XXXXXX") || exit 2
+    groups_rc=0
+    for i in "${!S_TEST[@]}"; do printf 'fips-mesh\t%s\n' "${S_TEST[$i]}"; done >"$groups_out.in"
+    for i in "${!M_BREAK[@]}"; do printf '%s\t%s\n' "${M_CRATE[$i]}" "${M_TEST[$i]}"; done >>"$groups_out.in"
+    python3 "$PROJECT_ROOT/testing/check-node-test-groups.py" --serial-groups \
+        <"$groups_out.in" 2>&1 >"$groups_out" || groups_rc=$?
+    mapfile -t GROUP_LINES <"$groups_out"
+    rm -f "$groups_out" "$groups_out.in"
+    want_lines=$(( ${#S_TEST[@]} + ${#M_BREAK[@]} ))
+    if [[ $groups_rc -ne 0 || ${#GROUP_LINES[@]} -ne $want_lines ]]; then
+        echo "mutation-lane: the test-group lookup failed (exit $groups_rc, ${#GROUP_LINES[@]} of" \
+            "$want_lines lines); not running $JOBS tests at once without it" >&2
+        exit 2
+    fi
+    for i in "${!GROUP_LINES[@]}"; do
+        IFS=$'\t' read -r g c <<<"${GROUP_LINES[$i]}"
+        if (( i < ${#S_TEST[@]} )); then
+            S_GROUP[i]="$g" S_CAP[i]="$c"
+        else
+            M_GROUP[i - ${#S_TEST[@]}]="$g" M_CAP[i - ${#S_TEST[@]}]="$c"
+        fi
+    done
+    echo "mutation-lane: $JOBS tests at once, within the nextest test groups" \
+        "(the self-check's ${#S_TEST[@]} tests and every manifest line)"
+else
+    for i in "${!S_TEST[@]}"; do S_GROUP[i]=- S_CAP[i]=0; done
+    for i in "${!M_BREAK[@]}"; do M_GROUP[i]=- M_CAP[i]=0; done
 fi
 
 start_all=$(date +%s)
@@ -398,19 +471,79 @@ if [[ $misses -gt 0 ]]; then
     exit 1
 fi
 
-# run_one <crate> <test> [<switch>]: run one test in its own process, with
-# the switch on if one is given, and set class, loc, msg and took.
-run_one() {
-    local crate="$1" name="$2" sw="${3:-}" out rc ts tenths
-    ts=$(date +%s%N)
+# run_test <crate> <name> <switch> <out>: run one test in its own process,
+# with the switch on if one is given, its output to <out>; returns its exit
+# status. The timeout runs in the background (pool_exec), so a TERM to the
+# job reaches it.
+run_test() {
+    local crate="$1" name="$2" sw="$3" out="$4"
     if [[ -n "$sw" ]]; then
-        out=$(FIPS_NODE_FAULTS="$sw" timeout -k 5 "$LIMIT" "${BIN[$crate]}" --include-ignored --exact "$name" 2>&1)
+        FIPS_NODE_FAULTS="$sw" pool_exec "$out" \
+            timeout -k 5 "$LIMIT" "${BIN[$crate]}" --include-ignored --exact "$name"
     else
-        out=$(timeout -k 5 "$LIMIT" "${BIN[$crate]}" --include-ignored --exact "$name" 2>&1)
+        pool_exec "$out" timeout -k 5 "$LIMIT" "${BIN[$crate]}" --include-ignored --exact "$name"
     fi
+}
+
+# The pool's jobs, by index: crate, test and switch (empty for a no-switch
+# run), the kind of job (self, healthy or switch), the manifest line or SELF
+# entry it runs, its group and the group's max-threads, and the notes to
+# print just before it (PRE). TRAIL holds the notes after the last job.
+declare -a J_CRATE=() J_TEST=() J_SW=() J_KIND=() J_IDX=() J_GROUP=() J_CAP=() PRE=()
+TRAIL=""
+add_job() {
+    local n=${#J_CRATE[@]}
+    J_CRATE[n]="$1" J_TEST[n]="$2" J_SW[n]="$3" J_KIND[n]="$4" J_IDX[n]="$5"
+    J_GROUP[n]="$6" J_CAP[n]="$7"
+    PRE[n]="$TRAIL"
+    TRAIL=""
+}
+# note <action>: printed just before the next job added, or after the last.
+# An action is `text <line>` or `break <name>` (a break with no line to run).
+note() { TRAIL+="$1"$'\n'; }
+
+lane_key() { echo "${J_GROUP[$1]} ${J_CAP[$1]} ${J_CRATE[$1]}::${J_TEST[$1]}"; }
+
+# lane_job <k>: run job k and write its result for the pool, one line:
+# crate, test, switch, tenths of a second taken, class, location, message,
+# tab-separated, the message last.
+lane_job() {
+    local k="$1" out rc ts class loc msg
+    out="$POOL_WORK/$k.out"
+    ts=$(date +%s%N)
+    run_test "${J_CRATE[$k]}" "${J_TEST[$k]}" "${J_SW[$k]}" "$out"
     rc=$?
-    IFS=$'\t' read -r class loc msg < <(verdict "$out" "$rc" "$name")
-    tenths=$(( ($(date +%s%N) - ts) / 100000000 ))
+    IFS=$'\t' read -r class loc msg < <(verdict "$(<"$out")" "$rc" "${J_TEST[$k]}")
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${J_CRATE[$k]}" "${J_TEST[$k]}" "${J_SW[$k]}" \
+        "$(( ($(date +%s%N) - ts) / 100000000 ))" "$class" "$loc" "$msg" >"$POOL_WORK/$k.tmp"
+    rm -f "$out"
+    mv "$POOL_WORK/$k.tmp" "$POOL_WORK/$k"
+}
+
+# read_result <k> <result>: set class, loc, msg, tenths and took from job k's
+# result, or from no-result. Returns 1, having counted a miss, when the
+# result names another crate, test or switch than job k.
+read_result() {
+    local k="$1" res="$2" line
+    local -a f=()
+    if [[ "$res" == no-result ]]; then
+        class=no-result loc="" msg="the test's job ended without writing a result" tenths=0
+        took="? s"
+        return 0
+    fi
+    IFS= read -r line <"$res"
+    while [[ "$line" == *$'\t'* && ${#f[@]} -lt 6 ]]; do
+        f+=("${line%%$'\t'*}")
+        line="${line#*$'\t'}"
+    done
+    f+=("$line")
+    if [[ ${#f[@]} -ne 7 || "${f[0]}" != "${J_CRATE[$k]}" || "${f[1]}" != "${J_TEST[$k]}" \
+            || "${f[2]}" != "${J_SW[$k]}" ]]; then
+        miss "result for ${J_CRATE[$k]} ${J_TEST[$k]} (switch ${J_SW[$k]:-none})" \
+            "attributed to ${f[0]:-?} ${f[1]:-?} (switch ${f[2]:-none})"
+        return 1
+    fi
+    tenths="${f[3]}" class="${f[4]}" loc="${f[5]}" msg="${f[6]}"
     took="$((tenths / 10)).$((tenths % 10)) s"
     return 0
 }
@@ -433,36 +566,102 @@ held() {
     return 0
 }
 
-# check <break> <line index> [<switch>]: run one manifest line and report it.
-check() {
-    local brk="$1" i="$2" sw="${3:-}" want anchor line
+# The break being printed and the tenths of a second its tests took, summed:
+# with tests running at once, a break's wall time is no longer its own.
+cur_brk="" cur_sum=0
+close_break() {
+    [[ -n "$cur_brk" ]] && echo "   $cur_brk: $((cur_sum / 10)).$((cur_sum % 10)) s summed"
+    cur_brk="" cur_sum=0
+    return 0
+}
+open_break() {
+    close_break
+    cur_brk="$1"
+    echo "== $1"
+    return 0
+}
+# run_notes <actions>: print the notes queued before a job.
+run_notes() {
+    local action
+    while IFS= read -r action; do
+        case "$action" in
+            "text "*) echo "${action#text }" ;;
+            "break "*) open_break "${action#break }" ;;
+        esac
+    done <<<"$1"
+    return 0
+}
+
+# lane_emit <k> <result>: print job k's line and decide it, in queue order.
+lane_emit() {
+    local k="$1" res="$2" i want anchor line class loc msg tenths took
+    [[ -n "${PRE[$k]}" ]] && run_notes "${PRE[$k]}"
+    i="${J_IDX[$k]}"
+    if [[ "${J_KIND[$k]}" == switch && "${M_BREAK[$i]}" != "$cur_brk" ]]; then
+        open_break "${M_BREAK[$i]}"
+    fi
+    read_result "$k" "$res" || return 0
+    if [[ "${J_KIND[$k]}" == healthy ]]; then
+        if [[ "$class" == passed ]]; then
+            echo "   healthy ${J_TEST[$k]} ($took)"
+        else
+            miss "no switch: ${J_TEST[$k]} ($took): $class${loc:+ at $loc}${msg:+: $msg}"
+        fi
+        return 0
+    fi
+    cur_sum=$((cur_sum + tenths))
     want="${M_WANT[$i]}" anchor="${M_ANCHOR[$i]}"
-    run_one "${M_CRATE[$i]}" "${M_TEST[$i]}" "$sw"
     line="$want ${M_TEST[$i]} ($took): $class${loc:+ at $loc}${msg:+: $msg}"
     if [[ $(held "$want" "$anchor" "$class" "$loc" "$msg") == yes ]]; then
         echo "   held  $line"
     else
-        miss "$brk: $line${anchor:+ (anchor: $anchor)}"
+        miss "${M_BREAK[$i]}: $line${anchor:+ (anchor: $anchor)}"
     fi
     return 0
 }
 
-# 3. The self-check.
-self_misses=0
-for i in "${!S_SWITCH[@]}"; do
-    run_one fips-mesh "${S_TEST[$i]}" "${S_SWITCH[$i]}"
+# self_emit <k> <result>: print and decide one self-check run.
+self_emit() {
+    local k="$1" res="$2" i got class loc msg tenths took
+    i="${J_IDX[$k]}"
+    if ! read_result "$k" "$res"; then
+        self_misses=$((self_misses + 1))
+        return 0
+    fi
+    # A run that left no result decided nothing. PlantedGreen's expected
+    # decision is not held, which no-result would also give.
+    if [[ "$res" == no-result ]]; then
+        echo "mutation-lane: lane self-check: ${S_SWITCH[$i]} on ${S_TEST[$i]} left no result"
+        self_misses=$((self_misses + 1))
+        return 0
+    fi
     got=$(held red "" "$class" "$loc" "$msg")
     echo "   self  ${S_SWITCH[$i]} ${S_TEST[$i]} ($took): $class${loc:+ at $loc}: held $got, expected ${S_WANT[$i]}"
     if [[ "$got" != "${S_WANT[$i]}" ]]; then
         echo "mutation-lane: lane self-check: ${S_SWITCH[$i]} on ${S_TEST[$i]} was decided held $got, expected ${S_WANT[$i]}"
         self_misses=$((self_misses + 1))
     fi
+    return 0
+}
+
+# 3. The self-check, through the pool at the lane's width.
+self_misses=0
+for i in "${!S_SWITCH[@]}"; do
+    add_job fips-mesh "${S_TEST[$i]}" "${S_SWITCH[$i]}" self "$i" "${S_GROUP[$i]}" "${S_CAP[$i]}"
 done
+pool_run "$JOBS" "${#J_CRATE[@]}" lane_job self_emit lane_key
+case $? in
+    0) ;;
+    2) exit 2 ;;
+    *) self_misses=$((self_misses + 1)) ;;
+esac
 if [[ $self_misses -gt 0 ]]; then
     echo "mutation-lane: lane self-check: $self_misses miss(es); no manifest line was run"
     exit 1
 fi
 echo "mutation-lane: lane self-check passed (PlantedRed held, PlantedGreen a miss)"
+J_CRATE=() J_TEST=() J_SW=() J_KIND=() J_IDX=() J_GROUP=() J_CAP=() PRE=()
+TRAIL=""
 
 # The breaks, in manifest order, each once.
 declare -a BREAKS=()
@@ -485,15 +684,10 @@ for i in "${!M_BREAK[@]}"; do
     [[ -n "${HEALTHY[$key]:-}" ]] && continue
     HEALTHY[$key]=1
     if known_defect "${M_CRATE[$i]}" "${M_TEST[$i]}"; then
-        echo "   known-defect, not run with no switch: ${M_TEST[$i]}"
+        note "text    known-defect, not run with no switch: ${M_TEST[$i]}"
         continue
     fi
-    run_one "${M_CRATE[$i]}" "${M_TEST[$i]}"
-    if [[ "$class" == passed ]]; then
-        echo "   healthy ${M_TEST[$i]} ($took)"
-    else
-        miss "no switch: ${M_TEST[$i]} ($took): $class${loc:+ at $loc}${msg:+: $msg}"
-    fi
+    add_job "${M_CRATE[$i]}" "${M_TEST[$i]}" "" healthy "$i" "${M_GROUP[$i]}" "${M_CAP[$i]}"
 done
 
 # 5. The switches, against the one build.
@@ -501,13 +695,25 @@ for brk in "${BREAKS[@]}"; do
     selected "$brk" || continue
     # The explorer-only mode passes over the switches it runs no line of.
     [[ "$EXPLORERS" == only ]] && ! in_list "$brk" "${!SWITCHES[@]}" && continue
-    t0=$(date +%s)
-    echo "== $brk"
+    lines=0
     for i in "${!M_BREAK[@]}"; do
-        [[ "${M_BREAK[$i]}" == "$brk" && -z "${SKIP[$i]:-}" ]] && check "$brk" "$i" "$brk"
+        if [[ "${M_BREAK[$i]}" == "$brk" && -z "${SKIP[$i]:-}" ]]; then
+            add_job "${M_CRATE[$i]}" "${M_TEST[$i]}" "$brk" switch "$i" "${M_GROUP[$i]}" "${M_CAP[$i]}"
+            lines=$((lines + 1))
+        fi
     done
-    echo "   $brk: $(($(date +%s) - t0)) s"
+    # A break whose every line is skipped is still listed, with 0 s.
+    [[ $lines -eq 0 ]] && note "break $brk"
 done
+
+pool_run "$JOBS" "${#J_CRATE[@]}" lane_job lane_emit lane_key
+case $? in
+    0) ;;
+    2) exit 2 ;;
+    *) miss "the pool emitted fewer results than it had tests" ;;
+esac
+[[ -n "$TRAIL" ]] && run_notes "$TRAIL"
+close_break
 
 echo "mutation-lane: total $(($(date +%s) - start_all)) s"
 if [[ $misses -gt 0 ]]; then

@@ -17,18 +17,29 @@ a red stays a red. Unknown is never reported as "not load-degraded".
 
 Log lines (whitespace-separated, first field a Unix epoch):
 
-  <t> psi <some_total_us|none> runs <n> load1 <x>
-  <t> barrier
-  <t> begin <suite>          (chaos suites only)
-  <t> end <suite>
+  <t> psi <some_total_us|none> runs <n|?> load1 <x>
+  <t> barrier [lane=<lane>]
+  <t> begin <suite> [lane=<lane>]   (chaos suites and stage3 only)
+  <t> end <suite> [lane=<lane>]
+
+"runs ?" is a sample whose docker listing failed: unknown, never 0. The
+lane=<lane> token is written inside one of the integration stage's
+parallel lanes (lib/lanes.sh), which interleave their lines.
 
 A chaos suite's window runs from its begin to its end. Any other suite's
-window runs from the latest preceding "end" of a non-chaos suite or
-"barrier" line up to its own end.
+window runs from the latest preceding "barrier" line or "end" of a
+non-chaos suite with the same lane tag (none, for a line written outside
+any lane, as on the sequential path) up to its own end.
+
+"begin stage3" and "end stage3" bracket the integration stage's lanes.
+--stage3 prints one line for that window: its start and end in UTC epoch
+seconds, the least and most foreign runs over the samples that know, how
+many samples did not, and the peak interval CPU stall. It prints nothing
+for a log with no stage 3 window.
 
 Usage:
   load-annotate.py <load-log> --threshold <pct> <failed-suite>...
-  load-annotate.py <load-log> --run
+  load-annotate.py <load-log> [--run] [--stage3]
 """
 
 from __future__ import annotations
@@ -47,10 +58,21 @@ class Sample:
     runs: int | None
 
 
+def lane_tag(parts: list[str]) -> str | None:
+    """The lane=<name> token's name among a line's fields, or None."""
+    for p in parts:
+        if p.startswith("lane="):
+            return p[len("lane="):]
+    return None
+
+
 def parse(path: str):
-    """Return (samples, events) from a load log; events keep file order."""
+    """Return (samples, events) from a load log; events keep file order.
+
+    Each event is (t, kind, suite or None, lane or None).
+    """
     samples: list[Sample] = []
-    events: list[tuple[float, str, str | None]] = []
+    events: list[tuple[float, str, str | None, str | None]] = []
     with open(path) as f:
         for line in f:
             parts = line.split()
@@ -71,9 +93,9 @@ def parse(path: str):
                     int(runs) if runs and runs.isdigit() else None,
                 ))
             elif kind == "barrier":
-                events.append((t, "barrier", None))
+                events.append((t, "barrier", None, lane_tag(parts[2:])))
             elif kind in ("begin", "end") and len(parts) >= 3:
-                events.append((t, kind, parts[2]))
+                events.append((t, kind, parts[2], lane_tag(parts[3:])))
     return samples, events
 
 
@@ -93,8 +115,11 @@ def window(name: str, events) -> tuple[float, float] | str:
     if len(idx) > 1:
         return "ambiguous window"
     end_i = idx[0]
+    lane = events[end_i][3]
     start = None
     for e in reversed(events[:end_i]):
+        if e[3] != lane:
+            continue
         if e[1] == "barrier" or (e[1] == "end" and not e[2].startswith("chaos-")):
             start = e[0]
             break
@@ -152,12 +177,38 @@ def run_line(samples) -> str:
     return f"host load: peak cpu stall {stall_txt}; peak foreign CI runs {runs_txt}"
 
 
+def stage3_line(samples, events) -> str | None:
+    """The integration stage's window and its load, or None without one."""
+    begins = [e[0] for e in events if e[1] == "begin" and e[2] == "stage3"]
+    if not begins:
+        return None
+    start = begins[-1]
+    ends = [e[0] for e in events if e[1] == "end" and e[2] == "stage3" and e[0] >= start]
+    if not ends:
+        return f"stage 3: start {start:.0f}, no end (the run stopped inside it)"
+    end = ends[0]
+    inside = [s for s in samples if start <= s.t <= end]
+    known = [s.runs for s in inside if s.runs is not None]
+    unknown = len(inside) - len(known)
+    runs_txt = (f"min {min(known)} max {max(known)}" if known else "unknown")
+    psi = [s for s in inside if s.psi is not None]
+    peaks = [
+        (b.psi - a.psi) / ((b.t - a.t) * 1e6) * 100
+        for a, b in zip(psi, psi[1:]) if b.t > a.t
+    ]
+    stall_txt = f"{max(peaks):.1f}%" if peaks else "unknown (no PSI samples)"
+    return (f"stage 3: start {start:.0f} end {end:.0f} UTC epoch ({end - start:.0f} s); "
+            f"foreign CI runs {runs_txt}, {unknown} of {len(inside)} samples unknown; "
+            f"peak cpu stall {stall_txt}")
+
+
 def main(argv: list[str]) -> int:
     """Entry point."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("log")
     ap.add_argument("--threshold", type=float)
     ap.add_argument("--run", action="store_true")
+    ap.add_argument("--stage3", action="store_true")
     ap.add_argument("suites", nargs="*")
     a = ap.parse_intermixed_args(argv)
     try:
@@ -167,9 +218,15 @@ def main(argv: list[str]) -> int:
             print(f"{name}: load unknown (load log unreadable: {exc.strerror})")
         if a.run:
             print("host load: unknown (load log unreadable)")
+        if a.stage3:
+            print("stage 3: load unknown (load log unreadable)")
         return 0
     if a.run:
         print(run_line(samples))
+    if a.stage3:
+        line = stage3_line(samples, events)
+        if line is not None:
+            print(line)
     if a.suites and a.threshold is None:
         ap.error("--threshold is required with suite names")
     for name in a.suites:
