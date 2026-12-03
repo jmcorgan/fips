@@ -273,12 +273,14 @@ refusal under side load is not read as FIPS failing to start. Its hermetic
 test, [`lib/docker-run-test.sh`](lib/docker-run-test.sh), runs in local CI's
 guards and in GitHub CI's ci-parity job. `lib/` also holds the hermetic tests
 of `ci-local.sh` itself, which run the same way:
-[`lib/ci-args-test.sh`](lib/ci-args-test.sh) for its options and
+[`lib/ci-args-test.sh`](lib/ci-args-test.sh) for its options,
 [`lib/ci-plan-test.sh`](lib/ci-plan-test.sh) for its plan check (Tiers,
-below). [`lib/tool-hint.sh`](lib/tool-hint.sh) provides `tool_hint`, which a
-local CI guard missing a tool (`dpkg`, `readelf`, `nft`, the python3 `yaml`
-module and others) calls to name the package that provides it on Debian and
-Ubuntu, Fedora and Arch; the guard still exits 2.
+below) and [`lib/ci-lanes-test.sh`](lib/ci-lanes-test.sh) for its
+integration lanes (below). [`lib/tool-hint.sh`](lib/tool-hint.sh)
+provides `tool_hint`, which a local CI guard missing a tool (`dpkg`,
+`readelf`, `nft`, the python3 `yaml` module and others) calls to name the
+package that provides it on Debian and Ubuntu, Fedora and Arch; the guard
+still exits 2.
 
 ## Running CI locally (`ci-local.sh`)
 
@@ -455,6 +457,60 @@ x86_64-unknown-linux-musl`, as GitHub's musl job does. A host without that
 Rust target or `musl-gcc` (the `musl-tools` package) skips it, prints why,
 and lists it under the summary as skipped; it is not counted against the
 plan.
+
+### The integration stage's lanes
+
+Without `--only` or `--rerun`, the integration stage (stage 3) runs its
+suites in lanes that run beside each other, from
+[`lib/lanes.sh`](lib/lanes.sh). Each lane is a function in `ci-local.sh`,
+`lane_<name>`, that runs its suites in their usual order:
+
+- `pkg` starts with the stage: openwrt-scripts, tarball-install,
+  dns-resolver, deb-install, rpm-budget and rpm-install. None of them needs
+  the test images or the build context, and the three that install the
+  package reuse the `.deb` the build stage made. A failed image build does
+  not stop them.
+- `lab` makes the integration build and the test images
+  (`build-integration`), then runs every other suite: the static
+  topologies, gateway, firewall, iface-binding, the NAT scenarios,
+  stun-faults, medium-change, veth-host, the chaos scenarios (still
+  `-j`/`PARALLEL_JOBS` at a time) and agreement-break, native-api and mdns.
+  A failed build stops this lane, and its own result is the red.
+
+The Tor suites, opt-in, run after every lane has ended. `--only` and
+`--rerun` run their one suite in sequence, as before.
+
+While the lanes run, the run log shows one line per step and per result:
+`[lane <lane>] begin <suite>` as a lane starts a suite, and
+`[lane <lane>] <result> PASS` or `FAIL` as it records one. Everything a lane
+prints goes to its own log, which is printed whole when the lane ends,
+between `=== lane <lane> (<s> s, exit <rc>) ===` and
+`=== end of lane <lane> ===`, and is printed by the teardown instead when the
+run is cancelled first. A lane that dies, ends without finishing, or cannot
+be started records `lane-<lane>` red, a result no plan lists, so the run
+cannot pass with a lane's suites missing, and so does `lanes-setup`,
+recorded when the stage cannot start its lanes at all. Under job control
+each lane leads a process group of its own; `bash` may print a job status
+line such as `Terminated` for one, which names the lane. Beside each lane
+runs a watchdog that stops it if `ci-local.sh` is killed without running its
+trap (below).
+
+The load sampler's window lines carry `lane=<lane>` inside a lane, so a
+failed suite's load annotation covers its own lane's window, and a sample
+whose `docker ps` failed reads `runs ?`, unknown, never 0
+([`lib/load-annotate.py`](lib/load-annotate.py)). The summary adds one line
+for the stage: its start and end in UTC epoch seconds, the least and most
+other CI runs over its samples with the number that could not tell, and its
+peak CPU stall.
+
+[`lib/ci-lanes-test.sh`](lib/ci-lanes-test.sh), one of the guards
+(`ci-lanes`), drives `lib/lanes.sh` with planted lanes: a lane that reds,
+dies or loses its results reds the run, a TERM (to the PID or the group) or
+INT leaves nothing of any lane alive, a lane's watchdog stops it when its
+parent is killed outright, before or during the teardown, and the backstop
+below kills what left the lane's tree and group.
+[`lib/ci-args-test.sh`](lib/ci-args-test.sh) reads how `ci-local.sh` calls
+it.
 
 ### The release build and the `.deb`
 
@@ -687,7 +743,8 @@ set empty with a green no-switch run. The judge is
 `agreement-break.sh --judge <dir>`, and
 [`lib/agreement-break-test.sh`](lib/agreement-break-test.sh) tests it on
 planted result directories. Local CI runs the lane as the `agreement-break`
-suite, after the chaos scenarios and skipped with them (`--skip-chaos`), at
+suite, in the `lab` integration lane after the chaos scenarios and skipped
+with them (`--skip-chaos`), at
 tier 2 and above, with its default switch and scenario; `ci-local.sh --only
 agreement-break` or `--rerun agreement-break` runs it alone. GitHub CI does
 not run it (`check-ci-parity.sh` lists it as local-only, with the reason): it
@@ -942,19 +999,56 @@ a banner saying it is not a full local CI verdict.
 
 ### Preemption-safety and exit codes
 
-`ci-local.sh` is safe to cancel mid-run. A signal trap tears down *every*
-compose project the run started (not just the current suite), bounded by a
-`timeout` so a stuck `compose down` cannot wedge the trap. Before that it
-stops every process the run started, with `tree_kill` from
-[`lib/proc-tree.sh`](lib/proc-tree.sh): TERM to every descendant, up to
-10 s, a second look for any child a suite's own TERM handler forked, then
-KILL. That reaches the parallel chaos children, the mutation lane and each
-test it runs, and GNU `timeout`, which moves into a process group of its
-own. The mutation lane runs in the background (`run_bg`) with the script
-waiting on it, so a TERM runs the trap at once; other stages, such as the
-unit tests and the builds, still run in the foreground, and a TERM to the
-script's PID waits for the current one to end. Exit codes distinguish a
-cancelled run from a failing one:
+`ci-local.sh` is safe to cancel mid-run. A signal trap first stops every
+process the run started: the integration lanes and their suites, chaos
+children, the mutation lane and each test it runs, the GNU `timeout`
+processes that leave the run's process group, and anything a suite's own
+TERM handler forks while it cleans up (`tree_kill` in
+[`lib/proc-tree.sh`](lib/proc-tree.sh): TERM, up to 10 s, then KILL). It
+then tears down *every* compose project the run started (not just the
+current suite), bounded by a `timeout` so a stuck `compose down` cannot
+wedge the trap. While the lanes run, `ci-local.sh` waits on them rather
+than running a command in the foreground, and the mutation lane runs in the
+background (`run_bg`) with the script waiting on it, so in both the trap
+runs as soon as the signal arrives. Other stages, such as the unit tests
+and the builds, still run in the foreground, and a TERM to the script's PID
+waits for the current one to end.
+
+The trap cannot run when `ci-local.sh` itself is killed outright: SIGKILL,
+an OOM kill, or a builder's stop that sends TERM and then KILL to the run's
+process group with little or no grace between them, which can also cut the
+teardown off once it has started. Each lane leads a process group of its
+own, so a kill of the run's process group does not reach the lanes. Each
+lane therefore has a watchdog ([`lib/lanes.sh`](lib/lanes.sh)) in a process
+group of its own, which notices within half a second that `ci-local.sh` is
+gone and stops the lane, its suites and their GNU `timeout` subtrees as the
+teardown would. The teardown leaves the watchdogs alone, so one still acts
+when the KILL lands while the teardown runs. The mutation lane's pool does
+the same for each test it runs ([`mutations/pool.sh`](mutations/pool.sh)):
+each job leads a process group of its own with a watchdog beside it, from
+the same `tree_watchdog` in [`lib/proc-tree.sh`](lib/proc-tree.sh), which
+ignores TERM because the teardown cannot tell it from the jobs. Before, a
+job died of the KILL and left its GNU `timeout` running the test to the
+end.
+
+What no watchdog reaches is a process that left the run's process group
+outside the lanes (the GNU `timeout` around the `.deb` build) or one that
+left both a lane's tree and its group: a daemon a suite starts, or a GNU
+`timeout` inside a lane, with whatever its suite's TERM handler forks, when
+the KILL lands after the teardown's TERM has already ended the lane's shell.
+For those the backstop is
+`ci-cleanup.sh --run-id <id> --processes`, which kills every process whose
+environment carries `FIPS_CI_RUN_ID=<id>`, other than its caller and the
+caller's ancestors; `ci-local.sh` starts again once with the variable in its
+environment if it was not there, so a forked lane carries it too. It refuses
+while the run's live marker in `/run/fips-ci` names a live process, and does
+no docker work. A builder can run it after killing a run. It belongs before
+that run's docker reap, the order `ci-local.sh`'s own teardown keeps, so
+nothing still running recreates what the reap removed. It kills by
+environment alone, so whatever calls it must not let a process it wants kept,
+such as the one writing the run's log, carry the run's id.
+
+Exit codes distinguish a cancelled run from a failing one:
 
 | Code | Meaning |
 | ---- | ------- |

@@ -447,6 +447,7 @@ STEPS = {
         "Check the glibc floor check against its cases": "glibc-floor",
         "Check ci-local.sh's argument handling": "ci-args",
         "Check ci-local.sh's plan check against planted results": "ci-plan",
+        "Check ci-local.sh's integration lanes against planted lanes": "ci-lanes",
         "Check the parity check against planted divergences": "ci-parity-test",
         "Check the firewall suite's table check against its cases": "fw-table",
         "Check the chaos veth host-command bound against its cases": "veth-host",
@@ -604,6 +605,8 @@ CMDS = {
     ("ci-parity", "Check ci-local.sh's argument handling"): ["testing/lib/ci-args-test.sh"],
     ("ci-parity", "Check ci-local.sh's plan check against planted results"):
         ["testing/lib/ci-plan-test.sh"],
+    ("ci-parity", "Check ci-local.sh's integration lanes against planted lanes"):
+        ["testing/lib/ci-lanes-test.sh"],
     ("ci-parity", "Check the parity check against planted divergences"):
         ["testing/lib/ci-parity-test.sh"],
     ("ci-parity", "Check the firewall suite's table check against its cases"):

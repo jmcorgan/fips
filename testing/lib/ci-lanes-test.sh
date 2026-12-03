@@ -1,0 +1,672 @@
+#!/bin/bash
+# Tests for the integration stage's parallel lanes (lanes.sh) and the
+# process-tree teardown under them (proc-tree.sh), driving the shipped
+# functions with planted lane bodies. Each run case starts this script again
+# as a stand-in for ci-local.sh (--parent), which sources both libraries and
+# installs ci-local.sh's trap shape: TERM and INT run the teardown and exit
+# 143 or 130, EXIT runs it and keeps the status.
+#
+#   (a) a lane that records a red reds the run and names the suite; a chaos
+#       child's green then the lane's red for one result ends red (last wins)
+#   (b) a lane killed with KILL mid-run records lane-<name> red, and its log
+#       is still printed
+#   (c) a lane that exits 0 without finishing records lane-<name> red
+#   (d) TERM to the parent's PID, TERM to its process group, TERM while
+#       lanes_run waits on the prep lane, and INT: no descendant left, no
+#       grandchild's marker written (one under a direct `timeout`, one under
+#       a `timeout` in a nested subshell), each lane log printed once, and
+#       the image lanes never started when prep was cut short
+#   (d2) as (d), TERM to the PID, with a suite whose TERM handler forks a
+#       child that would write a marker after the teardown's grace; and
+#       (d2t) the same suite run under GNU timeout, as deb-install and
+#       rpm-install are, whose process group is not the lane's. In (d) and
+#       (d2) only the lanes' watchdogs may be left when the teardown
+#       returns, so the teardown is shown to stop everything without them;
+#       (d2b) a suite under GNU timeout whose TERM handler backgrounds its
+#       cleanup child and exits, so the child is in the timeout's process
+#       group and no longer below anything the teardown walks from
+#   (k) TERM to the parent's PID while it runs a long child through run_bg
+#       before any lane has started, as ci-local.sh runs the mutation lane:
+#       the teardown, with no lanes to name, still stops the child and the
+#       GNU timeout under it
+#   (k2) lanes that cannot start (no temporary directory) each record
+#       lane-<name> red, and (k3) a prep lane that cannot start records
+#       lane-prep red and starts no image lane; neither prints "no such job"
+#   (e) a lane that ends while ci-local.sh's run_chaos_set, read out of it,
+#       throttles three jobs at width 2: two at most run at once, the lane's
+#       status is still collected, and stderr has no "no such job" line
+#   (f) load-annotate.py: interleaved lanes' windows each start at their own
+#       lane's previous mark; an untagged log gives the sequential windows;
+#       the stage 3 line, with a "runs ?" sample counted unknown, not 0
+#   (f2) ci-local.sh's foreign_runs, read out of it: ? when docker ps fails,
+#       the count of other runs when it lists them
+#   (g) the parent killed by process group with no trap, as the internal
+#       builder stops a run: the lanes' watchdogs stop the lane and the GNU
+#       timeout under it; a daemon the lane started, which left its tree and
+#       group, outlives that, and ci-cleanup.sh --processes refuses while the
+#       run's live marker names a live PID, then kills it in one pass. The
+#       stand-in parent is exec'd with the run id, so this case cannot tell
+#       whether ci-local.sh restarts to carry it; ci-args-test.sh pins that
+#   (g2) the builder's stop landing while the parent's trap runs: TERM to its
+#       process group, then KILL once a suite's TERM handler has forked its
+#       late child; the watchdog, which the teardown leaves alone, stops the
+#       child the cut-off teardown would have
+#   (h) a green run whose EXIT trap runs the teardown after the lanes were
+#       collected prints each lane log exactly once
+#   (i) lane_step writes "[lane <lane>] begin <label>" to the run log before
+#       the step's own output and its result
+#   (j) lanes_run given a lane with no function, or arguments without the
+#       two --, records lanes-setup red and starts nothing
+#
+# Run:
+#   ./ci-lanes-test.sh
+# Exits 0 only if every case passes; 1 if any fails; 2 if a function it tests
+# cannot be found, which is not a pass. Linux, bash 5.1 or later, and
+# util-linux setsid. About 20 s. On exit it kills any stand-in process a
+# failed case left running.
+
+# The planted lane bodies and stand-ins are called by lanes_run, by a lane,
+# or by code read out of ci-local.sh, never by name here.
+# shellcheck disable=SC2329
+
+set -u
+
+LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CI_LOCAL="$LIB_DIR/../ci-local.sh"
+CLEANUP="$LIB_DIR/../ci-cleanup.sh"
+ANNOTATE="$LIB_DIR/load-annotate.py"
+SELF="$LIB_DIR/ci-lanes-test.sh"
+
+# shellcheck source=SCRIPTDIR/proc-tree.sh
+. "$LIB_DIR/proc-tree.sh"
+# shellcheck source=SCRIPTDIR/lanes.sh
+. "$LIB_DIR/lanes.sh"
+
+for fn in tree_kill env_sweep lanes_wait_any start_lane lane_step replay_result \
+        lane_collect wait_lanes lanes_run lanes_teardown; do
+    if ! declare -F "$fn" >/dev/null; then
+        echo "ci-lanes-test: $fn() not found in lanes.sh or proc-tree.sh; nothing was tested" >&2
+        exit 2
+    fi
+done
+
+# ── The stand-in parent (--parent <case> <work-dir>) ───────────────────────
+if [[ "${1:-}" == --parent ]]; then
+    CASE="$2"
+    W="$3"
+    declare -A RESULTS=()
+    OVERALL=0
+    record() {
+        local name="$1" rc="$2"
+        RESULTS["$name"]=$rc
+        if [[ $rc -ne 0 ]]; then
+            OVERALL=1
+            echo "FAIL $name"
+        else
+            echo "PASS $name"
+        fi
+    }
+    # survivors: the PIDs of this case still alive, other than this shell and
+    # the lanes' watchdogs, each of which leads a process group of its own
+    # that its sleep and ps children share. Reads /proc only, so it forks
+    # nothing that it would then find.
+    survivors() {
+        local d p var stat
+        local -a f
+        local -A wd=()
+        for p in "${LANE_WD[@]}"; do wd[$p]=1; done
+        for d in /proc/[0-9]*; do
+            p="${d#/proc/}"
+            [[ "$p" == "$$" ]] && continue
+            while IFS= read -r -d '' var; do
+                [[ "$var" == "CI_LANES_TEST_TAG=$W" ]] || continue
+                read -r stat 2>/dev/null <"$d/stat" || break
+                read -r -a f <<<"${stat##*) }"
+                [[ "${f[0]}" == Z || -n "${wd[${f[2]}]:-}" ]] || echo "$p"
+                break
+            done 2>/dev/null <"$d/environ"
+        done
+    }
+    on_signal() {
+        trap '' TERM INT EXIT
+        echo "trap $1" >>"$W/trap"
+        # shellcheck disable=SC2119  # no -x: this parent has no sampler
+        lanes_teardown
+        # What the teardown itself left: the watchdogs act only once this
+        # shell has gone, and ci-local.sh's docker cleanup runs before that.
+        survivors >"$W/after-teardown"
+        if [[ "$1" == TERM ]]; then exit 143; else exit 130; fi
+    }
+    on_exit() {
+        local code=$?
+        trap '' TERM INT EXIT
+        # shellcheck disable=SC2119
+        lanes_teardown
+        exit "$code"
+    }
+    trap 'on_signal TERM' TERM
+    trap 'on_signal INT' INT
+    trap on_exit EXIT
+    echo "$$" >"$W/parent.pid"
+
+    # A suite that starts two grandchildren, each writing a marker after 5 s:
+    # one under a timeout in a nested subshell, one under a direct timeout.
+    hold_suite() {
+        ( timeout 300 sh -c "sleep 5; touch '$W/marker.$1.nested'" ) &
+        touch "$W/ready.$1"
+        timeout 300 sh -c "sleep 5; touch '$W/marker.$1.direct'"
+        wait
+        record "$1" 0
+    }
+    lane_hold() { lane_step hold hold_suite hold; }
+    lane_idle() { lane_step idle sleep 30; record idle 0; }
+    lane_after() { touch "$W/marker.after-ran"; record after 0; }
+    prep_hold() { hold_suite prep; }
+    # A suite that, like medium-change's and the NAT lab's, traps TERM and
+    # cleans up in a child it forks from the handler.
+    trapper_suite() {
+        bash -c "trap 'touch $W/handler.ran; sh -c \"sleep 4; touch $W/marker.late\"; exit 0' TERM
+            touch '$W/ready.trapper'
+            while :; do sleep 0.2; done"
+        record trapper 0
+    }
+    lane_trapper() { lane_step trapper trapper_suite; }
+    lane_trappert() {
+        lane_step trappert timeout 300 bash -c "trap 'sh -c \"sleep 4; touch $W/marker.late\"; exit 0' TERM
+            touch '$W/ready.trappert'
+            while :; do sleep 0.2; done"
+    }
+    lane_trapbg() {
+        lane_step trapbg timeout 300 bash -c "trap '( sleep 4; touch $W/marker.late ) & exit 0' TERM
+            touch '$W/ready.trapbg'
+            while :; do sleep 0.2; done"
+    }
+    lane_red() {
+        lane_step s1 record s1 0
+        lane_step s2 record s2 1
+    }
+    lane_pair() {
+        ( record p 0 )
+        record p 1
+    }
+    lane_victim() {
+        echo "$BASHPID" >"$W/victim.pid"
+        echo "victim running"
+        touch "$W/ready.victim"
+        sleep 30
+        record victim 0
+    }
+    lane_nodone() { record nodone-before 0; exit 0; }
+    lane_one() { lane_step one record one 0; }
+    lane_two() { lane_step two record two 0; }
+    lane_three() { lane_step three record three 0; }
+    step_fn() { echo "step output"; record stepped 0; }
+    lane_steps() { lane_step lbl step_fn; }
+    # A step under GNU timeout, whose process group is not the lane's, after
+    # a daemon that leaves both the lane's tree and its group.
+    lane_gsweep() {
+        lane_step g0 setsid -f sh -c "echo \$\$ >'$W/daemon.pid'; sleep 6; touch '$W/marker.daemon'"
+        lane_step g1 timeout 300 sh -c "touch '$W/ready.gsweep'; sleep 5; touch '$W/marker.g1'"
+        lane_step g2 sh -c "sleep 1; touch '$W/marker.g2'"
+    }
+
+    case "$CASE" in
+        a) lanes_run red -- -- pair ;;
+        b) lanes_run victim -- -- ;;
+        c) lanes_run nodone -- -- ;;
+        d-*) lanes_run hold -- -- idle ;;
+        d3) lanes_run -- prep_hold -- after ;;
+        d2) lanes_run trapper -- -- ;;
+        d2t) lanes_run trappert -- -- ;;
+        d2b) lanes_run trapbg -- -- ;;
+        g) lanes_run gsweep -- -- ;;
+        g2) lanes_run trapper -- -- ;;
+        h) lanes_run one two -- -- three ;;
+        i) lanes_run steps -- -- ;;
+        j) lanes_run one nosuch -- -- ;;
+        j2) lanes_run one ;;
+        k) run_bg hold_suite nolanes ;;
+        k2) lanes_run one -- -- two ;;
+        k3) lanes_run -- prep_hold -- after ;;
+        *) echo "unknown case $CASE" >&2; exit 2 ;;
+    esac
+    for name in "${!RESULTS[@]}"; do
+        echo "RESULT $name ${RESULTS[$name]}"
+    done
+    echo "OVERALL $OVERALL"
+    exit "$OVERALL"
+fi
+
+# ── The test ───────────────────────────────────────────────────────────────
+
+FAILURES=0
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ci-lanes-test.XXXXXX")"
+
+# On exit, kill whatever a stand-in parent left running (its environment
+# carries CI_LANES_TEST_TAG under $ROOT), then remove $ROOT.
+cleanup() {
+    local d var
+    for d in /proc/[0-9]*; do
+        while IFS= read -r -d '' var; do
+            if [[ "$var" == "CI_LANES_TEST_TAG=$ROOT/"* ]]; then
+                kill -KILL "${d#/proc/}" 2>/dev/null
+                break
+            fi
+        done 2>/dev/null <"$d/environ"
+    done
+    rm -rf "$ROOT"
+}
+trap cleanup EXIT
+
+# Record a single assertion result.
+check() {
+    local name="$1" ok="$2" detail="${3:-}"
+    if [ "$ok" -eq 0 ]; then
+        echo "PASS  $name${detail:+  ($detail)}"
+    else
+        echo "FAIL  $name${detail:+  ($detail)}"
+        FAILURES=$((FAILURES + 1))
+    fi
+    return 0
+}
+
+# ok_if <command...>: 0 when the command succeeds, 1 otherwise, for check.
+ok_if() { if "$@"; then echo 0; else echo 1; fi; }
+
+# tagged <tag>: PIDs whose environment carries CI_LANES_TEST_TAG=<tag>. Every
+# process a stand-in parent starts carries it, lanes included, since the
+# parent is exec'd with it.
+tagged() {
+    local d p var
+    for d in /proc/[0-9]*; do
+        p="${d#/proc/}"
+        while IFS= read -r -d '' var; do
+            if [[ "$var" == "CI_LANES_TEST_TAG=$1" ]]; then
+                echo "$p"
+                break
+            fi
+        done 2>/dev/null <"$d/environ"
+    done
+}
+
+# start_parent <case> [env...]: start a stand-in parent in its own process
+# group with job control, so it can trap INT; sets PARENTS[<case>] and W.
+# INT is reset to its default first: the internal builder starts each run as
+# an asynchronous command of a non-interactive shell, so the whole run
+# inherits INT ignored, and bash cannot trap a signal ignored on entry.
+declare -A PARENTS=()
+start_parent() {
+    local c="$1"
+    shift
+    W="$ROOT/$c"
+    mkdir -p "$W"
+    set -m
+    env --default-signal=INT CI_LANES_TEST_TAG="$W" "$@" bash "$SELF" --parent "$c" "$W" >"$W/out" 2>"$W/err" &
+    PARENTS[$c]=$!
+    set +m
+}
+
+# await <file>...: wait up to 10 s for every file to exist.
+await() {
+    local f end=$(( SECONDS + 10 ))
+    for f in "$@"; do
+        while [[ ! -e "$f" ]] && (( SECONDS < end )); do sleep 0.05; done
+        [[ -e "$f" ]] || return 1
+    done
+    return 0
+}
+
+# case_status <case>: wait for that case's parent and return its exit status.
+case_status() {
+    wait "${PARENTS[$1]}" 2>/dev/null
+}
+
+result_of() { sed -n "s/^RESULT $2 //p" "$ROOT/$1/out"; }
+lane_logs() { grep -c "^=== lane $2 (" "$ROOT/$1/out"; }
+
+# ── Signal cases first: they run beside each other, and each needs a few
+#    seconds of quiet afterwards to show no marker is written. ──────────────
+
+start_parent d-pid
+start_parent d-group
+start_parent d3
+start_parent d-int
+start_parent d2 TREE_KILL_GRACE=2
+start_parent d2t TREE_KILL_GRACE=2
+start_parent d2b TREE_KILL_GRACE=2
+start_parent k
+start_parent g FIPS_CI_RUN_ID=lanes-test-g-$$
+start_parent g2 TREE_KILL_GRACE=2
+for c in d-pid d-group d-int; do
+    await "$ROOT/$c/ready.hold" || check "$c: the lane started" 1
+done
+await "$ROOT/d3/ready.prep" || check "d3: the prep lane started" 1
+await "$ROOT/d2/ready.trapper" || check "d2: the lane started" 1
+await "$ROOT/d2t/ready.trappert" || check "d2t: the lane started" 1
+await "$ROOT/d2b/ready.trapbg" || check "d2b: the lane started" 1
+await "$ROOT/k/ready.nolanes" || check "k: the child started" 1
+await "$ROOT/g/ready.gsweep" "$ROOT/g/daemon.pid" || check "g: the lane started" 1
+await "$ROOT/g2/ready.trapper" || check "g2: the lane started" 1
+sleep 0.3
+kill -TERM "${PARENTS[d-pid]}"
+kill -TERM -- "-${PARENTS[d-group]}"
+kill -TERM "${PARENTS[d3]}"
+kill -INT "${PARENTS[d-int]}"
+kill -TERM "${PARENTS[d2]}"
+kill -TERM "${PARENTS[d2t]}"
+kill -TERM "${PARENTS[d2b]}"
+kill -TERM "${PARENTS[k]}"
+# (g2): the builder's stop, cut to land while the parent's teardown runs.
+# Each KILLed parent is waited for at once, so bash prints no job status
+# line for it.
+kill -TERM -- "-${PARENTS[g2]}"
+await "$ROOT/g2/handler.ran" || check "g2: the suite's TERM handler ran" 1
+sleep 0.2
+kill -KILL -- "-${PARENTS[g2]}"
+g2_rc=0
+case_status g2 || g2_rc=$?
+kill -KILL -- "-${PARENTS[g]}"
+
+# (g): the parent is gone without its trap. Its lane leads a group of its
+# own, so only the lane's watchdog can stop it.
+case_status g
+G_ID="lanes-test-g-$$"
+daemon="$(cat "$ROOT/g/daemon.pid" 2>/dev/null)"
+# not_daemon <tag>: the tagged PIDs other than the daemon and its sleep.
+not_daemon() {
+    tagged "$1" | grep -vxF -e "${daemon:-none}" -e "$(tree_snapshot "${daemon:-0}")"
+}
+end=$(( SECONDS + 5 ))
+while [[ -n "$(not_daemon "$ROOT/g")" ]] && (( SECONDS < end )); do sleep 0.1; done
+g_left="$(not_daemon "$ROOT/g" | tr '\n' ' ')"
+check "g: the watchdog stops the lane once its parent is killed by group" \
+    "$([ -z "$g_left" ] && echo 0 || echo 1)" "${g_left:-none} left"
+check "g: the daemon, outside the lane's tree and group, outlives the watchdog" \
+    "$([ -n "$daemon" ] && _proc_alive "$daemon" && echo 0 || echo 1)" "daemon ${daemon:-none}"
+mkdir -p "$ROOT/live"
+echo "$$" >"$ROOT/live/$G_ID.live"
+rc=0
+FIPS_CI_LIVE_DIR="$ROOT/live" bash "$CLEANUP" --run-id "$G_ID" --processes \
+    >"$ROOT/g/sweep-refused" 2>&1 || rc=$?
+check "g: --processes refuses while the live marker's PID is alive" \
+    "$([ "$rc" -eq 1 ] && [ "$(tagged "$ROOT/g" | wc -l)" -gt 0 ] && echo 0 || echo 1)" "rc=$rc"
+rm -f "$ROOT/live/$G_ID.live"
+rc=0
+# One pass, which must be enough for a process exec'd with the run id.
+ENV_SWEEP_PASSES=1 FIPS_CI_LIVE_DIR="$ROOT/live" bash "$CLEANUP" --run-id "$G_ID" --processes \
+    >"$ROOT/g/sweep" 2>&1 || rc=$?
+end=$(( SECONDS + 2 ))
+while [[ -n "$(tagged "$ROOT/g")" ]] && (( SECONDS < end )); do sleep 0.1; done
+check "g: --processes exits 0, reports what it killed, and the daemon is gone" \
+    "$([ "$rc" -eq 0 ] && grep -q '^env_sweep: killed [1-9]' "$ROOT/g/sweep" \
+        && [ -z "$(tagged "$ROOT/g")" ] && echo 0 || echo 1)" \
+    "rc=$rc: $(head -n 1 "$ROOT/g/sweep")"
+rc=0
+bash "$CLEANUP" --processes >/dev/null 2>&1 || rc=$?
+check "g: --processes without --run-id exits 2" "$([ "$rc" -eq 2 ] && echo 0 || echo 1)" "rc=$rc"
+
+for c in d-pid d-group d3 d2 d2t d2b k; do
+    rc=0
+    case_status "$c" || rc=$?
+    check "$c: the parent exits 143" "$([ "$rc" -eq 143 ] && echo 0 || echo 1)" "rc=$rc"
+done
+rc=0
+case_status d-int || rc=$?
+check "d-int: the parent exits 130" "$([ "$rc" -eq 130 ] && echo 0 || echo 1)" "rc=$rc"
+
+check "g2: the parent was killed during its teardown" \
+    "$([ "$g2_rc" -eq 137 ] && grep -q '^trap TERM' "$ROOT/g2/trap" && echo 0 || echo 1)" "rc=$g2_rc"
+
+# Past every marker's delay: 5 s from the start, 4 s from d2's and g2's
+# TERM, and 6 s for g's daemon.
+sleep 6.5
+for c in d-pid d-group d3 d-int d2 d2t d2b k g g2; do
+    left="$(tagged "$ROOT/$c" | tr '\n' ' ')"
+    check "$c: no descendant left" "$([ -z "$left" ] && echo 0 || echo 1)" "${left:-none}"
+    markers="$(find "$ROOT/$c" -maxdepth 1 -name 'marker.*' -printf '%f ')"
+    check "$c: no marker written" "$([ -z "$markers" ] && echo 0 || echo 1)" "${markers:-none}"
+done
+for c in d-pid d-group d3 d-int d2 d2t d2b k; do
+    left="$(tr '\n' ' ' <"$ROOT/$c/after-teardown" 2>/dev/null || echo "no record")"
+    check "$c: nothing but the watchdogs is left when the teardown returns" \
+        "$([ -f "$ROOT/$c/after-teardown" ] && [ -z "$left" ] && echo 0 || echo 1)" "${left:-none}"
+done
+for c in d-pid d-group d-int; do
+    check "$c: the trap ran" "$(ok_if grep -q '^trap ' "$ROOT/$c/trap")"
+    for l in hold idle; do
+        n=$(lane_logs "$c" "$l")
+        check "$c: lane $l's log printed once" "$([ "$n" -eq 1 ] && echo 0 || echo 1)" "$n"
+    done
+done
+n=$(lane_logs d3 prep)
+check "d3: the prep lane's log printed once" "$([ "$n" -eq 1 ] && echo 0 || echo 1)" "$n"
+check "d3: the image lane was never started" \
+    "$([ "$(lane_logs d3 after)" -eq 0 ] && echo 0 || echo 1)"
+n=$(lane_logs d2 trapper)
+check "d2: the lane's log printed once" "$([ "$n" -eq 1 ] && echo 0 || echo 1)" "$n"
+
+# ── Results ────────────────────────────────────────────────────────────────
+
+start_parent a
+rc=0; case_status a || rc=$?
+check "a: a lane's red fails the run" \
+    "$([ "$rc" -eq 1 ] && grep -qx 'OVERALL 1' "$ROOT/a/out" && echo 0 || echo 1)" "rc=$rc"
+check "a: the red suite is named red, the green one green" \
+    "$([ "$(result_of a s2)" = 1 ] && [ "$(result_of a s1)" = 0 ] && echo 0 || echo 1)" \
+    "s2=$(result_of a s2) s1=$(result_of a s1)"
+check "a: a child's green then the lane's red for one result is red" \
+    "$([ "$(result_of a p)" = 1 ] && echo 0 || echo 1)" "p=$(result_of a p)"
+check "a: no lane is recorded lost" \
+    "$(grep -q '^RESULT lane-' "$ROOT/a/out" && echo 1 || echo 0)"
+
+start_parent b
+await "$ROOT/b/ready.victim" "$ROOT/b/victim.pid" || check "b: the lane started" 1
+kill -KILL -- "-$(cat "$ROOT/b/victim.pid")"
+rc=0; case_status b || rc=$?
+check "b: a lane killed mid-run records lane-victim red" \
+    "$([ "$(result_of b lane-victim)" = 1 ] && [ "$rc" -eq 1 ] && echo 0 || echo 1)" \
+    "lane-victim=$(result_of b lane-victim) rc=$rc"
+check "b: the killed lane's log is printed" \
+    "$([ "$(lane_logs b victim)" -eq 1 ] && grep -qx 'victim running' "$ROOT/b/out" && echo 0 || echo 1)"
+
+start_parent c
+rc=0; case_status c || rc=$?
+check "c: a lane that exits 0 without finishing records lane-nodone red" \
+    "$([ "$(result_of c lane-nodone)" = 1 ] && [ "$rc" -eq 1 ] && echo 0 || echo 1)" \
+    "lane-nodone=$(result_of c lane-nodone) rc=$rc"
+
+start_parent h
+rc=0; case_status h || rc=$?
+check "h: a green run exits 0" "$([ "$rc" -eq 0 ] && echo 0 || echo 1)" "rc=$rc"
+for l in one two three; do
+    n=$(lane_logs h "$l")
+    check "h: lane $l's log printed exactly once" "$([ "$n" -eq 1 ] && echo 0 || echo 1)" "$n"
+done
+
+start_parent j
+rc=0; case_status j || rc=$?
+check "j: a lane with no function reds the run and starts nothing" \
+    "$([ "$rc" -eq 1 ] && [ "$(result_of j lanes-setup)" = 1 ] && [ "$(lane_logs j one)" -eq 0 ] \
+        && grep -q 'lanes_run: no function lane_nosuch' "$ROOT/j/err" && echo 0 || echo 1)" \
+    "rc=$rc lanes-setup=$(result_of j lanes-setup)"
+start_parent j2
+rc=0; case_status j2 || rc=$?
+check "j2: lanes_run without its two -- reds the run" \
+    "$([ "$rc" -eq 1 ] && [ "$(result_of j2 lanes-setup)" = 1 ] && echo 0 || echo 1)" \
+    "rc=$rc lanes-setup=$(result_of j2 lanes-setup)"
+
+# A temporary directory that does not exist, so start_lane cannot make
+# LANE_DIR and no lane starts.
+for c in k2 k3; do
+    start_parent "$c" TMPDIR="$ROOT/$c/no-such-dir"
+done
+rc=0; case_status k2 || rc=$?
+check "k2: each lane that cannot start records lane-<name> red" \
+    "$([ "$rc" -eq 1 ] && [ "$(result_of k2 lane-one)" = 1 ] && [ "$(result_of k2 lane-two)" = 1 ] \
+        && echo 0 || echo 1)" \
+    "rc=$rc lane-one=$(result_of k2 lane-one) lane-two=$(result_of k2 lane-two)"
+rc=0; case_status k3 || rc=$?
+check "k3: a prep lane that cannot start records lane-prep red and starts no image lane" \
+    "$([ "$rc" -eq 1 ] && [ "$(result_of k3 lane-prep)" = 1 ] && [ -z "$(result_of k3 lane-after)" ] \
+        && [ ! -e "$ROOT/k3/marker.after-ran" ] && echo 0 || echo 1)" \
+    "rc=$rc lane-prep=$(result_of k3 lane-prep) lane-after=$(result_of k3 lane-after)"
+for c in k2 k3; do
+    check "$c: stderr has no \"no such job\" line" \
+        "$(grep -q 'no such job' "$ROOT/$c/err" && echo 1 || echo 0)" "$(grep -c 'no such job' "$ROOT/$c/err") line(s)"
+done
+
+start_parent i
+rc=0; case_status i || rc=$?
+begin_at=$(grep -n -m1 -x '\[lane steps\] begin lbl' "$ROOT/i/out" | cut -d: -f1)
+output_at=$(grep -n -m1 -x 'step output' "$ROOT/i/out" | cut -d: -f1)
+pass_at=$(grep -n -m1 -x '\[lane steps\] stepped PASS' "$ROOT/i/out" | cut -d: -f1)
+check "i: lane_step's begin line comes before the step's output and its result" \
+    "$([ -n "$begin_at" ] && [ -n "$output_at" ] && [ -n "$pass_at" ] \
+        && [ "$begin_at" -lt "$output_at" ] && [ "$begin_at" -lt "$pass_at" ] && echo 0 || echo 1)" \
+    "begin ${begin_at:-none}, output ${output_at:-none}, result ${pass_at:-none}"
+
+# ── (e) The chaos throttle beside a lane ───────────────────────────────────
+
+chaos_set="$(awk '/^run_chaos_set\(\) \{/,/^}/' "$CI_LOCAL")"
+if ! grep -q '^run_chaos_set() {' <<<"$chaos_set"; then
+    echo "ci-lanes-test: run_chaos_set() not found in $CI_LOCAL; nothing was tested" >&2
+    exit 2
+fi
+E="$ROOT/e"
+mkdir -p "$E/running"
+(
+    declare -A RESULTS=()
+    OVERALL=0
+    # shellcheck disable=SC2034  # read by run_chaos_set, read out of ci-local.sh
+    PARALLEL_JOBS=2
+    info() { :; }
+    load_mark() { :; }
+    record() { RESULTS["$1"]=$2; [[ "$2" -eq 0 ]] || OVERALL=1; }
+    run_chaos() {
+        local n
+        touch "$E/running/$1"
+        n=$(find "$E/running" -type f | wc -l)
+        echo "$n" >>"$E/peaks"
+        sleep 1
+        rm -f "$E/running/$1"
+        return 0
+    }
+    lane_quick() { sleep 0.3; record quick 0; }
+    eval "$chaos_set"
+    start_lane quick lane_quick
+    run_chaos_set "j1 x" "j2 x" "j3 x"
+    lane_collect quick >/dev/null
+    echo "peak $(sort -n "$E/peaks" | tail -n 1)"
+    echo "lane-rc ${LANE_RC[quick]:-none}"
+    for n in j1 j2 j3 quick lane-quick; do echo "result $n ${RESULTS[chaos-$n]:-${RESULTS[$n]:-none}}"; done
+    rm -rf "$LANE_DIR"
+) >"$E/out" 2>"$E/err"
+peak=$(sed -n 's/^peak //p' "$E/out")
+check "e: at width 2 no more than two jobs run at once beside a lane" \
+    "$([ "${peak:-9}" -le 2 ] && echo 0 || echo 1)" "peak ${peak:-none}"
+check "e: the lane's status is still collected" \
+    "$(grep -qx 'lane-rc 0' "$E/out" && grep -qx 'result quick 0' "$E/out" \
+        && grep -qx 'result lane-quick none' "$E/out" && echo 0 || echo 1)"
+check "e: every job's result is recorded" \
+    "$([ "$(grep -cE '^result j[123] 0$' "$E/out")" -eq 3 ] && echo 0 || echo 1)"
+check "e: stderr has no \"no such job\" line" \
+    "$(grep -q 'no such job' "$E/err" && echo 1 || echo 0)" "$(grep -c 'no such job' "$E/err") line(s)"
+
+# ── (f) load-annotate ──────────────────────────────────────────────────────
+
+F="$ROOT/f"
+mkdir -p "$F"
+# samples <from> <to>: a psi sample every 5 s, 0.1 s of stall per second.
+samples() {
+    local t
+    for (( t = $1; t <= $2; t += 5 )); do
+        echo "$t psi $(( (t - 100) * 100000 )) runs ${RUNS:-0} load1 0.1"
+    done
+}
+{
+    echo "100 barrier"
+    samples 100 105
+    echo "108 begin stage3"
+    echo "110 barrier lane=a"
+    echo "110 barrier lane=b"
+    RUNS=1 samples 110 115
+    echo "118 psi 1800000 runs ? load1 0.1"
+    echo "130 end a1 lane=a"
+    RUNS=2 samples 120 135
+    echo "140 end b1 lane=b"
+    echo "141 begin chaos-x lane=a"
+    echo "149 end chaos-x lane=a"
+    echo "150 end a2 lane=a"
+    RUNS=1 samples 140 165
+    echo "170 end b2 lane=b"
+    echo "171 barrier"
+    echo "178 end tor-socks5"
+    echo "180 end stage3"
+    samples 185 190
+} | sort -s -n -k1,1 >"$F/lanes.log"
+annot() { python3 "$ANNOTATE" "$1" --threshold 15 "$2" | sed -n 's/.* over \([0-9]*\)s.*/\1/p'; }
+check "f: a lane's suite window starts at its lane's previous end" \
+    "$([ "$(annot "$F/lanes.log" a2)" = 20 ] && [ "$(annot "$F/lanes.log" b2)" = 30 ] && echo 0 || echo 1)" \
+    "a2 $(annot "$F/lanes.log" a2) s, b2 $(annot "$F/lanes.log" b2) s; want 20 and 30"
+check "f: a lane's first suite window starts at its lane's barrier" \
+    "$([ "$(annot "$F/lanes.log" a1)" = 20 ] && [ "$(annot "$F/lanes.log" b1)" = 30 ] && echo 0 || echo 1)" \
+    "a1 $(annot "$F/lanes.log" a1) s, b1 $(annot "$F/lanes.log" b1) s; want 20 and 30"
+check "f: a chaos window inside a lane is its begin to its end" \
+    "$([ "$(annot "$F/lanes.log" chaos-x)" = 8 ] && echo 0 || echo 1)" "$(annot "$F/lanes.log" chaos-x) s"
+check "f: an untagged suite after the lanes starts at the untagged barrier" \
+    "$([ "$(annot "$F/lanes.log" tor-socks5)" = 7 ] && echo 0 || echo 1)" "$(annot "$F/lanes.log" tor-socks5) s"
+{
+    echo "100 barrier"
+    samples 100 160
+    echo "120 end s1"
+    echo "125 begin chaos-y"
+    echo "135 end chaos-y"
+    echo "150 end s2"
+} | sort -s -n -k1,1 >"$F/seq.log"
+check "f: an untagged sequential log keeps today's windows" \
+    "$([ "$(annot "$F/seq.log" s1)" = 20 ] && [ "$(annot "$F/seq.log" s2)" = 30 ] \
+        && [ "$(annot "$F/seq.log" chaos-y)" = 10 ] && echo 0 || echo 1)" \
+    "s1 $(annot "$F/seq.log" s1) s, s2 $(annot "$F/seq.log" s2) s, chaos-y $(annot "$F/seq.log" chaos-y) s"
+s3="$(python3 "$ANNOTATE" "$F/lanes.log" --stage3)"
+check "f: the stage 3 line gives the window, the runs and the unknown sample" \
+    "$(grep -qF 'stage 3: start 108 end 180 UTC epoch (72 s); foreign CI runs min 1 max 2, 1 of ' <<<"$s3" && echo 0 || echo 1)" \
+    "$s3"
+check "f: no stage 3 line for a log without the stage" \
+    "$([ -z "$(python3 "$ANNOTATE" "$F/seq.log" --stage3)" ] && echo 0 || echo 1)"
+
+# ── (f2) foreign_runs ──────────────────────────────────────────────────────
+
+fr="$(awk '/^foreign_runs\(\) \{/,/^}/' "$CI_LOCAL")"
+if ! grep -q '^foreign_runs() {' <<<"$fr"; then
+    echo "ci-lanes-test: foreign_runs() not found in $CI_LOCAL; nothing was tested" >&2
+    exit 2
+fi
+STUB="$ROOT/stub"
+STUB_DOCKER="$STUB/docker"
+mkdir -p "$STUB"
+foreign_with() {
+    printf '#!/bin/sh\n%s\n' "$1" >"$STUB_DOCKER"
+    chmod +x "$STUB_DOCKER"
+    (
+        # shellcheck disable=SC2034  # read by the function read out of ci-local.sh
+        CI_LABEL="com.corganlabs.fips-ci=1"
+        # shellcheck disable=SC2034
+        CI_RUN_ID="myrun"
+        eval "$fr"
+        PATH="$STUB:$PATH" foreign_runs
+    )
+}
+fr_out="$(foreign_with 'exit 1')"
+check "f2: a failed docker ps is ? runs, not 0" "$([ "$fr_out" = '?' ] && echo 0 || echo 1)" "got '$fr_out'"
+fr_out="$(foreign_with 'printf "myrun\nother1\nother2\nother1\n"')"
+check "f2: two other runs listed is 2" "$([ "$fr_out" = 2 ] && echo 0 || echo 1)" "got '$fr_out'"
+fr_out="$(foreign_with 'exit 0')"
+check "f2: an empty listing is 0" "$([ "$fr_out" = 0 ] && echo 0 || echo 1)" "got '$fr_out'"
+
+echo ""
+if [ "$FAILURES" -eq 0 ]; then
+    echo "All integration lane cases passed"
+    exit 0
+fi
+echo "$FAILURES integration lane check(s) failed"
+exit 1

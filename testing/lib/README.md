@@ -59,21 +59,41 @@ context of the CI pipeline.
   `tree_snapshot`, every descendant of a PID from one `ps` listing;
   `tree_kill`, which sends TERM to a snapshot of the tree and to named
   process groups, waits up to 10 s, takes a second snapshot (a suite's TERM
-  handler may fork a cleanup child after the first), and sends KILL to both
+  handler may fork a cleanup child after the first), walking from every PID
+  of the first still alive as well as from the root, and sends KILL to both
   snapshots and the groups; `env_sweep`, the backstop for a parent killed
-  without running its trap, which kills every process exec'd with this
-  run's `FIPS_CI_RUN_ID` in its environment (a forked bash subshell is not
-  one of them); `tree_watchdog`, run in the background beside a job that
-  leads a process group of its own, which stops the job's tree and group
-  once the process that started it is gone without running its trap;
-  `_proc_start` and `_proc_is`, which tell a PID from a later process given
-  the same number by its start time; and `run_bg`, which runs a command in
-  the background and waits on it, so the caller's trap runs at once on a
-  signal rather than after a foreground command returns. Linux only: it
-  reads `ps` and `/proc`. `../ci-local.sh`'s teardown stops the run with
-  `tree_kill` and runs both mutation stages through `run_bg`;
-  `../mutations/pool.sh` stops its jobs with `tree_kill`, and gives each a
-  `tree_watchdog`.
+  without running its trap, which kills every process exec'd with this run's
+  `FIPS_CI_RUN_ID` in its environment (a forked bash subshell is not one of
+  them); `tree_watchdog`, run in the background beside a job that leads a
+  process group of its own, which stops the job's tree and group once the
+  process that started it is gone without running its trap; `_proc_start`
+  and `_proc_is`, which tell a PID from a later process given the same
+  number by its start time; and `run_bg`, which runs a
+  command in the background and waits on it, so the caller's trap runs at
+  once on a signal rather than after a foreground command returns. Linux
+  only: it reads `ps` and `/proc`. `../ci-local.sh`'s teardown stops the
+  run with `tree_kill` (through `lanes.sh`'s `lanes_teardown`) and runs both
+  mutation stages through `run_bg`; `../mutations/pool.sh` stops its jobs
+  with `tree_kill`, and gives each a `tree_watchdog`, as `lanes.sh` gives
+  each lane.
+- `lanes.sh`: `ci-local.sh`'s integration lanes. `lanes_run` starts lane
+  functions in the background under job control, each with its output in a
+  log of its own and its results in a file, starts the image lanes once the
+  `prep` lane (the integration build) has finished, then collects every
+  lane, replaying its results into `RESULTS` and `OVERALL` (last line wins
+  per result) and printing its log once. A lane that dies, ends without
+  finishing or cannot be started records `lane-<name>` red, and a
+  `lanes_run` that cannot start (a lane with no function) records
+  `lanes-setup` red. Beside each lane
+  `start_lane` runs a watchdog (`tree_watchdog`), in a process group of its
+  own, that stops
+  the lane as the teardown would once the parent is gone without running its
+  trap. `lane_step` writes the live `[lane <lane>] begin <suite>` line;
+  `lanes_wait_any` waits only on the PIDs it is given, which the chaos
+  throttle also uses; `lanes_teardown` runs `tree_kill` over the run, naming
+  each lane still running as a process group and leaving the watchdogs
+  alone, and prints the logs not yet printed. Needs `proc-tree.sh` and bash
+  5.1 (`wait -n -p`); exits 2 under an older bash.
 - `tool-hint.sh`: `tool_hint <tool>`, one line naming the package that
   provides a tool a guard found missing, on Debian and Ubuntu, Fedora and
   Arch. The guards source it only inside their missing-tool branch and only
@@ -99,7 +119,11 @@ context of the CI pipeline.
   WebSocket handshake failed.
 - `load-annotate.py`: reads `ci-local.sh`'s load log and labels each failed
   suite `LOAD-DEGRADED`, `not load-degraded` or `load unknown`. Context for a
-  reader of a red; it changes no verdict.
+  reader of a red; it changes no verdict. A window line written inside an
+  integration lane carries `lane=<lane>`, and a suite's window starts at its
+  own lane's previous mark; a `runs ?` sample (a failed `docker ps`) is
+  unknown, not 0. `--stage3` prints the integration stage's window with its
+  least and most foreign runs, its unknown samples and its peak stall.
 
 ## Tests
 
@@ -111,16 +135,17 @@ containers) and takes seconds or less.
 | `wait-converge-test.sh` | `wait_until_connected`, on a fake clock, and once on the real one | both CI runners' guards |
 | `relay-verdict-test.sh` | `relay_lab_start`, `relay_start_gate` and `assert_relay` | both CI runners' guards |
 | `docker-run-test.sh` | `run_container` | both CI runners' guards |
-| `ci-args-test.sh` | `ci-local.sh`'s option parsing, `--tier`, `--plan` and `--part` | both CI runners' guards |
+| `ci-args-test.sh` | `ci-local.sh`'s options, `--tier`, `--plan` and `--part`, and how it wires its lanes | both CI runners' guards |
 | `ci-plan-test.sh` | `ci-local.sh`'s check that a green tier run records exactly its plan | both CI runners' guards |
+| `ci-lanes-test.sh` | `lanes.sh` and the teardown under it, with planted lanes; `load-annotate.py`'s lane windows | both CI runners' guards |
 | `ci-parity-test.sh` | `../check-ci-parity.sh`, by planting each kind of divergence in a scratch copy | both CI runners' guards |
 | `test-verdict-test.sh` | `verdict` and `lane_decision` on captured libtest output | `../known-defect-lane.sh`'s self-check |
 | `agreement-break-test.sh` | the judge of `../chaos/agreement-break.sh`, on planted result directories | by hand; no CI step runs it |
 
 "Both CI runners" is a guard of `ci-local.sh` and a step of GitHub CI's
 ci-parity job. `../check-shellcheck.sh` lints `test-verdict.sh`,
-`test-verdict-test.sh`, `agreement-break-test.sh`, `tool-hint.sh` and
-`proc-tree.sh`.
+`test-verdict-test.sh`, `agreement-break-test.sh`, `tool-hint.sh`,
+`proc-tree.sh`, `lanes.sh` and `ci-lanes-test.sh`.
 
 ## Rules for changing it
 

@@ -137,15 +137,16 @@ built. Local CI runs its plain lane at 4 (`MUTATION_JOBS` in
   CI runs the lane in the background (`run_bg`) and waits, so a TERM to
   `ci-local.sh` runs its teardown at once, and the teardown stops the
   lane's whole tree.
-- **A kill no trap sees stops every test too.** The internal builder stops a
-  run with TERM to its process group and KILL to it milliseconds later, so
-  no trap finishes. Each job therefore leads a process group of its own,
+- **A kill no trap sees stops every test too.** The internal builder stops
+  a run with TERM to its process group and KILL to it milliseconds later,
+  so no trap finishes. Each job therefore leads a process group of its own,
   which that KILL does not reach, with a watchdog beside it in another
-  (`../lib/proc-tree.sh`'s `tree_watchdog`): once the pool's shell is gone,
-  the watchdog stops the job, its `timeout` and the test within about half a
-  second. Without it the `timeout`, which leaves the job's group, ran its
-  test to the end after the run was gone, up to `FIPS_MUTATION_TIMEOUT`.
-  `pool-test.sh` case o stops a stand-in run that way.
+  (`../lib/proc-tree.sh`'s `tree_watchdog`, the one each integration lane
+  has): once the pool's shell is gone, the watchdog stops the job, its
+  `timeout` and the test within about half a second. Without it the
+  `timeout`, which leaves the job's group, ran its test to the end after
+  the run was gone, up to `FIPS_MUTATION_TIMEOUT`. `pool-test.sh` case o
+  stops a stand-in run that way.
 - **The fd limit** applies per process, so each test still runs under
   `testing/unit-fd-limit.sh`'s soft limit, as before.
 

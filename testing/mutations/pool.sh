@@ -42,19 +42,21 @@
 #   cannot read.
 #
 # Each job leads a process group of its own and has a watchdog beside it,
-# proc-tree.sh's tree_watchdog. A builder stops a run with TERM to the run's
-# process group and KILL to it milliseconds later, before any trap can finish;
-# a job in the run's group would die of that KILL and leave its GNU timeout,
-# which is in a group of its own, running the test to the end. In a group of
-# its own the job outlives the KILL with its tree whole, and its watchdog, also
-# in a group of its own, sees the pool's shell gone within 0.5 s and stops the
-# job, its timeout and whatever the test started, with tree_kill. The watchdog
-# ignores TERM: a trap's tree_kill over the run (pool_stop's, or ci-local.sh's
-# teardown, which cannot tell the pool's watchdogs from its jobs) sends TERM to
-# it too, and the KILL may land before that tree_kill reaches its own KILL. A
-# watchdog whose job has ended returns within 0.5 s, so it holds a teardown's
-# grace no longer than that. Job control is on only while a job and its
-# watchdog are forked, so bash prints no status line for each job.
+# proc-tree.sh's tree_watchdog, the one the integration lanes use
+# (lib/lanes.sh). A builder stops a run with TERM to the run's process group
+# and KILL to it milliseconds later, before any trap can finish; a job in the
+# run's group would die of that KILL and leave its GNU timeout, which is in
+# a group of its own, running the test to the end. In a group of its own the
+# job outlives the KILL with its tree whole, and its watchdog, also in a
+# group of its own, sees the pool's shell gone within 0.5 s and stops the
+# job, its timeout and whatever the test started, with tree_kill. The
+# watchdog ignores TERM: a trap's tree_kill over the run (pool_stop's, or
+# ci-local.sh's teardown, which cannot tell the pool's watchdogs from its
+# jobs) sends TERM to it too, and the KILL may land before that tree_kill
+# reaches its own KILL. A watchdog whose job has ended returns within 0.5 s,
+# so it holds a teardown's grace no longer than that. Job control is on only
+# while a job and its watchdog are forked, so bash prints no status line for
+# each job.
 #
 # pool_exec <out> <cmd> [args...]
 #   For a job-fn: runs the command in the background with its standard

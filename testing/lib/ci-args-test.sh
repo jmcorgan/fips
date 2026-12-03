@@ -13,9 +13,14 @@
 # plan lists exactly its own results; the retired explorer parts,
 # fips-mesh's and fips-core's, are refused with exit 2, which the builder's
 # nightly probe of each reads. A few checks read ci-local.sh's source for
-# wiring no parse shows: the agreement break lane's placement, and that both
-# mutation stages run through run_bg and the teardown stops the whole process
-# tree.
+# wiring no parse shows. The integration stage's wiring: run_integration runs
+# its suites through lanes_run, every suite in a lane function goes through
+# lane_step, the integration build is the first step of lane_lab, the break
+# lane follows the chaos scenarios there, the chaos throttle waits only on
+# its own children, the teardown stops the lanes before the docker cleanup,
+# ci-cleanup.sh --processes runs env_sweep, and ci-local.sh restarts with its
+# run id in its environment before setting its traps. And both mutation
+# stages run through run_bg.
 #
 # Every case invokes ci-local.sh with arguments that end during parsing, before
 # the load sampler, traps, containers or any build, so the suite is hermetic and
@@ -133,10 +138,54 @@ check "--list names agreement-break" \
 check "run_suite has an arm for agreement-break" \
     "$(sed -n '/^run_suite() {$/,/^}$/p' "$CI_LOCAL" | grep -qE '^        agreement-break\)' && echo 0 || echo 1)"
 # The plan is printed by print_plan, apart from what runs, so the stage itself
-# is read: run_integration must call the lane after the chaos scenarios, inside
-# the --skip-chaos guard.
-check "run_integration runs agreement-break after the chaos scenarios, skipped with them" \
-    "$(sed -n '/^run_integration() {$/,/^}$/p' "$CI_LOCAL" | sed -n '/^    if \[\[ "\$SKIP_CHAOS" != true \]\]; then$/,/^    fi$/p' | grep -A1 -x '        run_chaos_set "\${CHAOS_SUITES\[@\]}"' | grep -qx '        run_agreement_break' && echo 0 || echo 1)"
+# is read. The integration suites run in lanes (lib/lanes.sh), whose own test
+# (ci-lanes-test.sh) cannot see how ci-local.sh calls them, so the wiring is
+# read here. The break lane runs in lane_lab after the chaos scenarios, inside
+# the --skip-chaos guard, and run_integration starts that lane.
+fn_body() { sed -n "/^$1() {\$/,/^}\$/p" "$CI_LOCAL"; }
+lane_bodies() { awk '/^lane_[A-Za-z0-9_]*\(\) \{$/,/^}$/' "$CI_LOCAL"; }
+check "lane_lab runs agreement-break after the chaos scenarios, skipped with them" \
+    "$(fn_body lane_lab | sed -n '/^    if \[\[ "\$SKIP_CHAOS" != true \]\]; then$/,/^    fi$/p' | grep -A1 -x '        lane_step chaos run_chaos_set "\${CHAOS_SUITES\[@\]}"' | grep -qx '        lane_step agreement-break run_agreement_break' && echo 0 || echo 1)"
+# Past its --only branch, run_integration runs the stage through lanes_run,
+# and the integration build is a lane's first step or lanes_run's prep, never
+# a foreground call that would hold the run's trap until it returned.
+ri_lanes="$(fn_body run_integration | awk '/^    if \[\[ -n "\$ONLY_SUITE" \]\]; then$/ { skip = 1 } skip && /^    fi$/ { skip = 0; next } !skip')"
+check "run_integration runs the stage through lanes_run, naming lab" \
+    "$(grep -E '^    lanes_run ' <<<"$ri_lanes" | grep -qw lab && echo 0 || echo 1)"
+check "outside --only, prepare_images is only lane_lab's first step or lanes_run's prep" \
+    "$( { grep -v '^ *#' <<<"$ri_lanes" | grep -w prepare_images | grep -vE '^    lanes_run .* -- prepare_images -- '; lane_bodies | grep -v '^ *#' | grep -w prepare_images | grep -vx '    lane_step build prepare_images || return'; } | grep -q . && echo 1 || echo 0)"
+check "lane_lab starts with the integration build" \
+    "$(fn_body lane_lab | grep -v '^ *#' | grep -v '^ *$' | sed -n 2p | grep -qx '    lane_step build prepare_images || return' && echo 0 || echo 1)"
+# Every suite a lane runs goes through lane_step, which writes the live
+# "[lane <lane>] begin <suite>" line the run log is read by.
+n_lanes=$(lane_bodies | grep -c '^lane_[A-Za-z0-9_]*() {$')
+bare=$(lane_bodies | grep -v '^ *#' | grep -E '(^|[^A-Za-z0-9_])run_[a-z_]+' | grep -vE '^ +lane_step ')
+check "every suite call in a lane function goes through lane_step ($n_lanes lane functions)" \
+    "$([ "$n_lanes" -ge 2 ] && [ -z "$bare" ] && echo 0 || echo 1)" "${bare:+bare: $bare}"
+# The teardown stops the lanes before the docker cleanup removes what their
+# suites are still using.
+td="$(fn_body ci_teardown)"
+td_lanes=$(grep -n '^    lanes_teardown' <<<"$td" | head -n 1 | cut -d: -f1)
+td_clean=$(grep -n 'ci-cleanup\.sh' <<<"$td" | head -n 1 | cut -d: -f1)
+check "ci_teardown calls lanes_teardown before ci-cleanup.sh" \
+    "$([ -n "$td_lanes" ] && [ -n "$td_clean" ] && [ "$td_lanes" -lt "$td_clean" ] && echo 0 || echo 1)" \
+    "lanes_teardown at ${td_lanes:-none}, ci-cleanup.sh at ${td_clean:-none}"
+# The chaos throttle waits only on its own children (lanes_wait_any): a bare
+# wait -n would let a lane's end free a slot.
+cs="$(fn_body run_chaos_set | grep -v '^ *#')"
+check "run_chaos_set throttles with lanes_wait_any and no bare wait -n" \
+    "$(grep -q 'lanes_wait_any inflight' <<<"$cs" && ! grep -qE '(^|[^_])wait -n' <<<"$cs" && echo 0 || echo 1)"
+# The backstop for a run killed without its trap: ci-cleanup.sh --processes
+# runs env_sweep, which finds a lane by FIPS_CI_RUN_ID in its environment, so
+# ci-local.sh restarts with it there before it sets its traps.
+CLEANUP="$SCRIPT_DIR/../ci-cleanup.sh"
+check "ci-cleanup.sh's --processes mode calls env_sweep" \
+    "$(grep -qx '        --processes)      PROCESSES=1; shift ;;' "$CLEANUP" && sed -n '/^if \[\[ "\$PROCESSES" -eq 1 \]\]; then$/,/^fi$/p' "$CLEANUP" | grep -qx '    env_sweep "\$RUN_ID"' && echo 0 || echo 1)"
+re_at=$(grep -n '^    FIPS_CI_RUN_ID="\$CI_RUN_ID" exec "\$BASH" "\$SCRIPT_DIR/ci-local.sh" "\${CI_ARGV\[@\]}"$' "$CI_LOCAL" | cut -d: -f1)
+trap_at=$(grep -n "^trap 'on_signal TERM' TERM$" "$CI_LOCAL" | cut -d: -f1)
+check "ci-local.sh restarts with FIPS_CI_RUN_ID in its environment before its traps" \
+    "$([ -n "$re_at" ] && [ -n "$trap_at" ] && [ "$re_at" -lt "$trap_at" ] && echo 0 || echo 1)" \
+    "restart at ${re_at:-none}, trap at ${trap_at:-none}"
 # Both mutation stages run in the background through run_bg, so a TERM to
 # this script runs its trap at once rather than after the lane has run to its
 # end, and the teardown stops the lane and its tests by walking the process
@@ -146,12 +195,6 @@ mut_calls=$(grep -E '^[^#]*bash "\$SCRIPT_DIR/mutations/run\.sh"' "$CI_LOCAL")
 check "both mutation stages run testing/mutations/run.sh through run_bg" \
     "$([[ $(grep -c . <<<"$mut_calls") -eq 2 ]] && ! grep -qv 'run_bg with_fd_limit bash ' <<<"$mut_calls" && echo 0 || echo 1)" \
     "$(grep -c . <<<"$mut_calls") call(s)"
-teardown=$(sed -n '/^ci_teardown() {$/,/^}$/p' "$CI_LOCAL")
-kill_at=$(grep -n '^    tree_kill "\$\$"' <<<"$teardown" | head -1 | cut -d: -f1)
-reap_at=$(grep -n 'ci-cleanup\.sh' <<<"$teardown" | head -1 | cut -d: -f1)
-check "ci_teardown stops the process tree with tree_kill before the docker reap" \
-    "$([[ -n "$kill_at" && -n "$reap_at" && "$kill_at" -lt "$reap_at" ]] && echo 0 || echo 1)" \
-    "tree_kill at ${kill_at:-none}, ci-cleanup.sh at ${reap_at:-none}"
 
 # The builder asks for the bare-metal stage by environment, not by option.
 FIPS_CI_BAREMETAL=1 expect_usage_error "--rerun with FIPS_CI_BAREMETAL=1" \

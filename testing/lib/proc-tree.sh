@@ -9,20 +9,29 @@
 # its children's children, and GNU `timeout` moves itself into a process group
 # of its own, so a group kill misses it.
 #
-# tree_snapshot <pid>
-#   Prints the PID of every descendant of <pid>, one per line, read from one
-#   `ps -e -o pid=,ppid=` listing. <pid> itself is not printed.
+# tree_snapshot <pid>...
+#   Prints the PID of every descendant of each <pid>, one per line, read from
+#   one `ps -e -o pid=,ppid=` listing. The <pid>s themselves are not printed,
+#   unless one descends from another.
 #
 # tree_kill <pid> [-g <pgid>]... [-x <pid>]...
 #   Stops every descendant of <pid>. It takes a snapshot, sends TERM to every
 #   PID in it and to each named process group, waits up to TREE_KILL_GRACE
 #   seconds (default 10) for them to go, takes a second snapshot, and sends
 #   KILL to every PID in either snapshot and to each named group. The second
-#   snapshot catches a child a TERM handler forked after the first; the group
-#   kill catches a child reparented away from the tree before the second
-#   snapshot. A child that calls setsid or setpgid (GNU timeout does) leaves
-#   the group but stays in the tree, which is why both are kept. -x leaves a
-#   PID alone; it does not shield a PID from a named group. The caller and its
+#   snapshot catches a child a TERM handler forked after the first. It walks
+#   from <pid> and from every PID of the first snapshot still alive, because
+#   a subshell that died of the TERM cuts its children off from <pid>: a GNU
+#   timeout still waiting on a suite that is cleaning up, say, once the
+#   subshell that ran it has gone. The group kill catches a child reparented
+#   away from the tree before the second snapshot. Besides the named groups,
+#   every process of the first snapshot that leads a group of its own (GNU
+#   timeout does) has its group signalled with them: a TERM handler that
+#   backgrounds its cleanup child and exits leaves that child in the
+#   timeout's group, below nothing either snapshot walks from. A child that
+#   calls setsid or setpgid leaves the group but stays in the tree, which is
+#   why both are kept. -x leaves a PID alone, and its own group unless that
+#   is named; it does not shield a PID from a named group. The caller and its
 #   ancestors are always left out of the snapshots, so a subshell can stop the
 #   tree it belongs to. It then reaps whichever of the PIDs are the caller's
 #   own children.
@@ -39,7 +48,7 @@
 #   GNU timeout the target started. It returns once the target has ended and
 #   its group is empty, or once it has stopped them. It tells both processes
 #   from later ones given the same PIDs by their start times (_proc_start).
-#   Used by ../mutations/pool.sh for each job.
+#   Used by lanes.sh for each lane and by ../mutations/pool.sh for each job.
 #
 # env_sweep <run-id>
 #   Sends KILL to every process whose /proc/<pid>/environ holds
@@ -133,13 +142,13 @@ tree_watchdog() {
 }
 
 tree_snapshot() {
-    local root="$1" table p pp c
+    local table p pp c
     local -A kids=()
     table="$(ps -e -o pid=,ppid=)" || return 1
     while read -r p pp; do
         kids[$pp]+="$p "
     done <<< "$table"
-    local -a frontier=("$root") next
+    local -a frontier=("$@") next
     while [[ ${#frontier[@]} -gt 0 ]]; do
         next=()
         for p in "${frontier[@]}"; do
@@ -176,6 +185,10 @@ tree_kill() {
         seen[$p]=1
         pids+=("$p")
     done
+    local lp lg
+    while read -r lp lg; do
+        [[ -n "${seen[$lp]:-}" && "$lp" == "$lg" ]] && groups+=("$lg")
+    done < <(ps -e -o pid=,pgid=)
     [[ ${#pids[@]} -gt 0 ]] && kill -TERM "${pids[@]}" 2>/dev/null
     for g in "${groups[@]}"; do kill -TERM -- "-$g" 2>/dev/null; done
 
@@ -194,7 +207,11 @@ tree_kill() {
         sleep 0.2
     done
 
-    for p in $(tree_snapshot "$root"); do
+    local -a alive=()
+    for p in "${pids[@]}"; do
+        _proc_alive "$p" && alive+=("$p")
+    done
+    for p in $(tree_snapshot "$root" "${alive[@]}"); do
         [[ -n "${skip[$p]:-}" || -n "${seen[$p]:-}" ]] && continue
         seen[$p]=1
         pids+=("$p")

@@ -218,6 +218,11 @@ jobs:
       # lists. Hermetic. Kept in step with ci-local.sh's run_ciplan by hand.
       - name: Check ci-local.sh's plan check against planted results
         run: bash testing/lib/ci-plan-test.sh
+      # ci-local.sh's integration lanes (testing/lib/lanes.sh) and their
+      # teardown, against planted lanes and stand-in parents. Hermetic. Kept
+      # in step with ci-local.sh's run_cilanes by hand.
+      - name: Check ci-local.sh's integration lanes against planted lanes
+        run: bash testing/lib/ci-lanes-test.sh
       # The Node struct re-declares no field NodeContext holds. Static. Kept
       # in step with ci-local.sh's node-context-guard by hand.
       - name: Check the Node struct declares no NodeContext field
