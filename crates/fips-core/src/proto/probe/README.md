@@ -8,7 +8,13 @@ report.
 
 ## Files
 
-- `mod.rs`: declares the files and re-exports their public items.
+- `mod.rs`: declares the files and re-exports their public items. The
+  module is `#[doc(hidden)]` in `proto/mod.rs`: fips-mesh drives it,
+  and it is outside the crate's semver promise. `Budgets`' fields,
+  `StageRecord::is_failed` and `RttCounters::delta` are public for a
+  driver's report. The stage enum, `StageRecord::pending` and the time
+  floors other than `MAX_CONCURRENT_PROBES` and `REAP_MS` are
+  crate-private: only `Budgets::derive` and `Probe::step` read them.
 - `core.rs`: `Probe`, the stage machine, its `Observation` input and
   `ProbeAction` output, and `describe_path`, the common-ancestor
   arithmetic over two tree coordinates.

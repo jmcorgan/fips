@@ -67,7 +67,7 @@ pub struct RrCounters {
     /// left it, cumulative in the session. The peer cannot receive them, so
     /// they are not counted as lost. The count does not say which counters
     /// they were, so an announce whose own counter is one of them must be
-    /// marked through [`Acks::record_unsent`], or the span would confirm it.
+    /// marked through `Acks::record_unsent`, or the span would confirm it.
     pub unsent: u64,
 }
 
@@ -93,7 +93,7 @@ impl LinkEvidence {
     /// describes another session. That happens briefly around a rekey, when a
     /// report or frame of the old session is counted against the new one, and
     /// such a report is no evidence either way.
-    pub fn usable_rr(&self) -> Option<RrCounters> {
+    pub(crate) fn usable_rr(&self) -> Option<RrCounters> {
         self.rr.filter(|rr| rr.highest < self.next_counter)
     }
 }
@@ -268,7 +268,7 @@ fn delivered(base: Base, rr: RrCounters) -> Option<bool> {
 /// Each kind of announce keeps its own instance, so the budgets and the
 /// backoff of one kind never hold back the other.
 #[derive(Clone, Debug)]
-pub struct Acks {
+pub(crate) struct Acks {
     /// How long an unchecked announce waits for its fallback resend (ms).
     fallback_ms: u64,
     /// Per-peer delivery tracking for sent announces.
@@ -283,7 +283,7 @@ impl Default for Acks {
 
 impl Acks {
     /// Tracking with no peer and the default fallback, [`FALLBACK_MS`].
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             fallback_ms: FALLBACK_MS,
             peers: BTreeMap::new(),
@@ -292,7 +292,7 @@ impl Acks {
 
     /// Set how long an announce the receiver reports cannot check waits
     /// before its fallback resend.
-    pub fn set_fallback(&mut self, ms: u64) {
+    pub(crate) fn set_fallback(&mut self, ms: u64) {
         self.fallback_ms = ms;
     }
 
@@ -304,7 +304,7 @@ impl Acks {
     /// refills its resend budgets. The budgets also refill when the session
     /// changes, and never otherwise, so a resend of the same content spends
     /// from its lineage's budget.
-    pub fn record(
+    pub(crate) fn record(
         &mut self,
         peer: NodeAddr,
         fresh: bool,
@@ -344,7 +344,7 @@ impl Acks {
     /// lost: the counter is taken out of the span like any other unsent one,
     /// so the reports would otherwise confirm it. The next check resends it
     /// on the loss budget. Any other counter changes nothing here.
-    pub fn record_unsent(&mut self, peer: &NodeAddr, epoch: u64, counter: u64) {
+    pub(crate) fn record_unsent(&mut self, peer: &NodeAddr, epoch: u64, counter: u64) {
         if let Some(sent) = self.peers.get_mut(peer).and_then(|ack| ack.sent.as_mut())
             && !sent.orphan
             && sent.epoch == epoch
@@ -371,7 +371,7 @@ impl Acks {
     /// up to 60 s until [`QUIET_MS`] passes with none.
     ///
     /// On `Some`, the caller must arrange the resend; nothing is marked here.
-    pub fn check(
+    pub(crate) fn check(
         &mut self,
         peer: &NodeAddr,
         link: &LinkEvidence,
@@ -448,12 +448,12 @@ impl Acks {
     }
 
     /// The link counter of the announce to `peer` awaiting confirmation.
-    pub fn outstanding(&self, peer: &NodeAddr) -> Option<u64> {
+    pub(crate) fn outstanding(&self, peer: &NodeAddr) -> Option<u64> {
         self.peers.get(peer)?.sent.map(|sent| sent.counter)
     }
 
     /// Forget everything about `peer`, which was removed.
-    pub fn remove(&mut self, peer: &NodeAddr) {
+    pub(crate) fn remove(&mut self, peer: &NodeAddr) {
         self.peers.remove(peer);
     }
 }

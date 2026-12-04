@@ -706,6 +706,22 @@ its node code steps it and acts on what it decides.
 
 ## Invariants
 
+- **Hidden but public.** Every item `mod.rs` defines or re-exports is
+  `#[doc(hidden)]` except `wire` and the draft's named constants: a
+  driver steps the path set and the machine and inspects what they
+  hold (the candidates, their sources, the capability probes, a link's
+  scope, a path's measurements), but their shape may still change, so
+  they are outside the crate's semver promise. The path messages in
+  `wire` are wire vocabulary, and `PATH_MAX_PER_PEER`,
+  `PATH_MAX_PER_TRANSPORT`, `PATH_SILENCE_MAX` and the two
+  `PATH_DEAD_PROBE_INTERVAL_*` bounds are the draft's Appendix A
+  constants; both stay documented. `RING` and `PATH_DEAD_RECHECK_SPAN`
+  are this implementation's bounds, so they are hidden.
+- **Narrow outside the crate.** `Answer` and `Sent`, the probe records
+  `Liveness` keeps privately, are crate-private. `PathSet::rebind` and
+  its `Rebind` result, which switch the active path past the machine for
+  fips-mesh's tests, exist outside the crate only under the `test-hooks`
+  feature.
 - **Sans-IO.** Neither the set nor the machine reads a clock, performs
   I/O, logs or draws its own random numbers. Times come in as instants of
   the host's clock: the set takes the instant type, `I: time::Instant`,

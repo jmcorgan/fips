@@ -7,10 +7,10 @@
 // --- EWMA parameters ---
 
 /// Dual EWMA short-term: α = 1/4.
-pub const EWMA_SHORT_ALPHA: f64 = 0.25;
+pub(crate) const EWMA_SHORT_ALPHA: f64 = 0.25;
 
 /// Dual EWMA long-term: α = 1/32.
-pub const EWMA_LONG_ALPHA: f64 = 1.0 / 32.0;
+pub(crate) const EWMA_LONG_ALPHA: f64 = 1.0 / 32.0;
 
 // --- Timing defaults (milliseconds) ---
 
@@ -33,7 +33,7 @@ pub const MAX_REPORT_INTERVAL_MS: u64 = 5_000;
 /// During cold-start, report intervals use `DEFAULT_COLD_START_INTERVAL_MS` as
 /// the floor to gather SRTT samples quickly. After this many updates, the floor
 /// switches to `MIN_REPORT_INTERVAL_MS`.
-pub const COLD_START_SAMPLES: u32 = 5;
+pub(crate) const COLD_START_SAMPLES: u32 = 5;
 
 /// Default OWD ring buffer capacity.
 pub const DEFAULT_OWD_WINDOW_SIZE: usize = 32;
@@ -48,7 +48,7 @@ pub const MAX_OWD_WINDOW_SIZE: usize = 4096;
 /// Greatest number of counters one session's metrics hold as used for
 /// frames that never left the node and not yet covered by a report. A
 /// counter recorded past it is still counted, but reads as loss.
-pub const MAX_UNSENT_HELD: usize = 4096;
+pub(crate) const MAX_UNSENT_HELD: usize = 4096;
 
 /// Default operator log interval in seconds.
 pub const DEFAULT_LOG_INTERVAL_SECS: u64 = 30;

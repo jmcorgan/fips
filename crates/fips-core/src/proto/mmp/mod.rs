@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 mod algorithms;
 mod core;
+#[doc(hidden)]
 pub mod delivery;
 mod limits;
 mod metrics;
@@ -39,15 +40,28 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-pub use algorithms::{DualEwma, quality_index};
+#[doc(hidden)]
+pub use algorithms::{
+    DualEwma, JitterEstimator, SpinBitState, SrttEstimator, compute_etx, quality_index,
+};
+#[doc(hidden)]
 pub use core::{
     BackoffUpdate, LinkReportKind, LinkReportSnapshot, MmpAction, PeerLivenessSnapshot, SendResult,
     SessionReportKind, SessionReportSnapshot,
 };
+#[doc(hidden)]
 pub use metrics::{MmpMetrics, RrLog};
+#[doc(hidden)]
+pub use path_mtu::PathMtuState;
+#[doc(hidden)]
+pub use receiver::ReceiverState;
+#[doc(hidden)]
+pub use sender::SenderState;
+#[doc(hidden)]
 pub use state::{Mmp, MmpPeerState, MmpSessionState};
 pub use wire::{
-    PathMtuNotification, ReceiverReport, SenderReport, SessionReceiverReport, SessionSenderReport,
+    PATH_MTU_NOTIFICATION_SIZE, PathMtuNotification, ReceiverReport, SESSION_RECEIVER_REPORT_SIZE,
+    SESSION_SENDER_REPORT_SIZE, SenderReport, SessionReceiverReport, SessionSenderReport,
 };
 
 // ============================================================================
@@ -83,10 +97,11 @@ impl fmt::Display for MmpMode {
 
 // The module tuning constants live in `limits.rs`; re-exported here so external
 // callers keep the `crate::proto::mmp::<CONST>` path.
+pub(crate) use limits::{COLD_START_SAMPLES, EWMA_LONG_ALPHA, EWMA_SHORT_ALPHA, MAX_UNSENT_HELD};
+#[doc(hidden)]
 pub use limits::{
-    COLD_START_SAMPLES, DEFAULT_COLD_START_INTERVAL_MS, DEFAULT_LOG_INTERVAL_SECS,
-    DEFAULT_OWD_WINDOW_SIZE, EWMA_LONG_ALPHA, EWMA_SHORT_ALPHA, MAX_OWD_WINDOW_SIZE,
-    MAX_REPORT_INTERVAL_MS, MAX_SESSION_REPORT_INTERVAL_MS, MAX_UNSENT_HELD,
+    DEFAULT_COLD_START_INTERVAL_MS, DEFAULT_LOG_INTERVAL_SECS, DEFAULT_OWD_WINDOW_SIZE,
+    MAX_OWD_WINDOW_SIZE, MAX_REPORT_INTERVAL_MS, MAX_SESSION_REPORT_INTERVAL_MS,
     MIN_ACTIONABLE_PATH_MTU, MIN_OWD_WINDOW_SIZE, MIN_REACTIVE_PATH_MTU, MIN_REPORT_INTERVAL_MS,
     MIN_SESSION_REPORT_INTERVAL_MS, SESSION_COLD_START_INTERVAL_MS,
 };
