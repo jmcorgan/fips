@@ -270,14 +270,18 @@ fn answer(query: &Query<'_>, ttl: u32, hosts: &HostMap) -> (Vec<u8>, Option<DnsR
 /// address on some other interface while leaving its TUN bare is judged by
 /// the picked source, which then says nothing about the TUN, and is not
 /// covered. Source-based policy routing on Linux can also route the bound
-/// socket differently from the check. A node that forwards IPv6
-/// from that interface into the mesh can still have the reply routed back
-/// to it and forward it into the mesh, as it would any packet from that
-/// network to a mesh address. On Windows the arrival interface is not read,
-/// so the reply is routed; there, while a TUN is up, [`mesh_query`] refuses
-/// every query from a remote mesh source address, so a forged one gets no
-/// reply either. Measured on Linux and FreeBSD; macOS and Android follow the
-/// same code path but were not run.
+/// socket differently from the check. On Linux, on a node that forwards
+/// IPv6 from that interface, a router can route the reply back into the
+/// TUN; the IPv6 adapter's source check stops it there when it left from a
+/// LAN address, but when the arrival interface has no preferred
+/// global-scope address (a ULA counts) the kernel sources the reply from
+/// the node's mesh address, and it enters the mesh when the forged source
+/// is a node this node knows, such as a peer or a resolved name. On Windows
+/// the arrival interface is not read, so the reply is routed; there, while
+/// a TUN is up, [`mesh_query`] refuses every query from a remote mesh
+/// source address, so a forged one gets no reply either. Measured on Linux
+/// and FreeBSD; macOS and Android follow the same code path but were not
+/// run.
 pub(crate) fn is_mesh_interface_query(
     arrival_ifindex: Option<u32>,
     mesh_ifindex: Option<u32>,
