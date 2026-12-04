@@ -66,8 +66,9 @@ pub const FSP_HEADER_SIZE: usize = 12;
 /// Size of the encrypted inner header (timestamp + msg_type + inner_flags).
 pub const FSP_INNER_HEADER_SIZE: usize = 6;
 
-/// AEAD authentication tag size (ChaCha20-Poly1305).
-pub const TAG_SIZE: usize = 16;
+/// AEAD authentication tag size (ChaCha20-Poly1305), defined as
+/// [`crate::noise::TAG_SIZE`] so the two cannot differ.
+pub const TAG_SIZE: usize = crate::noise::TAG_SIZE;
 
 /// Minimum size for an encrypted FSP message: header + tag (no plaintext).
 pub const FSP_ENCRYPTED_MIN_SIZE: usize = FSP_HEADER_SIZE + TAG_SIZE; // 28 bytes
@@ -118,7 +119,6 @@ pub const FSP_INNER_FLAGS_RESERVED: u8 = 0xFE;
 #[derive(Clone, Debug)]
 pub struct FspCommonPrefix {
     /// Protocol version (high nibble of byte 0).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub version: u8,
     /// Session lifecycle phase (low nibble of byte 0).
     pub phase: u8,
@@ -236,7 +236,6 @@ impl FspEncryptedHeader {
     }
 
     /// Offset where ciphertext (or coords if CP) begins in the original data.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn data_offset(&self) -> usize {
         FSP_HEADER_SIZE
     }
@@ -261,7 +260,6 @@ pub fn build_fsp_header(counter: u64, flags: u8, payload_len: u16) -> [u8; FSP_H
 /// Assemble a wire-format encrypted FSP message.
 ///
 /// Format: `[header:12][ciphertext+tag]`
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_fsp_encrypted(header: &[u8; FSP_HEADER_SIZE], ciphertext: &[u8]) -> Vec<u8> {
     let mut packet = Vec::with_capacity(FSP_HEADER_SIZE + ciphertext.len());
     packet.extend_from_slice(header);
@@ -273,7 +271,6 @@ pub fn build_fsp_encrypted(header: &[u8; FSP_HEADER_SIZE], ciphertext: &[u8]) ->
 ///
 /// `phase` should be `FSP_PHASE_MSG1`, `FSP_PHASE_MSG2`, or `FSP_PHASE_MSG3`.
 /// Flags are zero during handshake.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_fsp_handshake_prefix(phase: u8, payload_len: u16) -> [u8; FSP_COMMON_PREFIX_SIZE] {
     let mut prefix = [0u8; FSP_COMMON_PREFIX_SIZE];
     prefix[0] = FspCommonPrefix::ver_phase_byte(FSP_VERSION, phase);
@@ -285,7 +282,6 @@ pub fn build_fsp_handshake_prefix(phase: u8, payload_len: u16) -> [u8; FSP_COMMO
 /// Build a 4-byte common prefix for a plaintext error signal.
 ///
 /// Sets phase 0x0 and U flag.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_fsp_error_prefix(payload_len: u16) -> [u8; FSP_COMMON_PREFIX_SIZE] {
     let mut prefix = [0u8; FSP_COMMON_PREFIX_SIZE];
     prefix[0] = FspCommonPrefix::ver_phase_byte(FSP_VERSION, FSP_PHASE_ESTABLISHED);
@@ -544,7 +540,6 @@ impl SessionFlags {
 /// | 1   | K    | Key epoch (for rekeying)                       |
 /// | 2   | U    | Unencrypted payload (error signals)            |
 /// | 3-7 |      | Reserved                                       |
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FspFlags {
     /// Coordinates present between header and ciphertext.
@@ -555,7 +550,6 @@ pub struct FspFlags {
     pub unencrypted: bool,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::wrong_self_convention)]
 impl FspFlags {
     /// Create default flags (all clear).
@@ -603,7 +597,6 @@ pub struct FspInnerFlags {
 #[allow(clippy::wrong_self_convention)]
 impl FspInnerFlags {
     /// Create default inner flags (all clear).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new() -> Self {
         Self::default()
     }

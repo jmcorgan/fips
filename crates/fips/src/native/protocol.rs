@@ -20,7 +20,7 @@ use thiserror::Error;
 pub const PORT_PROTOCOL_MAX: u16 = 255;
 
 /// Highest port reserved for FIPS standard services. Port 256 in this range is
-/// the IPv6 shim ([`FSP_PORT_IPV6_SHIM`](crate::proto::fsp::FSP_PORT_IPV6_SHIM)).
+/// the IPv6 shim ([`FSP_PORT_IPV6_SHIM`](crate::proto::fsp::wire::FSP_PORT_IPV6_SHIM)).
 pub const PORT_STANDARD_MAX: u16 = 1023;
 
 /// Lowest port the daemon hands out when a client names no local port.

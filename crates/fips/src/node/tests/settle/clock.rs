@@ -403,7 +403,7 @@ async fn pending_inbound_leg_holding_its_msg2() -> (Node, LinkId) {
         .insert(transport_id, TransportHandle::Ethernet(eth));
 
     let target = PeerIdentity::from_pubkey_full(node.identity().pubkey_full());
-    let mut leg = outbound_leg(LinkId::new(1), target, 1000);
+    let mut leg = outbound_leg(target, 1000);
     let noise_msg1 = leg
         .start_handshake(
             initiator.identity().keypair(),
@@ -759,7 +759,7 @@ fn genuine_msg1(initiator: &Node, responder: &Node) -> Vec<u8> {
     use crate::proto::fmp::wire::build_msg1;
 
     let responder_identity = PeerIdentity::from_pubkey_full(responder.identity().pubkey_full());
-    let mut machine = outbound_leg(LinkId::new(9_999), responder_identity, 1_000);
+    let mut machine = outbound_leg(responder_identity, 1_000);
     let noise_msg1 = machine
         .start_handshake(
             initiator.identity().keypair(),

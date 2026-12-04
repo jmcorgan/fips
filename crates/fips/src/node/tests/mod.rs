@@ -358,20 +358,15 @@ pub(super) async fn start_link_rekey(node: &mut Node, peer: &NodeAddr) -> Sessio
         .expect("the link machine started a rekey")
 }
 
-pub(super) fn outbound_leg(
-    link_id: LinkId,
-    expected_identity: PeerIdentity,
-    current_time_ms: u64,
-) -> Handshake {
-    let mut machine =
-        Handshake::new_outbound(link_id, expected_identity, LegStamp::at(current_time_ms));
+pub(super) fn outbound_leg(expected_identity: PeerIdentity, current_time_ms: u64) -> Handshake {
+    let mut machine = Handshake::new_outbound(expected_identity, LegStamp::at(current_time_ms));
     machine.set_leg(HandshakeCrypto::new());
     machine
 }
 
 /// The responder twin of [`outbound_leg`].
-pub(super) fn inbound_leg(link_id: LinkId, current_time_ms: u64) -> Handshake {
-    let mut machine = Handshake::new_inbound(link_id, LegStamp::at(current_time_ms));
+pub(super) fn inbound_leg(current_time_ms: u64) -> Handshake {
+    let mut machine = Handshake::new_inbound(LegStamp::at(current_time_ms));
     machine.set_leg(HandshakeCrypto::new());
     machine
 }
@@ -447,7 +442,7 @@ pub(super) fn seed_completed_connection_from(
         .unwrap();
 
     // Run responder side to generate msg2
-    let mut resp_conn = inbound_leg(LinkId::new(999), current_time_ms);
+    let mut resp_conn = inbound_leg(current_time_ms);
     let peer_keypair = peer_identity_full.keypair();
     let mut resp_epoch = [0u8; 8];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut resp_epoch);

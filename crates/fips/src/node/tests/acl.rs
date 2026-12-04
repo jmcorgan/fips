@@ -56,7 +56,7 @@ async fn test_inbound_msg1_denied_by_acl() {
     node_b.reload_peer_acl().await;
 
     let peer_b_identity = PeerIdentity::from_pubkey_full(node_b.identity().pubkey_full());
-    let mut conn_a = outbound_leg(LinkId::new(1), peer_b_identity, 1000);
+    let mut conn_a = outbound_leg(peer_b_identity, 1000);
     let noise_msg1 = conn_a
         .start_handshake(
             node_a.identity().keypair(),
@@ -133,7 +133,7 @@ async fn outbound_denied_at_msg2(
         .insert((transport_id, remote_addr.clone()), link_id_a);
     node_a.plant_dial_at((transport_id, our_index_a.as_u32()), link_id_a, None);
 
-    let mut conn_b = inbound_leg(LinkId::new(2), 1000);
+    let mut conn_b = inbound_leg(1000);
     let responder_epoch = [0x11; 8];
     let noise_msg2 = conn_b
         .receive_handshake_init(
@@ -268,7 +268,7 @@ async fn test_acl_rejected_msg1_leaves_no_registry_trace() {
     node_b.reload_peer_acl().await;
 
     let peer_b_identity = PeerIdentity::from_pubkey_full(node_b.identity().pubkey_full());
-    let mut conn_a = outbound_leg(LinkId::new(1), peer_b_identity, 1000);
+    let mut conn_a = outbound_leg(peer_b_identity, 1000);
     let noise_msg1 = conn_a
         .start_handshake(
             node_a.identity().keypair(),

@@ -493,7 +493,7 @@ fn test_peer_maps_coherence_detects_orphaned_machine() {
     // An entry with no connection, no active peer, and no pending connect
     // has no live carrier; the check must panic on it.
     let link_id = LinkId::new(7);
-    let machine = crate::peer::handshake::Handshake::new_inbound(link_id, LegStamp::at(1000));
+    let machine = crate::peer::handshake::Handshake::new_inbound(LegStamp::at(1000));
     node.handshakes.raw().insert(link_id, machine);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -576,7 +576,7 @@ fn test_install_handshake_error_order_and_leg_detach() {
     let link_id = LinkId::new(2);
     node.handshakes
         .raw()
-        .insert(link_id, Handshake::new_inbound(link_id, LegStamp::at(1000)));
+        .insert(link_id, Handshake::new_inbound(LegStamp::at(1000)));
     assert!(matches!(
         node.install_handshake(link_id, identity, 2000),
         Err(NodeError::ConnectionNotFound(_))
@@ -1029,7 +1029,7 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
         .unwrap();
 
     // B responds
-    let mut resp_conn = inbound_leg(LinkId::new(999), completing_time_ms);
+    let mut resp_conn = inbound_leg(completing_time_ms);
     let peer_keypair = peer_b_full.keypair();
     let mut resp_epoch = [0u8; 8];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut resp_epoch);
@@ -3402,8 +3402,7 @@ async fn craft_and_send_msg1_at(
     let sender_pubkey_id = PeerIdentity::from_pubkey_full(sender_identity.pubkey_full());
     let sender_node_addr = *sender_pubkey_id.node_addr();
 
-    let link_id = LinkId::new(0xDEAD_BEEF);
-    let mut conn = outbound_leg(link_id, peer_b_identity, timestamp_ms);
+    let mut conn = outbound_leg(peer_b_identity, timestamp_ms);
 
     let sender_keypair = sender_identity.keypair();
     let noise_msg1 = conn
@@ -5221,12 +5220,8 @@ fn inbound_msg1_records_the_learned_identity_on_the_carrier() {
     let sender = Identity::generate();
     let sender_identity = PeerIdentity::from_pubkey_full(sender.pubkey_full());
     let node_identity = PeerIdentity::from_pubkey_full(node.identity().pubkey_full());
-    let initiator_link = LinkId::new(78);
-    let mut initiator = crate::peer::handshake::Handshake::new_outbound(
-        initiator_link,
-        node_identity,
-        LegStamp::at(1000),
-    );
+    let mut initiator =
+        crate::peer::handshake::Handshake::new_outbound(node_identity, LegStamp::at(1000));
     initiator.set_leg(crate::peer::handshake::HandshakeCrypto::new());
     let noise_msg1 = initiator
         .start_handshake(sender.keypair(), [9u8; 8], LegStamp::at(1000))
@@ -5319,7 +5314,7 @@ async fn test_failed_msg1_preparation_unwinds_the_dial_machine() {
     // Stand in for the dial: the machine exists before msg1 is prepared.
     node.handshakes.raw().insert(
         link_id,
-        Handshake::new_outbound(link_id, peer_identity, LegStamp::at(1000)),
+        Handshake::new_outbound(peer_identity, LegStamp::at(1000)),
     );
     // Force the index allocation inside msg1 preparation to fail.
     node.index_allocator = crate::utils::index::IndexAllocator::with_max_attempts(0);
@@ -5354,7 +5349,7 @@ async fn test_machine_carries_link_direction_and_address_on_dial_and_inbound() {
     let peer_identity = make_peer_identity();
     node.handshakes.raw().insert(
         link_id,
-        Handshake::new_outbound(link_id, peer_identity, LegStamp::at(1000)),
+        Handshake::new_outbound(peer_identity, LegStamp::at(1000)),
     );
     node.links.open(
         &mut node.core,
@@ -5383,7 +5378,7 @@ async fn test_machine_carries_link_direction_and_address_on_dial_and_inbound() {
     let mut responder = make_node();
     let initiator = make_node();
     let responder_identity = PeerIdentity::from_pubkey_full(responder.identity().pubkey_full());
-    let mut initiator_leg = outbound_leg(LinkId::new(9), responder_identity, 1000);
+    let mut initiator_leg = outbound_leg(responder_identity, 1000);
     let noise_msg1 = initiator_leg
         .start_handshake(
             initiator.identity().keypair(),

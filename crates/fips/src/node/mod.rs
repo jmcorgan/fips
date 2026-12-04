@@ -3644,12 +3644,10 @@ impl Node {
         let started_at_ms = seed.started_at_ms;
         let expected_identity = seed.expected_identity;
         let entry = self.handshakes.ensure(link_id, || match expected_identity {
-            Some(identity) => Handshake::new_outbound(
-                link_id,
-                identity,
-                crate::proto::fmp::LegStamp::at(started_at_ms),
-            ),
-            None => Handshake::new_inbound(link_id, crate::proto::fmp::LegStamp::at(started_at_ms)),
+            Some(identity) => {
+                Handshake::new_outbound(identity, crate::proto::fmp::LegStamp::at(started_at_ms))
+            }
+            None => Handshake::new_inbound(crate::proto::fmp::LegStamp::at(started_at_ms)),
         });
         if let Some(index) = seed.our_index {
             let _ = entry.set_conn_our_index(index);

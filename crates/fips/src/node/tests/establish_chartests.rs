@@ -49,8 +49,7 @@ pub(super) fn craft_msg1_wire(
 ) -> Vec<u8> {
     use crate::proto::fmp::wire::build_msg1;
     let peer_b_identity = PeerIdentity::from_pubkey_full(node.identity().pubkey_full());
-    let link_id = LinkId::new(0x0BAD_C0DE);
-    let mut conn = outbound_leg(link_id, peer_b_identity, ts);
+    let mut conn = outbound_leg(peer_b_identity, ts);
     let noise_msg1 = conn
         .start_handshake(sender.keypair(), epoch, LegStamp::at(ts))
         .expect("start_handshake produces noise msg1");

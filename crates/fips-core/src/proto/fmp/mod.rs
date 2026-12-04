@@ -40,13 +40,19 @@ pub mod wire;
 #[cfg(test)]
 mod tests;
 
+#[doc(hidden)]
+pub use core::PromotionResult;
+pub use core::cross_connection_winner;
+#[doc(hidden)]
 pub use core::{
     ConnAction, ConnSnapshot, EphemeralDigest, InboundReject, LifecycleView, Msg1Digest,
     WireOutcome,
 };
-pub use core::{PromotionResult, cross_connection_winner};
+#[doc(hidden)]
 pub use limits::backoff_ms;
+#[doc(hidden)]
 pub use silent::ActiveBackoff;
+#[doc(hidden)]
 pub use state::{ConnectionState, Fmp, LegStamp};
 pub use wire::HandshakeMessageType;
 pub use wire::{Disconnect, DisconnectReason};

@@ -645,7 +645,7 @@ impl Node {
         // the crypto. It stays a local: it enters the handshake map only once
         // the msg1 is answered, so a rejected msg1 still leaves no registry
         // trace and allocates no index.
-        let mut entry = Handshake::new_inbound(link_id, leg_at);
+        let mut entry = Handshake::new_inbound(leg_at);
         // Seed the entry with the transport and address msg1 arrived on, so
         // the promotion hand-off reads them from it.
         entry.set_conn_transport_id(packet.transport_id);

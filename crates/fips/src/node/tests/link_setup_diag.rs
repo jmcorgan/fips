@@ -193,7 +193,7 @@ pub(super) async fn arm_pending_with_peer(
     use crate::proto::fmp::wire::Msg2Header;
     let tid = TransportId::new(1);
     let me = PeerIdentity::from_pubkey_full(e.node.identity().pubkey_full());
-    let mut conn = super::outbound_leg(LinkId::new(0x0BAD_C0DE), me, 2000);
+    let mut conn = super::outbound_leg(me, 2000);
     let noise_msg1 = conn
         .start_handshake(e.sender.keypair(), EPOCH, LegStamp::at(2000))
         .expect("the sender's msg1");

@@ -11,6 +11,11 @@ profile; outside `rekey/` this module has no cryptography.
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
+  `core` is private, and its items are reached through re-exports.
+  `quorum` and the re-exports of `core` are `#[doc(hidden)]`: a driver
+  steps them, but their shape may still change, so they are outside the
+  crate's semver promise. `wire` and its re-exports, `SessionFlags`
+  among them, are documented.
 - `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: the
   coordinate and path-MTU reactions, and the MTU clamp and bounded queue
   transforms. Marking a delivered IPv6 packet Congestion Experienced is the
@@ -21,7 +26,7 @@ profile; outside `rekey/` this module has no cryptography.
 - `quorum.rs`: `LinkQuorum<I>`, the distinct-link count that must report
   a broken path before verified coordinates are demoted, inside a window
   measured on instants of the caller's monotonic clock (the same instant
-  type as the coordinate cache).
+  type as the coordinate cache), and `QUORUM_LINKS`, that link count.
 - `rekey/`: the session's profile of the shared rekey machine
   (`proto::rekey`) over Noise XK. Hidden from the docs; fips-mesh's
   session table holds one machine per session, from its first handshake.
@@ -30,7 +35,9 @@ profile; outside `rekey/` this module has no cryptography.
   `SessionMsg3`), packet flags, the inner message catalog, the header
   codecs, and the checks a session endpoint makes on a message's
   envelope (`check_prefix`, `check_header`, `check_sealed`,
-  `check_inner` and the strict handshake decoders).
+  `check_inner` and the strict handshake decoders). All of it is public
+  wire vocabulary, including the builders and flag types nothing outside
+  the core calls; its `TAG_SIZE` is defined as `crate::noise::TAG_SIZE`.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants

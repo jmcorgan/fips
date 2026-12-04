@@ -19,17 +19,17 @@ mod plan;
 mod remove;
 mod scans;
 
-/// The peer's handshake entry for `link`, with no handshake started.
-fn entry(link: LinkId) -> Handshake {
-    Handshake::new_inbound(link, LegStamp::at(1000))
+/// A peer's handshake entry, with no handshake started.
+fn entry() -> Handshake {
+    Handshake::new_inbound(LegStamp::at(1000))
 }
 
 #[test]
 fn dropping_a_handshake_entry_leaves_other_links() {
     let (one, two) = (LinkId::new(1), LinkId::new(2));
     let mut map = HandshakeMap::default();
-    map.add(one, entry(one));
-    map.add(two, entry(two));
+    map.add(one, entry());
+    map.add(two, entry());
 
     map.drop(one);
 
@@ -41,7 +41,7 @@ fn dropping_a_handshake_entry_leaves_other_links() {
 fn ensuring_a_handshake_entry_keeps_the_one_the_link_has_and_makes_one_otherwise() {
     let link = LinkId::new(1);
     let mut map = HandshakeMap::default();
-    map.ensure(link, || entry(link));
+    map.ensure(link, entry);
     assert!(map.contains_key(&link), "a link with none gets an entry");
     map.ensure(link, || panic!("the link already has an entry"));
     assert_eq!(map.len(), 1);
@@ -314,8 +314,8 @@ fn an_unclaimed_pair_loses_only_an_entry_naming_the_link() {
 fn only_the_ways_past_the_writers_mark_a_map_planted() {
     let link = LinkId::new(1);
     let mut handshakes = HandshakeMap::default();
-    handshakes.add(link, entry(link));
-    handshakes.ensure(link, || entry(link));
+    handshakes.add(link, entry());
+    handshakes.ensure(link, entry);
     handshakes.drop(link);
     let mut peers = PeerMap::default();
     let (addr, held) = peer(link);
@@ -469,7 +469,7 @@ fn the_live_audit_fails_a_session_index_no_link_machine_binds() {
 fn the_live_audit_fails_a_handshake_entry_with_no_carrier() {
     let mut node = bare();
     let one = LinkId::new(1);
-    node.handshakes.add(one, entry(one));
+    node.handshakes.add(one, entry());
     audit::live(&node, "test");
 }
 

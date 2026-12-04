@@ -29,21 +29,16 @@ fn make_epoch() -> [u8; 8] {
     epoch
 }
 
-/// A dial's entry to `expected_identity` on `link_id`, its crypto attached.
-fn outbound_leg(
-    link_id: LinkId,
-    expected_identity: PeerIdentity,
-    current_time_ms: u64,
-) -> Handshake {
-    let mut entry =
-        Handshake::new_outbound(link_id, expected_identity, LegStamp::at(current_time_ms));
+/// A dial's entry to `expected_identity`, its crypto attached.
+fn outbound_leg(expected_identity: PeerIdentity, current_time_ms: u64) -> Handshake {
+    let mut entry = Handshake::new_outbound(expected_identity, LegStamp::at(current_time_ms));
     entry.set_leg(HandshakeCrypto::new());
     entry
 }
 
-/// The peer's handshake on `link_id`, its crypto attached.
-fn inbound_leg(link_id: LinkId, current_time_ms: u64) -> Handshake {
-    let mut entry = Handshake::new_inbound(link_id, LegStamp::at(current_time_ms));
+/// The peer's handshake, its crypto attached.
+fn inbound_leg(current_time_ms: u64) -> Handshake {
+    let mut entry = Handshake::new_inbound(LegStamp::at(current_time_ms));
     entry.set_leg(HandshakeCrypto::new());
     entry
 }
@@ -55,8 +50,8 @@ fn dial_answered() -> (Handshake, Handshake, Vec<u8>) {
     let responder = Identity::generate();
     let responder_id = PeerIdentity::from_pubkey_full(responder.pubkey_full());
 
-    let mut ini = outbound_leg(LinkId::new(1), responder_id, 1000);
-    let mut res = inbound_leg(LinkId::new(2), 1000);
+    let mut ini = outbound_leg(responder_id, 1000);
+    let mut res = inbound_leg(1000);
 
     let msg1 = ini
         .start_handshake(initiator.keypair(), [1; 8], LegStamp::at(1100))
@@ -154,7 +149,7 @@ fn several_forged_msg2s_in_a_row_still_leave_the_genuine_one_readable() {
 #[test]
 fn test_outbound_connection() {
     let identity = make_peer_identity();
-    let conn = outbound_leg(LinkId::new(1), identity, 1000);
+    let conn = outbound_leg(identity, 1000);
 
     assert!(conn.conn_is_outbound());
     assert!(!conn.conn_is_inbound());
@@ -165,7 +160,7 @@ fn test_outbound_connection() {
 
 #[test]
 fn test_inbound_connection() {
-    let conn = inbound_leg(LinkId::new(2), 2000);
+    let conn = inbound_leg(2000);
 
     assert!(conn.conn_is_inbound());
     assert!(!conn.conn_is_outbound());
@@ -189,8 +184,8 @@ fn test_full_handshake_flow() {
     let responder_peer_id = PeerIdentity::from_pubkey_full(responder_identity.pubkey_full());
 
     // Create connections
-    let mut initiator_conn = outbound_leg(LinkId::new(1), responder_peer_id, 1000);
-    let mut responder_conn = inbound_leg(LinkId::new(2), 1000);
+    let mut initiator_conn = outbound_leg(responder_peer_id, 1000);
+    let mut responder_conn = inbound_leg(1000);
 
     // Initiator starts handshake
     let msg1 = initiator_conn
@@ -261,8 +256,8 @@ fn take_leg_leaves_no_session_keys_in_the_slot_it_empties() {
     let initiator = Identity::generate();
     let responder = Identity::generate();
     let responder_id = PeerIdentity::from_pubkey_full(responder.pubkey_full());
-    let mut ini = outbound_leg(LinkId::new(1), responder_id, 1000);
-    let mut res = Box::new(inbound_leg(LinkId::new(2), 1000));
+    let mut ini = outbound_leg(responder_id, 1000);
+    let mut res = Box::new(inbound_leg(1000));
     let msg1 = ini
         .start_handshake(initiator.keypair(), make_epoch(), LegStamp::at(1100))
         .unwrap();
@@ -287,7 +282,7 @@ fn test_connection_failure() {
     // session is produced.
     let identity = make_peer_identity();
     let keypair = make_keypair();
-    let mut conn = outbound_leg(LinkId::new(1), identity, 1000);
+    let mut conn = outbound_leg(identity, 1000);
     conn.start_handshake(keypair, make_epoch(), LegStamp::at(1100))
         .unwrap();
 
@@ -306,7 +301,7 @@ fn test_wrong_direction_errors() {
     let keypair = make_keypair();
 
     // Outbound can't receive_handshake_init
-    let mut outbound = outbound_leg(LinkId::new(1), identity, 1000);
+    let mut outbound = outbound_leg(identity, 1000);
     assert!(
         outbound
             .receive_handshake_init(keypair, make_epoch(), &[0u8; 106], LegStamp::at(1100))
@@ -314,7 +309,7 @@ fn test_wrong_direction_errors() {
     );
 
     // Inbound can't start_handshake
-    let mut inbound = inbound_leg(LinkId::new(2), 1000);
+    let mut inbound = inbound_leg(1000);
     assert!(
         inbound
             .start_handshake(keypair, make_epoch(), LegStamp::at(1100))
@@ -363,8 +358,8 @@ fn a_failed_dial_keeps_its_crypto_carrier_and_shows_failed() {
 fn the_shown_handshake_state_follows_each_step_of_a_handshake() {
     let responder = Identity::generate();
     let responder_id = PeerIdentity::from_pubkey_full(responder.pubkey_full());
-    let mut ini = outbound_leg(LinkId::new(1), responder_id, 1000);
-    let mut res = inbound_leg(LinkId::new(2), 1000);
+    let mut ini = outbound_leg(responder_id, 1000);
+    let mut res = inbound_leg(1000);
     assert_eq!(ini.shown_state(), "initial", "a dial before its msg1");
     assert_eq!(res.shown_state(), "initial", "a handshake before its msg1");
 
@@ -386,7 +381,7 @@ fn the_shown_handshake_state_follows_each_step_of_a_handshake() {
 
     res.fail();
     assert_eq!(res.shown_state(), "failed");
-    let mut fresh = outbound_leg(LinkId::new(3), make_peer_identity(), 1000);
+    let mut fresh = outbound_leg(make_peer_identity(), 1000);
     fresh.fail();
     assert_eq!(fresh.shown_state(), "failed", "failed before its msg1");
 }

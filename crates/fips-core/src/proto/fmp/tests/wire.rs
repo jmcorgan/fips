@@ -1,9 +1,10 @@
 //! Tests for the FMP link-framing wire codec.
 
+use crate::proto::fmp::wire::HandshakeMessageType;
 use crate::proto::fmp::wire::{
     ENCRYPTED_MIN_SIZE, ESTABLISHED_HEADER_SIZE, FRAME_OVERHEAD, INNER_HEADER_SIZE,
 };
-use crate::proto::fmp::{Disconnect, DisconnectReason, HandshakeMessageType};
+use crate::proto::fmp::{Disconnect, DisconnectReason};
 
 // ===== HandshakeMessageType Tests =====
 

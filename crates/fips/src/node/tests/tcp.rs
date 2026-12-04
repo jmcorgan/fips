@@ -986,7 +986,7 @@ async fn raw_msg1(
     use tokio::io::AsyncWriteExt;
 
     let identity = PeerIdentity::from_pubkey_full(responder.node.identity().pubkey_full());
-    let mut leg = outbound_leg(LinkId::new(1), identity, 1000);
+    let mut leg = outbound_leg(identity, 1000);
     let noise = leg
         .start_handshake(initiator.identity().keypair(), epoch, LegStamp::at(1000))
         .unwrap();
@@ -1355,7 +1355,7 @@ async fn msg1_on(
     use tokio::io::AsyncWriteExt;
 
     let identity = PeerIdentity::from_pubkey_full(responder.node.identity().pubkey_full());
-    let mut leg = outbound_leg(LinkId::new(1), identity, 1000);
+    let mut leg = outbound_leg(identity, 1000);
     let noise = leg
         .start_handshake(initiator.identity().keypair(), epoch, LegStamp::at(1000))
         .unwrap();

@@ -1229,10 +1229,7 @@ async fn plant(node: &mut Node, peer: &NodeAddr, row: Row) -> bool {
                 .expect("precondition: the peer is held");
             node.handshakes.raw().insert(
                 id,
-                crate::peer::handshake::Handshake::new_inbound(
-                    id,
-                    crate::proto::fmp::LegStamp::at(0),
-                ),
+                crate::peer::handshake::Handshake::new_inbound(crate::proto::fmp::LegStamp::at(0)),
             );
             true
         }

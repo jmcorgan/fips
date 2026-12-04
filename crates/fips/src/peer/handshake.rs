@@ -17,7 +17,7 @@ use crate::proto::fmp::{ConnectionState, LegStamp, Msg1Digest};
 use fips_core::identity::PeerIdentity;
 use fips_core::noise::{NoiseError, NoiseSession};
 use fips_core::proto::rekey::IndexLease;
-use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
+use fips_core::transport::{LinkDirection, LinkStats, TransportAddr, TransportId};
 use fips_core::utils::index::SessionIndex;
 use secp256k1::Keypair;
 
@@ -110,8 +110,8 @@ pub(crate) struct Handshake {
     /// what marks this entry as carrying a pending handshake; see
     /// [`HandshakeCrypto`].
     leg: Option<HandshakeCrypto>,
-    /// The handshake's bookkeeping: link, direction, indices, transport,
-    /// stored handshake bytes, epoch and stamps.
+    /// The handshake's bookkeeping: direction, indices, transport, stored
+    /// handshake bytes, epoch and stamps.
     conn: ConnectionState,
     /// The handshake failed past recovery: a stored msg1 could not be sent,
     /// or a msg2 read left no handshake to complete. The stale-connection
@@ -128,14 +128,16 @@ pub(crate) struct Handshake {
 }
 
 impl Handshake {
-    /// A dial of this node's to `identity` on `link`, begun at `at`.
-    pub(crate) fn new_outbound(link: LinkId, identity: PeerIdentity, at: LegStamp) -> Self {
-        Self::with(ConnectionState::outbound(link, identity, at))
+    /// A dial of this node's to `identity`, begun at `at`. The node's
+    /// handshake map keys the entry by its link.
+    pub(crate) fn new_outbound(identity: PeerIdentity, at: LegStamp) -> Self {
+        Self::with(ConnectionState::outbound(identity, at))
     }
 
-    /// The peer's handshake on `link`, its msg1 arriving at `at`.
-    pub(crate) fn new_inbound(link: LinkId, at: LegStamp) -> Self {
-        Self::with(ConnectionState::inbound(link, at))
+    /// The peer's handshake, its msg1 arriving at `at`. The node's
+    /// handshake map keys the entry by its link.
+    pub(crate) fn new_inbound(at: LegStamp) -> Self {
+        Self::with(ConnectionState::inbound(at))
     }
 
     fn with(conn: ConnectionState) -> Self {

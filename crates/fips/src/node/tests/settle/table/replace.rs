@@ -571,7 +571,7 @@ async fn a_restart_refused_by_the_acl_leaves_the_peering_and_its_link_with_multi
 #[cfg(ble_available)]
 fn genuine_msg1(initiator: &Node, responder: &Node) -> Vec<u8> {
     let responder_identity = PeerIdentity::from_pubkey_full(responder.identity().pubkey_full());
-    let mut machine = outbound_leg(LinkId::new(9_999), responder_identity, 1_000);
+    let mut machine = outbound_leg(responder_identity, 1_000);
     let noise_msg1 = machine
         .start_handshake(
             initiator.identity().keypair(),
