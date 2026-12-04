@@ -104,6 +104,27 @@ enum Commands {
         #[command(subcommand)]
         what: StatsCommands,
     },
+    /// Stream node state as it changes until the daemon stops or Ctrl-C
+    Subscribe {
+        /// Topics to stream: status, peers, links, sessions, connections,
+        /// transports, mmp, tree, bloom, cache, routing, identity_cache, acl,
+        /// metrics, stats_peers, native_flows. `TOPIC:FIELD,FIELD` streams
+        /// only those fields of the topic, e.g. `status:state,peer_count` or
+        /// `peers:peers[].npub,peers[].connectivity`
+        #[arg(required = true)]
+        topics: Vec<String>,
+        /// Shortest spacing between updates, in milliseconds (daemon default
+        /// 1000)
+        #[arg(long)]
+        interval: Option<u64>,
+        /// Longest silence before a heartbeat, in milliseconds (daemon
+        /// default 15000)
+        #[arg(long)]
+        heartbeat: Option<u64>,
+        /// Print each event as one line of JSON instead of pretty-printed
+        #[arg(long)]
+        raw: bool,
+    },
     /// Control the built-in profiler (requires a `--features profiling` build)
     #[cfg(feature = "profiling")]
     Profile {
@@ -265,15 +286,51 @@ fn default_socket_path() -> PathBuf {
     fips::config::default_control_path()
 }
 
-/// Send a JSON request to the control socket and return the response.
-///
-/// On Unix, connects via Unix domain socket.
-/// On Windows, connects via TCP to localhost.
+/// A connection to the control socket.
 #[cfg(unix)]
-fn send_request(socket_path: &Path, request_json: &str) -> Result<serde_json::Value, String> {
-    use std::os::unix::net::UnixStream;
+type Connection = std::os::unix::net::UnixStream;
+/// A connection to the control socket.
+#[cfg(windows)]
+type Connection = std::net::TcpStream;
 
-    let mut stream = UnixStream::connect(socket_path).map_err(|e| {
+/// The I/O timeout of a one-shot request, as the daemon's.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Send a JSON request to the control socket and return the response.
+fn send_request(socket_path: &Path, request_json: &str) -> Result<serde_json::Value, String> {
+    let stream = send(socket_path, request_json)?;
+    let reader = BufReader::new(&stream);
+    let line = reader
+        .lines()
+        .next()
+        .ok_or("no response from daemon")?
+        .map_err(|e| format!("failed to read response: {e}"))?;
+
+    let mut value =
+        serde_json::from_str(&line).map_err(|e| format!("invalid response JSON: {e}"))?;
+    scrub(&mut value);
+    Ok(value)
+}
+
+/// Connect to the control socket, send `request_json` and close the sending
+/// side, as the protocol's clients do. Reads and writes time out after
+/// [`REQUEST_TIMEOUT`].
+fn send(socket_path: &Path, request_json: &str) -> Result<Connection, String> {
+    let mut stream = connect(socket_path)?;
+    let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
+
+    stream
+        .write_all(request_json.as_bytes())
+        .map_err(|e| format!("failed to send request: {e}"))?;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    Ok(stream)
+}
+
+/// Connect to the control socket: a Unix domain socket.
+#[cfg(unix)]
+fn connect(socket_path: &Path) -> Result<Connection, String> {
+    let stream = Connection::connect(socket_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             format!(
                 "cannot connect to {}: {}\n\
@@ -293,27 +350,7 @@ fn send_request(socket_path: &Path, request_json: &str) -> Result<serde_json::Va
     // Before anything is sent: whoever bound the path must be root, this user
     // or the fips account, explicit -s paths included.
     fips::utils::sockpeer::check_stream(socket_path, &stream)?;
-
-    let timeout = Duration::from_secs(5);
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-
-    stream
-        .write_all(request_json.as_bytes())
-        .map_err(|e| format!("failed to send request: {e}"))?;
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-
-    let reader = BufReader::new(&stream);
-    let line = reader
-        .lines()
-        .next()
-        .ok_or("no response from daemon")?
-        .map_err(|e| format!("failed to read response: {e}"))?;
-
-    let mut value =
-        serde_json::from_str(&line).map_err(|e| format!("invalid response JSON: {e}"))?;
-    scrub(&mut value);
-    Ok(value)
+    Ok(stream)
 }
 
 /// Replace each control character in every string of a daemon reply, object
@@ -352,10 +389,10 @@ fn scrub(value: &mut serde_json::Value) {
     }
 }
 
+/// Connect to the control socket: TCP on localhost, at the port the path
+/// names.
 #[cfg(windows)]
-fn send_request(socket_path: &Path, request_json: &str) -> Result<serde_json::Value, String> {
-    use std::net::TcpStream;
-
+fn connect(socket_path: &Path) -> Result<Connection, String> {
     let port_str = socket_path.to_string_lossy();
     let port: u16 = match port_str.parse() {
         Ok(p) => p,
@@ -366,33 +403,95 @@ fn send_request(socket_path: &Path, request_json: &str) -> Result<serde_json::Va
     };
     let addr = format!("127.0.0.1:{port}");
 
-    let mut stream = TcpStream::connect(&addr).map_err(|e| {
+    Connection::connect(&addr).map_err(|e| {
         format!(
             "cannot connect to {}: {}\nIs the FIPS daemon running?",
             addr, e
         )
-    })?;
+    })
+}
 
-    let timeout = Duration::from_secs(5);
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
+/// Build the `subscribe` request for `fipsctl subscribe`. Each topic is a
+/// name, or `name:field,field` to stream only those fields of it.
+fn subscribe_request(topics: &[String], interval: Option<u64>, heartbeat: Option<u64>) -> String {
+    let topics: Vec<serde_json::Value> = topics
+        .iter()
+        .map(|topic| match topic.split_once(':') {
+            None => serde_json::json!(topic),
+            Some((name, fields)) => {
+                let fields: Vec<&str> = fields.split(',').filter(|f| !f.is_empty()).collect();
+                serde_json::json!({ "topic": name, "fields": fields })
+            }
+        })
+        .collect();
+    let mut params = serde_json::json!({ "topics": topics });
+    if let Some(ms) = interval {
+        params["interval_ms"] = serde_json::json!(ms);
+    }
+    if let Some(ms) = heartbeat {
+        params["heartbeat_ms"] = serde_json::json!(ms);
+    }
+    build_command("subscribe", params)
+}
 
-    stream
-        .write_all(request_json.as_bytes())
-        .map_err(|e| format!("failed to send request: {e}"))?;
-    let _ = stream.shutdown(std::net::Shutdown::Write);
+/// The daemon's heartbeat when the request names none.
+const DEFAULT_HEARTBEAT_MS: u64 = 15_000;
 
-    let reader = BufReader::new(&stream);
-    let line = reader
-        .lines()
-        .next()
-        .ok_or("no response from daemon")?
-        .map_err(|e| format!("failed to read response: {e}"))?;
+/// Open a `subscribe` stream and print its events until the daemon ends it.
+///
+/// A stream silent for longer than its heartbeat plus [`REQUEST_TIMEOUT`] is
+/// taken as dead. Ctrl-C ends the process as for any command, which closes
+/// the connection; the daemon ends the stream at its next write.
+fn run_subscribe(
+    socket_path: &Path,
+    request: &str,
+    heartbeat_ms: Option<u64>,
+    raw: bool,
+) -> Result<(), String> {
+    let stream = send(socket_path, request)?;
+    let silence = Duration::from_millis(heartbeat_ms.unwrap_or(DEFAULT_HEARTBEAT_MS));
+    let _ = stream.set_read_timeout(Some(silence + REQUEST_TIMEOUT));
+    print_events(BufReader::new(&stream), raw, &mut std::io::stdout().lock())
+}
 
-    let mut value =
-        serde_json::from_str(&line).map_err(|e| format!("invalid response JSON: {e}"))?;
-    scrub(&mut value);
-    Ok(value)
+/// Read a `subscribe` reply from `reader`: its `ok` or error line, then one
+/// event per line, each printed to `out` pretty or, with `raw`, as one line.
+/// Returns at the daemon's `end` event, and fails on an error reply, a
+/// stream that closes or goes silent without `end`, or a line that is not
+/// JSON.
+fn print_events(reader: impl BufRead, raw: bool, out: &mut impl Write) -> Result<(), String> {
+    let mut lines = reader.lines();
+    let mut next = move || -> Result<serde_json::Value, String> {
+        let line = lines
+            .next()
+            .ok_or("the daemon closed the stream")?
+            .map_err(|e| format!("failed to read the stream: {e}"))?;
+        let mut value: serde_json::Value =
+            serde_json::from_str(&line).map_err(|e| format!("invalid event JSON: {e}"))?;
+        scrub(&mut value);
+        Ok(value)
+    };
+
+    let reply = next()?;
+    if !is_ok(&reply) {
+        let message = reply
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown error");
+        return Err(message.to_string());
+    }
+    loop {
+        let event = next()?;
+        let printed = if raw {
+            event.to_string()
+        } else {
+            serde_json::to_string_pretty(&event).unwrap_or_else(|_| event.to_string())
+        };
+        writeln!(out, "{printed}").map_err(|e| format!("failed to print: {e}"))?;
+        if event.get("event").and_then(|v| v.as_str()) == Some("end") {
+            return Ok(());
+        }
+    }
 }
 
 /// Build a request JSON string for a simple command (no params).
@@ -794,6 +893,19 @@ fn main() {
         } => {
             let npub = resolve_peer(target);
             run_probe(&socket_path, &npub, *json, *timeout);
+            return;
+        }
+        Commands::Subscribe {
+            topics,
+            interval,
+            heartbeat,
+            raw,
+        } => {
+            let request = subscribe_request(topics, *interval, *heartbeat);
+            if let Err(e) = run_subscribe(&socket_path, &request, *heartbeat, *raw) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
             return;
         }
         Commands::Stats { what } => match what {
@@ -1907,6 +2019,10 @@ mod npub_tests;
 #[cfg(all(test, unix))]
 #[path = "tests/fipsctl_socket.rs"]
 mod socket_tests;
+
+#[cfg(test)]
+#[path = "tests/fipsctl_subscribe.rs"]
+mod subscribe_tests;
 
 #[cfg(test)]
 mod tests {

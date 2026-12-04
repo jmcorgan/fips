@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `end` when the node stops. There is no per-client queue: a client that
   does not take an event within 5 seconds is disconnected, and one socket
   serves at most 16 streams. Every other command still answers once and
-  closes. See `docs/reference/control-socket.md`.
+  closes. `fipsctl subscribe <topic>...` opens a stream and prints its
+  events. See `docs/reference/control-socket.md`.
 
 - A CoreBluetooth backend for the BLE transport, so macOS can peer over BLE
   with Linux, Android and other Macs. So far only Mac ↔ Android has been
