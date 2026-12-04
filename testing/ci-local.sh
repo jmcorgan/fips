@@ -2623,13 +2623,14 @@ run_deb_install() {
 # release workflow takes, and the one a defect once shipped on because nothing
 # else reached it. Bounded for the same reason deb-install is.
 #
-# The suite reaches no mirror: its only network use is pulling three pinned
-# images (FIPS_BUILD_IMAGE, the packaging tools image and the runtime images),
-# each attempt bounded by pull_pinned at FIPS_PULL_TIMEOUT (180 s), so one pull
-# stalled on every attempt ends within 3 x (180 + 10) + 30 = 600 s and fails
-# inside the harness, naming the image. The suite fetches each image once,
-# before its first scenario, and stops at the first that fails, so a stall
-# costs that bound once however many scenarios share the image.
+# The suite reaches no mirror: its only network use is pulling five pinned
+# images (FIPS_BUILD_IMAGE, the packaging tools image and the el9, el9-bare
+# and fedora44 runtime images), each attempt bounded by pull_pinned at
+# FIPS_PULL_TIMEOUT (180 s), so one pull stalled on every attempt ends within
+# 3 x (180 + 10) + 30 = 600 s and fails inside the harness, naming the image.
+# The suite fetches each image once, before its first scenario, and stops at
+# the first that fails, so a stall costs that bound once however many
+# scenarios share the image.
 # RPM_INSTALL_TIMEOUT sits above a healthy run (about 100 s for all four
 # scenarios on core-vm with the images present, 2026-12-03) plus that 600 s,
 # with room for the pulls themselves and a loaded host, so a stalled pull is
