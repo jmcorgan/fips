@@ -26,8 +26,8 @@ mod wire;
 mod tests;
 
 pub use core::{
-    DropReason, NextHop, RouteAction, RouteClass, RouteOutcome, RoutingView, classify_forward,
-    select_best_candidate,
+    DropReason, ErrorSynth, NextHop, RouteAction, RouteClass, RouteOutcome, RoutingView,
+    classify_forward, select_best_candidate,
 };
 pub use limits::{LimitVerdict, RoutingErrorRateLimiter};
 pub use state::Router;

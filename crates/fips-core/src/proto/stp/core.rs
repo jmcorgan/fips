@@ -99,7 +99,7 @@ impl ParentEval {
     /// discretionary candidate as taken). Convenience for tests/paths that do not
     /// engage the veto. Returns `None` only for `ParentEval::None`.
     #[cfg(test)]
-    pub fn switch_target(&self) -> Option<NodeAddr> {
+    pub(crate) fn switch_target(&self) -> Option<NodeAddr> {
         match self {
             ParentEval::Mandatory(a) | ParentEval::Discretionary(a) => Some(*a),
             ParentEval::None => Option::None,

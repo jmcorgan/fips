@@ -10,6 +10,7 @@ use crate::time::Instant;
 /// Routing-subsystem state, measured on instants of type `I`.
 pub struct Router<I> {
     /// Rate limiter for routing error signals (CoordsRequired / PathBroken).
+    #[doc(hidden)]
     pub error_limiter: RoutingErrorRateLimiter<I>,
 }
 
