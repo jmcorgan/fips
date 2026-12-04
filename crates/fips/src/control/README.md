@@ -23,10 +23,13 @@ the mutating commands and the few reads that need live node state.
 
 `subscribe` is the one command that keeps its connection open: the
 connection's task renders the chosen topics from the same snapshots each
-time the tick has published them, and writes the ones that changed
-(`subscribe.rs`). The tick signals a publish by bumping a generation count
-on a `tokio::sync::watch` channel the read handle carries; a stream waits
-on it and runs no timer of its own. It never reaches the rx loop. Its stream ends when the rx loop's end of the
+time the tick has published a change it shows, and writes the ones that
+changed (`subscribe.rs`). After publishing, the tick compares each cell
+with the copy it replaced, leaving out the fields that change on their own
+(`steady.rs`), and bumps a `tokio::sync::watch` generation count per cell
+that changed, plus one on every publish (`signal.rs`). A stream waits on
+the cells its topics read, or on every publish if it selected such a
+field, and runs no timer but its heartbeat. It never reaches the rx loop. Its stream ends when the rx loop's end of the
 `ControlMessage` channel closes, which happens when the loop returns.
 
 The node publishes the snapshots from its periodic tick
@@ -79,12 +82,20 @@ and the native datagram API (`../native/`) reuses `Request` and
   commands `path_show`, `path_pin` and `path_unpin`. `path_show` is a read
   that needs the path machines at the instant of the request, which no
   snapshot carries. An unknown command is answered `unknown command: <name>`.
+- `signal.rs`: the publish signals: one `watch` channel per snapshot
+  cell, bumped when it changed, and one bumped on every publish.
+  `Publisher` is the node's side, `Published` the read handle's.
+- `steady.rs`: `Steady::steady_eq`, equality of two copies of a cell
+  without the fields that change on their own (counters, last-heard
+  times, round trips, the history rings), and `store`, which publishes a
+  cell and says whether it changed so. What it leaves out must be volatile
+  in every topic that reads the cell.
 - `subscribe.rs`: the `subscribe` stream. `TOPICS` names each topic's
-  top-level keys, its lists of objects, and its volatile fields (uptime,
+  cell, top-level keys, its lists of objects, and its volatile fields (uptime,
   ages, counters, rates and round trips). `Subscription::parse` checks the
   topics, the fields a client selects and the bounds; `stream` sends every
-  topic once, then, after each publish, each topic whose compared data
-  changed (the selected fields, or the data without its volatile fields),
+  topic once, then, after a signal it waits on, each topic whose compared
+  data changed (the selected fields, or the data without its volatile fields),
   no sooner than the interval after the last render that sent, a
   heartbeat after a silence, and `end` at shutdown. It holds no queue: a write not
   taken within 5 seconds ends the stream. `Subscribers` caps the streams

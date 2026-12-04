@@ -99,7 +99,7 @@ fn start(params: Value, capacity: usize) -> Running {
         let closed = async move {
             let _ = closed.await;
         };
-        stream(&mut server, &subscription, render, published, closed).await
+        stream(&mut server, &subscription, render, vec![published], closed).await
     });
     Running {
         client: Client {
@@ -271,6 +271,53 @@ fn a_field_the_topic_does_not_have_is_refused_before_the_stream_starts() {
         selecting("status", json!(["state", "state"])),
         "field named twice for status: state"
     );
+}
+
+/// A stream waits on a change in the cells its topics read, and on every
+/// publish once it selected a field that is, holds or lies within a volatile
+/// one.
+#[test]
+fn a_stream_waits_on_its_topics_cells_or_on_every_publish_for_a_volatile_field() {
+    use crate::control::signal::{Cell, Publisher};
+
+    let publisher = Publisher::new();
+    let published = publisher.subscribe();
+    // Which of a subscription's signals see a publish that changed `cells`.
+    let woken = |topics: Value, cells: &[Cell]| -> usize {
+        let mut wake = subscription(json!({ "topics": topics })).wake(&published);
+        for signal in &mut wake {
+            signal.borrow_and_update();
+        }
+        publisher.publish(cells.iter().copied());
+        wake.iter().filter(|s| s.has_changed().unwrap()).count()
+    };
+
+    let plain = json!(["peers", "links", "status"]);
+    assert_eq!(woken(plain.clone(), &[]), 0);
+    assert_eq!(woken(plain.clone(), &[Cell::Routing, Cell::Native]), 0);
+    assert_eq!(woken(plain.clone(), &[Cell::Entities]), 1);
+    assert_eq!(woken(plain, &[Cell::Entities, Cell::Stats]), 2);
+
+    for steady in [
+        json!([{ "topic": "status", "fields": ["state", "peer_count"] }]),
+        json!([{ "topic": "peers", "fields": ["peers[].npub"] }]),
+    ] {
+        assert_eq!(woken(steady.clone(), &[]), 0, "{steady}");
+        assert_eq!(
+            woken(steady.clone(), &[Cell::Stats, Cell::Entities]),
+            1,
+            "{steady}"
+        );
+    }
+    for volatile in [
+        json!([{ "topic": "status", "fields": ["uptime_secs"] }]),
+        json!([{ "topic": "metrics", "fields": ["forwarding"] }]),
+        json!(["links", { "topic": "peers", "fields": ["peers[].stats"] }]),
+        json!([{ "topic": "peers", "fields": ["peers[].mmp"] }]),
+        json!([{ "topic": "peers", "fields": ["peers"] }]),
+    ] {
+        assert_eq!(woken(volatile.clone(), &[]), 1, "{volatile}");
+    }
 }
 
 /// Every topic is a query the read handle answers, so none falls through to

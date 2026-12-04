@@ -390,9 +390,9 @@ line:
 
 - **First updates.** The stream opens with one `update` per topic, in the
   order the topics were named.
-- **Updates.** Each time the daemon publishes its snapshots (once a
-  second), the topics are rendered again. A topic is sent if it changed
-  since it was last sent (below). After a batch of updates, the next
+- **Updates.** When the daemon publishes its snapshots (once a second)
+  and something a topic shows has changed, the topics are rendered again.
+  A topic is sent if it changed since it was last sent (below). After a batch of updates, the next
   render waits until `interval_ms` has passed. Several changes in that
   time arrive as one update carrying the latest state; the states between
   are not sent.
@@ -427,17 +427,29 @@ update and then only heartbeats. Select the families to follow.
 #### Freshness
 
 The topics are rendered from the snapshots the daemon publishes once a
-second, as the queries are, never on the daemon's main loop. After
-publishing, the daemon wakes the streams, and each renders in its own
-task. A stream renders nothing between publishes, and publishing costs
-the daemon nothing per stream beyond the wake.
+second, as the queries are, never on the daemon's main loop. The daemon
+keeps four snapshots: stats (`status`, `acl`, `stats_peers`, `metrics`),
+entities (`peers`, `links`, `sessions`, `connections`, `transports`,
+`mmp`), routing (`tree`, `bloom`, `cache`, `routing`, `identity_cache`)
+and native (`native_flows`).
 
-A topic's state is therefore as of the last tick. An update reaches the
-client right after the tick that published it, unless the stream sent a
-batch within the last `interval_ms`. The counters read live (`metrics`,
-the counters in `transports`, and the forwarding counters in `status` and
-`routing`) are read at that render too, so a selected counter is seen
-once a second.
+- **Wake on change.** At each publish the daemon compares every snapshot
+  with the one it replaces, leaving out the fields that change on their
+  own, and wakes only the streams whose topics read a snapshot that
+  changed. Each then renders in its own task. On a node whose visible
+  state holds still, no stream renders or wakes; the heartbeat is the only
+  thing a stream sends.
+- **Selected volatile fields.** A stream that selected a volatile field,
+  or a field holding one (`peers` whole, say), wakes at every publish
+  instead, since counters and ages move without any snapshot changing.
+  Such a field is read once a second.
+- **Timing.** A topic's state is as of the last tick. An update reaches
+  the client right after the tick that published the change, unless the
+  stream sent a batch within the last `interval_ms`.
+
+The live counters (`metrics`, the counters in `transports`, and the
+forwarding counters in `status` and `routing`) are read at each render,
+and are all volatile.
 
 #### Slow clients and limits
 

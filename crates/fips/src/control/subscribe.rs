@@ -17,14 +17,16 @@
 //! carry only those, and every change in them counts, volatile or not.
 //!
 //! **When the stream renders.** The tick publishes the snapshots the queries
-//! read, and then bumps a generation count the [`ControlReadHandle`] carries
-//! ([`ControlReadHandle::published`]). A stream waits on that count, not on a
-//! timer: it renders when the tick has published, so a node that publishes
-//! nothing costs its streams nothing. Every topic is rendered from the read
-//! handle through [`snapshot_dispatch`], in the connection's own task, and
-//! nothing is sent to the rx loop. The counters some topics read live, from
-//! the metrics registry or the transports' shared stats, are therefore read
-//! once per publish, which a counter selected as a field shows.
+//! read, then signals each cell that changed in something other than its
+//! volatile fields, and the publish itself ([`super::signal`]). A stream
+//! waits on the signals of the cells its topics read ([`Topic::cell`]), not
+//! on a timer, so on a node whose visible state holds still no stream
+//! renders or wakes, but for its heartbeat. A stream that selected a
+//! volatile field waits on every publish instead, since the live counters
+//! (the metrics registry, the transports' shared stats) and the time change
+//! without any cell changing; such a field is read once per publish. Every
+//! topic is rendered from the read handle through [`snapshot_dispatch`], in
+//! the connection's own task, and nothing is sent to the rx loop.
 //!
 //! **Pacing.** `interval_ms` is the shortest spacing between two renders that
 //! sent updates. A publish within it is held until it has passed, and the
@@ -46,6 +48,7 @@ use tokio::time::Instant;
 
 use super::protocol::{Request, Response};
 use super::read_handle::{ControlReadHandle, snapshot_dispatch};
+use super::signal::{Cell, Published};
 use super::{ControlMessage, IO_TIMEOUT};
 
 /// The command that opens a stream.
@@ -61,6 +64,10 @@ pub(crate) const MAX_SUBSCRIBERS: usize = 16;
 pub(crate) struct Topic {
     /// The topic's name, its query's without `show_`.
     pub(crate) name: &'static str,
+    /// The snapshot cell the topic renders from. Its non-volatile data comes
+    /// from that cell alone; what else it reads (the node's context, the live
+    /// counters, the time) feeds only fields it names volatile.
+    pub(crate) cell: Cell,
     /// Every top-level key of the topic's `data`. A field a client selects
     /// must be one of them.
     keys: &'static [&'static str],
@@ -77,6 +84,7 @@ pub(crate) struct Topic {
 pub(crate) const TOPICS: &[Topic] = &[
     Topic {
         name: "status",
+        cell: Cell::Stats,
         keys: &[
             "version",
             "npub",
@@ -106,6 +114,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "peers",
+        cell: Cell::Entities,
         keys: &["peers"],
         lists: &["peers"],
         volatile: &[
@@ -135,12 +144,14 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "links",
+        cell: Cell::Entities,
         keys: &["links"],
         lists: &["links"],
         volatile: &["links[].stats"],
     },
     Topic {
         name: "sessions",
+        cell: Cell::Entities,
         keys: &["sessions"],
         lists: &["sessions"],
         volatile: &[
@@ -160,18 +171,21 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "connections",
+        cell: Cell::Entities,
         keys: &["connections"],
         lists: &["connections"],
         volatile: &["connections[].idle_ms"],
     },
     Topic {
         name: "transports",
+        cell: Cell::Entities,
         keys: &["transports"],
         lists: &["transports"],
         volatile: &["transports[].stats", "transports[].interface.since_secs"],
     },
     Topic {
         name: "mmp",
+        cell: Cell::Entities,
         keys: &["peers", "sessions"],
         lists: &["peers", "sessions"],
         volatile: &[
@@ -204,6 +218,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "tree",
+        cell: Cell::Routing,
         keys: &[
             "my_node_addr",
             "root",
@@ -224,6 +239,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "bloom",
+        cell: Cell::Routing,
         keys: &[
             "own_node_addr",
             "is_leaf_only",
@@ -240,6 +256,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "cache",
+        cell: Cell::Routing,
         keys: &[
             "count",
             "max_entries",
@@ -254,6 +271,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "routing",
+        cell: Cell::Routing,
         keys: &[
             "coord_cache_entries",
             "identity_cache_entries",
@@ -283,12 +301,14 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "identity_cache",
+        cell: Cell::Routing,
         keys: &["entries", "count", "max_entries"],
         lists: &["entries"],
         volatile: &["entries[].last_seen_ms", "entries[].age_ms"],
     },
     Topic {
         name: "acl",
+        cell: Cell::Stats,
         keys: &[
             "allow_file",
             "deny_file",
@@ -307,6 +327,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "metrics",
+        cell: Cell::Stats,
         keys: METRICS_KEYS,
         lists: &[],
         // Every family is counters: the topic sends its first update and
@@ -315,6 +336,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "stats_peers",
+        cell: Cell::Stats,
         keys: &["peers", "count"],
         lists: &["peers"],
         volatile: &[
@@ -324,6 +346,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "native_flows",
+        cell: Cell::Native,
         keys: &["flows", "listeners", "stats"],
         lists: &["flows", "listeners"],
         volatile: &["flows[].age_ms", "stats"],
@@ -423,6 +446,20 @@ impl Selection {
         }
     }
 
+    /// Whether a selected field is, holds or lies within a volatile field,
+    /// which can change in a publish that changed no cell.
+    fn selects_volatile(&self) -> bool {
+        let Some(fields) = &self.fields else {
+            return false;
+        };
+        fields.iter().any(|field| {
+            self.topic
+                .volatile
+                .iter()
+                .any(|path| within(path, field) || within(field, path))
+        })
+    }
+
     /// The topic as the `ok` line grants it: its name, or the name and the
     /// fields selected.
     fn granted(&self) -> Value {
@@ -495,6 +532,24 @@ impl Subscription {
             interval: Duration::from_millis(interval),
             heartbeat: Duration::from_millis(heartbeat),
         })
+    }
+
+    /// The signals the stream waits on: every publish when a selected field
+    /// is volatile, otherwise a change in each cell its topics read.
+    pub(crate) fn wake(&self, published: &Published) -> Vec<watch::Receiver<u64>> {
+        if self.topics.iter().any(Selection::selects_volatile) {
+            return vec![published.every()];
+        }
+        let mut cells: Vec<Cell> = Vec::new();
+        for selection in &self.topics {
+            if !cells.contains(&selection.topic.cell) {
+                cells.push(selection.topic.cell);
+            }
+        }
+        cells
+            .into_iter()
+            .map(|cell| published.changed(cell))
+            .collect()
     }
 
     /// The `data` of the `ok` line that opens the stream: what was granted.
@@ -629,6 +684,12 @@ fn select(data: &Value, fields: &[String]) -> Value {
     Value::Object(selected)
 }
 
+/// Whether the field at `path` is `field` or lies within it.
+fn within(path: &str, field: &str) -> bool {
+    path.strip_prefix(field)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+}
+
 /// Remove the field at `path` from `value`: a key, then `.key` into an
 /// object or `[].key` into every object of a list. A path that names
 /// nothing removes nothing.
@@ -714,7 +775,7 @@ where
         writer,
         &subscription,
         |topic| render(handle, topic),
-        handle.published(),
+        subscription.wake(handle.published()),
         control_tx.closed(),
     )
     .await;
@@ -732,7 +793,7 @@ where
 }
 
 /// Stream `subscription`'s events to `writer`, rendering each topic with
-/// `render` once at the start and then after each change `published` sees,
+/// `render` once at the start and then after a change any of `wake` sees,
 /// until `closed` resolves or a write is not taken in time.
 ///
 /// Every line carries `seq`, which starts at 1 and grows by one per line.
@@ -744,7 +805,7 @@ pub(crate) async fn stream<W, F, S>(
     writer: &mut W,
     subscription: &Subscription,
     mut render: F,
-    mut published: watch::Receiver<u64>,
+    mut wake: Vec<watch::Receiver<u64>>,
     closed: S,
 ) -> End
 where
@@ -759,7 +820,8 @@ where
     // Whether there is something to render: at the start, and after each
     // publish until the render that reads it.
     let mut due = true;
-    // The publisher is the node; when it is gone nothing more is published.
+    // The publisher is the node, which holds every signal; when it is gone
+    // nothing more is published.
     let mut publisher = true;
     // The earliest the next render may run.
     let mut next_render = Instant::now();
@@ -780,7 +842,9 @@ where
                 due = false;
                 // This render reads every publish so far, including any held
                 // back by the interval; only a later one makes the next due.
-                published.borrow_and_update();
+                for signal in &mut wake {
+                    signal.borrow_and_update();
+                }
                 let mut wrote = false;
                 for (selection, last) in subscription.topics.iter().zip(sent.iter_mut()) {
                     let topic = selection.name();
@@ -805,10 +869,11 @@ where
                     quiet_until = Instant::now() + subscription.heartbeat;
                 }
             }
-            changed = published.changed(), if publisher && !due => {
-                match changed {
-                    Ok(()) => due = true,
-                    Err(_) => publisher = false,
+            changed = any_changed(&mut wake), if publisher && !due => {
+                if changed {
+                    due = true;
+                } else {
+                    publisher = false;
                 }
             }
             () = tokio::time::sleep_until(quiet_until) => {
@@ -821,6 +886,14 @@ where
             }
         }
     }
+}
+
+/// Wait until any of `signals` sees a change. Returns `false` when a signal's
+/// sender is gone, which the node drops with all of them.
+async fn any_changed(signals: &mut [watch::Receiver<u64>]) -> bool {
+    let waits = signals.iter_mut().map(|signal| Box::pin(signal.changed()));
+    let (changed, _, _) = futures::future::select_all(waits).await;
+    changed.is_ok()
 }
 
 /// Write one line within [`WRITE_TIMEOUT`]. Returns whether it was written.
