@@ -97,7 +97,6 @@ impl<I: Instant> Leg<I> {
     }
 
     /// How many resends it may send in all.
-    #[cfg(any(test, feature = "test-hooks"))]
     pub fn resends(&self) -> u32 {
         self.resends
     }
@@ -111,7 +110,6 @@ impl<I: Instant> Leg<I> {
 
     /// Whether a poll at `now` resends its msg1: a resend that could not be
     /// sent, or one scheduled at or before `now`.
-    #[cfg(any(test, feature = "test-hooks"))]
     pub fn resend_due(&self, now: I) -> bool {
         self.retry || self.next.is_some_and(|n| due(n, now))
     }

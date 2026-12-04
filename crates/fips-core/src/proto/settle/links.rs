@@ -294,7 +294,7 @@ impl Links {
 
     /// `link`'s bundle moved its path at `from` to `to`, keeping its
     /// state; a path it did not hold arrives live.
-    pub fn moved(&mut self, link: LinkNo, from: &Pair, to: Pair) {
+    pub(crate) fn moved(&mut self, link: LinkNo, from: &Pair, to: Pair) {
         if let Some(r) = self.recs.get_mut(&link) {
             match r.paths.iter_mut().find(|(p, _)| p == from) {
                 Some((p, _)) => *p = to,
@@ -305,7 +305,7 @@ impl Links {
     }
 
     /// `link`'s bundle found the peer capable.
-    pub fn capable(&mut self, link: LinkNo) {
+    pub(crate) fn capable(&mut self, link: LinkNo) {
         if let Some(r) = self.recs.get_mut(&link) {
             r.capable = true;
         }
@@ -344,12 +344,6 @@ impl Links {
             self.named = named;
             self.reindex();
         }
-    }
-
-    /// The pairs [`Links::name`] names links at.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn names(&self) -> &BTreeSet<(Pair, LinkNo)> {
-        &self.named
     }
 
     /// Apply what a link's bundle reported, `input`, to the link's record:

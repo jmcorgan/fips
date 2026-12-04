@@ -432,13 +432,6 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         self.legs.replant(link, deadline, next);
     }
 
-    /// Take the leg on `link` away, for a shell's resync of a handshake a
-    /// test planted and then ended past its writers. Returns its lease.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn take_leg(&mut self, link: LinkNo) -> Option<crate::proto::rekey::IndexLease> {
-        self.legs.take(link).map(super::legs::Leg::lease)
-    }
-
     /// End the leg on `link`, for a shell whose handshake on it ended for a
     /// cause the table has no input for, the link's record left for the
     /// shell's own retirement of it: the leg goes, with the answer it held

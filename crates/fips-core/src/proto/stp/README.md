@@ -11,14 +11,22 @@ handlers sign declarations, send announcements and drive this state.
 
 - `mod.rs`: declares the files, re-exports their public items and
   `TreeCoordinate` and `CoordEntry` from `crate::proto::coord`, and
-  defines `TreeError`.
+  defines `TreeError`. The re-exports of the tree state (`TreeState`,
+  `Stp`, `TreeDecision`, `ParentEval` and `ParentLoss`) are
+  `#[doc(hidden)]`: a driver steps them, but their shape may still
+  change, so they are outside the crate's semver promise. The
+  coordinates, `ParentDeclaration`, `TreeAnnounce` and `TreeError` are
+  documented. `FlapDampener` is crate-private, since `TreeState`'s own
+  methods cover it, and `TreeState::handle_parent_lost`, a wrapper of
+  `recover`, is compiled only for the unit tests.
 - `core.rs`: `Stp`, the classification of received and periodic
   announcements.
 - `state.rs`: `TreeState`, with parent evaluation, root election and
-  next-hop lookup; recovery from losing the parent (`handle_parent_lost`,
-  `recover`); a newly taken parent that has sent nothing yet and the
-  peers kept out of candidacy until heard from (`unconfirmed_parent`,
-  `heard_from`, `abandon_unconfirmed`); and delivery tracking for sent
+  next-hop lookup; recovery from losing the parent (`recover`, and
+  `handle_parent_lost` in the unit tests); a newly taken parent that has
+  sent nothing yet and the peers kept out of candidacy until heard from
+  (`unconfirmed_parent`, `heard_from`, `abandon_unconfirmed`); and
+  delivery tracking for sent
   TreeAnnounces, each outstanding until the peer's receiver reports show
   it arrived, over the receiver-report rule in
   `crate::proto::mmp::delivery` (`record_announce`, `check_announce`).

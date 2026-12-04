@@ -11,6 +11,11 @@ scan (`crates/fips/src/node/settle/tests/scans.rs`) holds. The reference model i
 declared in `mod.rs` under `#[cfg(test)]`, so it reaches no normal or
 release build, nor fips-mesh's `test-hooks` build.
 
+A driver steps the module, but its shape may still change, so it is
+outside the crate's semver promise. Its items are public in every build,
+except those that exist only for tests, which take the `test-hooks` gate
+or are compiled for the unit tests alone.
+
 ## Files
 
 - `mod.rs`: the module doc and declarations, the `fault!` macro (the
@@ -81,13 +86,13 @@ release build, nor fips-mesh's `test-hooks` build.
   (FRC-1201 Section 5.8); once sent, only its own msg1, byte for byte. A poll returns the resends due and the legs reaped, and
   `close` returns every lease. A dial resend whose send failed is tried
   again at the next poll, as the node retries one at its next tick, and
-  the wake reported meanwhile is one tick on (`Params::retry`). Under the
-  test hooks `iter` lists every leg, a leg's `sent` and `resends` give
-  its resend count and cap, `next_resend` when its next resend is
-  scheduled, and `resend_due` whether a poll at a given instant resends
-  it, for a shell's comparison of its own; `replant` (through
+  the wake reported meanwhile is one tick on (`Params::retry`). `iter`
+  lists every leg, and a leg's `sent` and `resends` give its resend count
+  and cap and `resend_due` whether a poll at a given instant resends it;
+  under the test hooks `next_resend` says when its next resend is
+  scheduled, for a shell's comparison of its own, and `replant` (through
   `Table::replant_leg`) gives a leg a test planted its own deadline and
-  next resend; and `reap_one` (through `Table::reap_leg`) is a poll's reap
+  next resend. `reap_one` (through `Table::reap_leg`) is a poll's reap
   of one leg alone at a given instant, through the same reap a poll
   makes, for a shell asking whether the core reaps a leg the shell is
   reaping. For a shell that keeps its own handshake timing, which no IK
