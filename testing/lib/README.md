@@ -151,7 +151,7 @@ containers) and takes seconds or less.
 | `retry-build-test.sh` | `retry_build`'s messages, `pull_pinned`'s bound on a stalled pull and its fixed tag, and that the RPM install suite pulls a stalled image once and stops | both CI runners' guards |
 | `ci-args-test.sh` | `ci-local.sh`'s options, `--tier`, `--plan` and `--part`, and how it wires its lanes | both CI runners' guards |
 | `ci-plan-test.sh` | `ci-local.sh`'s check that a green tier run records exactly its plan | both CI runners' guards |
-| `ci-lanes-test.sh` | `lanes.sh`, `steps.sh` with `ci-local.sh`'s `run_build` wrapper, and the teardown under them, with planted lanes and steps; `load-annotate.py`'s lane windows | both CI runners' guards |
+| `ci-lanes-test.sh` | `lanes.sh`, `steps.sh` and the teardown under them, with planted lanes and steps; `ci-local.sh`'s build stage over a stand-in cargo; `load-annotate.py`'s lane windows | both CI runners' guards |
 | `ci-parity-test.sh` | `../check-ci-parity.sh`, by planting each kind of divergence in a scratch copy | both CI runners' guards |
 | `test-verdict-test.sh` | `verdict` and `lane_decision` on captured libtest output | `../known-defect-lane.sh`'s self-check |
 | `agreement-break-test.sh` | the judge of `../chaos/agreement-break.sh`, on planted result directories | by hand; no CI step runs it |

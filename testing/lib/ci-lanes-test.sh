@@ -68,6 +68,14 @@
 #   (s2) ci-local.sh's run_build, read out of it, around a planted
 #       build_steps that starts a slow step and returns 1 at once: run_build
 #       returns only once the step has ended, and records it, green or red
+#   (r) ci-local.sh's build stage itself (run_build and build_steps, read
+#       out of it) over a stand-in cargo and stand-in step scripts: the two
+#       workspace clippy passes run at once, the --all-features one in
+#       <target>/clippy-all-features, and so do core-fence and
+#       core-fence-slow, the latter in <target>/core-fence-slow, with
+#       <target> CARGO_TARGET_DIR or target; a red in any of the four slots
+#       reds the stage, the run and its summary, records its partner with
+#       the partner's own status, and runs no step after the pair
 #   (s3) TERM to the parent's PID, INT to it, and (s3-gterm) TERM to its
 #       process group, as the internal builder stops a run, while it waits on
 #       two steps, each with a grandchild under a direct timeout and one under
@@ -246,9 +254,9 @@ if [[ "${1:-}" == --parent ]]; then
         lane_step g2 sh -c "sleep 1; touch '$W/marker.g2'"
     }
 
-    # The build stage's steps (s, s2, s3): ci-local.sh's own record() and
+    # The build stage's steps (s, s2, s3, r): ci-local.sh's own record() and
     # print_summary, with what they call stood in for.
-    if [[ "$CASE" == s* ]]; then
+    if [[ "$CASE" == s* || "$CASE" == r-* ]]; then
         # shellcheck disable=SC2034  # read by the functions read out of ci-local.sh
         {
             SCRIPT_DIR="$LIB_DIR/.."
@@ -332,6 +340,24 @@ if [[ "${1:-}" == --parent ]]; then
             step_start sa hold_step sa
             echo "$STEPS_DIR" >"$W/steps-dir"
             steps_wait
+            ;;
+        r-*)
+            # The stage itself, over the stand-ins in $STUB_CI (built below,
+            # before any case starts), which load-annotate.py is linked into.
+            # shellcheck disable=SC2034  # read by the functions read out of ci-local.sh
+            {
+                SCRIPT_DIR="$STUB_CI"
+                SKIP_INTEGRATION=true BUILD_ONLY=false TEST_ONLY=false RERUN=false
+                ONLY_SUITE="" BAREMETAL=false CROSS_CHECK=false BUILD_PROFILING=true
+                BUILD_GATE=1
+            }
+            PATH="$STUB_CI/bin:$PATH"
+            info() { echo "INFO $*"; }
+            for f in run_build build_steps run_cross_check deb_early; do ci_fn "$f"; done
+            rc=0
+            run_build || rc=$?
+            echo "BUILD $rc"
+            print_summary
             ;;
         a) lanes_run red -- -- pair ;;
         b) lanes_run victim -- -- ;;
@@ -445,6 +471,58 @@ case_status() {
 
 result_of() { sed -n "s/^RESULT $2 //p" "$ROOT/$1/out"; }
 lane_logs() { grep -c "^=== lane $2 (" "$ROOT/$1/out"; }
+
+# ── The stand-ins the build stage cases (r) run over: cargo, and the step
+#    scripts ci-local.sh runs from its SCRIPT_DIR. Each logs what it was run
+#    as, with CARGO_TARGET_DIR, to $STUB_LOG/calls, and fails when its step
+#    is named in STUB_FAIL. A step that has a partner waits up to 5 s to see
+#    it start, and notes in $STUB_LOG/alone when it did not. ────────────────
+
+STUB_CI="$ROOT/stub-ci"
+export STUB_CI
+mkdir -p "$STUB_CI/bin" "$STUB_CI/lib" "$STUB_CI/nostr-ban"
+ln -s "$ANNOTATE" "$STUB_CI/lib/load-annotate.py"
+cat >"$STUB_CI/step" <<'STUB'
+#!/bin/bash
+# step <name> <partner or ->: the stand-in for one build stage step.
+s="$1" o="$2"
+echo "$s ${CARGO_TARGET_DIR-unset}" >>"$STUB_LOG/calls"
+echo "output of $s"
+touch "$STUB_LOG/started.$s"
+if [ "$o" != - ]; then
+    end=$((SECONDS + 5))
+    while [ ! -e "$STUB_LOG/started.$o" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.05; done
+    [ -e "$STUB_LOG/started.$o" ] || echo "$s ran alone" >>"$STUB_LOG/alone"
+fi
+sleep 0.2
+case " ${STUB_FAIL:-} " in *" $s "*) exit 1 ;; esac
+exit 0
+STUB
+cat >"$STUB_CI/bin/cargo" <<'STUB'
+#!/bin/bash
+case "$*" in
+    "clippy --all-targets --all-features -- -D warnings") exec "$STUB_CI/step" clippy clippy-default-features ;;
+    "clippy --all-targets -- -D warnings") exec "$STUB_CI/step" clippy-default-features clippy ;;
+    "clippy -p fips-core --lib -- -D warnings") exec "$STUB_CI/step" core-fence-lib - ;;
+    "clippy -p fips-core --all-targets -- -D warnings") exec "$STUB_CI/step" core-fence core-fence-slow ;;
+    "clippy -p fips-core --all-targets --features slow-tests -- -D warnings") exec "$STUB_CI/step" core-fence-slow core-fence ;;
+    "doc -p fips-core --no-deps") exec "$STUB_CI/step" core-doc - ;;
+    "build --workspace --features profiling") exec "$STUB_CI/step" build-profiling - ;;
+esac
+echo "stand-in cargo: not a build stage command: $*"
+exit 99
+STUB
+# stub_script <path under STUB_CI> <step>: a step script that is the stand-in.
+stub_script() {
+    cat >"$STUB_CI/$1" <<STUB
+#!/bin/bash
+exec "\$STUB_CI/step" $2 -
+STUB
+}
+stub_script check-nft-syntax.sh nft-syntax
+stub_script nostr-ban/test.sh nostr-ban
+stub_script check-members.sh member-check
+chmod +x "$STUB_CI/step" "$STUB_CI/bin/cargo"
 
 # ── Signal cases first: they run beside each other, and each needs a few
 #    seconds of quiet afterwards to show no marker is written. ──────────────
@@ -751,6 +829,63 @@ for c in s2 s2-red; do
         "$(grep -qx 'SLOW ended before run_build returned' "$ROOT/$c/out" && echo 0 || echo 1)"
     check "$c: that step is recorded with its own status" \
         "$([ "$(result_of "$c" slow)" = "$want" ] && echo 0 || echo 1)" "slow=$(result_of "$c" slow)"
+done
+
+# ── (r) ci-local.sh's build stage over the stand-ins ───────────────────────
+
+R_ALL="nft-syntax clippy clippy-default-features nostr-ban core-fence-lib core-fence core-fence-slow core-doc member-check build-profiling"
+# partner_of <step>: the step run beside it.
+partner_of() {
+    case "$1" in
+        clippy) echo clippy-default-features ;;
+        clippy-default-features) echo clippy ;;
+        core-fence) echo core-fence-slow ;;
+        core-fence-slow) echo core-fence ;;
+    esac
+}
+start_parent r-green STUB_LOG="$ROOT/r-green" CARGO_TARGET_DIR=
+start_parent r-env STUB_LOG="$ROOT/r-env" CARGO_TARGET_DIR="$ROOT/r-env/tgt"
+for st in clippy clippy-default-features core-fence core-fence-slow; do
+    start_parent "r-red-$st" STUB_LOG="$ROOT/r-red-$st" CARGO_TARGET_DIR= STUB_FAIL="$st"
+done
+# The env above sets CARGO_TARGET_DIR empty, which ${CARGO_TARGET_DIR:-target}
+# reads as unset, as it does for a builder that exports it empty.
+rc=0; case_status r-green || rc=$?
+missing=()
+for st in $R_ALL; do [ "$(result_of r-green "$st")" = 0 ] || missing+=("$st"); done
+check "r: a green build stage records every step green" \
+    "$([ "$rc" -eq 0 ] && grep -qx 'BUILD 0' "$ROOT/r-green/out" && [ ${#missing[@]} -eq 0 ] && echo 0 || echo 1)" \
+    "rc=$rc, not green: ${missing[*]:-none}"
+check "r: each pair ran at once" \
+    "$([ ! -e "$ROOT/r-green/alone" ] && echo 0 || echo 1)" "$(tr '\n' ' ' <"$ROOT/r-green/alone" 2>/dev/null)"
+check "r: --all-features clippy and core-fence-slow use their nested target directories" \
+    "$(grep -qx 'clippy target/clippy-all-features' "$ROOT/r-green/calls" \
+        && grep -qx 'core-fence-slow target/core-fence-slow' "$ROOT/r-green/calls" \
+        && grep -qx 'clippy-default-features ' "$ROOT/r-green/calls" \
+        && grep -qx 'core-fence ' "$ROOT/r-green/calls" && echo 0 || echo 1)" \
+    "$(tr '\n' ',' <"$ROOT/r-green/calls")"
+rc=0; case_status r-env || rc=$?
+T="$ROOT/r-env/tgt"
+check "r-env: the nested target directories follow CARGO_TARGET_DIR" \
+    "$([ "$rc" -eq 0 ] && grep -qxF "clippy $T/clippy-all-features" "$ROOT/r-env/calls" \
+        && grep -qxF "core-fence-slow $T/core-fence-slow" "$ROOT/r-env/calls" \
+        && grep -qxF "clippy-default-features $T" "$ROOT/r-env/calls" && echo 0 || echo 1)" \
+    "rc=$rc: $(tr '\n' ',' <"$ROOT/r-env/calls")"
+for st in clippy clippy-default-features core-fence core-fence-slow; do
+    c="r-red-$st"
+    p="$(partner_of "$st")"
+    after=nostr-ban
+    [[ "$st" == core-fence* ]] && after=core-doc
+    rc=0; case_status "$c" || rc=$?
+    check "$c: a red $st reds the stage and the run" \
+        "$([ "$rc" -eq 1 ] && grep -qx 'BUILD 1' "$ROOT/$c/out" && grep -qx 'OVERALL 1' "$ROOT/$c/out" \
+            && [ "$(result_of "$c" "$st")" = 1 ] && echo 0 || echo 1)" "rc=$rc $st=$(result_of "$c" "$st")"
+    check "$c: the summary marks $st failed and the run FAILED" \
+        "$(grep -qx "  ✗ $st" "$ROOT/$c/out" && grep -qx '  FAILED' "$ROOT/$c/out" && echo 0 || echo 1)"
+    check "$c: $p, beside it, is recorded green" \
+        "$([ "$(result_of "$c" "$p")" = 0 ] && [ ! -e "$ROOT/$c/alone" ] && echo 0 || echo 1)" "$p=$(result_of "$c" "$p")"
+    check "$c: no step after the pair ran" \
+        "$([ -z "$(result_of "$c" "$after")" ] && ! grep -q "^$after " "$ROOT/$c/calls" && echo 0 || echo 1)"
 done
 
 # ── (e) The chaos throttle beside a lane ───────────────────────────────────

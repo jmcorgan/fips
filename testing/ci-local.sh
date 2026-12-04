@@ -1273,25 +1273,23 @@ build_steps() {
     fi
     BUILD_GATE=0
 
-    info "cargo clippy --all-targets --all-features -- -D warnings"
-    if cargo clippy --all-targets --all-features -- -D warnings 2>&1; then
-        record "clippy" 0
-    else
-        record "clippy" 1
-        return 1
-    fi
+    # The two workspace lints run beside each other (lib/steps.sh). Two cargo
+    # runs in one target directory wait on its lock, so the --all-features
+    # pass has a directory of its own, nested in the run's, where the builder
+    # keeps it warm: a fresh one would pay a cold check of every dependency,
+    # which costs more than the overlap saves.
+    local all_dir="${CARGO_TARGET_DIR:-target}/clippy-all-features"
+    info "cargo clippy --all-targets --all-features -- -D warnings (target $all_dir)"
+    step_start clippy env CARGO_TARGET_DIR="$all_dir" \
+        cargo clippy --all-targets --all-features -- -D warnings
 
     # An optional feature means two source trees, and --all-features lints only
     # one of them. The default build is what ships, so lint it explicitly:
     # without this stage, code that compiles only with `profiling` enabled would
     # pass CI while breaking every release build.
     info "cargo clippy --all-targets -- -D warnings (default features)"
-    if cargo clippy --all-targets -- -D warnings 2>&1; then
-        record "clippy-default-features" 0
-    else
-        record "clippy-default-features" 1
-        return 1
-    fi
+    step_start clippy-default-features cargo clippy --all-targets -- -D warnings
+    steps_wait || return 1
 
     # The ban in clippy.toml on the nostr items that read the clock or the OS
     # random source, against a fixture that uses each of them: an entry clippy
@@ -1322,23 +1320,18 @@ build_steps() {
         return 1
     fi
 
+    # The core's tests and its slow test suites, linted beside each other,
+    # the slow suites in a target directory of their own nested in the run's
+    # for the reason given above for the workspace lints. The slow suites are
+    # linted on every run, though they run only with --slow-tests. Mirrored
+    # in .github/workflows/ci.yml.
+    local slow_dir="${CARGO_TARGET_DIR:-target}/core-fence-slow"
     info "cargo clippy -p fips-core --all-targets -- -D warnings"
-    if cargo clippy -p fips-core --all-targets -- -D warnings 2>&1; then
-        record "core-fence" 0
-    else
-        record "core-fence" 1
-        return 1
-    fi
-
-    # The slow test suites are linted on every run, though they run only with
-    # --slow-tests. Mirrored in .github/workflows/ci.yml.
-    info "cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings"
-    if cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings 2>&1; then
-        record "core-fence-slow" 0
-    else
-        record "core-fence-slow" 1
-        return 1
-    fi
+    step_start core-fence cargo clippy -p fips-core --all-targets -- -D warnings
+    info "cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings (target $slow_dir)"
+    step_start core-fence-slow env CARGO_TARGET_DIR="$slow_dir" \
+        cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings
+    steps_wait || return 1
 
     # The core's API documentation, with rustdoc's warnings denied, so a
     # broken intra-doc link or a malformed doc comment fails the run rather

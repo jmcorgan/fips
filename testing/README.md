@@ -451,6 +451,27 @@ Rust target or `musl-gcc` (the `musl-tools` package) skips it, prints why,
 and lists it under the summary as skipped; it is not counted against the
 plan.
 
+### The build stage's concurrent steps
+
+Two pairs of build stage lints run beside each other, through
+[`lib/steps.sh`](lib/steps.sh): the two workspace clippy passes (`clippy`,
+with `--all-features`, and `clippy-default-features`), and the core's
+`core-fence` and `core-fence-slow`. Two cargo runs in one target directory
+wait on its lock, so one of each pair has a target directory of its own,
+nested in the run's (`${CARGO_TARGET_DIR:-target}`), where the internal
+builder keeps it warm between runs: `clippy-all-features/` (a few GB) and
+`core-fence-slow/` (about 200 MB). Each step's output goes to a file and is
+printed whole, between `=== step <name> ===` markers, when the stage
+collects it, in the order the steps started. `ci-local.sh` itself records
+each result, so a red in either step reds the run as a sequential step
+would, and the steps after a red pair do not run. However the stage ends,
+it collects every step it started before the next stage begins. A TERM or
+INT to the run's PID, or the internal builder's TERM to its process group,
+stops the steps with the rest of the run, and a step's watchdog stops it when
+the run is killed outright (Preemption-safety and exit codes, below).
+[`lib/ci-lanes-test.sh`](lib/ci-lanes-test.sh) runs the stage itself over a
+stand-in cargo to show each of this.
+
 ### The integration stage's lanes
 
 Without `--only` or `--rerun`, the integration stage (stage 3) runs its
