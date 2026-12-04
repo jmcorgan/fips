@@ -94,6 +94,7 @@ const NODE: &[(&str, Held)] = &[
     ("routing_snapshot", Exempt(SNAPSHOT)),
     ("entities_snapshot", Exempt(SNAPSHOT)),
     ("native_snapshot", Exempt(SNAPSHOT)),
+    ("snapshots_published", Exempt(CHANNEL)),
     ("ble_radio", Exempt(NODE_WIDE)),
     ("usb_links", Exempt(NODE_WIDE)),
     (

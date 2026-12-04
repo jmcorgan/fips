@@ -53,17 +53,24 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   the client cannot take makes `serve` return `false`, which each caller
   logs. Runs over in-memory streams (`tokio::io::duplex`), with no socket.
 - `subscribe.rs` tests `../subscribe.rs` as module `tests`: the
-  parameters `subscribe` takes and refuses, and that every topic is a
-  query answered off the loop; the stream over values the test sets, on a
-  paused clock (the first render sends every topic in order, an unchanged
-  topic sends nothing until the heartbeat, a change sends one update for
-  its topic only, changes between renders arrive once as the latest,
-  shutdown sends `end` and closes, and a client that stops reading ends
-  its own stream after the write timeout while another is served); and
-  the request through the node's `handle_connection` (an `ok` line then
-  each topic as its query answers it, a refused request as one error line,
-  the subscriber cap, a one-shot query beside a stream, and the rx loop's
-  end closing streams and refusing new ones). A real node's change reaching
+  parameters `subscribe` takes and refuses, the field selections it takes,
+  grants as named and refuses, that every topic is a query answered off
+  the loop, that each topic's keys are the ones its query answers, and
+  how a volatile path is removed; the stream over values the test sets and
+  a publish signal the test sends, on a paused clock (the first render
+  sends every topic in order, an unchanged topic sends nothing until the
+  heartbeat, a change sends one update for its topic only, changes between
+  renders arrive once as the latest, an update follows a publish at once
+  and no sooner than the interval after the last, nothing published means
+  nothing rendered, a change only in volatile fields sends nothing, selected
+  fields are all an update carries and all that is compared, list fields
+  keep only the named keys of each row, shutdown sends `end` and closes,
+  and a client that stops reading ends its own stream after the write
+  timeout while another is served); and the request through the node's
+  `handle_connection` (an `ok` line then each topic as its query answers
+  it, a field selection granted and streamed, a refused request as one
+  error line, the subscriber cap, a one-shot query beside a stream, and
+  the rx loop's end closing streams and refusing new ones). A real node's change reaching
   a stream is tested in `crates/fips/src/node/tests/control.rs`.
 
 ## Rules

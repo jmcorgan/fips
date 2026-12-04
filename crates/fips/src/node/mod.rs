@@ -766,6 +766,13 @@ pub struct Node {
     /// the registry itself cannot be shared instead.
     native_snapshot: std::sync::Arc<arc_swap::ArcSwap<crate::control::snapshot::NativeSnapshot>>,
 
+    /// Bumped once each time the four snapshot cells above have been
+    /// published, so a control `subscribe` stream renders when there is
+    /// something new to read instead of on a timer of its own. The value is
+    /// a generation count and carries nothing else. Bumping it costs the tick
+    /// one uncontended lock and a wake of the streams waiting on it.
+    snapshots_published: tokio::sync::watch::Sender<u64>,
+
     /// Slot the embedder installs its BLE radio into, armed by
     /// [`Self::enable_app_owned_ble_radio`]. `None` unless armed.
     ///
@@ -1179,6 +1186,7 @@ impl Node {
             native_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
                 crate::control::snapshot::NativeSnapshot::empty(),
             )),
+            snapshots_published: tokio::sync::watch::Sender::new(0),
             #[cfg(all(ble_available, any(target_os = "android", test)))]
             ble_radio: None,
             usb_links: Arc::new(crate::transport::usb::UsbLinkQueue::new()),
@@ -2109,6 +2117,7 @@ impl Node {
             self.routing_snapshot.clone(),
             self.entities_snapshot.clone(),
             self.native_snapshot.clone(),
+            self.snapshots_published.subscribe(),
         )
     }
 
@@ -2265,6 +2274,13 @@ impl Node {
 
         // Publish the native datagram API read view from the same tick.
         self.publish_native_snapshot();
+
+        // Tell the control `subscribe` streams that all four cells are fresh.
+        // `send_modify` succeeds with no stream listening, takes the channel's
+        // lock only for the increment, and wakes the waiting streams without
+        // running any of them here: each renders in its own control task.
+        self.snapshots_published
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
     /// Project the native datagram API registry into a

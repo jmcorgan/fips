@@ -14,15 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read-only query (`status`, `peers`, `links`, `transports` and twelve
   more), and the connection stays open: the daemon sends every topic once,
   then a topic again whenever its `data` changes, in the shape its
-  `show_*` query answers, with a sequence number on every event. Topics are
-  compared at most once per `interval_ms` (default 1 s, 250 ms to 60 s), so
-  changes in between arrive as one update with the latest state; a
-  heartbeat follows `heartbeat_ms` of silence (default 15 s), and `end`
-  when the node stops. Streams render from the snapshots the queries use,
-  off the main loop. There is no per-client queue: a client that does not
-  take an event within 5 seconds is disconnected, and one socket serves at
-  most 16 streams. Every other command still answers once and closes.
-  See `docs/reference/control-socket.md`.
+  `show_*` query answers, with a sequence number on every event. Fields
+  that change on their own (uptime, ages, counters, rates, round trips)
+  are not counted as a change, so an idle node's stream stays quiet; a
+  client may instead select fields per topic
+  (`{"topic": "status", "fields": ["state", "peer_count"]}`, or
+  `peers[].npub` for a key of each row), and then gets only those, and
+  every change in them. Streams render when the node's tick has published
+  its snapshots, not on a timer of their own, off the main loop; after an
+  update the next waits at least `interval_ms` (default 1 s, 250 ms to
+  60 s), so changes in between arrive as one update with the latest
+  state. A heartbeat follows `heartbeat_ms` of silence (default 15 s), and
+  `end` when the node stops. There is no per-client queue: a client that
+  does not take an event within 5 seconds is disconnected, and one socket
+  serves at most 16 streams. Every other command still answers once and
+  closes. See `docs/reference/control-socket.md`.
 
 - A CoreBluetooth backend for the BLE transport, so macOS can peer over BLE
   with Linux, Android and other Macs. So far only Mac ↔ Android has been
