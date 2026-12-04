@@ -84,7 +84,9 @@ it holds the node to. In outline:
   liveness),
   `control.rs` (the control API's `connect` and `disconnect`, and a
   `subscribe` stream of `peers` receiving a peer the node gains when its
-  tick publishes it, and rendering nothing before),
+  tick publishes it, and rendering nothing before; an idle node's ticks
+  rendering no stream of any topic until a peer joins; a selected counter
+  sent when it changes while an unselected one is not),
   `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the

@@ -20,10 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client may instead select fields per topic
   (`{"topic": "status", "fields": ["state", "peer_count"]}`, or
   `peers[].npub` for a key of each row), and then gets only those, and
-  every change in them. Streams render when the node's tick has published
-  its snapshots, not on a timer of their own, off the main loop; after an
-  update the next waits at least `interval_ms` (default 1 s, 250 ms to
-  60 s), so changes in between arrive as one update with the latest
+  every change in them. Streams render, off the main loop, only when the
+  node's tick has published a change their topics show, so streams of an
+  idle node send heartbeats and do no other work (a stream that selected
+  a counter wakes at every tick instead). After an update the next waits
+  at least `interval_ms` (default 1 s, 250 ms to 60 s), so changes in between arrive as one update with the latest
   state. A heartbeat follows `heartbeat_ms` of silence (default 15 s), and
   `end` when the node stops. There is no per-client queue: a client that
   does not take an event within 5 seconds is disconnected, and one socket

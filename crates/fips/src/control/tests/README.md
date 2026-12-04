@@ -52,9 +52,14 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   sends nothing is answered `read timeout` after five seconds; and a reply
   the client cannot take makes `serve` return `false`, which each caller
   logs. Runs over in-memory streams (`tokio::io::duplex`), with no socket.
+- `steady.rs` tests `../steady.rs` as module `tests`: a cell republished
+  with only counters, ages, last-use times or history moved counts as
+  unchanged, and a change in anything else counts, for the entity, stats,
+  routing and native cells.
 - `subscribe.rs` tests `../subscribe.rs` as module `tests`: the
   parameters `subscribe` takes and refuses, the field selections it takes,
-  grants as named and refuses, that every topic is a query answered off
+  grants as named and refuses, which signals a stream waits on (its
+  topics' cells, or every publish for a selected volatile field), that every topic is a query answered off
   the loop, that each topic's keys are the ones its query answers, and
   how a volatile path is removed; the stream over values the test sets and
   a publish signal the test sends, on a paused clock (the first render

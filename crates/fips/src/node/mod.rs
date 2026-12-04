@@ -766,12 +766,11 @@ pub struct Node {
     /// the registry itself cannot be shared instead.
     native_snapshot: std::sync::Arc<arc_swap::ArcSwap<crate::control::snapshot::NativeSnapshot>>,
 
-    /// Bumped once each time the four snapshot cells above have been
-    /// published, so a control `subscribe` stream renders when there is
-    /// something new to read instead of on a timer of its own. The value is
-    /// a generation count and carries nothing else. Bumping it costs the tick
-    /// one uncontended lock and a wake of the streams waiting on it.
-    snapshots_published: tokio::sync::watch::Sender<u64>,
+    /// Signalled once the four snapshot cells above have been published:
+    /// per cell when it changed in something a control `subscribe` stream
+    /// counts as a change, and once per publish. Streams wait on these
+    /// instead of a timer of their own (see `control::signal`).
+    snapshots_published: crate::control::signal::Publisher,
 
     /// Slot the embedder installs its BLE radio into, armed by
     /// [`Self::enable_app_owned_ble_radio`]. `None` unless armed.
@@ -1186,7 +1185,7 @@ impl Node {
             native_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
                 crate::control::snapshot::NativeSnapshot::empty(),
             )),
-            snapshots_published: tokio::sync::watch::Sender::new(0),
+            snapshots_published: crate::control::signal::Publisher::new(),
             #[cfg(all(ble_available, any(target_os = "android", test)))]
             ble_radio: None,
             usb_links: Arc::new(crate::transport::usb::UsbLinkQueue::new()),
@@ -2262,25 +2261,32 @@ impl Node {
             mmp: self.stats.mmp.snapshot(),
             transport: self.stats.transport.snapshot(),
         };
-        self.stats_snapshot.store(std::sync::Arc::new(snapshot));
+        let stats = crate::control::steady::store(&self.stats_snapshot, snapshot);
 
         // Publish the routing read view alongside the stats
         // snapshot, from the same tick.
-        self.publish_routing_snapshot();
+        let routing = self.publish_routing_snapshot();
 
         // Publish the per-entity read view from the same tick, with
         // `Vec<Arc<Row>>` structural sharing against the previous snapshot.
-        self.publish_entities_snapshot();
+        let entities = self.publish_entities_snapshot();
 
         // Publish the native datagram API read view from the same tick.
-        self.publish_native_snapshot();
+        let native = self.publish_native_snapshot();
 
-        // Tell the control `subscribe` streams that all four cells are fresh.
-        // `send_modify` succeeds with no stream listening, takes the channel's
-        // lock only for the increment, and wakes the waiting streams without
-        // running any of them here: each renders in its own control task.
-        self.snapshots_published
-            .send_modify(|generation| *generation = generation.wrapping_add(1));
+        // Tell the control `subscribe` streams which cells changed in
+        // something they count as a change. Each signal takes its lock only
+        // for the increment and wakes the streams waiting on it without
+        // running any of them here: each renders in its own control task. A
+        // cell that held still wakes nothing.
+        use crate::control::signal::Cell;
+        let changed = [stats, routing, entities, native];
+        self.snapshots_published.publish(
+            Cell::ALL
+                .into_iter()
+                .zip(changed)
+                .filter_map(|(cell, changed)| changed.then_some(cell)),
+        );
     }
 
     /// Project the native datagram API registry into a
@@ -2293,7 +2299,10 @@ impl Node {
     /// The tick is therefore the publisher, as it is for the other three cells.
     /// The peer's npub needs nothing from `&Node`: the key rides on the
     /// registry entry, captured where the session authenticated it.
-    fn publish_native_snapshot(&self) {
+    ///
+    /// Returns whether the cell changed in something a control `subscribe`
+    /// stream counts as a change (`control::steady`).
+    fn publish_native_snapshot(&self) -> bool {
         use crate::control::snapshot as snap;
 
         let flows: Vec<snap::NativeFlowRow> = self
@@ -2322,11 +2331,10 @@ impl Node {
             })
             .collect();
 
-        self.native_snapshot
-            .store(std::sync::Arc::new(snap::NativeSnapshot {
-                flows,
-                listeners,
-            }));
+        crate::control::steady::store(
+            &self.native_snapshot,
+            snap::NativeSnapshot { flows, listeners },
+        )
     }
 
     /// Borrow the native datagram API registry, read-only.
@@ -2407,7 +2415,10 @@ impl Node {
     /// The snapshot holds typed rows + scalars (data, not rendered
     /// responses); the counter-family `stats` blocks the queries also emit are
     /// served from the `MetricsRegistry` (already `Arc`-shared) at render time.
-    fn publish_routing_snapshot(&self) {
+    ///
+    /// Returns whether the cell changed in something a control `subscribe`
+    /// stream counts as a change (`control::steady`).
+    fn publish_routing_snapshot(&self) -> bool {
         use crate::control::snapshot as snap;
 
         let now = Self::route_now();
@@ -2587,7 +2598,7 @@ impl Node {
             routing: routing_view,
             identity: identity_view,
         };
-        self.routing_snapshot.store(std::sync::Arc::new(snapshot));
+        crate::control::steady::store(&self.routing_snapshot, snapshot)
     }
 
     /// Project the per-entity tables (peers / sessions / links /
@@ -2618,7 +2629,10 @@ impl Node {
     /// peer/session changed re-allocates only that one row, not the whole table.
     /// This is what keeps the publish cost off the hot path at scale, which a
     /// naive whole-table rebuild on every tick would not.
-    fn publish_entities_snapshot(&self) {
+    ///
+    /// Returns whether the cell changed in something a control `subscribe`
+    /// stream counts as a change (`control::steady`).
+    fn publish_entities_snapshot(&self) -> bool {
         use crate::control::snapshot as snap;
 
         let prev = self.entities_snapshot.load();
@@ -2974,7 +2988,7 @@ impl Node {
             mmp_peers: snap::reconcile_rows(&prev.mmp_peers, mmp_peer_rows, |r| r.peer),
             mmp_sessions: snap::reconcile_rows(&prev.mmp_sessions, mmp_session_rows, |r| r.remote),
         };
-        self.entities_snapshot.store(std::sync::Arc::new(snapshot));
+        crate::control::steady::store(&self.entities_snapshot, snapshot)
     }
 
     // === TUN Interface ===

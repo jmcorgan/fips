@@ -1463,51 +1463,91 @@ where
     serde_json::from_str(&line).unwrap()
 }
 
+/// A `subscribe` stream over `handle` for `params`, counting its renders.
+struct Counted {
+    lines: tokio::io::BufReader<tokio::io::DuplexStream>,
+    renders: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    task: tokio::task::JoinHandle<crate::control::subscribe::End>,
+}
+
+impl Counted {
+    fn start(
+        handle: &crate::control::read_handle::ControlReadHandle,
+        params: serde_json::Value,
+    ) -> Self {
+        use crate::control::subscribe::{Subscription, render, stream};
+        use std::sync::atomic::Ordering;
+
+        let subscription = Subscription::parse(Some(&params)).unwrap();
+        let wake = subscription.wake(handle.published());
+        let (client, mut server) = tokio::io::duplex(1024 * 1024);
+        let rendered = handle.clone();
+        let renders = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = renders.clone();
+        let task = tokio::spawn(async move {
+            stream(
+                &mut server,
+                &subscription,
+                move |topic| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    render(&rendered, topic)
+                },
+                wake,
+                std::future::pending(),
+            )
+            .await
+        });
+        Self {
+            lines: tokio::io::BufReader::new(client),
+            renders,
+            task,
+        }
+    }
+
+    fn renders(&self) -> usize {
+        self.renders.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The next event, within two seconds.
+    async fn next(&mut self) -> serde_json::Value {
+        next_event(&mut self.lines).await
+    }
+
+    /// Whether no event arrives within `ms`.
+    async fn quiet_for(&mut self, ms: u64) -> bool {
+        let mut line = String::new();
+        let read = tokio::io::AsyncBufReadExt::read_line(&mut self.lines, &mut line);
+        tokio::time::timeout(std::time::Duration::from_millis(ms), read)
+            .await
+            .is_err()
+    }
+}
+
 /// A peer the node gains reaches a `subscribe` stream of `peers` when the
 /// tick publishes it, and the update's `data` is what `show_peers` answers.
 /// Until the node publishes, the stream renders nothing.
 #[tokio::test]
 async fn a_subscribed_peers_stream_sends_the_peer_the_node_gains_when_it_publishes() {
-    use crate::control::subscribe::{Subscription, render, stream};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let mut node = make_node();
     let handle = node.control_read_handle();
-    let params = serde_json::json!({ "topics": ["peers"], "interval_ms": 250 });
-    let subscription = Subscription::parse(Some(&params)).unwrap();
-    let (client, mut server) = tokio::io::duplex(64 * 1024);
-    let rendered = handle.clone();
-    let renders = std::sync::Arc::new(AtomicUsize::new(0));
-    let counted = renders.clone();
-    let published = handle.published();
-    let task = tokio::spawn(async move {
-        stream(
-            &mut server,
-            &subscription,
-            move |topic| {
-                counted.fetch_add(1, Ordering::SeqCst);
-                render(&rendered, topic)
-            },
-            published,
-            std::future::pending(),
-        )
-        .await
-    });
-    let mut lines = tokio::io::BufReader::new(client);
+    let mut stream = Counted::start(
+        &handle,
+        serde_json::json!({ "topics": ["peers"], "interval_ms": 250 }),
+    );
 
-    let first = next_event(&mut lines).await;
+    let first = stream.next().await;
     assert_eq!(first["topic"], "peers");
     assert_eq!(first["data"]["peers"], serde_json::json!([]));
 
     // A peer the node has not published yet is not rendered, however long
     // the stream waits: it renders on a publish, not on a timer.
     let addr = insert_peer_last_seen_at(&mut node, 1, Node::now_ms());
-    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-    assert_eq!(renders.load(Ordering::SeqCst), 1);
+    assert!(stream.quiet_for(800).await);
+    assert_eq!(stream.renders(), 1);
 
     node.record_stats_history();
-    let update = next_event(&mut lines).await;
-    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    let update = stream.next().await;
+    assert_eq!(stream.renders(), 2);
     assert_eq!(update["seq"], 2);
     assert_eq!(update["topic"], "peers");
     assert_eq!(
@@ -1515,5 +1555,79 @@ async fn a_subscribed_peers_stream_sends_the_peer_the_node_gains_when_it_publish
         crate::control::queries::show_peers_from_handle(&handle)
     );
     assert_eq!(connectivity_of(&update["data"], &addr), "connected");
-    task.abort();
+    stream.task.abort();
+}
+
+/// On a node whose visible state holds still, ticks that publish wake no
+/// stream of any topic: nothing renders. A real change still arrives at the
+/// next publish.
+#[tokio::test]
+async fn an_idle_node_publishing_ticks_renders_no_stream_until_something_changes() {
+    let mut node = make_node();
+    insert_peer_last_seen_at(&mut node, 1, Node::now_ms());
+    node.record_stats_history();
+    node.record_stats_history();
+    let handle = node.control_read_handle();
+    let topics: Vec<&str> = crate::control::subscribe::TOPICS
+        .iter()
+        .map(|topic| topic.name)
+        .collect();
+    let mut stream = Counted::start(
+        &handle,
+        serde_json::json!({ "topics": topics, "interval_ms": 250 }),
+    );
+    for _ in &topics {
+        assert_eq!(stream.next().await["event"], "update");
+    }
+    assert_eq!(stream.renders(), topics.len());
+
+    // Ticks with a peer heard from again: only volatile fields move.
+    for _ in 0..5 {
+        node.peers
+            .raw()
+            .values_mut()
+            .for_each(|peer| peer.touch(Node::now_ms()));
+        node.record_stats_history();
+        assert!(stream.quiet_for(100).await);
+    }
+    assert_eq!(stream.renders(), topics.len());
+
+    // A peer joins: the streams wake at that publish and send it.
+    insert_peer_last_seen_at(&mut node, 2, Node::now_ms());
+    node.record_stats_history();
+    let mut sent = Vec::new();
+    while !sent.contains(&"peers".to_string()) {
+        let event = stream.next().await;
+        sent.push(event["topic"].as_str().unwrap().to_string());
+    }
+    assert!(stream.renders() > topics.len());
+    stream.task.abort();
+}
+
+/// A stream that selected a counter wakes on every publish and sends the
+/// counter's changes; a stream of the same topic without the selection
+/// sends nothing for them.
+#[tokio::test]
+async fn a_selected_counter_is_sent_when_it_changes_and_an_unselected_one_is_not() {
+    let mut node = make_node();
+    // The first publish replaces the empty cells the node starts with.
+    node.record_stats_history();
+    let handle = node.control_read_handle();
+    let mut selected = Counted::start(
+        &handle,
+        serde_json::json!({ "topics": [{ "topic": "metrics", "fields": ["forwarding"] }] }),
+    );
+    let mut plain = Counted::start(&handle, serde_json::json!({ "topics": ["metrics"] }));
+    let first = selected.next().await;
+    assert_eq!(first["data"]["forwarding"]["received_packets"], 0);
+    plain.next().await;
+
+    node.metrics().forwarding.received_packets.inc();
+    node.record_stats_history();
+    let update = selected.next().await;
+    assert_eq!(update["data"]["forwarding"]["received_packets"], 1);
+    assert!(plain.quiet_for(300).await);
+    assert_eq!(plain.renders(), 1);
+    selected.task.abort();
+    plain.task.abort();
 }

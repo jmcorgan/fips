@@ -97,7 +97,7 @@ pub(crate) struct StatsSnapshot {
 /// resolved at publish time. Joined against `StatsSnapshot::history`'s rings
 /// (lifecycle timestamps + metric series) by the off-loop `show_stats_peers` /
 /// `show_stats_history_all_peers` renderers.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct StatsPeerMeta {
     /// Whether this peer is currently in the live authenticated-peer table.
     pub is_active: bool,
@@ -229,7 +229,7 @@ fn zero_addr() -> NodeAddr {
 }
 
 /// Spanning-tree read view for `show_tree`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct TreeView {
     pub my_node_addr: NodeAddr,
     pub root: NodeAddr,
@@ -268,7 +268,7 @@ impl Default for TreeView {
 }
 
 /// One peer's tree position in `show_tree`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct TreePeerRow {
     pub node_addr: NodeAddr,
     pub display_name: String,
@@ -277,7 +277,7 @@ pub(crate) struct TreePeerRow {
 }
 
 /// Coordinate detail for a tree peer (present only when known).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct TreePeerCoords {
     pub depth: usize,
     pub root: NodeAddr,
@@ -286,7 +286,7 @@ pub(crate) struct TreePeerCoords {
 }
 
 /// Bloom-filter read view for `show_bloom`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct BloomView {
     pub own_node_addr: NodeAddr,
     pub is_leaf_only: bool,
@@ -319,7 +319,7 @@ impl Default for BloomView {
 }
 
 /// One peer's bloom-filter state in `show_bloom`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct BloomPeerRow {
     pub peer: NodeAddr,
     pub display_name: String,
@@ -332,7 +332,7 @@ pub(crate) struct BloomPeerRow {
 }
 
 /// Inbound-filter statistics for a bloom peer (present only when known).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct BloomPeerFilter {
     /// Estimated cardinality (`None` when undefined for the saturation),
     /// matching `BloomFilter::estimated_count`'s `Option<f64>`.
@@ -380,7 +380,7 @@ pub(crate) struct RoutingView {
 }
 
 /// One in-flight discovery lookup in `show_routing`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct PendingLookupRow {
     pub target: NodeAddr,
     pub display_name: String,
@@ -391,7 +391,7 @@ pub(crate) struct PendingLookupRow {
 }
 
 /// One connection-retry entry in `show_routing`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct RetryRow {
     pub node_addr: NodeAddr,
     pub display_name: String,
@@ -437,7 +437,7 @@ pub(crate) struct IdentityRow {
 ///
 /// Time-relative fields (`age_ms`) are derived at render time from the captured
 /// absolute timestamps, so a rendered age stays fresh relative to the read.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct NativeSnapshot {
     /// One row per flow, established and pending, ordered by identifier.
     pub flows: Vec<NativeFlowRow>,
@@ -454,7 +454,7 @@ impl NativeSnapshot {
 }
 
 /// One native API flow in `show_native_flows`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct NativeFlowRow {
     /// The identifier the client names the flow by.
     pub flow: u64,
@@ -480,7 +480,7 @@ pub(crate) struct NativeFlowRow {
 }
 
 /// One native API listener in `show_native_flows`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct NativeListenerRow {
     /// The local port it holds.
     pub local_port: u16,

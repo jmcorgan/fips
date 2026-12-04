@@ -14,7 +14,9 @@ pub mod probe;
 pub mod protocol;
 pub mod queries;
 pub mod read_handle;
+pub(crate) mod signal;
 pub mod snapshot;
+pub(crate) mod steady;
 pub(crate) mod subscribe;
 
 /// The listening-sockets panel's two halves live in the IPv6 adapter; these
