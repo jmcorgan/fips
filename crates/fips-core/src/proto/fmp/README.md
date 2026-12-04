@@ -12,6 +12,14 @@ it out. Handshake message bytes are opaque here.
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
+  The re-exports of the lifecycle core (`Fmp`, `ConnectionState`,
+  `PromotionResult`, the digests, `ActiveBackoff`, `LegStamp`,
+  `backoff_ms` and the `LifecycleView` interface) are `#[doc(hidden)]`:
+  a driver steps them, but their shape may still change, so they are
+  outside the crate's semver promise. `wire` and its re-exports,
+  `HandshakeMessageType` among them, are documented, and so is
+  `cross_connection_winner`, the protocol's tie-break between crossing
+  connections.
 - `core.rs`: the `LifecycleView` trait through which fips-mesh's
   `Node` shows its connections, the `ConnAction` vocabulary, the
   snapshot type, the msg1 digests (`Msg1Digest` of the
@@ -23,7 +31,9 @@ it out. Handshake message bytes are opaque here.
   result and the cross-connection tie-break. Each handshake msg1 and
   msg2 is classified by the settlement core (`proto::settle`).
 - `state.rs`: `ConnectionState`, the bookkeeping of a connection in its
-  handshake phase, which holds this node's index for the handshake as an
+  handshake phase. It does not hold the link it runs on, which keys the
+  node's handshake map, or a resend count, which the settlement core's
+  leg keeps. It holds this node's index for the handshake as an
   `IndexLease` from the rekey machine's `lease::allocate`, so promotion
   hands that lease to the link's machine, and stamps its activity with a
   `LegStamp`: a wall-clock reading for the start and idle times operators

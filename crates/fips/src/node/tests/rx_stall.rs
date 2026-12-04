@@ -65,7 +65,7 @@ const BOUND: Duration = Duration::from_millis(1000);
 /// A genuine wire msg1 from `sender` to `node`.
 fn craft_msg1(node: &Node, sender: &Identity, sender_index: u32) -> Vec<u8> {
     let target = PeerIdentity::from_pubkey_full(node.identity().pubkey_full());
-    let mut conn = outbound_leg(LinkId::new(0x5EED), target, 1000);
+    let mut conn = outbound_leg(target, 1000);
     let noise_msg1 = conn
         .start_handshake(sender.keypair(), EPOCH, LegStamp::at(1000))
         .expect("start_handshake produces noise msg1");
@@ -439,7 +439,7 @@ fn dial_leg(node: &mut Node, addr: &TransportAddr, now_ms: u64, due_ms: u64) -> 
     let tcp_id = TransportId::new(TCP_ID);
     let target = PeerIdentity::from_pubkey_full(Identity::generate().pubkey_full());
     let link_id = node.allocate_link_id();
-    let mut leg = outbound_leg(link_id, target, now_ms);
+    let mut leg = outbound_leg(target, now_ms);
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let noise_msg1 = leg
@@ -463,7 +463,7 @@ fn dial_leg(node: &mut Node, addr: &TransportAddr, now_ms: u64, due_ms: u64) -> 
     node.links
         .raw_index()
         .insert((tcp_id, addr.clone()), link_id);
-    let mut machine = Handshake::new_outbound(link_id, target, LegStamp::at(now_ms));
+    let mut machine = Handshake::new_outbound(target, LegStamp::at(now_ms));
     machine.set_conn_handshake_msg1(wire.clone());
     let _ = machine.set_conn_our_index(our_lease);
     machine.set_conn_transport_id(tcp_id);

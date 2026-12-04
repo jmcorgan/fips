@@ -27,7 +27,7 @@ impl Dialer {
     /// handshake, with its own ephemeral.
     pub(super) fn new(initiator: &Node, responder: &Node, sidx: u32) -> (Dialer, Vec<u8>) {
         let identity = PeerIdentity::from_pubkey_full(responder.identity().pubkey_full());
-        let mut machine = outbound_leg(LinkId::new(0x0D1A_1E00 + u64::from(sidx)), identity, 1_000);
+        let mut machine = outbound_leg(identity, 1_000);
         let noise = machine
             .start_handshake(
                 initiator.identity().keypair(),

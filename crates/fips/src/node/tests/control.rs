@@ -1304,7 +1304,7 @@ fn plant_lost_dial(
     use crate::proto::fmp::LegStamp;
 
     let link_id = node.allocate_link_id();
-    let mut conn = outbound_leg(link_id, peer, dial_ms);
+    let mut conn = outbound_leg(peer, dial_ms);
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
     let _ = conn
         .start_handshake(
@@ -1313,7 +1313,7 @@ fn plant_lost_dial(
             LegStamp::at(dial_ms),
         )
         .unwrap();
-    let mut machine = Handshake::new_outbound(link_id, peer, LegStamp::at(dial_ms));
+    let mut machine = Handshake::new_outbound(peer, LegStamp::at(dial_ms));
     machine.set_dial_origin(origin);
     let index = our_lease.index();
     let _ = machine.set_conn_our_index(our_lease);

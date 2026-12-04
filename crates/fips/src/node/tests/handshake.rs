@@ -838,8 +838,7 @@ async fn test_msg1_stored_for_resend() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let link_id = node.allocate_link_id();
-    let mut conn = outbound_leg(link_id, peer_identity, now_ms);
+    let mut conn = outbound_leg(peer_identity, now_ms);
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
@@ -870,7 +869,7 @@ async fn test_resend_scheduling() {
 
     let now_ms = 100_000u64; // Use a fixed time for predictable testing
     let link_id = node.allocate_link_id();
-    let mut conn = outbound_leg(link_id, peer_identity, now_ms);
+    let mut conn = outbound_leg(peer_identity, now_ms);
 
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
@@ -898,11 +897,8 @@ async fn test_resend_scheduling() {
     // The msg1-resend counter and its due time live on the dial's leg; the
     // handshake's entry carries the pending connection. Give its leg a
     // resend at now + 1000ms, mirroring what a real dial schedules.
-    let mut machine = crate::peer::handshake::Handshake::new_outbound(
-        link_id,
-        peer_identity,
-        LegStamp::at(now_ms),
-    );
+    let mut machine =
+        crate::peer::handshake::Handshake::new_outbound(peer_identity, LegStamp::at(now_ms));
     // The msg1 wire lives on the entry's carrier (the retransmit driver's
     // resend source), mirroring `prepare_outbound_msg1`.
     machine.set_conn_handshake_msg1(wire_msg1);
@@ -948,7 +944,7 @@ async fn test_handshake_timeout_drive() {
 
     let dial_ms = 1000u64;
     let link_id = node.allocate_link_id();
-    let mut conn = outbound_leg(link_id, peer_identity, dial_ms);
+    let mut conn = outbound_leg(peer_identity, dial_ms);
     let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
@@ -971,11 +967,8 @@ async fn test_handshake_timeout_drive() {
 
     // The dial's entry, carrying the pending connection, with its dial's
     // leg due to time out at dial + 30s.
-    let mut machine = crate::peer::handshake::Handshake::new_outbound(
-        link_id,
-        peer_identity,
-        LegStamp::at(dial_ms),
-    );
+    let mut machine =
+        crate::peer::handshake::Handshake::new_outbound(peer_identity, LegStamp::at(dial_ms));
     let _ = machine.set_conn_our_index(our_lease);
     machine.set_conn_transport_id(transport_id);
     machine.set_leg(conn.take_leg().unwrap());
@@ -1006,8 +999,7 @@ async fn test_handshake_timeout_drive() {
 /// Test that msg2 is stored on the handshake entry's carrier for responder resend.
 #[test]
 fn test_msg2_stored_on_connection() {
-    let mut machine =
-        crate::peer::handshake::Handshake::new_inbound(LinkId::new(1), LegStamp::at(1000));
+    let mut machine = crate::peer::handshake::Handshake::new_inbound(LegStamp::at(1000));
 
     assert!(machine.conn_handshake_msg2().is_none());
 
@@ -1460,7 +1452,7 @@ fn genuine_msg1(initiator: &Node, responder: &Node) -> Vec<u8> {
     use crate::proto::fmp::wire::build_msg1;
 
     let responder_identity = PeerIdentity::from_pubkey_full(responder.identity().pubkey_full());
-    let mut machine = outbound_leg(LinkId::new(9_999), responder_identity, 1_000);
+    let mut machine = outbound_leg(responder_identity, 1_000);
     let noise_msg1 = machine
         .start_handshake(
             initiator.identity().keypair(),
@@ -2448,7 +2440,7 @@ async fn a_transient_msg2_failure_keeps_the_link_for_the_retry() {
     let rejects_before = node_b.stats().handshake.snapshot().bad_state;
 
     let peer_b_identity = PeerIdentity::from_pubkey_full(node_b.identity().pubkey_full());
-    let mut conn_a = outbound_leg(LinkId::new(1), peer_b_identity, 1000);
+    let mut conn_a = outbound_leg(peer_b_identity, 1000);
     let noise_msg1 = conn_a
         .start_handshake(
             node_a.identity().keypair(),

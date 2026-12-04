@@ -1,9 +1,9 @@
 //! Sans-IO FMP connection-lifecycle state.
 //!
 //! The pure, runtime-agnostic bookkeeping for an in-progress FMP peer
-//! connection — link/direction identity, learned peer identity and epoch,
-//! index/transport/address tracking, handshake-resend scheduling, and link
-//! statistics — extracted out of the async node shell.
+//! connection — direction, learned peer identity and epoch,
+//! index/transport/address tracking, the stored handshake messages a resend
+//! sends, and link statistics — extracted out of the async node shell.
 //!
 //! [`ConnectionState`] owns every **pure** field of the handshake-phase
 //! connection. The Noise crypto handles (`noise::HandshakeState`,
@@ -28,7 +28,7 @@
 use super::core::Msg1Digest;
 use crate::identity::PeerIdentity;
 use crate::proto::rekey::IndexLease;
-use crate::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
+use crate::transport::{LinkDirection, LinkStats, TransportAddr, TransportId};
 use crate::utils::index::SessionIndex;
 use alloc::vec::Vec;
 
@@ -65,10 +65,6 @@ impl LegStamp {
 /// the setters.
 #[derive(Debug)]
 pub struct ConnectionState {
-    // === Link Reference ===
-    /// The link carrying this connection.
-    link_id: LinkId,
-
     /// Connection direction (we initiated or they initiated).
     direction: LinkDirection,
 
@@ -124,18 +120,14 @@ pub struct ConnectionState {
     /// Digest of the msg1 this connection was opened by (responder only),
     /// carried to the promotion line so both ends' logs join on it.
     msg1_digest: Option<Msg1Digest>,
-
-    /// Number of resends performed so far.
-    resend_count: u32,
 }
 
 impl ConnectionState {
     /// Create the pure state for a new outbound connection (we initiate).
     ///
     /// For outbound, we know who we're trying to reach from configuration.
-    pub fn outbound(link_id: LinkId, expected_identity: PeerIdentity, at: LegStamp) -> Self {
+    pub fn outbound(expected_identity: PeerIdentity, at: LegStamp) -> Self {
         Self {
-            link_id,
             direction: LinkDirection::Outbound,
             expected_identity: Some(expected_identity),
             started_at: at.wall_ms,
@@ -150,7 +142,6 @@ impl ConnectionState {
             handshake_msg1: None,
             handshake_msg2: None,
             msg1_digest: None,
-            resend_count: 0,
         }
     }
 
@@ -158,9 +149,8 @@ impl ConnectionState {
     ///
     /// For inbound, we don't know who they are until we decrypt their identity
     /// from Noise message 1.
-    pub fn inbound(link_id: LinkId, at: LegStamp) -> Self {
+    pub fn inbound(at: LegStamp) -> Self {
         Self {
-            link_id,
             direction: LinkDirection::Inbound,
             expected_identity: None,
             started_at: at.wall_ms,
@@ -175,7 +165,6 @@ impl ConnectionState {
             handshake_msg1: None,
             handshake_msg2: None,
             msg1_digest: None,
-            resend_count: 0,
         }
     }
 
@@ -184,13 +173,11 @@ impl ConnectionState {
     /// Used when processing msg1 where we know the transport and source address.
     #[cfg(test)]
     pub fn inbound_with_transport(
-        link_id: LinkId,
         transport_id: TransportId,
         source_addr: TransportAddr,
         at: LegStamp,
     ) -> Self {
         Self {
-            link_id,
             direction: LinkDirection::Inbound,
             expected_identity: None,
             started_at: at.wall_ms,
@@ -205,16 +192,10 @@ impl ConnectionState {
             handshake_msg1: None,
             handshake_msg2: None,
             msg1_digest: None,
-            resend_count: 0,
         }
     }
 
     // === Accessors ===
-
-    /// Get the link ID.
-    pub fn link_id(&self) -> LinkId {
-        self.link_id
-    }
 
     /// Get the connection direction.
     pub fn direction(&self) -> LinkDirection {
@@ -342,12 +323,10 @@ impl ConnectionState {
 
     // === Handshake Resend ===
 
-    /// Store the wire-format msg1 bytes for resend and reset the resend counter.
-    /// The first-resend deadline is scheduled by the shell timer driver, not
-    /// tracked here.
+    /// Store the wire-format msg1 bytes for resend. The resends themselves
+    /// are scheduled and counted by the settlement core's leg, not here.
     pub fn set_handshake_msg1(&mut self, msg1: Vec<u8>) {
         self.handshake_msg1 = Some(msg1);
-        self.resend_count = 0;
     }
 
     /// Store the wire-format msg2 bytes for resend on duplicate msg1.
@@ -374,17 +353,6 @@ impl ConnectionState {
     /// Get the stored msg2 bytes (if any).
     pub fn handshake_msg2(&self) -> Option<&[u8]> {
         self.handshake_msg2.as_deref()
-    }
-
-    /// Number of resends performed.
-    pub fn resend_count(&self) -> u32 {
-        self.resend_count
-    }
-
-    /// Record a resend. The next-resend deadline is scheduled by the shell
-    /// timer driver, not tracked here.
-    pub fn record_resend(&mut self, _next_resend_at_ms: u64) {
-        self.resend_count += 1;
     }
 
     // === Activity / Timeout ===

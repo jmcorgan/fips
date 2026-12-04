@@ -667,7 +667,7 @@ impl Node {
         // failure path in the dial window (below and in
         // `prepare_outbound_msg1` / `poll_pending_connects`), mirroring the
         // connection's own lifetime.
-        let mut entry = Handshake::new_outbound(link_id, peer_identity, Self::leg_stamp());
+        let mut entry = Handshake::new_outbound(peer_identity, Self::leg_stamp());
         entry.set_dial_origin(origin);
         entry.set_conn_transport_id(transport_id);
         self.handshakes.add(link_id, entry);
@@ -772,9 +772,7 @@ impl Node {
             "outbound msg1 prepared for link {link_id} with no dial-time entry"
         );
         self.handshakes
-            .ensure(link_id, || {
-                Handshake::new_outbound(link_id, peer_identity, at)
-            })
+            .ensure(link_id, || Handshake::new_outbound(peer_identity, at))
             .set_leg(HandshakeCrypto::new());
 
         // Allocate a session index for this handshake, as the lease the

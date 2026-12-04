@@ -105,7 +105,7 @@ pub(super) fn promoted_peer_with_the_far_side_session(
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(1_000))
         .unwrap();
 
-    let mut responder = inbound_leg(LinkId::new(999), 1_000);
+    let mut responder = inbound_leg(1_000);
     let mut responder_epoch = [0u8; 8];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut responder_epoch);
     let msg2 = responder
