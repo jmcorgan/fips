@@ -1280,10 +1280,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fips::utils::onlink::OnLinkPrefixes` and the rest). Each core type has
   one public home, its `fips_core` path. The crate root re-exports
   `fips_core`, so an embedder writes `fips::fips_core::identity::NodeAddr`
-  with no second dependency. `fips::Identity`, `fips::AuthChallenge`,
-  `fips::cache::CoordCache`, `fips::noise::HandshakeState` and
-  `fips::utils::index::IndexAllocator` are unchanged. Every removed path
+  with no second dependency. `fips::Identity`, `fips::cache::CoordCache`,
+  `fips::noise::HandshakeState` and `fips::utils::index::IndexAllocator`
+  are unchanged. Every removed path
   and its replacement is in
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+
+- **Source-breaking for consumers of the library crate**: `fips-core`'s
+  public surface, which the crate root re-exports as `fips::fips_core`, is
+  narrowed to the interface a driver of the core needs. Some paths v0.5.3
+  published go with no replacement: `fips::AuthChallenge` and
+  `fips::AuthResponse` and their `fips::identity` paths, with
+  `Identity::sign_challenge` (nothing in FIPS used the challenge-response;
+  `Identity::sign` and `PeerIdentity::verify` remain);
+  `fips::noise::CipherState` and `NoisePattern`; and `fips::CacheError`
+  and `fips::cache::CacheError`. Earlier development builds kept
+  `fips::AuthChallenge` and gave `fips_core::identity::AuthResponse` as the
+  replacement for `fips::AuthResponse`; both are gone. Some methods of
+  types v0.5.3 published at the crate root are no longer public, among
+  them `CacheEntry`'s constructors and mutators. Mechanism a driver may need but whose shape
+  may still change (the rekey, settlement, lookup, MMP, probe and path
+  machines, the FMP and FSP lifecycle cores, and the spanning-tree and
+  bloom state) is hidden from its documentation, and it and the
+  `test-hooks` feature are outside its semver promise; the Stability
+  section of
+  [crates/fips-core/README.md](crates/fips-core/README.md#stability)
+  says which items that covers. The wire messages and their codecs stay public.
+  Every removed path is listed in
   [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 - **Source-breaking for consumers of the library crate**: the names
