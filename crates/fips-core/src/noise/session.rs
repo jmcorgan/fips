@@ -67,6 +67,7 @@ impl NoiseSession {
     ///
     /// Returns the ciphertext. The current send counter should be included
     /// in the wire format before calling this method.
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, NoiseError> {
         self.send_cipher.encrypt(plaintext)
     }
@@ -84,6 +85,7 @@ impl NoiseSession {
     ///
     /// This is for handshake-phase decryption. For transport phase with
     /// explicit counters, use `decrypt_with_replay_check` instead.
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn decrypt(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, NoiseError> {
         self.recv_cipher.decrypt(ciphertext)
     }
@@ -108,6 +110,7 @@ impl NoiseSession {
     /// the replay window before and after decryption.
     ///
     /// On success, the counter is accepted into the replay window.
+    #[cfg(test)]
     pub fn decrypt_with_replay_check(
         &mut self,
         ciphertext: &[u8],
@@ -132,6 +135,7 @@ impl NoiseSession {
     ///
     /// Returns the ciphertext. The current send counter should be included
     /// in the wire format before calling this method.
+    #[doc(hidden)]
     pub fn encrypt_with_aad(
         &mut self,
         plaintext: &[u8],
@@ -145,6 +149,7 @@ impl NoiseSession {
     /// This is the primary decryption method for the FMP transport phase
     /// with AAD binding. The AAD (typically the 16-byte outer header) must
     /// match what was used during encryption.
+    #[doc(hidden)]
     pub fn decrypt_with_replay_check_and_aad(
         &mut self,
         ciphertext: &[u8],
@@ -192,6 +197,7 @@ impl NoiseSession {
     }
 
     /// Clone the recv-side AEAD instance, for off-task decrypt workers.
+    #[doc(hidden)]
     pub fn recv_cipher_clone(&self) -> Option<AeadKey> {
         self.recv_cipher.cipher_clone()
     }
@@ -200,6 +206,7 @@ impl NoiseSession {
     /// `ReplayWindow`, for hand-off to a shard-owning decrypt worker.
     /// After this snapshot, the worker becomes the sole authority for
     /// replay protection on the session.
+    #[doc(hidden)]
     pub fn recv_replay_snapshot_owned(&self) -> ReplayWindow {
         self.replay_window.clone()
     }
@@ -207,6 +214,7 @@ impl NoiseSession {
     /// Clone the send-side AEAD instance, for off-task encrypt workers.
     /// Pair with `take_send_counter` to keep counter assignment serial
     /// under the session's `&mut`.
+    #[doc(hidden)]
     pub fn send_cipher_clone(&self) -> Option<AeadKey> {
         self.send_cipher.cipher_clone()
     }
@@ -214,6 +222,7 @@ impl NoiseSession {
     /// Reserve and return the next send counter, advancing the internal
     /// nonce. For pipelined encrypt paths.
     #[inline]
+    #[doc(hidden)]
     pub fn take_send_counter(&mut self) -> Result<u64, NoiseError> {
         if self.send_cipher.nonce == u64::MAX {
             return Err(NoiseError::NonceOverflow);
@@ -231,6 +240,7 @@ impl NoiseSession {
     }
 
     /// Reset the replay window (use when rekeying).
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn reset_replay_window(&mut self) {
         self.replay_window.reset();
     }
@@ -256,11 +266,13 @@ impl NoiseSession {
     }
 
     /// Get the send nonce (for debugging).
+    #[cfg(test)]
     pub fn send_nonce(&self) -> u64 {
         self.send_cipher.nonce()
     }
 
     /// Get the receive nonce (for debugging).
+    #[cfg(test)]
     pub fn recv_nonce(&self) -> u64 {
         self.recv_cipher.nonce()
     }

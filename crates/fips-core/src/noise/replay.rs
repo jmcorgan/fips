@@ -132,6 +132,7 @@ impl ReplayWindow {
     }
 
     /// Reset the window (use when rekeying).
+    #[doc(hidden)]
     pub fn reset(&mut self) {
         self.highest = 0;
         self.bitmap = [0; REPLAY_WINDOW_SIZE / 64];

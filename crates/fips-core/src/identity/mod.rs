@@ -5,7 +5,6 @@
 //! prefix followed by the first 15 bytes of the node_addr.
 
 mod address;
-mod auth;
 mod encoding;
 mod key;
 mod local;
@@ -23,7 +22,6 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub use address::Ipv6Address;
-pub use auth::{AuthChallenge, AuthResponse};
 pub use encoding::{decode_npub, decode_nsec, decode_secret, encode_npub, encode_nsec};
 pub use key::PeerKey;
 #[doc(hidden)]

@@ -7,8 +7,8 @@ replay window, and the ChaCha20-Poly1305 AEAD they seal and open with.
 The link-layer wire codec in `proto/fmp/wire.rs` checks frame lengths
 against the sizes here.
 
-The fips-mesh crate names the session, replay and cipher-state items and the
-sizes by their `fips_core::noise` paths; it re-exports none of them. Root
+The fips-mesh crate names the session and replay items and the sizes by
+their `fips_core::noise` paths; it re-exports none of them. Root
 code meets `AeadKey` only as the type the sessions' key hand-outs
 return, and in the compile-time tie that pins that type to `ring`.
 `HandshakeState` takes the host's entropy source as a type parameter, for
@@ -19,6 +19,20 @@ its ephemeral keys; fips-mesh fixes it with the alias
 send paths seal a frame on a counter and key the session's rekey machine
 reserved, and, from its tests only, `open` and `dh_ops`, which are
 behind the `test-hooks` feature.
+
+The handshake and session state a driver reads or steps is public and
+documented: `HandshakeRole`, `HandshakeProgress`, the read-on-fork
+methods, the session's `check_replay`, `open_unmarked` and
+`accept_replay` receive sequence, its `role` and `remote_static`, and
+the size constants. Mechanism whose shape may still change is `pub` with
+`#[doc(hidden)]`, outside the semver promise: the `Fork` trait,
+`ReplayWindow::reset`, the session's one-call `encrypt_with_aad` and
+`decrypt_with_replay_check_and_aad`, and the worker hand-outs
+`take_send_counter`, `send_cipher_clone`, `recv_cipher_clone` and
+`recv_replay_snapshot_owned`. `CipherState` and `NoisePattern` are
+crate-private. The no-AAD session calls (`encrypt`, `decrypt`) and
+`reset_replay_window`, which only fips-mesh's tests and benches call,
+are behind `test-hooks`.
 
 ## Files
 
@@ -74,6 +88,12 @@ always a dependency, so the cross-backend tests can run in any build
 that has `ring` on. When both are present `ring` wins, which keeps the
 features additive.
 
+Because `AeadKey` names a different type with and without the feature,
+it is documented as feature-dependent: code that names it builds
+against one backend's API, and `ring` and `chacha20poly1305` are public
+dependencies of this crate, so a major release of either is a breaking
+release of this one.
+
 fips-mesh's `crates/fips/src/noise.rs` holds a compile-time tie: a function from
 `AeadKey` to `ring::aead::LessSafeKey`, which fails to compile if the
 root's `fips-core` line loses the `ring` feature. On Unix the workers'
@@ -113,8 +133,9 @@ paths are not built, the tie is the check that keeps the daemon on
 - **The small per-packet calls are `#[inline]`**: `NoiseSession`'s
   `take_send_counter`, `current_send_counter`, `check_replay`,
   `accept_replay` and `highest_received_counter`, and `ReplayWindow`'s
-  `check`, `accept` and `highest`. The fips-mesh crate calls them per packet
-  across the crate boundary. Measured on the release daemon, the leaf
+  `check`, `accept` and `highest`. The fips-mesh crate calls all but
+  `accept_replay`, which the rekey machine calls, per packet across the
+  crate boundary. Measured on the release daemon, the leaf
   calls inline across it without the attribute; `ReplayWindow::accept`
   is the one whose code the attribute changes, inlined into the daemon
   rather than called. What counts is the daemon's call counts, not the

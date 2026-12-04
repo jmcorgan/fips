@@ -9,7 +9,6 @@ use super::*;
 use crate::testutil::{FixedEntropy, TestEntropy};
 
 type Identity = super::Identity<TestEntropy>;
-type AuthChallenge = super::AuthChallenge<TestEntropy>;
 
 #[test]
 fn test_node_addr_from_slice() {
@@ -388,56 +387,6 @@ fn test_fips_address_ipv6_format() {
 }
 
 #[test]
-fn test_auth_challenge_verify_success() {
-    let identity = Identity::generate();
-    let challenge = AuthChallenge::generate();
-    let timestamp = 1234567890u64;
-
-    let response = identity.sign_challenge(challenge.as_bytes(), timestamp);
-    let result = challenge.verify(&response);
-
-    assert!(result.is_ok());
-    assert_eq!(result.unwrap(), *identity.node_addr());
-}
-
-#[test]
-fn test_auth_challenge_verify_wrong_challenge() {
-    let identity = Identity::generate();
-    let challenge1 = AuthChallenge::generate();
-    let challenge2 = AuthChallenge::generate();
-    let timestamp = 1234567890u64;
-
-    let response = identity.sign_challenge(challenge1.as_bytes(), timestamp);
-    let result = challenge2.verify(&response);
-
-    assert!(matches!(
-        result,
-        Err(IdentityError::SignatureVerificationFailed)
-    ));
-}
-
-#[test]
-fn test_auth_challenge_verify_wrong_timestamp() {
-    let identity = Identity::generate();
-    let challenge = AuthChallenge::generate();
-
-    let response = identity.sign_challenge(challenge.as_bytes(), 1234567890);
-
-    // Modify the timestamp in the response
-    let bad_response = AuthResponse {
-        pubkey: response.pubkey,
-        timestamp: 9999999999,
-        signature: response.signature,
-    };
-
-    let result = challenge.verify(&bad_response);
-    assert!(matches!(
-        result,
-        Err(IdentityError::SignatureVerificationFailed)
-    ));
-}
-
-#[test]
 fn test_node_addr_ordering() {
     let id1 = Identity::generate();
     let id2 = Identity::generate();
@@ -652,15 +601,6 @@ fn test_fips_address_eq_hash() {
     assert_eq!(set.len(), 1);
 }
 
-// ===== auth.rs tests =====
-
-#[test]
-fn test_auth_challenge_from_bytes() {
-    let bytes = [0x42u8; 32];
-    let challenge = AuthChallenge::from_bytes(bytes);
-    assert_eq!(challenge.as_bytes(), &bytes);
-}
-
 // ===== peer.rs tests =====
 
 #[test]
@@ -770,17 +710,6 @@ fn test_signatures_draw_their_auxiliary_bytes_from_the_entropy_source() {
     let data = b"test message";
     assert_eq!(one.sign(data), one_again.sign(data));
     assert_ne!(one.sign(data), two.sign(data));
-
-    let challenge = [0x22; 32];
-    let timestamp = 1234567890u64;
-    assert_eq!(
-        one.sign_challenge(&challenge, timestamp).signature,
-        one_again.sign_challenge(&challenge, timestamp).signature
-    );
-    assert_ne!(
-        one.sign_challenge(&challenge, timestamp).signature,
-        two.sign_challenge(&challenge, timestamp).signature
-    );
 }
 
 #[test]
@@ -789,12 +718,6 @@ fn identity_generate_draws_its_secret_from_the_entropy_source() {
     let secret = SecretKey::from_slice(&[1; 32]).unwrap();
     let expected = super::Identity::<FixedEntropy<1>>::from_secret_key(secret);
     assert_eq!(generated.node_addr(), expected.node_addr());
-}
-
-#[test]
-fn auth_challenge_generate_draws_from_the_entropy_source() {
-    let challenge = super::AuthChallenge::<FixedEntropy<7>>::generate();
-    assert_eq!(challenge.as_bytes(), &[7; 32]);
 }
 
 /// The x-only key of the secp256k1 generator point, whose derived

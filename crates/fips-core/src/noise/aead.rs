@@ -60,11 +60,23 @@ pub trait Aead: Clone + Send + Sync + Sized + 'static {
     ) -> Result<usize, AeadError>;
 }
 
-/// The backend this build uses.
+/// The backend this build uses: `ring::aead::LessSafeKey` with the `ring`
+/// feature, `chacha20poly1305::ChaCha20Poly1305` without it.
+///
+/// The type depends on the feature, so code that names it builds against
+/// one backend's API, and `ring` and `chacha20poly1305` are public
+/// dependencies of this crate: a major release of either is a breaking
+/// release of this one.
 #[cfg(feature = "ring")]
 pub type AeadKey = ring::aead::LessSafeKey;
 
-/// The backend this build uses.
+/// The backend this build uses: `ring::aead::LessSafeKey` with the `ring`
+/// feature, `chacha20poly1305::ChaCha20Poly1305` without it.
+///
+/// The type depends on the feature, so code that names it builds against
+/// one backend's API, and `ring` and `chacha20poly1305` are public
+/// dependencies of this crate: a major release of either is a breaking
+/// release of this one.
 #[cfg(not(feature = "ring"))]
 pub type AeadKey = chacha20poly1305::ChaCha20Poly1305;
 

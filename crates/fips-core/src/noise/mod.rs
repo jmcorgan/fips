@@ -21,13 +21,15 @@ mod session;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use cipher::open;
 pub use cipher::seal;
+pub(crate) use cipher::{CipherState, NoisePattern};
 pub use cipher::{
-    CipherState, HandshakeProgress, HandshakeRole, MAX_MESSAGE_SIZE, NoiseError, NoisePattern,
-    REPLAY_WINDOW_SIZE, XK_HANDSHAKE_MSG1_SIZE, XK_HANDSHAKE_MSG2_SIZE, XK_HANDSHAKE_MSG3_SIZE,
+    HandshakeProgress, HandshakeRole, MAX_MESSAGE_SIZE, NoiseError, REPLAY_WINDOW_SIZE,
+    XK_HANDSHAKE_MSG1_SIZE, XK_HANDSHAKE_MSG2_SIZE, XK_HANDSHAKE_MSG3_SIZE,
 };
 pub(crate) use cipher::{PROTOCOL_NAME_IK, PROTOCOL_NAME_XK};
 #[doc(hidden)]
 pub use cipher::{clear_slot, take_cleared};
+#[doc(hidden)]
 pub use fork::Fork;
 pub use handshake::HandshakeState;
 #[cfg(any(test, feature = "test-hooks"))]
