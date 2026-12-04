@@ -62,7 +62,7 @@ RA_SAVED=/etc/fips/gateway-ra-default.saved
 
 # The number of cases in the full run, counted by hand from the list at the
 # end of this file. A run that completes fewer exits 2.
-ALL_CASES=30
+ALL_CASES=31
 
 FAILURES=0
 CASES=0
@@ -916,6 +916,85 @@ start_removes_an_older_packages_pool_route6() {
 	finish
 }
 
+# gateway_yaml <body>: replace fips.yaml with a gateway block of <body>
+# lines, each given without the block's two-space indent; a line given as
+# "@<text>" goes in at column 0.
+gateway_yaml() {
+	local line
+	echo "gateway:" > /etc/fips/fips.yaml
+	for line in "$@"; do
+		case "$line" in
+		@*) printf '%s\n' "${line#@}" ;;
+		*) printf '  %s\n' "$line" ;;
+		esac
+	done >> /etc/fips/fips.yaml
+}
+
+# The start went past its gateway.enabled check: it did not decline, and it
+# added the pool's kernel route.
+started() { ! logged_since "gateway.enabled is not true" && pool_route_on br-lan; }
+declined() { logged_since "gateway.enabled is not true"; }
+
+# fips.yaml's gateway.enabled, gateway.global_prefix and gateway.pool are read
+# the way the daemon reads them: a trailing comment and comment lines at any
+# indent are ignored, only the gateway block's own keys count, and a boolean
+# is true for exactly true, True and TRUE (the daemon refuses yes and a
+# quoted "true", so the gateway cannot run on them).
+gateway_yaml_reads_as_the_daemon_does() {
+	begin gateway_yaml_reads_as_the_daemon_does
+	local v
+	for v in "true  # note" True TRUE; do
+		reset
+		global_prefix_line "  global_prefix: $v"
+		enable_start
+		check "N6: [global_prefix: $v]: a start sets the prefix" has_prefix
+	done
+	for v in yes '"true"' tRUE; do
+		reset
+		global_prefix_line "  global_prefix: $v"
+		enable_start
+		check "N6: [global_prefix: $v]: a start adds no prefix" no_prefix
+	done
+	reset
+	gateway_yaml "enabled: true" 'pool: "fd01::/112"' "lan_interface: br-lan" "@other:" "global_prefix: true"
+	enable_start
+	check "N5: global_prefix in another top-level block is not the gateway's" no_prefix
+	reset
+	gateway_yaml "enabled: true" 'pool: "fd01::/112"' "lan_interface: br-lan" "dns:" "  global_prefix: true"
+	enable_start
+	check "N5: global_prefix in a block nested under gateway is not the gateway's" no_prefix
+	for v in "true # on" True TRUE; do
+		reset
+		gateway_yaml "enabled: $v" 'pool: "fd01::/112"' "lan_interface: br-lan"
+		mark
+		enable_start
+		check "E1: [enabled: $v]: the gateway starts" started
+	done
+	reset
+	gateway_yaml "@# a note at column 0" "enabled: true" 'pool: "fd01::/112"' "lan_interface: br-lan"
+	mark
+	enable_start
+	check "E2: a column-0 comment inside the block does not end it" started
+	reset
+	gateway_yaml "# enabled: false" "enabled: true" 'pool: "fd01::/112"' "lan_interface: br-lan"
+	mark
+	enable_start
+	check "E3: a commented enabled: false before enabled: true is skipped" started
+	for v in yes '"true"' tRUE; do
+		reset
+		gateway_yaml "enabled: $v" 'pool: "fd01::/112"' "lan_interface: br-lan"
+		mark
+		enable_start
+		check "E4: [enabled: $v]: the start declines" declined
+	done
+	reset
+	gateway_yaml "enabled: true" 'pool: "fd01::/112"  # the pool' "lan_interface: br-lan"
+	mark
+	enable_start
+	check "PL1: a pool with a trailing comment gets its kernel route" sh -c "grep -qxF 'ip -6 route replace fd01::/112 dev br-lan proto static' $CALLS"
+	finish
+}
+
 # gateway.global_prefix is off unless set: a start on a stock LAN adds no prefix
 # and reloads nothing, but LAN clients keep the default route, which is how they
 # reach the pool with no upstream IPv6. odhcpd has to see ra_default 2 when it
@@ -1053,6 +1132,7 @@ pool_route_follows_lan_interface
 lan_interface_on_a_vlan_device
 lan_interface_beside_a_bridge_vlan_section
 start_removes_an_older_packages_pool_route6
+gateway_yaml_reads_as_the_daemon_does
 global_prefix_off_adds_no_prefix_and_keeps_the_default_route
 global_prefix_off_keeps_operator_settings
 global_prefix_off_gives_back_an_older_prefix

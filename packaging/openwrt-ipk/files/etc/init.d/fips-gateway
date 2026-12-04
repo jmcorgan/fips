@@ -355,31 +355,56 @@ gateway_dns_release() {
 	return 0
 }
 
-# Extract the gateway "enabled" flag from fips.yaml.
-# Prints the value indented under the top-level "gateway:" block, or nothing
-# when there is no such block.
-gateway_config_enabled() {
-	awk '/^gateway:/{found=1; next} found && /^[^ ]/{found=0} found && /enabled:/{gsub(/.*enabled:[[:space:]]*/, ""); gsub(/["'"'"']/, ""); print; exit}' "$CONFIG"
-}
-
-# Print gateway.global_prefix from fips.yaml: the value inside the top-level
-# "gateway:" block, or nothing when it is not set. Commented lines are skipped.
+# Print the value of key $1 as it stands in fips.yaml directly inside the
+# top-level "gateway:" block, at the indent of the block's first key, so a
+# key of the same name in a nested block does not count. A trailing comment
+# and blanks are dropped; quotes are kept. Comment lines are skipped, at any
+# indent, and do not end the block. Prints nothing when the key is not set.
 # Block-style YAML only, as for gateway_dns_port.
-gateway_global_prefix() {
-	awk '
-		/^[A-Za-z_]/ { top = $1 }
+gateway_value() {
+	awk -v key="$1" '
+		/^[^[:space:]#]/ { top = $1; indent = ""; next }
 		top != "gateway:" { next }
-		/^[[:space:]]*#/ { next }
-		/^[[:space:]]+global_prefix:/ {
-			v = $0
-			sub(/^[[:space:]]+global_prefix:[[:space:]]*/, "", v)
+		/^[[:space:]]*(#|$)/ { next }
+		{
+			match($0, /^[[:space:]]*/)
+			if (indent == "") indent = RLENGTH
+			if (RLENGTH != indent) next
+			v = substr($0, RLENGTH + 1)
+			if (substr(v, 1, length(key) + 1) != key ":") next
+			v = substr(v, length(key) + 2)
 			sub(/[[:space:]]+#.*$/, "", v)
-			gsub(/["'"'"']/, "", v)
+			sub(/^[[:space:]]+/, "", v)
 			sub(/[[:space:]]+$/, "", v)
 			print v
 			exit
 		}
 	' "$CONFIG" 2>/dev/null
+}
+
+# Print gateway key $1 as a boolean the way the daemon reads it: "true" for
+# true, True or TRUE, "false" for false, False or FALSE, and otherwise the
+# value as gateway_value found it, which the daemon refuses (yes, on, a
+# quoted "true"), or nothing when the key is not set. The daemon's own tests
+# (crates/fips/src/config/tests/gateway_prefix.rs) pin that set.
+gateway_bool() {
+	local v
+	v="$(gateway_value "$1")"
+	case "$v" in
+	true | True | TRUE) echo true ;;
+	false | False | FALSE) echo false ;;
+	*) echo "$v" ;;
+	esac
+}
+
+# Print gateway.enabled from fips.yaml, as gateway_bool reads it.
+gateway_config_enabled() {
+	gateway_bool enabled
+}
+
+# Print gateway.global_prefix from fips.yaml, as gateway_bool reads it.
+gateway_global_prefix() {
+	gateway_bool global_prefix
 }
 
 # Print the port the gateway's DNS listener will bind: the digits after the
@@ -434,10 +459,9 @@ tun_ifname() {
 	echo "${name:-fips0}"
 }
 
-# Extract the gateway pool CIDR from fips.yaml.
-# Looks for "pool:" indented under the top-level "gateway:" block.
+# Print the gateway pool CIDR, gateway.pool in fips.yaml, without its quotes.
 gateway_pool_cidr() {
-	awk '/^gateway:/{found=1; next} found && /^[^ ]/{found=0} found && /pool:/{gsub(/.*pool:[[:space:]]*/, ""); gsub(/["'"'"']/, ""); print; exit}' "$CONFIG"
+	gateway_value pool | sed 's/["'"'"']//g'
 }
 
 # Print the LAN device the gateway serves: "lan_interface:" inside the

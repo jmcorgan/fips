@@ -465,6 +465,13 @@ it leads nowhere else, so a LAN client's connection to a global IPv6
 address fails at once with an unreachable error from the router, rather
 than on the client for want of a route.
 
+The init script reads `gateway.enabled`, `gateway.global_prefix` and
+`gateway.pool` from `fips.yaml` the way the daemon does. `true`, `True`
+and `TRUE` are on; `yes`, `on`, `1` and a quoted `"true"` are not, and
+the daemon refuses the file with any of them. A trailing comment and
+comment lines are ignored, and only keys directly inside the top-level
+`gateway:` block count.
+
 The LAN is the device `gateway.lan_interface` names, `br-lan` by
 default, which may be a VLAN device such as `br-lan.3`. The pool
 route goes to that device, and the address and `ra_default` to the

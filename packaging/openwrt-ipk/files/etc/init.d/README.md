@@ -51,5 +51,11 @@ functions defined here.
   sources `fips-gateway` directly, and `testing/openwrt/init-scenarios.sh`
   installs it, by default the copy from a built `.ipk`, and runs it in an
   OpenWrt rootfs image.
+- `fips-gateway` reads `gateway.enabled`, `gateway.global_prefix` and
+  `gateway.pool` from `fips.yaml` through `gateway_value` and
+  `gateway_bool`, which must read them as the daemon does: a boolean is
+  on for exactly `true`, `True` and `TRUE`. The daemon's tests in
+  `crates/fips/src/config/tests/gateway_prefix.rs` pin that set, and
+  `testing/openwrt/init-scenarios.sh` checks the script against it.
 - Both are POSIX sh for busybox ash and must stay listed in
   `testing/check-shellcheck.sh`.
