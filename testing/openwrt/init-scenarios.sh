@@ -13,8 +13,8 @@
 # "ip link show <name>" exactly while $LINKS/<name> exists ($FIPS0 for fips0),
 # records every "ip -6 route" call to $CALLS, and passes every call it does
 # not answer to busybox. sleep is a stub that records the wait a start takes
-# after deleting the prefix ($PREFIX_SLEEP) and returns at once, and passes
-# every other call to busybox.
+# after deleting the prefix ($PREFIX_SLEEP) as it begins and as it ends, a
+# second apart, and passes every other call to busybox.
 #
 # Seams:
 #   INIT_GATEWAY  the init script under test; default the one built into the
@@ -53,8 +53,10 @@ EXITING=/tmp/init-exiting
 DHCP_STOCK=/tmp/init-dhcp.stock
 INSTROOT=/tmp/init-instroot
 PREFIX=2001:2:f1b5::1/64
-# The script's PREFIX_WAIT, as a call to sleep.
+# The script's PREFIX_WAIT, as a call to sleep, and the line the sleep stub
+# records when that wait ends.
 PREFIX_SLEEP="sleep 15"
+PREFIX_SLEPT="$PREFIX_SLEEP done"
 OPERATOR=2001:db8:1::1/64
 RA_SAVED=/etc/fips/gateway-ra-default.saved
 
@@ -180,8 +182,11 @@ STUB
 }
 
 # Install the sleep stub at the path the image's sleep has, a link to busybox
-# in every pinned image, as for ip_stub. The cases read the wait from $CALLS,
-# so none of them pays for it; the GitHub CI step has a time limit.
+# in every pinned image, as for ip_stub. The prefix wait is recorded when it
+# begins and again when it ends, one second later rather than fifteen, so the
+# cases read from $CALLS whether the start waited for it before going on: a
+# sleep run in the background records its end after what follows it. The
+# GitHub CI step has a time limit, so no case pays for the whole wait.
 sleep_stub() {
 	local p
 	p="$(command -v sleep)"
@@ -190,7 +195,9 @@ sleep_stub() {
 	cat > "$p" <<STUB
 #!/bin/sh
 if [ "sleep \$*" = "$PREFIX_SLEEP" ]; then
-	echo "sleep \$*" >> $CALLS
+	echo "$PREFIX_SLEEP" >> $CALLS
+	/bin/busybox sleep 1
+	echo "$PREFIX_SLEPT" >> $CALLS
 	exit 0
 fi
 exec /bin/busybox sleep "\$@"
@@ -200,9 +207,8 @@ STUB
 
 # The image as each case starts from: the init script under test, the stub
 # gateway and the recorders, a gateway-enabled fips.yaml with
-# gateway.global_prefix on, a LAN interface in
-# the network config, no boot links, the real ubus, fips0 present, and no
-# saved ra_default.
+# gateway.global_prefix on, a LAN interface in the network config, no boot
+# links, the real ubus, fips0 present, and no saved ra_default.
 reset() {
 	kill_matching "$INIT supervise"
 	kill_matching /usr/bin/fips-gateway
@@ -391,9 +397,11 @@ odhcpd_restarts_since_are() { [ "$(since | grep -c '^odhcpd restart')" = "$1" ];
 odhcpd_last_saw() { [ "$(since | grep '^odhcpd restart' | tail -n 1)" = "odhcpd restart ra_default=$1" ]; }
 logged_since() { since | grep -qF "$1"; }
 no_prefix_wait() { ! logged_since "$PREFIX_SLEEP"; }
-# The first reload, wait and odhcpd restart since the mark, in that order.
+# The first reload, the start and end of the wait, and the first odhcpd
+# restart since the mark, in that order: the wait has ended before odhcpd
+# restarts.
 prefix_wait_is_before_odhcpd() {
-	[ "$(since | grep -E "^(network reload|$PREFIX_SLEEP|odhcpd restart)" | head -n 3 | tr '\n' ,)" = "network reload,$PREFIX_SLEEP,odhcpd restart," ]
+	[ "$(since | grep -E "^(network reload|$PREFIX_SLEEP|odhcpd restart)" | head -n 4 | tr '\n' ,)" = "network reload,$PREFIX_SLEEP,$PREFIX_SLEPT,odhcpd restart," ]
 }
 
 # Run the init script with an action, as a user or procd would.
@@ -873,8 +881,6 @@ UCI
 	finish
 }
 
-# ── Runner ──────────────────────────────────────────────────────────────────
-
 # gateway.global_prefix is off unless set: a start on a stock LAN adds no prefix
 # and reloads nothing, but LAN clients keep the default route, which is how they
 # reach the pool with no upstream IPv6. odhcpd has to see ra_default 2 when it
@@ -972,6 +978,8 @@ global_prefix_off_keeps_a_saved_ra_default_for_the_stop() {
 	fi
 	finish
 }
+
+# ── Runner ──────────────────────────────────────────────────────────────────
 
 [ -f "$INIT_GATEWAY" ] || harness_fail "no init script at $INIT_GATEWAY"
 for tool in flock uci pgrep ip; do
