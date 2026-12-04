@@ -196,6 +196,16 @@ async fn test_tcp_mixed_transport_coexistence() {
 /// Break-check: give the listening node's transport an idle deadline below
 /// the heartbeat interval and its inbound connection is dropped, so the
 /// inbound count falls to 0.
+///
+/// The nodes' monotonic clock is frozen for the heartbeat phase and moved on
+/// 250 ms each iteration, so the heartbeat cadence and the link-dead check
+/// count iterations rather than wall time, while the TCP idle deadline under
+/// test stays a real-time one. On the wall clock alone, a stall of the test
+/// process of about 2 s let both nodes see 3 s of silence and remove each
+/// other, after which nothing kept the connection alive and it closed at its
+/// idle deadline: the test then measured the host, not the deadline. A stall
+/// longer than the idle deadline itself still fails it, as it would close a
+/// real link.
 #[tokio::test]
 async fn tcp_link_kept_alive_only_by_heartbeats_survives_two_idle_deadlines() {
     use crate::node::handlers::rekey::inbound_idle_timeout;
@@ -233,7 +243,10 @@ async fn tcp_link_kept_alive_only_by_heartbeats_survives_two_idle_deadlines() {
         "node 1 should hold one inbound connection"
     );
 
-    // Heartbeats only, for two idle deadlines and a little more.
+    // Heartbeats only, for two idle deadlines and a little more of real
+    // time, with the node clock stepped a tick per iteration.
+    crate::time::freeze();
+    let tick = Duration::from_millis(250);
     let start = tokio::time::Instant::now();
     let mut processed = 0;
     let mut after_first = 0;
@@ -251,7 +264,8 @@ async fn tcp_link_kept_alive_only_by_heartbeats_survives_two_idle_deadlines() {
             "the inbound connection was dropped after {:?} of heartbeat-only traffic",
             start.elapsed()
         );
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(tick).await;
+        crate::time::advance(tick);
     }
 
     // Sibling control: heartbeats were actually exchanged, through the
