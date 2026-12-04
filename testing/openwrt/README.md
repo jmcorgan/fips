@@ -85,11 +85,11 @@ Each scenario file takes the file under test from an environment variable,
 defaulting to the copy in the checkout or the one built into the package:
 `PREINST`, `POSTINST`, `PRERM`, `INIT_GATEWAY` and `APK_SCRIPTS` for
 `scenarios.sh`; `FW_SETUP`, `FW_MESH_SETUP`, `FW_FIPS_YAML`, `FW_SNIPPETS` and
-`FW_CASES` for `firewall-scenarios.sh`; `INIT_GATEWAY`, `PRERM` and
-`INIT_CASES` for `init-scenarios.sh`. The driver passes them through. They
-are how a scenario is seen to go red against a released script, and how a fix
-is re-broken to check that its case catches it. `OPENWRT_ASH_IMAGE` replaces
-the busybox image.
+`FW_CASES` for `firewall-scenarios.sh`; `INIT_GATEWAY`, `PRERM`,
+`POSTINST` and `INIT_CASES` for `init-scenarios.sh`. The driver passes them
+through. They are how a scenario is seen to go red against a released script,
+and how a fix is re-broken to check that its case catches it.
+`OPENWRT_ASH_IMAGE` replaces the busybox image.
 
 ## Rules for changing it
 

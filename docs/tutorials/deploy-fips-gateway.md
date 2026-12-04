@@ -190,7 +190,13 @@ Behind that single command, the init script
    it off on a router with upstream IPv6: LAN clients there pick the
    unrouted address as the source for many global destinations, and
    those connections fail. A LAN that already has an IPv6 address you
-   set keeps it, and gets no address from the gateway.
+   set keeps it, and gets no address from the gateway. On a router
+   upgraded from v0.5.x, which always added the address, upgrading
+   without the option removes it: from v0.5.3 the first start deletes
+   it, and from v0.5.0 to v0.5.2 the upgrade itself does. Either way
+   the first start keeps the prefix routed for seven days, so that a
+   LAN device still holding an address there gets an error at once
+   rather than a hang.
 4. **Has `odhcpd` advertise a default route**, with or without that
    option, by setting `ra_default` to 2 while the gateway runs. On a
    router with no upstream IPv6 this default route is how LAN clients
@@ -465,8 +471,10 @@ removed, and the LAN's `ra_default` goes back to the value the gateway
 replaced. With `gateway.global_prefix` set, the
 global-scope IPv6 prefix on `br-lan` stays while the service is
 enabled, so that a restart does not reload the network; after the
-`disable`, the `stop` removes it, with one network reload. The LAN
-then reverts to the state it was in before you ran
+`disable`, the `stop` removes it, with one network reload, together
+with the two routes an upgrade from v0.5.x may have added for the
+prefix (`network.fips_old_prefix` and `network.fips_old_prefix_src`).
+The LAN then reverts to the state it was in before you ran
 `service fips-gateway start` in Step 3. In the other order, `stop`
 and then `disable` straight after it, the prefix can stay: it did on
 OpenWrt 23.05.6 in every run tried, because `disable` keeps the prefix

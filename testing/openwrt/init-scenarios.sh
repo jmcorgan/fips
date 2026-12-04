@@ -21,6 +21,8 @@
 #                 .ipk, as package-test.sh --keep extracts it under /apk.
 #   PRERM         the prerm the removal case runs; default the package's, read
 #                 from the checkout under $REPO.
+#   POSTINST      the postinst the install and upgrade cases run; default the
+#                 package's, read from the checkout under $REPO.
 #   INIT_CASES    case function names to run, separated by spaces; default all.
 #
 # Facts about the images this allows for: /var links to /tmp and /var/lock
@@ -39,6 +41,11 @@ set -u
 REPO="${REPO:-/src}"
 INIT_GATEWAY="${INIT_GATEWAY:-/apk/ipk-root/etc/init.d/fips-gateway}"
 PRERM="${PRERM:-$REPO/packaging/openwrt-ipk/scripts/prerm}"
+POSTINST="${POSTINST:-$REPO/packaging/openwrt-ipk/scripts/postinst}"
+# The init script and prerm v0.5.2 shipped, byte for byte: its stop deletes the
+# LAN prefix, and its prerm stops the gateway on an upgrade.
+RELEASED_GATEWAY_052="$REPO/testing/openwrt/fixtures/released-fips-gateway-0.5.2"
+RELEASED_PRERM_052="$REPO/testing/openwrt/fixtures/released-prerm-0.5.2"
 INIT_CASES="${INIT_CASES:-}"
 
 INIT=/etc/init.d/fips-gateway
@@ -59,10 +66,15 @@ PREFIX_SLEEP="sleep 15"
 PREFIX_SLEPT="$PREFIX_SLEEP done"
 OPERATOR=2001:db8:1::1/64
 RA_SAVED=/etc/fips/gateway-ra-default.saved
+# The init script's OLD_PREFIX_UNTIL, and the network its routes cover.
+OLD_UNTIL=/etc/fips/gateway-old-prefix.until
+OLD_NET=2001:2:f1b5::/64
+# The init script's OLD_PREFIX_KEEP: seven days.
+OLD_KEEP=604800
 
 # The number of cases in the full run, counted by hand from the list at the
 # end of this file. A run that completes fewer exits 2.
-ALL_CASES=32
+ALL_CASES=41
 
 FAILURES=0
 CASES=0
@@ -208,14 +220,16 @@ STUB
 # The image as each case starts from: the init script under test, the stub
 # gateway and the recorders, a gateway-enabled fips.yaml with
 # gateway.global_prefix on, a LAN interface in the network config, no boot
-# links, the real ubus, fips0 present, and no saved ra_default.
+# links, the real ubus, fips0 present, no saved ra_default, no upgrade marker,
+# and OLD_UNTIL at 0, as a fresh install's postinst leaves it.
 reset() {
 	kill_matching "$INIT supervise"
 	kill_matching /usr/bin/fips-gateway
 	rm -f "$CALLS" "$FDS" "$SUPLOG" /var/run/fips-gateway.pid /var/run/fips-gateway-install-hold
 	rm -f /var/run/fips-gateway-stopping
-	rm -f "$RA_SAVED" "$EXITING"
+	rm -f "$RA_SAVED" "$EXITING" /var/run/fips-prerm-upgrade /tmp/fips-prerm-upgrade
 	mkdir -p /var/lock /var/run /etc/fips /etc/rc.d
+	echo 0 > "$OLD_UNTIL"
 	cp "$INIT_GATEWAY" "$INIT" || harness_fail "cannot install $INIT_GATEWAY"
 	chmod 0755 "$INIT"
 	rm -f /etc/rc.d/S??fips-gateway /etc/rc.d/K??fips-gateway
@@ -394,6 +408,54 @@ route6_add() {
 	uci set dhcp.@route6[-1].target="$1"
 	uci commit dhcp
 }
+
+# The routes kept for an old prefix: both route6 sections, as the init script
+# sets them, on interface $1.
+old_routes_on() {
+	[ "$(uci -q get network.fips_old_prefix)" = route6 ] &&
+		[ "$(uci -q get network.fips_old_prefix.interface)" = "$1" ] &&
+		[ "$(uci -q get network.fips_old_prefix.target)" = "$OLD_NET" ] &&
+		[ "$(uci -q get network.fips_old_prefix.metric)" = 1 ] &&
+		[ "$(uci -q get network.fips_old_prefix_src)" = route6 ] &&
+		[ "$(uci -q get network.fips_old_prefix_src.interface)" = "$1" ] &&
+		[ "$(uci -q get network.fips_old_prefix_src.type)" = unreachable ] &&
+		[ "$(uci -q get network.fips_old_prefix_src.target)" = ::/0 ] &&
+		[ "$(uci -q get network.fips_old_prefix_src.source)" = "$OLD_NET" ] &&
+		[ "$(uci -q get network.fips_old_prefix_src.metric)" = 1 ]
+}
+# Neither section is there.
+no_old_routes() {
+	! uci -q get network.fips_old_prefix >/dev/null &&
+		! uci -q get network.fips_old_prefix_src >/dev/null
+}
+# Plant both sections on lan, committed, with OLD_UNTIL at epoch $1, as a
+# start after an upgrade leaves them.
+plant_old_routes() {
+	uci set network.fips_old_prefix=route6
+	uci set network.fips_old_prefix.interface=lan
+	uci set network.fips_old_prefix.target="$OLD_NET"
+	uci set network.fips_old_prefix.metric=1
+	uci set network.fips_old_prefix_src=route6
+	uci set network.fips_old_prefix_src.interface=lan
+	uci set network.fips_old_prefix_src.type=unreachable
+	uci set network.fips_old_prefix_src.target=::/0
+	uci set network.fips_old_prefix_src.source="$OLD_NET"
+	uci set network.fips_old_prefix_src.metric=1
+	uci commit network
+	echo "$1" > "$OLD_UNTIL"
+}
+old_until_is() { [ "$(cat "$OLD_UNTIL" 2>/dev/null)" = "$1" ]; }
+# OLD_UNTIL holds an epoch seven days from now, give or take a minute.
+old_until_in_a_week() {
+	local t now
+	t="$(cat "$OLD_UNTIL" 2>/dev/null)"
+	now=$(date +%s)
+	case "$t" in "" | *[!0-9]*) return 1 ;; esac
+	[ "$t" -ge $((now + OLD_KEEP - 60)) ] && [ "$t" -le $((now + OLD_KEEP + 60)) ]
+}
+# No hand-run route deletion names the old prefix since the mark; netifd is
+# left to drop the routes at the reload.
+no_old_route_del() { ! since | grep -q '^ip -6 route del.*2001:2:f1b5'; }
 
 # global_prefix_line <line>: replace the fixture's gateway.global_prefix line;
 # an empty <line> removes it.
@@ -1054,6 +1116,222 @@ gateway_yaml_reads_as_the_daemon_does() {
 	finish
 }
 
+# An upgrade from v0.5.3 leaves the prefix for the first start to delete, and no
+# OLD_UNTIL. With the key off, that start keeps the prefix routed for a week
+# (two route6 sections), in the same commit and reload as the deletion, and
+# still waits for the withdrawal before odhcpd restarts. A second start changes
+# nothing.
+old_prefix_routes_after_an_upgrade_from_053() {
+	begin old_prefix_routes_after_an_upgrade_from_053
+	reset
+	global_prefix_line ""
+	uci set network.lan.ip6addr="$PREFIX"
+	uci commit network
+	rm -f "$OLD_UNTIL"
+	mark
+	enable_start
+	check "K1: the start deletes the prefix" no_prefix
+	check "K1: the start sets both route6 sections on lan" old_routes_on lan
+	check "K1: the start keeps them for a week" old_until_in_a_week
+	check "K1: the start reloads the network once" reloads_since_are 1
+	check "K1: the start waits for the withdrawal before it restarts odhcpd" prefix_wait_is_before_odhcpd
+	cp "$OLD_UNTIL" /tmp/init-old-until
+	mark
+	init start
+	check "K2: a second start does not reload the network" reloads_since_are 0
+	check "K2: a second start keeps the sections" old_routes_on lan
+	check "K2: a second start keeps the deadline" cmp -s "$OLD_UNTIL" /tmp/init-old-until
+	finish
+}
+
+# From v0.5.0 to v0.5.2 the old package's own stop deletes the prefix during
+# the upgrade, so the first start finds none, but no OLD_UNTIL either. It sets
+# the sections on lan all the same, with one reload and no wait, since there is
+# no withdrawal of its own to wait for.
+old_prefix_routes_when_the_upgrade_deleted_the_prefix() {
+	begin old_prefix_routes_when_the_upgrade_deleted_the_prefix
+	reset
+	global_prefix_line ""
+	rm -f "$OLD_UNTIL"
+	mark
+	enable_start
+	check "K1b: the start sets both route6 sections on lan" old_routes_on lan
+	check "K1b: the start keeps them for a week" old_until_in_a_week
+	check "K1b: the start reloads the network once" reloads_since_are 1
+	check "K1b: the start does not wait" no_prefix_wait
+	finish
+}
+
+# The routes go, with no hand-run route deletion, when gateway.global_prefix is
+# turned on (the prefix comes back in the same reload), when the gateway is
+# disabled, on package removal, and at the first start after their deadline.
+old_prefix_routes_are_removed() {
+	begin old_prefix_routes_are_removed
+	reset
+	plant_old_routes $(($(date +%s) + 3600))
+	mark
+	enable_start
+	check "K3: a start with global_prefix removes both sections" no_old_routes
+	check "K3: that start sets the prefix" has_prefix
+	check "K3: that start writes 0" old_until_is 0
+	check "K3: that start reloads the network once" reloads_since_are 1
+	check "K3: no route is deleted by hand" no_old_route_del
+	reset
+	plant_old_routes $(($(date +%s) + 3600))
+	uci set network.lan.ip6addr="$PREFIX"
+	uci commit network
+	init enable
+	mark
+	init disable
+	check "K4: disable removes both sections" no_old_routes
+	check "K4: disable deletes the prefix" no_prefix
+	check "K4: disable writes 0" old_until_is 0
+	check "K4: disable reloads the network once, for both" reloads_since_are 1
+	reset
+	global_prefix_line ""
+	if precond "enable and start" enable_start; then
+		plant_old_routes $(($(date +%s) + 3600))
+		sh "$PRERM" >/dev/null 2>&1
+		check "K5: removal removes both sections" no_old_routes
+		check "K5: removal writes 0" old_until_is 0
+	fi
+	reset
+	global_prefix_line ""
+	plant_old_routes $(($(date +%s) - 60))
+	mark
+	enable_start
+	check "K7: a start after the deadline removes both sections" no_old_routes
+	check "K7: that start writes 0" old_until_is 0
+	check "K7: that start reloads the network once" reloads_since_are 1
+	check "K7: no route is deleted by hand" no_old_route_del
+	finish
+}
+
+# A start with the gateway turned off in fips.yaml turns the routes kept for an
+# old prefix off too, an hour before their deadline: both sections go, OLD_UNTIL
+# reads 0, and the network reloads once. Only the deadline would remove them
+# otherwise, so a start that kept them until then would leave all three.
+start_turned_off_in_config_removes_old_prefix_routes() {
+	begin start_turned_off_in_config_removes_old_prefix_routes
+	reset
+	init enable
+	sed -i 's/enabled: true/enabled: false/' /etc/fips/fips.yaml
+	plant_old_routes $(($(date +%s) + 3600))
+	mark
+	init start
+	check "K11: the start declines (logged)" declined
+	check "K11: the start removes both sections before their deadline" no_old_routes
+	check "K11: the start writes 0" old_until_is 0
+	check "K11: the start reloads the network once" reloads_since_are 1
+	check "K11: no route is deleted by hand" no_old_route_del
+	finish
+}
+
+# A gateway running with gateway.global_prefix off, its routes kept for an old
+# prefix an hour from their deadline, disabled while it runs and then stopped:
+# the disable leaves the routes for the stop, and the stop removes both
+# sections, writes 0 and reloads the network once.
+stop_of_a_disabled_gateway_removes_old_prefix_routes() {
+	begin stop_of_a_disabled_gateway_removes_old_prefix_routes
+	reset
+	global_prefix_line ""
+	plant_old_routes $(($(date +%s) + 3600))
+	if precond "enable and start" enable_start && precond "the start keeps the sections" old_routes_on lan; then
+		ubus_running
+		init disable
+		if precond "disable of the running gateway keeps the sections" old_routes_on lan; then
+			ubus_real
+			mark
+			init stop
+			check "K12: the stop removes both sections before their deadline" no_old_routes
+			check "K12: the stop writes 0" old_until_is 0
+			check "K12: the stop reloads the network once" reloads_since_are 1
+			check "K12: no route is deleted by hand" no_old_route_del
+		fi
+	fi
+	finish
+}
+
+# A fresh install's postinst records that there is no old prefix, so a start
+# with the key off adds no routes; an upgrade's postinst leaves the record
+# absent for the start to act on.
+old_prefix_state_from_the_postinst() {
+	begin old_prefix_state_from_the_postinst
+	reset
+	global_prefix_line ""
+	rm -f "$OLD_UNTIL"
+	sh "$POSTINST" >/dev/null 2>&1
+	check "K6: a fresh install's postinst writes 0" old_until_is 0
+	mark
+	enable_start
+	check "K6: a start after a fresh install adds no routes" no_old_routes
+	check "K6: that start does not reload the network" reloads_since_are 0
+	reset
+	rm -f "$OLD_UNTIL"
+	touch /var/run/fips-prerm-upgrade
+	PKG_UPGRADE=1 sh "$POSTINST" >/dev/null 2>&1
+	check "K9: an upgrade's postinst leaves OLD_UNTIL absent" test ! -e "$OLD_UNTIL"
+	finish
+}
+
+# On a LAN that is not network.lan, the routes go where the older package put
+# the prefix: network.lan.
+old_prefix_routes_follow_the_older_prefix() {
+	begin old_prefix_routes_follow_the_older_prefix
+	reset
+	guest_lan
+	global_prefix_line ""
+	rm -f "$OLD_UNTIL"
+	enable_start
+	check "K8: the sections name lan, where the older prefix was" old_routes_on lan
+	check "K8: network.lan's prefix is deleted" no_prefix
+	finish
+}
+
+# In an image build, disable touches none of the host's uci.
+old_prefix_routes_untouched_in_an_image_build() {
+	begin old_prefix_routes_untouched_in_an_image_build
+	reset
+	rm -rf "$INSTROOT"
+	mkdir -p "$INSTROOT/etc/rc.d" "$INSTROOT/var/lock"
+	ln -s /lib "$INSTROOT/lib"
+	ln -s /usr "$INSTROOT/usr"
+	plant_old_routes 12345
+	mark
+	IPKG_INSTROOT="$INSTROOT" "$INIT" disable >/dev/null 2>&1
+	check "K10: the host's sections are untouched" old_routes_on lan
+	check "K10: the host's OLD_UNTIL is untouched" old_until_is 12345
+	check "K10: the host's network is not reloaded" reloads_since_are 0
+	rm -rf "$INSTROOT"
+	finish
+}
+
+# The upgrade the review reproduced: v0.5.2's prerm stops the gateway, and its
+# stop deletes the prefix, reloads and restarts odhcpd at once. Then this
+# package's postinst starts the gateway with the key off. It ends with the
+# prefix gone and both sections set.
+upgrade_from_052_keeps_the_old_prefix_routed() {
+	begin upgrade_from_052_keeps_the_old_prefix_routed
+	reset
+	global_prefix_line ""
+	rm -f "$OLD_UNTIL"
+	cp "$RELEASED_GATEWAY_052" "$INIT"
+	chmod 0755 "$INIT"
+	uci set network.lan.ip6addr="$PREFIX"
+	uci commit network
+	init enable
+	PKG_UPGRADE=1 sh "$RELEASED_PRERM_052" upgrade 0.6.0 >/dev/null 2>&1
+	if precond "v0.5.2's prerm deleted the prefix" no_prefix; then
+		cp "$INIT_GATEWAY" "$INIT"
+		chmod 0755 "$INIT"
+		PKG_UPGRADE=1 sh "$POSTINST" >/dev/null 2>&1
+		check "U52: after the upgrade the prefix is absent" no_prefix
+		check "U52: after the upgrade both sections are set on lan" old_routes_on lan
+		check "U52: they are kept for a week" old_until_in_a_week
+	fi
+	finish
+}
+
 # gateway.global_prefix is off unless set: a start on a stock LAN adds no prefix
 # and reloads nothing, but LAN clients keep the default route, which is how they
 # reach the pool with no upstream IPv6. odhcpd has to see ra_default 2 when it
@@ -1164,6 +1442,10 @@ done
 cp /bin/ubus "$UBUS_REAL" || harness_fail "cannot save /bin/ubus"
 cp /etc/config/dhcp "$DHCP_STOCK" || harness_fail "cannot save /etc/config/dhcp"
 [ -f "$PRERM" ] || harness_fail "no prerm at $PRERM"
+[ -f "$POSTINST" ] || harness_fail "no postinst at $POSTINST"
+for f in "$RELEASED_GATEWAY_052" "$RELEASED_PRERM_052"; do
+	[ -f "$f" ] || harness_fail "no fixture at $f"
+done
 
 ALL="lock_released_while_gateway_runs
 prefix_kept_across_stops_and_starts
@@ -1193,6 +1475,15 @@ lan_interface_beside_a_bridge_vlan_section
 older_prefix_on_network_lan_is_removed
 start_removes_an_older_packages_pool_route6
 gateway_yaml_reads_as_the_daemon_does
+old_prefix_routes_after_an_upgrade_from_053
+old_prefix_routes_when_the_upgrade_deleted_the_prefix
+old_prefix_routes_are_removed
+start_turned_off_in_config_removes_old_prefix_routes
+stop_of_a_disabled_gateway_removes_old_prefix_routes
+old_prefix_state_from_the_postinst
+old_prefix_routes_follow_the_older_prefix
+old_prefix_routes_untouched_in_an_image_build
+upgrade_from_052_keeps_the_old_prefix_routed
 global_prefix_off_adds_no_prefix_and_keeps_the_default_route
 global_prefix_off_keeps_operator_settings
 global_prefix_off_gives_back_an_older_prefix

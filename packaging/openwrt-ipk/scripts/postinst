@@ -49,6 +49,18 @@
 UPGRADE_MARKER=/var/run/fips-prerm-upgrade
 LEGACY_MARKER=/tmp/fips-prerm-upgrade
 INSTALL_HOLD=/var/run/fips-gateway-install-hold
+# The gateway init script's record of whether to keep routes for the LAN
+# prefix older packages set (OLD_PREFIX_UNTIL there). A fresh install has no
+# such prefix, so it records 0. An upgrade leaves the file as it is: absent
+# after any v0.5.x package, which has the gateway's next start keep the old
+# prefix routed for a while, whether or not that package's own stop already
+# deleted the prefix.
+GW_OLD_PREFIX=/etc/fips/gateway-old-prefix.until
+
+if [ "${PKG_UPGRADE:-0}" != "1" ] && [ ! -e "$GW_OLD_PREFIX" ]; then
+    mkdir -p "${GW_OLD_PREFIX%/*}" 2>/dev/null
+    { echo 0 > "$GW_OLD_PREFIX"; } 2>/dev/null || true
+fi
 
 # Run first-boot UCI setup (the script deletes itself when done).
 if [ -x /etc/uci-defaults/90-fips-setup ]; then
