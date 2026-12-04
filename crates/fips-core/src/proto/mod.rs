@@ -7,17 +7,22 @@ mod error;
 pub use error::Error;
 
 pub mod bloom;
-pub mod codec;
+pub(crate) mod codec;
 pub mod coord;
 pub mod fmp;
 pub mod framing;
 pub mod fsp;
 pub mod link;
 pub mod lookup;
+#[cfg(any(test, feature = "test-hooks"))]
 pub mod math;
+#[cfg(not(any(test, feature = "test-hooks")))]
+pub(crate) mod math;
 pub mod mmp;
 pub mod path;
+#[doc(hidden)]
 pub mod probe;
+#[doc(hidden)]
 pub mod rate_limit;
 #[doc(hidden)]
 pub mod rekey;

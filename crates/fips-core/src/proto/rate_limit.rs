@@ -62,6 +62,9 @@ pub struct PerAddrRateLimiter<I> {
 }
 
 impl<I: Instant> PerAddrRateLimiter<I> {
+    /// Create a limiter that admits one event per address every
+    /// `min_interval_ms` and forgets an address `max_age_ms` after its last
+    /// admitted event.
     pub fn new(min_interval_ms: u64, max_age_ms: u64) -> Self {
         Self {
             last: BTreeMap::new(),
@@ -103,6 +106,8 @@ impl<I: Instant> PerAddrRateLimiter<I> {
         self.cleanup(now);
     }
 
+    /// Forget every address whose last admitted event is `max_age_ms` or
+    /// more before `now`.
     pub fn cleanup(&mut self, now: I) {
         let max_age = Duration::from_millis(self.max_age_ms);
         self.last
@@ -115,13 +120,8 @@ impl<I: Instant> PerAddrRateLimiter<I> {
     }
 
     #[cfg(any(test, feature = "test-hooks"))]
-    pub fn set_interval_ms(&mut self, interval_ms: u64) {
-        self.min_interval_ms = interval_ms;
-    }
-
-    #[cfg(any(test, feature = "test-hooks"))]
     #[allow(clippy::len_without_is_empty)]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.last.len()
     }
 }
@@ -129,7 +129,7 @@ impl<I: Instant> PerAddrRateLimiter<I> {
 /// Exponential (base-2) backoff: `base_ms * 2^exponent`, saturating, capped at
 /// `cap_ms`. Shared by the discovery originator backoff (exponent = failures-1)
 /// and the FMP retry scheduler (exponent = retry_count).
-pub fn backoff_ms(exponent: u32, base_ms: u64, cap_ms: u64) -> u64 {
+pub(crate) fn backoff_ms(exponent: u32, base_ms: u64, cap_ms: u64) -> u64 {
     let multiplier = 1u64.checked_shl(exponent).unwrap_or(u64::MAX);
     base_ms.saturating_mul(multiplier).min(cap_ms)
 }
