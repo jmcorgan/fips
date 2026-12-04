@@ -318,6 +318,11 @@ cd "$PROJECT_ROOT" || exit 1
 # 2 under a bash older than 5.1.
 # shellcheck source=SCRIPTDIR/lib/lanes.sh
 . "$SCRIPT_DIR/lib/lanes.sh"
+# step_start, step_collect and steps_wait: the build stage's steps that run
+# beside each other, each with its output in a file of its own, recorded by
+# this shell when it collects them.
+# shellcheck source=SCRIPTDIR/lib/steps.sh
+. "$SCRIPT_DIR/lib/steps.sh"
 
 # ── Configuration ──────────────────────────────────────────────────────────
 
@@ -1077,12 +1082,14 @@ ci_teardown() {
 
     # 1. Stop everything this run started, bounded: the integration lanes
     #    and their suites, chaos children inside a lane or in this shell, the
-    #    mutation lane and each test it runs, the GNU timeout processes that
-    #    move into process groups of their own, and a child a suite's TERM
-    #    handler forks while it cleans up (lanes.sh, proc-tree.sh). The
-    #    sampler is left out; step 0 stopped it. Each lane log not yet
-    #    printed is printed here.
+    #    mutation lane and each test it runs, the build stage's concurrent
+    #    steps, the GNU timeout processes that move into process groups of
+    #    their own, and a child a suite's TERM handler forks while it cleans
+    #    up (lanes.sh, steps.sh, proc-tree.sh). The sampler is left out;
+    #    step 0 stopped it. Each lane log and step output not yet printed is
+    #    printed here.
     lanes_teardown -x "$CI_LOAD_PID"
+    steps_teardown
 
     # 2. Remove all compose projects + direct-run resources + per-run images
     #    for this run, plus any host veth interface a chaos scenario was
@@ -1223,9 +1230,21 @@ run_testbuild() {
 # runs, deb-build. The stages after the build stage run only then.
 BUILD_GATE=1
 
+# The build stage. Whichever step build_steps returns at, every step it left
+# running in the background is collected and recorded before the stage ends,
+# so no step is still running, unrecorded, when the next stage starts or the
+# summary is printed.
 run_build() {
+    local rc=0
     stage "Stage 1: Build"
+    build_steps || rc=$?
+    steps_wait || rc=1
+    return "$rc"
+}
 
+# The build stage's steps, in order. A red step returns 1 at once; run_build
+# then collects what is still running.
+build_steps() {
     # Exit 1 is nft refusing the ruleset or a file it includes; exit 2 is a
     # check that could not run (no nft, or neither an unprivileged user
     # namespace nor passwordless sudo to run it as root). Both are red: a check

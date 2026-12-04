@@ -1,7 +1,8 @@
 #!/bin/bash
-# Tests for the integration stage's parallel lanes (lanes.sh) and the
-# process-tree teardown under them (proc-tree.sh), driving the shipped
-# functions with planted lane bodies. Each run case starts this script again
+# Tests for the integration stage's parallel lanes (lanes.sh), the build
+# stage's concurrent steps (steps.sh) and the process-tree teardown under
+# them (proc-tree.sh), driving the shipped functions with planted lane and
+# step bodies. Each run case starts this script again
 # as a stand-in for ci-local.sh (--parent), which sources both libraries and
 # installs ci-local.sh's trap shape: TERM and INT run the teardown and exit
 # 143 or 130, EXIT runs it and keeps the status.
@@ -57,6 +58,23 @@
 #       the step's own output and its result
 #   (j) lanes_run given a lane with no function, or arguments without the
 #       two --, records lanes-setup red and starts nothing
+#   (s) the build stage's concurrent steps, with ci-local.sh's record() and
+#       print_summary read out of it: two steps run at once; a red in
+#       either slot reds the run's exit status and its summary; each result
+#       lands in the parent's RESULTS; each step's output is printed once,
+#       in start order, though the second ends first
+#   (s1) two steps that cannot start (no temporary directory) each record
+#       red, and the steps_wait after them returns 1
+#   (s2) ci-local.sh's run_build, read out of it, around a planted
+#       build_steps that starts a slow step and returns 1 at once: run_build
+#       returns only once the step has ended, and records it, green or red
+#   (s3) TERM to the parent's PID, INT to it, and (s3-gterm) TERM to its
+#       process group, as the internal builder stops a run, while it waits on
+#       two steps, each with a grandchild under a direct timeout and one under
+#       a timeout in a nested subshell: no descendant left, no marker written,
+#       each step's output printed once as stopped by the teardown; and (s3g)
+#       the parent killed by process group with no trap: the step's watchdog
+#       stops the step and both of its timeouts
 #
 # Run:
 #   ./ci-lanes-test.sh
@@ -82,13 +100,29 @@ SELF="$LIB_DIR/ci-lanes-test.sh"
 # shellcheck source=SCRIPTDIR/lanes.sh
 . "$LIB_DIR/lanes.sh"
 
+# shellcheck source=SCRIPTDIR/steps.sh
+. "$LIB_DIR/steps.sh"
+
 for fn in tree_kill env_sweep lanes_wait_any start_lane lane_step replay_result \
-        lane_collect wait_lanes lanes_run lanes_teardown; do
+        lane_collect wait_lanes lanes_run lanes_teardown step_start step_collect \
+        steps_wait steps_teardown; do
     if ! declare -F "$fn" >/dev/null; then
-        echo "ci-lanes-test: $fn() not found in lanes.sh or proc-tree.sh; nothing was tested" >&2
+        echo "ci-lanes-test: $fn() not found in lanes.sh, steps.sh or proc-tree.sh; nothing was tested" >&2
         exit 2
     fi
 done
+
+# ci_fn <name>: define the function <name> as ci-local.sh has it, read out of
+# the file; exit 2 when it is not there, which is not a pass.
+ci_fn() {
+    local body
+    body="$(awk -v n="$1" '$0 ~ "^" n "\\(\\) \\{" { p = 1 } p { print } p && /^}/ { exit }' "$CI_LOCAL")"
+    if [[ -z "$body" ]]; then
+        echo "ci-lanes-test: $1() not found in $CI_LOCAL; nothing was tested" >&2
+        exit 2
+    fi
+    eval "$body"
+}
 
 # ── The stand-in parent (--parent <case> <work-dir>) ───────────────────────
 if [[ "${1:-}" == --parent ]]; then
@@ -132,6 +166,7 @@ if [[ "${1:-}" == --parent ]]; then
         echo "trap $1" >>"$W/trap"
         # shellcheck disable=SC2119  # no -x: this parent has no sampler
         lanes_teardown
+        steps_teardown
         # What the teardown itself left: the watchdogs act only once this
         # shell has gone, and ci-local.sh's docker cleanup runs before that.
         survivors >"$W/after-teardown"
@@ -142,6 +177,7 @@ if [[ "${1:-}" == --parent ]]; then
         trap '' TERM INT EXIT
         # shellcheck disable=SC2119
         lanes_teardown
+        steps_teardown
         exit "$code"
     }
     trap 'on_signal TERM' TERM
@@ -210,7 +246,93 @@ if [[ "${1:-}" == --parent ]]; then
         lane_step g2 sh -c "sleep 1; touch '$W/marker.g2'"
     }
 
+    # The build stage's steps (s, s2, s3): ci-local.sh's own record() and
+    # print_summary, with what they call stood in for.
+    if [[ "$CASE" == s* ]]; then
+        # shellcheck disable=SC2034  # read by the functions read out of ci-local.sh
+        {
+            SCRIPT_DIR="$LIB_DIR/.."
+            CI_LOAD_LOG="$W/load.log"
+            CI_LOAD_THRESHOLD=15
+            SKIPPED=()
+            RED="" GREEN="" YELLOW="" BOLD="" RESET=""
+        }
+        : >"$CI_LOAD_LOG"
+        load_mark() { :; }
+        pass() { echo "PASS $*"; }
+        fail() { echo "FAIL $*"; }
+        stage() { echo "== $*"; }
+        ci_fn record
+        ci_fn print_summary
+    fi
+    # pair_step <me> <other> <rc> <delay>: prints, waits up to 5 s to see the
+    # other step running (so the two must overlap), then after <delay>
+    # returns <rc>; 3 if the other never started.
+    pair_step() {
+        local end=$(( SECONDS + 5 ))
+        echo "output of $1"
+        touch "$W/started.$1"
+        while [[ ! -e "$W/started.$2" ]] && (( SECONDS < end )); do sleep 0.05; done
+        if [[ ! -e "$W/started.$2" ]]; then
+            echo "$1 never saw $2 running"
+            return 3
+        fi
+        sleep "$4"
+        echo "end of $1"
+        return "$3"
+    }
+    slow_step() { sleep 1.5; touch "$W/done.slow"; return "$1"; }
+    hold_step() {
+        ( timeout 300 sh -c "sleep 5; touch '$W/marker.$1.nested'" ) &
+        echo "partial output of $1"
+        touch "$W/ready.$1"
+        timeout 300 sh -c "sleep 5; touch '$W/marker.$1.direct'"
+        wait
+    }
+    # pair <rc of a> <rc of b>: a ends after b, and its output still comes
+    # first.
+    pair() {
+        local rc=0
+        step_start a pair_step a b "$1" 0.6
+        step_start b pair_step b a "$2" 0.1
+        steps_wait || rc=$?
+        echo "WAIT $rc"
+        print_summary
+    }
+
     case "$CASE" in
+        s-green) pair 0 0 ;;
+        s-red-a) pair 1 0 ;;
+        s-red-b) pair 0 1 ;;
+        s1)
+            rc=0
+            step_start a pair_step a b 0 0
+            step_start b pair_step b a 0 0
+            steps_wait || rc=$?
+            echo "WAIT $rc"
+            ;;
+        s2|s2-red)
+            ci_fn run_build
+            # shellcheck disable=SC2329  # called by run_build
+            build_steps() {
+                step_start slow slow_step "$([[ "$CASE" == s2-red ]] && echo 1 || echo 0)"
+                return 1
+            }
+            rc=0
+            run_build || rc=$?
+            echo "BUILD $rc"
+            if [[ -e "$W/done.slow" ]]; then echo "SLOW ended before run_build returned"; fi
+            ;;
+        s3-term|s3-int|s3-gterm)
+            step_start sa hold_step sa
+            step_start sb hold_step sb
+            steps_wait
+            ;;
+        s3g)
+            step_start sa hold_step sa
+            echo "$STEPS_DIR" >"$W/steps-dir"
+            steps_wait
+            ;;
         a) lanes_run red -- -- pair ;;
         b) lanes_run victim -- -- ;;
         c) lanes_run nodone -- -- ;;
@@ -337,6 +459,10 @@ start_parent d2b TREE_KILL_GRACE=2
 start_parent k
 start_parent g FIPS_CI_RUN_ID=lanes-test-g-$$
 start_parent g2 TREE_KILL_GRACE=2
+start_parent s3-term
+start_parent s3-int
+start_parent s3-gterm
+start_parent s3g
 for c in d-pid d-group d-int; do
     await "$ROOT/$c/ready.hold" || check "$c: the lane started" 1
 done
@@ -347,6 +473,10 @@ await "$ROOT/d2b/ready.trapbg" || check "d2b: the lane started" 1
 await "$ROOT/k/ready.nolanes" || check "k: the child started" 1
 await "$ROOT/g/ready.gsweep" "$ROOT/g/daemon.pid" || check "g: the lane started" 1
 await "$ROOT/g2/ready.trapper" || check "g2: the lane started" 1
+for c in s3-term s3-int s3-gterm; do
+    await "$ROOT/$c/ready.sa" "$ROOT/$c/ready.sb" || check "$c: both steps started" 1
+done
+await "$ROOT/s3g/ready.sa" || check "s3g: the step started" 1
 sleep 0.3
 kill -TERM "${PARENTS[d-pid]}"
 kill -TERM -- "-${PARENTS[d-group]}"
@@ -356,6 +486,12 @@ kill -TERM "${PARENTS[d2]}"
 kill -TERM "${PARENTS[d2t]}"
 kill -TERM "${PARENTS[d2b]}"
 kill -TERM "${PARENTS[k]}"
+kill -TERM "${PARENTS[s3-term]}"
+kill -INT "${PARENTS[s3-int]}"
+# (s3-gterm): the builder's stop, TERM to the parent's process group. Each
+# timeout in a step leads a group of its own, so only the teardown can reach
+# it, and only while the step that started it is alive to lead the walk.
+kill -TERM -- "-${PARENTS[s3-gterm]}"
 # (g2): the builder's stop, cut to land while the parent's teardown runs.
 # Each KILLed parent is waited for at once, so bash prints no job status
 # line for it.
@@ -366,6 +502,15 @@ kill -KILL -- "-${PARENTS[g2]}"
 g2_rc=0
 case_status g2 || g2_rc=$?
 kill -KILL -- "-${PARENTS[g]}"
+# (s3g): the builder's stop with no trap run. The step leads a group of its
+# own, which the KILL does not reach, so its watchdog stops it. With no
+# teardown, its output directory is left, as a killed run's would be; remove
+# it here.
+kill -KILL -- "-${PARENTS[s3g]}"
+s3g_rc=0
+case_status s3g || s3g_rc=$?
+s3g_dir="$(cat "$ROOT/s3g/steps-dir" 2>/dev/null)"
+[[ "$s3g_dir" == */fips-ci-steps.* ]] && rm -rf "$s3g_dir"
 
 # (g): the parent is gone without its trap. Its lane leads a group of its
 # own, so only the lane's watchdog can stop it.
@@ -405,14 +550,24 @@ rc=0
 bash "$CLEANUP" --processes >/dev/null 2>&1 || rc=$?
 check "g: --processes without --run-id exits 2" "$([ "$rc" -eq 2 ] && echo 0 || echo 1)" "rc=$rc"
 
-for c in d-pid d-group d3 d2 d2t d2b k; do
+for c in d-pid d-group d3 d2 d2t d2b k s3-term s3-gterm; do
     rc=0
     case_status "$c" || rc=$?
     check "$c: the parent exits 143" "$([ "$rc" -eq 143 ] && echo 0 || echo 1)" "rc=$rc"
 done
-rc=0
-case_status d-int || rc=$?
-check "d-int: the parent exits 130" "$([ "$rc" -eq 130 ] && echo 0 || echo 1)" "rc=$rc"
+for c in d-int s3-int; do
+    rc=0
+    case_status "$c" || rc=$?
+    check "$c: the parent exits 130" "$([ "$rc" -eq 130 ] && echo 0 || echo 1)" "rc=$rc"
+done
+check "s3g: the parent was killed outright" "$([ "$s3g_rc" -eq 137 ] && echo 0 || echo 1)" "rc=$s3g_rc"
+# Within 2 s of the KILL: the watchdog polls every 0.5 s, and the step and
+# its timeouts end at the first TERM.
+end=$(( SECONDS + 2 ))
+while [[ -n "$(tagged "$ROOT/s3g")" ]] && (( SECONDS < end )); do sleep 0.1; done
+s3g_left="$(tagged "$ROOT/s3g" | tr '\n' ' ')"
+check "s3g: the step's watchdog stops it and both of its timeouts" \
+    "$([ -z "$s3g_left" ] && echo 0 || echo 1)" "${s3g_left:-none} left"
 
 check "g2: the parent was killed during its teardown" \
     "$([ "$g2_rc" -eq 137 ] && grep -q '^trap TERM' "$ROOT/g2/trap" && echo 0 || echo 1)" "rc=$g2_rc"
@@ -420,13 +575,13 @@ check "g2: the parent was killed during its teardown" \
 # Past every marker's delay: 5 s from the start, 4 s from d2's and g2's
 # TERM, and 6 s for g's daemon.
 sleep 6.5
-for c in d-pid d-group d3 d-int d2 d2t d2b k g g2; do
+for c in d-pid d-group d3 d-int d2 d2t d2b k g g2 s3-term s3-int s3-gterm s3g; do
     left="$(tagged "$ROOT/$c" | tr '\n' ' ')"
     check "$c: no descendant left" "$([ -z "$left" ] && echo 0 || echo 1)" "${left:-none}"
     markers="$(find "$ROOT/$c" -maxdepth 1 -name 'marker.*' -printf '%f ')"
     check "$c: no marker written" "$([ -z "$markers" ] && echo 0 || echo 1)" "${markers:-none}"
 done
-for c in d-pid d-group d3 d-int d2 d2t d2b k; do
+for c in d-pid d-group d3 d-int d2 d2t d2b k s3-term s3-int s3-gterm; do
     left="$(tr '\n' ' ' <"$ROOT/$c/after-teardown" 2>/dev/null || echo "no record")"
     check "$c: nothing but the watchdogs is left when the teardown returns" \
         "$([ -f "$ROOT/$c/after-teardown" ] && [ -z "$left" ] && echo 0 || echo 1)" "${left:-none}"
@@ -444,6 +599,13 @@ check "d3: the image lane was never started" \
     "$([ "$(lane_logs d3 after)" -eq 0 ] && echo 0 || echo 1)"
 n=$(lane_logs d2 trapper)
 check "d2: the lane's log printed once" "$([ "$n" -eq 1 ] && echo 0 || echo 1)" "$n"
+for c in s3-term s3-int s3-gterm; do
+    for st in sa sb; do
+        n=$(grep -c "^=== step $st ([0-9]* s, stopped by the teardown) ===\$" "$ROOT/$c/out")
+        check "$c: step $st's output printed once, as stopped by the teardown" \
+            "$([ "$n" -eq 1 ] && grep -qx "partial output of $st" "$ROOT/$c/out" && echo 0 || echo 1)" "$n"
+    done
+done
 
 # ── Results ────────────────────────────────────────────────────────────────
 
@@ -524,6 +686,72 @@ check "i: lane_step's begin line comes before the step's output and its result" 
     "$([ -n "$begin_at" ] && [ -n "$output_at" ] && [ -n "$pass_at" ] \
         && [ "$begin_at" -lt "$output_at" ] && [ "$begin_at" -lt "$pass_at" ] && echo 0 || echo 1)" \
     "begin ${begin_at:-none}, output ${output_at:-none}, result ${pass_at:-none}"
+
+# ── (s) The build stage's concurrent steps ─────────────────────────────────
+
+# at_line <case> <regex>: the line number of the first line matching.
+at_line() { grep -n -m1 -x -e "$2" "$ROOT/$1/out" | cut -d: -f1; }
+for c in s-green s-red-a s-red-b; do
+    start_parent "$c"
+done
+rc=0; case_status s-green || rc=$?
+check "s: two green steps run at once, and the run is green" \
+    "$([ "$rc" -eq 0 ] && grep -qx 'OVERALL 0' "$ROOT/s-green/out" && grep -qx 'WAIT 0' "$ROOT/s-green/out" \
+        && grep -qx 'end of a' "$ROOT/s-green/out" && grep -qx 'end of b' "$ROOT/s-green/out" \
+        && echo 0 || echo 1)" "rc=$rc"
+check "s: each step's result lands in the parent's RESULTS" \
+    "$([ "$(result_of s-green a)" = 0 ] && [ "$(result_of s-green b)" = 0 ] && echo 0 || echo 1)" \
+    "a=$(result_of s-green a) b=$(result_of s-green b)"
+check "s: the summary lists both steps and passes" \
+    "$(grep -qx '  ✓ a' "$ROOT/s-green/out" && grep -qx '  ✓ b' "$ROOT/s-green/out" \
+        && grep -qx '  ALL PASSED' "$ROOT/s-green/out" && echo 0 || echo 1)"
+a_at=$(at_line s-green '=== step a ([0-9]* s, exit 0) ===')
+b_at=$(at_line s-green '=== step b ([0-9]* s, exit 0) ===')
+ao_at=$(at_line s-green 'output of a')
+check "s: the outputs are printed in start order, a's inside its own markers" \
+    "$([ -n "$a_at" ] && [ -n "$b_at" ] && [ -n "$ao_at" ] && [ "$a_at" -lt "$ao_at" ] \
+        && [ "$ao_at" -lt "$b_at" ] && echo 0 || echo 1)" \
+    "a at ${a_at:-none}, its output at ${ao_at:-none}, b at ${b_at:-none}"
+for st in a b; do
+    n=$(grep -c "^=== step $st (" "$ROOT/s-green/out")
+    check "s: step $st's output printed once" "$([ "$n" -eq 1 ] && echo 0 || echo 1)" "$n"
+done
+for c in s-red-a s-red-b; do
+    red=${c#s-red-}
+    rc=0; case_status "$c" || rc=$?
+    check "$c: a red step $red reds the run and the wait" \
+        "$([ "$rc" -eq 1 ] && grep -qx 'OVERALL 1' "$ROOT/$c/out" && grep -qx 'WAIT 1' "$ROOT/$c/out" \
+            && [ "$(result_of "$c" "$red")" = 1 ] && echo 0 || echo 1)" \
+        "rc=$rc $red=$(result_of "$c" "$red")"
+    check "$c: the summary marks step $red failed and the run FAILED" \
+        "$(grep -qx "  ✗ $red" "$ROOT/$c/out" && grep -qx '  FAILED' "$ROOT/$c/out" && echo 0 || echo 1)"
+done
+check "s-red-a: the other step is still recorded green" \
+    "$([ "$(result_of s-red-a b)" = 0 ] && echo 0 || echo 1)" "b=$(result_of s-red-a b)"
+check "s-red-b: the other step is still recorded green" \
+    "$([ "$(result_of s-red-b a)" = 0 ] && echo 0 || echo 1)" "a=$(result_of s-red-b a)"
+
+start_parent s1 TMPDIR="$ROOT/s1/no-such-dir"
+rc=0; case_status s1 || rc=$?
+check "s1: steps that cannot start each record red, and the wait after them returns 1" \
+    "$([ "$rc" -eq 1 ] && grep -qx 'WAIT 1' "$ROOT/s1/out" && [ "$(result_of s1 a)" = 1 ] \
+        && [ "$(result_of s1 b)" = 1 ] && echo 0 || echo 1)" \
+    "rc=$rc a=$(result_of s1 a) b=$(result_of s1 b)"
+
+for c in s2 s2-red; do
+    start_parent "$c"
+done
+for c in s2 s2-red; do
+    want=0
+    [[ "$c" == s2-red ]] && want=1
+    rc=0; case_status "$c" || rc=$?
+    check "$c: run_build returns 1 for build_steps' early return" \
+        "$(grep -qx 'BUILD 1' "$ROOT/$c/out" && echo 0 || echo 1)"
+    check "$c: run_build returned only after the step it left running ended" \
+        "$(grep -qx 'SLOW ended before run_build returned' "$ROOT/$c/out" && echo 0 || echo 1)"
+    check "$c: that step is recorded with its own status" \
+        "$([ "$(result_of "$c" slow)" = "$want" ] && echo 0 || echo 1)" "slow=$(result_of "$c" slow)"
+done
 
 # ── (e) The chaos throttle beside a lane ───────────────────────────────────
 

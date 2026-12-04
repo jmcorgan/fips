@@ -94,6 +94,19 @@ context of the CI pipeline.
   each lane still running as a process group and leaving the watchdogs
   alone, and prints the logs not yet printed. Needs `proc-tree.sh` and bash
   5.1 (`wait -n -p`); exits 2 under an older bash.
+- `steps.sh`: `ci-local.sh`'s build stage steps that run beside each other.
+  `step_start` runs a command in the background with its output in a file of
+  its own; `step_collect` waits for one, prints its output once between
+  `=== step <name> ===` markers and returns its status; `steps_wait`
+  collects every step still outstanding, in start order, and records each
+  through the caller's `record()`, in the caller's shell, since a record in
+  the step's subshell would be lost. Each step leads a process group of its
+  own with `proc-tree.sh`'s `tree_watchdog` beside it, as each job of the
+  mutation pool does: the internal builder's TERM to the run's process group
+  does not reach it, so its tree, GNU `timeout`s included, stays whole for
+  `lanes_teardown` to stop, and when the run is killed with no trap the
+  watchdog stops it. `steps_teardown` then prints the output of each step the
+  teardown cut short. Needs `proc-tree.sh`.
 - `tool-hint.sh`: `tool_hint <tool>`, one line naming the package that
   provides a tool a guard found missing, on Debian and Ubuntu, Fedora and
   Arch. The guards source it only inside their missing-tool branch and only
@@ -138,7 +151,7 @@ containers) and takes seconds or less.
 | `retry-build-test.sh` | `retry_build`'s messages, `pull_pinned`'s bound on a stalled pull and its fixed tag, and that the RPM install suite pulls a stalled image once and stops | both CI runners' guards |
 | `ci-args-test.sh` | `ci-local.sh`'s options, `--tier`, `--plan` and `--part`, and how it wires its lanes | both CI runners' guards |
 | `ci-plan-test.sh` | `ci-local.sh`'s check that a green tier run records exactly its plan | both CI runners' guards |
-| `ci-lanes-test.sh` | `lanes.sh` and the teardown under it, with planted lanes; `load-annotate.py`'s lane windows | both CI runners' guards |
+| `ci-lanes-test.sh` | `lanes.sh`, `steps.sh` with `ci-local.sh`'s `run_build` wrapper, and the teardown under them, with planted lanes and steps; `load-annotate.py`'s lane windows | both CI runners' guards |
 | `ci-parity-test.sh` | `../check-ci-parity.sh`, by planting each kind of divergence in a scratch copy | both CI runners' guards |
 | `test-verdict-test.sh` | `verdict` and `lane_decision` on captured libtest output | `../known-defect-lane.sh`'s self-check |
 | `agreement-break-test.sh` | the judge of `../chaos/agreement-break.sh`, on planted result directories | by hand; no CI step runs it |
@@ -146,7 +159,7 @@ containers) and takes seconds or less.
 "Both CI runners" is a guard of `ci-local.sh` and a step of GitHub CI's
 ci-parity job. `../check-shellcheck.sh` lints `test-verdict.sh`,
 `test-verdict-test.sh`, `agreement-break-test.sh`, `tool-hint.sh`,
-`proc-tree.sh`, `lanes.sh` and `ci-lanes-test.sh`.
+`proc-tree.sh`, `lanes.sh`, `steps.sh` and `ci-lanes-test.sh`.
 
 ## Rules for changing it
 

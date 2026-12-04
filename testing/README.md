@@ -1025,9 +1025,10 @@ current suite), bounded by a `timeout` so a stuck `compose down` cannot
 wedge the trap. While the lanes run, `ci-local.sh` waits on them rather
 than running a command in the foreground, and the mutation lane runs in the
 background (`run_bg`) with the script waiting on it, so in both the trap
-runs as soon as the signal arrives. Other stages, such as the unit tests
-and the builds, still run in the foreground, and a TERM to the script's PID
-waits for the current one to end.
+runs as soon as the signal arrives. The same holds while the build stage
+waits on its concurrent steps. Other stages, such as the unit tests and the
+builds, still run in the foreground, and a TERM to the script's PID waits for
+the current one to end.
 
 The trap cannot run when `ci-local.sh` itself is killed outright: SIGKILL,
 an OOM kill, or a builder's stop that sends TERM and then KILL to the run's
@@ -1044,7 +1045,12 @@ each job leads a process group of its own with a watchdog beside it, from
 the same `tree_watchdog` in [`lib/proc-tree.sh`](lib/proc-tree.sh), which
 ignores TERM because the teardown cannot tell it from the jobs. Before, a
 job died of the KILL and left its GNU `timeout` running the test to the
-end.
+end. The build stage's concurrent steps ([`lib/steps.sh`](lib/steps.sh)) do
+the same: each leads a process group of its own with a watchdog beside it.
+In the run's group a step would die of the builder's TERM at once and leave
+the GNU `timeout` inside it running below nothing the teardown walks; in a
+group of its own it is out of that TERM's reach, and the teardown stops it
+with its `timeout`s.
 
 What no watchdog reaches is a process that left the run's process group
 outside the lanes (the GNU `timeout` around the `.deb` build) or one that
