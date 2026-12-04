@@ -5,7 +5,7 @@ owns the node while it runs, the FMP phase dispatch, decryption of
 established frames and the bookkeeping that follows, the link message
 router, and transit and local datagram forwarding. The module is
 `node::dataplane`, private to `node` (`mod dataplane;` in `../mod.rs`).
-Every file but `wait.rs` adds `impl Node` methods; the protocol decisions
+Every file but `wait.rs` and `listeners.rs` adds `impl Node` methods; the protocol decisions
 they act on are in `fips_core::proto` (routing, MMP, the link's rekey and
 path machines) and in `../settle/`, and the per-message behaviour the
 router hands off to lives in `../handlers/`, `../tree.rs` and
@@ -24,7 +24,11 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
    decrypt worker bounces are interleaved into a transport burst every
    `FALLBACK_INTERLEAVE_EVERY` packets. When the shutdown future fires the
    loop calls `Node::enter_drain` (`../lifecycle/`) and keeps serving until
-   every peer clears or the drain deadline passes.
+   every peer clears or the drain deadline passes. The loop also binds the
+   node's local sockets (control, the IPv6 adapter's status socket and the
+   native API) and holds their accept loops in `Listeners`; when it returns
+   it ends them and waits until each socket file is gone, so a node started
+   next on the same runtime can bind the same paths.
 2. `process_packet` checks the 4-byte common prefix (length, FMP version,
    declared payload length) and dispatches by phase: established frames to
    `handle_encrypted_frame`, msg1 and msg2 to `../handlers/handshake.rs`.
@@ -84,12 +88,19 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
 - `relink.rs`: `relink`, which tells the transports which link carries an
   active peer, marking the new link before clearing the old so a waiting
   newcomer never finds the peer unverified. Only BLE acts on it.
+- `listeners.rs`: `Listeners`, the guard that holds the local sockets'
+  accept loops for the receive loop. `end` aborts each and waits until it
+  is gone, so its listener is dropped and its socket file removed; dropping
+  the guard (the loop's future dropped rather than returning) only aborts
+  them.
 - `wait.rs`: `watch`, a spawned task, run only with debug logging on,
   that sleeps 10 ms in a loop and logs each second's largest overshoot of
   5 ms or more as `Task wait`, so a log shows how long a socket reader
   waits for the single runtime thread.
 
-The tests for this level are in `../tests/`, among them `forwarding.rs`,
+Unit tests of a single file here are in `tests/` (`listeners.rs`). The
+tests for this level are in `../tests/`, among them `status.rs` (a node
+stopped and another started on one runtime, binding the same sockets), `forwarding.rs`,
 `routing.rs`, `connected_udp.rs`, `decrypt_failure.rs`,
 `decrypt_forged.rs`, `decrypt_replay.rs`, `rx_stall.rs` and
 `task_wait.rs`.

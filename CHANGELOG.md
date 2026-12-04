@@ -1348,6 +1348,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Node lifecycle
 
+- A node's local sockets now end with it. The accept loops of the control
+  socket, the IPv6 adapter's status socket and the native API socket ran
+  until the runtime ended, so in a process that stopped one node and started
+  another on the same runtime (an app embedding the node), the old loops kept
+  answering for the stopped node and the new node logged `Failed to bind IPv6
+  adapter status socket … already in use`. The receive loop now holds them
+  and ends them when it returns, waiting until each listener is dropped and
+  its socket file removed. On the daemon this means the control and status
+  sockets stop answering once the drain ends, before the final teardown,
+  where they used to answer until the process exited; `fipsctl` during that
+  last moment of a shutdown finds no socket. Connections a socket had
+  already accepted, such as a native API client's, still last until the
+  client hangs up.
+
 - A step of the system clock no longer moves the link rekey msg1 resends. The
   resend schedule was read from the wall clock, so a forward step (an NTP
   correction, a manual set, a resume from suspend) resent a msg1 at once, and

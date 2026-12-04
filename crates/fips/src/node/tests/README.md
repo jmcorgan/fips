@@ -9,7 +9,8 @@ library tests (`cargo test --lib`, or nextest), named
 `node::tests::<file>::<test>`.
 
 Unit tests of a single node module live beside that module instead (for
-example `../settle/tests/`, `../peering/tests/`, `../netmon/tests.rs` and
+example `../settle/tests/`, `../peering/tests/`, `../dataplane/tests/`,
+`../netmon/tests.rs` and
 `../session/tests.rs`). Two files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from

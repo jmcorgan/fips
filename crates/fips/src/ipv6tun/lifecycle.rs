@@ -341,15 +341,16 @@ impl Handles {
     }
 
     /// Answer on our status socket beside the node's control socket, from
-    /// a task of its own, until the runtime ends. The listening panel uses
-    /// the configured TUN name while no TUN is up.
-    pub(crate) fn serve_status(&self) {
+    /// a task of its own. The task runs until it is aborted; the caller holds
+    /// it for as long as the node serves. The listening panel uses the
+    /// configured TUN name while no TUN is up.
+    pub(crate) fn serve_status(&self) -> tokio::task::JoinHandle<()> {
         let responder = Responder {
             source: self.status(),
             fips0: self.our_addr,
             configured: self.settings.tun.name().to_string(),
         };
-        tokio::spawn(serve(self.settings.control.clone(), responder));
+        tokio::spawn(serve(self.settings.control.clone(), responder))
     }
 
     /// Run the host half for one packet an embedder that owns the TUN sent:
