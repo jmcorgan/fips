@@ -14,10 +14,9 @@ a user of the `fips` library names as `fips_core::...` or
 `fips::fips_core::...`. So far it holds:
 
 - the identity types: `Identity`, which holds the node's keypair and
-  signs, `NodeAddr`, `Ipv6Address`, `PeerIdentity`, the authentication
-  challenge and response, the npub and nsec encodings and
-  `IdentityError`; fips-mesh's `fips::Identity` and
-  `fips::AuthChallenge` are aliases over its `OsEntropy`;
+  signs, `NodeAddr`, `Ipv6Address`, `PeerIdentity`, the npub and nsec
+  encodings and `IdentityError`; fips-mesh's `fips::Identity` is an
+  alias over its `OsEntropy`;
 - the coordinate cache, `CoordCache`, with an alias over `OsEntropy` as
   `fips::cache::CoordCache`;
 - `EntropySource`, the trait through which the host supplies random
@@ -134,16 +133,15 @@ what lets an embedded host supply its own timer.
 **Randomness is an argument.** Never reach for a thread-local or OS
 random source. Code that needs random bytes or a nonce takes them from
 its caller, or takes the host's source as a type parameter bounded by
-`entropy::EntropySource`, as `Identity<E>`, `AuthChallenge<E>`,
-`CoordCache<E>`, `HandshakeState<E>` and `IndexAllocator<E>` do. The
-host fixes the parameter once, in a type alias:
-fips-mesh's `fips::identity::Identity`, for example, is
-`Identity<OsEntropy>`, and `OsEntropy` is `rand`'s thread-local
-generator. The source must be cryptographically secure; keys derived
-from predictable bytes are predictable. The shared secp256k1 context in
-`identity` follows this too: the host blinds it by calling
-`identity::init_secp(seed)` at start-up with 32 bytes from its own
-random source, as the daemon does.
+`entropy::EntropySource`, as `Identity<E>`, `CoordCache<E>`,
+`HandshakeState<E>` and `IndexAllocator<E>` do. The host fixes the
+parameter once, in a type alias: fips-mesh's `fips::identity::Identity`,
+for example, is `Identity<OsEntropy>`, and `OsEntropy` is `rand`'s
+thread-local generator. The source must be cryptographically secure;
+keys derived from predictable bytes are predictable. The shared
+secp256k1 context in `identity` follows this too: the host blinds it by
+calling `identity::init_secp(seed)` at start-up with 32 bytes from its
+own random source, as the daemon does.
 
 **No OS calls and no target `cfg`.** No `cfg(target_os = ...)`,
 `cfg(unix)`, `cfg(windows)` or similar. If behaviour differs by
@@ -267,15 +265,19 @@ clock.
   has one public home, reached by library users through fips-mesh's
   `pub use fips_core;`. A move that changes a public path is a library
   break and goes in the embedder migration guide for its release.
-- Items fips-mesh still reaches become `pub`. A module whose whole
-  surface fips-mesh drives, such as `proto`, stays documented, and
-  trimming that surface is later work: hiding a module fips-mesh drives
-  end to end would hide most of the crate from its own docs. Mark
-  individual internals that are public only for fips-mesh
-  `#[doc(hidden)]`, as `identity::secp` and `identity::sha256` are.
-- An item only fips-mesh's tests reach is gated
-  `#[cfg(any(test, feature = "test-hooks"))]`, because `cfg(test)` does
-  not cross crates. fips-mesh enables `test-hooks` from its
+- An item's role, not who calls it today, decides whether it is public
+  and in which tier (see Stability). Protocol-defined state, wire
+  formats, codecs, constants and decision logic a driver calls are plain
+  `pub` and documented, whether or not anything outside the crate uses
+  them yet. Mechanism a driver may need but whose shape may still change
+  is `pub` and marked `#[doc(hidden)]` in place: a whole module where
+  nothing in it is stable, as `proto::probe` is, otherwise the
+  re-exports and items concerned, as in `proto::lookup`, whose wire
+  messages stay documented. The core's own bookkeeping is
+  crate-private.
+- An item that exists only for tests, and that fips-mesh's tests reach,
+  is gated `#[cfg(any(test, feature = "test-hooks"))]`, because
+  `cfg(test)` does not cross crates. fips-mesh enables `test-hooks` from its
   `[dev-dependencies]`, so hooks reach a build that compiles tests,
   examples or benches, and from its own `test-hooks` feature, which only
   the chaos break image's build turns on; a plain `cargo build`, release
@@ -365,6 +367,42 @@ code that needs a `std` feature, but not a dependency that links
 `std`. It builds `-p fips-core` only: fips-mesh needs `std`, and
 building it alongside would turn `std` back on for the shared
 dependencies.
+
+## Stability
+
+The public items fall in two tiers.
+
+The stable tier is the items the crate's documentation shows: the
+protocol's identifiers, wire formats and their codecs, its constants,
+and the state and decision logic a driver of the core reads and calls.
+They are plain `pub` and documented, and the crate's semver promise
+covers them.
+
+Two kinds of public item are outside that promise, and may change or go
+in any release:
+
+- Items marked `#[doc(hidden)]`, on the item or on its re-export:
+  mechanism a driver may need, but whose shape may still change. That
+  covers the lifecycle and state machines a driver steps
+  (`proto::rekey`, `proto::settle` and `proto::probe`, the non-wire
+  parts of `proto::lookup`, `proto::mmp` and `proto::path` other than
+  the multipath draft's named constants, the FMP and FSP lifecycle
+  cores, the spanning tree's state and `proto::bloom::BloomState`), the
+  node's rate limiters and statistics history (`node`), the per-address
+  limiter (`proto::rate_limit`), `utils::hash` and `utils::onlink`, and
+  single items elsewhere, such as the Noise session's worker hand-outs.
+  `#[doc(hidden)]` is a convention: the compiler still lets any crate
+  use such an item, and a crate that does takes on the risk of it
+  changing.
+- Items compiled only with the `test-hooks` feature, which exists for
+  fips-mesh's tests and its chaos break image. No package build enables
+  it.
+
+`noise::aead::AeadKey` is an alias whose type depends on the `ring`
+feature: `ring::aead::LessSafeKey` with it, and
+`chacha20poly1305::ChaCha20Poly1305` without it. Both crates are
+therefore public dependencies, and a major release of either is a
+breaking release of this one.
 
 ## Versioning
 
