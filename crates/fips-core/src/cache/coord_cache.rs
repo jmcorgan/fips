@@ -55,6 +55,7 @@ fn weight_of(coords: &TreeCoordinate) -> u64 {
 /// displace it sooner. It is bounded by count, not weight, so its memory is at
 /// most this many entries times the deepest coordinate a frame can carry. No
 /// measured basis.
+#[doc(hidden)]
 pub const PROBATION_SHARE_DIVISOR: usize = 32;
 
 /// What the writer of a hint can pay toward the cache space it takes, in units

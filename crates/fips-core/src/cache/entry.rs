@@ -64,7 +64,7 @@ impl<I: Instant> CacheEntry<I> {
     /// Hint is the safe default: a caller that means to confer trust has to say
     /// so with [`CacheEntry::new_verified`], rather than trust being what you
     /// get by reaching for the obvious constructor.
-    pub fn new(coords: TreeCoordinate, now: I, ttl_ms: u64) -> Self {
+    pub(crate) fn new(coords: TreeCoordinate, now: I, ttl_ms: u64) -> Self {
         Self {
             coords,
             created_at: now,
@@ -77,7 +77,7 @@ impl<I: Instant> CacheEntry<I> {
     }
 
     /// Create a new cache entry from a verified lookup.
-    pub fn new_verified(coords: TreeCoordinate, now: I, ttl_ms: u64) -> Self {
+    pub(crate) fn new_verified(coords: TreeCoordinate, now: I, ttl_ms: u64) -> Self {
         let mut entry = Self::new(coords, now, ttl_ms);
         entry.mark_verified(now);
         entry
@@ -104,13 +104,13 @@ impl<I: Instant> CacheEntry<I> {
 
     /// Mark the current coordinates as verified, starting the verification
     /// clock at `now`.
-    pub fn mark_verified(&mut self, now: I) {
+    pub(crate) fn mark_verified(&mut self, now: I) {
         self.source = CoordSource::Verified;
         self.verified_until = Some(deadline(now, Duration::from_millis(VERIFIED_TTL_MS)));
     }
 
     /// Mark the current coordinates as an unauthenticated hint.
-    pub fn mark_hint(&mut self) {
+    pub(crate) fn mark_hint(&mut self) {
         self.source = CoordSource::Hint;
         self.verified_until = None;
     }
@@ -141,12 +141,12 @@ impl<I: Instant> CacheEntry<I> {
     }
 
     /// Set the path MTU discovered during lookup.
-    pub fn set_path_mtu(&mut self, mtu: u16) {
+    pub(crate) fn set_path_mtu(&mut self, mtu: u16) {
         self.path_mtu = Some(mtu);
     }
 
     /// Forget the path MTU, as when the path it described is released.
-    pub fn clear_path_mtu(&mut self) {
+    pub(crate) fn clear_path_mtu(&mut self) {
         self.path_mtu = None;
     }
 
@@ -156,12 +156,13 @@ impl<I: Instant> CacheEntry<I> {
     }
 
     /// Touch the entry to update last_used time.
-    pub fn touch(&mut self, now: I) {
+    #[cfg(test)]
+    pub(crate) fn touch(&mut self, now: I) {
         self.last_used = now;
     }
 
     /// Refresh the expiry time.
-    pub fn refresh(&mut self, now: I, ttl_ms: u64) {
+    pub(crate) fn refresh(&mut self, now: I, ttl_ms: u64) {
         self.expires_at = deadline(now, Duration::from_millis(ttl_ms));
         self.last_used = now;
     }
@@ -171,7 +172,7 @@ impl<I: Instant> CacheEntry<I> {
     /// New coordinates are new provenance: whatever the entry held before, the
     /// value now present came from this caller, so an update by the hint path
     /// demotes the entry rather than inheriting the old verification.
-    pub fn update(&mut self, coords: TreeCoordinate, now: I, ttl_ms: u64) {
+    pub(crate) fn update(&mut self, coords: TreeCoordinate, now: I, ttl_ms: u64) {
         self.coords = coords;
         self.last_used = now;
         self.expires_at = deadline(now, Duration::from_millis(ttl_ms));
@@ -180,7 +181,7 @@ impl<I: Instant> CacheEntry<I> {
 
     /// Update the coordinates from a verified lookup and restart the
     /// verification clock.
-    pub fn update_verified(&mut self, coords: TreeCoordinate, now: I, ttl_ms: u64) {
+    pub(crate) fn update_verified(&mut self, coords: TreeCoordinate, now: I, ttl_ms: u64) {
         self.update(coords, now, ttl_ms);
         self.mark_verified(now);
     }

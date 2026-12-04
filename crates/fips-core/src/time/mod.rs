@@ -11,9 +11,9 @@
 //! Durations are [`core::time::Duration`], which needs neither `std` nor an
 //! allocator. The arithmetic between instants and durations is the three
 //! methods on [`Instant`]; [`deadline`] builds a deadline from them that
-//! never overflows, and [`backoff`] is the doubling, capped wait that
-//! retries and abandons share. `millis` turns a duration back into the
-//! whole milliseconds a `u64` field or row carries.
+//! never overflows, and `backoff`, hidden from these docs, is the doubling,
+//! capped wait that retries and abandons share. `millis` turns a duration
+//! back into the whole milliseconds a `u64` field or row carries.
 
 pub use core::time::Duration;
 
@@ -72,6 +72,7 @@ pub fn deadline<I: Instant>(now: I, d: Duration) -> I {
 /// `base` doubled `exponent` times, capped at `cap`. The doubling factor
 /// saturates at `u32::MAX` and the product at `Duration::MAX`, so any
 /// exponent gives the cap once the doubling reaches it.
+#[doc(hidden)]
 pub fn backoff(exponent: u32, base: Duration, cap: Duration) -> Duration {
     let factor = 1u32.checked_shl(exponent).unwrap_or(u32::MAX);
     base.saturating_mul(factor).min(cap)

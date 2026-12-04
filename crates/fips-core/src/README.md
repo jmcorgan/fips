@@ -18,7 +18,9 @@ changing anything here.
   (`testing/mutations/`). Each puts back one break behind a
   `node_fault!(Name)` condition, read once per process from
   `FIPS_NODE_FAULTS`. Compiled for tests and under the `test-hooks`
-  feature only, and hidden from the documentation. The fips-mesh crate turns
+  feature only, and hidden from the documentation. Outside the crate
+  only `Fault`, `VAR` and `on` are public; the parsing behind them is
+  crate-private. The fips-mesh crate turns
   that feature on from its dev-dependencies and from its own `test-hooks`
   feature, which builds the chaos break image: the one binary whose
   switches, fips-mesh's sites included, can be set, and which logs
