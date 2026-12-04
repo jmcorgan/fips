@@ -174,14 +174,18 @@ impl Node {
         let (control_tx, mut control_rx) =
             tokio::sync::mpsc::channel::<crate::control::ControlMessage>(32);
 
+        // The local sockets' accept loops, closed when this loop returns so a
+        // node started after this one on the same runtime can bind the same
+        // paths.
+        let mut listeners = super::listeners::Listeners::default();
         if self.config().node.control.enabled {
             let config = self.config().node.control.clone();
             // The IPv6 adapter answers for itself on its own socket beside
             // this one, bound under the same switch.
-            self.supervisor.ipv6tun.serve_status();
+            listeners.hold(self.supervisor.ipv6tun.serve_status());
             let tx = control_tx.clone();
             let read_handle = self.control_read_handle();
-            tokio::spawn(async move {
+            listeners.hold(tokio::spawn(async move {
                 match ControlSocket::bind(&config) {
                     Ok(socket) => {
                         socket.accept_loop(tx, read_handle).await;
@@ -190,7 +194,7 @@ impl Node {
                         warn!(error = %e, "Failed to bind control socket");
                     }
                 }
-            });
+            }));
         }
         // Drop unused sender to avoid keeping channel open if control is disabled
         drop(control_tx);
@@ -226,7 +230,11 @@ impl Node {
                             // client task ends, not while one is still serving.
                             guard = None;
                             let npub = self.npub();
-                            tokio::spawn(socket.accept_loop(tx, native_out_tx.clone(), npub));
+                            listeners.hold(tokio::spawn(socket.accept_loop(
+                                tx,
+                                native_out_tx.clone(),
+                                npub,
+                            )));
                         }
                         Err(e) => {
                             warn!(error = %e, "Failed to bind native API socket");
@@ -658,6 +666,7 @@ impl Node {
         }
 
         info!("RX event loop stopped (channel closed)");
+        listeners.end().await;
         Ok(())
     }
 
