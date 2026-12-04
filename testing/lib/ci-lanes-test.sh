@@ -76,6 +76,14 @@
 #       <target> CARGO_TARGET_DIR or target; a red in any of the four slots
 #       reds the stage, the run and its summary, records its partner with
 #       the partner's own status, and runs no step after the pair
+#   (rd) the same stage where the package is built (deb_early), over a
+#       stand-in build_ci_deb: the package builds while the lints run;
+#       deb-build is recorded with the build's own status, BUILD_GATE opens
+#       only on a green build, and ci-local.sh's own build_ci_deb then reuses
+#       that package, or its failure, rather than building again; a red lint
+#       still waits for the build and records it; a build killed before it
+#       wrote its status is red; and a lint that rewrites Cargo.lock while
+#       the package builds reds deb-build
 #   (s3) TERM to the parent's PID, INT to it, and (s3-gterm) TERM to its
 #       process group, as the internal builder stops a run, while it waits on
 #       two steps, each with a grandchild under a direct timeout and one under
@@ -94,6 +102,9 @@
 # The planted lane bodies and stand-ins are called by lanes_run, by a lane,
 # or by code read out of ci-local.sh, never by name here.
 # shellcheck disable=SC2329
+# steps_wait takes optional step names, and the cases call it with none, to
+# collect every step.
+# shellcheck disable=SC2119
 
 set -u
 
@@ -321,6 +332,9 @@ if [[ "${1:-}" == --parent ]]; then
             ;;
         s2|s2-red)
             ci_fn run_build
+            ci_fn deb_collect
+            # shellcheck disable=SC2034  # read by deb_collect: no package build
+            CI_DEB_STATE=""
             # shellcheck disable=SC2329  # called by run_build
             build_steps() {
                 step_start slow slow_step "$([[ "$CASE" == s2-red ]] && echo 1 || echo 0)"
@@ -349,14 +363,55 @@ if [[ "${1:-}" == --parent ]]; then
                 SCRIPT_DIR="$STUB_CI"
                 SKIP_INTEGRATION=true BUILD_ONLY=false TEST_ONLY=false RERUN=false
                 ONLY_SUITE="" BAREMETAL=false CROSS_CHECK=false BUILD_PROFILING=true
-                BUILD_GATE=1
+                BUILD_GATE=1 CI_DEB_DONE=0 CI_DEB_RC=0 CI_DEB_PATH="" CI_DEB_STATE=""
             }
             PATH="$STUB_CI/bin:$PATH"
             info() { echo "INFO $*"; }
-            for f in run_build build_steps run_cross_check deb_early; do ci_fn "$f"; done
+            for f in run_build build_steps run_cross_check deb_early deb_start deb_step \
+                    deb_collect; do
+                ci_fn "$f"
+            done
+            cd "$W" || exit 2
+            echo "the lock" >Cargo.lock
+            if [[ "$CASE" == r-deb-* ]]; then
+                # shellcheck disable=SC2034  # read by deb_early
+                SKIP_INTEGRATION=false
+                # The stand-in package build: it sees the lints start, then
+                # ends as STUB_DEB says, setting CI_DEB_* as build_ci_deb does.
+                build_ci_deb() {
+                    local end=$(( SECONDS + 5 ))
+                    CI_DEB_DONE=1
+                    echo "building the package"
+                    while [[ ! -e "$W/started.clippy" ]] && (( SECONDS < end )); do sleep 0.05; done
+                    [[ -e "$W/started.clippy" ]] || echo "deb-build ran alone" >>"$W/alone"
+                    sleep "${STUB_DEB_SLEEP:-0.5}"
+                    case "${STUB_DEB:-ok}" in
+                        ok)
+                            mkdir -p "$W/deploy"
+                            CI_DEB_PATH="$W/deploy/fips_1.0_amd64.deb"
+                            : >"$CI_DEB_PATH"
+                            touch "$W/done.deb"
+                            return 0 ;;
+                        fail) CI_DEB_RC=124; touch "$W/done.deb"; return 1 ;;
+                        die) kill -KILL "$BASHPID" ;;
+                    esac
+                }
+            fi
             rc=0
             run_build || rc=$?
             echo "BUILD $rc"
+            echo "GATE $BUILD_GATE"
+            echo "DEB $CI_DEB_DONE $CI_DEB_RC $CI_DEB_PATH"
+            [[ -e "$W/done.deb" ]] && echo "the package build ended before run_build returned"
+            if [[ "$CASE" == r-deb-* ]]; then
+                # A later suite's call, through ci-local.sh's own build_ci_deb.
+                ci_fn build_ci_deb
+                if build_ci_deb deb-install; then
+                    echo "LATER 0 $CI_DEB_PATH"
+                else
+                    echo "LATER 1"
+                fi
+            fi
             print_summary
             ;;
         a) lanes_run red -- -- pair ;;
@@ -489,6 +544,10 @@ s="$1" o="$2"
 echo "$s ${CARGO_TARGET_DIR-unset}" >>"$STUB_LOG/calls"
 echo "output of $s"
 touch "$STUB_LOG/started.$s"
+# A stale lock, which an unlocked cargo rewrites in place.
+if [ "$s" = clippy-default-features ] && [ -n "${STUB_REWRITE_LOCK:-}" ]; then
+    echo "rewritten" >>Cargo.lock
+fi
 if [ "$o" != - ]; then
     end=$((SECONDS + 5))
     while [ ! -e "$STUB_LOG/started.$o" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.05; done
@@ -887,6 +946,59 @@ for st in clippy clippy-default-features core-fence core-fence-slow; do
     check "$c: no step after the pair ran" \
         "$([ -z "$(result_of "$c" "$after")" ] && ! grep -q "^$after " "$ROOT/$c/calls" && echo 0 || echo 1)"
 done
+
+# ── (rd) The same stage with the package build beside the lints ────────────
+
+start_parent r-deb-green STUB_LOG="$ROOT/r-deb-green" CARGO_TARGET_DIR=
+start_parent r-deb-red STUB_LOG="$ROOT/r-deb-red" CARGO_TARGET_DIR= STUB_DEB=fail
+start_parent r-deb-lint STUB_LOG="$ROOT/r-deb-lint" CARGO_TARGET_DIR= STUB_FAIL=clippy STUB_DEB_SLEEP=1.5
+start_parent r-deb-die STUB_LOG="$ROOT/r-deb-die" CARGO_TARGET_DIR= STUB_DEB=die
+start_parent r-deb-lock STUB_LOG="$ROOT/r-deb-lock" CARGO_TARGET_DIR= STUB_REWRITE_LOCK=1
+D="$ROOT/r-deb-green"
+rc=0; case_status r-deb-green || rc=$?
+missing=()
+for st in $R_ALL deb-build; do [ "$(result_of r-deb-green "$st")" = 0 ] || missing+=("$st"); done
+check "rd: a green stage with the package build records every step green" \
+    "$([ "$rc" -eq 0 ] && grep -qx 'BUILD 0' "$D/out" && [ ${#missing[@]} -eq 0 ] && echo 0 || echo 1)" \
+    "rc=$rc, not green: ${missing[*]:-none}"
+check "rd: the package builds while the lints run" \
+    "$([ ! -e "$D/alone" ] && grep -qx 'building the package' "$D/out" && echo 0 || echo 1)" \
+    "$(tr '\n' ' ' <"$D/alone" 2>/dev/null)"
+check "rd: the package's status and path reach the parent, and BUILD_GATE opens" \
+    "$(grep -qx 'GATE 0' "$D/out" && grep -qxF "DEB 1 0 $D/deploy/fips_1.0_amd64.deb" "$D/out" && echo 0 || echo 1)" \
+    "$(grep -E '^(GATE|DEB) ' "$D/out" | tr '\n' ' ')"
+check "rd: a later suite reuses the package rather than building it again" \
+    "$(grep -qxF "LATER 0 $D/deploy/fips_1.0_amd64.deb" "$D/out" \
+        && grep -q 'Reusing the package built earlier in this run' "$D/out" && echo 0 || echo 1)"
+D="$ROOT/r-deb-red"
+rc=0; case_status r-deb-red || rc=$?
+check "rd-red: a red package build is recorded with its own status and keeps BUILD_GATE shut" \
+    "$([ "$rc" -eq 1 ] && [ "$(result_of r-deb-red deb-build)" = 124 ] && grep -qx 'GATE 1' "$D/out" \
+        && grep -qx 'BUILD 1' "$D/out" && grep -qx '  ✗ deb-build' "$D/out" && grep -qx '  FAILED' "$D/out" \
+        && echo 0 || echo 1)" "rc=$rc deb-build=$(result_of r-deb-red deb-build)"
+check "rd-red: the lints beside it still ran and are recorded" \
+    "$([ "$(result_of r-deb-red clippy)" = 0 ] && [ "$(result_of r-deb-red build-profiling)" = 0 ] && echo 0 || echo 1)"
+check "rd-red: a later suite gets the failure, not a second build" \
+    "$(grep -qx 'LATER 1' "$D/out" && grep -q 'failed earlier in the run (exit 124)' "$D/err" && echo 0 || echo 1)"
+D="$ROOT/r-deb-lint"
+rc=0; case_status r-deb-lint || rc=$?
+check "rd-lint: a red lint waits for the package build and records it" \
+    "$([ "$rc" -eq 1 ] && grep -qx 'the package build ended before run_build returned' "$D/out" \
+        && [ "$(result_of r-deb-lint deb-build)" = 0 ] && [ "$(result_of r-deb-lint clippy)" = 1 ] \
+        && grep -qx 'GATE 0' "$D/out" && echo 0 || echo 1)" \
+    "rc=$rc deb-build=$(result_of r-deb-lint deb-build) clippy=$(result_of r-deb-lint clippy)"
+D="$ROOT/r-deb-die"
+rc=0; case_status r-deb-die || rc=$?
+check "rd-die: a package build killed before it wrote its status is red and keeps BUILD_GATE shut" \
+    "$([ "$rc" -eq 1 ] && [ "$(result_of r-deb-die deb-build)" = 137 ] && grep -qx 'GATE 1' "$D/out" \
+        && grep -q 'did not finish' "$D/out" && echo 0 || echo 1)" \
+    "rc=$rc deb-build=$(result_of r-deb-die deb-build)"
+D="$ROOT/r-deb-lock"
+rc=0; case_status r-deb-lock || rc=$?
+check "rd-lock: a lint that rewrites Cargo.lock while the package builds reds deb-build" \
+    "$([ "$rc" -eq 1 ] && [ "$(result_of r-deb-lock deb-build)" = 1 ] && grep -qx 'GATE 1' "$D/out" \
+        && grep -q 'Cargo.lock changed while the package built' "$D/out" && echo 0 || echo 1)" \
+    "rc=$rc deb-build=$(result_of r-deb-lock deb-build)"
 
 # ── (e) The chaos throttle beside a lane ───────────────────────────────────
 

@@ -453,9 +453,13 @@ plan.
 
 ### The build stage's concurrent steps
 
-Two pairs of build stage lints run beside each other, through
-[`lib/steps.sh`](lib/steps.sh): the two workspace clippy passes (`clippy`,
-with `--all-features`, and `clippy-default-features`), and the core's
+Where the run builds the `.deb` (tier 2 and above), the package build runs
+in the background from the start of the build stage to its end, beside the
+lints, through [`lib/steps.sh`](lib/steps.sh); its container builds into a
+target volume of its own. The plan lists `deb-build` where it starts, before
+the lints, and the run records it when it ends. Two pairs of lints also run
+beside each other: the two workspace clippy passes (`clippy`, with
+`--all-features`, and `clippy-default-features`), and the core's
 `core-fence` and `core-fence-slow`. Two cargo runs in one target directory
 wait on its lock, so one of each pair has a target directory of its own,
 nested in the run's (`${CARGO_TARGET_DIR:-target}`), where the internal
@@ -470,7 +474,7 @@ INT to the run's PID, or the internal builder's TERM to its process group,
 stops the steps with the rest of the run, and a step's watchdog stops it when
 the run is killed outright (Preemption-safety and exit codes, below).
 [`lib/ci-lanes-test.sh`](lib/ci-lanes-test.sh) runs the stage itself over a
-stand-in cargo to show each of this.
+stand-in cargo and a stand-in package build to show each of this.
 
 ### The integration stage's lanes
 
@@ -544,14 +548,18 @@ it.
 No run makes a plain `cargo build --release` of its own. Where an integration
 suite that uses the package will run (tier 2 and above, a default run with
 no tier, or `--only` of `dns-resolver`, `deb-install` or `rpm-install`), the
-build stage builds the `.deb` right after `nft-syntax`, in the pinned
-container (`packaging/debian/build-deb-container.sh`), records it as
-`deb-build`, and writes it to `deploy/fips_<version>_<arch>.deb` in the
+build stage starts building the `.deb` right after `nft-syntax`, in the
+pinned container (`packaging/debian/build-deb-container.sh`), and runs the
+lints beside it (below). It records the build as `deb-build` at the end of
+the stage and writes the package to `deploy/fips_<version>_<arch>.deb` in the
 checkout, with `deploy/ci-deb.txt` holding its sha256 and path. Every later
 stage that needs it takes that one package: dns-resolver, deb-install,
 rpm-install, and the mutation lane, whose normal-build fence reads the
-package's `fips`. A failed package build stops the run there, as the release
-build did. The integration build is the run's other release-profile build,
+package's `fips`. A failed package build stops the run at the end of the
+build stage, after the lints have reported. The container reads the tree's
+`Cargo.lock`, which an unlocked cargo in a lint rewrites in place when it is
+stale, so `deb-build` is also red when the lock changed while the package
+built: the stale lock its `--locked` build would have refused. The integration build is the run's other release-profile build,
 and the release compile (`release-test-compile`) runs under the
 `integration` profile, which inherits `release` unchanged, so it shares that
 build's dependencies; a tree that does not compile is caught by the lints
@@ -1074,8 +1082,10 @@ group of its own it is out of that TERM's reach, and the teardown stops it
 with its `timeout`s.
 
 What no watchdog reaches is a process that left the run's process group
-outside the lanes (the GNU `timeout` around the `.deb` build) or one that
-left both a lane's tree and its group: a daemon a suite starts, or a GNU
+outside the lanes and the build stage's steps (the GNU `timeout` around the
+`.deb` build that a `--rerun` of a package suite makes for itself; any
+other run that uses the package builds it in a step) or one that left both
+a lane's tree and its group: a daemon a suite starts, or a GNU
 `timeout` inside a lane, with whatever its suite's TERM handler forks, when
 the KILL lands after the teardown's TERM has already ended the lane's shell.
 For those the backstop is

@@ -28,12 +28,13 @@
 #   nothing, for a caller that reads more than the status before it records.
 #   A trap that interrupts the wait and returns sends it back to waiting.
 #
-# steps_wait
-#   Collects every step started and not yet collected, in start order, and
-#   records each, under its name, with its exit status through the caller's
-#   record(). Returns 1 if any was red or any step_start since the last
-#   steps_wait could not start its step, else 0. Removes STEPS_DIR once no
-#   step is outstanding.
+# steps_wait [<name>...]
+#   Collects each step named, or with no names every step, started and not
+#   yet collected, in start order, and records each, under its name, with its
+#   exit status through the caller's record(). A step not named keeps
+#   running. Returns 1 if any collected was red or any step_start since the
+#   last steps_wait could not start its step, else 0. Removes STEPS_DIR once
+#   no step is outstanding.
 #
 # steps_teardown
 #   For the signal and exit paths, after the run's processes have been
@@ -160,9 +161,12 @@ steps_outstanding() {
 
 steps_wait() {
     local name rc red=$STEPS_LOST
+    local -A want=()
     STEPS_LOST=0
+    for name in "$@"; do want[$name]=1; done
     for name in "${STEP_ORDER[@]}"; do
         [[ -n "${STEP_RC[$name]+set}" ]] && continue
+        [[ $# -eq 0 || -n "${want[$name]:-}" ]] || continue
         rc=0
         step_collect "$name" || rc=$?
         record "$name" "$rc"
