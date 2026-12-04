@@ -9,6 +9,12 @@ decode announcements, call `BloomState`, and send what it returns.
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
+  `BloomFilter`, `FilterAnnounce`, the filter size, hash count, v1 size
+  class and acceptance cap are documented and stable. The `BloomState`
+  re-export and the echo-check constants (`ECHO_MIN_BITS`,
+  `ECHO_WARN_MS` and `SENT_HISTORY`) are `#[doc(hidden)]`: a driver
+  needs them, but their shape may still change, so they are outside the
+  crate's semver promise.
 - `core.rs`: `BloomFilter`, the bit array with its insert, merge and
   query operations and its fill ratio and false-positive estimate.
 - `state.rs`: `BloomState`, the per-peer inbound filters, the outgoing
@@ -29,6 +35,15 @@ decode announcements, call `BloomState`, and send what it returns.
 - **Received filters are untrusted.** `FilterAnnounce::decode` rejects
   any size class but the v1 one, so a peer cannot choose the size of the
   filter this node stores for it.
+- **Test hooks.** `BloomState::last_update_sent` and
+  `inbound_recomputes`, which exist only for fips-mesh's tests, are
+  gated on `test-hooks`. Every other `BloomState` method is public in
+  every build, and `BloomFilter::contains_bytes`, whose untyped byte form
+  may change, is `#[doc(hidden)]`.
+- **The wire vocabulary stays public.** `FilterAnnounce` keeps
+  `with_size_class`, `filter_size_bytes` and `is_valid`, which state the
+  size-class rule of the wire format, although nothing outside the core
+  calls them.
 
 ## The sent-filter history and the child echo check
 

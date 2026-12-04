@@ -32,6 +32,7 @@ pub const V1_SIZE_CLASS: u8 = 1;
 /// 0.8, an honest filter at cap fill crosses the bound (121 of 128 bits) with
 /// probability about 1.6e-10 per announce. A returned filter below the floor
 /// adds at most about 26 entries upward, which is bounded.
+#[doc(hidden)]
 pub const ECHO_MIN_BITS: usize = 128;
 
 /// How many distinct filters sent to each peer are kept for the child echo
@@ -56,4 +57,5 @@ pub const SENT_HISTORY: usize = 4;
 /// refusal cannot tell the two apart when it happens, so the first refusal
 /// in each interval is a warning and the rest are not.
 /// The `bloom.child_role_rejected` counter counts every refusal.
+#[doc(hidden)]
 pub const ECHO_WARN_MS: u64 = 300_000;

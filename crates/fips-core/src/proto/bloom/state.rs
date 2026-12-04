@@ -514,6 +514,7 @@ impl BloomState {
     }
 
     /// Create a base filter containing just this node and its dependents.
+    #[doc(hidden)]
     pub fn base_filter(&self) -> BloomFilter {
         let mut filter = BloomFilter::new();
         filter.insert(&self.own_node_addr);
