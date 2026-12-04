@@ -267,10 +267,10 @@ expect_plan() {
 }
 expect_plan "--tier 1 --plan" \
     "ci-parity core-baremetal cross-check-x86_64-apple-darwin unit-tests core-fence-tests known-defect release-test-compile root-tests" \
-    "mutations musl-tests build-integration chaos-tcp-mesh agreement-break root-explorers mutations-explorers build deb-build" \
+    "mutations musl-tests build-integration chaos-tcp-mesh agreement-break root-explorers mutations-explorers build deb-build build-profiling" \
     --tier 1 --plan
 expect_plan "--tier 2 --plan" \
-    "root-tests mutations musl-tests root-explorers mutations-explorers build-integration chaos-tcp-mesh agreement-break rpm-install deb-build" \
+    "root-tests mutations musl-tests root-explorers mutations-explorers build-integration chaos-tcp-mesh agreement-break rpm-install deb-build build-profiling" \
     "chaos-batch1-tcp-mesh chaos-maelstrom tor-socks5 build" \
     --tier 2 --plan
 # The plan lists the break lane after the chaos scenarios, whose --skip-chaos

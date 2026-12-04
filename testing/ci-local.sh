@@ -17,9 +17,10 @@
 #                             mutation lane and no integration suites.
 #                          2  trunk tips and landing candidates: tier 1, the
 #                             .deb built at the start of the build stage
-#                             (deb-build, to deploy/), the core's slow
-#                             suites, the mutation lane, the musl unit tests,
-#                             fips-mesh's explorers, the real-node
+#                             (deb-build, to deploy/), the workspace build
+#                             with the profiler (build-profiling), the
+#                             core's slow suites, the mutation lane, the musl
+#                             unit tests, fips-mesh's explorers, the real-node
 #                             walks (root-explorers), with the mutation
 #                             lane's explorer lines (mutations-explorers),
 #                             and every integration suite, with the
@@ -334,6 +335,13 @@ SLOW_TESTS=false
 # Whether the real-node walks run: empty for none, or root.
 EXPLORERS=""
 CROSS_CHECK=false
+# Whether the build stage builds the workspace with the profiling feature
+# (build-profiling). On except under tier 1, where clippy --all-features
+# type-checks the profiling code and unit-tests-profiling compiles and links
+# the library's; what tier 1 leaves out is the non-test build of the feature
+# alone, fipsctl's included, which every tier 2 run and GitHub's clippy job
+# make.
+BUILD_PROFILING=true
 ROOT_TESTS=false
 # How the root tests run: sudo (--root-tests, by hand) or container (--tier).
 ROOT_MODE=sudo
@@ -684,7 +692,8 @@ print_plan() {
             echo "cross-check-$t"
         done
     fi
-    printf '%s\n' build-profiling unit-tests core-fence-tests
+    [[ "$BUILD_PROFILING" == true ]] && echo build-profiling
+    printf '%s\n' unit-tests core-fence-tests
     [[ "$SLOW_TESTS" == true ]] && echo "# core-fence-tests runs with fips-core's slow-tests feature"
     echo known-defect
     [[ "$MUTATIONS" == true ]] && echo mutations
@@ -729,6 +738,7 @@ apply_tier() {
     fi
     BAREMETAL=true
     CROSS_CHECK=true
+    BUILD_PROFILING=false
     ROOT_TESTS=true
     ROOT_MODE=container
     SLOW_TESTS=false
@@ -738,6 +748,7 @@ apply_tier() {
     EXPLORERS=""
     NIGHTLY=false
     if [[ "$TIER" -ge 2 ]]; then
+        BUILD_PROFILING=true
         SLOW_TESTS=true
         MUTATIONS=true
         MUSL=true
@@ -1363,15 +1374,17 @@ run_build() {
     fi
 
     # Tick-body profiler: the feature-on tree must build too. Added alongside
-    # the default-feature stages rather than replacing them. Mirrored in
-    # .github/workflows/ci.yml — check-ci-parity.sh compares integration suites
-    # only and will not catch a stage added to one runner and not the other.
-    info "cargo build --workspace --features profiling"
-    if cargo build --workspace --features profiling 2>&1; then
-        record "build-profiling" 0
-    else
-        record "build-profiling" 1
-        return 1
+    # the default-feature stages rather than replacing them, and not at tier
+    # 1 (BUILD_PROFILING). Mirrored in .github/workflows/ci.yml;
+    # check-ci-parity.sh holds the two to each other at tier 2.
+    if [[ "$BUILD_PROFILING" == true ]]; then
+        info "cargo build --workspace --features profiling"
+        if cargo build --workspace --features profiling 2>&1; then
+            record "build-profiling" 0
+        else
+            record "build-profiling" 1
+            return 1
+        fi
     fi
 }
 

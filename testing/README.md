@@ -380,7 +380,8 @@ internal builder runs for each kind of commit:
   its audit reach, the release compile, and the root tests. No mutation lane
   and no integration suites.
 - **Tier 2, trunk tips and landing candidates:** tier 1, with the `.deb`
-  built at the start of the build stage, the core's slow suites, the
+  built at the start of the build stage, the workspace build with the
+  profiling feature (`build-profiling`), the core's slow suites, the
   mutation lane, the musl unit tests, fips-mesh's real-node walks
   (`root-explorers`) with the mutation lane's explorer lines
   (`mutations-explorers`), and every integration suite but the
@@ -399,7 +400,12 @@ internal builder runs for each kind of commit:
   the Tor suites. The parity check lists the nightly-only scenarios as an
   exception, since GitHub CI has no nightly run.
 
-Tier 1, which every branch push runs, runs no explorer. Under a tier the
+Tier 1, which every branch push runs, runs no explorer and no
+`build-profiling`: its `--all-features` clippy type-checks the profiling code
+and `unit-tests-profiling` compiles and links the library's, so what it
+leaves out is the non-test build of the feature alone, `fipsctl`'s profiling
+path included, which the next tier 2 run and GitHub's `clippy` job make.
+Under a tier the
 root tests run in a container, the environment switches
 (`FIPS_CI_BAREMETAL`, `FIPS_CI_SLOW_TESTS`, `FIPS_CI_ROOT_TESTS`) are
 ignored, and an option that changes what runs is refused with exit 2; only
