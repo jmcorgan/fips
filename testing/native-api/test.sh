@@ -104,9 +104,12 @@ SURFACE_ASSERTIONS=31
 PASS=0
 FAIL=0
 
-log()  { echo "=== $*"; }
-pass() { echo "  PASS: $*"; PASS=$((PASS + 1)); }
-fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
+# Every line carries the UTC time it was written, so a slow run shows which
+# check the time went to.
+stamp() { date -u +%H:%M:%S; }
+log()  { echo "$(stamp) === $*"; }
+pass() { echo "$(stamp)   PASS: $*"; PASS=$((PASS + 1)); }
+fail() { echo "$(stamp)   FAIL: $*"; FAIL=$((FAIL + 1)); }
 
 cleanup() {
     teardown_two_nodes
@@ -1347,14 +1350,23 @@ check_echo_round_trip() {
 #
 # The hold ends when the check writes a release file into each client's socket
 # directory, so the clients leave on their own and must still exit cleanly. A
-# signal would end them sooner but fail that exit check. hold_max is the bound a
-# fixed sleep used to be, and a client that reaches it fails the check: the
-# release did not arrive, and the next run would quietly pay the whole bound.
+# signal would end them sooner but fail that exit check. hold_max bounds the
+# hold, and a client that reaches it fails the check: the release did not
+# arrive, and the next run would quietly pay the whole bound.
+#
+# hold_max is generous because a passing run never pays it: the release ends the
+# hold within a poll of the last query. What it has to cover is the time from
+# the datagram to the listening end's query on a stalled host, and at 45 s a
+# stall of that length closed the flow before the query and failed the check.
+# The stalled run that showed it took 173 s against about 30 s for a pass, which
+# puts that window anywhere up to about 143 s, so the bound is 180 s.
+# A client that does reach the limit while the listening end's check failed is
+# the same overrun seen twice, so it is reported once, by that check.
 check_control_reports_the_flow() {
     local npub_a="$1" npub_b="$2"
     log "The control socket reports a live flow, its peer and its counters"
 
-    local release=flow-check.release hold_max=45
+    local release=flow-check.release hold_max=180 listening_ok=0
     rm -f "$DIR_A/$release" "$DIR_B/$release"
 
     local listener='[
@@ -1439,6 +1451,7 @@ check_control_reports_the_flow() {
         "data.listeners.0.backlog=0" \
         "data.stats.received_datagrams>0" >/dev/null; then
         pass "the same flow and its listener are reported from the other side"
+        listening_ok=1
     else
         fail "the listening end's flow is not reported as accepted"
         query_control "$DIR_B" show_native_flows 2>&1 | tail -3
@@ -1477,11 +1490,14 @@ check_control_reports_the_flow() {
     touch "$DIR_A/$release" "$DIR_B/$release"
     wait "$sender_pid" || { fail "the sender client did not exit cleanly"; tail -5 "$sender_log"; }
     wait "$listener_pid" || { fail "the listener client did not exit cleanly"; tail -5 "$listener_log"; }
-    if grep -qF "releasing at the limit" "$sender_log" "$listener_log"; then
+    if ! grep -qF "releasing at the limit" "$sender_log" "$listener_log"; then
+        pass "both clients let go of the flow when the check released them"
+    elif [[ $listening_ok -eq 0 ]]; then
+        echo "$(stamp)   (a client also held for the whole ${hold_max} s: the flow had closed"
+        echo "$(stamp)    before the listening end was queried, which is the failure reported above)"
+    else
         fail "a client held its flow for the whole ${hold_max} s: the release file never reached it"
         grep -hF "releasing at the limit" "$sender_log" "$listener_log"
-    else
-        pass "both clients let go of the flow when the check released them"
     fi
     rm -f "$sender_log" "$listener_log" "$DIR_A/$release" "$DIR_B/$release"
 }
