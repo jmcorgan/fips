@@ -50,6 +50,12 @@ The tests run with `cargo test -p fips-mesh --bins`.
   up, so nothing here checks that the peer check runs before the request is
   written. Like `fipsctl.rs` it opens Unix domain sockets, so it is Unix
   only.
+- `fipsctl_subscribe.rs` tests `../fipsctl.rs` as module `subscribe_tests`:
+  the request `fipsctl subscribe` builds (plain topics, `TOPIC:FIELD,FIELD`
+  selections, and the interval and heartbeat sent only when given), and
+  `print_events`, which prints each event raw or pretty until `end` and
+  fails on a refusal or a stream closed without `end`. It reads from an
+  in-memory buffer and opens no socket, so it runs on every platform.
 
 ## Rules
 

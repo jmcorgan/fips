@@ -166,6 +166,29 @@ names is. It ends:
 A crossed handshake won on the tie-break keeps it. `pin` and `unpin` are refused
 on a node with `node.path.enabled: false`, where a pin would do nothing.
 
+### `subscribe <topic>... [options]`
+
+Stream node state as it changes, through the control socket's `subscribe`
+command, and print each event until the daemon stops. Ctrl-C ends it.
+
+```sh
+fipsctl subscribe status peers
+fipsctl subscribe status:state,peer_count peers:peers[].npub,peers[].connectivity --raw
+```
+
+| Argument / option | Description |
+| ----------------- | ----------- |
+| `topic` | One or more of `status`, `peers`, `links`, `sessions`, `connections`, `transports`, `mmp`, `tree`, `bloom`, `cache`, `routing`, `identity_cache`, `acl`, `metrics`, `stats_peers`, `native_flows`. `TOPIC:FIELD,FIELD` streams only those fields: top-level keys of the topic's data, or `list[].key` for a key of each row of a list. |
+| `--interval MS` | Shortest spacing between updates (daemon default 1000). |
+| `--heartbeat MS` | Longest silence before a heartbeat (daemon default 15000). |
+| `--raw` | Print each event as one line of JSON instead of pretty-printed. |
+
+Each event is printed as the daemon sends it (see the control socket
+reference's [Subscribing to changes](control-socket.md#subscribing-to-changes-subscribe)).
+`fipsctl` exits `0` at the daemon's `end` event, and `1` when the request
+is refused, or the stream closes or stays silent for longer than the
+heartbeat plus five seconds without one.
+
 ### `probe <target>`
 
 Diagnose whether a mesh endpoint is reachable, in five stages, and
