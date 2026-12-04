@@ -23,9 +23,8 @@ aliases at the crate root.
     `../noise.rs` (`HandshakeState`), `../peer/mod.rs` (`LinkProfile`)
     and `../node/session/mod.rs` (`SessionRekey`, `SessionOutputs`,
     `SessionOutput`);
-  - defines the aliases `Identity` (`Identity<OsEntropy>`) and
-    `AuthChallenge` (`AuthChallenge<OsEntropy>`), so fips-mesh code
-    names them without a type parameter.
+  - defines the alias `Identity` (`Identity<OsEntropy>`), so fips-mesh
+    code names it without a type parameter.
 
 ## Rules for this level
 

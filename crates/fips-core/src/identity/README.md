@@ -5,19 +5,18 @@
 Identity types for FIPS nodes: the local node's identity, which holds
 its keypair and signs; a peer's key held as its 32 bytes; the 16-byte
 node address derived from a Nostr public key; the node's IPv6 address
-and the 15-byte node prefix it carries; a remote peer's identity; the authentication challenge and response;
-and the NIP-19 npub and nsec encodings.
+and the 15-byte node prefix it carries; a remote peer's identity; and
+the NIP-19 npub and nsec encodings.
 
 The fips-mesh crate and its library users name the types, the encodings and
 `init_secp` by their paths here, `fips_core::identity::...`; fips-mesh
 re-exports none of them, and brings in `ErasingKeypair` only as
 `pub(crate)`. The rekey machine names `PeerKey` as
 `proto::rekey::PeerKey`, and fips-mesh's IPv6 adapter imports
-`NodePrefix` from here for its own link. `Identity` and `AuthChallenge`
-take the host's entropy source as a type parameter; fips-mesh fixes
-it with type aliases, `fips::identity::Identity = Identity<OsEntropy>`
-and likewise `AuthChallenge`, where `OsEntropy` is `rand`'s thread-local
-generator.
+`NodePrefix` from here for its own link. `Identity` takes the host's
+entropy source as a type parameter; fips-mesh fixes it with a type
+alias, `fips::identity::Identity = Identity<OsEntropy>`, where
+`OsEntropy` is `rand`'s thread-local generator.
 
 ## Three identifiers from one key
 
@@ -75,20 +74,15 @@ algebraic structure.
 - `encoding.rs`: npub and nsec encoding and decoding, and
   `decode_secret`, which accepts an nsec or a hex secret key.
 - `local.rs`: `Identity`, the local node's keypair with its node address
-  and IPv6 address. It generates a key, signs data and authentication
-  challenges, and erases its private key when dropped. Also
+  and IPv6 address. It generates a key, signs data, and erases its
+  private key when dropped. Also
   `ErasingKeypair`, a guard that erases a borrowed `Keypair` in place
   when it goes out of scope.
-- `auth.rs`: the authentication challenge-response: `AuthChallenge`
-  (32 random bytes, and the check of a response to them),
-  `AuthResponse`, and the digest the response signs.
 - `tests.rs`: the unit tests for the items above. Most build `Identity`
-  and `AuthChallenge` with the test entropy source, through aliases at
-  the top of the file. The entropy tests, which check that signing and
-  `generate` draw on the type's source, name
-  `super::Identity::<FixedEntropy<N>>` and
-  `super::AuthChallenge::<FixedEntropy<N>>` directly, since the aliases
-  take no parameter.
+  with the test entropy source, through an alias at the top of the
+  file. The entropy tests, which check that signing and `generate` draw
+  on the type's source, name `super::Identity::<FixedEntropy<N>>`
+  directly, since the alias takes no parameter.
 
 ## Invariants
 
@@ -108,19 +102,18 @@ algebraic structure.
   `fipsctl`, `fipstop`, `fips-gateway` and library users that never
   call `init_secp` still get a blinded context. Blinding protects
   secret keys from side channels; it never changes a key or signature.
-- **Randomness comes from the host.** `Identity<E>` and
-  `AuthChallenge<E>` draw every random byte from `E`, an
-  `EntropySource`: `generate` the secret key or the challenge, and
-  `sign` and `sign_challenge` the 32 BIP-340 auxiliary bytes they pass
-  to `sign_schnorr_with_aux_rand`. Nothing here reads a random source
+- **Randomness comes from the host.** `Identity<E>` draws every random
+  byte from `E`, an `EntropySource`: `generate` the secret key, and
+  `sign` the 32 BIP-340 auxiliary bytes it passes to
+  `sign_schnorr_with_aux_rand`. Nothing here reads a random source
   of its own. A source that returns predictable bytes makes the keys
   predictable, and one that returns only zeros makes
   `Identity::generate` panic on an invalid secret key.
 - **Public but hidden.** `secp`, `sha256` and `ErasingKeypair` are
   `pub` and `#[doc(hidden)]`, because they are not part of the crate's
-  interface. The fips-mesh crate brings in `ErasingKeypair` as `pub(crate)`;
-  no crate outside this one names `secp` or `sha256`, so they could be
-  narrowed.
+  interface. The fips-mesh crate brings in `ErasingKeypair` as `pub(crate)`
+  and calls `secp` in its production code; fips-stm32 names both `secp`
+  and `sha256`. Being hidden, they are outside the crate's semver promise.
 - **`hex_encode` stays private.** It formats `NodeAddr` for display and
   is not re-exported.
 - **`IdentityError`.** The `From` impls for the `secp256k1`, `bech32`

@@ -8,7 +8,6 @@ use crate::entropy::EntropySource;
 use secp256k1::{Keypair, PublicKey, SecretKey, XOnlyPublicKey};
 use zeroize::Zeroize;
 
-use super::auth::{AuthResponse, auth_challenge_digest};
 use super::{IdentityError, Ipv6Address, NodeAddr, decode_secret, encode_npub, sha256};
 
 /// A FIPS node identity consisting of a keypair and derived identifiers.
@@ -129,21 +128,6 @@ impl<E: EntropySource> Identity<E> {
         let mut aux = [0u8; 32];
         E::fill(&mut aux);
         super::secp().sign_schnorr_with_aux_rand(&digest, &self.keypair, &aux)
-    }
-
-    /// Create an authentication response for a challenge.
-    ///
-    /// The response signs: SHA256("fips-auth-v1" || challenge || timestamp)
-    pub fn sign_challenge(&self, challenge: &[u8; 32], timestamp: u64) -> AuthResponse {
-        let digest = auth_challenge_digest(challenge, timestamp);
-        let mut aux = [0u8; 32];
-        E::fill(&mut aux);
-        let signature = super::secp().sign_schnorr_with_aux_rand(&digest, &self.keypair, &aux);
-        AuthResponse {
-            pubkey: self.pubkey(),
-            timestamp,
-            signature,
-        }
     }
 }
 
