@@ -107,6 +107,41 @@ async fn two_nodes_on_one_host_each_answer_for_their_own_tun_at_their_own_socket
     node_b.stop().await.unwrap();
 }
 
+/// A node stopped and another started on the same runtime, as an app that
+/// embeds the node does: the first node's sockets go when its receive loop
+/// returns, and the second binds the same paths and answers for itself.
+#[tokio::test]
+async fn a_node_started_after_another_on_one_runtime_binds_the_same_sockets() {
+    let dir = tempfile::tempdir().unwrap();
+    let control = dir.path().join("control.sock");
+    let adapter = ipv6tun_socket(&control).unwrap();
+
+    let mut first = make_node_with(config_at(&control, 1400));
+    first.start().await.unwrap();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let serve = first.run_rx_loop_with_shutdown(async {
+        let _ = shutdown_rx.await;
+    });
+    let client = async {
+        until(&control, |d| d["effective_ipv6_mtu"] == 1400 - 77).await;
+        shutdown_tx.send(()).unwrap();
+    };
+    let (served, ()) = tokio::join!(serve, client);
+    served.unwrap();
+    assert!(!control.exists(), "the control socket goes with its node");
+    assert!(!adapter.exists(), "the adapter's socket goes with its node");
+    first.finish_shutdown().await;
+
+    let mut second = make_node_with(config_at(&control, 1300));
+    second.start().await.unwrap();
+    tokio::select! {
+        result = second.run_rx_loop() => panic!("the second rx loop exited: {result:?}"),
+        // The adapter's figure is the second node's, so its socket is too.
+        _ = until(&control, |d| d["effective_ipv6_mtu"] == 1300 - 77) => {}
+    }
+    second.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn no_adapter_socket_is_bound_while_the_control_socket_is_off() {
     let dir = tempfile::tempdir().unwrap();
