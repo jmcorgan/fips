@@ -579,7 +579,7 @@ YAML
     assert_not_called "add_global_prefix" "a disabled gateway does not add the LAN prefix"
     assert_called "prefix_remove" "a disabled gateway gives the LAN prefix back"
     assert_not_called "ra_force" "a disabled gateway does not force a default route"
-    assert_not_called "add_ra_route" "a disabled gateway does not advertise the pool route"
+    assert_not_called "add_ra_route" "a disabled gateway does not add the pool route"
     assert_not_called "procd_open_instance" "a disabled gateway does not start the daemon"
     return 0
 }

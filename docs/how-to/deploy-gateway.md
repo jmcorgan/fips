@@ -258,12 +258,16 @@ production:
 
 - **RA Route Information Option** (RFC 4191). If the gateway itself
   sends the LAN's Router Advertisements and its RA daemon (`radvd`,
-  `dnsmasq --enable-ra`, OpenWrt's `odhcpd`) supports publishing route
-  options, configure it to advertise the pool CIDR. The option has no
-  next-hop field: clients route through the router that sent the RA, so
-  it works only when that router is the gateway. Clients pick this up
-  automatically. When another router sends the RAs, use the static route
-  below.
+  `dnsmasq --enable-ra`) supports publishing route options, configure
+  it to advertise the pool CIDR. The option has no next-hop field:
+  clients route through the router that sent the RA, so it works only
+  when that router is the gateway. Clients pick this up automatically.
+  When another router sends the RAs, use the static route below.
+  OpenWrt's `odhcpd` cannot advertise the pool: in the releases from
+  22.03 to 25.12 its route options carry only prefixes delegated to the
+  router. There the gateway has `odhcpd` advertise a default route
+  instead, which takes LAN clients to the pool through the gateway (see
+  the [OpenWrt gateway tutorial](../tutorials/deploy-fips-gateway.md)).
 
 - **Static route on the LAN router**. If clients route through a
   central LAN router, add a static route entry there — the router

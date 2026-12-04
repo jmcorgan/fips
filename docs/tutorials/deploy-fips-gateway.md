@@ -198,9 +198,9 @@ Behind that single command, the init script
    connection to a global IPv6 address fails at once with an
    unreachable error from the router.
 5. **Adds a kernel route for the virtual pool** on `br-lan`. No
-   per-client static routes needed. (It writes a UCI `route6` entry
-   under `dhcp` too, but `odhcpd` does not read that option, so no
-   Router Advertisement carries a route for the pool itself.)
+   per-client static routes needed: no Router Advertisement carries a
+   route for the pool itself, and LAN clients reach it by the default
+   route of item 4.
 6. **Spawns `fips-gateway` under procd** with `--config
    /etc/fips/fips.yaml`, with crash-respawn.
 

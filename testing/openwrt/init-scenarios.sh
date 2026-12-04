@@ -62,7 +62,7 @@ RA_SAVED=/etc/fips/gateway-ra-default.saved
 
 # The number of cases in the full run, counted by hand from the list at the
 # end of this file. A run that completes fewer exits 2.
-ALL_CASES=29
+ALL_CASES=30
 
 FAILURES=0
 CASES=0
@@ -379,7 +379,21 @@ no_ra_default() { [ -z "$(uci -q get dhcp.lan.ra_default)" ]; }
 ra_default_is() { [ "$(uci -q get dhcp.lan.ra_default)" = "$1" ]; }
 no_ra_saved() { [ ! -e "$RA_SAVED" ]; }
 ra_saved_is() { [ -e "$RA_SAVED" ] && [ "$(cat "$RA_SAVED")" = "$1" ]; }
-pool_route_set() { [ "$(uci -q get 'dhcp.@route6[0].target')" = fd01::/112 ]; }
+# The targets of every dhcp route6 section, one to a line.
+route6_targets() { uci -q show dhcp | sed -n "s/^dhcp\.@route6\[[0-9]*\]\.target='\(.*\)'$/\1/p"; }
+has_route6_target() { route6_targets | grep -qxF "$1"; }
+# No dhcp route6 section names the pool, with or without a trailing comment.
+no_pool_route6() { ! route6_targets | grep -q '^fd01::/112'; }
+# The pool's kernel route went to device $1 since the mark.
+pool_route_on() { since | grep -q "^ip -6 route replace fd01::/112 dev $1 "; }
+pool_route_kernel_only() { pool_route_on br-lan && no_pool_route6; }
+# route6_add <target>: a dhcp route6 section on lan, as v0.5.x wrote one.
+route6_add() {
+	uci add dhcp route6 >/dev/null
+	uci set dhcp.@route6[-1].interface=lan
+	uci set dhcp.@route6[-1].target="$1"
+	uci commit dhcp
+}
 
 # global_prefix_line <line>: replace the fixture's gateway.global_prefix line;
 # an empty <line> removes it.
@@ -447,8 +461,9 @@ prefix_kept_across_stops_and_starts() {
 		check "P3: stop keeps the prefix" has_prefix
 		check "P3: stop does not reload the network" reloads_since_are 0
 		check "P3: stop deletes dhcp.lan.ra_default" no_ra_default
-		# One restart drops the RA route, the other applies ra_default's removal.
-		check "P3: stop restarts odhcpd twice, for the RA route and for ra_default" odhcpd_restarts_since_are 2
+		# One restart comes with the pool route's removal, the other applies
+		# ra_default's.
+		check "P3: stop restarts odhcpd twice, for the pool route and for ra_default" odhcpd_restarts_since_are 2
 		mark
 		init start
 		check "P4: a start after a stop does not reload the network" reloads_since_are 0
@@ -546,7 +561,7 @@ start_turned_off_in_config_deletes_prefix() {
 	check "P8: the start declines (logged)" logged_since "gateway.enabled is not true"
 	check "P8: the start deletes the prefix" no_prefix
 	check "P8: the start reloads the network once" reloads_since_are 1
-	check "P8: the start advertises no pool route" test -z "$(uci -q get 'dhcp.@route6[0]')"
+	check "P8: the start leaves no pool route6 section" test -z "$(uci -q get 'dhcp.@route6[0]')"
 	finish
 }
 
@@ -804,8 +819,8 @@ stop_with_nothing_saved_keeps_ra_default() {
 	finish
 }
 
-# gateway.lan_interface names the LAN bridge; the pool route and its RA
-# advertisement follow it, on the UCI interface whose device it is.
+# gateway.lan_interface names the LAN bridge; the pool's kernel route
+# follows it.
 pool_route_follows_lan_interface() {
 	begin pool_route_follows_lan_interface
 	reset
@@ -819,13 +834,12 @@ UCI
 	mark
 	enable_start
 	check "I1: the kernel pool route is on br-guest" sh -c "grep -q '^ip -6 route replace fd01::/112 dev br-guest' $CALLS"
-	check "I2: the RA route6 is on the guest interface" test "$(uci -q get 'dhcp.@route6[0].interface')" = guest
 	finish
 }
 
 # A LAN on a VLAN device: the whole device name, dot and all, picks the
-# interface, so the pool route, its advertisement, the prefix and ra_default
-# all go to the guest interface and none to lan.
+# interface, so the pool route goes to its device and the prefix and
+# ra_default to the guest interface, and none to lan.
 lan_interface_on_a_vlan_device() {
 	begin lan_interface_on_a_vlan_device
 	reset
@@ -845,7 +859,6 @@ UCI
 	mark
 	enable_start
 	check "V1: the kernel pool route is on br-lan.3" sh -c "grep -q '^ip -6 route replace fd01::/112 dev br-lan.3' $CALLS"
-	check "V2: the RA route6 is on the guest interface" test "$(uci -q get 'dhcp.@route6[0].interface')" = guest
 	check "V3: the prefix is on network.guest, not network.lan" sh -c "[ \"\$(uci -q get network.guest.ip6addr)\" = $PREFIX ] && [ -z \"\$(uci -q get network.lan.ip6addr)\" ]"
 	check "V4: ra_default 2 is on dhcp.guest, not dhcp.lan" sh -c "[ \"\$(uci -q get dhcp.guest.ra_default)\" = 2 ] && [ -z \"\$(uci -q get dhcp.lan.ra_default)\" ]"
 	finish
@@ -877,7 +890,29 @@ UCI
 	enable_start
 	check "B1: the prefix is on network.lan" test "$(uci -q get network.lan.ip6addr)" = "$PREFIX"
 	check "B2: the bridge-vlan section is left alone" sh -c "! uci -q show network | grep -q 'bridge-vlan.*ip6addr'"
-	check "B3: the RA route6 is on the lan interface" test "$(uci -q get 'dhcp.@route6[0].interface')" = lan
+	check "B3: ra_default 2 is on dhcp.lan" ra_default_is 2
+	finish
+}
+
+# v0.5.x wrote a dhcp route6 section for the pool, which odhcpd never read. A
+# start removes it, with or without the trailing comment v0.5.x copied from a
+# commented pool line, and leaves a route6 section for anything else.
+start_removes_an_older_packages_pool_route6() {
+	begin start_removes_an_older_packages_pool_route6
+	reset
+	route6_add fd01::/112
+	route6_add 2001:db8:9::/64
+	if precond "two route6 sections" test "$(route6_targets | wc -l)" = 2; then
+		enable_start
+		check "S1: a start removes an older package's route6 for the pool" no_pool_route6
+		check "S2: a start leaves a route6 with another target" has_route6_target 2001:db8:9::/64
+	fi
+	reset
+	route6_add "fd01::/112  # the pool"
+	if precond "a route6 section with a commented target" test "$(route6_targets)" = "fd01::/112  # the pool"; then
+		enable_start
+		check "S3: a start removes the pool's route6 whose target carries a comment" no_pool_route6
+	fi
 	finish
 }
 
@@ -901,7 +936,7 @@ global_prefix_off_adds_no_prefix_and_keeps_the_default_route() {
 		check "G1: [$line]: a start sets ra_default 2" ra_default_is 2
 		check "G1: [$line]: odhcpd restarts with ra_default 2" odhcpd_last_saw 2
 		check "G1: [$line]: a start saves the unset ra_default" ra_saved_is ""
-		check "G1: [$line]: the pool's route6 entry is set" pool_route_set
+		check "G1: [$line]: the pool gets a kernel route on br-lan and no route6 section" pool_route_kernel_only
 		init stop
 		check "G1: [$line]: a stop deletes ra_default" no_ra_default
 		check "G1: [$line]: a stop removes what was saved" no_ra_saved
@@ -1017,6 +1052,7 @@ stop_with_nothing_saved_keeps_ra_default
 pool_route_follows_lan_interface
 lan_interface_on_a_vlan_device
 lan_interface_beside_a_bridge_vlan_section
+start_removes_an_older_packages_pool_route6
 global_prefix_off_adds_no_prefix_and_keeps_the_default_route
 global_prefix_off_keeps_operator_settings
 global_prefix_off_gives_back_an_older_prefix

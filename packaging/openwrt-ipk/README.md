@@ -467,7 +467,7 @@ than on the client for want of a route.
 
 The LAN is the device `gateway.lan_interface` names, `br-lan` by
 default, which may be a VLAN device such as `br-lan.3`. The pool
-route, its advertisement, the address and `ra_default` go to the
+route goes to that device, and the address and `ra_default` to the
 network interface whose `device` is that name, or to `lan` when no
 interface has it. Read `network.lan` in this section as that
 interface.

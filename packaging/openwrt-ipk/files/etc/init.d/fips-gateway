@@ -154,7 +154,7 @@ stop_service() {
 	# Restore dnsmasq .fips forwarding back to the daemon.
 	dns_locked dnsmasq_swap_fips_upstream "$DAEMON_DNS_PORT"
 
-	# Remove the pool's kernel route and its route6 section.
+	# Remove the pool's kernel route.
 	gateway_remove_ra_route
 
 	# The LAN prefix stays; see GLOBAL_PREFIX. ra_default goes back to the
@@ -487,11 +487,12 @@ lan_match() {
 	return 0
 }
 
-# Add a kernel route for the virtual IP pool on the LAN device, write a uci
-# route6 section for it, and restart odhcpd. LAN clients reach the pool by
-# the default route odhcpd advertises because the gateway sets ra_default=2
-# (ra_force). odhcpd has no route6 option, so the section
-# advertises nothing; the restart is what applies ra_default at a start.
+# Add a kernel route for the virtual IP pool on the LAN device, and restart
+# odhcpd, which applies the ra_default ra_force set. No Router Advertisement
+# carries a route for the pool: odhcpd's route options carry only prefixes
+# delegated to the router. LAN clients reach the pool by the default route
+# odhcpd advertises because the gateway sets ra_default=2. The name is kept
+# from the packages that also wrote a dhcp route6 section for the pool.
 gateway_add_ra_route() {
 	local pool
 	pool="$(gateway_pool_cidr)"
@@ -500,38 +501,42 @@ gateway_add_ra_route() {
 	# Add a kernel route for the pool on the LAN device.
 	ip -6 route replace "$pool" dev "$(lan_device)" proto static 2>/dev/null || true
 
-	# Write a uci route6 entry for the pool, removing any stale one first.
-	# odhcpd does not read route6, so no Router Advertisement carries it.
-	gateway_remove_ra_route_uci
-	uci add dhcp route6 >/dev/null
-	uci set dhcp.@route6[-1].interface="$(lan_iface)"
-	uci set dhcp.@route6[-1].target="$pool"
-	uci commit dhcp
+	# v0.5.x wrote a dhcp route6 section for the pool, which odhcpd never
+	# read; an upgraded router loses it here.
+	gateway_remove_ra_route_uci "$pool"
 	/etc/init.d/odhcpd restart 2>/dev/null || true
 }
 
-# Remove the pool's kernel route and its route6 section, and restart odhcpd.
+# Remove the pool's kernel route, and any route6 section an older package
+# left for it, and restart odhcpd.
 gateway_remove_ra_route() {
 	local pool
 	pool="$(gateway_pool_cidr)"
 	[ -z "$pool" ] && return 0
 
 	ip -6 route del "$pool" dev "$(lan_device)" proto static 2>/dev/null || true
-	gateway_remove_ra_route_uci
+	gateway_remove_ra_route_uci "$pool"
 	/etc/init.d/odhcpd restart 2>/dev/null || true
 }
 
-# Remove any existing UCI route6 entries for the pool.
+# Delete every dhcp route6 section whose target is the pool $1, and commit
+# only when one went. A target is compared without a trailing "#" comment or
+# blanks, because v0.5.x copied the whole fips.yaml value, comment and all.
+# A route6 section for anything else is the operator's and stays.
 gateway_remove_ra_route_uci() {
-	local i=0
+	local i=0 target deleted=""
 	while uci -q get "dhcp.@route6[$i]" >/dev/null 2>&1; do
-		if [ "$(uci -q get "dhcp.@route6[$i].target")" = "$(gateway_pool_cidr)" ]; then
+		target="$(uci -q get "dhcp.@route6[$i].target")"
+		target="$(echo "$target" | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//')"
+		if [ "$target" = "$1" ]; then
 			uci delete "dhcp.@route6[$i]"
-			uci commit dhcp
-			return 0
+			deleted=1
+		else
+			i=$((i + 1))
 		fi
-		i=$((i + 1))
 	done
+	[ -n "$deleted" ] && uci commit dhcp
+	return 0
 }
 
 # Add a global-scope IPv6 prefix to the LAN. An address the operator set on the
