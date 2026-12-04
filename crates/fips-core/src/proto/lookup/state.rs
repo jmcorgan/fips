@@ -28,7 +28,7 @@ use core::time::Duration;
 /// that. Each slot costs eight bytes in every entry of the dedup cache that
 /// has relayed that many responses; lowering it lets fewer distinct responses
 /// push a looping copy out of the memory.
-pub const MAX_RELAYED_DIGESTS: usize = 8;
+pub(crate) const MAX_RELAYED_DIGESTS: usize = 8;
 
 /// Recent request tracking for dedup and reverse-path forwarding.
 ///
@@ -54,7 +54,7 @@ pub struct RecentRequest<I> {
     /// by a node that already knows the request id and target.
     pub forwarded_to: Vec<NodeAddr>,
     /// Proof digests of the responses relayed for this request, oldest
-    /// first, at most [`MAX_RELAYED_DIGESTS`].
+    /// first, at most `MAX_RELAYED_DIGESTS`, eight.
     pub relayed: VecDeque<[u8; 8]>,
 }
 
@@ -70,13 +70,13 @@ impl<I: Instant> RecentRequest<I> {
     }
 
     /// Check if this entry has expired (older than expiry_ms).
-    pub fn is_expired(&self, now: I, expiry_ms: u64) -> bool {
+    pub(crate) fn is_expired(&self, now: I, expiry_ms: u64) -> bool {
         now.saturating_duration_since(self.timestamp) > Duration::from_millis(expiry_ms)
     }
 
     /// Remember that a response with `digest` was relayed for this request.
     /// Returns false, and changes nothing, when one already was.
-    pub fn note_relayed(&mut self, digest: [u8; 8]) -> bool {
+    pub(crate) fn note_relayed(&mut self, digest: [u8; 8]) -> bool {
         if self.relayed.contains(&digest) {
             return false;
         }
@@ -158,7 +158,7 @@ pub const MIN_RECENT_PER_PEER: usize = 64;
 /// which a flooding peer chooses. A response arriving after more evictions
 /// than this since its own is not recognised as one lost to eviction, so the
 /// diagnostic undercounts under heavy eviction.
-pub const EVICTED_KEPT: usize = 1024;
+pub(crate) const EVICTED_KEPT: usize = 1024;
 
 /// Mesh lookup subsystem state, measured on instants of type `I`.
 pub struct Lookup<I> {
@@ -174,7 +174,7 @@ pub struct Lookup<I> {
     ///
     /// The index and the cache are two containers where there was one, so
     /// they must be maintained together: every mutation of `recent_requests`
-    /// goes through [`Lookup::record_recent`], [`Lookup::evict_oldest_from`]
+    /// goes through `Lookup::record_recent`, `Lookup::evict_oldest_from`
     /// or [`Lookup::purge_recent`], which keep the two level. A drifted index
     /// evicts the wrong entry, or none at all.
     pub recent_by_peer: BTreeMap<NodeAddr, VecDeque<u64>>,
@@ -213,7 +213,7 @@ impl<I: Instant> Lookup<I> {
     /// a many-peer node outgrows, with `MIN_RECENT_PER_PEER` as its floor.
     /// `peer_count` is supplied by the caller: the core is sans-IO and has no
     /// view of the live peer table.
-    pub fn peer_share(max_recent: usize, peer_count: usize) -> usize {
+    pub(crate) fn peer_share(max_recent: usize, peer_count: usize) -> usize {
         (max_recent / peer_count.max(1)).max(MIN_RECENT_PER_PEER)
     }
 
@@ -228,7 +228,7 @@ impl<I: Instant> Lookup<I> {
     /// last maximum and the index is ordered. Arbitrary but deterministic:
     /// nothing about the policy depends on which of two equally heavy peers
     /// pays, only that the choice does not vary run to run.
-    pub fn heaviest_peer(&self) -> Option<NodeAddr> {
+    pub(crate) fn heaviest_peer(&self) -> Option<NodeAddr> {
         self.recent_by_peer
             .iter()
             .max_by_key(|(_, ids)| ids.len())
@@ -240,7 +240,13 @@ impl<I: Instant> Lookup<I> {
     ///
     /// The caller has already established that `request_id` is not cached; a
     /// duplicate must not reach here, or the index would hold it twice.
-    pub fn record_recent(&mut self, request_id: u64, from: NodeAddr, target: NodeAddr, now: I) {
+    pub(crate) fn record_recent(
+        &mut self,
+        request_id: u64,
+        from: NodeAddr,
+        target: NodeAddr,
+        now: I,
+    ) {
         self.recent_requests
             .insert(request_id, RecentRequest::new(from, target, now));
         self.recent_by_peer
@@ -255,7 +261,7 @@ impl<I: Instant> Lookup<I> {
     ///
     /// Returns `None` when the peer holds nothing, which the eviction policy
     /// treats as "no room could be made" rather than as an error.
-    pub fn evict_oldest_from(
+    pub(crate) fn evict_oldest_from(
         &mut self,
         peer: &NodeAddr,
     ) -> Option<(u64, Option<RecentRequest<I>>)> {

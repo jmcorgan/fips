@@ -29,10 +29,17 @@ use alloc::vec::Vec;
 /// shell before they get here.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Budgets {
+    /// Budget of the bloom stage: whether any peer's filter claims the
+    /// target.
     pub bloom_ms: u64,
+    /// Budget of the discovery stage: the lookup's whole attempt ladder
+    /// plus slack.
     pub discovery_ms: u64,
+    /// Budget of the session stage: establishing a session to the target.
     pub session_ms: u64,
+    /// Budget of the rtt stage: a receiver report with a round-trip sample.
     pub rtt_ms: u64,
+    /// The tick period the budgets were derived from.
     pub tick_ms: u64,
 }
 

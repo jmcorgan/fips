@@ -251,6 +251,7 @@ pub enum PathRefused {
 
 /// What [`PathSet::rebind`] did with the pair it was asked to send on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub enum Rebind {
     /// The pair is already the active path's; nothing changed.
     Unchanged,
@@ -676,6 +677,7 @@ impl<I: Instant, D: Default> PathSet<I, D> {
     /// no-op and from a refusal; beside it is the Dead path discarded to make
     /// room for the pair, if one was, for the caller to dispose of. `medium`
     /// is the kind of `transport_id`.
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn rebind(
         &mut self,
         transport_id: TransportId,

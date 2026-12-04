@@ -113,25 +113,25 @@ fn rung(full: usize, last: usize) -> usize {
 
 /// One probe sent on a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sent<I> {
+pub(crate) struct Sent<I> {
     /// The probe's `probe_id`.
-    pub probe_id: u32,
+    pub(crate) probe_id: u32,
     /// When it was sent.
-    pub at: I,
+    pub(crate) at: I,
     /// When it is unanswered, if no answer has come. A verdict held for
     /// the peer's session datagrams moves it later.
-    pub due: I,
+    pub(crate) due: I,
     /// The probe timeout it was sent under: `due` less `at` as sent. A
     /// held verdict leaves it as it was, so it stays the timeout in force
     /// when the probe went.
-    pub wait: Duration,
+    pub(crate) wait: Duration,
     /// Its whole length, counted from its link message type byte.
-    pub len: usize,
+    pub(crate) len: usize,
 }
 
 /// How an answer matched one of a path's probes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer<I> {
+pub(crate) enum Answer<I> {
     /// It answered an outstanding probe.
     InTime(Sent<I>),
     /// It answered a probe that had already timed out. It gives a round
@@ -145,7 +145,7 @@ impl<I> Answer<I> {
     /// is not a matching answer anywhere: it gives a round trip and does
     /// not ack or prove the path, record the peer's `path_id`, move an
     /// address or end a stop.
-    pub fn matching(&self) -> bool {
+    pub(crate) fn matching(&self) -> bool {
         match self {
             Self::InTime(_) => true,
             Self::Late(_) => false,

@@ -20,9 +20,7 @@ mod tests;
 
 pub use core::{Budgets, Observation, Probe, ProbeAction, describe_path};
 pub use limits::{MAX_CONCURRENT_PROBES, REAP_MS};
-#[cfg(any(test, feature = "test-hooks"))]
-pub use state::StageVerdict;
 pub use state::{
-    LeftIntact, LookupOutcomeKind, NextHopFacts, NoHopReason, Preflight, ProbeSnapshot,
-    RttCounters, StageRecord,
+    FailKind, LeftIntact, LookupOutcomeKind, NextHopFacts, NoHopReason, Overall, PathFacts,
+    Preflight, ProbeSnapshot, ResolveSource, RttCounters, StageRecord, StageVerdict,
 };

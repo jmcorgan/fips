@@ -157,6 +157,8 @@ impl MmpMetrics {
         // Keep srtt, etx, trends, goodput_bps — they'll refresh from data
     }
 
+    /// Metrics with no sample yet: delivery ratios and ETX at their ideal
+    /// values, and the SRTT estimator and every trend empty.
     pub fn new() -> Self {
         Self {
             srtt: SrttEstimator::new(),
