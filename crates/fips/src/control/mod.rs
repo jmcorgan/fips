@@ -15,6 +15,7 @@ pub mod protocol;
 pub mod queries;
 pub mod read_handle;
 pub mod snapshot;
+pub(crate) mod subscribe;
 
 /// The listening-sockets panel's two halves live in the IPv6 adapter; these
 /// paths are kept for code written against them.
@@ -57,6 +58,20 @@ where
     F: std::future::Future<Output = Response>,
 {
     let (reader, mut writer) = tokio::io::split(stream);
+    let response = match read_request(reader).await {
+        Ok(request) => dispatch(request).await,
+        Err(refusal) => refusal,
+    };
+    write_response(&mut writer, &response).await
+}
+
+/// Read one request line within [`IO_TIMEOUT`] and [`MAX_REQUEST_SIZE`], and
+/// parse it. A request that cannot be read or parsed comes back as the error
+/// response to send in its place.
+async fn read_request<R>(reader: R) -> Result<Request, Response>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
     let mut buf_reader = BufReader::new(reader);
     let mut line = String::new();
 
@@ -86,18 +101,25 @@ where
     })
     .await;
 
-    let response = match read_result {
-        Ok(Ok(())) if line.is_empty() => Response::error("empty request"),
-        Ok(Ok(())) => match serde_json::from_str::<Request>(line.trim()) {
-            Ok(request) => dispatch(request).await,
-            Err(e) => Response::error(format!("invalid request: {}", e)),
-        },
-        Ok(Err(e)) => Response::error(format!("read error: {}", e)),
-        Err(_) => Response::error("read timeout"),
-    };
+    match read_result {
+        Ok(Ok(())) if line.is_empty() => Err(Response::error("empty request")),
+        Ok(Ok(())) => serde_json::from_str::<Request>(line.trim())
+            .map_err(|e| Response::error(format!("invalid request: {}", e))),
+        Ok(Err(e)) => Err(Response::error(format!("read error: {}", e))),
+        Err(_) => Err(Response::error("read timeout")),
+    }
+}
 
-    // Write response with timeout
-    let json = serde_json::to_string(&response)?;
+/// Write one response line within [`IO_TIMEOUT`] and shut the write half.
+/// Returns `Ok(false)` when that did not complete in time.
+async fn write_response<W>(
+    writer: &mut W,
+    response: &Response,
+) -> Result<bool, Box<dyn std::error::Error>>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let json = serde_json::to_string(response)?;
     let write_result = tokio::time::timeout(IO_TIMEOUT, async {
         writer.write_all(json.as_bytes()).await?;
         writer.write_all(b"\n").await?;
@@ -136,15 +158,39 @@ async fn answer(
 
 /// Serve one client of the node's control socket, logging a response that
 /// could not be written.
+///
+/// Every command is one request and one response, read and written as
+/// `serve` does, except `subscribe`, which keeps the connection open and
+/// streams events (see [`subscribe`]). `subscribers` caps how many streams
+/// run at once.
 async fn handle_connection<S>(
     stream: S,
     control_tx: mpsc::Sender<ControlMessage>,
     read_handle: ControlReadHandle,
+    subscribers: subscribe::Subscribers,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    if !serve(stream, |request| answer(request, control_tx, read_handle)).await? {
+    let (reader, mut writer) = tokio::io::split(stream);
+    let written = match read_request(reader).await {
+        Ok(request) if request.command == subscribe::COMMAND => {
+            subscribe::serve(
+                &mut writer,
+                request.params.as_ref(),
+                &read_handle,
+                &subscribers,
+                &control_tx,
+            )
+            .await
+        }
+        Ok(request) => {
+            let response = answer(request, control_tx, read_handle).await;
+            write_response(&mut writer, &response).await?
+        }
+        Err(refusal) => write_response(&mut writer, &refusal).await?,
+    };
+    if !written {
         debug!("Control socket write failed or timed out");
     }
     Ok(())
@@ -193,11 +239,16 @@ mod unix_impl {
         /// 3. Wait for the response via oneshot
         /// 4. Write the response as one line of JSON
         /// 5. Close the connection
+        ///
+        /// A `subscribe` request instead keeps its connection open and streams
+        /// events until the node's rx loop ends or the client stops taking
+        /// them; at most [`subscribe::MAX_SUBSCRIBERS`] run at once.
         pub(crate) async fn accept_loop(
             self,
             control_tx: mpsc::Sender<ControlMessage>,
             read_handle: ControlReadHandle,
         ) {
+            let subscribers = subscribe::Subscribers::new(subscribe::MAX_SUBSCRIBERS);
             loop {
                 let (stream, _addr) = match self.listener.accept().await {
                     Ok(conn) => conn,
@@ -209,8 +260,9 @@ mod unix_impl {
 
                 let tx = control_tx.clone();
                 let handle = read_handle.clone();
+                let subscribers = subscribers.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = handle_connection(stream, tx, handle).await {
+                    if let Err(e) = handle_connection(stream, tx, handle, subscribers).await {
                         debug!(error = %e, "Control connection error");
                     }
                 });
@@ -305,6 +357,7 @@ mod windows_impl {
             control_tx: mpsc::Sender<ControlMessage>,
             read_handle: ControlReadHandle,
         ) {
+            let subscribers = subscribe::Subscribers::new(subscribe::MAX_SUBSCRIBERS);
             loop {
                 let (stream, addr) = match self.listener.accept().await {
                     Ok(conn) => conn,
@@ -322,8 +375,9 @@ mod windows_impl {
 
                 let tx = control_tx.clone();
                 let handle = read_handle.clone();
+                let subscribers = subscribers.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = handle_connection(stream, tx, handle).await {
+                    if let Err(e) = handle_connection(stream, tx, handle, subscribers).await {
                         debug!(error = %e, "Control connection error");
                     }
                 });

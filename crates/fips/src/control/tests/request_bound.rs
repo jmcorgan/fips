@@ -127,9 +127,14 @@ async fn daemon_control_socket_refuses_an_oversized_request_without_newline_afte
     let (control_tx, _control_rx) = mpsc::channel(1);
     let (client, served, reply) = DripClient::oversized();
 
-    handle_connection(client, control_tx, node.control_read_handle())
-        .await
-        .unwrap();
+    handle_connection(
+        client,
+        control_tx,
+        node.control_read_handle(),
+        subscribe::Subscribers::new(subscribe::MAX_SUBSCRIBERS),
+    )
+    .await
+    .unwrap();
 
     assert_refused(&served, &reply);
 }

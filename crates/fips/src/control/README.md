@@ -21,6 +21,12 @@ over an mpsc channel (`ControlMessage`) to the node's rx loop
 `&mut Node` and returns the reply on a oneshot. That path carries only
 the mutating commands and the few reads that need live node state.
 
+`subscribe` is the one command that keeps its connection open: the
+connection's task renders the chosen topics from the same snapshots, each
+interval, and writes the ones that changed (`subscribe.rs`). It never
+reaches the rx loop. Its stream ends when the rx loop's end of the
+`ControlMessage` channel closes, which happens when the loop returns.
+
 The node publishes the snapshots from its periodic tick
 (`publish_routing_snapshot`, `publish_entities_snapshot` and
 `publish_native_snapshot` in `../node/mod.rs`, and the stats snapshot
@@ -40,7 +46,9 @@ and the native datagram API (`../native/`) reuses `Request` and
 - `mod.rs`: `serve`, which reads one request line within 5 seconds and
   4096 bytes (taking at most one byte past the cap, so a request with no
   newline is refused as soon as it reaches it), dispatches it, writes one
-  response line and closes;
+  response line and closes (`read_request` and `write_response` are its
+  two halves); `handle_connection`, which serves the node's socket the
+  same way but hands `subscribe` to `subscribe.rs`;
   `ControlSocket` (Unix and Windows forms) and its accept loop; and
   re-exports `compose`, `composes` and, at their old paths, the IPv6
   adapter's `firewall_state` and `listening`.
@@ -69,6 +77,12 @@ and the native datagram API (`../native/`) reuses `Request` and
   commands `path_show`, `path_pin` and `path_unpin`. `path_show` is a read
   that needs the path machines at the instant of the request, which no
   snapshot carries. An unknown command is answered `unknown command: <name>`.
+- `subscribe.rs`: the `subscribe` stream. `Subscription::parse` checks
+  the topics and bounds; `stream` sends every topic once, then each topic
+  whose rendered `data` changed, at most once per interval, a heartbeat
+  after a silence, and `end` at shutdown. It holds no queue: a write not
+  taken within 5 seconds ends the stream. `Subscribers` caps the streams
+  one socket serves at 16.
 - `probe.rs`: the JSON projection of a probe report, plain serde structs
   mirroring the core's stage records. Every key is always present except
   `rtt_ms`, `srtt_ms` and `path_mtu`; the `path` block always says

@@ -1448,3 +1448,58 @@ async fn test_api_connect_with_multipath_off_keeps_masters_reply() {
     assert_eq!(sources, None);
     assert_eq!(state, None);
 }
+
+/// The next line a `subscribe` stream sends, within two seconds.
+async fn next_event<R>(lines: &mut R) -> serde_json::Value
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    let mut line = String::new();
+    let read = tokio::io::AsyncBufReadExt::read_line(lines, &mut line);
+    tokio::time::timeout(std::time::Duration::from_secs(2), read)
+        .await
+        .expect("no event arrived")
+        .unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+/// A peer the node gains reaches a `subscribe` stream of `peers` at the first
+/// render after the tick publishes it, and the update's `data` is what
+/// `show_peers` answers.
+#[tokio::test]
+async fn a_subscribed_peers_stream_sends_the_peer_the_node_gains() {
+    use crate::control::subscribe::{Subscription, render, stream};
+
+    let mut node = make_node();
+    let handle = node.control_read_handle();
+    let params = serde_json::json!({ "topics": ["peers"], "interval_ms": 250 });
+    let subscription = Subscription::parse(Some(&params)).unwrap();
+    let (client, mut server) = tokio::io::duplex(64 * 1024);
+    let rendered = handle.clone();
+    let task = tokio::spawn(async move {
+        stream(
+            &mut server,
+            &subscription,
+            move |topic| render(&rendered, topic),
+            std::future::pending(),
+        )
+        .await
+    });
+    let mut lines = tokio::io::BufReader::new(client);
+
+    let first = next_event(&mut lines).await;
+    assert_eq!(first["topic"], "peers");
+    assert_eq!(first["data"]["peers"], serde_json::json!([]));
+
+    let addr = insert_peer_last_seen_at(&mut node, 1, Node::now_ms());
+    node.record_stats_history();
+    let update = next_event(&mut lines).await;
+    assert_eq!(update["seq"], 2);
+    assert_eq!(update["topic"], "peers");
+    assert_eq!(
+        update["data"],
+        crate::control::queries::show_peers_from_handle(&handle)
+    );
+    assert_eq!(connectivity_of(&update["data"], &addr), "connected");
+    task.abort();
+}
