@@ -16,10 +16,12 @@ clock and passes them in. This is the time counterpart of
   them: `deadline(now, d)`, `now + d` with `d` capped at `CEILING` (100
   years) and halved until it fits, so it never overflows or panics; and
   `backoff(exponent, base, cap)`, `base` doubled `exponent` times,
-  saturating, and capped at `cap`. The crate-private `millis(d)` gives
-  a duration's whole milliseconds, saturating at `u64::MAX`, for the
-  `u64` millisecond fields and ages the cache, the lookup core and the
-  rekey ladders report.
+  saturating, and capped at `cap`. `backoff` is `pub` and
+  `#[doc(hidden)]`, outside the semver promise: retry policy belongs to
+  the driver, which may use it or not. The crate-private
+  `millis(d)` gives a duration's whole milliseconds, saturating at
+  `u64::MAX`, for the `u64` millisecond fields and ages the cache, the
+  lookup core and the rekey ladders report.
 - `tests.rs`: the unit tests. They check the arithmetic contract on the
   millisecond test instant (`testutil::TestInstant`) and on a 32 768 Hz
   tick-count instant defined in the test, the shape of an embedded

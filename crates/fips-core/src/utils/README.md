@@ -7,7 +7,9 @@ as `fips_core::utils::...`.
 
 ## Files
 
-- `mod.rs`: declares the submodules.
+- `mod.rs`: declares the submodules. `hash` and `onlink` are
+  `#[doc(hidden)]`: public because fips-mesh uses them, and outside the
+  crate's semver promise. `index` is documented.
 - `hash.rs`: `HashMap`, `hashbrown`'s map with `KeyedHasher`, which
   builds SipHash-1-3 hashers under a 128-bit key drawn from the host's
   `EntropySource`. That is how `std` builds its own `HashMap`, which
@@ -52,6 +54,11 @@ as `fips_core::utils::...`.
 - **The byte order is wire format.** `to_le_bytes` and `from_le_bytes`
   are how the index appears in every encrypted frame header; they do not
   change on the deployed lines.
+- **Two tiers.** `IndexAllocator`'s `allocate`, `free`, `is_allocated`
+  and `is_empty` are public and documented. `with_max_attempts`,
+  `reserve` and `clear` are `pub` and `#[doc(hidden)]`, outside the
+  semver promise: tuning and lifecycle calls a driver may need, whose
+  shape may change.
 - **The field is private.** Code builds and reads an index through `new`
   and `as_u32`.
 - **An empty prefix set holds nothing.** A caller that gates candidate

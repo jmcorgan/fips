@@ -224,7 +224,7 @@ impl<C: Clock> TokenBucket<C> {
 ///
 /// Covers the degenerate case of a very long (or effectively disabled)
 /// rekey period, where a node must still admit restart msg1 at some rate.
-pub const ESTABLISHED_RATE_FLOOR: f64 = 1.0;
+pub(crate) const ESTABLISHED_RATE_FLOOR: f64 = 1.0;
 
 /// Which bucket an inbound msg1 draws on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,7 +312,7 @@ impl Drop for PendingHandshake {
 ///   heal), and that population is bounded by `max_peers` by construction, at
 ///   one token per msg1.
 /// - **rate = `(max_peers / max(rekey_after_secs, 1)) * (1 + max_resends)`,**
-///   floored at [`ESTABLISHED_RATE_FLOOR`]. The first factor is the
+///   floored at `ESTABLISHED_RATE_FLOOR` (1.0). The first factor is the
 ///   steady-state inbound rekey rate; the second is the worst case where
 ///   every attempt consumes its full retransmission budget.
 ///
@@ -613,6 +613,7 @@ impl<C: Clock> LookupSignRateLimiter<C> {
     }
 
     /// Create with a custom burst and refill rate.
+    #[doc(hidden)]
     pub fn with_params(burst: f64, rate: f64) -> Self {
         Self {
             buckets: BTreeMap::new(),

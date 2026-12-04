@@ -16,6 +16,9 @@ protocol cores in `proto/` import them from here too.
   link), `LinkDirection` (who opened it), `TransportAddr` (an opaque
   address in the transport's own form) and `LinkStats` (a link's
   counters). `TransportAddr::from_socket_addr` is here too.
+  `LinkStats`'s `update_rtt` and `time_since_recv`, the hooks through
+  which a driver maintains a link's statistics, are `pub` and
+  `#[doc(hidden)]`, outside the semver promise.
 - `tests/`: the unit tests for `types.rs`; its README describes it.
 
 ## Invariants

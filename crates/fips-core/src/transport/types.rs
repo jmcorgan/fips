@@ -323,6 +323,7 @@ impl LinkStats {
     /// Update RTT estimate from a probe response.
     ///
     /// Uses exponential moving average with alpha=0.2.
+    #[doc(hidden)]
     pub fn update_rtt(&mut self, rtt: Duration) {
         let rtt_ms = rtt.as_millis() as u64;
         if self.rtt_estimate == 0 {
@@ -335,16 +336,12 @@ impl LinkStats {
     }
 
     /// Time since last receive (for keepalive/timeout).
+    #[doc(hidden)]
     pub fn time_since_recv(&self, current_time_ms: u64) -> u64 {
         if self.last_recv_ms == 0 {
             return u64::MAX;
         }
         current_time_ms.saturating_sub(self.last_recv_ms)
-    }
-
-    /// Reset all statistics.
-    pub fn reset(&mut self) {
-        *self = Self::default();
     }
 }
 

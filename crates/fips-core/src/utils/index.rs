@@ -104,6 +104,7 @@ impl<E: EntropySource> IndexAllocator<E> {
     }
 
     /// Create with a specific max attempts limit.
+    #[doc(hidden)]
     pub fn with_max_attempts(max_attempts: usize) -> Self {
         Self {
             in_use: BTreeSet::new(),
@@ -160,6 +161,7 @@ impl<E: EntropySource> IndexAllocator<E> {
     /// Reserve a specific index (for testing or migration).
     ///
     /// Returns error if the index is already in use.
+    #[doc(hidden)]
     pub fn reserve(&mut self, index: SessionIndex) -> Result<(), IndexError> {
         if self.in_use.contains(&index.as_u32()) {
             Err(IndexError::AlreadyInUse(index.as_u32()))
@@ -170,6 +172,7 @@ impl<E: EntropySource> IndexAllocator<E> {
     }
 
     /// Clear all allocations (use with caution).
+    #[doc(hidden)]
     pub fn clear(&mut self) {
         self.in_use.clear();
     }
