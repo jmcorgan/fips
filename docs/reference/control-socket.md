@@ -106,6 +106,10 @@ One JSON object per line.
 | `data` | object | on `ok` responses. |
 | `message` | string | on `error` responses. |
 
+The daemon closes the connection after the response, except for
+`subscribe`, which streams events after it; see
+[Subscribing to changes](#subscribing-to-changes-subscribe).
+
 ### I/O timeouts
 
 The daemon enforces a 5-second timeout for both the request read and
@@ -129,6 +133,8 @@ write timeout is dropped and the connection closed with no response.
 | `cannot probe this node` | `probe_start` was given this daemon's own npub. |
 | `unknown probe id: <n>` | `probe_poll` / `probe_cancel` named a job that does not exist, or one already collected by a previous poll. |
 | `too many probes in flight` | The probe registry is at its concurrency cap. |
+| `unknown topic: <name> (topics: ...)` | `subscribe` named a topic it does not stream; the message lists the ones it does. |
+| `too many subscribers (at most 16)` | `subscribe` while 16 streams are already open on this socket. |
 | `query timeout` | Internal handler did not respond within 5 seconds. |
 | `node shutting down` | Daemon is exiting. |
 | `gateway not yet initialized` | (Gateway socket only) snapshot has not been published yet. |
@@ -276,6 +282,116 @@ state is process statics and none of them needs `&mut Node`, so
 routing them through the main loop would only make the toggle queue
 behind the tick body it exists to measure. They are absent from a
 default build, where the daemon answers them as unknown commands.
+
+### Subscribing to changes (`subscribe`)
+
+`subscribe` is the one command that does not close the connection after
+its response. It keeps the connection open and streams the node's state
+as it changes, so a client showing status, peers or links stays current
+without polling. Only the daemon's control socket serves it, not the
+gateway's or the IPv6 adapter's.
+
+#### Request
+
+```json
+{"command": "subscribe", "params": {"topics": ["status", "peers"], "interval_ms": 1000, "heartbeat_ms": 15000}}
+```
+
+| Param | Required | Default | Bounds | Meaning |
+| ----- | -------- | ------- | ------ | ------- |
+| `topics` | yes | — | each topic once | What to stream, in the order the updates are sent. |
+| `interval_ms` | no | `1000` | `250` to `60000` | How often the topics are compared. |
+| `heartbeat_ms` | no | `15000` | `1000` to `300000`, and not below `interval_ms` | The longest silence before a heartbeat. |
+
+Each topic is a read-only query without parameters, named without its
+`show_` prefix:
+
+| Topic | Query |
+| ----- | ----- |
+| `status` | `show_status` |
+| `peers` | `show_peers` |
+| `links` | `show_links` |
+| `sessions` | `show_sessions` |
+| `connections` | `show_connections` |
+| `transports` | `show_transports` |
+| `mmp` | `show_mmp` |
+| `tree` | `show_tree` |
+| `bloom` | `show_bloom` |
+| `cache` | `show_cache` |
+| `routing` | `show_routing` |
+| `identity_cache` | `show_identity_cache` |
+| `acl` | `show_acl` |
+| `metrics` | `show_metrics` |
+| `stats_peers` | `show_stats_peers` |
+| `native_flows` | `show_native_flows` |
+
+A request the daemon refuses is answered with one error response and the
+connection closes, as for any other command. That covers a missing or
+empty `topics`, an unknown or repeated topic, a bound not met, a 17th
+stream while 16 are open, and a node that is shutting down.
+
+#### Stream
+
+An accepted request is answered with one `ok` response naming what was
+granted, and then events, one JSON object per line:
+
+```json
+{"status":"ok","data":{"topics":["status","peers"],"interval_ms":1000,"heartbeat_ms":15000}}
+{"event":"update","seq":1,"topic":"status","data":{"version":"…","state":"running",…}}
+{"event":"update","seq":2,"topic":"peers","data":{"peers":[…]}}
+{"event":"update","seq":3,"topic":"peers","data":{"peers":[…]}}
+{"event":"heartbeat","seq":4}
+{"event":"end","seq":5,"reason":"node shutting down"}
+```
+
+| Field | Event | Meaning |
+| ----- | ----- | ------- |
+| `event` | all | `update`, `heartbeat` or `end`. |
+| `seq` | all | 1 on the first event, one more on each event after it. |
+| `topic` | `update` | The topic the update is for. |
+| `data` | `update` | The topic's state: exactly the `data` its query answers. |
+| `reason` | `end` | Why the stream ended. |
+
+- **First updates.** The stream opens with one `update` per topic, in the
+  order the topics were named.
+- **Updates.** Every `interval_ms` each topic is rendered again and sent
+  only if its `data` differs from the last `data` sent for it. A topic is
+  sent at most once per interval. Several changes within one interval
+  arrive as one update carrying the latest state; the states between are
+  not sent.
+- **Heartbeat.** When nothing has been sent for `heartbeat_ms`, the stream
+  sends a `heartbeat`. A client that hears nothing for longer than that is
+  reading a dead stream.
+- **End.** When the node's receive loop stops, the stream sends `end` and
+  closes. A stream is also ended, with nothing sent, when the client stops
+  reading (below).
+
+The client may shut its sending side after the request, as for any other
+command; that does not end the stream. Closing the connection does, at
+the next event the daemon tries to send, at the latest after
+`heartbeat_ms`.
+
+#### Freshness
+
+The topics are rendered from the snapshots the daemon publishes once a
+second, as the queries are, never on the daemon's main loop. A topic's
+state is therefore as of the last tick, and an update reaches the client
+within one `interval_ms` of the tick that published it. The counters read
+live (`metrics`, the counters in `transports`, and the forwarding counters
+in `status`) change between ticks. `status` carries `uptime_secs`, so a
+`status` stream sends an update about once a second.
+
+#### Slow clients and limits
+
+The daemon keeps no queue of events per client. It sends one event at a
+time and renders the next only once the last was taken, so a client that
+reads slowly receives fewer, more current updates rather than a backlog.
+An event the client does not take within 5 seconds ends the stream. A
+stalled client therefore holds one event and the last state sent per
+topic, and holds back only its own stream.
+
+One control socket serves at most 16 streams at once; one-shot commands
+are not counted against that.
 
 ## Gateway Command Catalog
 

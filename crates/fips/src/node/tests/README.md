@@ -82,7 +82,8 @@ it holds the node to. In outline:
   receive loop, promotion and retry, `transport_mtu`, the IPv6 minimum,
   the outbound admission gate, the app-owned BLE radio seam, crypto worker
   liveness),
-  `control.rs` (the control API's `connect` and `disconnect`),
+  `control.rs` (the control API's `connect` and `disconnect`, and a
+  `subscribe` stream of `peers` receiving a peer the node gains),
   `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
