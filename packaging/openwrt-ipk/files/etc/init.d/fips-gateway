@@ -564,22 +564,27 @@ gateway_remove_ra_route_uci() {
 }
 
 # Add a global-scope IPv6 prefix to the LAN. An address the operator set on the
-# LAN is left in place, and the prefix is not added beside it.
+# LAN is left in place, and the prefix is not added beside it. When the LAN is
+# not network.lan, the copy an older package left on network.lan goes, so the
+# same /64 does not sit on two devices.
 gateway_add_global_prefix() {
 	local iface current changed=""
 	iface="$(lan_iface)"
 	current="$(uci -q get "network.$iface.ip6addr" 2>/dev/null || echo "")"
 	if [ -z "$current" ]; then
 		uci set "network.$iface.ip6addr=$GLOBAL_PREFIX"
-		uci commit network
 		changed=1
 	elif [ "$current" != "$GLOBAL_PREFIX" ]; then
 		logger -t fips-gateway "network.$iface.ip6addr is set ($current); not adding $GLOBAL_PREFIX"
 	fi
+	[ "$iface" != lan ] && prefix_unset lan && changed=1
 
-	# Apply a changed prefix now. Only when it changed: a reload recreates
-	# br-lan on OpenWrt 25.12.
-	[ -n "$changed" ] && /etc/init.d/network reload 2>/dev/null
+	# Apply a change now, with one commit and one reload. Only when something
+	# changed: a reload recreates br-lan on OpenWrt 25.12.
+	if [ -n "$changed" ]; then
+		uci commit network
+		/etc/init.d/network reload 2>/dev/null
+	fi
 	return 0
 }
 
@@ -606,16 +611,26 @@ ra_force() {
 	return 0
 }
 
-# Delete the LAN prefix when it is the one this script sets, and apply that.
-# An address the operator set is left alone. Fails when there was nothing to
-# delete.
+# Delete the LAN prefix when it is the one this script sets, and apply that
+# with one commit and one network reload. It is looked for on the LAN's
+# interface and on network.lan, where v0.5.x set it whatever
+# gateway.lan_interface named. An address the operator set is left alone.
+# Fails when there was nothing to delete.
 prefix_remove() {
-	local iface
+	local iface found=""
 	iface="$(lan_iface)"
-	[ "$(uci -q get "network.$iface.ip6addr" 2>/dev/null)" = "$GLOBAL_PREFIX" ] || return 1
-	uci delete "network.$iface.ip6addr"
+	prefix_unset "$iface" && found=1
+	[ "$iface" != lan ] && prefix_unset lan && found=1
+	[ -n "$found" ] || return 1
 	uci commit network
 	/etc/init.d/network reload 2>/dev/null || true
+}
+
+# Delete network.$1.ip6addr, uncommitted, when it is this script's prefix.
+# Fails when it is not.
+prefix_unset() {
+	[ "$(uci -q get "network.$1.ip6addr" 2>/dev/null)" = "$GLOBAL_PREFIX" ] || return 1
+	uci delete "network.$1.ip6addr"
 }
 
 # Put back the ra_default the gateway replaced: the saved value, or no value

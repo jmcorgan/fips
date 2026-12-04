@@ -62,7 +62,7 @@ RA_SAVED=/etc/fips/gateway-ra-default.saved
 
 # The number of cases in the full run, counted by hand from the list at the
 # end of this file. A run that completes fewer exits 2.
-ALL_CASES=31
+ALL_CASES=32
 
 FAILURES=0
 CASES=0
@@ -864,6 +864,65 @@ UCI
 	finish
 }
 
+# guest_lan: the gateway's LAN is br-lan.3, interface guest, and network.lan
+# holds the prefix, as v0.5.x left it whatever gateway.lan_interface named.
+guest_lan() {
+	sed -i 's/lan_interface: br-lan/lan_interface: br-lan.3/' /etc/fips/fips.yaml
+	cat >> /etc/config/network <<'UCI'
+
+config interface 'guest'
+	option device 'br-lan.3'
+	option proto 'static'
+UCI
+	cat >> /etc/config/dhcp <<'UCI'
+
+config dhcp 'guest'
+	option interface 'guest'
+	option ra 'server'
+UCI
+	uci set network.lan.ip6addr="$PREFIX"
+	uci commit network
+}
+guest_prefix() { uci -q get network.guest.ip6addr; }
+
+# An older package set the prefix on network.lan even when the gateway served
+# another interface. Turning the gateway off, or its prefix, deletes that copy
+# too, and turning the prefix on moves it, so the same /64 is never on two
+# devices. Each takes one commit and one reload.
+older_prefix_on_network_lan_is_removed() {
+	begin older_prefix_on_network_lan_is_removed
+	reset
+	guest_lan
+	global_prefix_line ""
+	mark
+	enable_start
+	check "N2a: a start without global_prefix deletes network.lan's prefix" no_prefix
+	check "N2a: that start reloads the network once" reloads_since_are 1
+	reset
+	guest_lan
+	init enable
+	mark
+	init disable
+	check "N2b: disable deletes network.lan's prefix" no_prefix
+	check "N2b: disable reloads the network once" reloads_since_are 1
+	reset
+	guest_lan
+	mark
+	enable_start
+	check "N2c: a start with global_prefix sets it on network.guest" test "$(guest_prefix)" = "$PREFIX"
+	check "N2c: that start deletes network.lan's copy" no_prefix
+	check "N2c: that start reloads the network once" reloads_since_are 1
+	reset
+	guest_lan
+	uci set network.lan.ip6addr="$OPERATOR"
+	uci commit network
+	enable_start
+	init stop
+	init disable
+	check "N2d: an operator's address on network.lan stays" has_operator
+	finish
+}
+
 # With bridge VLAN filtering, LuCI adds bridge-vlan sections that name the
 # LAN bridge as their device, after the lan interface or before it. Only an
 # interface section is the LAN's, so the prefix still goes to network.lan.
@@ -1131,6 +1190,7 @@ stop_with_nothing_saved_keeps_ra_default
 pool_route_follows_lan_interface
 lan_interface_on_a_vlan_device
 lan_interface_beside_a_bridge_vlan_section
+older_prefix_on_network_lan_is_removed
 start_removes_an_older_packages_pool_route6
 gateway_yaml_reads_as_the_daemon_does
 global_prefix_off_adds_no_prefix_and_keeps_the_default_route

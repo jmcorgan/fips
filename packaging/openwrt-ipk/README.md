@@ -477,7 +477,11 @@ default, which may be a VLAN device such as `br-lan.3`. The pool
 route goes to that device, and the address and `ra_default` to the
 network interface whose `device` is that name, or to `lan` when no
 interface has it. Read `network.lan` in this section as that
-interface.
+interface. Packages before v0.6.0 put the address on `network.lan`
+whatever `gateway.lan_interface` named. When the gateway serves another
+interface, a start, with or without `gateway.global_prefix`, and turning
+the gateway off delete that copy, so the same `/64` is never on two
+devices.
 
 Leave `gateway.global_prefix` off on a router with upstream IPv6. While
 the address is present, LAN clients use it as the source for
