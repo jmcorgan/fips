@@ -134,6 +134,7 @@ write timeout is dropped and the connection closed with no response.
 | `unknown probe id: <n>` | `probe_poll` / `probe_cancel` named a job that does not exist, or one already collected by a previous poll. |
 | `too many probes in flight` | The probe registry is at its concurrency cap. |
 | `unknown topic: <name> (topics: ...)` | `subscribe` named a topic it does not stream; the message lists the ones it does. |
+| `unknown field for <topic>: <field> (fields: ...)` | `subscribe` selected a field its topic does not have; the message lists the ones it does. |
 | `too many subscribers (at most 16)` | `subscribe` while 16 streams are already open on this socket. |
 | `query timeout` | Internal handler did not respond within 5 seconds. |
 | `node shutting down` | Daemon is exiting. |
@@ -299,47 +300,82 @@ gateway's or the IPv6 adapter's.
 
 | Param | Required | Default | Bounds | Meaning |
 | ----- | -------- | ------- | ------ | ------- |
-| `topics` | yes | — | each topic once | What to stream, in the order the updates are sent. |
-| `interval_ms` | no | `1000` | `250` to `60000` | How often the topics are compared. |
+| `topics` | yes | — | each topic once | What to stream, in the order the updates are sent: topic names, or field selections (below). |
+| `interval_ms` | no | `1000` | `250` to `60000` | The shortest spacing between two batches of updates. |
 | `heartbeat_ms` | no | `15000` | `1000` to `300000`, and not below `interval_ms` | The longest silence before a heartbeat. |
 
 Each topic is a read-only query without parameters, named without its
-`show_` prefix:
+`show_` prefix. The last column lists its volatile fields, explained
+under [What counts as a change](#what-counts-as-a-change). `[]` stands
+for every row of a list. `mmp.*` in `peers` and `sessions` stands for
+`srtt_ms`, `loss_rate`, `etx`, `goodput_bps`, `delivery_ratio_forward`,
+`delivery_ratio_reverse`, `smoothed_loss`, `smoothed_etx` and the quality
+index (`lqi` or `sqi`), but not `mode` or `path_mtu`.
 
-| Topic | Query |
-| ----- | ----- |
-| `status` | `show_status` |
-| `peers` | `show_peers` |
-| `links` | `show_links` |
-| `sessions` | `show_sessions` |
-| `connections` | `show_connections` |
-| `transports` | `show_transports` |
-| `mmp` | `show_mmp` |
-| `tree` | `show_tree` |
-| `bloom` | `show_bloom` |
-| `cache` | `show_cache` |
-| `routing` | `show_routing` |
-| `identity_cache` | `show_identity_cache` |
-| `acl` | `show_acl` |
-| `metrics` | `show_metrics` |
-| `stats_peers` | `show_stats_peers` |
-| `native_flows` | `show_native_flows` |
+| Topic | Query | Volatile fields |
+| ----- | ----- | --------------- |
+| `status` | `show_status` | `uptime_secs`, `forwarding`, `sparklines` |
+| `peers` | `show_peers` | `peers[]`: `last_seen_ms`, `effective_depth`, `stats`, `replay_suppressed`, `replay_suppressed_total`, `consecutive_decrypt_failures`, `nostr_traversal.last_observed_skew_ms`, `noise`, `mmp.*`; `peers[].paths[]`: `last_rtt_ms`, `min_rtt_ms`, `rtt_samples`, `etx`, `score` |
+| `links` | `show_links` | `links[].stats` |
+| `sessions` | `show_sessions` | `sessions[]`: `last_activity_ms`, `stats`, `coords_warmup_remaining`, `mmp.*` |
+| `connections` | `show_connections` | `connections[].idle_ms` |
+| `transports` | `show_transports` | `transports[]`: `stats`, `interface.since_secs` |
+| `mmp` | `show_mmp` | `peers[].link_layer` and `sessions[].session_layer`: every measurement, counter and trend, but not `spin_bit_role` or `path_mtu` |
+| `tree` | `show_tree` | `stats` |
+| `bloom` | `show_bloom` | `stats` |
+| `cache` | `show_cache` | `avg_age_ms`, `entries[].age_ms`, `entries[].last_used_ms` |
+| `routing` | `show_routing` | `recent_requests`, `pending_lookups[].age_ms`, `forwarding`, `discovery`, `lookup`, `error_signals`, `congestion` |
+| `identity_cache` | `show_identity_cache` | `entries[]`: `last_seen_ms`, `age_ms` |
+| `acl` | `show_acl` | none |
+| `metrics` | `show_metrics` | all of it: every family is counters |
+| `stats_peers` | `show_stats_peers` | `peers[]`: `first_seen_secs_ago`, `last_contact_secs_ago` |
+| `native_flows` | `show_native_flows` | `flows[].age_ms`, `stats` |
+
+#### Selecting fields
+
+A member of `topics` may instead select fields of its topic:
+
+```json
+{"command": "subscribe", "params": {"topics": [
+  "links",
+  {"topic": "status", "fields": ["state", "peer_count"]},
+  {"topic": "peers", "fields": ["peers[].npub", "peers[].connectivity"]}
+]}}
+```
+
+A field is a top-level key of the topic's `data`, or `list[].key` for a
+key of every row of a list of objects (`peers[].npub`). Nothing deeper is
+selectable.
+
+- **Checked.** The top-level keys and lists are fixed per topic. A field
+  the topic does not have is refused before the stream starts.
+- **Not checked.** The keys of a row, since a row carries some keys only
+  when they are set. One no row has selects nothing.
+- `"fields": null` is the whole topic, as its plain name is. A list named
+  whole and by `list[].key` is sent whole.
+
+With fields selected, each update for the topic carries only those keys
+(and of a list, each row with only the keys named). A change in any of
+them is sent, volatile or not: a client that wants a counter's every
+change selects it.
 
 A request the daemon refuses is answered with one error response and the
 connection closes, as for any other command. That covers a missing or
-empty `topics`, an unknown or repeated topic, a bound not met, a 17th
-stream while 16 are open, and a node that is shutting down.
+empty `topics`, an unknown or repeated topic, an unknown, repeated or
+malformed field, a bound not met, a 17th stream while 16 are open, and a
+node that is shutting down.
 
 #### Stream
 
 An accepted request is answered with one `ok` response naming what was
-granted, and then events, one JSON object per line:
+granted, each topic as it was named, and then events, one JSON object per
+line:
 
 ```json
-{"status":"ok","data":{"topics":["status","peers"],"interval_ms":1000,"heartbeat_ms":15000}}
-{"event":"update","seq":1,"topic":"status","data":{"version":"…","state":"running",…}}
-{"event":"update","seq":2,"topic":"peers","data":{"peers":[…]}}
-{"event":"update","seq":3,"topic":"peers","data":{"peers":[…]}}
+{"status":"ok","data":{"topics":["links",{"topic":"status","fields":["state","peer_count"]}],"interval_ms":1000,"heartbeat_ms":15000}}
+{"event":"update","seq":1,"topic":"links","data":{"links":[…]}}
+{"event":"update","seq":2,"topic":"status","data":{"peer_count":2,"state":"running"}}
+{"event":"update","seq":3,"topic":"status","data":{"peer_count":3,"state":"running"}}
 {"event":"heartbeat","seq":4}
 {"event":"end","seq":5,"reason":"node shutting down"}
 ```
@@ -349,16 +385,17 @@ granted, and then events, one JSON object per line:
 | `event` | all | `update`, `heartbeat` or `end`. |
 | `seq` | all | 1 on the first event, one more on each event after it. |
 | `topic` | `update` | The topic the update is for. |
-| `data` | `update` | The topic's state: exactly the `data` its query answers. |
+| `data` | `update` | The topic's state: the `data` its query answers, or the fields selected of it. |
 | `reason` | `end` | Why the stream ended. |
 
 - **First updates.** The stream opens with one `update` per topic, in the
   order the topics were named.
-- **Updates.** Every `interval_ms` each topic is rendered again and sent
-  only if its `data` differs from the last `data` sent for it. A topic is
-  sent at most once per interval. Several changes within one interval
-  arrive as one update carrying the latest state; the states between are
-  not sent.
+- **Updates.** Each time the daemon publishes its snapshots (once a
+  second), the topics are rendered again. A topic is sent if it changed
+  since it was last sent (below). After a batch of updates, the next
+  render waits until `interval_ms` has passed. Several changes in that
+  time arrive as one update carrying the latest state; the states between
+  are not sent.
 - **Heartbeat.** When nothing has been sent for `heartbeat_ms`, the stream
   sends a `heartbeat`. A client that hears nothing for longer than that is
   reading a dead stream.
@@ -371,15 +408,36 @@ command; that does not end the stream. Closing the connection does, at
 the next event the daemon tries to send, at the latest after
 `heartbeat_ms`.
 
+#### What counts as a change
+
+Some fields change on their own: uptime, ages, traffic counters, rates
+and round trip measurements. These are a topic's volatile fields (the
+table above).
+
+- **No fields selected.** The topic is compared without its volatile
+  fields, so a change in them alone sends nothing. A `status` stream of a
+  node whose state holds still sends only heartbeats. An update that is
+  sent carries the whole `data`, volatile fields included, as they are by
+  then.
+- **Fields selected.** Exactly the selected fields are compared.
+
+`metrics` is all counters, so with no fields selected it sends its first
+update and then only heartbeats. Select the families to follow.
+
 #### Freshness
 
 The topics are rendered from the snapshots the daemon publishes once a
-second, as the queries are, never on the daemon's main loop. A topic's
-state is therefore as of the last tick, and an update reaches the client
-within one `interval_ms` of the tick that published it. The counters read
-live (`metrics`, the counters in `transports`, and the forwarding counters
-in `status`) change between ticks. `status` carries `uptime_secs`, so a
-`status` stream sends an update about once a second.
+second, as the queries are, never on the daemon's main loop. After
+publishing, the daemon wakes the streams, and each renders in its own
+task. A stream renders nothing between publishes, and publishing costs
+the daemon nothing per stream beyond the wake.
+
+A topic's state is therefore as of the last tick. An update reaches the
+client right after the tick that published it, unless the stream sent a
+batch within the last `interval_ms`. The counters read live (`metrics`,
+the counters in `transports`, and the forwarding counters in `status` and
+`routing`) are read at that render too, so a selected counter is seen
+once a second.
 
 #### Slow clients and limits
 

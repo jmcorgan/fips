@@ -22,9 +22,11 @@ over an mpsc channel (`ControlMessage`) to the node's rx loop
 the mutating commands and the few reads that need live node state.
 
 `subscribe` is the one command that keeps its connection open: the
-connection's task renders the chosen topics from the same snapshots, each
-interval, and writes the ones that changed (`subscribe.rs`). It never
-reaches the rx loop. Its stream ends when the rx loop's end of the
+connection's task renders the chosen topics from the same snapshots each
+time the tick has published them, and writes the ones that changed
+(`subscribe.rs`). The tick signals a publish by bumping a generation count
+on a `tokio::sync::watch` channel the read handle carries; a stream waits
+on it and runs no timer of its own. It never reaches the rx loop. Its stream ends when the rx loop's end of the
 `ControlMessage` channel closes, which happens when the loop returns.
 
 The node publishes the snapshots from its periodic tick
@@ -77,10 +79,14 @@ and the native datagram API (`../native/`) reuses `Request` and
   commands `path_show`, `path_pin` and `path_unpin`. `path_show` is a read
   that needs the path machines at the instant of the request, which no
   snapshot carries. An unknown command is answered `unknown command: <name>`.
-- `subscribe.rs`: the `subscribe` stream. `Subscription::parse` checks
-  the topics and bounds; `stream` sends every topic once, then each topic
-  whose rendered `data` changed, at most once per interval, a heartbeat
-  after a silence, and `end` at shutdown. It holds no queue: a write not
+- `subscribe.rs`: the `subscribe` stream. `TOPICS` names each topic's
+  top-level keys, its lists of objects, and its volatile fields (uptime,
+  ages, counters, rates and round trips). `Subscription::parse` checks the
+  topics, the fields a client selects and the bounds; `stream` sends every
+  topic once, then, after each publish, each topic whose compared data
+  changed (the selected fields, or the data without its volatile fields),
+  no sooner than the interval after the last render that sent, a
+  heartbeat after a silence, and `end` at shutdown. It holds no queue: a write not
   taken within 5 seconds ends the stream. `Subscribers` caps the streams
   one socket serves at 16.
 - `probe.rs`: the JSON projection of a probe report, plain serde structs

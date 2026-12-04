@@ -23,7 +23,10 @@
 //! trip out to the rx_loop and back, not the cost of publishing. The
 //! `publish_routing_snapshot` and `publish_entities_snapshot` doc comments on
 //! `Node` carry the reasoning for the two projections that need coherent
-//! `&Node` access across subsystems.
+//! `&Node` access across subsystems. Once all four are stored, the tick bumps
+//! a generation count on a `watch` channel whose receiver the handle carries
+//! (`published`), so a `subscribe` stream renders after a publish instead of
+//! polling.
 //!
 //! A projection is a point-in-time copy, not a live view. The entity tables in
 //! particular are mutated on the packet path between ticks, so a reader sees
@@ -71,6 +74,9 @@ pub(crate) struct ControlReadHandle {
     /// Native datagram API read view (flows / listeners), published
     /// from the tick because the registry is the rx_loop's alone.
     native: Arc<ArcSwap<NativeSnapshot>>,
+    /// A generation count the tick bumps after it has published all four
+    /// cells, which `subscribe` streams wait on before they render.
+    published: tokio::sync::watch::Receiver<u64>,
 }
 
 impl ControlReadHandle {
@@ -85,6 +91,7 @@ impl ControlReadHandle {
         routing: Arc<ArcSwap<RoutingSnapshot>>,
         entities: Arc<ArcSwap<EntitySnapshot>>,
         native: Arc<ArcSwap<NativeSnapshot>>,
+        published: tokio::sync::watch::Receiver<u64>,
     ) -> Self {
         Self {
             context,
@@ -93,7 +100,15 @@ impl ControlReadHandle {
             routing,
             entities,
             native,
+            published,
         }
+    }
+
+    /// A receiver that sees a change each time the tick has published the
+    /// snapshot cells. A `subscribe` stream waits on it, so it renders only
+    /// when there is something new to read.
+    pub(crate) fn published(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.published.clone()
     }
 
     /// Borrow the effectively-immutable node context.

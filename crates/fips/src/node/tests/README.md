@@ -83,7 +83,8 @@ it holds the node to. In outline:
   the outbound admission gate, the app-owned BLE radio seam, crypto worker
   liveness),
   `control.rs` (the control API's `connect` and `disconnect`, and a
-  `subscribe` stream of `peers` receiving a peer the node gains),
+  `subscribe` stream of `peers` receiving a peer the node gains when its
+  tick publishes it, and rendering nothing before),
   `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the

@@ -1463,12 +1463,13 @@ where
     serde_json::from_str(&line).unwrap()
 }
 
-/// A peer the node gains reaches a `subscribe` stream of `peers` at the first
-/// render after the tick publishes it, and the update's `data` is what
-/// `show_peers` answers.
+/// A peer the node gains reaches a `subscribe` stream of `peers` when the
+/// tick publishes it, and the update's `data` is what `show_peers` answers.
+/// Until the node publishes, the stream renders nothing.
 #[tokio::test]
-async fn a_subscribed_peers_stream_sends_the_peer_the_node_gains() {
+async fn a_subscribed_peers_stream_sends_the_peer_the_node_gains_when_it_publishes() {
     use crate::control::subscribe::{Subscription, render, stream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let mut node = make_node();
     let handle = node.control_read_handle();
@@ -1476,11 +1477,18 @@ async fn a_subscribed_peers_stream_sends_the_peer_the_node_gains() {
     let subscription = Subscription::parse(Some(&params)).unwrap();
     let (client, mut server) = tokio::io::duplex(64 * 1024);
     let rendered = handle.clone();
+    let renders = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = renders.clone();
+    let published = handle.published();
     let task = tokio::spawn(async move {
         stream(
             &mut server,
             &subscription,
-            move |topic| render(&rendered, topic),
+            move |topic| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                render(&rendered, topic)
+            },
+            published,
             std::future::pending(),
         )
         .await
@@ -1491,9 +1499,15 @@ async fn a_subscribed_peers_stream_sends_the_peer_the_node_gains() {
     assert_eq!(first["topic"], "peers");
     assert_eq!(first["data"]["peers"], serde_json::json!([]));
 
+    // A peer the node has not published yet is not rendered, however long
+    // the stream waits: it renders on a publish, not on a timer.
     let addr = insert_peer_last_seen_at(&mut node, 1, Node::now_ms());
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 1);
+
     node.record_stats_history();
     let update = next_event(&mut lines).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
     assert_eq!(update["seq"], 2);
     assert_eq!(update["topic"], "peers");
     assert_eq!(
