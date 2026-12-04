@@ -52,7 +52,7 @@
 
 use super::super::roam_redial::{STEP_MS, tick};
 use super::super::spanning_tree::{
-    LOOPBACK_REGISTRY, TestNode, cleanup_nodes, make_test_node_with_config,
+    LOOPBACK_REGISTRY, TestNode, cleanup_nodes, node_as, ordered_ids,
 };
 use super::super::*;
 use super::audit::assert_coherent;
@@ -137,13 +137,9 @@ impl Device {
     /// everything sent was handed over.
     async fn new(on: bool, c_smaller: bool) -> Device {
         crate::time::freeze();
-        let s = make_test_node_with_config(with_path(Config::new(), on), 1280).await;
-        let c = loop {
-            let c = make_test_node_with_config(with_path(Config::new(), on), 1280).await;
-            if (c.node.node_addr() < s.node.node_addr()) == c_smaller {
-                break c;
-            }
-        };
+        let (c_id, s_id) = ordered_ids(c_smaller, Identity::generate);
+        let s = node_as(s_id, with_path(Config::new(), on), 1280).await;
+        let c = node_as(c_id, with_path(Config::new(), on), 1280).await;
         let mut nodes = vec![c, s];
         let t1 = nodes[C].transport_id;
         let t2 = TransportId::new(2);

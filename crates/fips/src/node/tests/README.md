@@ -54,7 +54,9 @@ and `reloadable.rs` (from `../reloadable.rs`).
   helpers for connected UDP sockets and encrypt pools with a dead worker.
 - `spanning_tree.rs`: besides its own tree convergence tests, the
   multi-node harness the other files import: `TestNode`,
-  `make_test_node` and its MTU and config forms, the shared
+  `make_test_node` and its MTU and config forms, `node_as` (a test node
+  with a given identity), `ordered_ids` (two identities in a requested
+  node-address order, without redrawing), the shared
   `LOOPBACK_REGISTRY`, `initiate_handshake` and `dial_at`,
   `process_available_packets` and `drain_all_packets`, loopback taps,
   delays, aliases and silenced links, `restarted_node`, `run_tree_test`,
