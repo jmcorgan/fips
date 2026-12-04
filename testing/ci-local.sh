@@ -618,6 +618,8 @@ GUARDS=(
     "run_cilanes ci-lanes"
     "run_paritytest ci-parity-test"
     "run_fwtable fw-table"
+    "run_fmt fmt"
+    "run_node_context node-context-guard"
 )
 # One self-test is not a guard: veth-host runs with the chaos suites (in their
 # integration lane, lane_L4), since it tests only the harness of the suites it
@@ -674,7 +676,7 @@ print_plan() {
     for g in "${GUARDS[@]}"; do echo "${g#* }"; done
     echo nft-syntax
     deb_early && echo deb-build
-    printf '%s\n' fmt clippy clippy-default-features nostr-ban \
+    printf '%s\n' clippy clippy-default-features nostr-ban \
         core-fence-lib core-fence core-fence-slow core-doc member-check
     [[ "$BAREMETAL" == true ]] && echo core-baremetal
     if [[ "$CROSS_CHECK" == true ]]; then
@@ -682,7 +684,7 @@ print_plan() {
             echo "cross-check-$t"
         done
     fi
-    printf '%s\n' build-profiling node-context-guard unit-tests core-fence-tests
+    printf '%s\n' build-profiling unit-tests core-fence-tests
     [[ "$SLOW_TESTS" == true ]] && echo "# core-fence-tests runs with fips-core's slow-tests feature"
     echo known-defect
     [[ "$MUTATIONS" == true ]] && echo mutations
@@ -1241,14 +1243,6 @@ run_build() {
     fi
     BUILD_GATE=0
 
-    info "cargo fmt --check"
-    if cargo fmt --check 2>&1; then
-        record "fmt" 0
-    else
-        record "fmt" 1
-        return 1
-    fi
-
     info "cargo clippy --all-targets --all-features -- -D warnings"
     if cargo clippy --all-targets --all-features -- -D warnings 2>&1; then
         record "clippy" 0
@@ -1377,16 +1371,6 @@ run_build() {
         record "build-profiling" 0
     else
         record "build-profiling" 1
-        return 1
-    fi
-
-    # Guard: the effectively-immutable state lives solely in NodeContext
-    # (testing/check-node-context.sh). Mirrored in ci.yml's ci-parity job.
-    info "node-context single-store guard"
-    if bash "$SCRIPT_DIR/check-node-context.sh" 2>&1; then
-        record "node-context-guard" 0
-    else
-        record "node-context-guard" 1
         return 1
     fi
 }
@@ -3602,6 +3586,28 @@ run_glibc_floor() {
     info "[glibc-floor] Checking the glibc floor check against its cases"
     bash "$SCRIPT_DIR/glibc-floor/test.sh" || rc=$?
     record "glibc-floor" "$rc"
+}
+
+# The tree is rustfmt-clean (cargo fmt --check). A guard rather than a build
+# step, so a formatting slip does not skip the lints after it. Mirrored in
+# ci.yml's fmt job.
+run_fmt() {
+    local rc=0
+    info "[fmt] cargo fmt --check"
+    cargo fmt --check 2>&1 || rc=$?
+    record "fmt" "$rc"
+    return 0
+}
+
+# The effectively-immutable state lives solely in NodeContext: the Node struct
+# re-declares none of its fields (check-node-context.sh). Mirrored in ci.yml's
+# ci-parity job.
+run_node_context() {
+    local rc=0
+    info "[node-context-guard] Checking the Node struct declares no NodeContext field"
+    bash "$SCRIPT_DIR/check-node-context.sh" 2>&1 || rc=$?
+    record "node-context-guard" "$rc"
+    return 0
 }
 
 # This script's own argument handling: an unknown option or a missing value

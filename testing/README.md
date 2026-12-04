@@ -307,7 +307,9 @@ and [`lib/ci-parity-test.sh`](lib/ci-parity-test.sh), another guard, plants
 each kind of divergence in a scratch copy to show the check fails on it.
 
 Both runners also run the static guards (`run_guards` here, the `ci-parity`
-job on GitHub). One of them,
+job on GitHub). Locally they include `cargo fmt --check` (`fmt`, GitHub's
+`fmt` job), so a formatting slip reds the run without skipping the lints
+after it. One of them,
 [check-nostr-machine.py](check-nostr-machine.py), holds the Nostr machine
 (`crates/fips/src/nostr/machine/`) to its fence: no `std`, `tokio`, `tracing` or
 `nostr_sdk` path and nothing in fips-mesh outside the module. Its
@@ -340,7 +342,7 @@ what it cannot see.
 | `check-chaos-schedule.py` | A chaos scenario's seeded draws do not change with Python's string hash seed. | `sim-schedule` |
 | `check-package-versions.sh` | The package workflows' version steps, run from their own text, give a release candidate a `~` version that dpkg and opkg sort below the release. | `package-versions` |
 | `check-node-test-groups.py` | The one-at-a-time nextest groups in `.config/nextest.toml` hold every node test module that opens a real socket and every test that takes `lock_large_network_test()`. Its fixtures, which run first, and its exemptions are in [`node-test-groups/`](node-test-groups/). | `node-test-groups` |
-| `check-node-context.sh` | The `Node` struct in `crates/fips/src/node/mod.rs` re-declares no field `NodeContext` holds. Local CI runs it in the build stage. | `node-context-guard` |
+| `check-node-context.sh` | The `Node` struct in `crates/fips/src/node/mod.rs` re-declares no field `NodeContext` holds. | `node-context-guard` |
 
 Two more checks have fixture directories whose cases run as guards on
 both runners. [`check-nextest-flaky.sh`](check-nextest-flaky.sh) reads

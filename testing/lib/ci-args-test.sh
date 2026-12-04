@@ -279,8 +279,8 @@ check "--tier 2 --plan: agreement-break comes after the chaos scenarios" \
     "$(invoke --tier 2 --plan; a=$(grep -nx agreement-break <<<"$OUT" | cut -d: -f1); c=$(grep -n '^chaos-' <<<"$OUT" | tail -n 1 | cut -d: -f1); [ -n "$a" ] && [ -n "$c" ] && [ "$a" -gt "$c" ] && echo 0 || echo 1)"
 # The .deb is the release build at tier 2, so it comes first in the build
 # stage, before the lints.
-check "--tier 2 --plan: deb-build comes before fmt" \
-    "$(invoke --tier 2 --plan; d=$(grep -nx deb-build <<<"$OUT" | cut -d: -f1); f=$(grep -nx fmt <<<"$OUT" | cut -d: -f1); [ -n "$d" ] && [ -n "$f" ] && [ "$d" -lt "$f" ] && echo 0 || echo 1)"
+check "--tier 2 --plan: deb-build comes before clippy" \
+    "$(invoke --tier 2 --plan; d=$(grep -nx deb-build <<<"$OUT" | cut -d: -f1); f=$(grep -nx clippy <<<"$OUT" | cut -d: -f1); [ -n "$d" ] && [ -n "$f" ] && [ "$d" -lt "$f" ] && echo 0 || echo 1)"
 expect_plan "--tier 3 --plan" \
     "mutations musl-tests chaos-tcp-mesh root-explorers mutations-explorers chaos-batch3-tcp-mesh chaos-maelstrom chaos-maelstrom-sparse chaos-dead-grace-long" \
     "tor-socks5 core-explorers" \
