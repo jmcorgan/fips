@@ -1284,7 +1284,13 @@ mod tests {
         // Gone before the command: the write is what fails, and a write to a
         // socket whose far end has closed is `EPIPE`. It is an error here
         // rather than a signal because the command is sent with `MSG_NOSIGNAL`.
+        //
+        // The daemon end is shut down, not only dropped: libtest's other test
+        // threads fork, and a child holds a copy of this end until it execs,
+        // so a drop alone may leave the socket open. Shutdown ends the socket
+        // for every copy of the descriptor.
         let (daemon, client) = UnixStream::pair().unwrap();
+        daemon.shutdown(std::net::Shutdown::Both).unwrap();
         drop(daemon);
         let error = FipsListener::hold(Wire::new(client), 4242).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(libc::EPIPE));
@@ -1295,6 +1301,8 @@ mod tests {
         let (daemon, client) = UnixStream::pair().unwrap();
         let worker = thread::spawn(move || {
             read_line(&daemon);
+            // Shut down before the drop for the same reason as above.
+            daemon.shutdown(std::net::Shutdown::Both).unwrap();
             drop(daemon);
         });
         let error = FipsListener::hold(Wire::new(client), 4242).unwrap_err();
@@ -1534,7 +1542,14 @@ mod tests {
         // SAFETY: as above, and the pointer and length describe the literal.
         let sent = unsafe { libc::send(daemon.as_raw_fd(), b"after".as_ptr().cast(), 5, 0) };
         assert_eq!(sent, 5, "{}", io::Error::last_os_error());
-        drop(daemon);
+        // Shut down, then dropped at the end of the statement, so `POLLHUP` is
+        // latched before the reads below, which is the case this test exists
+        // for. A drop alone leaves it unlatched while a child forked by another
+        // test thread still holds a copy of this half, and the test then passes
+        // without reaching it.
+        UnixStream::from(daemon)
+            .shutdown(std::net::Shutdown::Both)
+            .unwrap();
 
         let addr = FipsAddr::new(codec::pton(PEER).unwrap(), 4242);
         let stream = FipsStream {
