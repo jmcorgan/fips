@@ -271,10 +271,11 @@ Connection retry with exponential backoff.
 | `node.retry.base_interval_secs` | u64 | `5` | Base backoff interval |
 | `node.retry.max_backoff_secs` | u64 | `300` | Cap on exponential backoff (5 minutes) |
 
-Retries are counted in dial rounds. A round dials all of a peer's addresses
-together, including endpoints from its Nostr advert, and counts as one failed
-attempt once every one of them has failed, however many addresses the peer
-has. The retry limit and the backoff both advance once per round.
+Retries are counted in dial rounds. A round dials up to four of a peer's
+addresses at once, including endpoints from its Nostr advert (an address
+that fails to start does not use up one of the four), and counts as one
+failed attempt once every dial it started has failed, however many addresses
+the peer has. The retry limit and the backoff both advance once per round.
 
 `max_retries` bounds the retry rounds of a configured peer whose
 `auto_reconnect` is false, including before its first connection: a peer

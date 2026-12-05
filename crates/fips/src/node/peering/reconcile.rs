@@ -878,10 +878,11 @@ impl PeeringReconciler {
     /// retry.rs:58). Byte-identical retry_count/backoff math. No-op when the gate
     /// is `Suspended` (drain trap).
     ///
-    /// NOTE: today's `schedule_retry` also returns early if the peer is already
-    /// connected (`self.peers.contains_key`). The reflex takes no [`Observed`]
-    /// (the reflex signature is `(addr, now, policy, gate)`), so that
-    /// connected-guard is the driver's responsibility at the call site.
+    /// The reflex takes no [`Observed`] (its signature is
+    /// `(addr, now, policy, gate)`), so it cannot see whether the peer is
+    /// already connected. The driver drops the event for a connected peer
+    /// before it calls the reflex, in `Node::note_dial_failure`, which both
+    /// `Node::note_handshake_timeout` and `Node::note_leg_timeout` go through.
     ///
     /// Each call counts one failed dial round. The driver calls it once per
     /// round, when the last leg toward the peer has failed, not once per leg.
