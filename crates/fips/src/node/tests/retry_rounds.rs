@@ -8,9 +8,11 @@
 //! once per round.
 //!
 //! Each test runs a node with a real UDP transport on loopback and a
-//! configured peer whose addresses are bound UDP sockets that never answer.
-//! It drives the node's own path: the start-up dial, the handshake-timeout
-//! reap of every leg, then the retry-dial tick, as the receive loop runs them.
+//! configured peer whose addresses never answer: bound UDP sockets that stay
+//! silent, or addresses whose msg1 send fails. It drives the node's own path:
+//! the start-up dial, the reap of every leg, by the settlement core at its
+//! handshake timeout or by the stale-connection sweep once it failed, then
+//! the retry-dial tick, as the receive loop runs them.
 
 use super::*;
 use crate::config::{ConnectPolicy, PeerAddress, PeerConfig, UdpConfig};
@@ -49,6 +51,13 @@ async fn node_with_silent_peer(
     let tcp = (0..unroutable)
         .map(|i| PeerAddress::with_priority("tcp", format!("192.0.2.{}:2121", i + 1), 2));
 
+    let (node, addr) = node_with_peer(udp.chain(tcp).collect(), auto_reconnect).await;
+    (node, addr, sockets)
+}
+
+/// A node with a running loopback UDP transport, published as running, with
+/// one configured peer at `addresses`.
+async fn node_with_peer(addresses: Vec<PeerAddress>, auto_reconnect: bool) -> (Node, NodeAddr) {
     let npub = Identity::generate().npub();
     let addr = *PeerIdentity::from_npub(&npub).unwrap().node_addr();
     let mut config = Config::new();
@@ -58,7 +67,7 @@ async fn node_with_silent_peer(
     config.peers.push(PeerConfig {
         npub,
         alias: None,
-        addresses: udp.chain(tcp).collect(),
+        addresses,
         connect_policy: ConnectPolicy::AutoConnect,
         auto_reconnect,
         via_nostr: false,
@@ -81,7 +90,7 @@ async fn node_with_silent_peer(
     node.transports
         .insert(TransportId::new(1), TransportHandle::Udp(transport));
     node.supervisor.state = NodeState::Running;
-    (node, addr, sockets)
+    (node, addr)
 }
 
 /// The outbound handshake legs in flight toward `peer`.
@@ -242,4 +251,49 @@ async fn a_multi_address_peer_with_auto_reconnect_backs_off_once_per_round() {
         rounds, expected,
         "every cycle redials both addresses and the count rises by one per round"
     );
+}
+
+/// Legs the stale-connection sweep reaps as failed, rather than the
+/// settlement core as timed out, count once per round too: each reports with
+/// its link while its handshake entry is still registered, so neither the
+/// other leg nor its own holds the round open past the last of them.
+///
+/// The peer's two addresses are the limited broadcast address, which a
+/// socket bound to loopback cannot send to, so each leg's msg1 send fails at
+/// once and marks the leg failed; the sweep's next pass reaps both.
+#[tokio::test]
+async fn failed_legs_reaped_by_the_stale_sweep_count_once_per_round() {
+    let addresses = (2121..=2122)
+        .map(|port| PeerAddress::with_priority("udp", format!("255.255.255.255:{port}"), 1))
+        .collect();
+    let (mut node, peer) = node_with_peer(addresses, false).await;
+    node.initiate_peer_connections().await;
+    let failed = node
+        .handshakes
+        .values()
+        .filter(|entry| {
+            entry.is_failed()
+                && entry
+                    .conn_expected_identity()
+                    .is_some_and(|id| id.node_addr() == &peer)
+        })
+        .count();
+    assert_eq!(
+        (legs_toward(&node, &peer), failed, scheduled(&node, &peer)),
+        (2, 2, None),
+        "the start-up dial puts a leg on each address, each leg's msg1 send \
+         fails, and nothing is counted yet; (legs, failed legs, retry count)"
+    );
+
+    node.check_timeouts().await;
+
+    assert_eq!(
+        (legs_toward(&node, &peer), scheduled(&node, &peer)),
+        (0, Some(1)),
+        "the sweep reaps both failed legs and counts the round once; \
+         (legs left, retry count scheduled)"
+    );
+    for transport in node.transports.values_mut() {
+        transport.stop().await.ok();
+    }
 }
