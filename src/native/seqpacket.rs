@@ -675,6 +675,11 @@ mod tests {
         let sent = unsafe { libc::send(theirs.as_raw_fd(), std::ptr::null(), 0, 0) };
         assert_eq!(sent, 0, "{}", io::Error::last_os_error());
         theirs.write_all(b"after").unwrap();
+        // Shut down before the drop so `POLLHUP` is latched before the reads
+        // below, which is the case this test exists for. A drop alone leaves
+        // it unlatched while a child forked by another test thread still holds
+        // a copy of this half, and the test then passes without reaching it.
+        theirs.shutdown(std::net::Shutdown::Both).unwrap();
         drop(theirs);
 
         let mut buf = [0u8; 64];
@@ -709,6 +714,11 @@ mod tests {
         // SAFETY: the descriptor is open and owned by `theirs`.
         let sent = unsafe { libc::send(theirs.as_raw_fd(), std::ptr::null(), 0, 0) };
         assert_eq!(sent, 0, "{}", io::Error::last_os_error());
+        // Shut down, not only dropped: libtest's other test threads fork, and a
+        // child holds a copy of this half until it execs, so a drop alone may
+        // leave the socket open and `POLLHUP` unlatched when the read below
+        // runs. Shutdown ends the socket for every copy of the descriptor.
+        theirs.shutdown(std::net::Shutdown::Both).unwrap();
         drop(theirs);
 
         let mut buf = [0u8; 64];
