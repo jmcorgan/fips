@@ -3036,9 +3036,7 @@ mod tests {
         let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
         t.start_async().await.unwrap();
         // A port nothing listens on: the connect is refused.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let remote = TransportAddr::from_string(&closed.local_addr().unwrap().to_string());
-        drop(closed);
+        let remote = TransportAddr::from_string(&crate::testutil::closed_tcp_port().to_string());
 
         t.connect_async(&remote).await.unwrap();
         wait_connect_finished(&t, &remote).await;
@@ -3141,9 +3139,7 @@ mod tests {
         let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
         t.start_async().await.unwrap();
         // A port nothing listens on: the connect is refused.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let remote = TransportAddr::from_string(&closed.local_addr().unwrap().to_string());
-        drop(closed);
+        let remote = TransportAddr::from_string(&crate::testutil::closed_tcp_port().to_string());
 
         t.connect_async(&remote).await.unwrap();
         wait_connect_finished(&t, &remote).await;

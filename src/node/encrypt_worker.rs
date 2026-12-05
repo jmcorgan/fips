@@ -2416,7 +2416,6 @@ mod unix_tests {
             .expect("tokio rt");
         let closed = UdpSocket::bind("127.0.0.1:0").expect("bind closed");
         let peer = closed.local_addr().unwrap();
-        drop(closed);
         let recv = UdpSocket::bind("127.0.0.1:0").expect("bind recv");
         let good = recv.local_addr().unwrap();
         let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
@@ -2426,17 +2425,40 @@ mod unix_tests {
             owned, peer, local,
         ));
         let wildcard = open_async(&rt);
+        // Closed only now that every socket of the test is bound, so the
+        // kernel cannot hand one of them the port just freed.
+        drop(closed);
         let to_peer = |len: usize, counter: u64, stats: &Arc<UdpStats>| {
             let mut job = counted_job(&wildcard, peer, len, counter, stats);
             job.connected_socket = Some(connected.clone());
             job
         };
 
-        // One datagram to the closed port draws the ICMP port unreachable
-        // that the socket's next send reports as ECONNREFUSED.
-        let mut prime = vec![to_peer(40, 0, &Arc::new(UdpStats::new()))];
-        flush_direct_batch_sync(&mut prime).expect("priming send ok");
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // A datagram to the closed port draws the ICMP port unreachable that
+        // the socket's next send reports as ECONNREFUSED. Prime until poll
+        // shows the error pending (poll does not take it), not once: libtest
+        // runs tests as threads of one process, and a sibling test that runs
+        // a program forks a child holding a copy of every open descriptor
+        // until it execs. While a child holds the dropped port, a datagram to
+        // it draws no ICMP. A prime that fails took an error an earlier prime
+        // left after its poll gave up; the next one draws another.
+        use std::os::fd::AsRawFd;
+        let fd = connected.as_raw_fd();
+        let pending = (0..100).any(|_| {
+            let mut prime = vec![to_peer(40, 0, &Arc::new(UdpStats::new()))];
+            if flush_direct_batch_sync(&mut prime).is_err() {
+                return false;
+            }
+            let mut pfd = libc::pollfd {
+                fd,
+                events: 0,
+                revents: 0,
+            };
+            let r = unsafe { libc::poll(&mut pfd, 1, 10) };
+            assert!(r >= 0, "poll failed: {}", std::io::Error::last_os_error());
+            pfd.revents & libc::POLLERR != 0
+        });
+        assert!(pending, "precondition: the closed port refuses a datagram");
 
         const RUN: u64 = 4;
         const LEN: usize = 100;

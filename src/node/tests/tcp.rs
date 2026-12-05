@@ -432,22 +432,18 @@ async fn test_tcp_oriented_connect_success_reaches_handshake() {
 /// Connection-oriented outbound connect to a closed port fails and tears down
 /// the link.
 ///
-/// The dial targets a guaranteed-closed loopback port (bind then drop the
-/// listener). `initiate_connection` is non-blocking, so it still queues a
-/// `PendingConnect` and a `Connecting` link; `poll_pending_connects` observes the
-/// background task's `Failed` result and routes through the failure arm
-/// (`remove_link` + `note_handshake_timeout`). The observable is the removed link
-/// and the absent `pending_outbound` entry — the failure path never reaches
-/// `start_handshake`.
+/// The dial targets a closed loopback port (`closed_tcp_port`, which says why
+/// the port does not come from a dropped listener). `initiate_connection` is
+/// non-blocking, so it still queues a `PendingConnect` and a `Connecting` link;
+/// `poll_pending_connects` observes the background task's `Failed` result and
+/// routes through the failure arm (`remove_link` + `note_handshake_timeout`).
+/// The observable is the removed link and the absent `pending_outbound` entry —
+/// the failure path never reaches `start_handshake`.
 #[tokio::test]
 async fn test_tcp_oriented_connect_failure_tears_down_link() {
     let mut nodes = vec![make_test_node_tcp().await];
 
-    // A guaranteed-closed loopback port: bind to grab a port, then drop it.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed_addr = closed.local_addr().unwrap();
-    drop(closed);
-    let target_addr = TransportAddr::from_string(&closed_addr.to_string());
+    let target_addr = TransportAddr::from_string(&crate::testutil::closed_tcp_port().to_string());
     let target_identity = make_peer_identity();
     let transport_id = nodes[0].transport_id;
 
