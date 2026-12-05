@@ -89,6 +89,8 @@ mod restart_dial;
 // replayed msg1 cannot reach. testing/left-off-next.txt lists its tests.
 #[cfg(any())]
 mod restart_replay;
+mod retry_limit;
+mod retry_rounds;
 mod roam_redial;
 mod route_clock;
 mod routing;

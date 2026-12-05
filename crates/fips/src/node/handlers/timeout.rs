@@ -95,8 +95,11 @@ impl Node {
             } else {
                 retry
             };
+            // The handshake entry is still registered until the cleanup
+            // below, so the leg passes its link and does not hold its own
+            // dial round open.
             if let Some(peer) = retry {
-                self.note_handshake_timeout(peer, peering_now);
+                self.note_leg_timeout(peer, link, peering_now);
             }
             // Log before cleanup (needs live connection state). The
             // failure signal is now read from the handshake entry; the
@@ -368,7 +371,7 @@ impl Node {
             };
             if reap {
                 if let Some(peer) = retry_peer {
-                    self.note_handshake_timeout(peer, Self::peering_now());
+                    self.note_leg_timeout(peer, link, Self::peering_now());
                 }
                 let candidate = retry_peer.and_then(|peer| self.dial_candidate(link, peer));
                 debug!(link_id = %link, "Handshake connection timed out");

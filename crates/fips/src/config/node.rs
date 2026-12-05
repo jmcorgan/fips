@@ -186,7 +186,14 @@ impl RateLimitConfig {
 /// Retry/backoff configuration (`node.retry.*`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetryConfig {
-    /// Max connection retry attempts (`node.retry.max_retries`).
+    /// Max retry rounds of a configured peer with `auto_reconnect` off,
+    /// including before its first connection (`node.retry.max_retries`). A
+    /// round dials all of the peer's addresses and counts once, however many
+    /// it has; the backoff also advances once per round. A peer with
+    /// `auto_reconnect` on retries without limit while this is above 0. With
+    /// `0` a failed dial schedules no retry for any peer, but a peer with
+    /// `auto_reconnect` on that is removed as link-dead is still redialed
+    /// until it connects, about once per handshake timeout, without backoff.
     #[serde(default = "RetryConfig::default_max_retries")]
     pub max_retries: u32,
     /// Base backoff interval in seconds (`node.retry.base_interval_secs`).

@@ -889,13 +889,17 @@ impl PeeringReconciler {
     /// its `retry_count` bumped and its next attempt scheduled after the
     /// backoff; an entry that is not a reconnect is dropped once the count
     /// passes `retry_max_retries`. The first failure of an auto-connect peer
-    /// starts a reconnect entry at a count of 1. No-op when the gate is
-    /// `Suspended` (drain trap) or `retry_max_retries` is 0.
+    /// starts an entry at a count of 1, a reconnect entry when the peer keeps
+    /// `auto_reconnect`. No-op when the gate is `Suspended` (drain trap) or
+    /// `retry_max_retries` is 0.
     ///
     /// The reflex takes no [`Observed`] (its signature is
     /// `(addr, now, policy, gate)`), so it cannot see whether the peer is
     /// already connected. The driver applies that connected-guard before it
     /// calls the reflex (`Node::note_handshake_timeout` in driver.rs).
+    ///
+    /// Each call counts one failed dial round. The driver calls it once per
+    /// round, when the last leg toward the peer has failed, not once per leg.
     pub(crate) fn on_handshake_timeout(
         &mut self,
         addr: NodeAddr,
@@ -940,9 +944,13 @@ impl PeeringReconciler {
         else {
             return Vec::new();
         };
+        // A peer that keeps auto_reconnect (the default) retries without limit
+        // from its first failure; one that opted out is held to max_retries,
+        // so a peer that never connects is given up.
+        let reconnect = peer_config.auto_reconnect;
         let mut state = RetryState::new(peer_config);
         state.retry_count = 1;
-        state.reconnect = true;
+        state.reconnect = reconnect;
         let delay = backoff_ms(state.retry_count, base, cap);
         state.retry_after = Some(deadline(now, Duration::from_millis(delay)));
         self.retry_pending.insert(addr, state);
@@ -1602,9 +1610,8 @@ mod tests {
         let (_, addr, npub) = mk_peer();
         let mut policy = base_policy();
         policy.retry_max_retries = 3;
-        // A one-shot (non-reconnect) peer: schedule_retry seeds reconnect=true on
-        // first entry, so use on_handshake_timeout repeatedly on a non-reconnect
-        // seed to exercise the give-up path.
+        // Seed an entry already at the limit to exercise the give-up path on its
+        // own; the path from a first failure is covered in tests/reconcile.rs.
         policy.auto_connect_peers = vec![auto_peer(&npub)];
 
         let mut r = PeeringReconciler::default();
