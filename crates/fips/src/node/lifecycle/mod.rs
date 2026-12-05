@@ -112,7 +112,9 @@ impl Node {
     /// new list gives it. One that has gone quiet past the heartbeat interval
     /// is dialled on its candidates, addresses other than its current one
     /// first, in parallel with the link it holds. The new addresses are kept
-    /// for the reconnect after a link loss.
+    /// for the reconnect after a link loss. A kept peer with a retry pending
+    /// is retried under its new `auto_reconnect`: without limit when true, up
+    /// to `node.retry.max_retries` when false.
     ///
     /// Peer aliases follow the new list: `.fips` names, display names and
     /// peer ACL entries written as an alias are rebuilt from it, with the
@@ -193,6 +195,10 @@ impl Node {
                 if let Some(state) = self.peering.reconciler.retry_pending.get_mut(node_addr) {
                     state.peer_config = new_peer.clone();
                     state.source = Provenance::Held;
+                    // The retry limit follows the new auto_reconnect, so a
+                    // pending retry neither stays bounded after the peer
+                    // opts in nor stays unlimited after it opts out.
+                    state.reconnect = new_peer.auto_reconnect;
                     state.retry_after = Some(Self::peering_now());
                 }
                 if let Ok(identity) = PeerIdentity::from_npub(&new_peer.npub) {

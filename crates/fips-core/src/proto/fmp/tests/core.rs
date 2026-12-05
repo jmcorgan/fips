@@ -34,7 +34,9 @@ fn outbound_stale_with_identity_schedules_retry_then_tears_down() {
     let actions = fmp.poll_timeouts(vec![stale_snapshot(link, true, Some(peer))]);
     assert_eq!(actions.len(), 2);
     // Retry is scheduled before teardown, matching the pre-refactor order.
-    assert!(matches!(actions[0], ConnAction::ScheduleRetry { peer: p } if p == peer));
+    assert!(
+        matches!(actions[0], ConnAction::ScheduleRetry { peer: p, link: l } if p == peer && l == link)
+    );
     assert!(matches!(actions[1], ConnAction::Teardown { link: l } if l == link));
 }
 

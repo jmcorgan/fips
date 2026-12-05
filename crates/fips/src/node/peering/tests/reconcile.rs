@@ -1,9 +1,10 @@
-//! Claims of a node's key in the reconciler: what the layers do with
-//! [`Observed::claims_in_flight_by_peer`].
+//! Tests for the reconciler: what its layers do with claims of a node's key
+//! ([`Observed::claims_in_flight_by_peer`]), and the retry limit the
+//! handshake-timeout reflex applies from a configured peer's first failure.
 //!
 //! A dial made on a transport neighbour's claim is unproven, so the driver
 //! leaves it out of `connecting` and `in_flight_by_peer` and counts it only
-//! in `claims_in_flight_by_peer`. These tests hold the layers to that: claims
+//! in `claims_in_flight_by_peer`. The claim tests hold the layers to that: claims
 //! in flight never stop the config floor, the overlay or the LAN layer, and
 //! at the peer limit they bound further claims of a connected peer.
 
@@ -332,5 +333,55 @@ fn the_lan_layer_dials_a_candidate_while_claims_of_its_node_are_in_flight() {
             addr
         ),
         1
+    );
+}
+
+// ---- The retry limit from a configured peer's first failure ---------------
+
+/// A configured peer with `auto_reconnect: false` whose handshakes keep
+/// failing is held to `max_retries` from its first failure: the start-up
+/// dial's failure and `max_retries` retries are scheduled, and the next
+/// failure drops it. A configured peer that keeps `auto_reconnect` in the
+/// same reconciler is retried on every failure past the limit.
+#[test]
+fn a_peer_without_auto_reconnect_is_given_up_from_its_first_failure() {
+    let (_, kept, kept_npub) = peer();
+    let (_, one_shot, one_shot_npub) = peer();
+    let mut one_shot_config = configured(&one_shot_npub);
+    one_shot_config.auto_reconnect = false;
+    let policy = Policy {
+        auto_connect_peers: vec![configured(&kept_npub), one_shot_config],
+        retry_max_retries: 3,
+        ..policy()
+    };
+
+    let mut reconciler = PeeringReconciler::default();
+    let mut given_up_at = None;
+    for failure in 1..=10u32 {
+        let now = peering_at(u64::from(failure) * 1_000);
+        assert!(
+            !reconciler
+                .on_handshake_timeout(kept, now, &policy, Gate::Reconciling)
+                .is_empty(),
+            "the peer that keeps auto_reconnect is retried after failure {failure}"
+        );
+        if given_up_at.is_none()
+            && reconciler
+                .on_handshake_timeout(one_shot, now, &policy, Gate::Reconciling)
+                .is_empty()
+        {
+            given_up_at = Some(failure);
+        }
+    }
+
+    assert_eq!(
+        given_up_at,
+        Some(policy.retry_max_retries + 1),
+        "the peer without auto_reconnect is given up at the failure after max_retries retries"
+    );
+    assert!(reconciler.retry_state(&one_shot).is_none());
+    assert_eq!(
+        reconciler.retry_state(&kept).map(|state| state.retry_count),
+        Some(10)
     );
 }

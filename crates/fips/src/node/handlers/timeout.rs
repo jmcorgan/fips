@@ -84,8 +84,8 @@ impl Node {
         let stale = self.stale_connections(interval_now, timeout_ms);
         for action in self.fmp.poll_timeouts(stale) {
             match action {
-                ConnAction::ScheduleRetry { peer } => {
-                    self.note_handshake_timeout(peer, peering_now)
+                ConnAction::ScheduleRetry { peer, link } => {
+                    self.note_leg_timeout(peer, link, peering_now)
                 }
                 ConnAction::Teardown { link } => {
                     // Log before cleanup (needs live connection state): the
@@ -439,7 +439,7 @@ impl Node {
             return;
         };
         if let Some(peer) = retry {
-            self.note_handshake_timeout(peer, Self::peering_now());
+            self.note_leg_timeout(peer, link, Self::peering_now());
         }
         let candidate = retry.and_then(|peer| self.dial_candidate(link, peer));
         match (retry, self.handshakes.get(&link)) {

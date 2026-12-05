@@ -215,8 +215,8 @@ pub enum ConnAction {
     /// `pending_outbound` entry, and cleans up the link + address mapping.
     Teardown { link: LinkId },
     /// Schedule an auto-connect retry toward `peer` (`schedule_retry`) before
-    /// its failed/stale outbound connection is torn down.
-    ScheduleRetry { peer: NodeAddr },
+    /// its failed/stale outbound connection on `link` is torn down.
+    ScheduleRetry { peer: NodeAddr, link: LinkId },
 }
 
 /// Read-only view of FMP connection/peer state the lifecycle core needs.
@@ -266,7 +266,10 @@ impl Fmp {
             if snap.is_outbound
                 && let Some(peer) = snap.retry_addr
             {
-                actions.push(ConnAction::ScheduleRetry { peer });
+                actions.push(ConnAction::ScheduleRetry {
+                    peer,
+                    link: snap.link,
+                });
             }
             actions.push(ConnAction::Teardown { link: snap.link });
         }

@@ -267,13 +267,31 @@ Connection retry with exponential backoff.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `node.retry.max_retries` | u32 | `5` | Max connection retry attempts |
+| `node.retry.max_retries` | u32 | `5` | Max retry rounds of a peer with `auto_reconnect: false`, after the first dial; `0` stops the retries of a failed dial for every peer, but not reconnection after a link-dead removal |
 | `node.retry.base_interval_secs` | u64 | `5` | Base backoff interval |
 | `node.retry.max_backoff_secs` | u64 | `300` | Cap on exponential backoff (5 minutes) |
 
-Auto-reconnect (triggered by MMP link-dead removal) uses the same backoff
-parameters but bypasses `max_retries`, retrying indefinitely. See
-`peers[].auto_reconnect` below.
+Retries are counted in dial rounds. A round dials all of a peer's addresses
+together, including endpoints from its Nostr advert, and counts as one failed
+attempt once every one of them has failed, however many addresses the peer
+has. The retry limit and the backoff both advance once per round.
+
+`max_retries` bounds the retry rounds of a configured peer whose
+`auto_reconnect` is false, including before its first connection: a peer
+that never connects is dialed once at start-up, retried up to `max_retries`
+times, then given up. A peer with `auto_reconnect: true` (the default) uses
+the same backoff but is not bound by `max_retries`: while `max_retries` is
+above `0` it is retried without limit, both before its first connection and
+after an MMP link-dead removal.
+
+With `max_retries: 0` a failed dial schedules no retry for any peer,
+whatever its `auto_reconnect`, so a peer whose start-up dial fails is not
+dialed again. This does not turn off reconnection after an MMP link-dead
+removal: a peer with `auto_reconnect: true` that is removed as link-dead is
+still redialed until it connects, and with `0` those redials do not back off,
+so the peer is redialed about once per handshake timeout. Peers queued by
+open discovery are likewise redialed about once per handshake timeout until
+their queue entry expires. See `peers[].auto_reconnect` below.
 
 ### Medium-Change Detection (`node.netmon.*`)
 
@@ -1307,7 +1325,7 @@ Static peer list. Each entry defines a peer to connect to.
 | `peers[].addresses[].addr` | string | *(required)* | Transport address. UDP/TCP: `"host:port"` (IP or DNS hostname). Ethernet: `"interface/mac"` (e.g., `"eth0/aa:bb:cc:dd:ee:ff"`). BLE: `"adapter/device_address"` (e.g., `"hci0/AA:BB:CC:DD:EE:FF"`). Tor: `".onion:port"` or `"host:port"` |
 | `peers[].addresses[].priority` | u8 | `100` | Address priority (lower = preferred) |
 | `peers[].connect_policy` | string | `"auto_connect"` | Connection policy: `auto_connect`, `on_demand`, or `manual`. Note: `on_demand` and `manual` are reserved for future use; the only policy currently honored at runtime is `auto_connect`. |
-| `peers[].auto_reconnect` | bool | `true` | Automatically reconnect after MMP link-dead removal (exponential backoff, unlimited retries) |
+| `peers[].auto_reconnect` | bool | `true` | Retry this peer without limit (exponential backoff), both before its first connection and after MMP link-dead removal. With `node.retry.max_retries: 0` a failed dial schedules no retry, but a link-dead removal is still followed by redials, without backoff, until the peer connects. When `false`, a peer that never connects is given up after `node.retry.max_retries` retry rounds, and a peer removed as link-dead is not redialed |
 | `peers[].via_nostr` | bool | `false` | Append Nostr advert-derived endpoints after static addresses for this peer |
 
 **Named UDP instances.** Where several UDP transports are configured
@@ -1736,5 +1754,5 @@ peers:                               # static peer list
   #       addr: "10.0.0.2:2121"
   #       priority: 100
   #   connect_policy: auto_connect
-  #   auto_reconnect: true           # reconnect after link-dead removal
+  #   auto_reconnect: true           # retry without limit; false: give up after max_retries
 ```

@@ -88,6 +88,8 @@ mod rekey_msg2_cap;
 mod rekey_parity;
 mod restart_dial;
 mod restart_replay;
+mod retry_limit;
+mod retry_rounds;
 mod roam_gates;
 mod roam_redial;
 mod roam_rekey_unseen;

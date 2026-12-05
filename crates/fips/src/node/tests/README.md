@@ -88,7 +88,11 @@ it holds the node to. In outline:
   the outbound admission gate, the app-owned BLE radio seam, crypto worker
   liveness),
   `control.rs` (the control API's `connect` and `disconnect`),
-  `update_peers.rs`, `npub_spelling.rs`, `acl.rs`, `status.rs`,
+  `update_peers.rs`, `retry_limit.rs` (the retry limit a configured peer
+  is held to by its `auto_reconnect`, through the start-up dial and the
+  retry-dial tick), `retry_rounds.rs` (retries counted once per dial
+  round, however many addresses the round dialed), `npub_spelling.rs`,
+  `acl.rs`, `status.rs`,
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_iface.rs` (a UDP

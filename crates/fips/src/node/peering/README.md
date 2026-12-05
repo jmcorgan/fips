@@ -60,10 +60,14 @@ and the held LAN candidates (`lan`).
   under another npub. Each constant's doc says why it has its value and
   that it is not measured. Its tests are still in an inline block.
 - `driver.rs`: the `impl Node` methods at the core's edge:
-  `note_handshake_timeout` and `note_link_dead`, the two reflex wrappers
-  every peer-loss site calls (the handshake, redial, timeout, MMP,
-  dispatch and removal paths), which derive the gate from the live state
-  and drop a timeout for a peer already connected; `process_pending_retries`,
+  `note_handshake_timeout`, `note_leg_timeout` and `note_link_dead`, the
+  reflex wrappers every peer-loss site calls (the handshake, redial,
+  timeout, MMP, dispatch and removal paths), which derive the gate from the
+  live state and drop a timeout for a peer already connected. A failed dial
+  counts once per dial round: `note_leg_timeout` takes the failed leg's
+  link while it is still registered, and neither timeout wrapper counts a
+  failure while another outbound leg or pending connect toward the peer is
+  in flight; `process_pending_retries`,
   the retry-dial cadence; and `push_advert_protection` and
   `install_advert_protection`, which tell the Nostr engine which advert
   authors (configured and connected peers) survive a full advert cache;
@@ -100,7 +104,10 @@ schedule tests in `unit.rs`.
   side effect is a `PeeringAction` the driver carries out.
 - The posture is ceiling-only: the core refuses to grow and never sheds.
   `PeeringAction::Disconnect` exists but is never emitted.
-- Every peer-loss site goes through `note_handshake_timeout` or
-  `note_link_dead`, so the drain gate and the connected check are applied
-  in one place. Calling the reconciler's reflexes directly skips them.
+- Every peer-loss site goes through `note_handshake_timeout`,
+  `note_leg_timeout` or `note_link_dead`, so the drain gate, the connected
+  check and the per-round count are applied in one place. A site whose
+  failed leg is still registered when it reports passes its link to
+  `note_leg_timeout`; one that has already removed it calls
+  `note_handshake_timeout`. Calling the reconciler's reflexes directly skips them.
 - New unit tests go in `tests/`, not in a source file.

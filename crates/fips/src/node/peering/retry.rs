@@ -35,13 +35,16 @@ pub struct RetryState {
     /// The peer config to use for initiating retries.
     pub peer_config: PeerConfig,
 
-    /// Number of retries attempted so far.
+    /// Number of failed dial rounds counted so far. A round dials all of the
+    /// peer's addresses and counts once, however many legs it had.
     pub retry_count: u32,
 
     /// When the next retry should be attempted; `None` means it is due now.
     pub(crate) retry_after: Option<PeeringInstant>,
 
-    /// Whether this is an auto-reconnect (unlimited retries, ignores max_retries).
+    /// Whether this entry retries without limit, ignoring `max_retries`: set
+    /// for a configured peer that keeps `auto_reconnect`. When false the entry
+    /// is dropped once its retries pass `max_retries`.
     pub reconnect: bool,
 
     /// Optional absolute expiry for this retry entry.
