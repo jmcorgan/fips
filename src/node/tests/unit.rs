@@ -990,7 +990,7 @@ fn test_schedule_retry_creates_entry() {
     assert_eq!(state.retry_count, 1);
     assert!(
         state.reconnect,
-        "Auto-connect peers always get reconnect=true"
+        "an auto-connect peer that keeps auto_reconnect gets reconnect=true"
     );
     // Default base = 5s, 2^1 = 10s, but first retry is 2^0... let me check:
     // retry_count is set to 1, backoff_ms(5000) = 5000 * 2^1 = 10000
@@ -1086,7 +1086,8 @@ async fn test_process_pending_retries_is_budgeted_per_tick() {
     assert_eq!(node.peering.reconciler.retry_pending.len(), 20);
 }
 
-/// Test that auto-connect peers retry indefinitely (never exhaust).
+/// Test that auto-connect peers that keep auto_reconnect (the default) retry
+/// indefinitely (never exhaust).
 #[test]
 fn test_schedule_retry_auto_connect_never_exhausts() {
     let peer_identity = Identity::generate();
@@ -1127,7 +1128,7 @@ fn test_schedule_retry_auto_connect_never_exhausts() {
             .reconciler
             .retry_pending
             .contains_key(&peer_node_addr),
-        "Auto-connect peers should never exhaust retries"
+        "auto-connect peers with auto_reconnect should never exhaust retries"
     );
     assert_eq!(
         node.peering

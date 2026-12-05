@@ -575,12 +575,12 @@ impl Node {
                 PeerAction::ReportLost { peer, kind } => {
                     // The single loss token, routed to the reconciler reflex the
                     // `kind` names: an un-promoted handshake attempt takes the
-                    // connected-guarded `note_handshake_timeout` (`driver.rs:28`),
-                    // an established peer's link-death takes the unconditional
-                    // `note_link_dead` (`driver.rs:48`).
+                    // connected-guarded `note_leg_timeout`, an established
+                    // peer's link-death takes the unconditional
+                    // `note_link_dead` (both in `peering/driver.rs`).
                     match kind {
                         LostKind::HandshakeTimeout => {
-                            self.note_handshake_timeout(peer, ambient.now_ms);
+                            self.note_leg_timeout(peer, link, ambient.now_ms);
                         }
                         LostKind::LinkDead => {
                             self.note_link_dead(peer, ambient.now_ms);

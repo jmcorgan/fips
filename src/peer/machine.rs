@@ -1776,7 +1776,7 @@ impl PeerMachine {
         let mut lost = Vec::new();
         for act in Fmp::new().poll_timeouts(vec![snap]) {
             match act {
-                ConnAction::ScheduleRetry { peer } => {
+                ConnAction::ScheduleRetry { peer, .. } => {
                     // Handshake timeout on an un-promoted leg — the connected-
                     // guarded reflex. Dormant today (no `Timeout` event is
                     // dispatched until the timeout fold in C5).

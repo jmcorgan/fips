@@ -210,9 +210,17 @@ pub struct PeerConfig {
     #[serde(default)]
     pub connect_policy: ConnectPolicy,
 
-    /// Whether to automatically reconnect after link-dead removal.
-    /// When true (default), the node will retry connecting with exponential
-    /// backoff after MMP removes this peer due to liveness timeout.
+    /// Whether to keep retrying this peer without limit.
+    ///
+    /// When true (default), the node retries with exponential backoff for as
+    /// long as dials fail, both before the peer's first connection and after
+    /// MMP removes it on a liveness timeout. With `node.retry.max_retries` 0 a
+    /// failed dial schedules no retry, but a liveness-timeout removal is still
+    /// followed by redials, without backoff, until the peer connects. When
+    /// false, a peer that never connects is given up after the start-up dial
+    /// and `node.retry.max_retries` retry rounds, and a peer removed on a
+    /// liveness timeout is not redialed. A round dials all of the peer's
+    /// addresses and counts once, however many it has.
     #[serde(default = "default_auto_reconnect")]
     pub auto_reconnect: bool,
 

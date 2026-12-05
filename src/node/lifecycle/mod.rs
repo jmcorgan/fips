@@ -136,7 +136,9 @@ impl Node {
     /// address hints without tearing down an active link. If an existing peer
     /// is already connected and a new concrete candidate appears, FIPS starts
     /// an alternate handshake in parallel; promotion switches only after that
-    /// handshake authenticates.
+    /// handshake authenticates. A kept peer with a retry pending is retried
+    /// under its new `auto_reconnect`: without limit when true, up to
+    /// `node.retry.max_retries` when false.
     ///
     /// Peer aliases follow the new list: `.fips` names, display names and
     /// peer ACL entries written as an alias are rebuilt from it, with the
@@ -216,6 +218,10 @@ impl Node {
                 outcome.updated += 1;
                 if let Some(state) = self.peering.reconciler.retry_pending.get_mut(node_addr) {
                     state.peer_config = new_peer.clone();
+                    // The retry limit follows the new auto_reconnect, so a
+                    // pending retry neither stays bounded after the peer
+                    // opts in nor stays unlimited after it opts out.
+                    state.reconnect = new_peer.auto_reconnect;
                     state.retry_after_ms = Self::now_ms();
                 }
                 if let Ok(identity) = PeerIdentity::from_npub(&new_peer.npub) {

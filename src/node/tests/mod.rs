@@ -45,6 +45,8 @@ mod nested_signal;
 mod npub_spelling;
 mod probe;
 mod rekey_parity;
+mod retry_limit;
+mod retry_rounds;
 mod routing;
 mod rx_stall;
 mod second_path_msg1;

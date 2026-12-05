@@ -77,7 +77,9 @@ impl Node {
         let stale = self.stale_connections(now_ms, timeout_ms);
         for action in self.fmp.poll_timeouts(stale) {
             match action {
-                ConnAction::ScheduleRetry { peer } => self.note_handshake_timeout(peer, now_ms),
+                ConnAction::ScheduleRetry { peer, link } => {
+                    self.note_leg_timeout(peer, link, now_ms)
+                }
                 ConnAction::Teardown { link } => {
                     // Log before cleanup (needs live connection state). The
                     // failure signal is now read from the control machine; the
@@ -286,7 +288,7 @@ impl Node {
             };
             if reap {
                 if let Some(peer) = retry_peer {
-                    self.note_handshake_timeout(peer, now_ms);
+                    self.note_leg_timeout(peer, link, now_ms);
                 }
                 debug!(link_id = %link, "Handshake connection timed out");
                 self.cleanup_stale_connection(link, now_ms).await;

@@ -18,20 +18,54 @@ use crate::identity::NodeAddr;
 use crate::node::{Node, NodeError};
 use crate::nostr::NostrRendezvous;
 use crate::peer::ActivePeer;
+use crate::transport::LinkId;
 use tracing::warn;
 
 use super::reconcile::{DiscoveryPools, Gate, PeeringAction};
 
 impl Node {
-    /// Reflex: an outbound handshake timed out (replaces the old
-    /// `Node::schedule_retry` call sites).
+    /// Reflex: a dial toward a peer failed and left nothing of itself
+    /// registered: its leg or pending connect was already removed, or the
+    /// dial started none (replaces the old `Node::schedule_retry` call sites).
+    ///
+    /// See [`Self::note_dial_failure`] for what is counted.
+    pub(in crate::node) fn note_handshake_timeout(&mut self, node_addr: NodeAddr, now_ms: u64) {
+        self.note_dial_failure(node_addr, None, now_ms);
+    }
+
+    /// Reflex: the outbound handshake leg on `link` toward `node_addr` timed
+    /// out or failed and is about to be torn down; it is still registered.
+    ///
+    /// See [`Self::note_dial_failure`] for what is counted.
+    pub(in crate::node) fn note_leg_timeout(
+        &mut self,
+        node_addr: NodeAddr,
+        link: LinkId,
+        now_ms: u64,
+    ) {
+        self.note_dial_failure(node_addr, Some(link), now_ms);
+    }
+
+    /// Feed one failed dial round of `node_addr` to the reconciler's
+    /// `on_handshake_timeout` reflex.
+    ///
+    /// A dial round dials all of a peer's addresses together, and each leg
+    /// that fails reports here, so a failure is counted only when it ends the
+    /// round: when no other outbound leg or pending connect toward the peer is
+    /// still in flight. `ending` is the failed leg's own link while it is still
+    /// registered, so it does not hold its own round open. The retry count and
+    /// backoff therefore advance once per round, however many addresses the
+    /// peer has.
     ///
     /// Replicates `schedule_retry`'s connected-guard — the pure core cannot
     /// observe the peers map, so the driver drops the event when the peer is
     /// already connected — then feeds the gate-guarded reconciler reflex with
     /// the gate derived from the live published state.
-    pub(in crate::node) fn note_handshake_timeout(&mut self, node_addr: NodeAddr, now_ms: u64) {
+    fn note_dial_failure(&mut self, node_addr: NodeAddr, ending: Option<LinkId>, now_ms: u64) {
         if self.peers.contains_key(&node_addr) {
+            return;
+        }
+        if self.dial_round_open(&node_addr, ending) {
             return;
         }
         let policy =
@@ -41,6 +75,23 @@ impl Node {
             .peering
             .reconciler
             .on_handshake_timeout(node_addr, now_ms, &policy, gate);
+    }
+
+    /// Whether a dial toward `peer` other than `ending` is still in flight:
+    /// an outbound handshake leg expecting the peer, or a transport connect
+    /// pending for it.
+    fn dial_round_open(&self, peer: &NodeAddr, ending: Option<LinkId>) -> bool {
+        let leg_open = self.connections().any(|(link, machine)| {
+            Some(*link) != ending
+                && machine.conn_is_outbound()
+                && machine
+                    .conn_expected_identity()
+                    .is_some_and(|id| id.node_addr() == peer)
+        });
+        leg_open
+            || self.peering.pending_connects.iter().any(|pending| {
+                Some(pending.link_id) != ending && pending.peer_identity.node_addr() == peer
+            })
     }
 
     /// Reflex: a link went dead / a peer was lost (replaces the old

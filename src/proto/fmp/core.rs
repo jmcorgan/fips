@@ -443,8 +443,8 @@ pub(crate) enum ConnAction {
     /// `pending_outbound` entry, and cleans up the link + address mapping.
     Teardown { link: LinkId },
     /// Schedule an auto-connect retry toward `peer` (`schedule_retry`) before
-    /// its failed/stale outbound connection is torn down.
-    ScheduleRetry { peer: NodeAddr },
+    /// its failed/stale outbound connection on `link` is torn down.
+    ScheduleRetry { peer: NodeAddr, link: LinkId },
     /// Resend the stored handshake msg1 `bytes` on `link`, then (on a
     /// successful send) record the resend and reschedule the next one at
     /// `next_resend_at_ms`. The shell resolves the transport + remote address
@@ -677,7 +677,10 @@ impl Fmp {
             if snap.is_outbound
                 && let Some(peer) = snap.retry_addr
             {
-                actions.push(ConnAction::ScheduleRetry { peer });
+                actions.push(ConnAction::ScheduleRetry {
+                    peer,
+                    link: snap.link,
+                });
             }
             actions.push(ConnAction::Teardown { link: snap.link });
         }
