@@ -67,7 +67,8 @@ STOP_WAIT="${STOP_WAIT:-10}"
 # it: disable (below), a stop of a disabled service (stop_service), a start
 # with the gateway turned off in fips.yaml, a start without
 # gateway.global_prefix, and package removal, whose prerm runs stop and then
-# disable.
+# disable. A start without gateway.global_prefix keeps the deleted prefix
+# routed for a while; see OLD_PREFIX_NET.
 GLOBAL_PREFIX="2001:2:f1b5::1/64"
 # Seconds a start waits after deleting the prefix, before it restarts odhcpd.
 # odhcpd withdraws a removed prefix in the RAs that follow, and a restart loses
@@ -81,6 +82,30 @@ PREFIX_WAIT=15
 # rather than under /var, so a router that loses power while the gateway runs
 # still has it at the next boot.
 RA_SAVED=/etc/fips/gateway-ra-default.saved
+# GLOBAL_PREFIX's network. Once the prefix is deleted, a LAN client may still
+# hold an address in it: a DHCPv6 lease outlives the withdrawal, and on
+# OpenWrt 23.05 and 22.03 a client that missed the withdrawal keeps a SLAAC
+# address with no expiry. With nothing routing the prefix, that client's
+# connections from the address hang until they time out. Two route6 sections,
+# network.fips_old_prefix and network.fips_old_prefix_src, keep it routed so
+# they fail at once instead: the prefix on-link on the LAN, and an unreachable
+# default for traffic from it, both at metric 1. netifd owns them, so they
+# survive a network reload, an ifdown and ifup of the LAN and a reboot, and go
+# at the reload after they are deleted (measured on OpenWrt 22.03 to 25.12).
+# They match only traffic from or to this unrouted prefix.
+#
+# A start without gateway.global_prefix sets them when it deletes the prefix,
+# and on its first run after an upgrade from v0.5.x, whose own stop deleted
+# the prefix before this script ran (v0.5.0 to v0.5.2). They go at the first
+# start OLD_PREFIX_KEEP seconds later, when gateway.global_prefix is turned on,
+# and when the gateway is turned off.
+OLD_PREFIX_NET="2001:2:f1b5::/64"
+# Seconds the routes stay: seven days.
+OLD_PREFIX_KEEP=604800
+# Whether the routes are wanted, on the overlay: absent when no start of this
+# version has run since an older package (the postinst writes 0 on a fresh
+# install), 0 when none are wanted, and otherwise the epoch they stay until.
+OLD_PREFIX_UNTIL=/etc/fips/gateway-old-prefix.until
 
 start_service() {
 	rm -f "$STOPPING"
@@ -103,7 +128,7 @@ start_service() {
 	if [ "$(gateway_config_enabled)" != "true" ]; then
 		logger -t fips-gateway "gateway.enabled is not true in $CONFIG; not starting"
 		# A gateway turned off in its config gives the LAN prefix back.
-		prefix_remove
+		prefix_remove off
 		return 1
 	fi
 
@@ -116,11 +141,12 @@ start_service() {
 	# With gateway.global_prefix, add a global-scope IPv6 prefix to the LAN
 	# so Android/Chrome clients send AAAA queries (they suppress AAAA when
 	# only ULA addresses exist). Without it, take back the one an earlier
-	# start left, and let odhcpd withdraw it before the restart below.
+	# start or an older package left, keep it routed for a while, and let
+	# odhcpd withdraw it before the restart below.
 	if [ "$(gateway_global_prefix)" = "true" ]; then
 		gateway_add_global_prefix
 	else
-		prefix_remove && sleep "$PREFIX_WAIT"
+		prefix_remove keep && sleep "$PREFIX_WAIT"
 	fi
 
 	# Have odhcpd advertise a default route even without upstream IPv6,
@@ -154,7 +180,7 @@ stop_service() {
 	# Restore dnsmasq .fips forwarding back to the daemon.
 	dns_locked dnsmasq_swap_fips_upstream "$DAEMON_DNS_PORT"
 
-	# Remove the pool's kernel route and its route6 section.
+	# Remove the pool's kernel route.
 	gateway_remove_ra_route
 
 	# The LAN prefix stays; see GLOBAL_PREFIX. ra_default goes back to the
@@ -167,13 +193,14 @@ stop_service() {
 	# runs this with action "restart" and its shutdown with "shutdown", and
 	# neither turns the gateway off.
 	if [ "${action:-}" = stop ] && ! enabled; then
-		prefix_remove
+		prefix_remove off
 	fi
 	return 0
 }
 
 # rc.common's disable, which this replaces: remove the boot links.
-# Disabling also turns the gateway off, so the LAN prefix is deleted too,
+# Disabling also turns the gateway off, so the LAN prefix and the routes kept
+# for an old one (OLD_PREFIX_NET) are deleted too,
 # except in an image build (IPKG_INSTROOT names the image's root, and the
 # build host's uci must not be touched) and while procd still runs the
 # gateway, which must keep its prefix; its stop deletes it then.
@@ -195,7 +222,7 @@ disable() {
 		[ -e "$STOPPING" ] || return 0
 		exit_wait "$name"
 	fi
-	prefix_remove
+	prefix_remove off
 	return 0
 }
 
@@ -355,31 +382,56 @@ gateway_dns_release() {
 	return 0
 }
 
-# Extract the gateway "enabled" flag from fips.yaml.
-# Prints the value indented under the top-level "gateway:" block, or nothing
-# when there is no such block.
-gateway_config_enabled() {
-	awk '/^gateway:/{found=1; next} found && /^[^ ]/{found=0} found && /enabled:/{gsub(/.*enabled:[[:space:]]*/, ""); gsub(/["'"'"']/, ""); print; exit}' "$CONFIG"
-}
-
-# Print gateway.global_prefix from fips.yaml: the value inside the top-level
-# "gateway:" block, or nothing when it is not set. Commented lines are skipped.
+# Print the value of key $1 as it stands in fips.yaml directly inside the
+# top-level "gateway:" block, at the indent of the block's first key, so a
+# key of the same name in a nested block does not count. A trailing comment
+# and blanks are dropped; quotes are kept. Comment lines are skipped, at any
+# indent, and do not end the block. Prints nothing when the key is not set.
 # Block-style YAML only, as for gateway_dns_port.
-gateway_global_prefix() {
-	awk '
-		/^[A-Za-z_]/ { top = $1 }
+gateway_value() {
+	awk -v key="$1" '
+		/^[^[:space:]#]/ { top = $1; indent = ""; next }
 		top != "gateway:" { next }
-		/^[[:space:]]*#/ { next }
-		/^[[:space:]]+global_prefix:/ {
-			v = $0
-			sub(/^[[:space:]]+global_prefix:[[:space:]]*/, "", v)
+		/^[[:space:]]*(#|$)/ { next }
+		{
+			match($0, /^[[:space:]]*/)
+			if (indent == "") indent = RLENGTH
+			if (RLENGTH != indent) next
+			v = substr($0, RLENGTH + 1)
+			if (substr(v, 1, length(key) + 1) != key ":") next
+			v = substr(v, length(key) + 2)
 			sub(/[[:space:]]+#.*$/, "", v)
-			gsub(/["'"'"']/, "", v)
+			sub(/^[[:space:]]+/, "", v)
 			sub(/[[:space:]]+$/, "", v)
 			print v
 			exit
 		}
 	' "$CONFIG" 2>/dev/null
+}
+
+# Print gateway key $1 as a boolean the way the daemon reads it: "true" for
+# true, True or TRUE, "false" for false, False or FALSE, and otherwise the
+# value as gateway_value found it, which the daemon refuses (yes, on, a
+# quoted "true"), or nothing when the key is not set. The daemon's own tests
+# (crates/fips/src/config/tests/gateway_prefix.rs) pin that set.
+gateway_bool() {
+	local v
+	v="$(gateway_value "$1")"
+	case "$v" in
+	true | True | TRUE) echo true ;;
+	false | False | FALSE) echo false ;;
+	*) echo "$v" ;;
+	esac
+}
+
+# Print gateway.enabled from fips.yaml, as gateway_bool reads it.
+gateway_config_enabled() {
+	gateway_bool enabled
+}
+
+# Print gateway.global_prefix from fips.yaml, as gateway_bool reads it.
+gateway_global_prefix() {
+	gateway_bool global_prefix
 }
 
 # Print the port the gateway's DNS listener will bind: the digits after the
@@ -434,10 +486,9 @@ tun_ifname() {
 	echo "${name:-fips0}"
 }
 
-# Extract the gateway pool CIDR from fips.yaml.
-# Looks for "pool:" indented under the top-level "gateway:" block.
+# Print the gateway pool CIDR, gateway.pool in fips.yaml, without its quotes.
 gateway_pool_cidr() {
-	awk '/^gateway:/{found=1; next} found && /^[^ ]/{found=0} found && /pool:/{gsub(/.*pool:[[:space:]]*/, ""); gsub(/["'"'"']/, ""); print; exit}' "$CONFIG"
+	gateway_value pool | sed 's/["'"'"']//g'
 }
 
 # Print the LAN device the gateway serves: "lan_interface:" inside the
@@ -487,11 +538,12 @@ lan_match() {
 	return 0
 }
 
-# Add a kernel route for the virtual IP pool on the LAN device, write a uci
-# route6 section for it, and restart odhcpd. LAN clients reach the pool by
-# the default route odhcpd advertises because the gateway sets ra_default=2
-# (ra_force). odhcpd has no route6 option, so the section
-# advertises nothing; the restart is what applies ra_default at a start.
+# Add a kernel route for the virtual IP pool on the LAN device, and restart
+# odhcpd, which applies the ra_default ra_force set. No Router Advertisement
+# carries a route for the pool: odhcpd's route options carry only prefixes
+# delegated to the router. LAN clients reach the pool by the default route
+# odhcpd advertises because the gateway sets ra_default=2. The name is kept
+# from the packages that also wrote a dhcp route6 section for the pool.
 gateway_add_ra_route() {
 	local pool
 	pool="$(gateway_pool_cidr)"
@@ -500,57 +552,69 @@ gateway_add_ra_route() {
 	# Add a kernel route for the pool on the LAN device.
 	ip -6 route replace "$pool" dev "$(lan_device)" proto static 2>/dev/null || true
 
-	# Write a uci route6 entry for the pool, removing any stale one first.
-	# odhcpd does not read route6, so no Router Advertisement carries it.
-	gateway_remove_ra_route_uci
-	uci add dhcp route6 >/dev/null
-	uci set dhcp.@route6[-1].interface="$(lan_iface)"
-	uci set dhcp.@route6[-1].target="$pool"
-	uci commit dhcp
+	# v0.5.x wrote a dhcp route6 section for the pool, which odhcpd never
+	# read; an upgraded router loses it here.
+	gateway_remove_ra_route_uci "$pool"
 	/etc/init.d/odhcpd restart 2>/dev/null || true
 }
 
-# Remove the pool's kernel route and its route6 section, and restart odhcpd.
+# Remove the pool's kernel route, and any route6 section an older package
+# left for it, and restart odhcpd.
 gateway_remove_ra_route() {
 	local pool
 	pool="$(gateway_pool_cidr)"
 	[ -z "$pool" ] && return 0
 
 	ip -6 route del "$pool" dev "$(lan_device)" proto static 2>/dev/null || true
-	gateway_remove_ra_route_uci
+	gateway_remove_ra_route_uci "$pool"
 	/etc/init.d/odhcpd restart 2>/dev/null || true
 }
 
-# Remove any existing UCI route6 entries for the pool.
+# Delete every dhcp route6 section whose target is the pool $1, and commit
+# only when one went. A target is compared without a trailing "#" comment or
+# blanks, because v0.5.x copied the whole fips.yaml value, comment and all.
+# A route6 section for anything else is the operator's and stays.
 gateway_remove_ra_route_uci() {
-	local i=0
+	local i=0 target deleted=""
 	while uci -q get "dhcp.@route6[$i]" >/dev/null 2>&1; do
-		if [ "$(uci -q get "dhcp.@route6[$i].target")" = "$(gateway_pool_cidr)" ]; then
+		target="$(uci -q get "dhcp.@route6[$i].target")"
+		target="$(echo "$target" | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//')"
+		if [ "$target" = "$1" ]; then
 			uci delete "dhcp.@route6[$i]"
-			uci commit dhcp
-			return 0
+			deleted=1
+		else
+			i=$((i + 1))
 		fi
-		i=$((i + 1))
 	done
+	[ -n "$deleted" ] && uci commit dhcp
+	return 0
 }
 
 # Add a global-scope IPv6 prefix to the LAN. An address the operator set on the
-# LAN is left in place, and the prefix is not added beside it.
+# LAN is left in place, and the prefix is not added beside it. When the LAN is
+# not network.lan, the copy an older package left on network.lan goes, so the
+# same /64 does not sit on two devices. The routes kept for an old prefix go,
+# since the prefix is back.
 gateway_add_global_prefix() {
 	local iface current changed=""
 	iface="$(lan_iface)"
 	current="$(uci -q get "network.$iface.ip6addr" 2>/dev/null || echo "")"
 	if [ -z "$current" ]; then
 		uci set "network.$iface.ip6addr=$GLOBAL_PREFIX"
-		uci commit network
 		changed=1
 	elif [ "$current" != "$GLOBAL_PREFIX" ]; then
 		logger -t fips-gateway "network.$iface.ip6addr is set ($current); not adding $GLOBAL_PREFIX"
 	fi
+	[ "$iface" != lan ] && prefix_unset lan && changed=1
+	old_routes_unset && changed=1
+	old_routes_state 0
 
-	# Apply a changed prefix now. Only when it changed: a reload recreates
-	# br-lan on OpenWrt 25.12.
-	[ -n "$changed" ] && /etc/init.d/network reload 2>/dev/null
+	# Apply a change now, with one commit and one reload. Only when something
+	# changed: a reload recreates br-lan on OpenWrt 25.12.
+	if [ -n "$changed" ]; then
+		uci commit network
+		/etc/init.d/network reload 2>/dev/null
+	fi
 	return 0
 }
 
@@ -577,16 +641,97 @@ ra_force() {
 	return 0
 }
 
-# Delete the LAN prefix when it is the one this script sets, and apply that.
-# An address the operator set is left alone. Fails when there was nothing to
-# delete.
+# prefix_remove keep|off: delete the LAN prefix when it is the one this
+# script sets. It is looked for on the LAN's interface and on network.lan,
+# where v0.5.x set it whatever gateway.lan_interface named. An address the
+# operator set is left alone. Then, for the routes kept for an old prefix
+# (OLD_PREFIX_NET):
+#   keep  a start with gateway.global_prefix off: set them when a prefix was
+#         deleted, or when no start of this version has run since an older
+#         package, and delete them once their time is up;
+#   off   the gateway turned off: delete them.
+# All of it is applied with one commit and one network reload, and only when
+# something changed. Fails unless a prefix was deleted.
 prefix_remove() {
-	local iface
+	local iface from="" changed=""
 	iface="$(lan_iface)"
-	[ "$(uci -q get "network.$iface.ip6addr" 2>/dev/null)" = "$GLOBAL_PREFIX" ] || return 1
-	uci delete "network.$iface.ip6addr"
-	uci commit network
-	/etc/init.d/network reload 2>/dev/null || true
+	prefix_unset "$iface" && from="$iface"
+	[ "$iface" != lan ] && prefix_unset lan && from="${from:-lan}"
+	[ -n "$from" ] && changed=1
+	if [ "$1" = keep ] && { [ -n "$from" ] || [ ! -e "$OLD_PREFIX_UNTIL" ]; }; then
+		old_routes_set "${from:-$(old_routes_iface "$iface")}"
+		old_routes_state $(($(date +%s) + OLD_PREFIX_KEEP))
+		changed=1
+	elif [ "$1" = off ] || old_routes_due; then
+		old_routes_unset && changed=1
+		old_routes_state 0
+	fi
+	if [ -n "$changed" ]; then
+		uci commit network
+		/etc/init.d/network reload 2>/dev/null || true
+	fi
+	[ -n "$from" ]
+}
+
+# Delete network.$1.ip6addr, uncommitted, when it is this script's prefix.
+# Fails when it is not.
+prefix_unset() {
+	[ "$(uci -q get "network.$1.ip6addr" 2>/dev/null)" = "$GLOBAL_PREFIX" ] || return 1
+	uci delete "network.$1.ip6addr"
+}
+
+# Set the routes kept for an old prefix on interface $1, uncommitted.
+old_routes_set() {
+	uci set network.fips_old_prefix=route6
+	uci set network.fips_old_prefix.interface="$1"
+	uci set network.fips_old_prefix.target="$OLD_PREFIX_NET"
+	uci set network.fips_old_prefix.metric=1
+	uci set network.fips_old_prefix_src=route6
+	uci set network.fips_old_prefix_src.interface="$1"
+	uci set network.fips_old_prefix_src.type=unreachable
+	uci set network.fips_old_prefix_src.target=::/0
+	uci set network.fips_old_prefix_src.source="$OLD_PREFIX_NET"
+	uci set network.fips_old_prefix_src.metric=1
+}
+
+# Delete the routes kept for an old prefix, uncommitted, only where a section
+# exists. Fails when neither did. netifd drops the routes at the reload that
+# applies this; deleting them by hand could take the kernel route of a live
+# address in the same prefix with them.
+old_routes_unset() {
+	local s found=""
+	for s in fips_old_prefix fips_old_prefix_src; do
+		uci -q get "network.$s" >/dev/null && uci delete "network.$s" && found=1
+	done
+	[ -n "$found" ]
+}
+
+# The interface the routes go on when no prefix was deleted, as after an
+# upgrade from v0.5.0 to v0.5.2: lan, where v0.5.x always set the prefix,
+# when network.lan exists, and otherwise the gateway's interface $1.
+old_routes_iface() {
+	if uci -q get network.lan >/dev/null; then echo lan; else echo "$1"; fi
+}
+
+# Succeed when the routes' time is up: OLD_PREFIX_UNTIL holds an epoch that
+# has passed, or something that is not an epoch. Absent or 0 is not due.
+old_routes_due() {
+	local deadline
+	deadline="$(cat "$OLD_PREFIX_UNTIL" 2>/dev/null)"
+	case "$deadline" in
+	"" | 0) return 1 ;;
+	*[!0-9]*) return 0 ;;
+	esac
+	[ "$deadline" -le "$(date +%s)" ]
+}
+
+# Write $1 to OLD_PREFIX_UNTIL unless it holds that already. A failed write
+# is ignored: the routes are a convenience, and the start must go on.
+old_routes_state() {
+	[ "$(cat "$OLD_PREFIX_UNTIL" 2>/dev/null)" = "$1" ] && return 0
+	mkdir -p "${OLD_PREFIX_UNTIL%/*}" 2>/dev/null
+	{ echo "$1" > "$OLD_PREFIX_UNTIL"; } 2>/dev/null
+	return 0
 }
 
 # Put back the ra_default the gateway replaced: the saved value, or no value

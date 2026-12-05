@@ -11,13 +11,21 @@ handlers sign declarations, send announcements and drive this state.
 
 - `mod.rs`: declares the files, re-exports their public items and
   `TreeCoordinate` and `CoordEntry` from `crate::proto::coord`, and
-  defines `TreeError`.
+  defines `TreeError`. The re-exports of the tree state (`TreeState`,
+  `Stp`, `TreeDecision`, `ParentEval` and `ParentLoss`) are
+  `#[doc(hidden)]`: a driver steps them, but their shape may still
+  change, so they are outside the crate's semver promise. The
+  coordinates, `ParentDeclaration`, `TreeAnnounce` and `TreeError` are
+  documented. `FlapDampener` is crate-private, since `TreeState`'s own
+  methods cover it, and `TreeState::handle_parent_lost`, a wrapper of
+  `recover`, is compiled only for the unit tests.
 - `core.rs`: `Stp`, the classification of received and periodic
   announcements.
 - `state.rs`: `TreeState`, with parent evaluation, root election and
-  next-hop lookup; recovery from losing the parent (`handle_parent_lost`,
-  and `recover`, which takes the caller's skip set of non-Full peers so
-  it never adopts a parent the classification would skip); the Leaf flag
+  next-hop lookup; recovery from losing the parent (`recover`, which
+  takes the caller's skip set of non-Full peers so it never adopts a
+  parent the classification would skip, and `handle_parent_lost` in the
+  unit tests); the Leaf flag
   (`set_self_is_leaf`, set from the node profile), under which the node
   does not elect itself root while it sees another root and keeps the
   coordinate under its upstream even when its own address is the

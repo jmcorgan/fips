@@ -48,24 +48,32 @@ mod set;
 pub(crate) mod tests;
 pub mod wire;
 
+#[doc(hidden)]
 pub use candidate::{Candidates, Entry, Sources};
+#[doc(hidden)]
 pub use capable::Capability;
-pub use live::{Answer, Liveness, Sent};
+#[doc(hidden)]
+pub use live::Liveness;
 pub(crate) use machine::marks;
+#[doc(hidden)]
 pub use machine::{Account, Bundle, Charge, PathView, PinView, View};
-pub use params::{
-    Config, PATH_DEAD_PROBE_INTERVAL_MAX, PATH_DEAD_PROBE_INTERVAL_MIN, PATH_DEAD_RECHECK_SPAN,
-    PATH_SILENCE_MAX, Params, ParamsError, RING,
-};
+#[doc(hidden)]
+pub use params::{Config, PATH_DEAD_RECHECK_SPAN, Params, ParamsError, RING};
+pub use params::{PATH_DEAD_PROBE_INTERVAL_MAX, PATH_DEAD_PROBE_INTERVAL_MIN, PATH_SILENCE_MAX};
+#[doc(hidden)]
 pub use rules::{Rule, Scope};
+#[doc(hidden)]
 pub use select::{Pin, carried, heeded};
-pub use set::{
-    Admission, Match, Medium, PATH_MAX_PER_PEER, PATH_MAX_PER_TRANSPORT, PathRefused, PathSet,
-    PathState, PeerPath, Rebind, Roam,
-};
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub use set::Rebind;
+#[doc(hidden)]
+pub use set::{Admission, Match, Medium, PathRefused, PathSet, PathState, PeerPath, Roam};
+pub use set::{PATH_MAX_PER_PEER, PATH_MAX_PER_TRANSPORT};
 
 /// One path, by its pair: a local transport and the peer's address on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct PathRef {
     /// The local transport.
     pub transport: TransportId,
@@ -76,6 +84,7 @@ pub struct PathRef {
 /// The anonymity class of a transport (multipath v1 draft, Section 3): all
 /// paths of a link run over transports of one class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Class {
     /// A transport that carries the node's addresses in the clear.
     Clear,
@@ -89,6 +98,7 @@ pub enum Class {
 /// v1 draft, Section 5.5): unless `Config::mix_kinds` is set, a link's paths
 /// are all of its original path's kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Kind {
     /// A local medium: a cable, a radio, or a local address.
     Local,
@@ -101,6 +111,7 @@ pub enum Kind {
 /// `Normal` or `Preferred` transport's paths rank above a `Backup` one's,
 /// and those above a path held on a `Never` transport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Role {
     /// Refused for new paths; a path held on it from before ranks last.
     Never,
@@ -118,6 +129,7 @@ pub enum Role {
 /// note). A source reports a pair again on every tick it still lists it,
 /// and says when it no longer does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Source {
     /// The node's configuration.
     Config,
@@ -136,6 +148,7 @@ pub enum Source {
 /// transport's type; none needs I/O. The host answers for the peer whose
 /// bundle it is stepping, and the machine reads the facts again at each
 /// decision that needs them, so a change takes effect at the next one.
+#[doc(hidden)]
 pub trait Facts: Sync {
     /// The link MTU of `transport` toward `addr`, in frame bytes.
     fn mtu(&self, transport: TransportId, addr: &TransportAddr) -> usize;
@@ -165,6 +178,7 @@ pub trait Facts: Sync {
 }
 
 /// What a call needs from the shell.
+#[doc(hidden)]
 pub struct Env<'e> {
     /// The facts about the host's transports.
     pub facts: &'e dyn Facts,
@@ -181,6 +195,7 @@ pub struct Env<'e> {
 /// Section 7.1), and only once it has decoded; a message that fails to
 /// decode is dropped by the shell unanswered.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Input {
     /// Nothing arrived: run the timers, and offer again for admission
     /// each held candidate a rule refused at its last attempt, so a change
@@ -329,6 +344,7 @@ pub enum Input {
 
 /// Why a path changed state, for the shell's log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Why {
     /// A candidate of the peer was admitted.
     Candidate,
@@ -375,6 +391,7 @@ pub enum Why {
 
 /// Why the machine changed the active path, for the shell's log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Switch {
     /// The active path became Suspect or Dead and another path is better
     /// placed to carry the link (draft Section 5.7).
@@ -394,6 +411,7 @@ pub enum Switch {
 
 /// Why the machine took no action on an input, for the shell's log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum Refusal {
     /// A probe shorter than the smallest a node answers.
     Short,
@@ -413,6 +431,7 @@ pub enum Refusal {
 
 /// One thing the shell must do or record. `D` is the driver slot.
 #[derive(Debug)]
+#[doc(hidden)]
 pub enum Output<D> {
     /// Send the encoded path message `bytes`, padded, on the path `to`.
     Send {
@@ -518,4 +537,5 @@ pub enum Output<D> {
 }
 
 /// The outputs of one call, executed by the shell front to back.
+#[doc(hidden)]
 pub type Outputs<D> = Vec<Output<D>>;

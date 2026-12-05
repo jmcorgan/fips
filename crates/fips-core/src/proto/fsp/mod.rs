@@ -26,7 +26,8 @@
 //! - `wire.rs`: the FSP session wire codec and message types. Clock-free,
 //!   crypto-free.
 
-pub mod core;
+mod core;
+#[doc(hidden)]
 pub mod quorum;
 #[doc(hidden)]
 pub mod rekey;
@@ -35,6 +36,7 @@ pub mod wire;
 #[cfg(test)]
 mod tests;
 
+#[doc(hidden)]
 pub use core::{Fsp, FspAction, push_bounded_pending, should_apply_path_mtu};
 pub use wire::{
     FspInnerFlags, SessionAck, SessionFlags, SessionMessageType, SessionMsg3, SessionSetup,

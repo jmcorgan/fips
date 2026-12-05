@@ -28,7 +28,7 @@ What stays at its old path is what the `fips` crate defines: `Config`,
 transport types (`Transport`, `TransportHandle`, `TransportError`,
 `UdpTransport`, `packet_channel` and the rest), the Nostr rendezvous
 under `fips::nostr`, and the aliases that bind a core type to the host's
-random source: `fips::Identity`, `fips::AuthChallenge`,
+random source: `fips::Identity`,
 `fips::cache::CoordCache` (which also binds the host's clock),
 `fips::noise::HandshakeState` and `fips::utils::index::IndexAllocator`.
 
@@ -55,17 +55,32 @@ buffer from a cryptographically secure source;
 `fips::identity::OsEntropy` is the one the `fips` crate uses.
 
 The table lists every removed path. Where an item was reachable both at
-the crate root and in its module, both rows are listed.
+the crate root and in its module, both rows are listed. The
+authentication challenge-response (`AuthChallenge`, `AuthResponse` and
+`Identity::sign_challenge`) is removed with no replacement: nothing in
+FIPS used it. `Identity::sign` signs arbitrary data, and
+`PeerIdentity::verify` checks such a signature. The Noise internals
+`CipherState` and `NoisePattern` are crate-private in the core; a
+session's ciphers are reached through `NoiseSession`. `CacheError` had
+no use outside the core's tests.
+
+Some replacements, such as `fips_core::proto::stp::TreeState` and
+`fips_core::proto::bloom::BloomState`, are hidden from fips-core's
+documentation. A driver of the core may need them, but their shape may
+still change, so they are outside fips-core's semver promise; the
+Stability section of its crate documentation says which items that
+covers.
 
 | Removed path | Replacement |
 | ------------ | ----------- |
-| `fips::AuthResponse` | `fips_core::identity::AuthResponse` |
+| `fips::AuthChallenge` | removed, no replacement |
+| `fips::AuthResponse` | removed, no replacement |
 | `fips::BloomError` | `fips_core::proto::bloom::BloomError` |
 | `fips::BloomFilter` | `fips_core::proto::bloom::BloomFilter` |
 | `fips::BloomState` | `fips_core::proto::bloom::BloomState` |
 | `fips::COORDS_REQUIRED_SIZE` | `fips_core::proto::routing::COORDS_REQUIRED_SIZE` |
 | `fips::CacheEntry` | `fips_core::cache::CacheEntry` (now generic) |
-| `fips::CacheError` | `fips_core::cache::CacheError` |
+| `fips::CacheError` | removed, no replacement |
 | `fips::CacheStats` | `fips_core::cache::CacheStats` |
 | `fips::CoordEntry` | `fips_core::proto::stp::CoordEntry` |
 | `fips::CoordError` | `fips_core::proto::stp::CoordError` |
@@ -108,7 +123,7 @@ the crate root and in its module, both rows are listed.
 | `fips::TreeState` | `fips_core::proto::stp::TreeState` |
 | `fips::cache::ADDRS_PER_ENTRY` | `fips_core::cache::ADDRS_PER_ENTRY` |
 | `fips::cache::CacheEntry` | `fips_core::cache::CacheEntry` (now generic) |
-| `fips::cache::CacheError` | `fips_core::cache::CacheError` |
+| `fips::cache::CacheError` | removed, no replacement |
 | `fips::cache::CacheStats` | `fips_core::cache::CacheStats` |
 | `fips::cache::CoordSource` | `fips_core::cache::CoordSource` |
 | `fips::cache::DEFAULT_COORD_CACHE_SIZE` | `fips_core::cache::DEFAULT_COORD_CACHE_SIZE` |
@@ -125,7 +140,8 @@ the crate root and in its module, both rows are listed.
 | `fips::decode_secret` | `fips_core::identity::decode_secret` |
 | `fips::encode_npub` | `fips_core::identity::encode_npub` |
 | `fips::encode_nsec` | `fips_core::identity::encode_nsec` |
-| `fips::identity::AuthResponse` | `fips_core::identity::AuthResponse` |
+| `fips::identity::AuthChallenge` | removed, no replacement |
+| `fips::identity::AuthResponse` | removed, no replacement |
 | `fips::identity::FIPS_ADDRESS_PREFIX` | `fips_core::identity::IPV6_ADDRESS_PREFIX` (renamed) |
 | `fips::identity::FipsAddress` | `fips_core::identity::Ipv6Address` (renamed) |
 | `fips::identity::IPV6_ADDRESS_PREFIX` | `fips_core::identity::IPV6_ADDRESS_PREFIX` |
@@ -139,7 +155,7 @@ the crate root and in its module, both rows are listed.
 | `fips::identity::encode_npub` | `fips_core::identity::encode_npub` |
 | `fips::identity::encode_nsec` | `fips_core::identity::encode_nsec` |
 | `fips::identity::init_secp` | `fips_core::identity::init_secp` |
-| `fips::noise::CipherState` | `fips_core::noise::CipherState` |
+| `fips::noise::CipherState` | removed, no replacement |
 | `fips::noise::EPOCH_ENCRYPTED_SIZE` | `fips_core::noise::EPOCH_ENCRYPTED_SIZE` |
 | `fips::noise::EPOCH_SIZE` | `fips_core::noise::EPOCH_SIZE` |
 | `fips::noise::Fork` | `fips_core::noise::Fork` |
@@ -150,7 +166,7 @@ the crate root and in its module, both rows are listed.
 | `fips::noise::HandshakeRole` | `fips_core::noise::HandshakeRole` |
 | `fips::noise::MAX_MESSAGE_SIZE` | `fips_core::noise::MAX_MESSAGE_SIZE` |
 | `fips::noise::NoiseError` | `fips_core::noise::NoiseError` |
-| `fips::noise::NoisePattern` | `fips_core::noise::NoisePattern` |
+| `fips::noise::NoisePattern` | removed, no replacement |
 | `fips::noise::NoiseSession` | `fips_core::noise::NoiseSession` |
 | `fips::noise::PUBKEY_SIZE` | `fips_core::noise::PUBKEY_SIZE` |
 | `fips::noise::REPLAY_WINDOW_SIZE` | `fips_core::noise::REPLAY_WINDOW_SIZE` |
@@ -162,7 +178,7 @@ the crate root and in its module, both rows are listed.
 | `fips::peer::PATH_MAX_PER_TRANSPORT` | `fips_core::proto::path::PATH_MAX_PER_TRANSPORT` |
 | `fips::peer::PathRefused` | `fips_core::proto::path::PathRefused` |
 | `fips::peer::PathState` | `fips_core::proto::path::PathState` |
-| `fips::peer::Rebind` | `fips_core::proto::path::Rebind` |
+| `fips::peer::Rebind` | removed, no replacement |
 | `fips::peer::Roam` | `fips_core::proto::path::Roam` |
 | `fips::transport::LinkDirection` | `fips_core::transport::LinkDirection` |
 | `fips::transport::LinkId` | `fips_core::transport::LinkId` |
@@ -175,6 +191,39 @@ the crate root and in its module, both rows are listed.
 | `fips::utils::onlink::read_suspect` | `fips_core::utils::onlink::read_suspect` |
 
 **Recorded in** the CHANGELOG's v0.6.0 Removed section: the entry on the
+old-path re-exports.
+
+## Part of `fips_core` is gone, and part is outside its semver promise
+
+**What changed.** `fips-core`'s public surface is narrowed to the
+interface a driver of the core needs. The paths in the table above that read "removed, no
+replacement" are the ones this takes from v0.5.3 or from earlier v0.6.0
+development builds. Among them, `fips::AuthChallenge` and
+`fips::identity::AuthChallenge`, which development builds kept as
+aliases, are gone with the challenge-response itself, and
+`fips_core::identity::AuthResponse`, which they gave as the replacement
+for `fips::AuthResponse`, is gone too. Some methods of types v0.5.3
+published at the crate root are no longer public, among them
+`CacheEntry`'s constructors and mutators.
+
+Other items are mechanism a driver may need but whose shape may still
+change: the rekey, settlement, lookup, MMP, probe and path machines,
+the FMP and FSP lifecycle cores, and the spanning-tree and bloom state. They are hidden
+from fips-core's documentation and, with its `test-hooks` feature, are
+outside its semver promise: they may change in any release. The
+Stability section of fips-core's crate documentation and of
+`crates/fips-core/README.md` says which items that covers. The wire
+messages and their codecs stay public and documented.
+
+**What to do.** Sign with `Identity::sign` and check with
+`PeerIdentity::verify` where the challenge-response was used. For a
+narrowed method, compute what it gave from the public items that remain,
+or ask for it to be made public: adding an item later is a compatible
+change. Treat any item that does not appear in fips-core's documentation
+as subject to change.
+
+**Recorded in** the CHANGELOG's v0.6.0 Removed section: the entry on
+narrowing `fips-core`'s public surface, and the corrected entry on the
 old-path re-exports.
 
 ## `FipsAddress` and `FIPS_ADDRESS_PREFIX` are gone

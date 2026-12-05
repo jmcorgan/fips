@@ -92,7 +92,7 @@ pub enum ForwardOutcome {
 /// whose bloom matches the target, else a non-tree bloom-match fallback, never
 /// the peer the request came from; encodes the (decremented) request once and
 /// emits one SendLink per selected peer. Pure — no I/O, metrics, or logs.
-pub fn plan_forward(
+pub(crate) fn plan_forward(
     request: &mut LookupRequest,
     from: &NodeAddr,
     rv: &impl RoutingView,

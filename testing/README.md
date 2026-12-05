@@ -309,7 +309,9 @@ and [`lib/ci-parity-test.sh`](lib/ci-parity-test.sh), another guard, plants
 each kind of divergence in a scratch copy to show the check fails on it.
 
 Both runners also run the static guards (`run_guards` here, the `ci-parity`
-job on GitHub). One of them,
+job on GitHub). Locally they include `cargo fmt --check` (`fmt`, GitHub's
+`fmt` job), so a formatting slip reds the run without skipping the lints
+after it. One of them,
 [check-nostr-machine.py](check-nostr-machine.py), holds the Nostr machine
 (`crates/fips/src/nostr/machine/`) to its fence: no `std`, `tokio`, `tracing` or
 `nostr_sdk` path and nothing in fips-mesh outside the module. Its
@@ -342,7 +344,7 @@ what it cannot see.
 | `check-chaos-schedule.py` | A chaos scenario's seeded draws do not change with Python's string hash seed. | `sim-schedule` |
 | `check-package-versions.sh` | The package workflows' version steps, run from their own text, give a release candidate a `~` version that dpkg and opkg sort below the release. | `package-versions` |
 | `check-node-test-groups.py` | The one-at-a-time nextest groups in `.config/nextest.toml` hold every node test module that opens a real socket and every test that takes `lock_large_network_test()`. Its fixtures, which run first, and its exemptions are in [`node-test-groups/`](node-test-groups/). | `node-test-groups` |
-| `check-node-context.sh` | The `Node` struct in `crates/fips/src/node/mod.rs` re-declares no field `NodeContext` holds. Local CI runs it in the build stage. | `node-context-guard` |
+| `check-node-context.sh` | The `Node` struct in `crates/fips/src/node/mod.rs` re-declares no field `NodeContext` holds. | `node-context-guard` |
 
 Two more checks have fixture directories whose cases run as guards on
 both runners. [`check-nextest-flaky.sh`](check-nextest-flaky.sh) reads
@@ -380,7 +382,8 @@ internal builder runs for each kind of commit:
   its audit reach, the release compile, and the root tests. No mutation lane
   and no integration suites.
 - **Tier 2, trunk tips and landing candidates:** tier 1, with the `.deb`
-  built at the start of the build stage, the core's slow suites, the
+  built at the start of the build stage, the workspace build with the
+  profiling feature (`build-profiling`), the core's slow suites, the
   mutation lane, the musl unit tests, fips-mesh's real-node walks
   (`root-explorers`) with the mutation lane's explorer lines
   (`mutations-explorers`), which next does not build (below), and every
@@ -400,7 +403,12 @@ internal builder runs for each kind of commit:
   the Tor suites. The parity check lists the nightly-only scenarios as an
   exception, since GitHub CI has no nightly run.
 
-Tier 1, which every branch push runs, runs no explorer. Under a tier the
+Tier 1, which every branch push runs, runs no explorer and no
+`build-profiling`: its `--all-features` clippy type-checks the profiling code
+and `unit-tests-profiling` compiles and links the library's, so what it
+leaves out is the non-test build of the feature alone, `fipsctl`'s profiling
+path included, which the next tier 2 run and GitHub's `clippy` job make.
+Under a tier the
 root tests run in a container, the environment switches
 (`FIPS_CI_BAREMETAL`, `FIPS_CI_SLOW_TESTS`, `FIPS_CI_ROOT_TESTS`) are
 ignored, and an option that changes what runs is refused with exit 2; only
@@ -445,6 +453,31 @@ x86_64-unknown-linux-musl`, as GitHub's musl job does. A host without that
 Rust target or `musl-gcc` (the `musl-tools` package) skips it, prints why,
 and lists it under the summary as skipped; it is not counted against the
 plan.
+
+### The build stage's concurrent steps
+
+Where the run builds the `.deb` (tier 2 and above), the package build runs
+in the background from the start of the build stage to its end, beside the
+lints, through [`lib/steps.sh`](lib/steps.sh); its container builds into a
+target volume of its own. The plan lists `deb-build` where it starts, before
+the lints, and the run records it when it ends. Two pairs of lints also run
+beside each other: the two workspace clippy passes (`clippy`, with
+`--all-features`, and `clippy-default-features`), and the core's
+`core-fence` and `core-fence-slow`. Two cargo runs in one target directory
+wait on its lock, so one of each pair has a target directory of its own,
+nested in the run's (`${CARGO_TARGET_DIR:-target}`), where the internal
+builder keeps it warm between runs: `clippy-all-features/` (a few GB) and
+`core-fence-slow/` (about 200 MB). Each step's output goes to a file and is
+printed whole, between `=== step <name> ===` markers, when the stage
+collects it, in the order the steps started. `ci-local.sh` itself records
+each result, so a red in either step reds the run as a sequential step
+would, and the steps after a red pair do not run. However the stage ends,
+it collects every step it started before the next stage begins. A TERM or
+INT to the run's PID, or the internal builder's TERM to its process group,
+stops the steps with the rest of the run, and a step's watchdog stops it when
+the run is killed outright (Preemption-safety and exit codes, below).
+[`lib/ci-lanes-test.sh`](lib/ci-lanes-test.sh) runs the stage itself over a
+stand-in cargo and a stand-in package build to show each of this.
 
 ### The integration stage's lanes
 
@@ -520,14 +553,18 @@ it.
 No run makes a plain `cargo build --release` of its own. Where an integration
 suite that uses the package will run (tier 2 and above, a default run with
 no tier, or `--only` of `dns-resolver`, `deb-install` or `rpm-install`), the
-build stage builds the `.deb` right after `nft-syntax`, in the pinned
-container (`packaging/debian/build-deb-container.sh`), records it as
-`deb-build`, and writes it to `deploy/fips_<version>_<arch>.deb` in the
+build stage starts building the `.deb` right after `nft-syntax`, in the
+pinned container (`packaging/debian/build-deb-container.sh`), and runs the
+lints beside it (below). It records the build as `deb-build` at the end of
+the stage and writes the package to `deploy/fips_<version>_<arch>.deb` in the
 checkout, with `deploy/ci-deb.txt` holding its sha256 and path. Every later
 stage that needs it takes that one package: dns-resolver, deb-install,
 rpm-install, and the mutation lane, whose normal-build fence reads the
-package's `fips`. A failed package build stops the run there, as the release
-build did. The integration build is the run's other release-profile build,
+package's `fips`. A failed package build stops the run at the end of the
+build stage, after the lints have reported. The container reads the tree's
+`Cargo.lock`, which an unlocked cargo in a lint rewrites in place when it is
+stale, so `deb-build` is also red when the lock changed while the package
+built: the stale lock its `--locked` build would have refused. The integration build is the run's other release-profile build,
 and the release compile (`release-test-compile`) runs under the
 `integration` profile, which inherits `release` unchanged, so it shares that
 build's dependencies; a tree that does not compile is caught by the lints
@@ -1075,9 +1112,10 @@ current suite), bounded by a `timeout` so a stuck `compose down` cannot
 wedge the trap. While the lanes run, `ci-local.sh` waits on them rather
 than running a command in the foreground, and the mutation lane runs in the
 background (`run_bg`) with the script waiting on it, so in both the trap
-runs as soon as the signal arrives. Other stages, such as the unit tests
-and the builds, still run in the foreground, and a TERM to the script's PID
-waits for the current one to end.
+runs as soon as the signal arrives. The same holds while the build stage
+waits on its concurrent steps. Other stages, such as the unit tests and the
+builds, still run in the foreground, and a TERM to the script's PID waits for
+the current one to end.
 
 The trap cannot run when `ci-local.sh` itself is killed outright: SIGKILL,
 an OOM kill, or a builder's stop that sends TERM and then KILL to the run's
@@ -1094,11 +1132,18 @@ each job leads a process group of its own with a watchdog beside it, from
 the same `tree_watchdog` in [`lib/proc-tree.sh`](lib/proc-tree.sh), which
 ignores TERM because the teardown cannot tell it from the jobs. Before, a
 job died of the KILL and left its GNU `timeout` running the test to the
-end.
+end. The build stage's concurrent steps ([`lib/steps.sh`](lib/steps.sh)) do
+the same: each leads a process group of its own with a watchdog beside it.
+In the run's group a step would die of the builder's TERM at once and leave
+the GNU `timeout` inside it running below nothing the teardown walks; in a
+group of its own it is out of that TERM's reach, and the teardown stops it
+with its `timeout`s.
 
 What no watchdog reaches is a process that left the run's process group
-outside the lanes (the GNU `timeout` around the `.deb` build) or one that
-left both a lane's tree and its group: a daemon a suite starts, or a GNU
+outside the lanes and the build stage's steps (the GNU `timeout` around the
+`.deb` build that a `--rerun` of a package suite makes for itself; any
+other run that uses the package builds it in a step) or one that left both
+a lane's tree and its group: a daemon a suite starts, or a GNU
 `timeout` inside a lane, with whatever its suite's TERM handler forks, when
 the KILL lands after the teardown's TERM has already ended the lane's shell.
 For those the backstop is

@@ -29,8 +29,8 @@ with it, and the whole lane runs against one build.
 - `pool-test.sh`: the pool's cases, with fake jobs that sleep and write
   markers; nothing is built. A guard on both CI runners: local CI records it
   as `mutation-pool`, and GitHub CI runs it in its `ci-parity` job. About
-  45 seconds, most of it waiting to see that a stopped job never
-  finishes.
+  a minute, most of it waiting to see that a stopped job never finishes
+  and running case q's 2400 jobs.
 - `manifest.txt`: one line per test, tab-separated:
   `<break> <red|pass> <crate> <test path> [<anchor>]`, where `<break>` is
   the switch's variant name.
@@ -121,7 +121,10 @@ built. Local CI runs its plain lane at 4 (`MUTATION_JOBS` in
   line it is printed for; a mismatch is a miss, so a result can never be
   scored against another line. A test whose job ends with no result (it was
   killed) is a miss, and so is a pool that hands back fewer results than it
-  had tests.
+  had tests. A job that bash's `wait -n` reaps without naming it, which
+  bash 5.2 does when the job ends inside the call, is collected by a
+  second sweep rather than aborting the pool; `pool-test.sh` case p shows
+  it.
 - **Per-break time is summed.** With tests running at once a break has no
   wall time of its own, so its closing line is `<break>: N s summed`, the
   sum of its tests' times.

@@ -6,6 +6,7 @@
 mod coord_cache;
 mod entry;
 
+#[cfg(test)]
 use thiserror::Error;
 
 pub use coord_cache::{
@@ -16,6 +17,7 @@ pub use entry::{CacheEntry, CoordSource, VERIFIED_TTL_MS};
 
 /// Errors related to cache operations.
 #[derive(Debug, Error)]
+#[cfg(test)]
 pub enum CacheError {
     #[error("cache full: max {max} entries")]
     CacheFull { max: usize },

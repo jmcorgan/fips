@@ -33,13 +33,11 @@ pub use crate::proto::coord::{CoordEntry, CoordError, TreeCoordinate};
 pub use crate::proto::coord::{
     coords_wire_size, decode_coords, decode_optional_coords, encode_coords, encode_empty_coords,
 };
-// Callers outside this module take the decision from `Stp`; only the tests
-// name the parent evaluation itself.
-#[cfg(test)]
-pub use core::ParentEval;
-pub use core::{Stp, TreeDecision};
+#[doc(hidden)]
+pub use core::{ParentEval, Stp, TreeDecision};
 pub use declaration::ParentDeclaration;
-pub use state::TreeState;
+#[doc(hidden)]
+pub use state::{ParentLoss, TreeState};
 pub use wire::TreeAnnounce;
 
 /// Errors related to spanning tree operations.

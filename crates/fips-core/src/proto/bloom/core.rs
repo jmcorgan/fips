@@ -87,6 +87,7 @@ impl BloomFilter {
     }
 
     /// Check if the filter might contain raw bytes.
+    #[doc(hidden)]
     pub fn contains_bytes(&self, data: &[u8]) -> bool {
         let (h1, h2) = Self::base_hashes(data);
         for i in 0..self.hash_count {

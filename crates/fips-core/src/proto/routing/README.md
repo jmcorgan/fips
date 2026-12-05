@@ -15,7 +15,10 @@ the outcome.
   fold, ECN), and the candidate selection and route classification
   helpers.
 - `state.rs`: `Router`, the routing state `Node` holds.
-- `limits.rs`: the error-signal rate limiter.
+- `limits.rs`: the error-signal rate limiter, `RoutingErrorRateLimiter`,
+  built with `new` or `with_interval_ms` and asked with `check`, which
+  returns a `LimitVerdict`, or `should_send`. `Router`'s
+  `error_limiter` field is public and `#[doc(hidden)]`.
 - `wire.rs`: the error signals (`CoordsRequired`, `PathBroken`,
   `MtuExceeded`) and their message type registry. Only a session endpoint
   decodes a signal, so the decoders refuse one with bytes after its body,

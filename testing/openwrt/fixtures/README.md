@@ -6,8 +6,9 @@ older release is really in. They are inputs, never the files under test:
 those are read from `packaging/openwrt-ipk/` or from the package
 `../package-test.sh --keep` builds.
 
-Nothing enumerates this directory. `../scenarios.sh` and
-`../firewall-scenarios.sh` name each file explicitly, under the checkout
+Nothing enumerates this directory. `../scenarios.sh`,
+`../firewall-scenarios.sh` and `../init-scenarios.sh` name each file
+explicitly, under the checkout
 mounted at `/src` in the test containers.
 
 ## Files
@@ -22,6 +23,12 @@ mounted at `/src` in the test containers.
   `/tmp/fips-prerm-upgrade`. `scenarios.sh` uses the `prerm` for the upgrade
   from 0.5.3 and the `postinst` for the downgrade to 0.5.3, whose accepted
   outcome is a re-enabled gateway.
+- `released-fips-gateway-0.5.2` and `released-prerm-0.5.2`: the
+  `fips-gateway` init script and the `prerm` v0.5.2 shipped. That `prerm`
+  stops the gateway on an upgrade, and that init script's stop deletes the
+  LAN prefix and restarts odhcpd at once. `init-scenarios.sh` runs them as
+  the outgoing package in the upgrade from 0.5.2, which the current
+  package's first start must still keep the old prefix routed after.
 - `released-fips.yaml`: the `fips.yaml` v0.5.0 and v0.5.1 shipped, from the
   v0.5.1 tag, with the gateway's DNS `listen` line still on `[::1]:5353`.
   v0.3.0 to v0.4.2 shipped an older file with the same `listen` line, so this

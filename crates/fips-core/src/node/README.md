@@ -8,7 +8,9 @@ is the home that state machine moves into later.
 
 ## Files
 
-- `mod.rs`: declares the two modules.
+- `mod.rs`: declares the two modules, both `#[doc(hidden)]`: a driver
+  builds and feeds the limiters and the history, but their shape may
+  still change, so they are outside the crate's semver promise.
 - `rate_limit.rs`: `TokenBucket`; `HandshakeRateLimiter`, the msg1
   limiter with a stranger bucket, an established-link bucket and a shared
   pending-handshake count (`PendingHandshake` releases a slot on drop);

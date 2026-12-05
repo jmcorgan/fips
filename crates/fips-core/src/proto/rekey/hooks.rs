@@ -130,7 +130,12 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     /// every other condition of the start still decides. The jitter is put
     /// back too, unless a cutover in the poll drew a new one.
     #[doc(hidden)]
-    pub fn trigger(&mut self, now: C::Instant, env: &mut super::Env<'_, P>) -> super::Outputs<P> {
+    #[cfg(test)]
+    pub(crate) fn trigger(
+        &mut self,
+        now: C::Instant,
+        env: &mut super::Env<'_, P>,
+    ) -> super::Outputs<P> {
         if fault!(TriggerForced) {
             return self.start_now(now, env);
         }

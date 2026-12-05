@@ -6,7 +6,7 @@
 use crate::identity::PeerIdentity;
 use crate::proto::fmp::{ConnectionState, LegStamp, NodeProfile};
 use crate::testutil::make_keypair;
-use crate::transport::{LinkId, TransportAddr, TransportId};
+use crate::transport::{TransportAddr, TransportId};
 use crate::utils::index::SessionIndex;
 use alloc::string::ToString;
 use alloc::vec;
@@ -18,12 +18,11 @@ fn make_peer_identity() -> PeerIdentity {
 #[test]
 fn outbound_initializes_pure_fields() {
     let identity = make_peer_identity();
-    let state = ConnectionState::outbound(LinkId::new(1), identity, LegStamp::at(1000));
+    let state = ConnectionState::outbound(identity, LegStamp::at(1000));
 
     assert!(state.is_outbound());
     assert!(!state.is_inbound());
     assert!(state.expected_identity().is_some());
-    assert_eq!(state.link_id(), LinkId::new(1));
     assert_eq!(state.started_at(), 1000);
     assert_eq!(state.last_activity(), 1000);
     assert!(state.transport_id().is_none());
@@ -34,7 +33,7 @@ fn outbound_initializes_pure_fields() {
 
 #[test]
 fn inbound_initializes_pure_fields() {
-    let state = ConnectionState::inbound(LinkId::new(2), LegStamp::at(2000));
+    let state = ConnectionState::inbound(LegStamp::at(2000));
 
     assert!(state.is_inbound());
     assert!(!state.is_outbound());
@@ -45,12 +44,8 @@ fn inbound_initializes_pure_fields() {
 #[test]
 fn inbound_with_transport_sets_transport_and_addr() {
     let addr = TransportAddr::from_string("192.0.2.1:5000");
-    let state = ConnectionState::inbound_with_transport(
-        LinkId::new(3),
-        TransportId::new(7),
-        addr,
-        LegStamp::at(3000),
-    );
+    let state =
+        ConnectionState::inbound_with_transport(TransportId::new(7), addr, LegStamp::at(3000));
 
     assert!(state.is_inbound());
     assert_eq!(state.transport_id(), Some(TransportId::new(7)));
@@ -62,7 +57,7 @@ fn inbound_with_transport_sets_transport_and_addr() {
 
 #[test]
 fn index_setters_round_trip() {
-    let mut state = ConnectionState::inbound(LinkId::new(1), LegStamp::at(0));
+    let mut state = ConnectionState::inbound(LegStamp::at(0));
     assert!(state.our_index().is_none());
     assert!(state.their_index().is_none());
 
@@ -80,8 +75,7 @@ fn index_setters_round_trip() {
 
 #[test]
 fn transport_and_source_setters_round_trip() {
-    let mut state =
-        ConnectionState::outbound(LinkId::new(1), make_peer_identity(), LegStamp::at(0));
+    let mut state = ConnectionState::outbound(make_peer_identity(), LegStamp::at(0));
     state.set_transport_id(TransportId::new(9));
     state.set_source_addr(TransportAddr::from_string("peer"));
     assert_eq!(state.transport_id(), Some(TransportId::new(9)));
@@ -90,7 +84,7 @@ fn transport_and_source_setters_round_trip() {
 
 #[test]
 fn identity_and_epoch_setters() {
-    let mut state = ConnectionState::inbound(LinkId::new(1), LegStamp::at(0));
+    let mut state = ConnectionState::inbound(LegStamp::at(0));
     assert!(state.expected_identity().is_none());
     assert!(state.remote_epoch().is_none());
 
@@ -108,8 +102,7 @@ fn identity_and_epoch_setters() {
 
 #[test]
 fn resend_bookkeeping() {
-    let mut state =
-        ConnectionState::outbound(LinkId::new(1), make_peer_identity(), LegStamp::at(0));
+    let mut state = ConnectionState::outbound(make_peer_identity(), LegStamp::at(0));
     assert!(state.handshake_msg1().is_none());
     assert!(state.handshake_msg2().is_none());
 
@@ -133,9 +126,25 @@ fn resend_bookkeeping() {
 }
 
 #[test]
+fn stored_handshake_messages_round_trip() {
+    let mut state = ConnectionState::outbound(make_peer_identity(), LegStamp::at(0));
+    assert!(state.handshake_msg1().is_none());
+    assert!(state.handshake_msg2().is_none());
+
+    state.set_handshake_msg1(vec![1, 2, 3]);
+    assert_eq!(state.handshake_msg1(), Some(&[1u8, 2, 3][..]));
+
+    // A second msg1 replaces the first.
+    state.set_handshake_msg1(vec![4, 5]);
+    assert_eq!(state.handshake_msg1(), Some(&[4u8, 5][..]));
+
+    state.set_handshake_msg2(vec![6, 7, 8]);
+    assert_eq!(state.handshake_msg2(), Some(&[6u8, 7, 8][..]));
+}
+
+#[test]
 fn timing_and_touch() {
-    let mut state =
-        ConnectionState::outbound(LinkId::new(1), make_peer_identity(), LegStamp::at(1000));
+    let mut state = ConnectionState::outbound(make_peer_identity(), LegStamp::at(1000));
     assert_eq!(state.duration(1500), 500);
     assert_eq!(state.idle_time(1500), 500);
     assert!(!state.is_timed_out(1500, 1000));
@@ -151,18 +160,17 @@ fn timing_and_touch() {
 
 #[test]
 fn outbound_anonymous_initializes_pure_fields() {
-    let state = ConnectionState::outbound_anonymous(LinkId::new(5), LegStamp::at(4000));
+    let state = ConnectionState::outbound_anonymous(LegStamp::at(4000));
     assert!(state.is_outbound());
     assert!(!state.is_inbound());
     assert!(state.expected_identity().is_none());
-    assert_eq!(state.link_id(), LinkId::new(5));
     assert_eq!(state.started_at(), 4000);
     assert!(state.peer_profile().is_none());
 }
 
 #[test]
 fn negotiation_results_round_trip() {
-    let mut state = ConnectionState::inbound(LinkId::new(1), LegStamp::at(0));
+    let mut state = ConnectionState::inbound(LegStamp::at(0));
     assert!(state.peer_profile().is_none());
     state.set_negotiation_results(NodeProfile::Full);
     assert_eq!(state.peer_profile(), Some(NodeProfile::Full));
@@ -177,7 +185,7 @@ fn a_legs_timeout_reads_its_interval_stamp_and_its_shown_times_the_wall_stamp() 
         wall_ms: 1_700_000_000_000,
         interval_ms: 1000,
     };
-    let mut state = ConnectionState::inbound(LinkId::new(1), start);
+    let mut state = ConnectionState::inbound(start);
     assert_eq!(state.started_at(), start.wall_ms);
     assert_eq!(state.last_activity(), start.wall_ms);
     assert_eq!(state.active_at(), start.interval_ms);

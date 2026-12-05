@@ -245,8 +245,8 @@ pub(crate) struct Handshake {
     /// Its presence, not the state of the handles inside it, marks the entry
     /// as carrying a pending handshake; see [`HandshakeCrypto`].
     leg: Option<HandshakeCrypto>,
-    /// Handshake bookkeeping (link, direction, indices, transport, stored
-    /// handshake bytes, epoch), from the FMP state core.
+    /// Handshake bookkeeping (direction, indices, transport, stored handshake
+    /// bytes, epoch), from the FMP state core.
     conn: ConnectionState,
     /// A send or completion failure was seen on this handshake. Carried as a
     /// flag beside the phase, so msg1 resend eligibility survives until the
@@ -269,8 +269,8 @@ impl Handshake {
             identity,
             leg: None,
             conn: match identity {
-                Some(id) => ConnectionState::outbound(link, id, at),
-                None => ConnectionState::outbound_anonymous(link, at),
+                Some(id) => ConnectionState::outbound(id, at),
+                None => ConnectionState::outbound_anonymous(at),
             },
             send_failed: false,
             origin: DialOrigin::Addressed,
@@ -284,7 +284,7 @@ impl Handshake {
             link,
             identity: None,
             leg: None,
-            conn: ConnectionState::inbound(link, at),
+            conn: ConnectionState::inbound(at),
             send_failed: false,
             origin: DialOrigin::Addressed,
         }
@@ -891,9 +891,7 @@ impl Handshake {
         self.link
     }
 
-    /// The peer this entry belongs to moved onto `link`. The connection the
-    /// entry carries keeps the handshake's link id: no reader looks at it
-    /// once the leg is promoted.
+    /// The peer this entry belongs to moved onto `link`.
     pub(crate) fn relink(&mut self, link: LinkId) {
         self.link = link;
     }

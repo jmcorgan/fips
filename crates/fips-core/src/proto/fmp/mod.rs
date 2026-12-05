@@ -51,14 +51,20 @@ pub mod wire;
 #[cfg(test)]
 mod tests;
 
+#[doc(hidden)]
+pub use core::PromotionResult;
+pub use core::cross_connection_winner;
+#[doc(hidden)]
 pub use core::{
     ConnAction, ConnSnapshot, DialMsg2Decision, DialMsg2Reject, DialMsg2Snapshot,
     EPOCH_RESTART_MIN_INTERVAL_SECS, EphemeralDigest, LifecycleView, Msg1Digest, RekeyClaim,
     decide_fmp_negotiation,
 };
-pub use core::{PromotionResult, cross_connection_winner};
+#[doc(hidden)]
 pub use limits::backoff_ms;
+#[doc(hidden)]
 pub use silent::{ActiveBackoff, SilentSessions};
+#[doc(hidden)]
 pub use state::{ConnectionState, Fmp, LegStamp};
 pub use wire::{Disconnect, DisconnectReason};
 pub use wire::{HandshakeMessageType, NegotiationPayload, NodeProfile, TlvEntry};

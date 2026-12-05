@@ -4,7 +4,7 @@
 # (config/identity/startup_epoch/started_at/is_leaf_only/node_profile/max_*):
 # a shadow field would silently reopen dual-store divergence between the
 # struct and the context. It checks the struct *declaration*, so it is
-# wrap-insensitive. Run by testing/ci-local.sh's build stage, recorded as
+# wrap-insensitive. Run among testing/ci-local.sh's guards, recorded as
 # node-context-guard, and by GitHub CI's ci-parity job.
 #
 # The declaration is captured before it is matched: under pipefail, grep -q

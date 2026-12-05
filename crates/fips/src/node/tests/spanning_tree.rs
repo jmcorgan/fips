@@ -359,6 +359,34 @@ pub(super) async fn make_test_node_with_config(config: Config, mtu: u16) -> Test
     make_test_node_inner(config, mtu).await
 }
 
+/// As [`make_test_node_with_config`], with the node running as `identity`
+/// rather than one the config creates.
+pub(super) async fn node_as(identity: Identity, config: Config, mtu: u16) -> TestNode {
+    make_test_node_inner_with_identity(config, mtu, Some(identity)).await
+}
+
+/// Two identities from `draw`, as (first, second), ordered so that the
+/// first's node address is the smaller exactly when `first_smaller`.
+///
+/// It draws exactly two and swaps them when their order is the wrong one,
+/// so the cost does not depend on where an address lands. Redrawing one
+/// until the order holds takes about 1/p draws when the kept one sits at
+/// fraction p of the address space, which is unbounded. An exact tie
+/// between the two addresses (probability 2^-128) satisfies neither order;
+/// it is not handled.
+pub(super) fn ordered_ids(
+    first_smaller: bool,
+    mut draw: impl FnMut() -> Identity,
+) -> (Identity, Identity) {
+    let x = draw();
+    let y = draw();
+    if (x.node_addr() < y.node_addr()) == first_smaller {
+        (x, y)
+    } else {
+        (y, x)
+    }
+}
+
 /// Initiate a Noise handshake from nodes[i] to nodes[j].
 ///
 /// Sends msg1 over UDP. The drain loop will handle msg1 processing,
@@ -2618,4 +2646,32 @@ async fn a_node_dropping_a_silent_parent_does_not_take_a_leaf_peer_as_its_new_pa
     );
     assert_eq!(parent, q, "X did not move to the Full peer Q");
     cleanup_nodes(&mut nodes).await;
+}
+
+#[test]
+fn ordered_ids_takes_exactly_two_draws_and_gives_the_requested_order_whichever_comes_first() {
+    let mut ids: Vec<Identity> = (0..8).map(|_| Identity::generate()).collect();
+    ids.sort_by(|x, y| x.node_addr().cmp(y.node_addr()));
+    let lo = ids[0].clone();
+    let hi = ids[ids.len() - 1].clone();
+    for first_smaller in [true, false] {
+        for order in [[&lo, &hi], [&hi, &lo]] {
+            let mut draws = 0;
+            let (first, second) = ordered_ids(first_smaller, || {
+                assert!(
+                    draws < 2,
+                    "ordered_ids drew a third identity: it sought the order by redrawing"
+                );
+                draws += 1;
+                order[draws - 1].clone()
+            });
+            assert_eq!(draws, 2, "ordered_ids drew {draws} identities, not two");
+            assert_eq!(
+                first.node_addr() < second.node_addr(),
+                first_smaller,
+                "first_smaller {first_smaller}, drawn low first: {}",
+                order[0].node_addr() == lo.node_addr()
+            );
+        }
+    }
 }

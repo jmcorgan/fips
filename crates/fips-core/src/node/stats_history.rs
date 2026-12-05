@@ -36,7 +36,7 @@ pub const FAST_RING_CAPACITY: usize = 3600;
 pub const SLOW_RING_CAPACITY: usize = 1440;
 
 /// Downsample window: how many fast samples fold into one slow sample.
-pub const DOWNSAMPLE_FACTOR: usize = 60;
+pub(crate) const DOWNSAMPLE_FACTOR: usize = 60;
 
 /// Evict peers that have been silent for at least this long.
 pub const PEER_EVICTION_SECS: u64 = 24 * 3600;
@@ -206,7 +206,7 @@ impl PeerMetric {
 
     /// Whether this metric is derived from a monotonic counter (sample =
     /// delta per tick, reset to NaN if the counter decreases).
-    pub fn is_counter(self) -> bool {
+    pub(crate) fn is_counter(self) -> bool {
         matches!(
             self,
             PeerMetric::BytesIn

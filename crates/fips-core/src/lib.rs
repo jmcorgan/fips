@@ -4,6 +4,40 @@
 //! keeps it so: no `std`, no async runtime, no OS calls, and no target `cfg`.
 //! Anything that needs one of those belongs in fips-mesh (library `fips`), which
 //! supplies it to the core rather than the core reaching for it.
+//!
+//! # Stability
+//!
+//! The public items fall in two tiers.
+//!
+//! The stable tier is the items these docs show: the protocol's
+//! identifiers, wire formats and their codecs, its constants, and the state
+//! and decision logic a driver of the core reads and calls. The crate's
+//! semver promise covers them.
+//!
+//! Two kinds of public item are outside that promise, and may change or go
+//! in any release:
+//!
+//! - Items hidden from the docs with `#[doc(hidden)]`: mechanism a driver
+//!   may need, but whose shape may still change. That covers the lifecycle
+//!   and state machines a driver steps (`proto::rekey`, `proto::settle` and
+//!   `proto::probe`, the non-wire parts of `proto::lookup`, `proto::mmp` and
+//!   `proto::path` other than the multipath draft's named constants, the FMP
+//!   and FSP lifecycle cores, the spanning tree's state and
+//!   `proto::bloom::BloomState`), the node's rate limiters and
+//!   statistics history (`node`), the per-address limiter
+//!   (`proto::rate_limit`), `utils::hash` and `utils::onlink`, and single
+//!   items elsewhere, such as the Noise session's worker hand-outs.
+//!   The compiler does not stop another crate from using them, so a crate
+//!   that does takes on that risk.
+//! - Items compiled only with the `test-hooks` feature, which exists for
+//!   fips-mesh's tests and its chaos test image. No package build enables
+//!   it.
+//!
+//! `noise::aead::AeadKey` is an alias whose type depends on the `ring`
+//! feature: `ring::aead::LessSafeKey` with it and
+//! `chacha20poly1305::ChaCha20Poly1305` without it. That makes both crates
+//! public dependencies, so a major release of either is a breaking release
+//! of this one.
 
 #![no_std]
 

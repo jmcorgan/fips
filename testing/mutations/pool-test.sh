@@ -50,6 +50,17 @@
 #      leaves them to stop the late children once the KILL has cut the trap
 #      off. A 1 s grace, shorter than the late child's sleep, as in case k,
 #      so only the watchdog's KILL can stop a child it did not see at its TERM
+#   p  a job that `wait -n` reaps but does not report is still collected:
+#      bash 5.2's `wait -n` returns 127 with its -p variable unset when the
+#      last running job it was given ends between its scan for ended jobs and
+#      its check for running ones, and the job's status is then only in a
+#      plain `wait`. A stand-in `wait` makes the first `wait -n` do exactly
+#      that; the pool must emit all three jobs and return 0, where before it
+#      aborted with "wait returned no job of this pool"
+#   q  the same race for real: 400 jobs that end at once, at width 1, in 6
+#      rounds, every one emitted in order and no abort. Statistical, like m:
+#      before the second sweep, one round in three to one in two aborted on
+#      core-vm
 #
 # The overlap cases read each job's start and end times, so they show what
 # ran at once rather than inferring it.
@@ -605,6 +616,59 @@ if [[ -z "$o_bad" ]]; then
     ok "o: a KILL after the trap's TERM reached the jobs leaves no late child, in 3 rounds"
 else
     bad "o: KILL after the trap's TERM:$o_bad"
+fi
+
+# p: the stand-in `wait` lives only in this subshell. On its first `-n`
+# call it reaps one of the listed jobs, as bash's own `wait -n` does, then
+# unsets the -p variable and returns 127, as bash 5.2 does when it loses
+# the race; every other call is the builtin.
+newdir p
+jobs_from -:0:p0:0.2:ok -:0:p1:0.2:ok -:0:p2:0.2:ok
+(
+    wait() {
+        if [[ "${1:-}" == -n && ! -e "$D/stubbed" ]]; then
+            touch "$D/stubbed"
+            local got
+            builtin wait -n -p got "${@:4}"
+            unset "$3"
+            return 127
+        fi
+        builtin wait "$@"
+    }
+    pool_run 1 3 fake_job fake_emit fake_key
+) >"$D/out" 2>&1
+rc=$?
+if [[ "$rc" == 0 && -e "$D/stubbed" && "$(grep '^emit' "$D/out")" == $'emit 0 r0\nemit 1 r1\nemit 2 r2' ]] \
+        && ! grep -q 'wait returned no job' "$D/out"; then
+    ok "p: a job wait -n reaped without naming it is collected by the second sweep"
+else
+    bad "p: rc $rc, stand-in fired: $([[ -e "$D/stubbed" ]] && echo yes || echo no), output:"
+    sed 's/^/         /' "$D/out"
+fi
+
+# q
+newdir q
+specs=() want=""
+for (( k = 0; k < 400; k++ )); do
+    specs+=("-:0:q$k:0:ok")
+    want+="emit $k r$k"$'\n'
+done
+jobs_from "${specs[@]}"
+want="${want%$'\n'}"
+lost=0
+for (( n = 0; n < 6; n++ )); do
+    rc=$(run_pool 1 "$D/out")
+    if [[ "$rc" != 0 ]] || grep -q 'wait returned no job' "$D/out" \
+            || [[ "$(grep '^emit' "$D/out")" != "$want" ]]; then
+        lost=$((lost + 1))
+        cp "$D/out" "$D/out-$n"
+    fi
+done
+if [[ $lost -eq 0 ]]; then
+    ok "q: 400 jobs that end at once, at width 1, are all collected, in all 6 rounds"
+else
+    bad "q: $lost of 6 rounds aborted or lost a job; the first ends:"
+    tail -3 "$(compgen -G "$D/out-*" | head -1)" | sed 's/^/         /'
 fi
 
 echo ""

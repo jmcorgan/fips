@@ -51,8 +51,8 @@
 use super::paths::{beacon, capable_at, loopback};
 use super::settle::with_path;
 use super::spanning_tree::{
-    LOOPBACK_REGISTRY, TestNode, add_loopback_alias, cleanup_nodes, loopback_tap,
-    make_test_node_with_config,
+    LOOPBACK_REGISTRY, TestNode, add_loopback_alias, cleanup_nodes, loopback_tap, node_as,
+    ordered_ids,
 };
 use super::*;
 use crate::config::PeerConfig;
@@ -209,19 +209,15 @@ impl Pair {
     /// peer at its address, so A redials it after losing it.
     async fn new(mp: Multipath, a_smaller: bool) -> Pair {
         crate::time::freeze();
-        let b = make_test_node_with_config(with_path(Config::new(), mp.b()), 1280).await;
-        let a = loop {
-            let mut config = with_path(Config::new(), mp.a());
-            config.peers.push(PeerConfig::new(
-                b.node.npub(),
-                "loopback",
-                b.addr.to_string(),
-            ));
-            let a = make_test_node_with_config(config, 1280).await;
-            if (a.node.node_addr() < b.node.node_addr()) == a_smaller {
-                break a;
-            }
-        };
+        let (a_id, b_id) = ordered_ids(a_smaller, Identity::generate);
+        let b = node_as(b_id, with_path(Config::new(), mp.b()), 1280).await;
+        let mut config = with_path(Config::new(), mp.a());
+        config.peers.push(PeerConfig::new(
+            b.node.npub(),
+            "loopback",
+            b.addr.to_string(),
+        ));
+        let a = node_as(a_id, config, 1280).await;
         let (sink_tx, sink) = unbounded_channel();
         let mut nodes = vec![a, b];
         // A started daemon's state: the reconnect and discovery dials are

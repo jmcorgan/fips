@@ -3,8 +3,9 @@
 The link layer's binding of the shared rekey machine (`proto::rekey`):
 the profile that makes it rotate an FMP link's keys over Noise XX, with
 the handshake messages and framing next's link already sends. Hidden
-from the docs; fips-mesh reaches it only through the alias
-`FmpProfile` and the pattern-neutral names `mod.rs` re-exports. Each
+from the docs and outside the crate's semver promise; fips-mesh reaches
+it only through the alias `FmpProfile` and the pattern-neutral names
+`mod.rs` re-exports. Each
 active peer holds its link's sessions in a machine on this profile,
 built at promotion from the link setup's session and index lease. The
 machine starts the link's own rekeys, reads the peer's msg2 by index,

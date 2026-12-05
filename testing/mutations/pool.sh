@@ -78,7 +78,9 @@
 # sourcing this file exits 2. The list given to `wait -n` holds only jobs
 # still running: a PID already reaped makes bash print "no such job", and a
 # job that ended while others were started is collected with a plain `wait`
-# first (pool_run says why).
+# first (pool_run says why). A job that `wait -n` reaps without naming it,
+# which bash 5.2 does when the job ends inside the call, is collected by a
+# second sweep.
 # ─────────────────────────────────────────────────────────────────────────────
 
 if (( BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 1) )); then
@@ -126,7 +128,7 @@ pool_exec() {
 
 pool_run() {
     local jobs="$1" count="$2" jobfn="$3" emitfn="$4" keyfn="$5"
-    local k g m id p pick low=0 head=0 emitted=0 reaped self="$BASHPID" mon=+m
+    local k g m id p pick pass low=0 head=0 emitted=0 reaped self="$BASHPID" mon=+m
     local -a grp=() cap=() tid=() state=() inflight=() rest=()
     local -A pidk=() ingrp=() intest=()
     if [[ ! "$jobs" =~ ^[1-9][0-9]*$ || ! "$count" =~ ^[0-9]+$ ]]; then
@@ -190,15 +192,26 @@ pool_run() {
         # status bash kept. So a job no longer running is collected by plain
         # `wait` first, and `wait -n` is given only jobs that were running
         # when it was called, which bash cannot drop before it returns.
+        # bash 5.2's `wait -n` can still lose one: when the last running job
+        # it was given ends between its scan for ended jobs and its check for
+        # running ones, it reaps the job but returns 127 with the -p variable
+        # unset, and only a plain `wait` has the status. So when `wait -n`
+        # names no job, the sweep runs once more.
         reaped=""
-        for p in "${inflight[@]}"; do
-            if ! kill -0 "$p" 2>/dev/null; then
-                wait "$p"
-                reaped="$p"
-                break
-            fi
+        for (( pass = 0; pass < 2; pass++ )); do
+            for p in "${inflight[@]}"; do
+                if ! kill -0 "$p" 2>/dev/null; then
+                    wait "$p"
+                    reaped="$p"
+                    break
+                fi
+            done
+            [[ -n "$reaped" ]] && break
+            (( pass == 0 )) || break
+            wait -n -p reaped "${inflight[@]}"
+            [[ -n "${reaped:-}" ]] && break
+            reaped=""
         done
-        [[ -z "$reaped" ]] && wait -n -p reaped "${inflight[@]}"
         if [[ -z "${reaped:-}" || -z "${pidk[$reaped]:-}" ]]; then
             echo "mutation pool: wait returned no job of this pool" >&2
             tree_kill "$BASHPID"

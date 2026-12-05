@@ -294,18 +294,18 @@ expect_plan() {
 }
 expect_plan "--tier 1 --plan" \
     "ci-parity core-baremetal cross-check-x86_64-apple-darwin unit-tests core-fence-tests known-defect release-test-compile root-tests" \
-    "mutations musl-tests build-integration chaos-tcp-mesh agreement-break root-explorers mutations-explorers build deb-build" \
+    "mutations musl-tests build-integration chaos-tcp-mesh agreement-break root-explorers mutations-explorers build deb-build build-profiling" \
     --tier 1 --plan
 # On next the break lane is off, so no tier's plan lists it, and with no
 # real-node explorer tier 2 lists neither the walks nor their mutation lines.
 expect_plan "--tier 2 --plan" \
-    "root-tests mutations musl-tests build-integration chaos-tcp-mesh rpm-install deb-build" \
+    "root-tests mutations musl-tests build-integration chaos-tcp-mesh rpm-install deb-build build-profiling" \
     "core-explorers root-explorers mutations-explorers chaos-batch1-tcp-mesh chaos-maelstrom tor-socks5 build agreement-break" \
     --tier 2 --plan
 # The .deb is the release build at tier 2, so it comes first in the build
 # stage, before the lints.
-check "--tier 2 --plan: deb-build comes before fmt" \
-    "$(invoke --tier 2 --plan; d=$(grep -nx deb-build <<<"$OUT" | cut -d: -f1); f=$(grep -nx fmt <<<"$OUT" | cut -d: -f1); [ -n "$d" ] && [ -n "$f" ] && [ "$d" -lt "$f" ] && echo 0 || echo 1)"
+check "--tier 2 --plan: deb-build comes before clippy" \
+    "$(invoke --tier 2 --plan; d=$(grep -nx deb-build <<<"$OUT" | cut -d: -f1); f=$(grep -nx clippy <<<"$OUT" | cut -d: -f1); [ -n "$d" ] && [ -n "$f" ] && [ "$d" -lt "$f" ] && echo 0 || echo 1)"
 expect_plan "--tier 3 --plan" \
     "mutations musl-tests chaos-tcp-mesh chaos-batch3-tcp-mesh chaos-maelstrom chaos-maelstrom-sparse chaos-dead-grace-long" \
     "tor-socks5 core-explorers root-explorers mutations-explorers agreement-break" \

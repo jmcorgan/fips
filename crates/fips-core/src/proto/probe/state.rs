@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 /// The five stages, in order, plus the terminal drain.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Stage {
+pub(crate) enum Stage {
     /// Does any peer's announced filter claim the target, and did a request
     /// therefore go out? Separate from `Discovery` because the two fail for
     /// unrelated reasons: nobody claims the address, against nobody answers
@@ -149,7 +149,7 @@ pub struct StageRecord {
 }
 
 impl StageRecord {
-    pub fn pending() -> Self {
+    pub(crate) fn pending() -> Self {
         Self {
             verdict: StageVerdict::Pending,
             reason: None,
@@ -158,6 +158,7 @@ impl StageRecord {
         }
     }
 
+    /// Whether the stage failed.
     pub fn is_failed(&self) -> bool {
         self.verdict == StageVerdict::Failed
     }

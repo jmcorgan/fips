@@ -284,6 +284,7 @@ impl CipherState {
     /// before calling this method. A ciphertext over `MAX_MESSAGE_SIZE`, which
     /// no encrypt here produces, is refused with `MessageTooLarge` before it is
     /// authenticated.
+    #[cfg(test)]
     pub fn decrypt_with_counter(
         &self,
         ciphertext: &[u8],
@@ -314,7 +315,7 @@ impl CipherState {
     /// The AAD is authenticated but not encrypted. Used for the FMP
     /// established frame format where the 16-byte outer header is
     /// bound to the AEAD tag.
-    pub fn encrypt_with_aad(
+    pub(crate) fn encrypt_with_aad(
         &mut self,
         plaintext: &[u8],
         aad: &[u8],
@@ -381,11 +382,6 @@ impl CipherState {
         self.nonce
     }
 
-    /// Check if cipher has a key.
-    pub fn has_key(&self) -> bool {
-        self.has_key
-    }
-
     /// Clone the underlying keyed AEAD, for off-task AEAD workers.
     ///
     /// Returns `None` if no key; otherwise a clone of the cached cipher, not
@@ -417,7 +413,7 @@ impl fmt::Debug for CipherState {
 /// returning a `Vec<u8>` of `plaintext.len() + TAG_SIZE` bytes: the
 /// ciphertext, sealed in place, then the tag.
 ///
-/// What [`CipherState::encrypt_with_aad`] does once it has taken its
+/// What the transport cipher's AAD encrypt does once it has taken its
 /// counter, for a sender that reserved the counter and cloned the key
 /// elsewhere (the session rekey machine's seal).
 pub fn seal(

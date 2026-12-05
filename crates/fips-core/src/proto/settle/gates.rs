@@ -98,16 +98,6 @@ impl Source {
             Self::OwnMsg2 | Self::RekeyMsg2 => false,
         }
     }
-
-    /// The source of a new epoch a msg2 reveals: a link rekey's msg2 when
-    /// `rekey`, else the msg2 of this node's own dial.
-    pub fn msg2(rekey: bool) -> Self {
-        if rekey {
-            Self::RekeyMsg2
-        } else {
-            Self::OwnMsg2
-        }
-    }
 }
 
 /// Why the gate refused.
@@ -534,7 +524,6 @@ impl<I: Instant> Gates<I> {
 
     /// How many ephemerals that armed a redial of `peer` the redial memory
     /// holds, lapsed ones not yet pruned included.
-    #[cfg(any(test, feature = "test-hooks"))]
     pub fn redials(&self, peer: &NodeAddr) -> usize {
         self.peers.get(peer).map_or(0, |m| m.redials.len())
     }

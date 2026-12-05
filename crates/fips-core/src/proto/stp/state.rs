@@ -13,9 +13,10 @@ use alloc::vec;
 /// What a parent-loss recovery did: whether the tree state changed, and
 /// whether the recovery switch was the one that armed a dampening episode.
 ///
-/// Crate-internal on purpose. The published entry point is
-/// [`TreeState::handle_parent_lost`], whose `bool` return this type must not
-/// displace.
+/// Returned by [`TreeState::recover`] and [`TreeState::abandon_unconfirmed`],
+/// which a caller counting dampening episodes uses.
+/// `TreeState::handle_parent_lost`, which only the unit tests call, keeps
+/// its `bool` return, which this type must not displace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParentLoss {
     /// Whether the tree state changed and the caller should re-announce.
@@ -806,7 +807,8 @@ impl TreeState {
     /// No peer is skipped: this recovers with an empty skip set. A caller
     /// that skips non-transit peers when classifying calls
     /// [`TreeState::recover`] with that skip set instead.
-    pub fn handle_parent_lost(
+    #[cfg(test)]
+    pub(crate) fn handle_parent_lost(
         &mut self,
         peer_costs: &BTreeMap<NodeAddr, f64>,
         now_secs: u64,
@@ -923,11 +925,6 @@ impl TreeState {
     /// (the schnorr sign) is a shell-driven boundary (§6), mirroring discovery.
     pub fn my_declaration_mut(&mut self) -> &mut ParentDeclaration {
         &mut self.my_declaration
-    }
-
-    /// Check if this node's declaration is signed.
-    pub fn is_declaration_signed(&self) -> bool {
-        self.my_declaration.is_signed()
     }
 }
 

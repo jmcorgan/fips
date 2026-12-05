@@ -14,7 +14,8 @@ not re-export them.
 ## Files
 
 - `mod.rs`: declares the submodules and re-exports their public items;
-  `CacheError` and `CacheStats`.
+  `CacheStats`, and `CacheError`, which only the tests use and which is
+  compiled for them alone.
 - `coord_cache.rs`: `CoordCache`: insertion from hints, from hints a
   link peer pays for (`insert_funded`, with `Funding` and the `Placed`
   result), from the coordinates a session peer states for itself
@@ -41,7 +42,18 @@ not re-export them.
 - **Test hooks.** `eviction_examined`, `segment_of`, `probation_len` and
   `stored_addrs` let tests measure eviction work and read where entries
   are. They are gated `#[cfg(any(test, feature = "test-hooks"))]`, since
-  fips-mesh's node tests read them.
+  fips-mesh's node tests read them. The constants `VERIFIED_TTL_MS`,
+  `DEFAULT_COORD_CACHE_SIZE` and `DEFAULT_COORD_CACHE_TTL_MS`, and
+  `set_default_ttl_ms`, are public and documented: they are the
+  parameters of the cache a driver configures. `PROBATION_SHARE_DIVISOR`
+  is `pub` and `#[doc(hidden)]`, outside the semver promise, since the
+  eviction policy behind it may change.
+- **`CacheEntry` is built here.** Its constructors and mutators are
+  crate-private, so only `CoordCache::insert_verified` can mark an entry
+  verified. Outside the core an entry is read through the cache, and
+  every reader is public: `coords`, `source`, `is_verified`,
+  `verified_until`, `created_at`, `last_used`, `expires_at`,
+  `path_mtu`, `is_expired`, `age`, `idle_time` and `time_to_expiry`.
 - **Time is an argument.** `CoordCache<E, I>` and `CacheEntry<I>` hold
   instants of the host's monotonic clock, of type `I`
   (`time::Instant`), and every method that needs the time takes

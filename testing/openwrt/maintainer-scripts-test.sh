@@ -217,7 +217,7 @@ for spec in "${FW_IMAGES[@]}"; do
     docker run --rm --network none "${CI_LABELS[@]}" \
         -v "$PROJECT_ROOT:/src:ro" \
         -v "$APK_DIR:/apk:ro" \
-        -e INIT_GATEWAY -e PRERM -e INIT_CASES \
+        -e INIT_GATEWAY -e PRERM -e POSTINST -e INIT_CASES \
         "$image" sh /src/testing/openwrt/init-scenarios.sh
     rc=$?
     if [[ $rc -ne 0 && $rc -ne 1 ]]; then

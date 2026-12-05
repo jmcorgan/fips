@@ -1,7 +1,7 @@
 //! Sans-IO FMP connection-lifecycle state.
 //!
 //! The pure, runtime-agnostic bookkeeping for an in-progress FMP peer
-//! connection — link/direction identity, learned peer identity and epoch,
+//! connection — direction, learned peer identity and epoch,
 //! index/transport/address tracking, handshake-resend scheduling, and link
 //! statistics — extracted out of the async node shell. The handshake phase
 //! itself lives on the node's handshake entry (`Handshake`), not here.
@@ -30,7 +30,7 @@
 use super::wire::NodeProfile;
 use crate::identity::PeerIdentity;
 use crate::proto::rekey::IndexLease;
-use crate::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
+use crate::transport::{LinkDirection, LinkStats, TransportAddr, TransportId};
 use crate::utils::index::SessionIndex;
 use alloc::vec::Vec;
 
@@ -66,10 +66,6 @@ impl LegStamp {
 /// epoch out of the crypto objects and sets them here through the setters.
 #[derive(Debug)]
 pub struct ConnectionState {
-    // === Link Reference ===
-    /// The link carrying this connection.
-    link_id: LinkId,
-
     /// Connection direction (we initiated or they initiated).
     direction: LinkDirection,
 
@@ -155,9 +151,8 @@ impl ConnectionState {
     /// Create the pure state for a new outbound connection (we initiate).
     ///
     /// For outbound, we know who we're trying to reach from configuration.
-    pub fn outbound(link_id: LinkId, expected_identity: PeerIdentity, at: LegStamp) -> Self {
+    pub fn outbound(expected_identity: PeerIdentity, at: LegStamp) -> Self {
         Self {
-            link_id,
             direction: LinkDirection::Outbound,
             expected_identity: Some(expected_identity),
             dialed_identity: Some(expected_identity),
@@ -183,9 +178,8 @@ impl ConnectionState {
     /// Used for anonymous discovery on shared-media transports (Ethernet, BLE)
     /// where the beacon doesn't carry identity. The peer's identity is learned
     /// from XX msg2 during the handshake.
-    pub fn outbound_anonymous(link_id: LinkId, at: LegStamp) -> Self {
+    pub fn outbound_anonymous(at: LegStamp) -> Self {
         Self {
-            link_id,
             direction: LinkDirection::Outbound,
             expected_identity: None,
             dialed_identity: None,
@@ -209,9 +203,8 @@ impl ConnectionState {
     ///
     /// For inbound, we don't know who they are until we decrypt their identity
     /// from Noise message 1.
-    pub fn inbound(link_id: LinkId, at: LegStamp) -> Self {
+    pub fn inbound(at: LegStamp) -> Self {
         Self {
-            link_id,
             direction: LinkDirection::Inbound,
             expected_identity: None,
             dialed_identity: None,
@@ -236,13 +229,11 @@ impl ConnectionState {
     /// Used when processing msg1 where we know the transport and source address.
     #[cfg(test)]
     pub fn inbound_with_transport(
-        link_id: LinkId,
         transport_id: TransportId,
         source_addr: TransportAddr,
         at: LegStamp,
     ) -> Self {
         Self {
-            link_id,
             direction: LinkDirection::Inbound,
             expected_identity: None,
             dialed_identity: None,
@@ -263,11 +254,6 @@ impl ConnectionState {
     }
 
     // === Accessors ===
-
-    /// Get the link ID.
-    pub fn link_id(&self) -> LinkId {
-        self.link_id
-    }
 
     /// Get the connection direction.
     pub fn direction(&self) -> LinkDirection {

@@ -9,6 +9,16 @@ they return.
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
+  Every re-export but `wire`'s is `#[doc(hidden)]`: fips-mesh drives
+  the lookup machinery, which is outside the crate's semver promise,
+  while `LookupRequest` and `LookupResponse` are wire vocabulary and
+  stay documented, with `LookupRequest::forward` and `can_forward`, the
+  per-hop TTL rule any forwarder applies. The bookkeeping that must stay
+  level with the rest of the state is crate-private: the backoff's
+  `prune` and `reset_all`, which `poll_pending` and
+  `Lookup::reset_backoff` run, and the dedup cache's `record_recent`,
+  `evict_oldest_from`, `heaviest_peer` and `peer_share`, which only the
+  eviction policy inside `classify_request` calls.
 - `core.rs`: the `RoutingView` trait through which fips-mesh shows
   its peers, its tree and the node profiles (`node_is_leaf`,
   `peer_is_full`, and `peer_meets_mtu` for a request's `min_mtu`), the

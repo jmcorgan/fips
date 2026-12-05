@@ -66,7 +66,7 @@ pub mod version;
 pub use fips_core;
 
 // Re-export identity types
-pub use identity::{AuthChallenge, Identity};
+pub use identity::Identity;
 
 // Re-export config types
 pub use config::{Config, ConfigError, IdentityConfig, NymConfig, TorConfig, UdpConfig};

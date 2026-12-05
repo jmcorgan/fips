@@ -19,7 +19,11 @@ reads each script with `$(file < $(CURDIR)/scripts/<name>)`.
 
 - `postinst`: runs `/etc/uci-defaults/90-fips-setup` and deletes it when
   it succeeds, then enables and starts `fips`. The gateway is left alone
-  on a fresh install. On an upgrade (`PKG_UPGRADE=1`) it reads the marker
+  on a fresh install, where the postinst also writes `0` to
+  `/etc/fips/gateway-old-prefix.until`, unless the file exists, so the
+  gateway's init script never keeps routes for an older package's LAN
+  prefix there; an upgrade leaves the file as it is, absent after any
+  v0.5.x package. On an upgrade (`PKG_UPGRADE=1`) it reads the marker
   the outgoing `prerm` left: with a marker, it starts the gateway again
   only if it is still enabled; with none, which is what a 0.5.1 or older
   `prerm` leaves, it enables the gateway, since that `prerm` disabled it

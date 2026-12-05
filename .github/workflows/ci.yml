@@ -1669,8 +1669,17 @@ jobs:
 
       # With FIPS_TEST_IMAGE set, the chaos runner uses the image the job built
       # above instead of building fips-test:latest again (testing/chaos/sim/runner.py).
+      #
+      # The step bound turns a hung scenario into a red with its output kept.
+      # Without it a loaded-standby run went 46 minutes, against about 2 to 3
+      # normally, until GitHub lost contact with the runner and kept no log.
+      # The slowest scenario here, steady-dual-path, takes about 5.5 minutes
+      # (130 to 336 s across every scenario in 11 passing runs, December 2026),
+      # so 15 leaves well over twice the slowest. The sim logs to stderr per
+      # line, so what it printed before the bound is in the job log.
       - name: Run chaos scenario
         if: matrix.type == 'chaos'
+        timeout-minutes: 15
         env:
           FIPS_TEST_IMAGE: fips-test:latest
         run: bash testing/chaos/scripts/chaos.sh ${{ matrix.scenario }} ${{ matrix.chaos_flags }}

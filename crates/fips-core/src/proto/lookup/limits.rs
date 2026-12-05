@@ -164,7 +164,7 @@ impl<I: Instant> LookupBackoff<I> {
     /// The grace keeps a target that fails again soon after its window
     /// escalating; once it has passed, the target's count starts over,
     /// which can only shorten its next window.
-    pub fn prune(&mut self, now: I) {
+    pub(crate) fn prune(&mut self, now: I) {
         let grace = Duration::from_millis(self.max_ms);
         while let Some(&(until, target)) = self.by_expiry.first() {
             if now < deadline(until, grace) {
@@ -200,7 +200,7 @@ impl<I: Instant> LookupBackoff<I> {
     ///
     /// Called on topology changes that might make previously-unreachable
     /// targets reachable (parent change, new peer, first RTT, reconnection).
-    pub fn reset_all(&mut self) {
+    pub(crate) fn reset_all(&mut self) {
         self.entries.clear();
         self.by_expiry.clear();
     }

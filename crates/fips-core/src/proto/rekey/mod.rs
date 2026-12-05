@@ -25,9 +25,11 @@
 //! has not authenticated changes nothing but the candidate list and an own
 //! attempt's count of refused replies.
 //!
-//! The module is hidden from the crate's documentation: nothing outside
-//! `fips-core` calls it yet. The transition tables it implements are in
-//! this directory's README.
+//! The module is hidden from the crate's documentation and outside the
+//! crate's semver promise: fips-mesh drives it for every link and session,
+//! and fips-stm32 drives it too, but it is not a designed interface for
+//! embedders. The transition tables it implements are in this directory's
+//! README.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 

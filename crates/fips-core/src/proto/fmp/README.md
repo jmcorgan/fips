@@ -12,6 +12,16 @@ it out. Handshake message bytes are opaque here.
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
+  The re-exports of the lifecycle core (`Fmp`, `ConnectionState`,
+  `PromotionResult`, the digests, `ActiveBackoff`, `SilentSessions`,
+  `LegStamp`, `backoff_ms`, the `LifecycleView` interface, and the dial
+  and negotiation decisions: the `DialMsg2` types, `RekeyClaim`,
+  `decide_fmp_negotiation` and `EPOCH_RESTART_MIN_INTERVAL_SECS`) are
+  `#[doc(hidden)]`: a driver steps them, but their shape may still
+  change, so they are outside the crate's semver promise. `wire` and its
+  re-exports, `HandshakeMessageType` and the negotiation payload's types
+  among them, are documented, and so is `cross_connection_winner`, the
+  protocol's tie-break between crossing connections.
 - `core.rs`: the `LifecycleView` trait, which fips-mesh's `Node`
   no longer implements since it times its handshakes in the settlement
   core's legs, the `ConnAction` vocabulary, the
@@ -25,8 +35,9 @@ it out. Handshake message bytes are opaque here.
   negotiation payload's version and profile checks. The XX handshake's
   establish decisions are the XX flow's (`flow/`).
 - `state.rs`: `ConnectionState`, the bookkeeping of a connection in its
-  handshake phase, which holds this node's index for the handshake as an
-  `IndexLease` from the rekey machine's `lease::allocate`, so promotion
+  handshake phase. It does not hold the link it runs on, which keys the
+  node's handshake map. It holds this node's index for the handshake as
+  an `IndexLease` from the rekey machine's `lease::allocate`, so promotion
   hands that lease to the link's machine, and stamps its activity with a
   `LegStamp`: a wall-clock reading for the start and idle times operators
   are shown, and the caller's interval-clock reading, which the handshake

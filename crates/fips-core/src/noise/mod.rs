@@ -25,12 +25,13 @@ pub(crate) use cipher::PROTOCOL_NAME_XX;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use cipher::open;
 pub use cipher::seal;
+pub(crate) use cipher::{CipherState, NoisePattern};
 pub use cipher::{
-    CipherState, HandshakeProgress, HandshakeRole, MAX_MESSAGE_SIZE, NoiseError, NoisePattern,
-    REPLAY_WINDOW_SIZE,
+    HandshakeProgress, HandshakeRole, MAX_MESSAGE_SIZE, NoiseError, REPLAY_WINDOW_SIZE,
 };
 #[doc(hidden)]
 pub use cipher::{clear_slot, take_cleared};
+#[doc(hidden)]
 pub use fork::{Fork, ForkRead};
 pub use handshake::HandshakeState;
 #[cfg(any(test, feature = "test-hooks"))]

@@ -9,7 +9,22 @@ and receive the reports and hold the configuration.
 ## Files
 
 - `mod.rs`: declares the files, re-exports their public items and
-  defines `MmpMode`, which the node configuration names.
+  defines `MmpMode`, which the node configuration names. Every
+  re-export but `wire`'s, and `delivery`, are `#[doc(hidden)]`:
+  fips-mesh drives them, and they are outside the crate's semver
+  promise. The hidden re-exports include the jitter estimator
+  (`JitterEstimator`) and `compute_etx` beside the other estimators,
+  `MmpMetrics::new` and `reset_for_rekey` for a driver composing its
+  own aggregate, and the cold-start and report-interval constants a
+  driver passes to the sender and receiver constructors. The report
+  messages and their body sizes (`SESSION_SENDER_REPORT_SIZE`,
+  `SESSION_RECEIVER_REPORT_SIZE`, `PATH_MTU_NOTIFICATION_SIZE`), which
+  are wire vocabulary, and `MmpMode`, which fips-mesh's public
+  configuration carries, stay documented. The tuning constants internal
+  to the estimators and metrics (the EWMA weights, `COLD_START_SAMPLES`
+  and `MAX_UNSENT_HELD`) are re-exported crate-private, as is
+  `delivery`'s `Acks` tracker; `delivery`'s timers and budgets are
+  public with the hidden module.
 - `core.rs`: the plain-data snapshots the shell builds
   (`PeerLivenessSnapshot`, `LinkReportSnapshot`,
   `SessionReportSnapshot`), `SendResult` (the outcome of a session-report

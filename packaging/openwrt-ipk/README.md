@@ -419,29 +419,61 @@ A `disable` straight after a `stop`, as on one command line or in
 package removal, waits up to 10 seconds for the gateway to finish
 exiting and then deletes the address.
 
-A start without `gateway.global_prefix` deletes the address too, so a
-router an older package gave it loses it at the first start after the
-upgrade, with one network reload. That start waits 15 seconds for
-odhcpd to advertise the prefix as withdrawn. A client that formed the
-address itself from the advertisement (SLAAC) stops choosing it when
-it hears this. A client that misses it keeps the address, and its
-connections from it time out. On OpenWrt 23.05 and 22.03, whose odhcpd
-gave the address no expiry, that lasts until the client's link drops.
+A start without `gateway.global_prefix` deletes the address too, with
+one network reload, and waits 15 seconds for odhcpd to advertise the
+prefix as withdrawn. Every package before v0.6.0 gave the LAN the
+address, so a router upgraded without the key loses it. From v0.5.3 the
+first start after the upgrade deletes it, as above. From v0.5.0 to
+v0.5.2 the upgrade itself does: the old package's stop deletes it and
+restarts odhcpd at once, with no wait.
 
-A client with a DHCPv6 lease on the prefix does not stop choosing the
-address, even when it hears the withdrawal, because the withdrawal
-does not touch a leased address. OpenWrt's DHCPv6 server leases one to
-any client that asks. Such a client's connections from the address to
-global destinations time out, where before the upgrade they failed at
-once. `dhcpcd`, the only client tried, kept the address for the 25
-minutes measured, through a renewal the router refused. From the
-lifetime left on the address, this is inferred to last until the lease
-ends, about 12 hours at OpenWrt's default lease time. Another client
-may drop it sooner. Connections to the address pool are not affected.
+A LAN client can go on holding an address in `2001:2:f1b5::/64` after
+that. A client that formed the address itself from the advertisement
+(SLAAC) stops choosing it when it hears the withdrawal, but one that
+misses it keeps the address, on OpenWrt 23.05 and 22.03, whose odhcpd
+gave it no expiry, until its link drops. A client with a DHCPv6 lease
+on the prefix keeps choosing the address even when it hears the
+withdrawal, which does not touch a leased address; OpenWrt's DHCPv6
+server leases one to any client that asks. `dhcpcd`, the only client
+tried, kept it through a renewal the router refused, and is inferred
+from the lifetime left on it to keep it until the lease ends, about 12
+hours at OpenWrt's default lease time. Taking that client's link down
+and up, or releasing its lease, cleared it.
+
+With nothing routing the prefix, such a client's connections from the
+address to global destinations would hang until they time out. So
+whenever a start without the key deletes the address, and at the first
+start after an upgrade from any v0.5.x package, whichever way the
+address went, the gateway adds two IPv6 routes for the prefix:
+`network.fips_old_prefix`, the prefix on-link on the LAN, and
+`network.fips_old_prefix_src`, an unreachable default for traffic from
+it. With them such a connection fails at once, as before the upgrade.
+They match only traffic from or to this unrouted prefix, and survive a
+network reload, a LAN restart and a reboot. They are removed at the
+first start seven days later, when you set `gateway.global_prefix:
+true`, and when you turn the gateway off. You can delete them yourself
+once your devices have renewed their addresses:
+
+```bash
+uci delete network.fips_old_prefix
+uci delete network.fips_old_prefix_src
+uci commit network
+/etc/init.d/network reload
+```
+
+`/etc/fips/gateway-old-prefix.until` records until when they stay, as
+seconds since 1970, or `0` when none are wanted, as after a fresh
+install. A router whose firmware image carried the package has no such
+file at its first start, so it gets the routes once, for the seven days.
+A client that still holds the address after they are removed hangs
+again.
 
 LAN clients keep their default route and their way to the address
 pool, but on a router with no upstream IPv6, Android and Chrome clients
-stop sending AAAA queries until you set the option. Disabling a
+stop sending AAAA queries until you set the option. A LAN whose ULA
+prefix you deleted (`network.globals.ula_prefix`) has no other IPv6
+address, so its clients lose the address pool too when the gateway's
+address goes: put a ULA prefix back, or set the option. Disabling a
 running gateway and then rebooting deletes nothing: `disable` keeps the
 address while the gateway runs, and a disabled service is neither
 stopped at shutdown nor started at boot. Run
@@ -465,12 +497,23 @@ it leads nowhere else, so a LAN client's connection to a global IPv6
 address fails at once with an unreachable error from the router, rather
 than on the client for want of a route.
 
+The init script reads `gateway.enabled`, `gateway.global_prefix` and
+`gateway.pool` from `fips.yaml` the way the daemon does. `true`, `True`
+and `TRUE` are on; `yes`, `on`, `1` and a quoted `"true"` are not, and
+the daemon refuses the file with any of them. A trailing comment and
+comment lines are ignored, and only keys directly inside the top-level
+`gateway:` block count.
+
 The LAN is the device `gateway.lan_interface` names, `br-lan` by
 default, which may be a VLAN device such as `br-lan.3`. The pool
-route, its advertisement, the address and `ra_default` go to the
+route goes to that device, and the address and `ra_default` to the
 network interface whose `device` is that name, or to `lan` when no
 interface has it. Read `network.lan` in this section as that
-interface.
+interface. Packages before v0.6.0 put the address on `network.lan`
+whatever `gateway.lan_interface` named. When the gateway serves another
+interface, a start, with or without `gateway.global_prefix`, and turning
+the gateway off delete that copy, so the same `/64` is never on two
+devices.
 
 Leave `gateway.global_prefix` off on a router with upstream IPv6. While
 the address is present, LAN clients use it as the source for

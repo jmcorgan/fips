@@ -24,8 +24,8 @@
 //! The set is read once per process from the `FIPS_NODE_FAULTS`
 //! environment variable, a comma-separated list of variant names, and an
 //! unknown name panics. A test in a shared binary cannot set it, so the
-//! reading is split: [`parse`] is pure, and the process's set goes through
-//! [`load`], which a test can call with any text.
+//! reading is split: the crate-private `parse` is pure, and the process's
+//! set goes through `load`, which a test can call with any text.
 //!
 //! The switches of the rekey machine (`proto/rekey/faults.rs`) and of the
 //! settlement core stay with their own meta-tests.
@@ -52,10 +52,10 @@ macro_rules! faults {
 
         impl Fault {
             /// Every switch, in declaration order.
-            pub const ALL: &'static [Fault] = &[$(Fault::$name,)*];
+            pub(crate) const ALL: &'static [Fault] = &[$(Fault::$name,)*];
 
             /// The variant's name, as `FIPS_NODE_FAULTS` spells it.
-            pub fn name(self) -> &'static str {
+            pub(crate) fn name(self) -> &'static str {
                 match self {
                     $(Fault::$name => stringify!($name),)*
                 }
@@ -737,14 +737,14 @@ faults! {
 
 impl Fault {
     /// The switch whose variant name is `name`.
-    pub fn named(name: &str) -> Option<Self> {
+    pub(crate) fn named(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|f| f.name() == name)
     }
 }
 
 /// The switches a comma-separated list names, in its order. Empty entries
 /// are skipped; an unknown name is an error naming it.
-pub fn parse(names: &str) -> Result<Vec<Fault>, String> {
+pub(crate) fn parse(names: &str) -> Result<Vec<Fault>, String> {
     names
         .split(',')
         .filter(|n| !n.is_empty())
@@ -754,7 +754,7 @@ pub fn parse(names: &str) -> Result<Vec<Fault>, String> {
 
 /// The switches a list names, panicking on an unknown name, as the
 /// process's set does.
-pub fn load(names: &str) -> Vec<Fault> {
+pub(crate) fn load(names: &str) -> Vec<Fault> {
     parse(names).unwrap_or_else(|e| panic!("{e}"))
 }
 

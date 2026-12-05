@@ -10,7 +10,14 @@ as an instant of the host's clock. One machine serves a link peer (FMP)
 or an end-to-end session (FSP); the profile type `P` says which, and the
 transitions are written once for both.
 
-The module is `#[doc(hidden)]`. Its production profiles sit with the
+The module is `#[doc(hidden)]`: a driver steps the machine, but its
+shape may still change, so it is outside the crate's semver promise. Its
+items are public in every build. The exceptions exist only for tests:
+`Rekey::trigger` is compiled for the unit tests alone, and the fault
+code listings (`code_idents`, `code_text`, `lost_items`) take the
+`test-hooks` gate.
+
+Its production profiles sit with the
 layers they bind, both over Noise XX on this line: FMP in
 `proto/fmp/rekey/` (with the node-level read of an inbound leg's msg3)
 and FSP in `proto/fsp/rekey/`; fips-mesh names only their aliases
@@ -75,7 +82,8 @@ handshakes) between two machines on each.
   was, when the host's clock cannot reach that far back), force the key-epoch bit and the peer's startup
   epoch, start an own rekey without its trigger or through it (`trigger`,
   a poll with the time trigger brought to its instant, so every other
-  condition of a start still decides), offer the current epoch
+  condition of a start still decides; only the unit tests call it, so
+  it is compiled for them alone), offer the current epoch
   to a worker pool started after promotion, read dampening, reserve a
   counter under any slot to forge a peer's frame, and read the observed
   key-epoch bit and the record a cross-connection move carries; and the

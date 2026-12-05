@@ -3,5 +3,7 @@
 //! history. Both measure time on the host's clock, taken as a type parameter
 //! bounded by [`crate::time::Clock`], with instants passed in.
 
+#[doc(hidden)]
 pub mod rate_limit;
+#[doc(hidden)]
 pub mod stats_history;

@@ -16,17 +16,18 @@
 #                             release compile and the root tests. No
 #                             mutation lane and no integration suites.
 #                          2  trunk tips and landing candidates: tier 1, the
-#                             .deb built at the start of the build stage
-#                             (deb-build, to deploy/), the core's slow
-#                             suites, the mutation lane, the musl unit tests,
-#                             fips-mesh's explorers, the real-node
-#                             walks (root-explorers), with the mutation
-#                             lane's explorer lines (mutations-explorers),
-#                             on a tree that builds them, which next does
-#                             not (see --explorers), and every integration
-#                             suite, with the self-test of the chaos runner's
-#                             veth setup (veth-host) run beside the suites it
-#                             serves.
+#                             .deb built from the start of the build stage,
+#                             beside the lints (deb-build, to deploy/), the
+#                             workspace build with the profiler
+#                             (build-profiling), the core's slow suites, the
+#                             mutation lane, the musl unit tests, fips-mesh's
+#                             explorers, the real-node walks
+#                             (root-explorers), with the mutation lane's
+#                             explorer lines (mutations-explorers), on a tree
+#                             that builds them, which next does not (see
+#                             --explorers), and every integration suite, with
+#                             the self-test of the chaos runner's veth setup
+#                             (veth-host) run beside the suites it serves.
 #                          3  the nightly run of each trunk tip: tier 2, a
 #                             chaos batch of each CI scenario and of the
 #                             nightly-only ones (NIGHTLY_CHAOS), and the long
@@ -342,6 +343,11 @@ cd "$PROJECT_ROOT" || exit 1
 # 2 under a bash older than 5.1.
 # shellcheck source=SCRIPTDIR/lib/lanes.sh
 . "$SCRIPT_DIR/lib/lanes.sh"
+# step_start, step_collect and steps_wait: the build stage's steps that run
+# beside each other, each with its output in a file of its own, recorded by
+# this shell when it collects them.
+# shellcheck source=SCRIPTDIR/lib/steps.sh
+. "$SCRIPT_DIR/lib/steps.sh"
 
 # ── Configuration ──────────────────────────────────────────────────────────
 
@@ -365,6 +371,13 @@ EXPLORERS=""
 # runs the walks.
 ROOT_EXPLORER=false
 CROSS_CHECK=false
+# Whether the build stage builds the workspace with the profiling feature
+# (build-profiling). On except under tier 1, where clippy --all-features
+# type-checks the profiling code and unit-tests-profiling compiles and links
+# the library's; what tier 1 leaves out is the non-test build of the feature
+# alone, fipsctl's included, which every tier 2 run and GitHub's clippy job
+# make.
+BUILD_PROFILING=true
 ROOT_TESTS=false
 # How the root tests run: sudo (--root-tests, by hand) or container (--tier).
 ROOT_MODE=sudo
@@ -658,6 +671,8 @@ GUARDS=(
     "run_cilanes ci-lanes"
     "run_paritytest ci-parity-test"
     "run_fwtable fw-table"
+    "run_fmt fmt"
+    "run_node_context node-context-guard"
 )
 # One self-test is not a guard: veth-host runs with the chaos suites (in their
 # integration lane, lane_L4), since it tests only the harness of the suites it
@@ -703,9 +718,12 @@ part_has_work() {
     print_part_plan | grep -v '^#' | grep -qvx build-integration
 }
 
-# The results a green run with the current options records, in the order it
-# records them, one per line, after a comment line naming the tier. Lines
-# starting with # are notes. It reads the same switches and arrays the run
+# The results a green run with the current options records, one per line,
+# after a comment line naming the tier, in the order the run starts them: a
+# step that runs in the background is listed where it starts, though it is
+# recorded when it ends (deb-build, listed before the lints it runs beside,
+# is recorded at the end of the build stage). Lines starting with # are
+# notes. It reads the same switches and arrays the run
 # does, and a green tier run is held to it (check_plan).
 print_plan() {
     local g t entry s
@@ -714,7 +732,7 @@ print_plan() {
     for g in "${GUARDS[@]}"; do echo "${g#* }"; done
     echo nft-syntax
     deb_early && echo deb-build
-    printf '%s\n' fmt clippy clippy-default-features nostr-ban \
+    printf '%s\n' clippy clippy-default-features nostr-ban \
         core-fence-lib core-fence core-fence-slow core-doc member-check
     [[ "$BAREMETAL" == true ]] && echo core-baremetal
     if [[ "$CROSS_CHECK" == true ]]; then
@@ -722,7 +740,8 @@ print_plan() {
             echo "cross-check-$t"
         done
     fi
-    printf '%s\n' build-profiling node-context-guard unit-tests core-fence-tests
+    [[ "$BUILD_PROFILING" == true ]] && echo build-profiling
+    printf '%s\n' unit-tests core-fence-tests
     [[ "$SLOW_TESTS" == true ]] && echo "# core-fence-tests runs with fips-core's slow-tests feature"
     echo known-defect
     [[ "$MUTATIONS" == true ]] && echo mutations
@@ -766,6 +785,7 @@ apply_tier() {
     fi
     BAREMETAL=true
     CROSS_CHECK=true
+    BUILD_PROFILING=false
     ROOT_TESTS=true
     ROOT_MODE=container
     SLOW_TESTS=false
@@ -775,6 +795,7 @@ apply_tier() {
     EXPLORERS=""
     NIGHTLY=false
     if [[ "$TIER" -ge 2 ]]; then
+        BUILD_PROFILING=true
         SLOW_TESTS=true
         MUTATIONS=true
         MUSL=true
@@ -1106,12 +1127,15 @@ ci_teardown() {
 
     # 1. Stop everything this run started, bounded: the integration lanes
     #    and their suites, chaos children inside a lane or in this shell, the
-    #    mutation lane and each test it runs, the GNU timeout processes that
-    #    move into process groups of their own, and a child a suite's TERM
-    #    handler forks while it cleans up (lanes.sh, proc-tree.sh). The
-    #    sampler is left out; step 0 stopped it. Each lane log not yet
-    #    printed is printed here.
+    #    mutation lane and each test it runs, the build stage's concurrent
+    #    steps, the GNU timeout processes that move into process groups of
+    #    their own, and a child a suite's TERM handler forks while it cleans
+    #    up (lanes.sh, steps.sh, proc-tree.sh). The sampler is left out;
+    #    step 0 stopped it. Each lane log and step output not yet printed is
+    #    printed here.
     lanes_teardown -x "$CI_LOAD_PID"
+    steps_teardown
+    [[ -n "${CI_DEB_STATE:-}" ]] && rm -f "$CI_DEB_STATE"
 
     # 2. Remove all compose projects + direct-run resources + per-run images
     #    for this run, plus any host veth interface a chaos scenario was
@@ -1248,13 +1272,109 @@ run_testbuild() {
     return 1
 }
 
-# Set to 0 once the build stage's first steps pass: nft-syntax and, where it
-# runs, deb-build. The stages after the build stage run only then.
+# Set to 0 once nft-syntax passes and, where it runs, once deb-build has
+# passed, which is known only at the end of the build stage. The stages after
+# the build stage run only then.
 BUILD_GATE=1
 
+# The build stage. Whichever step build_steps returns at, every step it left
+# running in the background is collected and recorded before the stage ends,
+# the package build first, so no step is still running, unrecorded, when the
+# next stage starts or the summary is printed.
 run_build() {
+    local rc=0
     stage "Stage 1: Build"
+    build_steps || rc=$?
+    deb_collect || rc=1
+    steps_wait || rc=1
+    return "$rc"
+}
 
+# The package build, where deb_early holds, runs beside the lints as the step
+# deb-build (lib/steps.sh): it builds in the pinned container, from the tree
+# mounted read-only, into a target volume of its own, so it waits on no lint's
+# target directory. The step is a subshell, so the CI_DEB_DONE, CI_DEB_RC and
+# CI_DEB_PATH that build_ci_deb sets would stay in it: the step writes its
+# status and the package's path to the file CI_DEB_STATE, and deb_collect
+# reads them back into this shell. Without that, every later suite would find
+# no package and build it again.
+CI_DEB_STATE=""
+# Cargo.lock's sha256 when the package build started. An unlocked cargo, such
+# as the lints', rewrites a stale lock in place, and the container reads that
+# same file, so its --locked build could read the rewritten lock and pass.
+# deb_collect reds deb-build when the lock changed while the package built:
+# the red the --locked build gave when it ran ahead of the lints.
+CI_DEB_LOCK=""
+
+# Start the package build in the background.
+deb_start() {
+    CI_DEB_LOCK=$(sha256sum Cargo.lock 2>/dev/null | cut -d' ' -f1)
+    if ! CI_DEB_STATE=$(mktemp "${TMPDIR:-/tmp}/fips-ci-deb.XXXXXX"); then
+        CI_DEB_STATE=""
+        fail "no file for the package build's status; deb-build did not run"
+        CI_DEB_DONE=1
+        CI_DEB_RC=1
+        record "deb-build" 1
+        return 1
+    fi
+    info "[deb-build] Building the package in the background, beside the lints"
+    if ! step_start deb-build deb_step "$CI_DEB_STATE"; then
+        rm -f "$CI_DEB_STATE"
+        CI_DEB_STATE=""
+        CI_DEB_DONE=1
+        CI_DEB_RC=1
+        return 1
+    fi
+    return 0
+}
+
+# deb_step <file>: the step. Builds the package and writes its status and the
+# package's path to <file>, one per line; exits with that status.
+deb_step() {
+    local rc=0
+    if ! build_ci_deb deb-build; then
+        rc=$CI_DEB_RC
+        (( rc != 0 )) || rc=1
+    fi
+    printf '%s\n%s\n' "$rc" "$CI_DEB_PATH" >"$1"
+    return "$rc"
+}
+
+# Collect the package build, when one was started: read its status and path
+# into CI_DEB_*, record deb-build, and open BUILD_GATE when it passed. A step
+# that ended without writing its status (killed, say) is red.
+deb_collect() {
+    [[ -n "$CI_DEB_STATE" ]] || return 0
+    local rc=0 status="" path="" lock
+    step_collect deb-build || rc=$?
+    { read -r status; read -r path; } <"$CI_DEB_STATE" 2>/dev/null
+    rm -f "$CI_DEB_STATE"
+    CI_DEB_STATE=""
+    if [[ "$status" != "$rc" ]]; then
+        fail "deb-build exited $rc and wrote status '${status:-none}': it did not finish"
+        (( rc != 0 )) || rc=1
+    elif (( rc == 0 )) && [[ ! -f "$path" ]]; then
+        fail "deb-build passed but named no package file: '$path'"
+        rc=1
+    fi
+    lock=$(sha256sum Cargo.lock 2>/dev/null | cut -d' ' -f1)
+    if (( rc == 0 )) && [[ "$lock" != "$CI_DEB_LOCK" ]]; then
+        fail "Cargo.lock changed while the package built: a stale lock an unlocked cargo rewrote, which the package's --locked build may not have read"
+        rc=1
+    fi
+    CI_DEB_DONE=1
+    CI_DEB_RC=$rc
+    CI_DEB_PATH=""
+    (( rc == 0 )) && CI_DEB_PATH="$path"
+    record "deb-build" "$rc"
+    (( rc == 0 )) || return 1
+    BUILD_GATE=0
+    return 0
+}
+
+# The build stage's steps, in order. A red step returns 1 at once; run_build
+# then collects what is still running.
+build_steps() {
     # Exit 1 is nft refusing the ruleset or a file it includes; exit 2 is a
     # check that could not run (no nft, or neither an unprivileged user
     # namespace nor passwordless sudo to run it as root). Both are red: a check
@@ -1270,46 +1390,35 @@ run_build() {
     # The release build: the .deb, built once here in the pinned container,
     # written to deploy/ and shared by every later stage that needs it
     # (dns-resolver, deb-install, rpm-install, the mutation lane's fence),
-    # where GitHub builds it in its deb-package job. A run that uses no
+    # where GitHub builds it in its deb-package job. It runs in the
+    # background beside the lints below, and run_build collects it at the
+    # end of the stage (deb_collect), so a red package build is reported
+    # then and still stops the stages after this one. A run that uses no
     # package builds none; the integration build is its release-profile
     # build.
     if deb_early; then
-        if build_ci_deb deb-build; then
-            record "deb-build" 0
-        else
-            record "deb-build" "$CI_DEB_RC"
-            return 1
-        fi
-    fi
-    BUILD_GATE=0
-
-    info "cargo fmt --check"
-    if cargo fmt --check 2>&1; then
-        record "fmt" 0
+        deb_start || return 1
     else
-        record "fmt" 1
-        return 1
+        BUILD_GATE=0
     fi
 
-    info "cargo clippy --all-targets --all-features -- -D warnings"
-    if cargo clippy --all-targets --all-features -- -D warnings 2>&1; then
-        record "clippy" 0
-    else
-        record "clippy" 1
-        return 1
-    fi
+    # The two workspace lints run beside each other (lib/steps.sh). Two cargo
+    # runs in one target directory wait on its lock, so the --all-features
+    # pass has a directory of its own, nested in the run's, where the builder
+    # keeps it warm: a fresh one would pay a cold check of every dependency,
+    # which costs more than the overlap saves.
+    local all_dir="${CARGO_TARGET_DIR:-target}/clippy-all-features"
+    info "cargo clippy --all-targets --all-features -- -D warnings (target $all_dir)"
+    step_start clippy env CARGO_TARGET_DIR="$all_dir" \
+        cargo clippy --all-targets --all-features -- -D warnings
 
     # An optional feature means two source trees, and --all-features lints only
     # one of them. The default build is what ships, so lint it explicitly:
     # without this stage, code that compiles only with `profiling` enabled would
     # pass CI while breaking every release build.
     info "cargo clippy --all-targets -- -D warnings (default features)"
-    if cargo clippy --all-targets -- -D warnings 2>&1; then
-        record "clippy-default-features" 0
-    else
-        record "clippy-default-features" 1
-        return 1
-    fi
+    step_start clippy-default-features cargo clippy --all-targets -- -D warnings
+    steps_wait clippy clippy-default-features || return 1
 
     # The ban in clippy.toml on the nostr items that read the clock or the OS
     # random source, against a fixture that uses each of them: an entry clippy
@@ -1340,23 +1449,18 @@ run_build() {
         return 1
     fi
 
+    # The core's tests and its slow test suites, linted beside each other,
+    # the slow suites in a target directory of their own nested in the run's
+    # for the reason given above for the workspace lints. The slow suites are
+    # linted on every run, though they run only with --slow-tests. Mirrored
+    # in .github/workflows/ci.yml.
+    local slow_dir="${CARGO_TARGET_DIR:-target}/core-fence-slow"
     info "cargo clippy -p fips-core --all-targets -- -D warnings"
-    if cargo clippy -p fips-core --all-targets -- -D warnings 2>&1; then
-        record "core-fence" 0
-    else
-        record "core-fence" 1
-        return 1
-    fi
-
-    # The slow test suites are linted on every run, though they run only with
-    # --slow-tests. Mirrored in .github/workflows/ci.yml.
-    info "cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings"
-    if cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings 2>&1; then
-        record "core-fence-slow" 0
-    else
-        record "core-fence-slow" 1
-        return 1
-    fi
+    step_start core-fence cargo clippy -p fips-core --all-targets -- -D warnings
+    info "cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings (target $slow_dir)"
+    step_start core-fence-slow env CARGO_TARGET_DIR="$slow_dir" \
+        cargo clippy -p fips-core --all-targets --features slow-tests -- -D warnings
+    steps_wait core-fence core-fence-slow || return 1
 
     # The core's API documentation, with rustdoc's warnings denied, so a
     # broken intra-doc link or a malformed doc comment fails the run rather
@@ -1411,25 +1515,17 @@ run_build() {
     fi
 
     # Tick-body profiler: the feature-on tree must build too. Added alongside
-    # the default-feature stages rather than replacing them. Mirrored in
-    # .github/workflows/ci.yml — check-ci-parity.sh compares integration suites
-    # only and will not catch a stage added to one runner and not the other.
-    info "cargo build --workspace --features profiling"
-    if cargo build --workspace --features profiling 2>&1; then
-        record "build-profiling" 0
-    else
-        record "build-profiling" 1
-        return 1
-    fi
-
-    # Guard: the effectively-immutable state lives solely in NodeContext
-    # (testing/check-node-context.sh). Mirrored in ci.yml's ci-parity job.
-    info "node-context single-store guard"
-    if bash "$SCRIPT_DIR/check-node-context.sh" 2>&1; then
-        record "node-context-guard" 0
-    else
-        record "node-context-guard" 1
-        return 1
+    # the default-feature stages rather than replacing them, and not at tier
+    # 1 (BUILD_PROFILING). Mirrored in .github/workflows/ci.yml;
+    # check-ci-parity.sh holds the two to each other at tier 2.
+    if [[ "$BUILD_PROFILING" == true ]]; then
+        info "cargo build --workspace --features profiling"
+        if cargo build --workspace --features profiling 2>&1; then
+            record "build-profiling" 0
+        else
+            record "build-profiling" 1
+            return 1
+        fi
     fi
 }
 
@@ -2668,13 +2764,14 @@ run_deb_install() {
 # release workflow takes, and the one a defect once shipped on because nothing
 # else reached it. Bounded for the same reason deb-install is.
 #
-# The suite reaches no mirror: its only network use is pulling three pinned
-# images (FIPS_BUILD_IMAGE, the packaging tools image and the runtime images),
-# each attempt bounded by pull_pinned at FIPS_PULL_TIMEOUT (180 s), so one pull
-# stalled on every attempt ends within 3 x (180 + 10) + 30 = 600 s and fails
-# inside the harness, naming the image. The suite fetches each image once,
-# before its first scenario, and stops at the first that fails, so a stall
-# costs that bound once however many scenarios share the image.
+# The suite reaches no mirror: its only network use is pulling five pinned
+# images (FIPS_BUILD_IMAGE, the packaging tools image and the el9, el9-bare
+# and fedora44 runtime images), each attempt bounded by pull_pinned at
+# FIPS_PULL_TIMEOUT (180 s), so one pull stalled on every attempt ends within
+# 3 x (180 + 10) + 30 = 600 s and fails inside the harness, naming the image.
+# The suite fetches each image once, before its first scenario, and stops at
+# the first that fails, so a stall costs that bound once however many
+# scenarios share the image.
 # RPM_INSTALL_TIMEOUT sits above a healthy run (about 100 s for all four
 # scenarios on core-vm with the images present, 2026-12-03) plus that 600 s,
 # with room for the pulls themselves and a loaded host, so a stalled pull is
@@ -3655,6 +3752,28 @@ run_glibc_floor() {
     info "[glibc-floor] Checking the glibc floor check against its cases"
     bash "$SCRIPT_DIR/glibc-floor/test.sh" || rc=$?
     record "glibc-floor" "$rc"
+}
+
+# The tree is rustfmt-clean (cargo fmt --check). A guard rather than a build
+# step, so a formatting slip does not skip the lints after it. Mirrored in
+# ci.yml's fmt job.
+run_fmt() {
+    local rc=0
+    info "[fmt] cargo fmt --check"
+    cargo fmt --check 2>&1 || rc=$?
+    record "fmt" "$rc"
+    return 0
+}
+
+# The effectively-immutable state lives solely in NodeContext: the Node struct
+# re-declares none of its fields (check-node-context.sh). Mirrored in ci.yml's
+# ci-parity job.
+run_node_context() {
+    local rc=0
+    info "[node-context-guard] Checking the Node struct declares no NodeContext field"
+    bash "$SCRIPT_DIR/check-node-context.sh" 2>&1 || rc=$?
+    record "node-context-guard" "$rc"
+    return 0
 }
 
 # This script's own argument handling: an unknown option or a missing value

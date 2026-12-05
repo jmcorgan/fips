@@ -153,8 +153,8 @@ build_rpm() {
     # base image carries dpkg-deb, and FIPS_BUILD_IMAGE is one that any runner
     # can pull. Pulled first by pull_pinned, which retries the pull and bounds
     # each attempt: the implicit pull of a `docker run` does neither. With the
-    # tools image and the runtime images, it is one of the three pulls that
-    # are the suite's only network use.
+    # tools image and the three runtime images, it is one of the five pulls
+    # that are the suite's only network use.
     if ! pull_pinned "$FIPS_BUILD_IMAGE"; then
         fail "could not pull $FIPS_BUILD_IMAGE to recover the binaries from the .deb"
         return 1

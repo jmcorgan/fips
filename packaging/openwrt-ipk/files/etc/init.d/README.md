@@ -23,11 +23,23 @@ functions defined here.
   `ra_default` to 2 (saving the old value in
   `/etc/fips/gateway-ra-default.saved`), adds a kernel route for the
   gateway pool on the LAN device, and, only with `gateway.global_prefix:
-  true`, adds `2001:2:f1b5::1/64` to the LAN. When `gateway.enabled` is
-  not true in `fips.yaml`, a start runs nothing and removes the LAN prefix
-  an earlier start added.
+  true`, adds `2001:2:f1b5::1/64` to the LAN. Without the key, a start
+  removes that prefix where an earlier start or an older package set it
+  (also on `network.lan` when the gateway serves another interface), and
+  keeps the prefix routed for seven days with two route6 sections,
+  `network.fips_old_prefix` and `network.fips_old_prefix_src`, so a LAN
+  client still holding an address there fails at once instead of hanging.
+  It also adds them at its first run after an upgrade from v0.5.x, whose
+  own stop may have removed the prefix already.
+  `/etc/fips/gateway-old-prefix.until` records whether they are wanted:
+  absent until such a start has run, `0` for none (the postinst writes it
+  on a fresh install), or the epoch they stay until. They go at the first
+  start after it, when the key is turned on, and when the gateway is
+  turned off, through a network reload, never by deleting routes by hand.
+  When `gateway.enabled` is not true in `fips.yaml`, a start runs nothing
+  and removes the LAN prefix an earlier start added, and those routes.
   `disable` and `stop_service` are overridden so that turning the gateway
-  off removes the prefix and restores `ra_default`.
+  off removes the prefix and the routes and restores `ra_default`.
   `../../../README.md` describes this behaviour for operators.
 
 ## Rules for changing these files
@@ -51,5 +63,11 @@ functions defined here.
   sources `fips-gateway` directly, and `testing/openwrt/init-scenarios.sh`
   installs it, by default the copy from a built `.ipk`, and runs it in an
   OpenWrt rootfs image.
+- `fips-gateway` reads `gateway.enabled`, `gateway.global_prefix` and
+  `gateway.pool` from `fips.yaml` through `gateway_value` and
+  `gateway_bool`, which must read them as the daemon does: a boolean is
+  on for exactly `true`, `True` and `TRUE`. The daemon's tests in
+  `crates/fips/src/config/tests/gateway_prefix.rs` pin that set, and
+  `testing/openwrt/init-scenarios.sh` checks the script against it.
 - Both are POSIX sh for busybox ash and must stay listed in
   `testing/check-shellcheck.sh`.

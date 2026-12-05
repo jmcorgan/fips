@@ -23,6 +23,7 @@ pub struct JitterEstimator {
 }
 
 impl JitterEstimator {
+    /// An estimator with no sample yet, reporting zero jitter.
     pub fn new() -> Self {
         Self { jitter_q4: 0 }
     }
@@ -126,7 +127,7 @@ pub struct DualEwma {
 }
 
 impl DualEwma {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             short: 0.0,
             long: 0.0,
@@ -134,7 +135,7 @@ impl DualEwma {
         }
     }
 
-    pub fn update(&mut self, sample: f64) {
+    pub(crate) fn update(&mut self, sample: f64) {
         if !self.initialized {
             self.short = sample;
             self.long = sample;
@@ -174,7 +175,7 @@ impl Default for DualEwma {
 /// least-squares regression. The slope (µs/s) says whether one-way delay is
 /// rising, as a queue that builds up makes it, or steady. It is reported for
 /// information: no node reads it.
-pub struct OwdTrendDetector {
+pub(crate) struct OwdTrendDetector {
     samples: VecDeque<(u32, i64)>,
     capacity: usize,
 }
@@ -186,7 +187,7 @@ impl OwdTrendDetector {
     /// here as well as in the config floors, for callers that do not load a
     /// config: below two samples no slope forms and zero would turn eviction
     /// off, and the ring is allocated up front.
-    pub fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         let capacity = capacity.clamp(MIN_OWD_WINDOW_SIZE, MAX_OWD_WINDOW_SIZE);
         Self {
             samples: VecDeque::with_capacity(capacity),
@@ -195,7 +196,7 @@ impl OwdTrendDetector {
     }
 
     /// Clear all samples, keeping the same capacity.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.samples.clear();
     }
 
@@ -204,7 +205,7 @@ impl OwdTrendDetector {
     /// `at_ms` is the sample's receive time in ms from a fixed reference.
     /// `owd_us` is the one-way delay in microseconds relative to that
     /// reference's delay (receive offset minus sender-time offset).
-    pub fn push(&mut self, at_ms: u32, owd_us: i64) {
+    pub(crate) fn push(&mut self, at_ms: u32, owd_us: i64) {
         if self.samples.len() == self.capacity {
             self.samples.pop_front();
         }
@@ -219,7 +220,7 @@ impl OwdTrendDetector {
     ///
     /// Returns 0 if fewer than 2 samples, or if every sample has the same
     /// receive time.
-    pub fn trend_us_per_sec(&self) -> i32 {
+    pub(crate) fn trend_us_per_sec(&self) -> i32 {
         let n = self.samples.len();
         if n < 2 {
             return 0;

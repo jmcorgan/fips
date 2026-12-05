@@ -1279,22 +1279,41 @@ with v0.5.x or earlier peers.
 - `fips-gateway` no longer gives the LAN the address `2001:2:f1b5::1/64`
   unless `gateway.global_prefix: true` is in `fips.yaml`. With upstream IPv6,
   LAN clients picked that unrouted address as the source for many global
-  destinations and those connections failed. The first start after an upgrade
-  without the key removes the address, with one network reload, and waits 15
-  seconds so that odhcpd can advertise it as withdrawn. A client that formed
-  the address itself and hears this stops choosing it. One that misses it
-  keeps the address and its connections from it time out, on OpenWrt 23.05 and
-  22.03 until its link drops. A client with a DHCPv6 lease on the address
-  keeps choosing it even when it hears the withdrawal, and its connections
-  from it to global destinations time out where they failed at once before.
-  `dhcpcd`, the only client tried, kept it for the 25 minutes measured; this is
-  inferred to last until the lease ends, about 12 hours at OpenWrt's default
-  lease time. The gateway still advertises an IPv6 default route with or
-  without the key, because on an IPv4-only uplink that route is how LAN clients
-  reach the gateway's pool; there, a LAN client's connection to a global IPv6
-  address fails at once with an unreachable error from the router. On an
-  IPv4-only uplink, set the key if Android or Chrome clients use the gateway:
-  they send AAAA queries only with a global-scope address.
+  destinations and those connections failed. An upgrade without the key
+  removes the address: from v0.5.3 the first start does, with one network
+  reload, and waits 15 seconds so that odhcpd can advertise it as withdrawn;
+  from v0.5.0 to v0.5.2 the old package's own stop does, during the upgrade,
+  with no wait. A LAN client can keep an address in `2001:2:f1b5::/64` after
+  that. One with a DHCPv6 lease keeps choosing it even when it hears the
+  withdrawal: `dhcpcd`, the only client tried, kept it through a renewal the
+  router refused, inferred to last until the lease ends, about 12 hours at
+  OpenWrt's default lease time. On OpenWrt 23.05 and 22.03, one that formed
+  the address itself and missed the withdrawal keeps it until its link drops.
+  So that such a client's connections from the address fail at once, as they
+  did before the upgrade, rather than hang, the first start after an upgrade
+  from v0.5.x without the key adds two IPv6 routes for the prefix
+  (`network.fips_old_prefix` and `network.fips_old_prefix_src`), whichever way
+  the address went, and so does any later start that removes it. They are
+  removed at the first start seven days later, when the key is set, and when
+  the gateway is turned off, and can be deleted by hand once devices have
+  renewed their addresses. The gateway still advertises an IPv6 default route
+  with or without the key, because on an IPv4-only uplink that route is how
+  LAN clients reach the gateway's pool; there, a LAN client's connection to a
+  global IPv6 address fails at once with an unreachable error from the router.
+  On an IPv4-only uplink, set the key if Android or Chrome clients use the
+  gateway: they send AAAA queries only with a global-scope address.
+- `fips-gateway` no longer writes a `dhcp` `route6` section for its address
+  pool, which odhcpd never read, and removes the one an older package left.
+  LAN clients reach the pool by the advertised default route, as before.
+- The `fips-gateway` init script reads `gateway.enabled`,
+  `gateway.global_prefix` and `gateway.pool` in `fips.yaml` the way the daemon
+  does. A trailing comment, or a comment line inside the `gateway:` block, no
+  longer stops the gateway from starting or breaks the pool's route. `True` and
+  `TRUE` now turn a setting on, and `yes`, `on` or a quoted `"true"`, which the
+  daemon refuses, leave it off.
+- When the gateway serves an interface other than `lan`, the address
+  `2001:2:f1b5::1/64` an older package left on `network.lan` is removed, so
+  the same prefix is no longer on two interfaces.
 
 ### Removed
 
@@ -1396,10 +1415,33 @@ with v0.5.x or earlier peers.
   `fips::utils::onlink::OnLinkPrefixes` and the rest). Each core type has
   one public home, its `fips_core` path. The crate root re-exports
   `fips_core`, so an embedder writes `fips::fips_core::identity::NodeAddr`
-  with no second dependency. `fips::Identity`, `fips::AuthChallenge`,
-  `fips::cache::CoordCache`, `fips::noise::HandshakeState` and
-  `fips::utils::index::IndexAllocator` are unchanged. Every removed path
+  with no second dependency. `fips::Identity`, `fips::cache::CoordCache`,
+  `fips::noise::HandshakeState` and `fips::utils::index::IndexAllocator`
+  are unchanged. Every removed path
   and its replacement is in
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+
+- **Source-breaking for consumers of the library crate**: `fips-core`'s
+  public surface, which the crate root re-exports as `fips::fips_core`, is
+  narrowed to the interface a driver of the core needs. Some paths v0.5.3
+  published go with no replacement: `fips::AuthChallenge` and
+  `fips::AuthResponse` and their `fips::identity` paths, with
+  `Identity::sign_challenge` (nothing in FIPS used the challenge-response;
+  `Identity::sign` and `PeerIdentity::verify` remain);
+  `fips::noise::CipherState` and `NoisePattern`; and `fips::CacheError`
+  and `fips::cache::CacheError`. Earlier development builds kept
+  `fips::AuthChallenge` and gave `fips_core::identity::AuthResponse` as the
+  replacement for `fips::AuthResponse`; both are gone. Some methods of
+  types v0.5.3 published at the crate root are no longer public, among
+  them `CacheEntry`'s constructors and mutators. Mechanism a driver may need but whose shape
+  may still change (the rekey, settlement, lookup, MMP, probe and path
+  machines, the FMP and FSP lifecycle cores, and the spanning-tree and
+  bloom state) is hidden from its documentation, and it and the
+  `test-hooks` feature are outside its semver promise; the Stability
+  section of
+  [crates/fips-core/README.md](crates/fips-core/README.md#stability)
+  says which items that covers. The wire messages and their codecs stay public.
+  Every removed path is listed in
   [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 - **Source-breaking for consumers of the library crate**: the names
