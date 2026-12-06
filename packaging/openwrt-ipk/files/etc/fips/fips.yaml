@@ -234,4 +234,7 @@ peers: []
   #       addr: "test-us01.fips.network:2121"  # IP or hostname (e.g., "peer.example.com:2121")
   #     - transport: udp
   #       addr: "nat"  # Use node.rendezvous.nostr for Nostr/STUN hole punching
+  #       # The peer answers this node's traversal offers only if it
+  #       # lists this node too (via_nostr: true or a "nat" address),
+  #       # or runs node.rendezvous.nostr.policy: open.
   #   connect_policy: auto_connect

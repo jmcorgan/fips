@@ -2,8 +2,9 @@
 
 Consolidated security reference covering the nftables baseline, peer
 ACL file format, cryptographic primitives, key material in memory,
-rekey defaults, replay window, filesystem permissions,
-threat-resistance matrix, and default network exposures per
+rekey defaults, replay window, filesystem permissions, local control
+clients, the native datagram API, the threat-resistance matrix, and
+default network exposures per
 transport. For the threat-model design and
 rationale, see [../design/fips-security.md](../design/fips-security.md).
 For the operator activation steps and drop-in recipes, see
@@ -12,12 +13,15 @@ For the operator activation steps and drop-in recipes, see
 ## nftables Baseline
 
 The shipped baseline is `/etc/fips/fips.nft`. It defines a single
-nftables table `inet fips` with two chains. The `inbound` chain, hooked
-at `input`, is structured as follows:
+nftables table `inet fips` with two chains. Both match the mesh
+interface through the define `fips_if`, set to `"fips0"` at the top of
+the file. It must equal the daemon's `tun.name`: a node that renames its
+TUN changes the define to match, or the chains police no traffic. The
+`inbound` chain, hooked at `input`, is structured as follows:
 
 | Step | Rule | Effect |
 | ---- | ---- | ------ |
-| 1 | `iifname != "fips0" return` | Match only traffic arriving on `fips0`; everything else short-circuits. |
+| 1 | `iifname != $fips_if return` | Match only traffic arriving on the mesh interface; everything else short-circuits. |
 | 2 | `ct state established,related accept` | Allow conntrack replies and related ICMPv6 errors. |
 | 3 | `icmpv6 type echo-request accept` | Allow IPv6 echo (ping6 reachability). |
 | 4 | `include "/etc/fips/fips.d/*.nft"` | Splice in operator drop-ins (empty matches nothing). |
@@ -28,14 +32,26 @@ forwards, which never reach `input`:
 
 | Step | Rule | Effect |
 | ---- | ---- | ------ |
-| 1 | `iifname != "fips0" return` | Match only traffic arriving on `fips0`. |
+| 1 | `iifname != $fips_if return` | Match only traffic arriving on the mesh interface. |
 | 2 | `ct state established,related accept` | Allow packets of accepted connections. |
 | 3 | `include "/etc/fips/fips.d/forward/*.nft"` | Splice in port-forward restrictions (a missing directory matches nothing). |
 | 4 | `ct status dnat counter accept` | Accept the remaining port-forwarded connections; other traffic meets the chain's `accept` policy. |
 
-Outbound from `fips0` is unrestricted. The baseline is a documented
-dpkg conffile — operator edits to `/etc/fips/fips.nft` are preserved
-across upgrades.
+Outbound from the mesh interface is unrestricted. The baseline is a
+documented dpkg conffile — operator edits to `/etc/fips/fips.nft` are
+preserved across upgrades.
+
+On Linux the daemon checks the loaded `inet fips` table each time it
+brings its TUN up. When the table's `fips_if` names another interface, it
+logs a warning on the `fips::control::firewall_state` target naming both,
+saying that listeners on the TUN are reachable from the mesh. The
+listening panel of `fipstop`, and the adapter's `show_listening_sockets`
+answer it reads, then report the TUN as though no firewall were loaded. They
+report it the same way, with no warning, when the first rule of the table's
+`inbound` chain that returns or matches on the input interface is anything
+other than `iifname != "<name>" return` with one literal name (a set, a
+wildcard or `iif`, say), since which interfaces such a rule polices is not
+read. No warning is given when no `inet fips` table is loaded.
 
 The systemd unit is `fips-firewall.service` (oneshot). It is **not**
 enabled by default; activation is an explicit operator gesture
@@ -186,11 +202,11 @@ two triggers, configurable under `node.rekey.*`:
 
 In addition to the configurable triggers, the daemon retains the old
 keys after each cutover so in-flight packets encrypted under them still
-decrypt. A link keeps them for a fixed **10-second drain window**. A
-session keeps them for 10 seconds after the first message showing the
-peer has moved to the new keys, and at most 120 seconds after the
-cutover; messages under the old keys do not extend that. Rekey rotates
-the Noise key schedule and, on a link, the session indices.
+decrypt. A link and a session each keep them for 10 seconds after the
+first message showing the peer has moved to the new keys, and at most
+120 seconds after the cutover; messages under the old keys do not extend
+that. Rekey rotates the Noise key schedule and, on a link, the session
+indices.
 
 ## Replay Window
 
@@ -310,6 +326,47 @@ requiring root. The daemon `chown`s the control socket and its parent
 directory at bind time, and does the same for the native API socket when
 that is enabled.
 
+## Local Control Clients
+
+`fipsctl` and `fipstop` reach the daemon through its control socket and
+the IPv6 adapter's status socket beside it, and `fipstop` also reaches
+`fips-gateway` through the gateway socket. Three rules keep another local
+account from standing in for the daemon.
+
+**Root uses the private directory only.** Unless `node.control.socket_path`
+or the client's `-s` option names a path, which is used as given, a process
+running as root, daemon or client, uses `/run/fips/control.sock`, or
+`/var/run/fips/control.sock` on macOS and FreeBSD when `/run/fips` is
+absent, and the daemon creates the directory when it binds. It never falls
+back to `$XDG_RUNTIME_DIR` or `/tmp`, where another account could bind the
+socket first. Any other process does fall back to them, last to
+`/tmp/fips-control.sock`, which is what the owner check below covers. A
+daemon does not take over a socket another process is listening on: it
+logs a warning that the socket is already in use and runs without a
+control socket.
+
+**Owner check.** Before sending anything, both clients ask the kernel for
+the uid of the process serving the socket (`SO_PEERCRED` on Linux,
+`getpeereid` on macOS and FreeBSD) and talk only to root, to the user
+running the client, or to the `fips` account. Any other server is refused,
+whatever its groups, since a member of group `fips` can bind a socket in a
+group-writable directory. The error names the path and the server's uid
+and says nothing was sent. The uid is read from the connected socket, so
+the path cannot be swapped between the check and its use, and the check
+applies to a path given with `-s` as well. A client in a user namespace
+that does not map the daemon's uid, such as a rootless container reaching
+the host's socket through a bind mount, is given the overflow uid (usually
+65534) and refuses the daemon.
+
+**Reply text.** `fipsctl` replaces each control character in every string
+of a reply, object keys included, with U+FFFD before printing it, so a
+reply cannot drive the terminal.
+
+On Windows the control socket and the adapter's status socket are TCP
+ports on `127.0.0.1`. Neither client checks who is listening there, so a
+client talks to whatever local process holds the port. `fipsctl` still
+replaces control characters in the reply.
+
 ## Native Datagram API
 
 **Experimental. Disabled by default** (`node.native_api.enabled`, default
@@ -393,7 +450,8 @@ for the client.
 ## Threat-Resistance Matrix
 
 The link layer's threat-resistance matrix is consolidated here from
-the FMP design document:
+the FMP design document, together with the node's local threats (its
+control socket, its config files and the native datagram API):
 
 | Threat | Mitigation |
 | ------ | ---------- |
@@ -405,10 +463,15 @@ the FMP design document:
 | Spoofed msg2 | Index lookup + Noise ephemeral key binding |
 | Address spoofing | Cryptographic authority, not address-based |
 | Session correlation | Index rotation on rekey |
-| Inbound exposure on `fips0` | Default-deny nftables baseline (operator opt-in) |
+| Inbound exposure on the mesh interface | Default-deny nftables baseline (operator opt-in), scoped by its `fips_if` define |
 | Sybil identities | Discretionary peering + handshake rate limiting + optional peer ACL |
 | Eclipse attack | Diverse peering across independent operators and transports |
 | Unauthorized peer admission | Optional `peers.allow` and `peers.deny` lists, applied to an inbound initiator once msg3 reveals it, after msg2 has been sent and a session index allocated, and before the link is promoted; a refused initiator is sent an encrypted Disconnect, and the msg1 rate limit bounds how many handshakes refused initiators can open, not the msg3s sent on each. `peers.allow` alone refuses no one: the strict posture needs `ALL` in `peers.deny` (see [Peer ACL](#peer-acl)) |
+| A local account binding the control socket's path first (`/tmp/fips-control.sock` or an XDG directory, the fallbacks of a node not run as root) | A process running as root, daemon or client, never uses those fallbacks. A daemon does not take over a socket another process is listening on. See [Local Control Clients](#local-control-clients) |
+| A local process posing as the daemon, to capture requests or write to the operator's terminal | `fipsctl` and `fipstop` read the server's uid before sending anything and refuse any account but root, their own and `fips`; `fipsctl` prints control characters in a reply as U+FFFD. Unix only: the Windows control port is TCP and has no owner check |
+| A root daemon reading a config another account can write | Without `-c`, a process running as root reads only the system config, refuses one root does not own or that is group- or world-writable, and does not read user configs, `~/.fips.yaml` or `./fips.yaml`, warning about each it finds. A file given with `-c` is read as given (see [Search Paths](configuration.md#search-paths)) |
+| One host taking every inbound TCP slot | `transports.tcp.max_inbound_per_source`: by default at most 8 inbound connections from one IPv4 address or one IPv6 /64, with refusals counted in `source_rejected` |
+| A Tor or Nym peering tied to the node's clear addresses through multipath | A link keeps to the anonymity class of its first path (clear, Tor or Nym): no path over another class is made, whatever `node.path.*` or a transport's `role` says |
 | Local impersonation via the native datagram API | API disabled by default; when enabled, `fips` group membership is the only gate and must be treated as key access |
 
 See [../design/fips-mesh-layer.md](../design/fips-mesh-layer.md) for

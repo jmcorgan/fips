@@ -10,7 +10,8 @@ the repository covers them all, and a crate added here needs no edit there.
   built on, its benchmarks and the native datagram API examples. Published on
   crates.io, and the one package the `.deb` is built from.
 - `fips-core/`: package `fips-core`, the `no_std` protocol core fips-mesh
-  builds on. Not published on its own.
+  builds on. Published on crates.io with fips-mesh, at the same version;
+  fips-mesh requires exactly that version of it.
 - `repo-checks/`: package `fips-repo-checks`, checks on the repository as a
   whole (the packaging files, the shipped configurations, rules that span
   both crates' sources), run as its unit tests. Never published; nothing may
@@ -42,3 +43,7 @@ the repository covers them all, and a crate added here needs no edit there.
   without an edit to the scans.
 - Any crate fips-mesh depends on must be publishable on crates.io before
   fips-mesh is published.
+- A crate that is published goes into the `CRATES` list in
+  `testing/check-crate.sh`, in publication order; that script fails when
+  the workspace's publishable members and its list differ. A crate that is
+  not published sets `publish = false`.

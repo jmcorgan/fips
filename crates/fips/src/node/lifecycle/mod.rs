@@ -130,6 +130,14 @@ impl Node {
     /// is retried under its new `auto_reconnect`: without limit when true, up
     /// to `node.retry.max_retries` when false.
     ///
+    /// With multipath on (`node.path.enabled`), every linked peer's configured
+    /// addresses, and the direct endpoints of its cached Nostr advert, are
+    /// also offered to its link as path candidates; `nat` and a UDP or TCP
+    /// address written as a host name are not. An address the new list drops
+    /// is no longer offered from the configuration: it stays a candidate if
+    /// another source still lists it or it is held back, and a path already
+    /// running on it is not closed.
+    ///
     /// Peer aliases follow the new list: `.fips` names, display names and
     /// peer ACL entries written as an alias are rebuilt from it, with the
     /// hosts file still taking precedence. Rebuilding the ACL re-reads the

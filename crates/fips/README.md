@@ -3,9 +3,28 @@
 The fips-mesh package: the `fips` library, the four binaries built on it,
 their benchmarks and the two native datagram API examples. It is published on
 crates.io as `fips-mesh`, since `fips` there is an unrelated crate; the
-library and every binary keep the name `fips`. The repository's top-level
+library keeps the name `fips`, and the binaries are `fips`, `fipsctl`,
+`fipstop` and `fips-gateway`. It is published together with `fips-core`,
+from one tag and at the same version, and requires exactly that version of
+it; `../fips-core/README.md` says why. The repository's top-level
 `README.md` is the crate's README on crates.io; this file describes the
 directory for someone changing it and is not packaged.
+
+## Building and installing
+
+From the top of a checkout, `cargo build --release` builds the four
+binaries into `target/release/`. To install them into cargo's binary
+directory, `~/.cargo/bin` by default, name this directory:
+
+```sh
+cargo install --locked --path crates/fips
+```
+
+`--locked` builds with the dependency versions in the workspace's
+`Cargo.lock`. `cargo install fips-mesh` installs the published release
+instead. Either installs the binaries only: the service units, the
+default config, the `fips` group and the DNS setup come from the
+packages built under `../../packaging/`.
 
 ## Files
 

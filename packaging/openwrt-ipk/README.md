@@ -172,7 +172,13 @@ The default config enables:
 - DNS responder on `[::1]:5354`
 - UDP transport on `[::]:2121`
 - TCP transport on `0.0.0.0:8443`
-- Ethernet transport, including the `wan`, `wwan` and `lan` entries
+- Ethernet transport: the `wan`, `wwan` and `lan` entries, and the
+  `mesh0`, `mesh1`, `ap0` and `ap1` entries for the 802.11s mesh and the
+  open access SSID. Those four bind their interfaces once
+  `fips-mesh-setup` or `fips-ap-setup` creates them, with no config edit
+  and no restart. `wwan`, `mesh0`, `mesh1`, `ap0` and `ap1` are marked
+  `optional: true`, so a router without those interfaces is not reported
+  `Degraded`.
 
 For Ethernet transport, edit the interface names in the `ethernet:` section to
 match your router. **For the LAN, bind the LAN bridge (`br-lan`), never one of
@@ -586,8 +592,8 @@ apk add --allow-untrusted /tmp/fips_<new-version>_<arch>.apk
 On a router with no internet access, add `--no-network --repositories-file
 /dev/null` so apk does not try the package feeds.
 
-The `.apk` package's upgrade scripts stop `fips` and `fips-gateway`, start
-`fips` again, and start `fips-gateway` only if it was enabled; see
+The `.apk` package's upgrade scripts stop `fips` and `fips-gateway`, then
+enable and start `fips`, and start `fips-gateway` only if it was enabled; see
 [`../openwrt-apk/README.md`](../openwrt-apk/README.md).
 
 On OpenWrt 24.10 and earlier, install the new `.ipk` with a plain
@@ -598,8 +604,8 @@ opkg install /tmp/fips_<new-version>_<arch>.ipk
 ```
 
 opkg runs this as an upgrade. The installed package's `prerm` stops `fips` and
-`fips-gateway` without disabling them, and the new package's `postinst` starts
-`fips` and starts `fips-gateway` again if it was enabled.
+`fips-gateway` without disabling them, and the new package's `postinst` enables
+and starts `fips` and starts `fips-gateway` again if it was enabled.
 
 An upgrade from 0.5.1 or earlier is the exception. The `prerm` in those
 packages disables `fips-gateway` and records nothing about whether it was
@@ -609,6 +615,15 @@ disabled, disable it again after that first upgrade:
 ```bash
 /etc/init.d/fips-gateway stop
 /etc/init.d/fips-gateway disable
+```
+
+With either package, the upgrade enables and starts `fips` even if it was
+stopped or disabled before. If you had it stopped or disabled, stop and
+disable it again afterwards:
+
+```bash
+/etc/init.d/fips stop
+/etc/init.d/fips disable
 ```
 
 If opkg refuses because the new file's version sorts lower than the installed
@@ -627,6 +642,55 @@ The config in `/etc/fips/fips.yaml` and the identity key `/etc/fips/fips.key`
 (when persistent identity is on) are preserved by `opkg` (the yaml is installed
 as a conffile; the key is not a package file). Both survive `sysupgrade` via
 `/lib/upgrade/keep.d/fips`.
+
+### Release candidates and development builds
+
+A release candidate's `.ipk` carries `Version: vX.Y.Z~rcN` in its control
+file, while its file name keeps the tag's spelling, `vX.Y.Z-rcN`. opkg sorts
+the `~` form below the release `vX.Y.Z`, so the release later installs over
+the candidate as an upgrade. The `.apk` of a release candidate is versioned
+`X.Y.Z_rcN-r0`, which apk also sorts below `X.Y.Z-r0`. A development build is
+versioned `<branch>.<height>.<hash>` as an `.ipk` and `0.0.0_git<height>-r0`
+as an `.apk`; between such a build and a release opkg may need the
+`--force-downgrade` described above.
+
+### Release packages on Blossom
+
+The `.ipk` and `.apk` built for a release tag are also uploaded to the Blossom
+server `https://blossom.primal.net`, and each upload is announced in a NIP-94
+file metadata event (kind 1063) on `wss://relay.damus.io`, `wss://nos.lol`,
+`wss://nostr.mom` and `wss://offchain.pub`. The event carries the file's URL,
+its SHA-256 in the `x` tag, its file name, the OpenWrt architecture in the `A`
+tag and the version in the `v` tag. Development and pull-request builds are
+not uploaded. An upload that fails does not fail the release, so a release can
+be on GitHub without a copy on Blossom.
+
+### Upgrading from 0.5.x: transport blocks without `optional: true`
+
+The package now ships the `mesh0`, `mesh1`, `ap0` and `ap1` transports enabled
+with `optional: true`, and `fips-mesh-setup` and `fips-ap-setup` no longer edit
+the transport blocks in `fips.yaml`. The upgrade keeps your
+`/etc/fips/fips.yaml`, so it does not gain the key. A block that one of those
+scripts uncommented in an older package has no `optional` key and is therefore
+required: while its interface is absent the node reports itself `Degraded`, and
+after ten seconds it logs an error once. Add `optional: true` to each such
+block, as in the shipped file, and run `/etc/init.d/fips restart`. On a kept
+config whose blocks are still commented out, the setup scripts say that the
+entry is missing instead of adding it; copy the block from the shipped file,
+with `optional: true`.
+
+### Upgrading a gateway router from 0.5.x: the old LAN prefix
+
+Packages before v0.6.0 gave the LAN the address `2001:2:f1b5::1/64`. It is now
+given only with `gateway.global_prefix: true`, so an upgrade without the key
+removes it. Until its first start seven days or more later, the gateway keeps
+two routes for the old prefix, `network.fips_old_prefix` and
+`network.fips_old_prefix_src`, so that a LAN client still holding an address in
+it fails at once rather than hangs.
+[Outbound LAN gateway](#outbound-lan-gateway-optional) above describes them and
+the `uci delete` commands that remove them sooner. The other configuration and
+behaviour changes to check before upgrading a router to v0.6 are in
+[`docs/how-to/upgrade-a-node-to-v0.6.md`](../../docs/how-to/upgrade-a-node-to-v0.6.md).
 
 ### Upgrading from 0.5.2 or earlier: the firewall
 

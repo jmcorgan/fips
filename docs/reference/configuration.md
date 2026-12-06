@@ -102,6 +102,29 @@ Every field has a built-in default. A configuration file only needs to specify
 values that differ from defaults. For example, a minimal config might contain
 only the identity and peer list, inheriting all other defaults.
 
+### Values Outside a Bound
+
+Some keys have a bound the protocol sets. A value outside it is not refused:
+the node runs at the bound and logs one warning at start, on the
+`fips::config` log target, naming the key (`key`), the configured value
+(`configured`) and the value used (`used`), so a config that sets such a
+value keeps starting. The keys
+handled this way are `node.link_dead_timeout_secs`,
+`node.cache.coord_ttl_secs`, `node.bloom.update_debounce_ms`,
+`node.bloom.max_inbound_fpr`, `node.lookup.attempt_timeouts_secs`,
+`node.mmp.owd_window_size`, `node.session_mmp.owd_window_size`, and under
+`node.rendezvous.nostr` the keys `signal_ttl_secs`, `attempt_timeout_secs`,
+`max_concurrent_incoming_offers` and `max_concurrent_offers_per_npub`. Two
+more keep the configured value and are capped only where the bound applies,
+with the same warning saying where: `node.rate_limit.handshake_timeout_secs`
+and `node.rate_limit.handshake_max_resends`. Each key's row gives its bound.
+
+These bounds are applied before the checks that refuse a config, so a check
+that couples two keys, such as the one on `node.netmon.debounce_ms`, sees the
+value the node runs with. A value no bound can make usable is refused
+instead, and the node does not start.
+A few keys, such as `node.log_max_files`, are bounded with no warning.
+
 ## YAML Structure
 
 The configuration is organized into six top-level sections (`gateway:`
@@ -136,12 +159,12 @@ user can connect to the control port.
 
 > **Security note (Windows):** The TCP control socket on Windows is a
 > known limitation. Any process running on the local machine can connect
-> to the control port and issue commands, including `disconnect`,
-> `connect`, and `inject-config`. This is acceptable for single-user
-> workstations but may be inappropriate for shared machines. Future
-> improvements may include named pipe support (with Windows ACLs) or an
-> authentication token mechanism. On shared Windows systems, consider
-> using firewall rules to restrict access to the control port.
+> to the control port and issue commands, including `connect`,
+> `disconnect`, `path_pin` and `path_unpin`. This is acceptable for
+> single-user workstations but may be inappropriate for shared machines.
+> Future improvements may include named pipe support (with Windows ACLs)
+> or an authentication token mechanism. On shared Windows systems,
+> consider using firewall rules to restrict access to the control port.
 
 All tunable protocol parameters live under `node.*`, organized as sysctl-style
 dotted paths. The top-level sections (`tun`, `dns`, `transports`, `peers`)
@@ -223,10 +246,10 @@ Handshake rate limiting protects against DoS on the Noise XX handshake path.
 | `node.rate_limit.handshake_resend_interval_ms` | u64 | `1000` | Initial resend interval of a link setup handshake message. Not used for a link rekey, whose msg1 is resent at 1, 3, 7 and 15 s (as many of those as `handshake_max_resends` allows, and only those that fall before the rekey is given up, at the earlier of one tick after the last and `handshake_timeout_secs`, which a link rekey caps at 30 s); nor for session handshakes: a session's first SessionSetup and its first SessionMsg3 are resent at 1, 3, 7, 15 and 31 s (the SessionSetup only while `handshake_timeout_secs` lasts), the last message of a session rekey at 1, 3, 7 and 15 s, and the first message of a session rekey first after twice the measured round trip (at least 1 s, and at most `handshake_timeout_secs` less one tick, divided by three: 9 s at the defaults) and then at doubling intervals until `handshake_timeout_secs` |
 | `node.rate_limit.handshake_resend_backoff` | f64 | `2.0` | Link setup handshake resend backoff multiplier (1s, 2s, 4s, 8s, 16s with defaults). Not used for link rekeys or session handshakes |
 | `node.rate_limit.handshake_max_resends` | u32 | `5` | Max resends per handshake attempt: of a link handshake message, a link rekey msg1 included, and of a session's first SessionSetup and first SessionMsg3. Does not limit the first message of a session rekey, which is resent until `handshake_timeout_secs`. For the last message of a session rekey, resends due at or after the wait above are not sent. A handshake to a node this node is not configured to dial, at an address an mDNS advert gave, resends at most 5 times (six msg1 in all) whatever this says; above 5 a warning at start says so |
-| `node.rate_limit.established_handshake_burst` | u32 | derived | Burst capacity of the established-link bucket. Derived default is `node.limits.max_peers` (128) |
-| `node.rate_limit.established_handshake_rate` | f64 | derived | Refill rate of that bucket. Derived default is `(max_peers / max(node.rekey.after_secs, 1)) * (1 + handshake_max_resends)`, floored at 1.0/s — 6.4/s at shipped defaults |
-| `node.rate_limit.session_setup_burst` | u32 | `64` | Per-link-peer burst for inbound session-setup messages that would open a new session |
-| `node.rate_limit.session_setup_rate` | f64 | `16.0` | Per-link-peer refill rate for those messages, in tokens per second |
+| `node.rate_limit.established_handshake_burst` | u32 | derived | Burst capacity of the established-link bucket. Derived default is `node.limits.max_peers` (128). `0` is refused at startup, since it would refuse every rekey and restart msg1 from an established peer; omit the key for the derived default |
+| `node.rate_limit.established_handshake_rate` | f64 | derived | Refill rate of that bucket. Derived default is `(max_peers / max(node.rekey.after_secs, 1)) * (1 + handshake_max_resends)`, floored at 1.0/s — 6.4/s at shipped defaults. A set value that is not a finite number above 0 is refused at startup |
+| `node.rate_limit.session_setup_burst` | u32 | `64` | Per-link-peer burst for inbound session-setup messages that would open a new session. `0` is refused at startup, since it would refuse every inbound session setup |
+| `node.rate_limit.session_setup_rate` | f64 | `16.0` | Per-link-peer refill rate for those messages, in tokens per second. A value that is not a finite number above 0 is refused at startup |
 
 Msg1 whose source matches an established link (rekey and restart
 maintenance traffic) draws on a second bucket rather than competing with
@@ -340,10 +363,9 @@ On a detected change the node drops the sockets of the peers the change names
 and a correctly bound connected socket is reinstalled on a later tick) and
 heartbeats those of them on a connectionless transport at once so the far side
 re-pins to the new source address. A peer reached over TCP, Tor, Nym or BLE is
-left to its periodic heartbeat, since sending to it here would block the node's
-receive loop on a stream the medium change has very likely just stranded. A peer
-the change does not name is left alone entirely. No peering is torn down:
-sessions, tree positions and routes survive the switch.
+left to its periodic heartbeat. A peer the change does not name is left alone
+entirely. No peering is torn down: sessions, tree positions and routes survive
+the switch.
 
 **What counts as a change.** For each peer whose transport address is a numeric
 IP endpoint, the node asks the kernel which local address it would use to reach
@@ -404,11 +426,30 @@ Detection uses the best backend the platform has:
 | Linux, Android | `NETLINK_ROUTE` multicast (as `ip monitor`) | kernel event, milliseconds |
 | macOS, FreeBSD | `PF_ROUTE` socket | kernel event, milliseconds |
 | Windows, iOS | timer | up to `poll_interval_secs` |
+| any, from an embedder | `NetmonTrigger::poke()`, beside the platform's backend | at once, or one debounce period (`debounce_ms`) later when the callback runs ahead of the routing table |
 
 Where a backend exists, `poll_interval_secs` is only a backstop: a netlink
 socket drops messages under memory pressure and the subscription can fail to
 start in a restricted sandbox, so the timer keeps running underneath. A backend
 that cannot start is logged once at `warn` and the node falls back to the timer.
+
+An application that embeds the node can wake the detector itself. It takes a
+handle from `Node::netmon_trigger()` and calls the handle's `poke()` from its
+platform's network callback; the node then samples the path to every peer at
+once, with the same debounce and pacing as a kernel event. This is how an
+Android app gets event-driven detection: Android refuses an app the netlink
+group bind, so the kernel source there falls back to the timer, while the
+app's `ConnectivityManager` callback knows when the default network moved. An
+iOS app would do the same from its path monitor. `poke()` can be called from
+any thread, before or after `start()`, and the handle keeps working across a
+`stop()` and the next `start()`; a node built anew has a new handle. A poke
+while no detector runs is held for the next start, and with `enabled: false`
+it does nothing. Each poke costs at least one sample, and a second a debounce
+period later when the first shows nothing moved (none with `debounce_ms: 0`),
+so wire it only to callbacks that mean the attachment moved (on Android
+`onAvailable`, `onLost` and `onLinkPropertiesChanged` of the default
+network), not to ones that fire every few seconds such as
+`onCapabilitiesChanged`.
 
 None of this covers Bluetooth: a BLE adapter's state is not an IP attachment and
 is invisible to this detector. The connected-socket fast path is Linux and macOS
@@ -600,11 +641,11 @@ stays set for all subsequent hops to the destination.
 Sets when periodic Noise rekey starts, for forward secrecy. Both FMP
 (link-layer XX) and FSP (session-layer XX) sessions perform fresh Diffie-Hellman
 key exchanges after a time or message count threshold, whichever comes first.
-After a cutover the old keys still decrypt for a while: on a link for a
-fixed 10 seconds; on a session for 10 seconds after the first message
-showing the peer has moved to the new keys, and never more than 120 seconds
-after the cutover. The node that started a session rekey keeps sending
-under the old keys until it hears the peer under the new ones, or until the
+After a cutover the old keys still decrypt for a while, on a link and on a
+session alike: for 10 seconds after the first message showing the peer has
+moved to the new keys, and never more than 120 seconds after the cutover.
+The node that started a session rekey keeps sending under the old keys
+until it hears the peer under the new ones, or until the
 handshake timeout plus one tick has passed. A node always answers its peers' rekeys, and starts its own when
 either threshold below is reached. A session starts no rekey of its own
 within 10 seconds of a cutover or within 30 seconds of completing a rekey
@@ -645,8 +686,8 @@ daemon logs a warning naming it.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `node.rekey.after_secs` | u64 | `120` | Initiate rekey after this many seconds on a session |
-| `node.rekey.after_messages` | u64 | `65536` | Initiate rekey after this many messages sent on a session |
+| `node.rekey.after_secs` | u64 | `120` | Initiate rekey after this many seconds on a session. Refused at 15 or below at startup, since each session moves its rekey time by up to 15 seconds either way; a very large value turns the timer trigger off |
+| `node.rekey.after_messages` | u64 | `65536` | Initiate rekey after this many messages sent on a session. `0` is refused at startup, since it would rekey on every check rather than turn the trigger off; a very large value turns it off |
 
 ### Multipath (`node.path.*`)
 
@@ -674,8 +715,8 @@ Two per-transport settings go with these, and are read only with
 | `role` | string | `"normal"` | This transport's part in a link's paths, on every transport. `never`: no new path is made on it, and a path held on it from before ranks last. `backup`: carries a link only while no `normal` or `preferred` path is Live. `normal`: ranked by score, and within the switch margin of the best score by a known medium. `preferred`: carries a link whenever it is Live and scores within the switch margin of the best path. |
 | `kind` | string | *(none)* | `local` or `internet`, in place of the kind the peer's address implies. UDP and TCP only: every other transport has the kind its medium fixes, and refuses the setting. |
 
-A path's kind decides which paths may share a link. Ethernet, BLE and serial are
-local, and Tor and Nym are Internet. UDP and TCP take the kind of the peer's
+A path's kind decides which paths may share a link. Ethernet and BLE are local,
+and Tor and Nym are Internet. UDP and TCP take the kind of the peer's
 address: loopback, link-local, RFC 1918 and ULA addresses are local, and every
 other address, `100.64.0.0/10` included, is Internet. So a VPN or a private WAN
 on RFC 1918 space reads as local, and such a transport should set `kind:
@@ -744,7 +785,7 @@ tuning under high load or on memory-constrained devices.
 | `node.buffers.packet_channel` | usize | `1024` | Transport to Node packet channel capacity |
 | `node.buffers.tun_channel` | usize | `1024` | TUN to Node outbound channel capacity |
 | `node.buffers.dns_channel` | usize | `64` | DNS to Node identity channel capacity |
-| `node.buffers.host_channel` | usize | `4096` | Packets the queue toward the host holds (deliveries from peers, ICMPv6 answers, hairpinned packets), for the TUN writer thread or an embedder's app-owned TUN; a packet that finds it full is dropped and counted. At least 1 |
+| `node.buffers.host_channel` | usize | `4096` | Packets the queue toward the host holds (deliveries from peers, ICMPv6 answers, hairpinned packets), for the TUN writer thread or an embedder's app-owned TUN; a packet that finds it full is dropped and counted. Refused below 1 at startup |
 
 ### Native Datagram API (`node.native_api.*`)
 
@@ -790,7 +831,8 @@ way to hand a file descriptor to another process at all, while macOS has
 A client may hold ports 1024 through 65535. Ports 0 through 255 are reserved
 for protocol use and 256 through 1023 for FIPS standard services (the IPv6
 shim among them), and the daemon refuses both ranges by name. A client that
-names no local port is given one from 49152 upward.
+names no local port is given one from the 49152-65535 range, starting the search
+at a random port.
 
 `debug_commands` is a separate gate on three commands that exist only so the
 test harness can drive the receive and dispatch paths without a wire.
@@ -847,7 +889,7 @@ socket.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `tun.enabled` | bool | `false` | Enable TUN virtual interface |
-| `tun.name` | string | `"fips0"` | Interface name. The mesh firewall baseline `/etc/fips/fips.nft` polices only the interface its `fips_if` define names (`"fips0"` as shipped); if you change this, change the define to match, or the firewall polices nothing on the TUN (see [Enable the mesh-interface firewall](../how-to/enable-mesh-firewall.md#if-you-rename-the-tun)). |
+| `tun.name` | string | `"fips0"` | Interface name. **Linux**: the TUN is created under this name, and nothing of that name is deleted first. An existing persistent TUN that no process holds (one made with `ip tuntap add`, say) is reopened and reconfigured, after the `fd00::/8` /128 addresses and the `fd00::/8` route that a node which exited without stopping left on it are removed. The node's own TUN is not persistent, so the kernel removes it when the node exits, killed or not. A clean stop also deletes the interface of this name, whatever created it, so a persistent TUN the node reopened is gone after a normal stop and survives only a node that is killed. An existing TUN that another process holds is refused as held by another process, and an existing interface of any other kind (a physical interface, a bridge, a veth) is refused and left untouched. **macOS and FreeBSD**: the kernel names the device (`utunN`, `tunN`) and this key is ignored. **Windows**: the adapter is named `FIPS` whatever this says; this value becomes the adapter's wintun tunnel type. A refused or failed TUN does not stop the node: it logs a warning and runs on without a TUN, and the IPv6 adapter's status socket reports `tun_state` `failed`; while a TUN is up, that socket reports as `tun_name` the device's name on Linux, macOS and FreeBSD, and this configured value on Windows, not the adapter name `FIPS`. The mesh firewall baseline `/etc/fips/fips.nft` polices only the interface its `fips_if` define names (`"fips0"` as shipped); if you change this, change the define to match, or the firewall polices nothing on the TUN, and the daemon warns when the TUN comes up that the loaded table polices another interface (see [Enable the mesh-interface firewall](../how-to/enable-mesh-firewall.md#if-you-rename-the-tun)). |
 | `tun.mtu` | u16 | `1280` | Interface MTU (IPv6 minimum) |
 
 ## DNS Responder (`dns.*`)
@@ -901,15 +943,17 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). |
-| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other |
+| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused |
 | `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value, and the daemon warns when clamped. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
 | `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value, and the daemon warns when clamped. |
 | `transports.udp.advertise_on_nostr` | bool | `false` | Include this UDP transport in Nostr endpoint adverts. Implicitly forced false when `outbound_only: true`. |
 | `transports.udp.public` | bool | `false` | If advertised: `true` publishes direct `host:port`; `false` publishes `udp:nat` rendezvous |
 | `transports.udp.external_addr` | string | *(none)* | Explicit advertise-as override. Bare IP (`"203.0.113.45"` — bind port is appended) or full `host:port`. Takes precedence over the bound address and STUN autodiscovery. Useful when the public IP isn't on a local interface (cloud 1:1 NAT, EIP) or to skip STUN for a deterministic value. |
-| `transports.udp.interface` | string | *(none)* | Bind the socket to one interface (e.g. `en0`), making this instance one path. Two instances bound to two interfaces give a peer reachable over both two paths. **Linux** binds both directions (`SO_BINDTODEVICE`); a non-root embedder on a kernel before 5.7 needs `CAP_NET_RAW` (the packaged service runs as root). **macOS** binds egress only (`IP_BOUND_IF`): inbound on a wildcard `bind_addr` still arrives from any interface, so a bound instance also receives frames that arrived on another NIC (filtering by `IP_RECVIF` is planned). **Android, iOS and every other platform**: unsupported; naming an interface fails at start. The name must be 1 to 15 bytes with no `/`, whitespace or control characters; this is checked when the config is loaded. An instance whose interface is missing at start comes up without a socket, as an Ethernet transport does, and the node is `Degraded` until it binds: it binds when the interface appears, drops its socket when the interface goes away or is recreated under the same name, and binds again when it is back. A node whose only transport it is still starts. Presence is the interface existing: no carrier signal is read, and `show_transports` shows no presence for a UDP instance. |
-| `transports.udp.outbound_only` | bool | `false` | Pure-client posture. When `true`, the transport binds to `0.0.0.0:0` (kernel-assigned ephemeral port) regardless of `bind_addr`, refuses inbound handshake msg1, and is never advertised on Nostr regardless of `advertise_on_nostr`. |
-| `transports.udp.accept_connections` | bool | `true` | Accept inbound handshake msg1 from new peers. Combine with `outbound_only: false` and `accept_connections: false` (plus `auto_connect` on peer entries) for a node that initiates outbound links but rejects fresh inbound handshakes. The handshake handler carves out msg1 from peers already established on this transport so rekey continues to work. This flag does not stop a link made through an inbound Nostr traversal offer: after the hole punch the node dials the offerer itself, so the handshake is outbound. Which offers are answered at all is set by `node.rendezvous.nostr.policy` (under the default `configured_only`, only configured peers that use Nostr traversal); of the offers answered, only the peer ACL refuses the peer: list it in `peers.deny`, or put `ALL` in `peers.deny` to admit only the peers in `peers.allow`. |
+| `transports.udp.interface` | string | *(none)* | Bind the socket to one interface (e.g. `en0`), making this instance one path. Two instances bound to two interfaces give a peer two paths, one over each interface. **Linux** binds both directions (`SO_BINDTODEVICE`); a non-root embedder on a kernel before 5.7 needs `CAP_NET_RAW` (the packaged service runs as root). **macOS** binds egress only (`IP_BOUND_IF`): inbound on a wildcard `bind_addr` still arrives from any interface, so a bound instance also receives frames that arrived on another NIC (filtering by `IP_RECVIF` is planned). **Android, iOS and every other platform**: unsupported; naming an interface fails at start. The name must be 1 to 15 bytes with no `/`, whitespace or control characters; this is checked when the config is loaded. An instance whose interface is missing at start comes up without a socket, as an Ethernet transport does, and the node is `Degraded` until it binds: it binds when the interface appears, drops its socket when the interface goes away or is recreated under the same name, and binds again when it is back. A node whose only transport it is still starts. Presence is the interface existing: no carrier signal is read, and `show_transports` shows no presence for a UDP instance. |
+| `transports.udp.outbound_only` | bool | `false` | Pure-client posture. When `true`, the transport binds to `0.0.0.0:0` (kernel-assigned ephemeral port) regardless of `bind_addr`, refuses inbound handshake msg1, and is never advertised on Nostr regardless of `advertise_on_nostr`. Such a node refuses a held peer's redial from a new address before any crypto, and the peering then waits for this node's own redial or for link-dead. |
+| `transports.udp.accept_connections` | bool | `true` | Accept inbound handshake msg1 from new peers. Combine with `outbound_only: false` and `accept_connections: false` (plus `auto_connect` on peer entries) for a node that initiates outbound links but rejects fresh inbound handshakes. The handshake handler carves out msg1 from peers already established on this transport so rekey continues to work. The carve-out goes by the source address, so with `false` a held peer's redial from a new address is refused before any crypto, and the peering then waits for this node's own redial or for link-dead. This flag does not stop a link made through an inbound Nostr traversal offer: after the hole punch the node dials the offerer itself, so the handshake is outbound. Which offers are answered at all is set by `node.rendezvous.nostr.policy` (under the default `configured_only`, only configured peers that use Nostr traversal); of the offers answered, only the peer ACL refuses the peer: list it in `peers.deny`, or put `ALL` in `peers.deny` to admit only the peers in `peers.allow`. |
+| `transports.udp.role` | string | `"normal"` | This instance's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. See [Multipath](#multipath-nodepath). |
+| `transports.udp.kind` | string | *(none)* | `local` or `internet`, in place of the kind the peer's address implies, for this instance's paths. Read only with `node.path.enabled`. See [Multipath](#multipath-nodepath). |
 
 ### Ethernet (`transports.ethernet.*`)
 
@@ -928,9 +972,10 @@ root; on macOS it requires read/write access to a `/dev/bpf*` device.
 | `listen` | bool | `true` | Listen for neighbor beacons from other nodes. Renamed from `discovery` in v0.5.0; the old key is still accepted as an alias, so a deployed config loads unchanged |
 | `announce` | bool | `false` | Broadcast announcement beacons on the LAN |
 | `auto_connect` | bool | `false` | Auto-connect to discovered peers |
-| `accept_connections` | bool | `false` | Accept incoming connection attempts from discovered peers |
+| `accept_connections` | bool | `false` | Accept incoming connection attempts from discovered peers. With `false`, a held peer's redial from a new address is refused before any crypto, and the peering then waits for this node's own redial or for link-dead |
 | `beacon_interval_secs` | u64 | `30` | Announcement beacon interval in seconds (minimum 10) |
 | `optional` | bool | `false` | Whether absence of the interface is normal. See below |
+| `role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. An Ethernet path is always local, and `kind` is refused here. See [Multipath](#multipath-nodepath) |
 
 **Dynamic binding.** The interface does not have to exist when the daemon
 starts. A transport whose interface is missing comes up *absent*: it is not a
@@ -938,7 +983,19 @@ start failure, it is not skipped, and it binds on its own the moment the
 interface appears — sub-second where the kernel offers link events (netlink on
 Linux, `PF_ROUTE` on the BSDs), within a second otherwise. An interface that
 goes away at runtime unbinds and rebinds by the same path, so a `wifi reload`
-or an unplugged adapter needs no restart. Presence means `IFF_UP` — the
+or an unplugged adapter needs no restart. The binding follows the device, not
+the name: an interface deleted and created again under the same name is a new
+device, and the transport rebinds to it. On Linux the same holds for an
+interface moved into another network namespace, as a container runtime or
+`ip link set <name> netns` does: it is absent while it is away, and when it
+is moved back the transport binds again. The kernel unhooks the transport's
+socket when the interface leaves, and the interface keeps its index when it
+returns, so a round trip too quick for the transport to see the absence is
+still caught, from the socket, and the socket is replaced. The detach line
+names the cause in its `reason=` field: `interface down` when the interface is
+seen gone, `interface replaced` when it is found recreated or moved back
+without its absence having been seen, and `socket died` for a socket that
+failed while the interface stayed. Presence means `IFF_UP` — the
 interface exists and is administratively up — and deliberately not
 `IFF_RUNNING`: binding needs no carrier, and the socket keeps working across a
 carrier flap without rebinding. A bridge with nothing plugged into it, such as
@@ -1000,6 +1057,21 @@ A bind failure that is **not** absence — no `CAP_NET_RAW`, no readable
 `/dev/bpf*`, a buffer the kernel refused — is a fault, not a state, and fails
 the daemon's start as it always has. Only a missing interface is waited out.
 
+**Buffers on macOS.** `recv_buf_size` and `send_buf_size` are not applied on
+macOS. Each Ethernet transport asks instead for a 512 KiB BPF buffer when it
+opens its `/dev/bpf*` device. The buffer macOS gives a new device otherwise,
+`debug.bpf_bufsize` (4 KiB by default), holds two or three full frames, so a
+burst that arrives before the reader wakes would overflow it. The kernel
+grants at most `debug.bpf_maxbufsize`, 512 KiB by default, and the transport
+uses the size granted. The kernel keeps two buffers of that size for each
+device, 1 MiB at 512 KiB, and the daemon three more for reading, 1.5 MiB, so
+each bound Ethernet transport on macOS holds about 2.5 MiB. Setting
+`debug.bpf_maxbufsize` (`sysctl debug.bpf_maxbufsize=<bytes>`) higher does not
+enlarge the buffer, since 512 KiB is all the transport asks for; setting it
+lower shrinks the buffer, and the frames a full buffer loses are counted in
+the transport's `kernel_drops`. The buffer is sized when the device is opened,
+so a change takes effect at the next bind.
+
 `fipsctl show transports` reports the current state per transport under
 `interface`: `presence` (`absent` / `binding` / `present`), `carrier`,
 `policy` (`required` / `optional`), `since_secs`, `binds`, and
@@ -1043,6 +1115,8 @@ overhead.
 | `transports.tcp.max_inbound_per_source` | usize | `8` | Maximum simultaneous inbound connections from one source: one IPv4 address, or one IPv6 /64. Refusals are counted in the `source_rejected` statistic. To turn the limit off, set it at or above the transport's inbound cap (`max_inbound_connections`, or `node.limits.max_connections` when that is unset). If inbound TCP reaches FIPS through a local proxy (sslh, stunnel, a userland port forwarder), every peer arrives from the proxy's address and shares this limit; raise it. |
 | `transports.tcp.advertise_on_nostr` | bool | `false` | Include this TCP transport in Nostr endpoint adverts |
 | `transports.tcp.external_addr` | string | *(none)* | Explicit advertise-as override. Bare IP or full `host:port`. **Required** when `bind_addr` is wildcard (e.g. `"0.0.0.0:443"`) and `advertise_on_nostr: true`, since TCP has no STUN equivalent for autodiscovery. Common on cloud 1:1 NAT / EIP setups where the public IP isn't bindable on the host. |
+| `transports.tcp.role` | string | `"normal"` | This instance's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. See [Multipath](#multipath-nodepath). |
+| `transports.tcp.kind` | string | *(none)* | `local` or `internet`, in place of the kind the peer's address implies, for this instance's paths. Read only with `node.path.enabled`. See [Multipath](#multipath-nodepath). |
 
 **Named instances.** Like other transports, multiple TCP instances can
 be configured with named sub-keys:
@@ -1069,7 +1143,7 @@ Requires an external Tor daemon providing a SOCKS5 proxy. Three modes:
 | `transports.tor.mode` | string | `"socks5"` | Tor access mode: `socks5` (outbound only), `control_port` (outbound + monitoring), or `directory` (outbound + inbound onion service) |
 | `transports.tor.socks5_addr` | string | `"127.0.0.1:9050"` | SOCKS5 proxy address (host:port) |
 | `transports.tor.connect_timeout_ms` | u64 | `120000` | Connect timeout in milliseconds. Tor circuits take 10–60s. |
-| `transports.tor.mtu` | u16 | `1400` | Default MTU |
+| `transports.tor.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
 | `transports.tor.control_addr` | string | `"/run/tor/control"` | Tor control port address: Unix socket path or host:port. Used in `control_port` mode; optional in `directory` mode for monitoring. |
 | `transports.tor.control_auth` | string | `"cookie"` | Control port authentication: `"cookie"`, `"cookie:/path/to/cookie"`, or `"password:<secret>"`. Cookie authentication uses Tor's SAFECOOKIE exchange. A password may not contain a line break; such a config is refused at load. |
 | `transports.tor.cookie_path` | string | `"/var/run/tor/control.authcookie"` | Path to Tor control cookie file. Used when `control_auth` is `"cookie"`. |
@@ -1078,6 +1152,7 @@ Requires an external Tor daemon providing a SOCKS5 proxy. Three modes:
 | `transports.tor.directory_service.bind_addr` | string | `"127.0.0.1:8443"` | Local bind address for the listener that Tor forwards inbound connections to. Must match `HiddenServicePort` target in `torrc`. |
 | `transports.tor.advertise_on_nostr` | bool | `false` | Include this Tor transport in Nostr endpoint adverts. Requires `node.rendezvous.nostr.enabled: true`; setting it while Nostr rendezvous is disabled is a config-load error. `advertised_port` has no effect unless this is `true`. |
 | `transports.tor.advertised_port` | u16 | `443` | Public-facing onion port published in Nostr overlay adverts. Must match the virtual port in torrc's `HiddenServicePort <port> 127.0.0.1:<bind_port>` directive — that is the port other peers will use to reach this onion. |
+| `transports.tor.role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. A Tor path is always of kind Internet, and `kind` is refused here. A link made over Tor never gains a path over a clear transport or over Nym, nor a link made over one of those a path over Tor, whatever the role. See [Multipath](#multipath-nodepath). |
 
 **Named instances.** Like other transports, multiple Tor instances can
 be configured with named sub-keys for different SOCKS5 proxy endpoints.
@@ -1205,8 +1280,9 @@ outbound links but is not reachable for unsolicited inbound handshakes.
 |-----------|------|---------|-------------|
 | `transports.nym.socks5_addr` | string | `"127.0.0.1:1080"` | `nym-socks5-client` SOCKS5 proxy address (host:port) |
 | `transports.nym.connect_timeout_ms` | u64 | `300000` | Outbound connect timeout in milliseconds. Mixnet SOCKS5 connections traverse 3 mix nodes with timing obfuscation and can take several minutes, so this is generous (300s). |
-| `transports.nym.mtu` | u16 | `1400` | Default MTU |
+| `transports.nym.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
 | `transports.nym.startup_timeout_secs` | u64 | `120` | Seconds to wait for `nym-socks5-client` to become ready at startup before giving up |
+| `transports.nym.role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. A Nym path is always of kind Internet, and `kind` is refused here. A link made over Nym never gains a path over a clear transport or over Tor, nor a link made over one of those a path over Nym, whatever the role. See [Multipath](#multipath-nodepath). |
 
 **Named instances.** Like other transports, multiple Nym instances can
 be configured with named sub-keys for different SOCKS5 proxy endpoints.
@@ -1243,8 +1319,9 @@ adapter but `ble0` is a config error on macOS.
 | `transports.ble.advertise` | bool | `true` | Broadcast BLE beacon advertisements for peer discovery |
 | `transports.ble.scan` | bool | `true` | Listen for BLE beacon advertisements from other nodes |
 | `transports.ble.auto_connect` | bool | `false` | Automatically connect to discovered peers |
-| `transports.ble.accept_connections` | bool | `true` | Accept incoming L2CAP connections |
+| `transports.ble.accept_connections` | bool | `true` | Accept incoming L2CAP connections. With `false` no L2CAP listener is opened, so every inbound connection is refused before any crypto, a held peer's redial included, and the peering then waits for this node's own redial or for link-dead. |
 | `transports.ble.probe_cooldown_secs` | u64 | `30` | Cooldown before re-probing the same BLE address |
+| `transports.ble.role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. A BLE path is always local, and `kind` is refused here. See [Multipath](#multipath-nodepath). |
 
 **Address format.** BLE peer addresses use the form
 `"adapter/device_address"` — for example, `"hci0/AA:BB:CC:DD:EE:FF"`.

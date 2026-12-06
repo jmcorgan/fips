@@ -38,12 +38,14 @@ that change what you do next:
 | Stage | `reason` | The CLI prints | What to do |
 | ----- | -------- | -------------- | ---------- |
 | bloom | `bloom_miss` | no peer filter holds this address | The mesh has not heard of the target: it is down, partitioned, or no longer the node you think it is. |
+| bloom | `bloom_miss`, for a target in this node's `peers` list | no peer filter holds this address | This node may have stopped dialling it. See [Check that a configured peer is still dialled](#check-that-a-configured-peer-is-still-dialled). |
 | bloom | `backoff_suppressed` | held down by lookup backoff | This node's own lookup backoff is holding the request back after a recent failure. Wait and probe again. |
 | bloom | `no_tree_peers` | claimed, but no tree peer to ask | This node has nobody to ask. Check its own links with `fipsctl show peers`. |
 | path | `disjoint_trees` | different spanning-tree roots | The two nodes are in separate spanning trees: a partition, unless the session stage succeeds, in which case the trees were reconverging. |
 | path | `no_next_hop` | no next hop toward this target | Local preview only; read the session stage. |
+| session | `send_error` | could not send: session not admitted (table full or half-open share used up) | This node refused to open the session itself. See [Session not admitted](#session-not-admitted). |
 | session | `handshake_timeout` | gave up waiting for the handshake to complete | Traffic is lost in one direction or both, or the coordinates are cached for an identity the target no longer holds (below). |
-| rtt | `no_report` | no receiver report of any kind within the budget | Loss or congestion on the path. Retry (a retry within the session idle timeout reuses the session the first probe left, so its session stage reports it preexisting); see [diagnose-mtu-issues.md](diagnose-mtu-issues.md) if bulk traffic also stalls. |
+| rtt | `no_report` | no receiver report of any kind within the budget | Loss or congestion on the path. Retry (a retry within the session idle timeout reuses the session the first probe left, so its session stage reports it preexisting); see [diagnose-mtu-issues.md](diagnose-mtu-issues.md) if bulk traffic also stalls. When the target is a direct peer whose link holds more than one path, see [diagnose-path-switching.md](diagnose-path-switching.md). |
 | rtt | `sub_millisecond` | reports arrived but every sample measured under 1 ms | Not loss: expected on loopback and same-host meshes. |
 | rtt | `no_echo` | reports arrived but none carried a usable timestamp echo | Not loss: the session works, the measurement did not. |
 | rtt | `bad_timestamp_echo` | receiver reports carried timestamp echoes that failed arithmetic validation | An anomaly worth investigating. |
@@ -88,6 +90,37 @@ A destination you can ping but that is missing from `show peers` is
 reached through a forwarding node, which is the expected shape when
 nodes dial a relay. Look for it in `show sessions` instead.
 
+## Session not admitted
+
+A probe whose session stage fails with `send_error` and the detail
+`session not admitted (table full or half-open share used up)` sent no
+handshake: this node's own session table refused the new session. The
+table holds at most `node.limits.max_sessions` sessions (1024 by
+default; `0` means no limit), and sessions still being set up, which are
+not yet authenticated, may take at most half of it. The same limit
+applies to every new session, outbound and inbound, so while it binds,
+traffic to or from a node this one holds no session with fails as well.
+Two counters say which limit refused it:
+
+```sh
+fipsctl stats metrics |
+  jq '.session | {table_full, half_open_full, setup_rate_limited}'
+fipsctl show sessions | jq '.sessions | length'
+```
+
+- `table_full` rising means the table is full. If this node really
+  talks to that many destinations, as a gateway can, raise
+  `node.limits.max_sessions`; each session holds a little over 6.6 KB.
+  A session that carries no traffic is closed after
+  `node.session.idle_timeout_secs` (90 s by default).
+- `half_open_full` rising means sessions are being opened and never
+  completed, as a flood of session setups does. `setup_rate_limited`
+  counts the setups the per-neighbour limit refused before they reached
+  the table.
+
+The counters are described in the
+[metrics reference](../reference/metrics.md#session).
+
 ## Check that you have the right npub
 
 A node with `node.identity.persistent: false`, the default, generates
@@ -124,6 +157,28 @@ before v0.6.0 started it ephemeral, logged that an identity key file
 `node.identity.persistent: true` (and move a `fips.key.unused` back to
 `fips.key`) to get the old identity back.
 
+A persistent node that generates a new identity at start, because it
+found no `fips.key`, names the npub it had before as `previous_npub`:
+
+```sh
+journalctl -u fips | grep previous_npub
+```
+
+Where the daemon does not log to the journal, search its log instead:
+`/usr/local/var/log/fips/fips.log` on macOS, `/var/log/fips.log` on
+FreeBSD and pfSense, `logread -e fips` on OpenWrt, and
+`C:\ProgramData\fips\fips.log` on Windows.
+
+- `Node identity changed`, at warn, means a key set aside by an earlier
+  ephemeral start (`fips.key.unused`) is still beside the new one. The
+  line names it as `aside` and its npub as `previous_npub`, and says how
+  to return to it.
+- `Generated a new identity`, at info, means `fips.pub` named a
+  different npub. That is expected the first time a node that ran
+  ephemeral is switched to `persistent: true`. If the node already ran
+  with `persistent: true`, its old key is lost, and the other nodes have
+  to be told the new npub in place of `previous_npub`.
+
 On every other node, the npub to check is the one in the hosts file
 (`/etc/fips/hosts`, `/usr/local/etc/fips/hosts` on macOS and FreeBSD, or
 `C:\ProgramData\fips\hosts` on Windows)
@@ -153,6 +208,155 @@ however reachable its IP address is. Add the npub to the relay's
 The peer ACL only governs links. It decides which nodes may link
 directly to this one, not which destinations this node can reach
 through others or which nodes can reach it through a relay.
+
+## Check that a configured peer is still dialled
+
+A peer in this node's `peers` list that is missing from
+`fipsctl show peers` is either waiting for its next dial or no longer
+dialled at all. The peers waiting are in the retry schedule:
+
+```sh
+fipsctl show routing |
+  jq '.retries[] | {display_name, retry_count, retry_after_ms, auto_reconnect}'
+fipsctl show connections |
+  jq '.connections[] | {expected_peer, direction, handshake_state}'
+```
+
+A peer listed under `retries` is still dialled: `retry_count` is the
+dial rounds that have failed, `retry_after_ms` the Unix time in
+milliseconds before which it is not dialled again (`0`, or a time already
+past, when it is due now; while a dial is under way, the time that dial's
+handshake window closes, `node.rate_limit.handshake_timeout_secs` after
+it began), and `auto_reconnect: false` that its retries are limited.
+One listed under `connections` with an `expected_peer` is being dialled
+now. A configured peer in neither list was never dialled if its
+`connect_policy` is `on_demand` or `manual`, which are reserved and not
+acted on; only `auto_connect`, the default, is dialled from the `peers`
+entry. An `auto_connect` peer in neither list has been given up, which
+happens in four cases:
+
+| Peer's settings | What happened | Result |
+| --------------- | ------------- | ------ |
+| `auto_reconnect: false` | It never connected: its dial at start-up failed, and so did each retry | Retried for `node.retry.max_retries` rounds (5 by default), then given up |
+| `auto_reconnect: false` | It was connected and lost its link: the link was removed as dead, or the peer sent a disconnect, as it does when it is stopped or restarted | Not dialled again |
+| any | It was disconnected with `fipsctl disconnect` | Not dialled again |
+| any, with `node.retry.max_retries: 0` | Its dial at start-up failed | Not dialled again. A peer with `auto_reconnect: true` that was connected and loses its link is still redialled, unless it was disconnected with `fipsctl disconnect` |
+
+A given-up peer is no longer dialled from its `peers` entry. A link to it
+can still come up when the peer dials this node, or when this node
+discovers it again, for example on the LAN. No log line marks the moment
+a peer is given up. A round dials up to four of the peer's addresses at
+once and fails only when every dial in it has failed, so a peer with
+several addresses gets the same number of rounds, and the same backoff
+between them, as a peer with one.
+
+To dial a given-up peer again, restart the daemon or run
+`fipsctl connect <npub> <address> <transport>`. To keep retrying a peer
+without limit, leave `auto_reconnect` at its default, `true`. v0.5.3 and
+earlier redialled an `auto_reconnect: false` peer that never connected
+for as long as the node ran; see
+[the upgrade guide](upgrade-a-node-to-v0.6.md#peers-with-auto_reconnect-false-are-given-up)
+and [Retry / Backoff](../reference/configuration.md#retry--backoff-noderetry).
+
+## Check both ends hold the same link session
+
+A link carries one session, and both ends must hold the same one. Each
+end lists its own index for that session and the peer's, and the two
+ends' listings cross over: this node's `our_session_index` is the
+peer's `their_session_index`, and the other way round. Run on each end:
+
+```sh
+fipsctl show peers | jq '.peers[] | {display_name, our_session_index,
+  their_session_index, rekey_in_progress, rekey_draining}'
+```
+
+While a rekey is under way (`rekey_in_progress` or `rekey_draining`
+`true` on either end), the indices can disagree for a few seconds and
+nothing is wrong; compare again once neither is set. Indices that still
+do not cross over mean the two ends hold different sessions. Each end's
+frames then name a session the other does not hold, so they are dropped
+before they are authenticated and counted in `dataplane.unknown_index`
+(`fipsctl stats metrics | jq .dataplane`). Each end's `last_seen_ms` for
+the other stops moving, its `connectivity` turns `stale`, and the peer
+is removed at the link-dead timeout (`node.link_dead_timeout_secs`, 30 s
+by default). A peer in this node's `peers` list with
+`auto_reconnect: true` is then dialled again, and the new link starts
+with a new session. A peer that is not in the list, one that dialled in,
+comes back only when it dials this node again.
+
+## Check a transport that is up but hears nothing
+
+A transport that `fipsctl show transports` reports as `up` has started.
+For an Ethernet transport that says nothing about its interface, which
+can be missing or unplugged while the transport stays `up`:
+
+```sh
+fipsctl show transports |
+  jq '.transports[] | select(.interface) | {name, state, interface, stats}'
+```
+
+| `interface` | Meaning | What to do |
+| ----------- | ------- | ---------- |
+| `presence: absent`, `failed_attempts: 0` | The named interface does not exist or is down. The transport has no socket and waits for it. | Check the name against `ip link` (`ifconfig` on macOS) and bring the interface up. Under `policy: required` the node is degraded meanwhile. |
+| `presence: absent`, `failed_attempts` above 0 | If `ip link` (`ifconfig` on macOS) shows the interface with `UP` among its flags, it is there but will not bind. If it does not, the interface went away or was set down after binds had failed, and the row above applies. The transport retries a failing bind, waiting 1 s at first and up to 30 s between tries; `failed_attempts` counts the failures since the last successful bind. Under `policy: required` the node is degraded meanwhile. | The log line `Ethernet interface is present but will not bind; retrying`, logged at the first failure, gives the `error`. The bind needs `CAP_NET_RAW` or root on Linux, and access to `/dev/bpf*` on macOS. A bind that fails this way while the daemon starts stops the transport from starting instead. |
+| `presence: binding` | A bind is in progress. It lasts only as long as one attempt, so it is rarely seen. | Read the state again. |
+| `presence: present`, `carrier: false` | Bound, but nothing is plugged in or the link is down. A bridge with no ports up looks like this. | Check the cable, the switch port or the radio link. |
+| `presence: present`, `carrier: true` | Bound and linked. | If `stats.frames_recv` and `stats.beacons_recv` do not move, no FIPS node on that segment is sending; check the far end. |
+
+`since_secs` is the seconds since the interface was last bound or
+unbound, or since the transport last started: a move between `absent`
+and `binding` does not restart it. `binds` is the successful binds since
+the transport was created: `1` after a clean start, more when the
+interface has gone away and come back. A `binds` that keeps rising is an
+interface that keeps dropping out. fipstop's Transports tab shows the
+same presence and carrier.
+
+A UDP instance with `interface` set shows no `interface` block, so its
+state is in the log: `UDP interface absent; waiting for it to appear`
+at start, `UDP interface detached` when it goes away, and
+`UDP interface bound` when it is back. A UDP instance that is bound but
+whose `stats.packets_recv` does not move is not reaching anything;
+check the firewall and the peer's address.
+
+## Find out why a node is degraded
+
+```sh
+fipsctl show status | jq -r .state
+```
+
+`degraded` means the node is serving, through at least one transport,
+while something configured is missing: a transport, crypto worker,
+rendezvous service, the TUN or the DNS responder that failed to start
+or stopped, or a required interface that is absent. `show status` does
+not say which; the log does. A node that comes up degraded logs
+`Node started DEGRADED`, at warn, with `degraded_children` and
+`absent_interfaces` naming what is missing. A cause that arises later
+is named only by its own line, so search for both:
+
+```sh
+journalctl -u fips -b | grep -E \
+  -e 'DEGRADED|[Ff]ailed to (start|initialize TUN)|TUN read error|panicked' \
+  -e 'DNS responder not started|Crypto worker|binding keeps dying' \
+  -e 'interface (absent|detached|is present but|still missing)' \
+  -e 'interface (recovered|stable again|bound)'
+```
+
+Where the daemon does not log to the journal, search its log file, or
+`logread -e fips` on OpenWrt; the
+[packages reference](../reference/packages.md#installed-files) lists
+where each platform's daemon logs.
+
+Health is worked out again at every change. A missing interface that
+comes back returns the node to `running`, logging
+`Ethernet interface recovered`, `Ethernet interface stable again` or
+`UDP interface bound`. Anything that failed or stopped keeps it
+`degraded` until the daemon restarts. An Ethernet interface with
+`optional: true` never degrades the node, and a UDP instance with
+`interface` set always does while it has no socket. LAN rendezvous that
+did not start logs only at debug, so at the default level only the
+`Node started DEGRADED` line names it. The full list of causes and their
+log lines is in the
+[Node state](../reference/control-socket.md#node-state) reference.
 
 ## Check which unknown nodes can link to you
 
@@ -212,3 +416,8 @@ responder listens on `[::1]:5354` by default.
 `dig @::1 -p 5354 AAAA host.fips` asks the daemon directly. If that
 answers and the system lookup does not, the problem is the resolver
 configuration and not the mesh.
+
+Letter case does not matter in a `.fips` name, including the npub of an
+`npub1….fips` name, so a resolver that randomizes the case of the names
+it asks for still gets an answer. v0.5.3 and earlier answered NXDOMAIN
+for an npub name in mixed case.

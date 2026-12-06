@@ -44,18 +44,23 @@ prints the response's `data` object as pretty JSON.
 | Subcommand | Control-socket command | Returns |
 | ---------- | ---------------------- | ------- |
 | `show status` | `show_status` | Node-level status: identity, version, peer/link/session counts, TUN state, recent sparklines. |
-| `show peers` | `show_peers` | Authenticated peer list with link IDs, transport addresses, MMP metrics, Noise/rekey state. |
+| `show peers` | `show_peers` | Authenticated peer list with link IDs, transport addresses, connectivity, MMP metrics, Noise/rekey state, Nostr traversal state, and each link's paths (`paths`): transport, peer address, state, role, whether active at either end, round trips, ETX and score. `fipsctl path show` adds what only a read at that instant gives. |
 | `show links` | `show_links` | Active links (one per FMP-authenticated peer): direction, state, byte counters. |
-| `show tree` | `show_tree` | Spanning-tree state: root, my coordinates, parent, peer declarations. |
+| `show tree` | `show_tree` | Spanning-tree state: root, my coordinates, parent, peer declarations, and announce counters (`stats`), among them `loop_detected` (parents dropped because their ancestry contained this node) and `parent_switches` (changes of parent, or to root, outside a loop drop or a parent loss). |
 | `show sessions` | `show_sessions` | End-to-end FSP sessions: state, traffic counters, session-MMP metrics, path MTU. |
-| `show bloom` | `show_bloom` | Bloom-filter state: own filter sequence, leaf dependents, per-peer filter summaries. |
+| `show bloom` | `show_bloom` | Bloom-filter state: own filter sequence, leaf dependents, per-peer filter summaries, and announce counters (`stats`). |
 | `show mmp` | `show_mmp` | MMP metrics summary: per-peer link-layer metrics and per-session session-layer metrics. |
 | `show cache` | `show_cache` | Coordinate cache: TTL, fill ratio, per-destination coords and path MTU. |
 | `show connections` | `show_connections` | Pending handshake connections: state, idle time, resend count. |
-| `show transports` | `show_transports` | Transport instances: type, state, MTU, local address, per-transport stats, and — for interface-bound transports — interface presence (`absent` / `binding` / `present`), carrier, absence policy (`required` / `optional`), time in the current phase, and bind/failed-attempt counts. |
+| `show transports` | `show_transports` | Transport instances: type, state, MTU, local address, per-transport stats, and — for Ethernet transports only — interface presence (`absent` / `binding` / `present`), carrier, absence policy (`required` / `optional`), time in the current phase, and bind/failed-attempt counts. A UDP instance shows no interface presence, even with `interface` set. |
 | `show routing` | `show_routing` | Routing summary: pending lookups, retry state, forwarding/discovery/error/congestion counters. |
 | `show identity-cache` | `show_identity_cache` | Cached `(node_addr → npub)` entries with last-seen timestamps. |
 | `show native-flows` | `show_native_flows` | Native datagram API: open and pending flows with their ports, queue depth and age, bound listeners with their backlog, and the `native` counters. |
+
+What the values mean, among them the node `state`, a peer's
+`connectivity`, a path's `state` and `role`, `nostr_traversal`, the tree and
+bloom counters, and which times are on the monotonic clock, is in
+[control-socket.md](control-socket.md#field-reference).
 
 ### `acl <what>`
 
@@ -126,11 +131,18 @@ SHA-256(pubkey).
 
 Tell the daemon to dial a peer over a specific transport.
 
+A peer the daemon already holds is not always dialled. While its link is
+live, nothing is dialled; with multipath enabled the address is held as a
+path candidate instead. A peer that has gone quiet is dialled on the address
+alongside its existing link. The reply says which happened; see
+[control-socket.md](control-socket.md#mutating-commands) for the `refreshed`
+and `detail` fields.
+
 | Argument | Description |
 | -------- | ----------- |
 | `peer` | npub (bech32) or hostname from `/etc/fips/hosts`. |
-| `address` | Transport endpoint, e.g. `192.168.1.10:2121`, `[2001:db8::1]:2121`, or a Tor onion. FIPS-mesh ULAs (`fd00::/8`) are rejected for the IP-based transports (udp, tcp, ethernet). |
-| `transport` | One of `udp`, `tcp`, `tor`, `nym`, `ethernet`. The named transport must be configured and running. |
+| `address` | Transport endpoint, e.g. `192.168.1.10:2121`, `[2001:db8::1]:2121`, or a Tor onion. FIPS-mesh ULAs (`fd00::/8`) are rejected when the transport is a bare `udp`, `tcp` or `ethernet`; the `udp/<instance>` form is not checked. |
+| `transport` | One of `udp`, `tcp`, `tor`, `nym`, `ethernet`, or `udp/<instance>`, the form a peer's configured address takes ([configuration.md](configuration.md#peers-peers)). A bare type is dialled on a running transport of that type. `udp/<instance>`, for example `udp/wired`, is dialled only on the UDP instance configured under that name, which must be running with a socket of the address's family; write the address as a numeric `ip:port`. Only `udp` takes an instance. When the type is not `udp`, or the named instance cannot carry the address, the address is not dialled and no other instance is used in its place. The command then either fails, normally with `no transport available for type: no operational transport for any of <npub>'s addresses` (a node with no outbound slot free fails earlier, with `no transport available for type: no outbound slots available for <npub>`), or succeeds without dialling: for a peer whose link is live with `detail` `peer live, not dialled`, and while a dial to the peer is already in flight with `refreshed` `false` and no `detail`, the same reply a new dial gives. |
 
 ### `disconnect <peer>`
 
@@ -165,6 +177,33 @@ node's own later dial to the peer is settled the same way, so it keeps it too,
 even where the peer had dropped the peering and made a new one from that dial,
 which the dialer cannot tell from a crossed handshake. `pin` and `unpin` are
 refused on a node with `node.path.enabled: false`, where a pin would do nothing.
+
+`path pin` prints the reply's `pinned`, the pin as the node now holds it:
+`transport_id`, `transport`, `addr` and `in_force`. A pin that names nothing
+live to the peer is kept but not in force, and `fipsctl` then also prints a
+warning on stderr, such as this one for a pin of the transport named `wan`:
+
+```text
+warning: the pin to transport wan (id 2) is set but not in force: nothing
+it names is live to the peer, so paths are chosen as if unpinned until one is
+```
+
+The warning is one line; it is wrapped here. For a pin of one path it names
+`path <address> on transport wan (id 2)`. The exit status is still 0,
+because the pin is set and applies once something it names is live.
+
+**A numeric transport id is not stable across a restart.** The node numbers
+its transports as it creates them at start: UDP instances first, then
+Ethernet, TCP, Tor, Nym and BLE, and named instances of one type in no fixed
+order. Transports it adopts while running, as for a NAT traversal, take the
+next id. So the same configuration can give a transport another id after a
+restart, and a pin given by an id read before it can name another transport
+or none. Give the instance name where it is unique, and read the
+ids again from `path show` or `show transports` before pinning by id.
+
+What each field of `path show` means, and the `why` of the `Path switched`
+log line a pin or a failover produces, is in
+[control-socket.md](control-socket.md#paths).
 
 ### `probe <target>`
 
@@ -208,6 +247,50 @@ both lookup stages](../design/diagrams/fips-probe-stages.svg)
 
 Exit status is 0 only for an overall verdict of `ok`; `partial`,
 `failed` and `cancelled` all exit 1.
+
+Each stage block in `--json` carries `verdict` (`pending`, `running`, `ok`,
+`skipped` or `failed`), `reason`, `detail` and `elapsed_ms`. `reason` is
+`null` for `pending`, `running` and `ok`, and names the finding otherwise;
+the text column is what the report prints for it.
+
+| Stage | `reason` | Verdict | Printed text |
+| ----- | -------- | ------- | ------------ |
+| bloom | `cached` | skipped | coordinates already cached |
+| bloom | `direct_peer` | skipped | target is a directly connected peer |
+| bloom | `bloom_miss` | failed | no peer filter holds this address |
+| bloom | `backoff_suppressed` | failed | held down by lookup backoff |
+| bloom | `no_tree_peers` | failed | claimed, but no tree peer to ask |
+| bloom | `no_response` | failed | no response |
+| discovery | `cached`, `direct_peer` | skipped | no lookup needed |
+| discovery | `no_response` | failed | no reply to N requests, or no reply when the attempts are not known |
+| discovery | `bloom_unconfirmed` | failed | a peer filter claimed this address; N requests went unanswered, or a peer filter claimed this address; nothing answered for it when the attempts are not known |
+| discovery | `already_pending` | failed | joined a lookup already in flight, which failed |
+| path | `direct_peer` | skipped | target is a directly connected peer |
+| path | `disjoint_trees` | failed | different spanning-tree roots |
+| path | `no_next_hop` | failed | no next hop toward this target |
+| session | `preexisting` | skipped | a session to this endpoint already existed |
+| session | `send_error` | failed | could not send: *detail* |
+| session | `handshake_timeout` | failed | gave up waiting for the handshake to complete |
+| rtt | `no_report` | failed | no receiver report of any kind within the budget |
+| rtt | `no_echo` | failed | reports arrived but none carried a usable timestamp echo |
+| rtt | `sub_millisecond` | failed | reports arrived but every sample measured under 1 ms (N reports) -- expected on loopback and same-host meshes |
+| rtt | `bad_timestamp_echo` | failed | receiver reports carried timestamp echoes that failed arithmetic validation (N reports). The echo was stale, bogus, or the session clock wrapped. Worth investigating. |
+| any | `not_reached` | skipped | no row: an earlier stage failed |
+
+A bloom `no_response` means the stage reached no lookup outcome, either
+within its own time budget or before the probe's overall deadline ran out.
+
+The session stage fails in one of two ways. `send_error` means the
+handshake never started, and `detail` says why: the text
+`session not admitted (table full or half-open share used up)` when session
+admission refused it, which `node.limits.max_sessions` and its half-open
+share decide, or the error the node met starting the handshake. Nothing was
+created, so nothing is left to clean up. `handshake_timeout` means the
+probe's own handshake started and did not complete within the stage's
+budget; what it created is cleaned up as the paragraphs below describe.
+`preexisting` is not a failure: another session to the target, established
+or with someone else's handshake in flight, was already there, and the probe
+used or waited on it without touching it.
 
 **The stage block fills in as the probe runs.** Each stage reports its
 verdict at the moment it reaches one, rather than the whole report

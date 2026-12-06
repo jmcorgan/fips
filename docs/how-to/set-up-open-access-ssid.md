@@ -196,11 +196,17 @@ transports:
       accept_connections: true
     ap1:
       interface: "fips-ap1"
+      optional: true
       listen: true
       announce: true
       auto_connect: true
       accept_connections: true
 ```
+
+**Upgrading a router from v0.5.x:** the upgrade keeps your
+`fips.yaml`, so an `ap0` or `ap1` block that an older `fips-ap-setup`
+uncommented has no `optional: true`. Add it; see
+[upgrade-a-node-to-v0.6.md](upgrade-a-node-to-v0.6.md#kept-transport-blocks-need-optional-true).
 
 `listen:` was called `discovery:` before v0.5.0; the old spelling still
 parses as an alias, so an existing config keeps working (see

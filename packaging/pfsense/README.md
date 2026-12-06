@@ -322,15 +322,17 @@ quietly reinstate the exposure this default exists to remove. The
 package records which it is, in the `linkage` annotation.
 
 **aarch64 is the exception, and the build refuses rather than
-downgrades.** A statically linked aarch64 FreeBSD binary faults at
-`addr=0x0` where `posix_spawn` should be, so the daemon dies the
-first time it shells out — `sysctl`, from `is_ipv6_disabled()` at the
-top of `TunDevice::create`. It presents as a TUN bug, and with
-`tun.enabled: false` the daemon never spawns anything and looks
-healthy. The same trace on static amd64 reaches `rfork(RFSPAWN)` and
-spawns normally, so this is the architecture, not static linking.
-ARM builds must pass `--dynamic`; `ldd` on the appliance then tells
-you whether the drift this default exists to avoid is real.
+downgrades.** A statically linked aarch64 FreeBSD binary was seen to
+fault at `addr=0x0` where `posix_spawn` should be, killing the process
+the first time it started another program. The daemon of that time
+started one while setting up the TUN, so it died there: it presented
+as a TUN bug, and with `tun.enabled: false` it looked healthy. The
+same trace on static amd64 reaches `rfork(RFSPAWN)` and spawns
+normally, so this is the architecture, not static linking. The
+current daemon starts no program during TUN setup, but whether a
+static aarch64 build still faults has not been tested, so the refusal
+stays. ARM builds must pass `--dynamic`; `ldd` on the appliance then
+tells you whether the drift this default exists to avoid is real.
 
 Use `--dynamic` if you specifically want the smaller binaries and know
 your build host's base matches the appliance's.

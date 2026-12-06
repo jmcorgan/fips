@@ -592,12 +592,14 @@ connected to rather than from the raw `fd00::/8` mesh address.
 
 The gateway host needs IPv6 forwarding enabled
 (`net.ipv6.conf.all.forwarding=1`), proxy NDP enabled on the LAN
-interface, `CAP_NET_ADMIN` for `fips-gateway`, and a `local
-<pool-cidr> dev lo` route so the kernel accepts packets to the pool
-as locally owned and runs them through the NAT chains. LAN clients
+interface, and `CAP_NET_ADMIN` for `fips-gateway`. The `local
+<pool-cidr> dev lo` route, which makes the kernel accept packets to
+the pool as locally owned and run them through the NAT chains, is
+added by `fips-gateway` at startup and removed when it shuts down;
+a route left behind by an earlier run is taken over. LAN clients
 need a route to the pool via the gateway and DNS resolution that
 forwards `.fips` queries there. On OpenWrt the init script handles
-all of this; on other Linux hosts the operator handles it manually.
+the rest; on other Linux hosts the operator handles it manually.
 Full setup is documented in
 [../how-to/deploy-gateway.md](../how-to/deploy-gateway.md).
 
@@ -797,8 +799,9 @@ half is not in play.
   mesh. Traffic into `fips0` from any other interface (a WAN port, a
   VPN interface, a container or VM bridge on the gateway host) is
   dropped unless it is a reply, and traffic to the pool from any other
-  interface is dropped before connection tracking. The rules assume
-  the TUN interface is named `fips0`. Three forms remain open, as they
+  interface is dropped before connection tracking. `fips0` in this
+  item is the default name: the rules and the DNS listener follow the
+  daemon's `tun.name`. Three forms remain open, as they
   were before these rules. A host on another interface that knows the
   addresses and ports of a LAN flow sent straight to a mesh address
   (with no virtual IP) can inject packets in that flow's original

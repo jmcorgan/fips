@@ -453,8 +453,8 @@ does not create a path from a probe on a transport where it would refuse
 that peer's handshake, and it does not probe where it would not initiate
 one.
 
-Beyond that, each path has a **kind**, local or Internet. Ethernet, BLE and
-serial are local; Tor and Nym are Internet. UDP and TCP take the kind of the
+Beyond that, each path has a **kind**, local or Internet. Ethernet and BLE
+are local; Tor and Nym are Internet. UDP and TCP take the kind of the
 peer's address: loopback, link-local, RFC 1918 and ULA addresses are local,
 and everything else is Internet, `100.64.0.0/10` included. By default a link
 may hold paths of both kinds (`node.path.mix_kinds: true`), so a link that

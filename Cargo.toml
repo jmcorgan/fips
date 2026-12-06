@@ -31,7 +31,14 @@ default-members = ["crates/*"]
 # builds in the workspace (fips-mesh turns them on for everyone) but not alone,
 # which the per-member check in local CI and GitHub CI catches.
 [workspace.dependencies]
-fips-core = { path = "crates/fips-core" }
+# fips-mesh requires exactly its own version of fips-core: the two are
+# released together, and fips-mesh uses core items outside the core's semver
+# promise (#[doc(hidden)]: proto::settle, proto::rekey, proto::path's bundle),
+# so a later fips-core must not satisfy an earlier fips-mesh. The version is
+# the workspace's and changes with it; cargo refuses to resolve the workspace
+# when the two differ. Each trunk carries its own dev version here, as it
+# does in [workspace.package].
+fips-core = { path = "crates/fips-core", version = "=1.0.0-dev" }
 secp256k1 = { version = "0.30", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 hmac = { version = "0.13", default-features = false }

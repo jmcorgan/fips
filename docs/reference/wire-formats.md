@@ -46,6 +46,9 @@ A higher-level summary that includes typical sizes and forwarding category:
 | SessionDatagram + CoordsRequired | 74 bytes (110 with link overhead) | Cache miss error | Yes (routed) |
 | SessionDatagram + PathBroken | 76 + 16n bytes (112 + 16n with link overhead) | Dead-end error | Yes (routed) |
 | Disconnect | 2 bytes | Link teardown | No (peer-to-peer) |
+| PathProbe | 27 bytes, or padded up to the link MTU less 36 | Multipath: proving and watching each path of a link | No (peer-to-peer, on the path probed) |
+| PathAck | 27 bytes, or the probe's size | Answer to each PathProbe | No (peer-to-peer, on the path probed) |
+| PathClose | 7 bytes | Multipath: a local transport went away or lost carrier | No (peer-to-peer, on another live path) |
 
 ## Encoding Rules
 
@@ -556,6 +559,127 @@ Fields removed from v0.2: `max_burst_loss`, `mean_burst_loss`,
 Decoders skip trailing bytes beyond `total_length` for forward
 compatibility with future format versions.
 
+### Path Messages (0x52 to 0x54)
+
+Multipath keeps several paths under one link: each path is a local
+transport and a peer address, and all of them share the link's Noise
+session. PathProbe, PathAck and PathClose prove, watch and close those
+paths. They travel in established frames like every other link message,
+and a node with multipath off neither sends them nor answers them. A
+node older than multipath drops them as an unknown message type.
+
+Each node gives each of its paths of a link a `path_id` of its own, never
+0, and the two ends of a path name it differently. A probe carries the
+sender's `path_id`; the answer echoes it and adds the answerer's own, so
+each end learns the other's identifier for the path. A message that fails
+to decode, including one with a `path_id` of 0 in a probe or answer, is
+dropped without an answer.
+
+**Path message flags** (`flags` in PathProbe and PathAck):
+
+| Bit | Mask | Name | Meaning |
+| --- | ---- | ---- | ------- |
+| 0 | 0x01 | ACTIVE | The sender sends data on this path |
+| 1 | 0x02 | EXT | An extension block follows the fixed part |
+| 2-7 | — | Reserved | Sent as zero, ignored on receipt |
+
+**Path capabilities** (`caps` in PathProbe and PathAck):
+
+| Bit | Mask | Name | Meaning |
+| --- | ---- | ---- | ------- |
+| 0 | 0x01 | AGGREGATE | The sender offers aggregation on this link. This version never sets it |
+| 1-7 | — | Reserved | Sent as zero, ignored on receipt |
+
+**Extension block** (only when EXT is set): a 2-byte LE `ext_len`, then
+`ext_len` bytes of TLVs, each a 2-byte LE type, a 2-byte LE length and
+that many bytes of value. A type with bit 15 (0x8000) set is critical. No
+TLV type is defined: an unknown TLV without the critical bit is skipped,
+and one with it, or a block or TLV that overruns the message, gets the
+message dropped. This version never sets EXT. Bytes after the block are
+padding.
+
+#### PathProbe (0x52)
+
+Sent on the path it proves or watches. The answer comes back on the same
+transport, so an answered probe proves the path in both directions.
+
+![PathProbe](diagrams/path-probe.svg)
+
+| Offset | Field | Size | Description |
+| ------ | ----- | ---- | ----------- |
+| 0 | msg_type | 1 byte | 0x52 |
+| 1 | probe_id | 4 bytes LE | The sender's sequence for this path, starting from a random value |
+| 5 | flags | 1 byte | Path message flags |
+| 6 | path_id | 4 bytes LE | The sender's identifier for the path. Not 0 |
+| 10 | caps | 1 byte | Path capabilities |
+| 11 | extension | variable | Only when EXT is set |
+| ... | padding | variable | Zeros, up to the probe's length |
+
+A probe is at least 27 bytes, padding included, the size of a PathAck's
+fixed part; a shorter one is not answered. A probe that only watches a
+proven path is 27 bytes. A probe proving a new or dead path, or searching
+for the largest frame a path carries, is padded, up to the transport's
+link MTU less the 36 bytes of link overhead.
+
+#### PathAck (0x53)
+
+Answers one PathProbe, on the transport and to the address the probe
+came from.
+
+![PathAck](diagrams/path-ack.svg)
+
+| Offset | Field | Size | Description |
+| ------ | ----- | ---- | ----------- |
+| 0 | msg_type | 1 byte | 0x53 |
+| 1 | probe_id | 4 bytes LE | Copied from the probe |
+| 5 | flags | 1 byte | Path message flags, for the answerer's own use of the path |
+| 6 | path_id | 4 bytes LE | The answerer's identifier for the path. Not 0 |
+| 10 | echo_path_id | 4 bytes LE | The probe's `path_id` |
+| 14 | caps | 1 byte | Path capabilities |
+| 15 | rx_time_us | 4 bytes LE | The answerer's monotonic clock when the probe arrived, microseconds, modulo 2^32 |
+| 19 | rx_frames | 4 bytes LE | Authenticated frames the answerer has received on this path, modulo 2^32 |
+| 23 | rx_bytes | 4 bytes LE | Total length of those frames, modulo 2^32 |
+| 27 | extension | variable | Only when EXT is set |
+| ... | padding | variable | Zeros, up to the answer's length |
+
+An answer is as long as the probe it answers, but no longer than the
+answerer's own link MTU for the transport less 36 bytes, and never
+shorter than its 27-byte fixed part. An answer that arrives therefore
+shows that the path carried frames of its size in both directions.
+
+#### PathClose (0x54)
+
+Tells the peer that a path is going away. When a local transport has been
+removed or has lost carrier, a node with multipath enabled, whose peer has
+shown it implements multipath, sends one PathClose for each path it holds
+on that transport whose peer identifier it has learned, naming that
+identifier. It sends them on another live path of the link, never on the
+transport going away; when the link has no live path off that transport,
+it sends none.
+
+![PathClose](diagrams/path-close.svg)
+
+| Offset | Field | Size | Description |
+| ------ | ----- | ---- | ----------- |
+| 0 | msg_type | 1 byte | 0x54 |
+| 1 | path_id | 4 bytes LE | The **receiver's** identifier for the path, from its own probes and answers |
+| 5 | reason | 1 byte | Close reason code (advisory) |
+| 6 | flags | 1 byte | Reserved: sent as zero, ignored on receipt |
+
+**Total: 7 bytes.** Bytes after the `flags` byte are ignored. A receiver
+marks the named path dead if it is live or suspect; a PathClose naming a
+path the receiver does not know is dropped. This version sends only
+InterfaceGone and CarrierLost.
+
+**Close reason codes**:
+
+| Code | Name | Description |
+| ---- | ---- | ----------- |
+| 0x00 | Unspecified | No reason given. Any value not listed reads as this |
+| 0x01 | InterfaceGone | The sender's transport or its interface was removed |
+| 0x02 | CarrierLost | The sender's transport reports loss of carrier |
+| 0x03 | Operator | Closed by local policy or the operator |
+
 ## Session-Layer Message Formats
 
 Session-layer messages are carried as the payload of a SessionDatagram (0x00).
@@ -590,6 +714,27 @@ protocol version, session lifecycle phase, per-packet flags, and payload length.
 | 3-7 | — | Reserved (must be zero) |
 
 Flags must be zero in handshake packets (phase 0x1, 0x2, and 0x3).
+
+### Endpoint Checks
+
+The session endpoint a message is addressed to discards it silently,
+before acting on it, when:
+
+- an established message or error signal sets a reserved prefix flag
+  (bits 3-7), or a handshake message (phase 0x1, 0x2 or 0x3) sets any
+  prefix flag;
+- a handshake message's body `flags` byte is not zero (an error
+  signal's body `flags` byte is ignored);
+- `payload_len` does not match the message: for a handshake message or
+  error signal, the bytes after the prefix; for an encrypted message, the
+  ciphertext after the header and any coordinates, less the AEAD tag;
+- a handshake message or error signal has bytes after its body;
+- an encrypted message, once decrypted, sets any `inner_flags` bit (all
+  eight are reserved).
+
+Every check but the last is made before decryption. Transit nodes do not
+make these checks: they read the coordinates of such a message and
+forward it.
 
 ### FSP Encrypted Message (phase 0x0, U flag clear)
 
@@ -1007,6 +1152,9 @@ endpoint session keys).
 | ReceiverReport | 54 bytes | Extensibility header |
 | SessionDatagram | 36 + payload bytes | Fixed 36-byte header |
 | Disconnect | 2 bytes | |
+| PathProbe | 27 bytes or more | Padded up to the link MTU less 36 when proving a path |
+| PathAck | 27 bytes or more | As long as the probe, up to the link MTU less 36 |
+| PathClose | 7 bytes | |
 
 ### Session-Layer Messages (inside SessionDatagram)
 

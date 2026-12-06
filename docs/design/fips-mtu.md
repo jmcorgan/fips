@@ -98,9 +98,17 @@ it does not report a per-connection MTU.
 ## Proactive PMTUD: SessionDatagram path_mtu
 
 Every SessionDatagram and LookupResponse carries a 2-byte `path_mtu`
-field. The source initializes it to its outbound link MTU; each
-transit node applies `min(current, link_mtu(next_hop))` before
-forwarding. The destination receives the forward-path minimum.
+field. The source initializes it to its outbound value, and each
+transit node applies `min(current, outbound value)` for its next hop
+before forwarding. The destination receives the forward-path minimum.
+
+The outbound value toward a direct peer is the link MTU. With
+multipath on, on a connectionless transport, it is instead the size
+the link's active path has been proven to carry, where that is
+smaller (see
+[fips-multi-path-switchover.md](fips-multi-path-switchover.md)). On a
+connection-oriented transport, and on every link with multipath off,
+it is the link MTU.
 
 For SessionDatagram, the receiver of the forward-path minimum is the
 session-layer destination, which then echoes the value back to the
@@ -134,11 +142,16 @@ fragmentation. Instead:
    errors).
 3. The original oversized packet is dropped.
 
-The source's FSP layer applies the reported bottleneck immediately —
-unlike the increase case (see hysteresis below), decrease is always
-take-the-lower-value because the original packet has already been
-dropped. The source can then reduce payload sizes on subsequent
-SessionDatagrams.
+The source's FSP layer applies the reported bottleneck immediately
+when it is below the session's current path MTU, because the original
+packet has already been dropped, and the source then reduces payload
+sizes on subsequent SessionDatagrams. The lowering also abandons any
+increase the destination's notifications were building (see
+hysteresis below). An `MtuExceeded` is not authenticated end to end
+and can only say that some hop is too small, so it never raises the
+path MTU: a bottleneck at or above the current value is ignored, and
+leaves an increase in progress untouched. Raising the value is left
+to the destination's own notifications.
 
 MtuExceeded is the reactive complement to the proactive `path_mtu`
 field. The proactive field tracks the minimum along the forward path
@@ -160,18 +173,25 @@ ICMP Packet Too Big.
 Mechanism:
 
 1. The source sets `path_mtu` in each SessionDatagram envelope to its
-   outbound link MTU.
-2. Each transit node applies `min(current, transport.link_mtu(addr))`
-   before forwarding.
+   outbound value (the link MTU, or the active path's proven size; see
+   [Proactive PMTUD](#proactive-pmtud-sessiondatagram-path_mtu)).
+2. Each transit node applies `min(current, outbound value)` for its next
+   hop before forwarding.
 3. The destination receives the forward-path minimum and sends a
    PathMtuNotification (2-byte body: `u16 LE path_mtu`) back to the
    source.
 4. The source applies the notification with hysteresis:
-   - **Decrease**: immediate (take lower value).
-   - **Increase**: requires 3 consecutive higher-value notifications
-     spanning at least 2 × notification interval.
-5. Notifications are sent on first measurement, on any decrease, and
-   periodically at `max(10s, 5 × SRTT)`.
+   - **Decrease**: immediate (take lower value), abandoning any
+     increase in progress.
+   - **Increase**: requires 3 consecutive notifications carrying the
+     same higher value, spanning at least 2 × notification interval. A
+     different higher value starts the count again.
+5. Notifications are sent on first measurement, at once when the
+   observed value falls below the value the last notification
+   carried, and periodically at `max(10s, 5 × SRTT)`. The comparison
+   is against the value last reported to the source, not against this
+   node's own path MTU for the opposite direction, so a drop is
+   reported at once even when the two directions differ.
 
 The hysteresis on increase prevents oscillation when the path MTU
 fluctuates around a boundary; the immediate decrease prevents
@@ -193,7 +213,11 @@ consumers:
   established FSP session. Updated by both `PathMtuNotification`
   (proactive, end-to-end echo) and reactive `MtuExceeded` from
   transit routers. Read by the session layer when constructing
-  outbound `SessionDatagram` envelopes.
+  outbound `SessionDatagram` envelopes. When a peer's link moves its
+  traffic to another path, or the size its active path is proven to
+  carry changes, every session whose next hop is that peer is lowered
+  at once to the new outbound value if that is smaller; a session's
+  value rises only on its destination's notifications.
 
 - **TCP-clamp mirror** (`path_mtu_lookup`, a `PathMtuMap` on the
   Node). The node publishes each change to the IPv6 adapter's copy,
@@ -201,14 +225,18 @@ consumers:
   `crates/fips/src/ipv6tun/mss.rs`) reads at first-SYN time so outbound TCP flows
   are clamped to the per-destination MTU rather than a generic
   ceiling. Written from four sites, each keeping the tighter of the
-  stored and the new value, except that a link seed from a different
-  transport than the previous seed replaces the stored value:
+  stored and the new value, except that a link seed replaces the
+  stored value when it comes from a different transport than the
+  previous seed, from a move to another path of the same link, or
+  from a change in the size the active path is proven to carry:
   - Discovery's `LookupResponse` handler — reverse-path
     annotated value carried back by the discovery target.
-  - `seed_path_mtu_for_link_peer` when a peer is promoted to
-    an active link, seeding with the new link's `link_mtu`
-    so traffic to that peer immediately uses the per-link
-    value rather than a generic default.
+  - The link seed, when a peer is promoted to an active link,
+    seeding with the link's outbound value so traffic to that
+    peer immediately uses the per-link value rather than a
+    generic default. The seed is taken again when the link's
+    traffic moves to another path, and when the size its active
+    path is proven to carry changes on a connectionless transport.
   - The reactive `MtuExceeded` handler, mirroring the
     bottleneck reported by a transit router.
   - The proactive `PathMtuNotification` handler, mirroring

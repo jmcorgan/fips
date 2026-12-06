@@ -58,12 +58,15 @@ call are in `../scripts/`.
   already exists. A stable tag's body is `docs/releases/release-notes-<tag>.md`
   (empty, with a warning, when that file is missing; never generated notes).
   A tag with a `-` in it is marked a pre-release with a fixed note.
-- `crate.yml` (Crate): on pushes to `maint`, on `v*` tags and by hand,
-  checks with `testing/check-crate.sh` that fips-mesh would publish
-  to crates.io as `fips-mesh`, and publishes it on a pushed release tag
-  without a `-`; a run started by hand never publishes.
-  Only `maint` is checked: on `master` and `next` fips-mesh depends on
-  the unpublished `fips-core` by path, which crates.io refuses.
+- `crate.yml` (Crate): on pushes to `maint` and `master`, on `v*` tags and
+  by hand, checks with `testing/check-crate.sh` that `fips-core` and
+  `fips-mesh` would publish to crates.io together, and publishes both on a
+  pushed release tag without a `-` (`cargo publish --workspace`, which
+  uploads `fips-core` first). A crate whose version is already on crates.io
+  is left out, so a re-run after a partial upload finishes the job. A run
+  started by hand never publishes. `next` is not checked: it carries its own
+  dev version and is never released from. `maint` keeps its own single-crate
+  copy of the workflow and the script until it carries `fips-core`.
 - `aur-publish.yml` (AUR Publish): builds and lints the `fips` AUR package
   with makepkg and namcap in an Arch container on every trigger, from the
   checked-out tree. On a release tag without a `-`, or by hand, a second job

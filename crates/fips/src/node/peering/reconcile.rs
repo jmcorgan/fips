@@ -1604,7 +1604,7 @@ mod tests {
         assert_eq!(r.retry_pending_len(), 0, "expired entry is dropped");
     }
 
-    // ---- Reflex: max-retries exhaustion (schedule_retry parity) ------------
+    // ---- Reflex: max-retries exhaustion -------------------------------------
 
     #[test]
     fn handshake_timeout_gives_up_after_max_retries() {

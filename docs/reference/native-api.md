@@ -21,10 +21,11 @@ compiled into `crates/fips/src/config/node.rs`.
 | --- | ------- | -------------- |
 | `enabled` | `false` | Whether the socket is bound at all. |
 | `socket_path` | resolved | See [Socket path](#socket-path). |
-| `pending_per_flow` | `16` | Datagrams held for one flow, whether it awaits hand-off or its program is slow to read. Ceiling 64, floor 1, both applied when the configuration loads. |
-| `backlog` | `16` | Flows announced on one listener and not yet taken. Floor 1. |
-| `max_flows` | `256` | Flows this node holds at once, across every program. Established and pending flows both count. Floor 1. |
+| `pending_per_flow` | `16` | Datagrams held for one flow, whether it awaits hand-off or its program is slow to read. At least 1 and at most 64: a value outside that range is refused when the node starts, not clamped. |
+| `backlog` | `16` | Flows announced on one listener and not yet taken. At least 1: `0` is refused when the node starts. |
+| `max_flows` | `256` | Flows this node holds at once, across every program. Established and pending flows both count. At least 1: `0` is refused when the node starts. |
 | `debug_commands` | `false` | Whether the three debug commands are answered. |
+| `grants` | `[]` | Who may use ports 256 to 1023, the identity feed and the learn request. Checked when the node starts, and not yet honoured over this socket; see below. |
 
 There is no cap on flows per program, and no notion of a program to hang one
 on. One program can reach `max_flows` by itself, and the ceiling is shared
@@ -38,8 +39,19 @@ a program on this node opens to a peer do not count against that peer's share.
 The share bounds one key: a peer that holds sessions under several keys gets a
 share for each.
 
+**`grants` grants nothing over this socket yet.** The socket reads no caller
+credentials, so no client is matched against an entry, and every client is
+refused ports 0 to 1023 whatever the list says. The node still checks the list
+when it starts, and refuses to start on an entry that names both a uid and a
+gid or neither, grants nothing, names a port outside 256 to 1023 or a port
+the list has already named, in that entry or an earlier one, or, while
+`tun.enabled` is true, names port 256. The IPv6 adapter's own grant of port
+256 is built in, is not written in the list, and does not go through this
+socket.
+
 See [configuration.md](configuration.md#native-datagram-api-nodenative_api)
-for the full YAML reference, and [security.md](security.md#native-datagram-api)
+for the full YAML reference, [Grants](configuration.md#grants) for the list's
+format, and [security.md](security.md#native-datagram-api)
 for what `fips` group membership grants once the API is on.
 
 ## Socket path
@@ -87,7 +99,7 @@ tiered.
 | Range | Use | What a program may do |
 | ----- | --- | --------------------- |
 | 0-255 | Protocol use | Refused. |
-| 256-1023 | FIPS standard services | Refused. Port 256 is the IPv6 shim. |
+| 256-1023 | FIPS standard services | Refused, whatever `grants` says. Port 256 is the IPv6 shim. |
 | 1024-49151 | Application, well known | Name it explicitly. |
 | 49152-65535 | Application, ephemeral | Name it explicitly, or ask for 0 and be given one from this range. |
 
@@ -567,6 +579,14 @@ counters that no program is told about. See
 [cli-fipsctl.md](cli-fipsctl.md) and
 [control-socket.md](control-socket.md).
 
+**Congestion marks are counted, not delivered.** A datagram that arrives
+marked Congestion Experienced on a native port is counted in the `congestion`
+family's `ce_received`, which `fipsctl stats metrics` and
+`fipsctl show routing` report, together with those for the IPv6 port. It is
+counted as it arrives, before the node decides where it goes, so one the node
+then drops is counted too. Nothing on this surface tells the program that a
+datagram was marked.
+
 ## What a daemon restart costs
 
 **Every flow and every listener ends when the daemon does**, and descriptors do
@@ -640,6 +660,14 @@ arrives on it unsolicited, so a reader that sends a command and takes the next
 complete line as its answer is correct. A refusal is a normal reply line and
 never drops the connection. A reply carrying no `errno` at all is read as
 `ECONNREFUSED`, which covers a daemon older than the field.
+
+**A refusal's `message` is clipped to 512 bytes.** Some refusals quote the
+client's own text, such as an unknown command's name or the value a parameter
+could not take. The bound is on the message as written in the reply line,
+quotes excluded and each escape counted at its written width. A longer
+message is cut at a character boundary and ends with an ellipsis (U+2026),
+so every refusal line stays under 600 bytes. A client that reads only
+`data.errno`, as it should, never meets the clip.
 
 ### The arrival message
 
@@ -808,14 +836,15 @@ send-buffer allowance of 4096 bytes on a listener's pair, and a `repeat` of 64
 on the debug `inject`. The daemon reads each descriptor with a 65535-byte
 buffer, which is above anything the wire carries.
 
-`pending_per_flow` has a compiled ceiling of 64, checked when the configuration
-loads rather than at the first arrival: the whole held batch is written onto a
+`pending_per_flow` has a compiled ceiling of 64, checked when the node starts
+rather than at the first arrival: the whole held batch is written onto a
 socket pair whose client half has not been sent yet, so a larger value could
 leave a listener's task with a write it cannot complete. Both it and `backlog`
-have a floor of 1. A `backlog` of zero admits no flow at all. A
-`pending_per_flow` of zero is worse, because the arrival is announced and the
-datagram that caused it is then refused, so a peer's opening message vanishes
-with no refusal a client or an operator can see.
+must be at least 1, and the node refuses to start otherwise rather than raise
+the value. A `backlog` of zero would admit no flow at all. A
+`pending_per_flow` of zero would be worse, because the arrival would be
+announced and the datagram that caused it then refused, so a peer's opening
+message would vanish with no refusal a client or an operator could see.
 
 ## See also
 

@@ -3,13 +3,47 @@
 For code that uses the `fips` library crate (published as `fips-mesh`)
 rather than running the `fips` daemon. Each section names one change in
 v0.6.0 that can stop such code from building, or change what it does,
-what to do about it, and the CHANGELOG entry that records it. Changes
-that touch only the daemon, its configuration or the wire are in the
-CHANGELOG and the release notes, not here.
+what to do about it, and the CHANGELOG entry that records it. A node an
+embedder builds runs the same code as the daemon, so the configuration
+and behaviour changes in
+[upgrade-a-node-to-v0.6.md](upgrade-a-node-to-v0.6.md) apply to it as
+well; the section on them below says which. Changes that touch only the
+wire are in the CHANGELOG and the release notes, not here. The last
+section lists what is new for embedders.
 
-Work through the sections in order: the first moves imports, which is
-usually most of the work, and the compiler's errors after it point at
-the sections that follow.
+Work through the sections in order: the first points the dependency at
+the package's new place, the second moves imports, which is usually
+most of the work, and the compiler's errors after them point at the
+sections that follow.
+
+## The `fips-mesh` package is in `crates/fips`
+
+**What changed.** The repository is now a Cargo workspace. The
+`fips-mesh` package, which holds the `fips` library and the binaries,
+moved from the top of the checkout to `crates/fips/`, and the protocol
+core is a second package beside it in `crates/fips-core/`. A top-level
+`Cargo.toml` remains, but it names the workspace, not a package.
+
+**What to do.** A path dependency on a local checkout names the
+checkout's `crates/fips` directory:
+
+```toml
+# v0.5
+fips = { package = "fips-mesh", path = "../fips" }
+
+# v0.6
+fips = { package = "fips-mesh", path = "../fips/crates/fips" }
+```
+
+A git dependency needs no change: cargo finds the `fips-mesh` package
+inside the repository's workspace. Code moving from v0.5.2 or earlier
+also adds `package = "fips-mesh"`, since the package was named `fips`
+until v0.5.3; the key stays `fips`, so `use fips::...` is unchanged.
+`cargo install --path` takes `crates/fips` too, and `cargo` commands
+that select the package keep `-p fips-mesh`.
+
+**Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
+the source tree becoming a Cargo workspace.
 
 ## Core types are imported from `fips_core`
 
@@ -40,11 +74,24 @@ move into the core crate added more of them.
 No new dependency is needed. Either write the replacement under
 `fips::`, as `use fips::fips_core::identity::NodeAddr;`, or bring the
 core crate into scope once per module with `use fips::fips_core;` and
-then write `use fips_core::identity::NodeAddr;`. `fips-core` is not
-published on its own, so do not add it from crates.io. An embedder that
-builds `fips` from a checkout may depend on that checkout's `crates/fips-core/`
-directly, with no features: `fips` turns on the `ring` feature it needs,
-and `test-hooks` is for the project's own tests.
+then write `use fips_core::identity::NodeAddr;`.
+
+An embedder that wants the core as a dependency of its own, to name it
+in its manifest or to use it without `fips`, can add it: `fips-core` is
+published on crates.io beside `fips-mesh`, at the same version, and
+`fips-mesh` requires exactly that version of it. Add it at the version
+of `fips-mesh` in use, such as `fips-core = "0.6"`, so that cargo
+resolves both to the one copy `fips-mesh` requires. When `fips` itself
+comes from git or from a local checkout, take `fips-core` from the same
+place: the same `git` URL and revision, or the same checkout's
+`crates/fips-core/` path. Taken from anywhere else it is a second crate
+whose types are not the ones `fips` uses, so code that passes one of
+them to `fips` does not build. Add it with no features: `fips` turns on
+the `ring` feature it needs, and `test-hooks` and `slow-tests` are for
+the project's own tests and carry no stability promise. Versions of
+`fips-core` below 0.6.0 on crates.io are an unrelated library from
+another code base, so a `fips-core = "0.4"` requirement never selects
+this one.
 
 The aliases above keep their paths, and all but `CoordCache` keep their
 types, so code that names `fips::Identity` needs no change; the section
@@ -313,8 +360,8 @@ daemon's: move the key to the key file and delete the `nsec:` line.
 `ConfigError` gains four variants in this release, `RemovedNsec`,
 `EphemeralKeyPresent`, `NotRootOwned` and `Writable`, described in this
 section and the next two. A `match` on `ConfigError` without a wildcard
-arm needs arms for them; the last section lists the other public enums
-that gained variants.
+arm needs arms for them; the section on public enums below lists the
+other enums that gained variants.
 
 **Recorded in** the CHANGELOG's v0.6.0 Removed section: the entry on
 `node.identity.nsec`.
@@ -355,6 +402,34 @@ to run ephemeral either moves the key file away itself or skips
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on the
 ephemeral start beside an existing key file.
+
+## A later config file can turn the TUN, DNS or a persistent identity off
+
+**What changed.** `Config::load` and `Config::load_from_paths`, reading
+several files in order, now layer `tun.enabled`, `dns.enabled` and
+`node.identity.persistent` as they layer every `node` key: the last
+file that sets one, to a value other than null, decides it, and a file
+that leaves it out keeps what an earlier file set. Before, the three
+were judged by value. A later file could turn `tun.enabled` and
+`persistent` on but never off, and every file decided `dns.enabled`, so
+a later file that did not mention it turned the DNS responder back on.
+Now a later `tun.enabled: false` leaves the TUN off, an earlier
+`dns.enabled: false` holds unless a later file sets it true, and a
+later `node.identity.persistent: false` leaves the identity ephemeral,
+so `resolve_identity` then refuses a key file beside the config, as the
+previous section describes. When that `false` leaves the files
+configuring nothing else (no transports, no peers and, on Linux, no
+`gateway`), the load fails with `ConfigError::EmptyConfig`.
+`Config::load_file` reads one file and is not affected.
+`Config::merge`, called directly, cannot tell which keys a file set,
+so it still judges the three by value, as before.
+
+**What to do.** An embedder that loads more than one file checks what
+each sets for these three keys. Where a later file should not change
+one of them, delete the key from that file.
+
+**Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
+configurations layered across several search-path files.
 
 ## `Config::load` as root reads only root's own system config
 
@@ -454,8 +529,8 @@ rekey code change in later releases without breaking the library's
 interface again.
 
 **What to do.** Code that calls none of the methods above needs no
-change: the identity, addressing, tree position, filter, link statistics,
-MMP and heartbeat accessors are unchanged. For the session and
+change for this one. The next section lists the other `ActivePeer`
+methods that are gone or changed. For the session and
 rekey figures a monitoring tool shows, read the node's `show_peers`
 control query, which reports for each peer its session index, its
 session's send and receive counters, the K-bit, and whether a rekey or a
@@ -464,6 +539,53 @@ outside the node.
 
 **Recorded in** the CHANGELOG's v0.6.0 Removed section: the entry on
 `ActivePeer`'s session-slot and rekey methods.
+
+## Other `ActivePeer` methods are gone or changed
+
+**What changed.** These methods of `fips::peer::ActivePeer`, which code
+outside the crate could reach through `Node::peers()`,
+`Node::get_peer()` and `Node::get_peer_mut()`, are gone from the
+library:
+
+| Method | v0.6 |
+| ------ | ---- |
+| `filter_is_stale`, `needs_filter_update`, `mark_filter_update_needed`, `clear_filter_update_needed` | Removed |
+| `clear_filter` | Private to the crate's own test builds |
+| `increment_decrypt_failures`, `reset_decrypt_failures` | Removed; the node counts decryption failures for each path |
+| `record_rekey_msg1_resend` | Removed, with the other rekey methods in the section above |
+| `touch`, `set_current_addr` | Built only in the crate's own test builds |
+
+Two more keep their names but change type:
+`last_tree_announce_sent_ms()` returns `Option<u64>`, `None` for a peer
+never sent a TreeAnnounce, where it returned `u64` with zero for never,
+and `set_last_tree_announce_sent_ms` takes an `Option<u64>`. That time,
+and the `now_ms` that `can_send_tree_announce` and
+`record_tree_announce_sent` take, are milliseconds on the node's
+monotonic clock where they were Unix milliseconds. No public function
+reads that clock.
+
+**What to do.** For the read side, use what remains:
+
+- `consecutive_decrypt_failures()` still gives the failure count, now
+  for the path the node sends on, and 0 for a peer that holds no path.
+- `inbound_filter()`, `filter_sequence()` and `may_reach()` still read
+  the peer's filter. Nothing replaces `filter_is_stale` or
+  `needs_filter_update`.
+- `current_addr()` and `transport_id()` still read the address and
+  transport the node sends to the peer on, now its active path's, and
+  `last_seen()` when an authenticated frame from it last arrived.
+
+Delete calls to the removed setters; the node keeps that state itself,
+and no replacement is offered for changing it from outside. Code that
+reads `last_tree_announce_sent_ms()` handles `None` and does not
+compare the value with a time of day. Leave the TreeAnnounce rate limit
+to the node: with no public reader of its clock, code outside the crate
+cannot give `can_send_tree_announce` or `record_tree_announce_sent` a
+time that compares correctly.
+
+**Recorded in** no CHANGELOG entry for the methods. The clock change is
+in the Fixed section's Node lifecycle entry on a backward step of the
+system clock no longer holding a peer's spanning-tree announces.
 
 ## `fips::upper` is now `fips::ipv6tun` and `fips::hosts`
 
@@ -485,12 +607,55 @@ longer public.
 **What changed.** `node.rekey.enabled` and `node.tick_interval_secs` are
 gone, with their struct fields. Rekeys always run, and the maintenance
 tick runs once a second. A config file that still sets either key loads,
-with a warning.
+with a warning. `RekeyConfig` now holds a private field for that
+warning, so code outside the crate can no longer build one with a
+struct literal, even one that ends with `..Default::default()`.
 
-**What to do.** Delete assignments to the two fields.
+**What to do.** Delete assignments to the two fields. Where code built a
+`RekeyConfig` with a struct literal, start from its default and assign
+the public fields, or assign them in place on the node's config:
+
+```rust
+let mut rekey = fips::config::RekeyConfig::default();
+rekey.after_secs = 60;
+config.node.rekey = rekey;
+// or, in place:
+config.node.rekey.after_messages = 1 << 15;
+```
 
 **Recorded in** the CHANGELOG's v0.6.0 Removed section: the entries on
-`node.rekey.enabled` and `node.tick_interval_secs`.
+`node.rekey.enabled` and `node.tick_interval_secs`. That `RekeyConfig`
+can no longer be built with a struct literal has no entry.
+
+## `ConntrackConfig` is gone, and `GatewayConfig` is built by deserializing
+
+**What changed.** `fips::config::ConntrackConfig` and `GatewayConfig`'s
+`conntrack` field are removed. The `gateway.conntrack` settings never had
+an effect: the gateway does not change the host's conntrack timeouts. A
+config file that still has the section loads, the section is ignored and
+`Config::to_yaml` does not write it back, and `GatewayConfig::warn_conntrack`,
+which `fips-gateway` calls at start, logs a warning naming each key set
+and returns those keys. `GatewayConfig` now holds a private field for
+that warning, so code outside the crate can no longer build one with a
+struct literal. It also gained the `global_prefix` field.
+
+**What to do.** Delete uses of `ConntrackConfig` and of the `conntrack`
+field. Build a `GatewayConfig` by deserializing it, as the `gateway`
+section of a config file or on its own, and change its public fields
+afterwards if need be. `fips` does not re-export `serde_yaml`, so this
+needs `serde_yaml = "0.9"` among the embedder's own dependencies:
+
+```rust
+let mut gateway: fips::config::GatewayConfig =
+    serde_yaml::from_str("pool: fd01::/112\nlan_interface: br-lan\n")?;
+gateway.enabled = true;
+```
+
+To change a conntrack timeout, set the host's
+`net.netfilter.nf_conntrack_*` sysctls.
+
+**Recorded in** the CHANGELOG's v0.6.0 Removed section: the entry on the
+`gateway.conntrack` settings.
 
 ## IPv6 adapter types: `TunTx` and `TunError::Ipv6Disabled`
 
@@ -506,6 +671,73 @@ capacity to `create_writer`, and match `Ipv6Disabled(_)`.
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entries on
 `TunTx` and `TunError::Ipv6Disabled`.
+
+## The queue toward an app-owned TUN is bounded
+
+**What changed.** The receiver `Node::enable_app_owned_tun` returns, which
+carries packets from the mesh to the embedder's TUN, holds at most
+`node.buffers.host_channel` packets: 4096 by default, and at least 1, so
+a config that sets 0 is refused when the node is built. The node never
+waits for the embedder. A packet that finds the queue full is dropped,
+counted in `node.tun_tx()`'s `dropped()`, and the node logs
+`Host not reading; dropping packets toward it` at warn, on the
+`fips::ipv6tun::queue` target, at the first drop and each time the count
+doubles. Before, an embedder that stopped reading let the packets pile
+up in the node's memory without limit. The same bound applies to the
+system TUN's writer.
+
+**What to do.** Read the receiver from a thread that does nothing else,
+so a slow write to the TUN descriptor does not fill the queue. An
+embedder that expects bursts it cannot drain at once sets
+`config.node.buffers.host_channel` higher before building the node. To
+watch for drops, read the count:
+
+```rust
+let dropped = node.tun_tx().map_or(0, |tx| tx.dropped());
+```
+
+With the control socket on, the IPv6 adapter's status socket reports the
+same count as `host_drops`.
+
+**Recorded in** the CHANGELOG's v0.6.0 Fixed section: the TUN entry on
+the bounded queue toward the host.
+
+## An app-owned TUN forwards only packets from the node's address
+
+**What changed.** A packet the embedder pushes into the sender
+`Node::enable_app_owned_tun` returns is no longer forwarded into the mesh
+when its IPv6 source is not the node's own mesh address. Such a packet
+was lost anyway: the receiving node rebuilds the header with the
+sender's address as the source, and the transport checksum then fails.
+It is now logged at debug and, whatever its destination, answered on
+the TUN's receiver with ICMPv6 Destination Unreachable, code 5 (source
+address failed ingress/egress policy). One whose source is unspecified
+or multicast, whose destination is multicast, or that is itself an
+ICMPv6 error message or Redirect gets no answer. Every Destination
+Unreachable the IPv6 adapter sends is rate limited, to a burst of 10
+and then 10 a second, so a burst of such packets draws fewer answers
+than it has packets.
+
+An oversized packet to a destination outside `fd00::/8`, which only an
+app-owned TUN can send, is no longer answered with ICMPv6 Packet Too Big.
+It is answered as undeliverable at any size: with Destination
+Unreachable for a unicast destination, and with nothing for a multicast
+one.
+
+**What to do.** Push only packets sent from the node's mesh address. The
+TUN interface the embedder configures carries that address, which the
+node gives as:
+
+```rust
+let addr: std::net::Ipv6Addr = node.identity().address().to_ipv6();
+```
+
+Route only `fd00::/8` into the TUN, and expect ICMPv6 errors on the
+receiver.
+
+**Recorded in** the CHANGELOG's v0.6.0 Fixed section: the TUN entries on
+packets from another source address and on oversized packets outside
+`fd00::/8`.
 
 ## `SessionFlags` carries the flags byte as it arrived
 
@@ -535,19 +767,36 @@ bits.
 **What changed.** `NostrRendezvous` loses `update_local_advert`,
 `learn_public_udp_addr` and `maintain_advert_cache`, since the engine
 keeps its advert cache and public address itself, and gains
-`set_transports` and `assemble_advert`. `cached_endpoints` and
-`RendezvousDriver::cached_addresses` are `async`. `record_traversal_failure`
-is `async`, takes no time and returns a `FailureReply`;
-`note_version_mismatch` replaces `record_protocol_mismatch`;
-`set_capacity` replaces `set_outbound_admission`; and
-`record_traversal_success` is removed.
+`set_transports`, `assemble_advert` and `cached_endpoints`, an `async`
+read of a peer's endpoints from the advert cache alone.
+`record_traversal_failure` is `async`, takes no time and returns a
+`FailureReply`; `note_version_mismatch` replaces
+`record_protocol_mismatch`; `set_capacity` replaces
+`set_outbound_admission`; and `record_traversal_success` is removed.
 
-**What to do.** Follow the CHANGELOG entries for each method's new
-signature; an embedder that only starts the engine and drains its events
-needs no change for these.
+`fips::nostr::RendezvousDriver` gains `publish_initial_advert`, which
+waits until the advert is assembled; `cached_addresses`, an `async`
+form of `nostr_peer_fallback_addresses` that reads the advert cache
+alone; and `send_capacity`, which passes the node's room for another
+peer to the engine when it changes. Its `refresh_overlay_advert` takes
+`&mut self` and hands the engine the transports to advertise without
+waiting for the advert. `set_started_at_ms(now_ms)` is gone:
+`mark_started()` records the start and reads the time itself, and
+`started_at_ms()` returns milliseconds on the node's monotonic clock
+where it returned Unix milliseconds. No public function reads that
+clock, so the value compares only with another `started_at_ms()`.
+
+**What to do.** Replace `set_started_at_ms(now_ms)` with
+`mark_started()`, and do not compare `started_at_ms()` with a time of
+day. For the other methods, follow the CHANGELOG entries for each one's
+new signature. An embedder that only starts the engine and drains its
+events needs no change for these.
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the two entries
-on the Nostr rendezvous handle's advert and traversal methods.
+on the Nostr rendezvous handle's advert and traversal methods. The
+clock change behind `mark_started` is in the Fixed section's Routing and
+discovery entry on the startup advert sweep; the method change has no
+entry.
 
 ## `show_status` returns the node's keys only
 
@@ -560,6 +809,41 @@ adapter's status socket reports them.
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on the
 control socket no longer answering the TUN fields.
+
+## `NatManager::new` takes the TUN's name
+
+**What changed.** On Linux, `fips::gateway::nat::NatManager::new` takes
+the daemon's TUN interface name as a second argument,
+`new(lan_interface, tun_interface, pool)`, where it took
+`new(lan_interface, pool)` and assumed `fips0`. Its NAT and firewall
+rules match that interface.
+
+**What to do.** Pass the name of the node's TUN, the `tun.name` it was
+configured with.
+
+**Recorded in** the CHANGELOG's v0.6.0 Fixed section: the Gateway entry
+on `fips-gateway` using the daemon's `tun.name`. The signature change
+has no entry.
+
+## The BLE tie-breaker counters are gone
+
+**What changed.** In `fips::transport::ble::stats`, `BleStats` loses
+`record_tiebreaker_yield`, `record_tiebreaker_drop` and the
+`tiebreaker_yields` and `tiebreaker_drops` counters, and
+`BleStatsSnapshot` loses the same two fields. Both gain
+`duplicate_link_replacements`, and `BleStats` gains
+`record_duplicate_link_replacement`. The tie-breaker that stood links
+down by node order no longer exists.
+
+**What to do.** Delete reads of the two counters, or read
+`duplicate_link_replacements`, which counts a different event: a link
+dropped because a second link to the same peer, dialled from the other
+end, won the race. Code that builds either struct with a struct literal
+adds the new field, or builds `BleStats` with `BleStats::new()`.
+
+**Recorded in** the CHANGELOG's v0.6.0 Fixed section: the Data plane and
+transports entry on two BLE nodes that can each reach the other no
+longer failing to link.
 
 ## `fips::HostClock` and `fips::HostInstant` are new
 
@@ -675,3 +959,192 @@ sections above say what to do.
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on
 public enums that gained variants.
+
+## Configuration structs gained fields
+
+**What changed.** Several public configuration structs have fields they
+did not have in v0.5.3, besides the removals described above:
+`NodeConfig` (`path`, `netmon`, `log_file`, `log_max_size_mb`,
+`log_max_files`), `BuffersConfig` (`host_channel`), `BloomConfig`
+(`child_echo_threshold`), `CacheConfig` (`test_ttl`), `NativeApiConfig`
+(`grants`), `UdpConfig` (`interface`, `role`, `kind`), `TcpConfig`
+(`role`, `kind`, `max_inbound_per_source`), `EthernetConfig`
+(`optional`, `role`), and `BleConfig`, `TorConfig` and `NymConfig`
+(`role`).
+
+**What to do.** Code that builds one of these other than `NodeConfig`
+with a struct literal adds the new fields, or ends the literal with
+`..Default::default()`. `NodeConfig` holds private fields, as it did in
+v0.5.3, so code outside the crate cannot build it with a struct literal
+at all; start from `NodeConfig::default()` or `Config::new()` and assign
+its fields. Nor can `RekeyConfig` and `GatewayConfig` be built that way
+now, as their sections above say. Code that starts from
+`Config::new()` or a loaded file and assigns fields needs no change.
+
+**Recorded in** the CHANGELOG's v0.6.0 entries on each setting, in its
+Added, Fixed and Security sections. `CacheConfig::test_ttl`, the
+test-only `node.cache.test_coord_ttl_secs`, has no entry.
+
+## Settings and behaviour from the node upgrade guide
+
+**What changed.** These changes are described for operators in
+[upgrade-a-node-to-v0.6.md](upgrade-a-node-to-v0.6.md), and they apply
+in the same way to a node built with `Node::new` or `Node::with_identity`:
+
+- Building the node brings a value outside its protocol bound to the
+  bound, with a warning, before the config is validated. Among them,
+  `node.link_dead_timeout_secs` runs at no less than 30. The
+  [configuration reference](../reference/configuration.md#values-outside-a-bound)
+  lists the keys. The `Config` the embedder passed is moved into the
+  node, so the embedder's own copy is not changed.
+- Building the node fails with `NodeError::Config` holding a
+  `ConfigError::Validation` unless
+  `node.rendezvous.nostr.replay_window_secs` is longer than the signal
+  lifetime, `node.rendezvous.nostr.signal_ttl_secs`, plus 120 s of
+  clock-skew grace (60 s on each side), whether or not Nostr is
+  enabled. The lifetime now runs at no less than 120, so a replay
+  window of 240 or less is always refused, and a config that v0.5.x
+  accepted only because its `signal_ttl_secs` was below 120 is refused
+  now. The default, 300, passes.
+- The default lookup ladder, `node.lookup.attempt_timeouts_secs`, is
+  now `[3, 3, 3, 6]` in place of `[1, 2, 4, 8]`. A config that sets a
+  ladder keeps it, and building the node logs a warning when an entry
+  other than the last is not longer than
+  `node.lookup.forward_min_interval_secs`, as the old ladder's are.
+- Network change detection (`node.netmon.*`) is on by default, and
+  with it on, building the node fails with `NodeError::Config` holding
+  a `ConfigError::Validation` when eight rounds of
+  `node.netmon.debounce_ms` reach the link-dead timeout.
+- Multipath (`node.path.*`) is on by default. Set
+  `config.node.path.enabled = false` to keep each link on one path. A
+  link to a v0.5.x peer stays on one path, and when the node holds a
+  second address for that peer it sends small path probes over the
+  link, which the older peer discards.
+- Under `node.rendezvous.nostr.policy` `configured_only`, the default,
+  and `disabled`, a traversal offer over Nostr is answered only from a
+  configured peer that uses Nostr traversal, as the `NostrRendezvous`
+  section above describes for a standalone engine. Under `open` every
+  offer is answered, as before.
+- A peer configured with `auto_reconnect: false` is given up after
+  `node.retry.max_retries` dial rounds.
+- Log lines from the IPv6 adapter and the hosts file moved to new
+  targets under `fips::ipv6tun` and `fips::hosts`, so a tracing filter
+  that names an old `fips::upper` target, or `fips::node` for those
+  lines, stops matching them.
+
+**What to do.** Read the guide's sections on these, and set the config
+the embedder builds accordingly.
+
+**Recorded in** the CHANGELOG's v0.6.0 sections that the upgrade guide
+cites for each.
+
+## Settings and behaviour the upgrade guide does not cover
+
+**What changed.** These changes apply to a node an embedder builds as
+they do to the daemon, but the upgrade guide does not describe them:
+
+- `Node::update_peers` no longer dials a new address for a peer whose
+  link is live. The link stays as it is, and the new addresses are kept
+  for the reconnect after a link loss. With multipath on, the default,
+  every linked peer's configured addresses are also offered to its link
+  as path candidates, so a new address of a peer that has shown it
+  implements multipath is probed as a path of the link, with no
+  handshake. Such a peer's link counts as live until the peer has been
+  quiet for `node.link_dead_timeout_secs`; any other peer's, or every
+  peer's with multipath off, until it has been quiet for
+  `node.heartbeat_interval_secs`. A peer quiet for longer is still
+  dialled on its new addresses, in parallel with the link it holds, so
+  failover is unchanged. Before, such a dial did not move the link: it
+  rekeyed it, or left the peer holding a session this node never
+  adopted, which blocked this node's own rekeys until that session was
+  retired. `UpdatePeersOutcome` is unchanged.
+- The UDP transport's default `mtu` is now 1357, up from 1280: the
+  smallest that carries a 1280-byte IPv6 packet. A node on the default
+  needs an underlay path that carries 1385-byte IPv4 packets, or
+  1405-byte IPv6 packets.
+- Building the node fails with `NodeError::Config` holding a
+  `ConfigError::Validation` when `node.native_api.max_flows` is 0.
+  Before, the node started with a native API that refused every client
+  connect and dropped every arrival.
+- A handshake to a node this node is not configured to dial, at an
+  address an mDNS advert gave, resends its first message at most 5
+  times, whatever `node.rate_limit.handshake_max_resends` says. A link
+  rekey attempt ends within 30 s, whatever
+  `node.rate_limit.handshake_timeout_secs` says. A value above either
+  limit logs a warning when the node is built; the
+  [configuration reference](../reference/configuration.md#values-outside-a-bound)
+  gives each key's bound.
+
+**What to do.** Expect `update_peers` to leave a live link where it is,
+and with multipath on to try a multipath peer's new address as a path
+of that link. On an underlay narrower than the new UDP default, set
+`transports.udp.mtu` to fit. Set `node.native_api.max_flows` to at least
+1, or leave it at its default, 256.
+
+**Recorded in** the CHANGELOG's v0.6.0 Changed section: the entries on
+runtime peer updates, the UDP transport's default `mtu`,
+`node.native_api.max_flows: 0`, and handshakes to a node this node is
+not configured to dial.
+
+## New for embedders
+
+These additions need no change to existing code.
+
+- `Node::netmon_trigger()` returns a `fips::NetmonTrigger`, whose
+  `poke()` wakes the network change detector at once. Call it from the
+  platform's network callback where the node cannot hear the kernel's
+  route events itself, as on Android, whose app sandbox refuses the
+  netlink subscription and leaves the detector on its poll timer. On
+  Android, wire it to the default network's `onAvailable`, `onLost` and
+  `onLinkPropertiesChanged` callbacks, not to `onCapabilitiesChanged`,
+  which fires every few seconds on cellular. `poke()` is synchronous and
+  callable from any thread, before or after `start()`; a poke while the
+  detector is busy is held, not lost, and with detection turned off
+  (`node.netmon.enabled: false`) it does nothing. A node built anew has
+  a new trigger.
+
+  ```rust
+  let trigger = node.netmon_trigger(); // Clone + Send; keep it for the callback
+  // later, from the platform's network callback:
+  trigger.poke();
+  ```
+
+- `TransportHandle::is_bound()` says whether a transport can send now.
+  `is_operational()` says only that it was started, which no longer
+  implies a socket for an Ethernet transport, or a UDP one bound to an
+  interface, whose interface is missing. `Node::transport_mtu()` now
+  takes the smallest MTU among the bound transports only, so a
+  transport whose interface is missing no longer lowers it.
+- `TransportError::InterfaceUnavailable { interface }` reports a
+  configured interface that is missing or down, where before that was a
+  `StartFailed` string, and `TransportError::is_transient()` is true for
+  it, since the transport binds again when the interface returns.
+- `NodeError::is_transient()` asks the same question of a `NodeError`:
+  it is true for `NodeError::SendUnavailable`, a send refused by a
+  condition expected to clear on its own.
+- `fips::mdns::LanRendezvous` gained `start_with_families`, which
+  advertises only the address families of an `AdvertFamilies` (from
+  `AdvertFamilies::of_socket`, given the UDP socket's local address and
+  whether it is IPv6-only), `browse_only`, which finds LAN peers without
+  advertising, and `advertised_port`, which is `None` for a browse-only
+  start. `LanRendezvous::start` is unchanged and advertises both
+  families.
+- The BLE radio bridge Android embedders drive is now
+  `fips::transport::ble::io_radio`, under platform-neutral names
+  (`BleRadio`, `BleRadioBridge`, `RadioIo` and the rest), and also backs
+  CoreBluetooth on macOS. The `io_android` names remain as aliases, so
+  Android code needs no change.
+- `Node::stats().handshake` counts more of the refusals and redials:
+  `silent_backoff`, `max_peers`, `rekey_pending`, `rekey_tiebreak`,
+  `answered_before`, `off_link`, and the `redial_*`, `redials*` and
+  `restarts_*` counters, as `fipsctl stats metrics` reports them.
+- `fips::HostClock` and `fips::HostInstant`, described in their section
+  above.
+- `fips-core` is published on crates.io beside `fips-mesh`, at the same
+  version, as the section on `fips_core` imports describes. Its
+  crates.io page and the Stability section of its documentation say
+  which of its items the semver promise covers.
+- `fips_core::noise::ReplayWindow::accept` no longer panics on a
+  counter `REPLAY_WINDOW_SIZE` or more below the highest it has seen; it
+  leaves the window unchanged, as `check` already refused such a
+  counter.

@@ -411,15 +411,17 @@ sudo nft list table inet fips_gateway
 Look in the `prerouting` chain for a rule of the form
 
 ```text
-iif "fips0" meta nfproto ipv6 meta l4proto <tcp|udp> \
+iif "<tun_name>" meta nfproto ipv6 meta l4proto <tcp|udp> \
     <th> dport <listen_port> dnat ip6 to [<target_addr>]:<target_port>
 ```
 
 and, in the `postrouting` chain, a rule of the form
 
 ```text
-iif "fips0" oif "<lan_interface>" meta nfproto ipv6 masquerade
+iif "<tun_name>" oif "<lan_interface>" meta nfproto ipv6 masquerade
 ```
+
+where `<tun_name>` is the daemon's `tun.name` (`fips0` by default).
 
 The port-forward DNAT and the LAN-side masquerade come from
 `gateway.port_forwards[]` and the active `lan_interface` setting.

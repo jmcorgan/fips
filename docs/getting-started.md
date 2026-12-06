@@ -45,10 +45,15 @@ FIPS is installed by running a binary installer for your
 platform. The installer drops the daemon and CLI tools into
 system locations, installs systemd / launchd / rc.d /
 Windows-service unit files, places a default `fips.yaml`, and
-creates the `fips` system group. `cargo install fips-mesh`
-installs only the four binaries and is not an install path: the
-daemon also needs its service units, a config, the `fips` group
-and the DNS setup.
+creates the `fips` system group. `cargo install fips-mesh`, which
+installs the crate published on crates.io, installs only the four
+binaries and is not an install path: the daemon also needs its
+service units, a config, the `fips` group and the DNS setup. The same
+holds for `cargo install --locked --path crates/fips` from a checkout.
+The crates.io packages, `fips-mesh` and the protocol core `fips-core`,
+are for using FIPS as a Rust library; the project README's
+[Using the Rust crates](../README.md#using-the-rust-crates) section
+covers them.
 
 You can either build the installer yourself from source, or
 download a pre-built one from the release distribution. Both
@@ -60,15 +65,22 @@ post-install state.
 The most direct path. The release distribution carries a
 per-platform installer:
 
-- Debian/Ubuntu: `.deb` package
-- Fedora/RHEL: `.rpm` package, named `fips-mesh` (Fedora's `fips` is an
-  unrelated FITS image viewer)
+- Debian/Ubuntu: `.deb` package, for amd64 and arm64
+- Fedora/RHEL: `.rpm` package, for x86_64 and aarch64, named `fips-mesh`
+  (Fedora's `fips` is an unrelated FITS image viewer)
 - Arch Linux: `fips` AUR package
 - OpenWrt: `.ipk` and `.apk` packages
 - macOS: `.pkg` installer
 - FreeBSD: native `.pkg` (x86_64 only)
+- pfSense: two `.pkg` packages, both x86_64 only, one for CE 2.8.1 and
+  one for CE 2.9.0 and Plus 26.x
 - Windows: `.zip` with service-install scripts
 - Generic systemd Linux: `.tar.gz` with an `install.sh` script
+
+The RPM and pfSense packages are new in v0.6.0. Each file's name, its
+architectures and the checksum files beside them are listed under
+[Release files](reference/packages.md#release-files) in the packages
+reference.
 
 The `.deb`, the `.rpm` and the systemd tarball carry the same binaries and
 support every version of a glibc distribution that its vendor still supports
@@ -96,11 +108,16 @@ included: its NAT backend is nftables, which is Linux-only. The
 Ethernet and BLE transports are unavailable on FreeBSD; UDP, TCP,
 Tor, and Nym are.
 
-On **pfSense** (CE or Plus) use `packaging/pfsense/` rather than this
-package: pfSense diverges from stock FreeBSD in how it boots packages,
+On **pfSense** (CE or Plus) use the pfSense package rather than this
+one: pfSense diverges from stock FreeBSD in how it boots packages,
 generates the DNS resolver config, and applies upgrades, and the pfSense
-package handles each. See
-[packaging/pfsense/README.md](../packaging/pfsense/README.md).
+package handles each. Each release carries
+`fips-<version>-pfsense-ce2.8-amd64.pkg` for CE 2.8.1 and
+`fips-<version>-pfsense-ce2.9-plus26-amd64.pkg` for CE 2.9.0 and for
+Plus 26.x on Intel. For an ARM appliance, build the package yourself
+from `packaging/pfsense/` on an aarch64 FreeBSD 16 host. See
+[packaging/pfsense/README.md](../packaging/pfsense/README.md) for
+installing it and wiring `.fips` into the DNS Resolver.
 
 **One architecture.** The published artifact is
 `fips-<version>-freebsd-amd64.pkg`. There is no aarch64 FreeBSD
@@ -108,12 +125,26 @@ build, so on any other architecture use the from-source path below.
 
 ```sh
 pkg add ./fips-<version>-freebsd-amd64.pkg
-cp /usr/local/etc/fips/fips.yaml.sample /usr/local/etc/fips/fips.yaml
 sysrc fips_enable=YES fips_dns_enable=YES
 service fips start
 service fips_dns start
 fipsctl show status
 ```
+
+To upgrade, install the newer package with `pkg install` and restart
+both services:
+
+```sh
+pkg install ./fips-<version>-freebsd-amd64.pkg
+service fips restart
+service fips_dns restart
+```
+
+The upgrade leaves a running daemon on the previous binary until the
+restart, and the package prints that instruction. `service fips restart`
+also starts a daemon that is not running, as it will not be after an
+upgrade from 0.5.3 or earlier, whose packages stop both services. The
+config, and the key file beside it, are kept.
 
 FreeBSD differs from the Linux layout in three places worth knowing
 before you go looking for files:
@@ -123,9 +154,11 @@ before you go looking for files:
   file survives `pkg upgrade` and `pkg delete` and is not
   world-readable.
 - The daemon runs under `daemon(8)` with pidfile
-  `/var/run/fips/fips.pid` and logs to `/var/log/fips.log`. The
-  rc.conf knobs are `fips_config`, `fips_flags`, and
-  `fips_logfile`.
+  `/var/run/fips/fips.pid` and logs to `/var/log/fips.log`, which
+  newsyslog rotates at 1000 KB, keeping five compressed generations.
+  The rc.conf knobs are `fips_config`, `fips_flags`, and
+  `fips_logfile`; a log moved elsewhere with `fips_logfile` is not
+  rotated unless you add its own newsyslog entry.
 - The control socket resolves to `/var/run/fips/control.sock`. As on
   Linux, a `fips` group is created and its members can run `fipsctl`
   and `fipstop` without root (`pw groupmod fips -m <user>`, then
@@ -148,16 +181,42 @@ downloaded one.
 ```sh
 git clone https://github.com/jmcorgan/fips.git
 cd fips/packaging
-make deb         # or: tarball, ipk, apk, aur, pkg, freebsd, zip, all
+make deb
 ```
 
-The resulting installer lands in `deploy/` at the project root.
-Apply it the same way you would a downloaded one (for example
-`sudo apt install ./deploy/fips_*.deb` on Debian/Ubuntu).
+The installer lands in `deploy/` at the project root. The targets
+are:
+
+- `deb`: the Debian/Ubuntu `.deb`, built in a pinned container, so
+  it needs only docker
+- `rpm`: the Fedora/RHEL `.rpm`, named `fips-mesh`, from binaries
+  built in that same container and packaged in a second pinned image,
+  so it too needs only docker
+- `tarball`: the systemd install tarball
+- `ipk` and `apk`: the OpenWrt packages, for 24.x and earlier and for
+  25 and later; these two go to `dist/` instead of `deploy/`
+- `aur`: the Arch `fips-git` package, checked with namcap; it stays in
+  `packaging/aur/`
+- `pkg`: the macOS `.pkg` installer, built on macOS with the Xcode
+  command-line tools
+- `freebsd` and `pfsense`: the FreeBSD and pfSense `.pkg`, built on
+  FreeBSD; there, run their build scripts directly from `packaging/`,
+  as `sh freebsd/build-pkg.sh` or `sh pfsense/build-pkg.sh`, since
+  the Makefile runs its recipes under `/bin/bash`, which a stock
+  FreeBSD install does not have
+- `zip`: the Windows `.zip`, built with PowerShell
+- `all`: `deb` and `tarball`, the default
+- `deb-host` and `rpm-host`: the `.deb` or `.rpm` from the host's own
+  toolchain, for local testing only, since nothing checks them against
+  the oldest glibc the packages support
+- `clean`: removes `deploy/`
+
+Apply the result the same way you would a downloaded installer (for
+example `sudo apt install ../deploy/fips_*.deb` on Debian/Ubuntu, from
+`packaging/`).
 
 See [packaging/README.md](../packaging/README.md) for per-format
-build details, cross-target options, and the full `make` target
-list.
+build details, prerequisites and cross-target options.
 
 ### With Nix (flake)
 
