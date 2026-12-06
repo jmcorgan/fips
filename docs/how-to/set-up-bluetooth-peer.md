@@ -35,20 +35,34 @@ deployment where range matters more than infrastructure-freedom.
 
 ## Platform support
 
-The BLE transport is **Linux-only** in the current implementation.
-The runtime depends on BlueZ via the `bluer` crate, which in turn
-needs `glibc` (musl builds skip BLE; the build script gates the
-crate accordingly).
+The BLE transport is built for glibc Linux, macOS and Android. On
+Linux the runtime depends on BlueZ via the `bluer` crate, which in
+turn needs `glibc` (musl builds skip BLE; the build script gates the
+crate accordingly). On Android the radio is supplied by the
+embedding application.
+
+On macOS the transport uses CoreBluetooth. macOS does not give
+Bluetooth to a root launchd daemon, so the package also installs a
+per-user LaunchAgent that lends the radio to the daemon while a
+member of the `fips` group is logged in. So far only Mac-to-Android
+links have been checked on hardware; Mac-to-Linux and Mac-to-Mac are
+untested. Linux and Android cannot dial a Mac, so with a Linux or
+Android peer the link forms only from the Mac's own dial, and the Mac
+needs `auto_connect: true`.
+[Set up a Mac](#set-up-a-mac) covers the agent, the settings a Mac
+needs and its other limits, which are also listed in the BLE section
+of [../reference/configuration.md](../reference/configuration.md).
 
 | Platform | BLE transport |
 | -------- | -------------- |
 | Linux (glibc) | Supported. |
 | Linux (musl, OpenWrt) | Disabled at build time. |
-| macOS | Not supported. |
+| macOS | CoreBluetooth; only Mac-to-Android checked on hardware. |
 | Windows | Not supported. |
 
-The Debian package `Recommends: bluez`; install it explicitly if you
-opted out:
+The rest of this guide describes Linux, apart from
+[Set up a Mac](#set-up-a-mac). The Debian package
+`Recommends: bluez`; install it explicitly if you opted out:
 
 ```sh
 sudo apt install bluez
@@ -107,9 +121,14 @@ Both endpoints need:
        sudo setcap cap_net_admin,cap_net_raw+ep $(which fips)
        ```
 
-4. The same L2CAP PSM on both endpoints. The default is `0x0085`
+4. An L2CAP PSM for this node to listen on. The default is `0x0085`
    (133); override only if you need to coexist with another L2CAP
-   service on that PSM.
+   service on that PSM. The two endpoints do not need the same
+   value: Linux and Android nodes advertise the PSM they listen on,
+   and a node that has scanned a peer's advertisement dials the PSM
+   it carries. A node dials its own configured PSM only when it has
+   learned none for that peer. (macOS and Android choose the
+   listening PSM themselves, whatever is configured.)
 
 ## Configuration
 
@@ -133,7 +152,7 @@ side may dial, both ends must opt in explicitly.
 | Key | Purpose |
 | --- | ------- |
 | `adapter` | HCI controller name. Default: `hci0`. |
-| `psm` | L2CAP PSM. Default: `0x0085` (must match on both ends). |
+| `psm` | L2CAP PSM to listen on, and the dial fallback. Default: `0x0085`. |
 | `mtu` | Default L2CAP CoC MTU. Default: `2048`. The kernel may negotiate lower per link. |
 | `max_connections` | Concurrent BLE connections. Default: `7` (Bluetooth controllers typically support up to ~7 simultaneous L2CAP CoCs). |
 | `advertise` | Broadcast our BLE adverts so other FIPS nodes discover us. Default: `true`. |
@@ -201,9 +220,8 @@ On each endpoint, confirm the transport came up:
 fipsctl show transports
 ```
 
-Look for an entry of type `ble` in the `state: Running` (or
-equivalent) state. The `mtu` field reports the configured default;
-per-link MTU is reported separately.
+Look for an entry of type `ble` with `state` `up`. The `mtu` field
+reports the configured default; per-link MTU is reported separately.
 
 Confirm the link is established:
 
@@ -230,6 +248,156 @@ The Performance tab reports the per-link MMP metrics — SRTT, loss
 rate, ETX — which on BLE typically run an order of magnitude worse
 than over UDP, with much higher jitter.
 
+## Set up a Mac
+
+On a Mac the transport uses CoreBluetooth. macOS does not let a root
+launchd daemon use Bluetooth, and that is how the package runs `fips`,
+so the radio comes from a second process: the BLE agent,
+`fips-ble-agent --ble-agent`, which the package runs as the
+LaunchAgent `com.fips.ble-agent` in each logged-in user's desktop
+session. The agent owns the radio and lends it to the daemon over
+`/var/run/fips/ble-agent.sock`, which only members of the `fips` group
+can open. So far only links between a Mac and an Android device have
+been checked on hardware; Mac-to-Linux and Mac-to-Mac links are
+untested.
+
+### What a Mac needs
+
+1. The macOS package, installed with
+   `sudo installer -pkg fips-<version>-macos-<arch>.pkg -target /`. It
+   installs the daemon and the agent, creates the `fips` group, adds the
+   user logged in at the console to it, and starts the agent in each
+   logged-in desktop session.
+
+2. A member of the `fips` group logged in to the desktop. BLE works
+   only while one is: the agent runs in a desktop login session and
+   stops when that user logs out. To add another user:
+
+   ```sh
+   sudo dscl . -append /Groups/fips GroupMembership <user>
+   ```
+
+   A user added to the group, the one the installer added included, may
+   have to log out and back in before the agent can open the daemon's
+   socket.
+
+3. Bluetooth permission for the agent. The first time the agent runs,
+   macOS asks whether it may use Bluetooth, giving the reason "FIPS uses
+   Bluetooth Low Energy to discover and connect to nearby mesh peers."
+   Allow it. If it was refused, allow it in System Settings, under
+   Privacy & Security, Bluetooth, then restart the agent:
+
+   ```sh
+   launchctl kickstart -k gui/$(id -u)/com.fips.ble-agent
+   ```
+
+4. Bluetooth turned on. Turning it off and on again needs no restart of
+   the daemon or the agent.
+
+### Configure the Mac
+
+The shipped `/usr/local/etc/fips/fips.yaml` already has a `transports:`
+key, holding `udp` and `tcp` and a `ble` block commented out below them.
+Add a `ble` block under that key, beside `udp` and `tcp`, rather than a
+second `transports:` key:
+
+```yaml
+transports:
+  udp:
+    bind_addr: "0.0.0.0:2121"   # as shipped
+  tcp:
+    bind_addr: "0.0.0.0:8443"   # as shipped
+  ble:
+    advertise: true
+    scan: true
+    auto_connect: true
+    accept_connections: true
+```
+
+- `auto_connect: true` is required. Linux and Android cannot dial a
+  Mac, so a link with either forms only when the Mac dials. Between two
+  Macs, either one's dial forms the link.
+- `scan: true` is required too. CoreBluetooth hides link addresses, so a
+  Mac dials only peers it has scanned. A BLE address under `peers` that
+  names any adapter but `ble0`, such as `hci0/AA:BB:CC:DD:EE:FF`, cannot
+  be dialled, and the daemon refuses to start with one: its error says
+  the address "cannot be dialled on macOS".
+- Configure one `ble` instance. A Mac has one radio, and the daemon
+  refuses to start with two: its error says the platform "has a single
+  Bluetooth radio, so configure one".
+- `adapter` is ignored. macOS chooses the PSM the Mac listens on, and
+  the Mac serves it over GATT, where other Macs read it, since its
+  advertisement cannot carry it. The configured `psm` is only the PSM
+  the Mac dials when a peer neither advertises nor serves one.
+
+Then restart the daemon:
+
+```sh
+sudo launchctl kickstart -k system/com.fips.daemon
+```
+
+### Check the Mac
+
+`fipsctl show transports` lists the `ble` transport as `up` whether or
+not the agent has lent it the radio, so read the logs. The daemon logs
+to `/usr/local/var/log/fips/fips.log`:
+
+```sh
+grep 'BLE' /usr/local/var/log/fips/fips.log
+```
+
+Under launchd the daemon is refused Bluetooth and says so at warn, in
+`BLE: CoreBluetooth access denied to this process`; that is expected.
+It then logs `BLE: waiting for the fips BLE agent`, and
+`BLE: fips BLE agent connected; radio up` once the agent has connected.
+Each user's agent logs to `~/Library/Logs/fips/ble-agent.log`. A working
+agent logs `FIPS BLE agent starting`, `BLE: CoreBluetooth radio up` and
+`BLE agent: connected to the daemon`. An agent the daemon turns away
+logs that last line too, so the daemon's
+`BLE: fips BLE agent connected; radio up` is the line that shows the
+radio is lent. Then check the link with `fipsctl show peers`, as in
+[Verify](#verify).
+
+When the daemon never logs that the agent connected, the agent's log
+says why:
+
+| Agent log | Meaning | What to do |
+| --------- | ------- | ---------- |
+| `BLE: CoreBluetooth access denied to this process` | The agent has no Bluetooth permission. | Allow it, as in step 3 above, and restart the agent. |
+| `BLE: Bluetooth is off` | Bluetooth is turned off. | Turn it on. |
+| `BLE agent: another agent lends the daemon its radio; standing by` | Another agent holds the radio: another logged-in user's, or one run from a terminal. The daemon takes one agent at a time. | Nothing, if the other agent is the one you want. This one tries again, waiting up to 60 s between tries. |
+| `BLE agent: not the daemon; not serving it` | The socket is held by a process that is not running as root. | Stop that process and restart the daemon. |
+| Nothing after `BLE: CoreBluetooth radio up` | The agent cannot reach the daemon's socket. It logs why only at debug. | Check that the daemon is running and that the user is in the `fips` group in this login session; log out and back in after adding them. |
+
+No log file at all means the agent is not running for this user;
+`launchctl print gui/$(id -u)/com.fips.ble-agent` shows its state.
+
+### Run the agent from a terminal
+
+To watch the agent directly, stop the LaunchAgent and run the agent in
+a terminal, where it logs to the terminal rather than to its file.
+`RUST_LOG=debug` shows the lines it logs only at debug, such as why it
+cannot reach the daemon:
+
+```sh
+launchctl bootout gui/$(id -u)/com.fips.ble-agent
+RUST_LOG=debug fips-ble-agent --ble-agent
+```
+
+If its output shows `BLE: CoreBluetooth access denied to this process`,
+allow the terminal application in System Settings, under Privacy &
+Security, Bluetooth. Without the `bootout`, the daemon refuses the
+second agent while the LaunchAgent's is connected. Stop the agent with
+Ctrl-C, and start the LaunchAgent again with:
+
+```sh
+launchctl bootstrap gui/$(id -u) /Library/LaunchAgents/com.fips.ble-agent.plist
+```
+
+The daemon itself uses CoreBluetooth whenever macOS lets it, as it can
+when started from a terminal that has Bluetooth permission rather than
+by launchd, and then needs no agent.
+
 ## Troubleshooting
 
 ### Transport never comes up
@@ -255,9 +423,21 @@ Verify `accept_connections` is true on at least one side and
 `auto_connect` is true on at least one side. Two listen-only nodes
 will discover each other but never establish an L2CAP connection.
 
-Check `psm` matches on both ends. A mismatch presents as adverts
-visible (in `fipstop` discovery counters) but every connect attempt
-fails.
+A dialer uses the PSM in the peer's advertisement, so the two
+ends' `psm` values need not match. They must match only when the
+dialer has learned no PSM for the peer: its advertisement carries
+none, or the dialer runs with `scan: false`. A mismatch then
+presents as adverts visible (in `fipstop` discovery counters) but
+every connect attempt fails.
+
+On Linux a dial uses the address type BlueZ has recorded for the peer,
+so a peer that advertises from a random address, as Android devices and
+BlueZ hosts with privacy turned on do, is dialled at a random address. A
+peer BlueZ has no record of, such as a configured address the node has
+not scanned, is dialled at a public address, so a configured address
+for a peer that uses a random one connects only once the node has
+scanned that peer. v0.5.3 and earlier dialled every peer at a public
+address, and could not connect to a peer advertising from a random one.
 
 ### Link comes up but throughput is poor
 
@@ -281,6 +461,16 @@ interference. Switch the adapter to a less crowded channel (kernel
 side, not configurable from FIPS) or add an external antenna. The
 `probe_cooldown_secs` tunable backs off retry attempts; raise it if
 the daemon log shows many short-lived probes.
+
+### Other Bluetooth devices lost their pairing
+
+v0.5.3 and earlier, on Linux, removed every device BlueZ had recorded on
+the adapter when the transport started scanning. That deleted the pairing
+keys, trust and block settings of the host's own keyboards, headsets and
+other devices, and dropped any of them that were connected. The
+transport now removes only devices that are not paired, trusted, blocked
+or connected. A device that v0.5.3 or earlier unpaired has to be paired
+again.
 
 ### Permission errors on socket open
 

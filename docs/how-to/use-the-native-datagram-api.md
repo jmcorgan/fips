@@ -149,7 +149,8 @@ transport MTU less the FIPS encapsulation and the four-byte port header.
 be dropped further along.
 
 `connect` uses the packaged socket path, `/run/fips/api.sock`, and an
-ephemeral local port from 49152 upward. Use `connect_from(port, addr)`
+ephemeral local port from the 49152-65535 range, the search starting at a
+random port. Use `connect_from(port, addr)`
 when the local port matters, such as when the far end has been told it in
 advance, and `connect_at(path, port, addr)` when the daemon's socket is
 somewhere else.
@@ -300,10 +301,11 @@ port from one dropped because a client was not reading fast enough.
 For the response shape, see
 [../reference/control-socket.md](../reference/control-socket.md#read-only-queries).
 
-Reach for this when datagrams go missing. **Five places lose data with
+Reach for this when datagrams go missing. **Six places lose data with
 nothing reported to your program**: a full per-flow queue, a listener that
 does not accept fast enough, an outbound datagram sent before a session
-exists, an outbound datagram after the transport MTU has fallen, and, on
+exists, an outbound datagram to a new destination that session admission
+refuses, an outbound datagram after the transport MTU has fallen, and, on
 Linux, an empty datagram sent just before a close.
 [../reference/native-api.md](../reference/native-api.md#where-data-disappears)
 describes each and what bounds it.

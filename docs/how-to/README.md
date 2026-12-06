@@ -27,9 +27,13 @@ X" to "X is done".
 | [set-up-bluetooth-peer.md](set-up-bluetooth-peer.md) | Configure a Bluetooth Low Energy peer link |
 | [set-up-80211s-mesh-backhaul.md](set-up-80211s-mesh-backhaul.md) | Link OpenWrt FIPS routers over an open 802.11s radio backhaul (FIPS provides encryption, authentication, and routing) |
 | [set-up-open-access-ssid.md](set-up-open-access-ssid.md) | Broadcast the open `!FIPS` access SSID so phones and laptops roam onto the mesh (one ESS: save once, roam every FIPS router) |
+| [bind-transports-to-interfaces.md](bind-transports-to-interfaces.md) | Bind UDP and Ethernet transports to named interfaces |
+| [configure-multipath.md](configure-multipath.md) | Give a node a second path to a peer, rank its transports with `role`, keep a peering to one kind of network (`mix_kinds`, `kind`), pin a link, add a path with `fipsctl connect`, turn multipath off, and see what a v0.5.x peer sees |
 | [diagnose-reachability.md](diagnose-reachability.md) | Find out whether one node can reach another, by what route, and why not: `fipsctl probe`, peers versus sessions, rerolled identities, relay ACLs and `.fips` name resolution |
+| [diagnose-path-switching.md](diagnose-path-switching.md) | Find out which path carries a link and why: `fipsctl path show`, the `Path switched` and `Path state changed` lines, a candidate that never becomes a path, a pin not in force, a lagging `transport_addr`, the "peer kept" warning, and a link that stays on Wi-Fi under load |
 | [diagnose-mtu-issues.md](diagnose-mtu-issues.md) | Triage MTU-shaped failures and rule out their imposters (bufferbloat, transport saturation) |
 | [use-the-native-datagram-api.md](use-the-native-datagram-api.md) | Enable the experimental native datagram API and write a program that sends and receives datagrams by pubkey and port (no IPv6 emulation, no TUN). Read the `fips` group warning first |
 | [write-a-native-api-client.md](write-a-native-api-client.md) | Speak the native datagram API's line protocol directly from C, Python or Go, where there is no client library |
 | [serve-many-peers-on-one-thread.md](serve-many-peers-on-one-thread.md) | Handle every native API flow from one `poll` loop instead of a thread per peer |
 | [migrate-an-embedder-to-v0.6.md](migrate-an-embedder-to-v0.6.md) | Move code that uses the `fips` library crate to v0.6.0: the core types' new import paths, then each other change that can stop it building or change what it does, and what to do |
+| [upgrade-a-node-to-v0.6.md](upgrade-a-node-to-v0.6.md) | Move a node that runs the `fips` daemon from v0.5.x to v0.6.0: the settings it now refuses or runs differently, changed peering behaviour, renamed log targets and socket fields, the mesh firewall merge, and the OpenWrt steps |
