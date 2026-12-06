@@ -38,7 +38,7 @@ policy, and an understanding of both deployment modes — overlay
 on top of existing IP, and ground-up where the mesh is the
 network.
 
-There are also two side trips you can take:
+There are also three side trips you can take:
 
 - [ipv6-adapter-walkthrough.md](ipv6-adapter-walkthrough.md) —
   trace one `ssh` from DNS query through session setup to the
@@ -51,6 +51,16 @@ There are also two side trips you can take:
   peer by public key and port with no IPv6 emulation and no TUN. Runs
   two throwaway nodes on one machine, so it needs no mesh and no root,
   and you can take it without doing the tutorials first.
+
+- [roam-between-networks.md](roam-between-networks.md) — join two
+  machines by a cable and by Wi-Fi, pull the cable and watch the
+  link's traffic move to Wi-Fi in about a second with no new
+  handshake, then pull the USB Ethernet adapter and watch the node
+  follow the interface and notice the network change. Needs two Linux
+  machines. Take it any time after tutorial 2. Its last part adds the
+  Ethernet transport that tutorial 8 introduces, and gives all the
+  configuration it needs, so tutorial 8 is useful background but not
+  required.
 
 ## Advanced
 
