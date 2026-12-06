@@ -147,11 +147,12 @@ On a router with no internet access, add `--no-network --repositories-file
 /dev/null`, as for the install.
 
 The new package's upgrade scripts stop `fips` and `fips-gateway` before the
-files are replaced, then start `fips` again and start `fips-gateway` only if it
-was enabled, so the upgrade keeps the gateway's enabled state. apk runs
-the incoming package's upgrade scripts, not the installed one's, so this holds
-from the first upgrade onto a package that carries them, whatever version is
-installed.
+files are replaced. Then they enable and start `fips`, even if it was stopped
+or disabled before, and start `fips-gateway` only if it was enabled, so the
+upgrade keeps the gateway's enabled state. If you had `fips` stopped or
+disabled, stop and disable it again afterwards. apk runs the incoming
+package's upgrade scripts, not the installed one's, so this holds from the
+first upgrade onto a package that carries them, whatever version is installed.
 
 `/etc/fips/fips.yaml` is marked as a config file (via
 `/lib/apk/packages/fips.conffiles`), so apk preserves local edits across upgrades,

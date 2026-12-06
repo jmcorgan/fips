@@ -1,6 +1,6 @@
 # Uninstall the FIPS Windows service.
 #
-# Usage: powershell -File uninstall-service.ps1 [-RemoveAll]
+# Usage: powershell -ExecutionPolicy Bypass -File uninstall-service.ps1 [-RemoveAll]
 # Requires: Administrator privileges
 #
 # By default preserves config in %ProgramData%\fips\.

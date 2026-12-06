@@ -1,6 +1,6 @@
 # Install FIPS as a Windows service.
 #
-# Usage: powershell -File install-service.ps1
+# Usage: powershell -ExecutionPolicy Bypass -File install-service.ps1
 # Requires: Administrator privileges
 
 $ErrorActionPreference = "Stop"
@@ -228,4 +228,4 @@ Write-Host "Logs:         $ConfigDir\fips.log"
 Write-Host "Start:        sc.exe start fips"
 Write-Host "Stop:         sc.exe stop fips"
 Write-Host "Status:       sc.exe query fips"
-Write-Host "Uninstall:    powershell -File uninstall-service.ps1"
+Write-Host "Uninstall:    powershell -ExecutionPolicy Bypass -File uninstall-service.ps1"

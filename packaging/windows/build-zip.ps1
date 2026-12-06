@@ -81,13 +81,13 @@ Quick Start (foreground mode):
 
 Windows Service:
   # Install (requires Administrator)
-  powershell -File install-service.ps1
+  powershell -ExecutionPolicy Bypass -File install-service.ps1
 
   # Upgrade: stop the service first, or the installer fails
   # copying fips.exe after it has already changed the config
   # directory. Then rerun the installer and start the service.
   sc.exe stop fips
-  powershell -File install-service.ps1
+  powershell -ExecutionPolicy Bypass -File install-service.ps1
   sc.exe start fips
 
   # Manage
@@ -95,7 +95,7 @@ Windows Service:
   sc.exe stop fips
 
   # Uninstall
-  powershell -File uninstall-service.ps1
+  powershell -ExecutionPolicy Bypass -File uninstall-service.ps1
 
 TUN Support:
   Download wintun.dll from https://www.wintun.net/ and place it
@@ -163,7 +163,8 @@ Configuration:
 
 Logs:
   The service logs to C:\ProgramData\fips\fips.log, rolled at
-  10 MiB with four old files kept. A foreground run logs to the
+  node.log_max_size_mb (default 10 MiB) with node.log_max_files
+  old files kept (default four). A foreground run logs to the
   console.
 "@ | Out-File -FilePath "$StagingDir\README.txt" -Encoding UTF8
 
