@@ -447,6 +447,28 @@ pub(crate) fn in_netns<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Se
     .unwrap()
 }
 
+/// A loopback TCP address nothing listens on, so a connect to it is refused.
+///
+/// The port comes from a socket that is bound and closed without ever
+/// listening. Libtest runs tests as threads of one process, and a sibling
+/// test that runs a program forks a child holding a copy of every open
+/// descriptor until it execs. A held copy of a listener would accept the
+/// connect and reset it at the exec, so the test would see a reset where it
+/// expects a refusal; a held copy of a socket that never listened accepts
+/// nothing.
+pub(crate) fn closed_tcp_port() -> std::net::SocketAddr {
+    use socket2::{Domain, Socket, Type};
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).expect("open a TCP socket");
+    socket
+        .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .expect("bind a loopback port");
+    socket
+        .local_addr()
+        .expect("bound address")
+        .as_socket()
+        .expect("an IP address")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
