@@ -10,7 +10,8 @@ the repository covers them all, and a crate added here needs no edit there.
   built on, its benchmarks and the native datagram API examples. Published on
   crates.io, and the one package the `.deb` is built from.
 - `fips-core/`: package `fips-core`, the `no_std` protocol core fips-mesh
-  builds on. Not published on its own.
+  builds on. Published on crates.io with fips-mesh, at the same version;
+  fips-mesh requires exactly that version of it.
 - `repo-checks/`: package `fips-repo-checks`, checks on the repository as a
   whole (the packaging files, the shipped configurations, rules that span
   both crates' sources), run as its unit tests. Never published; nothing may

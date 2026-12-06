@@ -353,7 +353,7 @@ Cargo.toml          The workspace: shared version, metadata, dependencies
 crates/fips/        fips-mesh (lib fips): library + fips, fipsctl, fipstop,
                     fips-gateway binaries, benchmarks, native API examples
 crates/fips-core/   fips-core: the no_std protocol core fips-mesh builds on
-                    (not published)
+                    (published with fips-mesh)
 crates/repo-checks/ fips-repo-checks: checks on the repository as a whole,
                     run as unit tests (never published)
 docs/               Documentation: tutorials, how-to, reference, design

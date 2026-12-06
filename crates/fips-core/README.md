@@ -406,6 +406,26 @@ breaking release of this one.
 
 ## Versioning
 
-The crate's version is fixed at `0.0.0` and is never bumped, and
-`publish = false`. It is versioned with the workspace, whose
-top-level `Cargo.toml` is the only place a release changes the version.
+The crate is published on crates.io together with fips-mesh, from one
+tag, at the workspace's version (`version.workspace = true`). fips-mesh
+requires exactly that version of it: the `fips-core` entry in the
+top-level `Cargo.toml`'s `[workspace.dependencies]` is pinned with `=`,
+because fips-mesh uses items outside the semver promise above, so a
+later fips-core must not satisfy an earlier fips-mesh. A release's
+version change therefore edits two lines of the top-level `Cargo.toml`,
+the workspace version and that pin; cargo refuses to resolve the
+workspace when they differ. Each trunk carries its own dev version in
+both. The first published version is 0.6.0; versions of `fips-core`
+below 0.6.0 on crates.io are an unrelated library from another code
+base.
+
+## Files at this level
+
+- `Cargo.toml`: the crate's manifest. Its `include` list decides what the
+  published crate carries: `src/`, `CRATE.md` and `LICENSE`.
+- `CRATE.md`: the crate's page on crates.io (`readme` in the manifest),
+  written for someone adding the dependency. This README is for
+  developers of the crate and is not packaged.
+- `LICENSE`: a link to the top-level `LICENSE`, packaged as its contents.
+- `README.md`: this file.
+- `src/`: the crate's source; each directory under it has its own README.

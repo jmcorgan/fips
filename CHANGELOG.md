@@ -262,6 +262,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Library surface and internals
 
+- `fips-core`, the `no_std` protocol core, is published on crates.io beside
+  `fips-mesh`, at the same version, and `fips-mesh` requires exactly that
+  version of it. Its first version is 0.6.0. Versions 0.4.65 and below under
+  that name are a different library, and 0.6.0 is not semver-compatible with
+  them, so a `fips-core = "0.4"` requirement never selects it. Add it with no
+  features: `test-hooks` and `slow-tests` exist for the project's own tests
+  and carry no stability promise.
+
 - `Node::netmon_trigger()` and `NetmonTrigger::poke()`, an embedder push into
   the medium-change detector
   ([#146](https://github.com/jmcorgan/fips/issues/146)). The detector's

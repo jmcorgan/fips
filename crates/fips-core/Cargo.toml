@@ -1,12 +1,39 @@
 [package]
+# Published on crates.io with fips-mesh, at the workspace's version: the two
+# are released together from one tag, and fips-mesh requires exactly its own
+# version of this crate (the fips-core entry in the top-level Cargo.toml's
+# [workspace.dependencies]). Release version bumps edit the top-level
+# Cargo.toml only. Versions of `fips-core` below 0.6.0 on crates.io are a
+# different library from another code base.
 name = "fips-core"
-# Versioned with the workspace: this crate is not published on its own, and
-# its version here is never bumped. Release version bumps edit the top-level
-# Cargo.toml only.
-version = "0.0.0"
+version.workspace = true
 edition.workspace = true
+description = "The no_std protocol core of FIPS, a distributed mesh routing protocol: identities, wire formats, Noise handshakes and sans-IO state machines"
 license.workspace = true
-publish = false
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "CRATE.md"
+keywords = ["mesh", "p2p", "protocol", "noise", "sans-io"]
+categories = ["network-programming", "no-std", "cryptography", "embedded"]
+# What the published crate carries: the source, the crate page and the
+# licence. Patterns are anchored with `/`, since a bare name matches at any
+# depth. This directory's README.md describes the crate for its developers and
+# is left out; crates.io shows CRATE.md instead. LICENSE is a link to the
+# top-level file, packaged as its contents. `/src/**` takes the settlement
+# rule tables beside the source: `proto/settle/parity.txt` is read by this
+# crate's tests (so the unpacked crate's lib tests need it), the other two by
+# fips-repo-checks.
+include = ["/src/**", "/CRATE.md", "/LICENSE"]
+
+[package.metadata.docs.rs]
+# One target: the crate has no target cfg, so every target's docs are the
+# same. No features: the page shows the crate built with none (the
+# RustCrypto AEAD behind noise::aead::AeadKey), and never test-hooks or
+# slow-tests. A dependent whose build also contains fips-mesh gets the
+# `ring` type instead, because fips-mesh turns `ring` on and cargo unifies
+# features across one build.
+targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
 # `alloc` only on secp256k1, bech32 and hex: their `std` features would link
