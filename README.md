@@ -3,7 +3,7 @@
 ![banner](docs/logos/fips_banner.png)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-orange.svg)](https://www.rust-lang.org/)
-[![Status](https://img.shields.io/badge/status-v0.6.0--dev-green.svg)](#status--roadmap)
+[![Status](https://img.shields.io/badge/status-v0.6.0-green.svg)](#status--roadmap)
 
 A self-organizing encrypted mesh network built on Nostr identities,
 capable of operating over arbitrary transports without central
@@ -55,6 +55,32 @@ emulation.
 - **Multi-transport.** UDP, TCP, Ethernet, Tor, Nym, and Bluetooth
   (BLE L2CAP) ship today; transports compose on a single mesh and a
   node may run several at once.
+- **Multipath links.** A link to a peer can hold several paths at
+  once, over different transports, interfaces or addresses, all inside
+  one encrypted session. Each path is proven by an authenticated probe
+  and watched; traffic uses one path at a time, leaves a failed path at
+  once and moves to a better one only past a margin, with no new
+  handshake. Operators rank transports by `role`, pin a link with
+  `fipsctl path pin`, and see each link's paths with
+  `fipsctl path show` and in `fipstop`. On by default. A link never
+  mixes Tor or Nym paths with clear ones, and a peer running v0.5.x
+  ignores the path messages and keeps the link on its one path.
+- **Interfaces that come and go.** An Ethernet transport, and a UDP
+  transport bound to a named interface (`transports.udp.interface`, on
+  Linux and macOS), follow their interface: one that is missing at
+  start, removed, or recreated is bound when it appears, with no
+  restart, and the node reports `Degraded` while it is missing.
+  `fipsctl show transports` and `fipstop` show whether each Ethernet
+  interface is present, and one marked `optional` can be absent
+  without degrading the node.
+- **Network change detection.** The node notices when the local
+  address it reaches a peer from changes, as when a laptop moves
+  between Wi-Fi and a wired network, and moves its traffic to UDP
+  peers onto the new route at once, in the same session, rather than
+  leaving it on the old one until the link times out. Linux, Android,
+  macOS and FreeBSD react to the kernel's route events, and Android
+  falls back to a timer where the app sandbox refuses the subscription;
+  other platforms check on a timer (`node.netmon.*`).
 - **Self-assigned cryptographic identity.** secp256k1 / schnorr
   keypairs as node addresses; no registration, no central authority.
 - **Two-layer encryption.** Noise IK between peers (hop-by-hop) and
@@ -152,7 +178,7 @@ removed, because rpm has no purge;
 [packaging/README.md](packaging/README.md) has the full list of what it
 does and does not share with the `.deb`.
 
-For macOS, Windows, FreeBSD (including a pfSense build under
+For macOS, Windows, FreeBSD, pfSense (a package of its own, built under
 `packaging/pfsense/`), OpenWrt, the systemd tarball or a Nix
 flake, [packaging/README.md](packaging/README.md) gives the install
 commands for each package format, and
@@ -209,12 +235,14 @@ and a ❌ there means the platform ships none. Windows is the odd one:
 its ZIP is an archive you unpack yourself rather than a package an
 installer consumes, and there is no MSI.
 
-pfSense has no column of its own: it is the FreeBSD package with
-pfSense's boot script and DNS Resolver integration, under
-[`packaging/pfsense/`](packaging/pfsense/). CI builds it for CE 2.8.1
-(FreeBSD 15) and for CE 2.9.0 and Plus 26.x on x86_64 (FreeBSD 16, the
-same static binaries relabelled) and attaches both to each release next
-to the FreeBSD package; ARM is build-it-yourself. What each package has
+pfSense has no column of its own, but it has its own package: the
+FreeBSD package does not work on pfSense, so
+[`packaging/pfsense/`](packaging/pfsense/) builds a separate one,
+statically linked except on ARM, with pfSense's boot script and DNS
+Resolver integration. CI builds it for CE 2.8.1 (FreeBSD 15) and for
+CE 2.9.0 and Plus 26.x on x86_64 (FreeBSD 16, the same static
+binaries relabelled) and attaches both to each release next to the
+FreeBSD package; ARM is build-it-yourself. What each package has
 been run on is in that directory's README.
 
 Five of these columns are Linux: Debian/Ubuntu, Arch, NixOS, OpenWrt
@@ -282,6 +310,34 @@ prerequisite (libclang, dbus, pkg-config) already provided, and
 `nix build .#fips` builds all four binaries with no host setup. See the
 Nix / NixOS section of [packaging/README.md](packaging/README.md).
 
+### Using the Rust crates
+
+The library is published on crates.io as
+[`fips-mesh`](https://crates.io/crates/fips-mesh), since `fips` there is
+an unrelated crate. The library inside it is still `fips`, so a
+dependency names the package and keeps the key:
+
+```toml
+[dependencies]
+fips = { package = "fips-mesh", version = "0.6" }
+```
+
+The protocol core is published beside it as
+[`fips-core`](https://crates.io/crates/fips-core), a `no_std` crate for
+a program that drives the protocol over its own I/O. The two are
+released together, from one tag, at the same version, and `fips-mesh`
+requires exactly its own version of `fips-core`. The `fips` library
+re-exports the core as `fips::fips_core`, so code that uses `fips-mesh`
+needs no second dependency. Versions of `fips-core` below 0.6.0 on
+crates.io are an unrelated library from another code base. Code written
+against v0.5.x should follow
+[docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+
+`cargo install fips-mesh` installs the four binaries, and so does
+`cargo install --locked --path crates/fips` from a checkout. Neither is
+an install path for a node: the daemon also needs the service units, a
+config, the `fips` group and the DNS setup that the packages provide.
+
 ## Documentation
 
 `docs/` is organised by reader purpose:
@@ -298,7 +354,8 @@ Nix / NixOS section of [packaging/README.md](packaging/README.md).
   aliases, persistent identity, unprivileged-user setup, UDP buffer
   and file-descriptor tuning, using the native datagram API (and
   serving many peers from one thread, or writing a client in another
-  language), and migrating an embedder to v0.6.
+  language), upgrading a node to v0.6, and migrating an embedder to
+  v0.6.
 - **[Reference](docs/reference/)** — `fips.yaml` configuration,
   wire formats, control-socket protocol, CLI references for each
   binary, security posture matrix, Nostr events catalog, transport
@@ -368,25 +425,34 @@ testing/            Docker-based integration test harnesses + chaos
 
 ## Status & roadmap
 
-FIPS is at **v0.6.0-dev** on the `master` branch.
-[v0.5.3](https://github.com/jmcorgan/fips/releases/tag/v0.5.3) is the
-current release, a maintenance release on the v0.5.x line. Most of it is
-security work: default-deny OpenWrt firewall zones for FIPS and the
-802.11s mesh, gateway translation limited to its LAN, and handshakes,
-session setup and discovery hardened against forged and replayed
-messages. It also makes link rekeys recover from lost messages, fixes the
-gateway, transports and the platform builds, and publishes the Rust
-package on crates.io as `fips-mesh`.
-[v0.5.0](https://github.com/jmcorgan/fips/releases/tag/v0.5.0) was the last
-feature release; this development line continues the testing-and-polishing
-track toward v0.6.0. The core protocol works end-to-end over
-UDP, TCP, Ethernet, Tor, Nym, and Bluetooth on a global, public test
-mesh of thousands of nodes. v0.5.0 added FreeBSD as a packaged platform,
-OpenWrt setup helpers for an 802.11s mesh backhaul and an open client
-SSID, an Android embedding interface, a native datagram API addressed by
-public key, and published node health with a bounded shutdown drain.
-New wire-format work continues to be staged on the `next` branch for the
-subsequent release line.
+FIPS is at **v0.6.0** on the `master` branch, the first feature release
+since v0.5.0. Its theme is that a connection between two nodes now
+outlives the network underneath it. A link to a peer can hold several
+paths at once, over different transports and interfaces, and move
+between them inside one encrypted session; transports follow named
+interfaces as they appear and disappear; and the node notices when its
+network changes and moves its traffic to the new route. The release also
+adds packages for pfSense and for Fedora and RHEL, Bluetooth on macOS,
+Nostr discovery and NAT traversal that are safer by default, and
+`fips-core`, the protocol core as a `no_std` crate other projects can
+build on, published on crates.io beside `fips-mesh`. It carries every
+security and bug fix from the v0.5.x maintenance line. Operators moving
+a node from v0.5.x should read
+[docs/how-to/upgrade-a-node-to-v0.6.md](docs/how-to/upgrade-a-node-to-v0.6.md),
+and code that uses the library should read
+[docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+A v0.5.x node ignores the new path messages, so a mesh can mix the two
+releases and nodes can be upgraded one at a time.
+
+[v0.5.0](https://github.com/jmcorgan/fips/releases/tag/v0.5.0) was the
+previous feature release. It added FreeBSD as a packaged platform, OpenWrt
+setup helpers for an 802.11s mesh backhaul and an open client SSID, an
+Android embedding interface, a native datagram API addressed by public
+key, and published node health with a bounded shutdown drain. The core
+protocol works end-to-end over UDP, TCP, Ethernet, Tor, Nym, and Bluetooth
+on a global, public test mesh of thousands of nodes. New wire-format work
+continues to be staged on the `next` branch for the subsequent release
+line.
 
 ### What works today
 
@@ -408,7 +474,17 @@ subsequent release line.
 - ECN congestion signaling (hop-by-hop CE relay, IPv6 CE marking,
   kernel-drop detection).
 - UDP, TCP, Ethernet, Tor, Nym (mixnet), and BLE transports (BLE
-  via L2CAP CoC with per-link MTU negotiation).
+  via L2CAP CoC with per-link MTU negotiation, through BlueZ on Linux,
+  CoreBluetooth on macOS, and a radio the host app supplies on
+  Android).
+- Multipath links: several paths per peer under one session, each
+  probed and watched, with one carrying traffic and failover between
+  them without a new handshake; on by default.
+- Transports bound to named interfaces that follow them as they
+  appear, disappear and are recreated, with Ethernet interface
+  presence shown in `fipsctl` and `fipstop`.
+- Network change detection (`node.netmon.*`), with a push an
+  embedder can call from its platform's network callback.
 - Nostr-mediated overlay endpoint discovery and UDP hole punching
   for NAT traversal, plus mDNS LAN discovery for local peers.
 - LAN gateway (`fips-gateway`) with both outbound (LAN-to-mesh)
