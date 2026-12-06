@@ -18,12 +18,14 @@ guidance on when to use a feature. The "why" lives in design/; the
 | [security.md](security.md) | nftables baseline and drop-ins, cryptographic primitives, key material in memory, rekey defaults, replay window, peer ACL, filesystem permissions, native datagram API exposure, threat-resistance matrix, default network exposures by transport |
 | [nostr-events.md](nostr-events.md) | Kind 37195 advert, Kind 21059 traversal signaling, Kind 10050 inbox relays |
 | [transports.md](transports.md) | Per-transport statistics counter inventory |
+| [metrics.md](metrics.md) | `fipsctl stats metrics` counter families: every counter, whether it is read live or as of the last tick, and what a sustained rate means |
 | [control-socket.md](control-socket.md) | Line-delimited JSON control protocol for the daemon and gateway, and the IPv6 adapter's status socket |
 | [native-api.md](native-api.md) | Native datagram API: the Rust surface, addressing and ports, errno table, ceilings, line protocol, command reference |
 | [cli-fips.md](cli-fips.md) | `fips` daemon CLI: options, exit codes, environment, files |
 | [cli-fipsctl.md](cli-fipsctl.md) | `fipsctl` control-client: subcommands, options, exit codes, environment, files |
 | [cli-fipstop.md](cli-fipstop.md) | `fipstop` live-status TUI: options, tabs, keybindings, exit codes, environment, files |
 | [cli-fips-gateway.md](cli-fips-gateway.md) | `fips-gateway` service CLI: options, configuration, exit codes, environment, files, control socket |
+| [packages.md](packages.md) | Package formats: how each one upgrades, the artifacts each ships, install, upgrade and removal, installed paths, services, version strings, what a removal keeps, restart backoff, `fips-dns`, dependencies and log rotation |
 
 ## Figures
 

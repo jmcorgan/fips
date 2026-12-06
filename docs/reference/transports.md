@@ -19,7 +19,7 @@ module.
 | `packets_recv` / `bytes_recv` | Successful receives |
 | `send_errors` / `recv_errors` | Send/receive failures |
 | `mtu_exceeded` | Packets rejected for MTU violation |
-| `kernel_drops` | Kernel `SO_RXQ_OVFL` drop count (feeds ECN congestion detection) |
+| `kernel_drops` | Datagrams the kernel dropped because the listening socket's buffer was full, from `SO_RXQ_OVFL`. Covers the transport's listening socket only, not the per-peer connected sockets, and moves only as that socket is read. Linux only: zero on every other platform, macOS included. Feeds ECN congestion detection |
 | `recv_truncated` | Datagrams dropped because they were longer than the receive buffer (the local MTU plus 100 bytes, and at least 1600 on a peer's connected socket); not counted in `packets_recv` |
 
 ## TCP
@@ -51,7 +51,7 @@ module.
 | `group_drops` | Received frames dropped because their source MAC was a group (multicast or broadcast) address |
 | `frames_too_short` | Frames below minimum length, dropped |
 | `frames_too_long` | Frames above transport MTU, dropped |
-| `kernel_drops` | Kernel `PACKET_STATISTICS` drop count, summed over every binding (Linux only; feeds ECN congestion detection) |
+| `kernel_drops` | Frames the kernel dropped because the socket's buffer was full, summed over every binding: `PACKET_STATISTICS` on Linux, the BPF descriptor's `BIOCGSTATS` on macOS. Feeds ECN congestion detection |
 
 ## Tor
 

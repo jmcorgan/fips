@@ -70,7 +70,8 @@ can connect. See the security note in
 ## Request Format
 
 One JSON object per line, terminated by `\n`. Maximum request size is
-4096 bytes; longer requests are dropped with `request too large`.
+4096 bytes; a longer request is refused with the error
+`read error: request too large`.
 
 A request must be a JSON object naming `command` once and `params` at most
 once. `params`, when present and not `null`, must be a JSON object, and no
@@ -143,18 +144,18 @@ table below lists every command currently registered.
 
 | Command | Params | `data` shape (top-level keys) |
 | ------- | ------ | ----------------------------- |
-| `show_status` | none | `version`, `npub`, `node_addr`, `ipv6_addr`, `state`, `is_leaf_only`, `is_root` (bool: this node is the spanning-tree root), `root` (hex node-addr of the current tree root), `persistent` (bool: `node.identity.persistent` as configured; until v0.6.0 the daemon reported `true` on every start), `peer_count`, `session_count`, `link_count`, `transport_count`, `connection_count`, `transport_peer_counts` (object mapping transport-type name to its connected-peer count; configured transports appear with `0`), `control_socket`, `pid`, `exe_path`, `uptime_secs`, `estimated_mesh_size`, `forwarding`, `sparklines`. The TUN keys `tun_state`, `tun_name` and `effective_ipv6_mtu` are answered by the IPv6 adapter's status socket; see [IPv6 adapter command catalog](#ipv6-adapter-command-catalog). |
+| `show_status` | none | `version`, `npub`, `node_addr`, `ipv6_addr`, `state` (see [Node state](#node-state)), `is_leaf_only`, `is_root` (bool: this node is the spanning-tree root), `root` (hex node-addr of the current tree root), `persistent` (bool: `node.identity.persistent` as configured; until v0.6.0 the daemon reported `true` on every start), `peer_count`, `session_count`, `link_count`, `transport_count`, `connection_count`, `transport_peer_counts` (object mapping transport-type name to its connected-peer count; configured transports appear with `0`), `control_socket`, `pid`, `exe_path`, `uptime_secs`, `estimated_mesh_size`, `forwarding`, `sparklines`. The TUN keys `tun_state`, `tun_name` and `effective_ipv6_mtu` are answered by the IPv6 adapter's status socket; see [IPv6 adapter command catalog](#ipv6-adapter-command-catalog). |
 | `show_acl` | — | `allow_file`, `deny_file`, `enforcement_active`, `effective_mode`, `default_decision`, `allow_all`, `deny_all`, `allow_file_entries`, `deny_file_entries`, `allow_entries`, `deny_entries`. |
-| `show_peers` | — | `peers[]` — per-peer object: `node_addr`, `npub`, `display_name`, `ipv6_addr`, `connectivity`, `link_id`, `direction`, `transport_addr`, `transport_type`, `is_parent`, `is_child`, `tree_depth`, `effective_depth` (`tree_depth + link_cost` — the metric `evaluate_parent` ranks on; `null` when the peer has no coords, or is unmeasured while another peer has an SRTT sample, per the cold-start gate), `stats`, `replay_suppressed` (frames refused as replays since the last session reset, on either receive path), `replay_suppressed_total` (the same since the peer was promoted; no session reset clears it, and a connection that replaces the peer starts a new total), `paths[]` (each path of the link: `transport_id`, `transport`, `transport_type`, `addr`, `state`, `active`, `remote_active`, `role`, `pinned`, `last_rtt_ms`, `min_rtt_ms`, `rtt_samples`, `etx`, `score`), `noise`, `current_k_bit`, `mmp`, plus optional `our_session_index` and `their_session_index` (this end's and the peer's index for the current session, eight hex digits, absent while no session is held; each end lists the other's as the peer's), `nostr_traversal`, `rekey_in_progress`, `rekey_draining`. |
+| `show_peers` | — | `peers[]` — per-peer object: `node_addr`, `npub`, `display_name`, `ipv6_addr`, `connectivity` (`connected` or `stale`; see [Peer connectivity](#peer-connectivity)), `link_id`, `authenticated_at_ms` (when the peer was promoted, Unix ms), `last_seen_ms` (when its last authenticated frame arrived, Unix ms), `has_tree_position`, `has_bloom_filter`, `filter_sequence` (the sequence of the last filter accepted from the peer, `0` before any), `direction`, `transport_addr`, `transport_type`, `is_parent`, `is_child`, `tree_depth`, `effective_depth` (`tree_depth + link_cost` — the metric `evaluate_parent` ranks on; `null` when the peer has no coords, or is unmeasured while another peer has an SRTT sample, per the cold-start gate), `stats`, `replay_suppressed` (frames refused as replays since the last session reset, on either receive path), `replay_suppressed_total` (the same since the peer was promoted; no session reset clears it, and a connection that replaces the peer starts a new total), `paths[]` (each path of the link: `transport_id`, `transport`, `transport_type`, `addr`, `state`, `active`, `remote_active`, `role`, `pinned`, `last_rtt_ms`, `min_rtt_ms`, `rtt_samples`, `etx`, `score`; see [Paths](#paths)), `consecutive_decrypt_failures` (frames in a row that failed to authenticate on the active path), `noise`, `current_k_bit`, `mmp`, plus optional `our_session_index` and `their_session_index` (this end's and the peer's index for the current session, eight hex digits, absent while no session is held; each end lists the other's as the peer's), `nostr_traversal` (see [Nostr traversal state](#nostr-traversal-state)), `rekey_in_progress`, `rekey_draining`. |
 | `show_links` | — | `links[]` — `link_id`, `transport_id`, `remote_addr`, `direction`, `state`, `created_at_ms`, `stats`. |
-| `show_tree` | — | `my_node_addr`, `root`, `root_npub` (bech32 npub of the current tree root), `is_root`, `depth`, `my_coords[]`, `parent`, `parent_display_name`, `declaration_sequence`, `declaration_signed`, `peer_tree_count`, `peers[]`, `stats`. Each peer: `node_addr`, `display_name`, and, once its coordinates are known, `depth`, `root`, `coords[]` and `distance_to_us` (tree hops from this node; `null` when the peer is under another root, where no tree distance exists). |
+| `show_tree` | — | `my_node_addr`, `root`, `root_npub` (bech32 npub of the current tree root), `is_root`, `depth`, `my_coords[]`, `parent`, `parent_display_name`, `declaration_sequence`, `declaration_signed`, `peer_tree_count`, `peers[]`, `stats` (see [Tree counters](#tree-counters)). Each peer: `node_addr`, `display_name`, and, once its coordinates are known, `depth`, `root`, `coords[]` and `distance_to_us` (tree hops from this node; `null` when the peer is under another root, where no tree distance exists). |
 | `show_sessions` | — | `sessions[]` — `remote_addr`, `identity` (`proven` once a handshake has authenticated the peer's key, `unproven` before that), `npub` (present only when `identity` is `proven`), `display_name`, `state` (`established`, `initiating`, `awaiting_msg3`, `unknown`), `is_initiator`, `last_activity_ms`, `stats`, optional `mmp`, `current_k_bit`, `is_draining`. |
-| `show_bloom` | — | `own_node_addr`, `is_leaf_only`, `sequence`, `leaf_dependent_count`, `leaf_dependents[]`, `peer_filters[]` (each row carries `tree_role`: `parent`, `child` or `none`), `uptree_fill_ratio` (fill ratio of the last filter actually sent to the tree parent), `uptree_estimated_count` (cardinality estimate of that uptree filter — this node's whole subtree under split-horizon, not the mesh; both are `null` for a root node or before the first announce), `stats`. |
+| `show_bloom` | — | `own_node_addr`, `is_leaf_only`, `sequence`, `leaf_dependent_count`, `leaf_dependents[]`, `peer_filters[]` (each row carries `tree_role`: `parent`, `child` or `none`), `uptree_fill_ratio` (fill ratio of the last filter actually sent to the tree parent), `uptree_estimated_count` (cardinality estimate of that uptree filter — this node's whole subtree under split-horizon, not the mesh; both are `null` for a root node or before the first announce), `stats` (see [Bloom counters](#bloom-counters)). |
 | `show_mmp` | — | `peers[]` (link-layer per peer), `sessions[]` (session-layer per session). Each entry includes loss/RTT/ETX/goodput, smoothed values, trends, and `unsent_frames`: frames (link layer) or messages (session layer) the node used a counter for but never sent, because the send failed or the frame was dropped before it. The peer sees those counters as gaps; the loss rate and ETX do not count them as loss, except a counter recorded only after the report covering it was taken, or one past the node's caps on records held; those are still read as loss. |
 | `show_cache` | — | `count`, `max_entries`, `fill_ratio`, `default_ttl_ms`, `expired`, `avg_age_ms`, `entries[]` — per-destination coords, depth, age, last-used, optional `path_mtu`. |
 | `show_connections` | — | `connections[]` — pending handshakes: `link_id`, `direction`, `handshake_state`, `started_at_ms`, `idle_ms`, `resend_count`, optional `expected_peer`. |
-| `show_transports` | — | `transports[]` — `transport_id`, `type`, `state`, `mtu`, `name`, `local_addr`, optional `tor_mode`, `onion_address`, `tor_monitoring`, `stats`, and `interface` for interface-bound transports. `interface` carries `name` (the configured netdev), `presence` (`absent` / `binding` / `present`), `carrier` (whether the link has `IFF_RUNNING`; presence is `IFF_UP`, so a bound interface with no carrier is normal, and only a link of more than one path acts on it), `policy` (`required` / `optional`), `since_secs` (how long the current presence phase has been held), `binds` (successful binds since the transport was created — `1` after a clean start, more means it has rebound) and `failed_attempts` (failed binds since the last success). Absent entirely for transports that are not bound to a named interface, rather than reported as a permanently-`present` interface named `""`. Note that `state` describes the *transport* (`up` once started) and `interface.presence` describes the *socket*: an `up` transport whose interface is `absent` is started and waiting, which is a normal state and not a failure. |
-| `show_routing` | — | `coord_cache_entries`, `identity_cache_entries`, `pending_lookups[]`, `pending_tun_destinations`, `pending_tun_packets`, `pending_native_destinations` and `pending_native_datagrams` (outbound native API datagrams held for a destination whose session is not yet up: the destinations with any held, and the datagrams held across them; not counted in `show_native_flows`' `queued`), `recent_requests`, `retries[]`, `forwarding`, `discovery` (request/response sub-counters; includes `req_deduplicated` — requests suppressed as recent duplicates — and `req_dedup_cache_full` — requests admitted because the dedup cache was full), `error_signals`, `congestion`. |
+| `show_transports` | — | `transports[]` — `transport_id`, `type`, `state`, `mtu`, `name`, `local_addr`, optional `tor_mode`, `onion_address`, `tor_monitoring`, `stats`, and `interface` for Ethernet transports. `interface` carries `name` (the configured netdev), `presence` (`absent` / `binding` / `present`), `carrier` (whether the link has `IFF_RUNNING`; presence is `IFF_UP`, so a bound interface with no carrier is normal, and only a link of more than one path acts on it), `policy` (`required` / `optional`), `since_secs` (seconds since the interface was last bound or unbound, or since the transport last started: a move between `absent` and `binding` does not restart it), `binds` (successful binds since the transport was created — `1` after a clean start, more means it has rebound) and `failed_attempts` (failed binds since the last success). Absent entirely for every other transport, rather than reported as a permanently-`present` interface named `""`; a UDP instance with `interface` set carries none either. Note that `state` describes the *transport* (`up` once started) and `interface.presence` describes the *socket*: an `up` transport whose interface is `absent` is started and waiting, which is a normal state and not a failure. |
+| `show_routing` | — | `coord_cache_entries`, `identity_cache_entries`, `pending_lookups[]`, `pending_tun_destinations`, `pending_tun_packets`, `pending_native_destinations` and `pending_native_datagrams` (outbound native API datagrams held for a destination whose session is not yet up: the destinations with any held, and the datagrams held across them; not counted in `show_native_flows`' `queued`), `recent_requests`, `retries[]`, `forwarding`, `lookup` (request/response sub-counters, described in [metrics.md](metrics.md#lookup); includes `req_deduplicated` — lookups not started because one for the same destination was already pending — and `req_dedup_cache_full`, which is always zero, since a full duplicate-detection cache evicts its oldest entry and counts `req_dedup_evicted`), `discovery` (the same object, a deprecated alias of `lookup`), `error_signals`, `congestion`. |
 | `show_identity_cache` | — | `entries[]`, `count`, `max_entries`. Each entry: `node_addr`, `npub`, `display_name`, `ipv6_addr`, `last_seen_ms`, `age_ms`. |
 | `show_native_flows` | — | `flows[]`, `listeners[]`, `stats` (the `native` counter family). Each flow: `flow_id`, `peer` (the peer's npub, which is its address; always present, because the flow carries the key its client named or its session authenticated), `peer_addr` (the 16-byte node address in hex — a truncated hash of the same key, kept because it is what `show_sessions` and `show_routing` key on), `local_port`, `remote_port`, `state` (`established` / `pending_accept`), `queued` (datagrams the node is holding for the flow), `age_ms` (time since the flow reached its current state: opened for a flow this node opened, accepted for one taken off a listener, announced for one still pending — accepting a pending flow restarts the clock). Each listener: `local_port`, `backlog`. |
 | `show_stats_list` | — | `metrics[]` (each with `name`, `unit`, `scope`), `fast_ring_seconds`, `slow_ring_minutes`, `peer_retention_seconds`. |
@@ -167,6 +168,211 @@ table below lists every command currently registered.
 The schema of each query response is pinned by snapshot tests in
 `crates/fips/src/control/snapshots/`; intentional schema changes regenerate those
 fixtures.
+
+### Field reference
+
+The values below are what the read-only queries and the path commands
+report, and how to read them.
+
+#### Node state
+
+The node binds its control socket only once start-up has finished, so
+`show_status` `state` is one of the values below. When the drain ends, the
+commands its main loop serves are answered with the error
+`node shutting down`. The read-only queries served off the main loop,
+`show_status` among them, go on answering until the process exits, with
+the state last published: normally `draining`, or the state from before
+the drain when the drain ended before the node's next once-a-second
+update.
+
+| `state` | Meaning |
+| ------- | ------- |
+| `running` | Everything configured came up, and no interface the node waits on is missing. |
+| `degraded` | The node is serving, through at least one transport, but something configured is missing now. The causes are in the table below. |
+| `draining` | A graceful stop has sent Disconnect to every peer and is waiting, at most `node.drain_timeout_secs`, for the links to clear. |
+
+A start in which no transport comes up never reaches the socket. The node
+logs `Node start failed: no operational transports came up` at warn and
+stops what did start, and the daemon logs `Failed to start node` at error
+and exits with status 1.
+
+`degraded` is a level, not a latch: health is worked out again at every
+change, so a missing interface that comes back returns the node to
+`running`. Anything that failed or ended, rather than went missing, keeps
+the node `degraded` until it restarts. A node that comes up degraded logs
+this line at warn, with `degraded_children` and `absent_interfaces` naming
+what is missing (one line in the log, wrapped here):
+
+```text
+Node started DEGRADED: one or more configured optional children failed to
+start, or a configured interface is absent
+```
+
+A change after start is not logged as a change of state; the line for its
+cause is what names it. The causes:
+
+| Cause | Lasts | Log lines that name it |
+| ----- | ----- | ---------------------- |
+| A configured transport failed to start while another came up. | until restart | warn `Transport failed to start`, with `transport_type`, the instance `name` and `error` |
+| A crypto worker pool (Unix) started with fewer workers than configured, or lost a worker while running. | until restart | warn `Crypto worker pool started with fewer workers than configured`, or warn `Crypto worker thread exited`, with `pool` (`encrypt` or `decrypt`), `live` and `configured` |
+| Nostr rendezvous (`node.rendezvous.nostr.enabled`) failed to start, or ended while running. | until restart | warn `Failed to start Nostr overlay discovery`. An end while running is found by a check every 2 seconds, and the node logs no line of its own for it. |
+| LAN rendezvous (`node.rendezvous.lan.enabled`) failed to start, as it does when no UDP transport is up, or ended while running. | until restart | debug `LAN mDNS discovery not started`, so at the default log level only the start-up summary above names it. An end while running is logged as for Nostr. |
+| The TUN (`tun.enabled`) failed to open, or a TUN thread ended. | until restart | warn `Failed to initialize TUN, continuing without it`; error `TUN read error` before a reader thread ends on a read error (none for the error a deleted interface gives); a writer thread that ends logs nothing, and error `TUN write error` is one packet not written, with the thread going on and the node not degraded by it; error `Supervised child panicked; reporting its exit` for a thread that panicked |
+| The DNS responder (`dns.enabled`) failed to start, or its task ended. | until restart | warn `Failed to start DNS responder`, warn `Invalid dns.bind_addr; DNS responder not started`, or warn `DNS responder not started: the node has not attached the IPv6 adapter`; error `Supervised child panicked; reporting its exit` for a task that panicked |
+| An Ethernet interface with `optional: false`, the default, is missing at start or goes away, is present and will not bind, or keeps losing each binding as soon as it is made. | until it binds again, and for the last case until a binding lasts | info `Ethernet interface absent; waiting for it to appear` at start; warn `Ethernet interface detached` while running; error `Ethernet interface is present but will not bind; retrying` at the first failed bind of a run of them; warn `Ethernet binding keeps dying immediately after binding; backing off and holding health until one lasts`; error `Ethernet interface still missing past the bring-up window; node is degraded until it returns` once after 10 seconds, whether the interface is missing or will not bind. It clears with info `Ethernet interface recovered` or `Ethernet interface stable again`. An `optional: true` interface never degrades the node. |
+| A UDP instance with `interface` set has no socket, because the interface is missing at start or goes away, or came back and will not bind. | until it binds again | info `UDP interface absent; waiting for it to appear` at start; warn `UDP interface detached`, with `reason`, while running; error `UDP interface is present but will not bind; retrying` at the first failed bind of a run of them. A bind that fails at start on an interface that is there fails the transport instead, as in the first row. It clears with info `UDP interface bound`. A UDP instance has no `optional` setting, so its absence always degrades the node. |
+
+`show_transports` shows the Ethernet cases as `interface.presence`. It shows
+no presence for a UDP instance, so a node degraded only by a missing UDP
+interface is found from these log lines.
+
+#### Peer connectivity
+
+`show_peers` `connectivity` is `stale` when nothing authenticated has been
+heard from the peer for longer than `node.heartbeat_interval_secs` (taken as
+at least 1 second), counted from `last_seen_ms` to the node's current Unix
+time. Otherwise it is `connected`. It is computed from those two times rather
+than stored, so a peer moves between the two with no event and no log line.
+
+#### Paths
+
+Each entry of `show_peers` `paths[]`, and of `path_show` `paths[]`, is one
+path of the peer's link: a local transport and the peer's address on it.
+
+| Key | Meaning |
+| --- | ------- |
+| `transport_id` | The local transport's numeric id. Ids are given out as the node creates its transports, so they can differ after a restart; see [`fipsctl path`](cli-fipsctl.md#path-what). |
+| `transport` | The transport's instance name, or `null` for an unnamed instance. |
+| `transport_type` | `udp`, `tcp`, `ethernet`, `tor`, `nym` or `ble`. |
+| `addr` | The peer's address on that transport. |
+| `state` | `probing`, `live`, `suspect` or `dead`; below. |
+| `active` | Whether this node sends on the path. One path of a link is active at a time. |
+| `remote_active` | Whether the peer said, in its latest probe or answer on the path, that it sends on it. |
+| `role` | The transport's `role` setting: `preferred`, `normal`, `backup` or `never`; below. |
+| `pinned` | Whether the operator's pin names the path, whether or not the pin is in force. |
+| `last_rtt_ms`, `min_rtt_ms` | The latest round trip, and the least in the measuring window. `null` before the first. |
+| `rtt_samples` | Round-trip samples in the window. |
+| `etx` | The smoothed expected transmission count. |
+| `score` | The path's score, lower being better; `null` until it has a round trip. |
+
+`path_show` adds `path_id` (this node's identifier for the path), `acked`
+(proven, by binding or by an answered probe), `heard_ms_ago` (the age of the
+latest authenticated frame on it, `null` before one), `unanswered`
+(consecutive probes not answered since its state last changed), `mtu` (the
+largest probe and answer that both got through, `null` before one),
+`rx_frames` and `rx_bytes` (the authenticated frames and bytes counted to
+it, modulo 2^32) and `auth_failures` (frames on it that failed to
+authenticate since its last authentic one).
+
+Path `state`:
+
+| `state` | Meaning |
+| ------- | ------- |
+| `probing` | Created, or brought back from Dead by the peer's probe, its carrier's return or its rediscovery, and not yet proven in this node's direction by an answered probe since. |
+| `live` | Proven in this node's direction, and able to carry the link. |
+| `suspect` | Was Live; its recent probes have gone unanswered, its transport lost carrier, or, on a link of more than one path, a send on it failed because the address was unreachable. |
+| `dead` | Given up on. It is still held, and still counts toward the path limits, until it is discarded to make room or its grace ends. |
+
+Path `role`:
+
+| `role` | Meaning |
+| ------ | ------- |
+| `preferred` | Carries the link whenever it is Live and scores within the switch margin of the best path. |
+| `normal` | The default. Ranked by score. |
+| `backup` | Carries the link only while no `normal` or `preferred` path is Live, or while a pin names it. |
+| `never` | No new path is made on it; a path held on it from before ranks last. |
+
+A change of active path is logged at info as `Path switched`, with `peer`,
+`from` (the old path's address, or `none`), `to`, `transport_id` (the new
+path's transport) and `why`:
+
+| `why` | Meaning |
+| ----- | ------- |
+| `mandatory` | The active path became Suspect or Dead, and another path was better placed to carry the link. The link moves at once, with no dwell. |
+| `handover` | The active path was discarded, because its interface went away or its transport was removed, and another path took its place. With no active path left to leave, the line reads `from=none`. |
+| `discretionary` | The active path is Live and another Live path is better. One whose role puts it in a higher tier, as a `normal` path is over a `backup` one, moves the link at once. Otherwise it must stay better for the whole switch dwell: able to carry a FilterAnnounce where the active path cannot, `preferred` where it is not, on a faster known medium, or better scored by the switch margin, or by any amount when it is the path a `mandatory` switch left. |
+| `pinned` | The operator's pin names a Live path other than the active one. The link moves at once. |
+
+[configuration.md](configuration.md#multipath-nodepath) has the margin, the
+dwell and `role`, and
+[fips-multi-path-switchover.md](../design/fips-multi-path-switchover.md) the
+design.
+
+#### Nostr traversal state
+
+`show_peers` `nostr_traversal` is this node's record of NAT traversals to the
+peer through Nostr rendezvous. Every row carries it, with zeros and `null`s
+when Nostr rendezvous is off or the node holds no record for the peer. The
+node keeps records for at most
+`node.rendezvous.nostr.failure_state_max_entries` peers, and past that drops
+the one whose last failure is oldest, which clears its streak and cooldown.
+
+| Key | Meaning |
+| --- | ------- |
+| `consecutive_failures` | Traversal failures in a row since the last success. A success, as initiator or responder, sets it to 0. So does the advert fetch the node makes when the streak reaches `node.rendezvous.nostr.failure_streak_threshold`, when it finds a newer advert from the peer, or finds none from the peer at all and drops the cached one. A protocol mismatch sets it to at least that threshold. |
+| `cooldown_until_ms` | When the current cooldown ends, Unix ms, or `null`. Each failure once the streak has reached the threshold sets it `node.rendezvous.nostr.extended_cooldown_secs` ahead, and a protocol mismatch sets it `protocol_mismatch_cooldown_secs` ahead. A further mismatch while that mismatch cooldown is still running does not extend it: the value stays at the later of its current setting and that cooldown's end. |
+| `in_cooldown` | Whether `cooldown_until_ms` is set. The node does not clear it when the time passes, only when `consecutive_failures` is set to 0 as above, so compare `cooldown_until_ms` with the current time to tell whether the cooldown is still running. |
+| `last_observed_skew_ms` | The peer's clock less this node's, in ms, estimated from the peer's last answer to an offer; positive when the peer's clock is ahead. `null` before one. It is kept across a success. |
+
+#### Tree counters
+
+`show_tree` `stats` counts spanning-tree announces since the node started:
+
+| Counter | Counts |
+| ------- | ------ |
+| `received` | TreeAnnounces received. |
+| `decode_error` | Received announces that did not decode. |
+| `unknown_peer` | Announces from a node that is not an active peer. |
+| `addr_mismatch` | Announces whose declaration names another node than the sender. |
+| `sig_failed` | Announces whose declaration signature did not verify. |
+| `ancestry_invalid` | Announces whose ancestry is not well formed. |
+| `stale` | Announces no fresher than the one held for that peer. |
+| `accepted` | Announces stored. |
+| `loop_detected` | Times the parent's ancestry was found to contain this node, a loop, and the node dropped that parent. |
+| `ancestry_changed` | Times the parent stayed the same and the path through it to the root changed. |
+| `parent_switches` | Times this node changed its parent, or made itself root, outside a loop drop or a parent loss. |
+| `parent_losses` | Times the parent was removed as a peer. |
+| `flap_dampened` | Times flap dampening started holding back discretionary parent changes. |
+| `sent` | Announces sent. |
+| `rate_limited` | Announces held back by the per-peer send limit and sent later. |
+| `send_failed` | Announces the link refused to send; each is retried later. |
+| `outbound_sign_failed` | Times this node could not sign its own declaration. |
+
+#### Bloom counters
+
+`show_bloom` `stats` counts FilterAnnounces since the node started. A
+refused announce leaves the peer's stored filter and sequence as they were.
+
+| Counter | Counts |
+| ------- | ------ |
+| `received` | FilterAnnounces received. |
+| `decode_error` | Announces that did not decode, other than for their size class. |
+| `non_v1` | Announces refused for a size class or a hash count other than version 1's. |
+| `invalid` | Always 0. The check it counted can no longer fail; the key is kept so a series read across versions does not break. |
+| `unknown_peer` | Announces from a node that is not an active peer. |
+| `stale` | Announces whose sequence is not above the one held for the peer. |
+| `fill_exceeded` | Announces whose false-positive rate is above `node.bloom.max_inbound_fpr`. |
+| `child_role_rejected` | Announces from a tree child that return the filter this node last sent it, or one sent a few sends before, above `node.bloom.child_echo_threshold`. |
+| `accepted` | Announces stored. |
+| `sent` | Announces sent. |
+| `debounce_suppressed` | Send attempts the per-peer debounce turned away; a pending update goes on a later tick. |
+| `send_failed` | Sends the link refused; each is retried on a later tick. |
+
+#### Times and ages
+
+A key that names a moment, such as `authenticated_at_ms`, `last_seen_ms`,
+`created_at_ms`, `started_at_ms`, `last_activity_ms`, `last_used_ms`,
+`initiated_ms`, `retry_after_ms` or `cooldown_until_ms`, is a Unix time in
+milliseconds.
+
+`show_cache`, `show_routing` and `show_native_flows` measure their entries
+on the node's monotonic clock. Each `age_ms` there is a monotonic age, and
+each time shown beside it is the current Unix time less that age, so a step
+of the system clock (an NTP correction, a manual set, a resume from suspend)
+moves the times they show and not their ages. `path_show` `heard_ms_ago` is
+monotonic too. Every other age or idle time, such as `show_identity_cache`
+`age_ms`, `show_connections` `idle_ms` and the reading behind
+`connectivity`, is the difference of two Unix times and moves with a step.
 
 ### Rejection reasons
 
@@ -200,14 +406,27 @@ not reproduced here to avoid duplicating the source.
 
 | Command | Required params | Behaviour |
 | ------- | --------------- | --------- |
-| `connect` | `npub` (bech32), `address` (transport endpoint), `transport` (`udp`, `tcp`, `tor`, `nym`, `ethernet`) | Asks the node to dial the peer over the named transport. The named transport must be configured and running. Returns the API result on success or an error string on failure. |
+| `connect` | `npub` (bech32), `address` (transport endpoint), `transport` (`udp`, `tcp`, `tor`, `nym`, `ethernet`, or `udp/<instance>`) | Asks the node to dial the peer over the named transport. A bare type is dialled on a running transport of that type; `udp/<instance>` only on the UDP instance configured under that name, running with a socket of the address's family, and with a numeric `ip:port` address. Only `udp` takes an instance. When the type is not `udp`, or the named instance cannot carry the address, the address is not dialled and no other instance is used in its place: the command fails, or succeeds without dialling, with `detail` `peer live, not dialled` for a peer whose link is live and with `refreshed` `false` and no `detail`, as a new dial reports, while a dial to the peer is already in flight. The rule and the error text are in [`fipsctl connect`](cli-fipsctl.md#connect-peer-address-transport). Returns the API result on success or an error string on failure. |
 | `disconnect` | `npub` (bech32) | Asks the node to drop the link to the named peer. |
 | `path_show` | `npub` (bech32) | A peer's paths at this instant: a read, served here because it needs the path machines. `data`: `peer`, `enabled`, `capable`, `link_cost`, `link_cost_held`, `pin` (`null`, or `transport_id`, `transport`, `addr` and `in_force`), and `paths[]`, each a `show_peers` path with `path_id`, `acked`, `heard_ms_ago`, `unanswered`, `mtu`, `rx_frames`, `rx_bytes` and `auth_failures`. |
-| `path_pin` | `npub` (bech32), `transport` (instance name or numeric id); optional `address` | Pins the link to the transport, or with `address` to one path on it. `data`: `pinned`. Refused with multipath disabled. How long a pin lasts is in [`fipsctl path`](cli-fipsctl.md#path-what). |
+| `path_pin` | `npub` (bech32), `transport` (instance name or numeric id); optional `address` | Pins the link to the transport, or with `address` to one path on it. `data`: `pinned`, the pin as the node holds it after the request, read the same way as `path_show`'s `pin`: `transport_id`, `transport` (the instance name, `null` for an unnamed instance), `addr` (`null` for a pin of the whole transport) and `in_force` (`true` while a Live, acknowledged path the pin names is held; `false` while the pin is kept but suspended). `pinned` is `null` only for a link that has no path machine yet, or one whose last path the node has just given up and is about to close. A pin that is not in force is still a success. Refused with multipath disabled. How long a pin lasts is in [`fipsctl path`](cli-fipsctl.md#path-what). |
 | `path_unpin` | `npub` (bech32) | Clears the pin. `data`: `pinned`, `null`. Refused with multipath disabled. |
 | `probe_start` | `npub` (bech32) | Admits a diagnostic probe job and returns immediately. `data`: `probe_id`, `npub`, `node_addr`, `display_name`, `budget_ms`. |
 | `probe_poll` | `probe_id` (integer) | Reports a probe's progress. `data`: `state` (`running` / `done`) and `report`. A terminal job is removed on the poll that observes it, so the report is delivered once. |
 | `probe_cancel` | `probe_id` (integer) | Runs the probe's terminal actions immediately, without the teardown grace tick. |
+
+The three path commands check their parameters in this order, and refuse
+with these messages:
+
+| Message | Cause |
+| ------- | ----- |
+| `missing 'npub' parameter` | No `npub`, or one that is not a string. |
+| `missing 'transport' parameter` | `path_pin` with no `transport`, or one that is not a string. Checked before the npub is decoded. |
+| `invalid npub '<npub>': <reason>` | The npub does not decode. |
+| `peer not found: <npub>` | The node holds no active peer with that key. |
+| `multipath is disabled on this node` | `path_pin` or `path_unpin` on a link running with multipath off (`node.path.enabled: false`). `path_show` still answers, with `enabled: false`. |
+| `transport name '<name>' is shared by transports <id> (<type>), ...; give one by id` | `path_pin` named an instance name that more than one transport carries: names are per transport type, so a UDP and an Ethernet instance can share one. A name that is itself the id of one of them selects that one. |
+| `transport not found: <name>` | `path_pin` named neither a running transport's instance name nor its numeric id. |
 
 `connect` on a peer the node is **already connected to** never tears the
 link down. What it does depends on whether the link is live:
