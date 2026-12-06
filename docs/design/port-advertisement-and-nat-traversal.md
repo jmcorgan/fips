@@ -322,13 +322,25 @@ The responder maintains a standing `p`-tagged subscription on its
 advertised signaling relays. On receiving an offer:
 
 1. Decrypts the wrap and recovers the offer payload.
-2. Validates freshness (rejects if outside the configured window;
+2. Drops the offer if its local policy does not answer the sender,
+   before the offer takes any resource and before anything in it is
+   logged or remembered. In FIPS the policy is
+   `node.rendezvous.nostr.policy`: under `configured_only` (the
+   default) and `disabled`, only configured peers that use Nostr
+   traversal are answered, and `open` answers any sender.
+3. Takes an admission slot, dropping the offer when too many offers
+   are already in progress, in all or from that one sender (in FIPS,
+   `max_concurrent_incoming_offers` and
+   `max_concurrent_offers_per_npub`).
+4. Refuses an offer whose `sessionId` or `nonce` is longer than 128
+   bytes, before either is logged, recorded or copied into an answer.
+5. Validates freshness (rejects if outside the configured window;
    see *Skew tolerance* below).
-3. Rejects replays — if the `sessionId` is in a recently-seen
+6. Rejects replays — if the `sessionId` is in a recently-seen
    cache, drop the offer.
-4. Allocates its own punch socket (`0.0.0.0:0`) and runs its own
+7. Allocates its own punch socket (`0.0.0.0:0`) and runs its own
    STUN query.
-5. Constructs an answer payload that echoes `sessionId`, carries
+8. Constructs an answer payload that echoes `sessionId`, carries
    the responder's reflexive and local addresses, includes a
    `PunchHint { startAtMs, intervalMs, durationMs }` giving the
    responder's own probing schedule, and is wrapped, encrypted, and
@@ -585,7 +597,8 @@ loop:
   failures, the per-peer retry deadline is pushed past
   `extended_cooldown_secs` (default 30 minutes). Open-discovery
   sweeps consult the cooldown so they don't immediately re-enqueue
-  the same peer.
+  the same peer. A successful traversal clears the streak and the
+  cooldown, whichever end began it.
 - **Stale-advert eviction on streak transition.** When a peer
   hits the failure-streak threshold, the daemon actively
   re-fetches its advert from the configured advert relays. If the

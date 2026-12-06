@@ -91,10 +91,13 @@ Connectionless transports (UDP, raw Ethernet) return `Connected`
 immediately — no async work needed.
 
 At the node level, `PendingConnect` entries track links waiting for
-transport connection. `poll_pending_connects()` runs each tick, checks
-`connection_state()`, and calls `start_handshake()` on success or
-`schedule_retry()` on failure. This decouples transport-layer connection
-(which may take seconds for Tor circuits) from the FMP event loop.
+transport connection. `poll_pending_connects()` runs each tick and checks
+`connection_state()`. On success it starts the Noise handshake by sending
+msg1. On failure it removes the link and counts the dial as failed, as a
+handshake timeout is counted, so the peer's retry backoff and limits
+(`node.retry.*`) decide when it is dialed again. This decouples
+transport-layer connection (which may take seconds for Tor circuits) from
+the FMP event loop.
 
 ### Discovery (Optional)
 
@@ -226,6 +229,9 @@ For internet-connected nodes, UDP/IP is the recommended transport:
 
 Raw IP with a custom protocol number would be simpler but is blocked by most
 NAT devices and firewalls, limiting deployment to networks without NAT.
+
+A UDP instance can also be bound to one network interface, giving a path per
+NIC; [UDP Instances](#udp-instances), under Interface Presence, covers it.
 
 ### Socket Buffer Sizing
 
@@ -421,11 +427,19 @@ removes it from the pool and aborts its receive task.
 
 The TCP transport configuration block (`transports.tcp.*` — bind
 address, MTU, connect timeout, TCP_NODELAY, keepalive, socket buffer
-sizes, max inbound connections) is documented in
+sizes, the inbound connection caps) is documented in
 [../reference/configuration.md](../reference/configuration.md). If
 `bind_addr` is configured, the transport accepts inbound connections;
 without it, the transport operates in outbound-only mode (no listener
 socket is created).
+
+Inbound connections are capped per source as well as in total, so that
+one host cannot hold every inbound slot: at most
+`max_inbound_per_source` (8 by default) at once from one IPv4 address
+or one IPv6 /64, an IPv4-mapped IPv6 address counting as its IPv4
+address. A connection over either cap is closed as soon as it is
+accepted, before anything is read from it, and one refused for its
+source is counted in `source_rejected`.
 
 ## Tor: The Anonymity Transport
 
@@ -569,9 +583,19 @@ Monitoring data includes:
 - **Dormant mode** detection with WARN on entry
 - **Tor daemon version** and **traffic counters** (bytes read/written)
 
-The control port connection uses cookie authentication by default
-(reading from `/var/run/tor/control.authcookie`). Unix socket
-connections (`/run/tor/control`) are preferred over TCP for security.
+The control port connection uses cookie authentication by default,
+reading the cookie from `/var/run/tor/control.authcookie`, and runs
+Tor's SAFECOOKIE exchange with it: the transport sends a random nonce,
+the control port must answer with a hash that proves it holds the
+cookie, and only then does the transport send its own hash. The cookie
+itself is never sent. A port that refuses the exchange or answers with
+the wrong hash fails authentication, and there is no fallback to
+sending the cookie, so a process standing in for Tor on the control
+address learns nothing it could replay to the real one. Password
+authentication sends the password in clear, and the daemon logs a
+warning when it does so over TCP to an address that is not loopback.
+Unix socket connections (`/run/tor/control`) are preferred over TCP for
+security.
 
 ### Configuration
 
@@ -796,9 +820,11 @@ launchd daemon. So when CoreBluetooth refuses the daemon, it listens on
 `fips-ble-agent --ble-agent` (a hard link to `fips`) in the login
 session: the agent owns the radio and proxies it to the daemon
 (`io_macos/agent*.rs`), carrying the radio commands, the bridge
-callbacks and the channel bytes as length-prefixed frames. The agent
-uses that fixed path, never the control socket's `/tmp` fallback, and
-serves it only when `getpeereid()` says root answered. The daemon
+callbacks and the channel bytes as length-prefixed frames. The daemon's
+path is fixed, never resolved with the control socket's `/tmp` fallback.
+The agent looks for that path by default, can be pointed elsewhere with
+`--ble-agent-socket`, never falls back to `/tmp`, and serves whatever path
+it uses only when `getpeereid()` says root answered. The daemon
 installs the agent connection into its slot as one more radio, so the
 transport above is unchanged; an agent that disconnects is a radio
 switched off, and an agent whose own radio goes down disconnects. One
@@ -867,11 +893,28 @@ local name, and it must ride the primary advertisement rather than the
 scan response, because a scan response arrives only after an active-scan
 round trip that drops asymmetrically across chipsets.
 
+On BlueZ a scan reports a device when BlueZ creates an object for it.
+A device BlueZ already holds an object for, from an earlier run of the
+daemon, produces only property changes, which the scanner does not
+receive, so after a restart the peer would go unseen. When scanning
+starts the transport therefore removes the cached device objects that
+hold nothing the user set: no pairing, trust or block, and no live
+connection. BlueZ creates each afresh from its next advertisement.
+A paired, trusted, blocked or connected device is left alone, since
+removing it would delete its keys and settings or drop its connection;
+BlueZ still reports it once when the scan starts.
+
 ### Connection Establishment
 
 A scan/probe loop dials discovered addresses, keeping the learned PSM
 per address beside a probe-cooldown book and falling back to the
-configured `DEFAULT_PSM` for a peer that advertises none.
+configured `psm` for a peer that advertises none.
+
+On BlueZ a dial uses the address type BlueZ recorded for the device:
+random if it saw the device at a random address, and public otherwise,
+including for a configured address BlueZ has never seen. A phone that
+advertises from a resolvable private address is therefore dialled as
+the random address it is.
 
 A peer with a verified link is identified by node address, not by link
 address. A link is verified once the node's FIPS session with that peer
@@ -897,6 +940,17 @@ one link per address. Any other second link is admitted beside the
 unverified one, because a claim that has not verified proves nothing,
 and the extra link leaves by eviction when the pool needs the slot. So
 address rotation and late redials cannot churn a verified link.
+
+Eviction is not the only way out for an unverified link. One on which
+no handshake has completed is closed once the handshake timeout
+(`node.rate_limit.handshake_timeout_secs`, 30 s by default) has passed
+since it was admitted or since the node last held a handshake or link
+on it. Without that, a radio that connects and never completes a
+handshake would keep its slot until a full pool evicted it, and where
+the adapter runs out of connections before the pool reaches
+`max_connections`, the pool never fills and nothing would evict it. A
+link on which a handshake once completed leaves only by eviction or
+link loss.
 
 Failing addresses back off by powers of two up to
 `MAX_PROBE_BACKOFF_SHIFT`, and the retry book is capped at
@@ -1094,9 +1148,13 @@ transitions through `Starting` to `Up` (operational). `stop()` moves to
 ## Interface Presence
 
 `Up` describes the *transport*, not the socket. An interface-bound transport
-(today: Ethernet) carries a second, orthogonal state — whether it is bound
-right now — and the two are independent: a transport is `Up` from the moment
-it starts, whether or not the interface it names exists.
+(an Ethernet transport, or a UDP instance that names an `interface`) carries a
+second, orthogonal state — whether it is bound right now — and the two are
+independent: a transport is `Up` from the moment it starts, whether or not the
+interface it names exists. Most of this section describes the Ethernet
+transport; [UDP Instances](#udp-instances) says where a bound UDP instance
+differs. The configuration steps for both are in the
+[binding how-to](../how-to/bind-transports-to-interfaces.md).
 
 ### The Gap This Closes
 
@@ -1173,8 +1231,16 @@ cost three things:
 
 The signal `IFF_RUNNING` carries is not lost: `show_transports` reports
 `interface.carrier` beside presence, so an operator can still tell a bound
-transport carrying nothing from a working one. It is reported rather than
-obeyed.
+transport carrying nothing from a working one. Carrier does not gate
+binding.
+
+A link holding more than one path does act on carrier (see
+[fips-multi-path-switchover.md](fips-multi-path-switchover.md)). When an
+interface-bound transport loses carrier, the peer is told of each of the
+link's paths on that transport, and those that are Live become Suspect.
+When carrier returns, the link's Dead paths on that transport can go back
+to Probing. A link of one path is left to the FMP heartbeat, and with
+multipath off no link holds more than one path.
 
 The probe is `getifaddrs` plus `ifa_flags` rather than an `SIOCGIFFLAGS`
 ioctl: it needs no socket, so the watcher can probe before any file
@@ -1290,20 +1356,21 @@ the same socket. The supervisor learns about presence
 not drive rebinding.
 
 Peer state gets no grace period, and needs none. A transport's detach edge
-withdraws every peer whose active link runs over it, on the same path the
-liveness reaper uses, so those peers and the routes through them are gone at
-the edge rather than up to `link_dead_timeout_secs` later — there is nothing
-left for a linger timer to bound. A send over an absent interface still
-returns `InterfaceUnavailable`, and a *half-built* link is still held on that
-error, because the binder is already working to bring the interface back and
-the initiator's resend has somewhere to land; an established peer is not held.
-The trade is deliberate: an absence shorter than the dead timeout that then
-recovers now costs a re-peer where it previously cost nothing, and that is
-accepted because black-holing is silent, poisons other nodes' routing and
-takes the full timeout to clear, where a re-peer is bounded, visible and
-self-healing. A recreated mesh interface comes back with the same MAC (it is
-derived from the phy), so the local address peers hold is unchanged across the
-rebind.
+reaches every link at once: the link's paths on that transport are discarded,
+a link with a proven path on another transport moves onto it, and a link left
+with none is removed as a link that goes dead is. Those peers and the routes
+through them are gone at the edge rather than up to `link_dead_timeout_secs`
+later — there is nothing left for a linger timer to bound. A send over an
+absent interface still returns `InterfaceUnavailable`, and a *half-built* link
+is still held on that error, because the binder is already working to bring
+the interface back and the initiator's resend has somewhere to land; an
+established peer is not held. The trade is deliberate: an absence shorter than
+the dead timeout that then recovers costs a link with no other path a re-peer,
+where a linger would have cost nothing, and that is accepted because
+black-holing is silent, poisons other nodes' routing and takes the full
+timeout to clear, where a re-peer is bounded, visible and self-healing. A
+recreated mesh interface comes back with the same MAC (it is derived from the
+phy), so the local address peers hold is unchanged across the rebind.
 
 ### Logging
 
@@ -1347,32 +1414,32 @@ recovery — holding health where it is until a binding lasts.
 
 ### Egress MTU
 
-`transport_mtu()` is the minimum across *bound* transports — `is_bound()`,
-not `is_operational()`, because an interface-bound transport is operational
-from the moment it starts whether or not it holds a socket. Filtering on the
-weaker predicate let a transport whose interface had never appeared set the
-whole node's IPv6 MTU from hardware that was not present.
+The node's egress MTU is the smallest MTU among the transports that hold a
+socket now. A transport whose interface is missing holds none and does not
+count, even though it reads `Up`: counting it would set the whole node's IPv6
+MTU from hardware that is not present.
 
-Since a transport can now bind long after start, that minimum moves at
-runtime, and every consumer has to read it live. `show_status`, the
-control-socket snapshot and the session-layer fragmentation check always did.
-The TUN reader and writer did not: they were handed a `u16` at spawn, so a
-narrow interface binding later never tightened the TCP MSS clamp and the node
-reported one effective MTU while clamping to another. The ceiling is now
-shared with those threads — an atomic beside the adapter's copy of the
-per-destination path MTU map, which they already read on the same packet —
-and recomputed on every change to the bound set.
+A transport can bind long after start and unbind at any time, so the minimum
+moves at runtime, and everything that depends on it reads the current value
+when it acts: `show_status` (`effective_ipv6_mtu`), the control-socket
+snapshot, the session layer's size check, and the IPv6 adapter's TCP MSS
+clamp. Every bind and unbind recomputes it and hands any new limit to the
+IPv6 adapter, whose TUN reader and writer clamp each TCP SYN by the latest
+limit and by what is known of the destination's path MTU. When the MSS
+ceiling changes, the node logs `Node egress MTU changed; TCP MSS ceiling
+updated for new connections` with the old and new ceilings.
 
-Both directions, for the same reason `Degraded` is a level rather than a
-latch: a narrow interface arriving must tighten the clamp or traffic
-egressing over it is clamped too loose, and that interface leaving must
-release it or unplugging a low-MTU adapter leaves the node over-clamped until
-it restarts. MSS is negotiated per connection at SYN time, so a change binds
-connections opened after it and leaves established ones alone.
+The minimum moves in both directions, for the same reason `Degraded` is a
+level rather than a latch: a narrow interface that binds tightens the clamp,
+or traffic leaving over it would be clamped too loose, and its departure
+releases it, or unplugging a low-MTU adapter would leave the node
+over-clamped until it restarted. MSS is negotiated per connection at SYN
+time, so a change applies to connections opened after it and leaves
+established ones alone.
 
 ### Observability
 
-`show_transports` carries an `interface` block per interface-bound transport:
+`show_transports` carries an `interface` block per Ethernet transport:
 netdev name, `presence` (`absent` / `binding` / `present`), `carrier`,
 `policy` (`required` / `optional`), `since_secs`, `binds` and
 `failed_attempts`. The two counters separate an interface that is flapping
@@ -1388,6 +1455,64 @@ therefore precisely the wrong answer in the one case someone is scanning that
 column for. Both render sites sort by ascending transport id — creation
 order, and so grouped by transport type — rather than by `HashMap` iteration
 order, which was arbitrary and differed on every daemon restart.
+
+### UDP Instances
+
+A UDP instance that names an `interface` is bound to it and runs the same
+machine in a smaller form. Its socket is opened on that interface, so the
+instance is one path: two instances bound to two NICs give a peer a path over
+each (see [fips-multi-path-switchover.md](fips-multi-path-switchover.md)). On
+Linux the socket is tied to the device in both directions. On macOS only its
+sends are, and datagrams to its port arrive from any interface. Other
+platforms have no such binding, and there an instance that names an
+interface fails to start rather than running unbound, which would quietly
+send the path over whichever interface the routing table chose.
+
+What it shares with the Ethernet transport:
+
+- An interface missing at start leaves the instance `Up` with no socket, and
+  it binds when the interface appears, found by the same link-event source
+  and one-second poll.
+- It detaches when the interface goes away, when the name comes back as a
+  new device (a new interface index), or when its receive loop ends, and
+  binds again as soon as the interface is there. The detach line names the
+  cause as `interface gone`, `interface replaced` or `socket died`.
+- Each edge drives node health, `Degraded` while the instance has no socket,
+  and every link's paths, as under [Health](#health).
+- A failed bind on a present interface fails the start; after start it is
+  retried on the 1 s → 30 s backoff and logged once.
+
+Where it differs:
+
+- **Presence is the interface existing**, not `IFF_UP`. A UDP socket bound
+  to a device that is down is still bound to it, so a down edge would only
+  cost a rebind. Carrier is not read, and a UDP path is not told of carrier
+  changes.
+- **No `optional`.** The key is refused on a UDP instance, and a bound
+  instance's missing interface always degrades health. Each edge is logged,
+  at `info` when the interface is missing at start and `warn` on a runtime
+  detach, with no ten-second `error` and no damping of bindings that keep
+  dying.
+- **No `interface` block** in `show_transports`. A bound instance shows
+  `local_addr` only while it holds a socket, and `state` reads `up`
+  throughout.
+- **On macOS presence rarely moves.** An interface such as `en0` stays
+  present when its network goes, so a lost path there is learned from sends
+  that fail and probes that go unanswered, not from a detach.
+- **Ports.** On Linux the device is part of a socket's identity, so bound
+  instances can share a port; an unbound instance on the same port conflicts
+  with them. On macOS each instance needs a port of its own.
+- **Choosing the instance.** A peer address names one as `udp/<instance>`
+  with a numeric `ip:port`. A bare `udp` takes the first-created instance
+  that holds a socket whose address family fits, bound or not. A peer first
+  found by mDNS is dialled the same way, whatever interface its advert
+  arrived on. Only for a peer already linked, and only with multipath on,
+  does an advert add a path candidate on the instance bound to the interface
+  it arrived on, or on the first-created instance of its address family when
+  none is bound there.
+
+The [binding how-to](../how-to/bind-transports-to-interfaces.md) has the
+configuration for both transports and how to check the result.
 
 ### What This Retires
 
@@ -1442,9 +1567,11 @@ traffic automatically routes through alternatives. A node with both UDP and
 Ethernet transports bridges between internet-connected and local-only
 networks transparently.
 
-Multiple links to the same peer over different transports are possible. FMP
-manages these independently — each link has its own Noise session, its own
-MTU, and its own liveness tracking.
+A node holds one link and one Noise session per peer, whichever transports
+reach it. With multipath on, that link can hold several paths, over one
+transport or several, and each path has its own liveness tracking and its
+own proven MTU (see
+[fips-multi-path-switchover.md](fips-multi-path-switchover.md)).
 
 ### Transport Quality and Path Selection
 

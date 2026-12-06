@@ -211,13 +211,26 @@ The auto-reconnect path:
 1. `check_link_heartbeats()` detects the dead peer and calls
    `remove_active_peer()`, tearing down the link and triggering tree/bloom
    reconvergence
-2. `schedule_reconnect()` checks whether the peer is in the auto-connect list
-   with `auto_reconnect: true` (the default)
-3. If eligible, the peer is fed into the retry system with unlimited retries
-   and exponential backoff (same base interval and max backoff as startup
-   retries, configured via `node.retry.*`)
-4. On each retry tick, a fresh Noise IK handshake is initiated toward the
-   peer's configured transport addresses
+2. The node checks whether the peer is in the auto-connect list with
+   `auto_reconnect: true` (the default); a peer with `auto_reconnect: false`
+   is not redialed after a link-dead removal
+3. If eligible, the peer is queued for a redial after the retry backoff
+   (the same base interval and cap as other retries, configured via
+   `node.retry.*`), with no limit on the number of retries; each failed dial
+   round doubles the backoff, up to the cap
+4. When the retry falls due, a fresh Noise IK handshake is initiated toward
+   the peer's configured transport addresses
+
+The same flag governs retries before a peer's first connection. A peer
+with `auto_reconnect: false` is given up after `node.retry.max_retries`
+failed retry rounds: one that never connects is dialed at start-up, retried
+up to `max_retries` times, then given up. A peer with `auto_reconnect: true`
+is retried without limit while `max_retries` is above `0`. With
+`max_retries: 0`, a failed dial schedules no retry for any peer, but a
+link-dead removal still redials a peer with `auto_reconnect: true`, and
+those redials do not back off: the peer is redialed about once per
+handshake timeout until it connects. See
+[`node.retry.*`](../reference/configuration.md#retry--backoff-noderetry).
 
 Auto-reconnect only applies to peers in the static peer list with
 `connect_policy: auto_connect`. Inbound-only peers (those not in the local
@@ -249,9 +262,12 @@ resend, at 31 s, is never sent. The next rekey waits a backoff of one tick,
 doubled for each rekey given up in a row (at most 120 s at the defaults),
 plus up to 15 s. A copy the transport fails to send counts as lost.
 
-With defaults, resends occur at 1s, 2s, 4s, 8s, 16s — all within the 30s
-handshake timeout. Under 19% per-attempt loss (10% bidirectional), the
-probability of all 6 attempts (initial + 5 resends) failing is ~0.005%.
+With defaults, the waits between copies are 1, 2, 4, 8 and 16 s, so resends
+go out at 1, 3, 7 and 15 s after the first copy. The fifth would fall at
+31 s, after the 30 s handshake timeout has ended the attempt, so it is never
+sent: an attempt sends 5 copies (the first and four resends). Under 19%
+per-attempt loss (10% bidirectional), the probability of all 5 failing is
+about 0.025%.
 
 Session-layer resends wrap the stored payload in a fresh SessionDatagram so
 routing adapts to topology changes between resends. Responder idempotency:
@@ -310,15 +326,14 @@ Each party in a link has two indices:
 - **our_index**: Chosen by us, included by the peer in packets sent to us
 - **their_index**: Chosen by them, included by us in packets sent to them
 
-The tuple `(transport_id, receiver_idx)` uniquely identifies a session.
+Our receiver index alone identifies an established session. Indices come
+from one node-wide allocator, so no two sessions on a node share an index,
+whatever their transports, and a frame finds its session whichever transport
+delivered it.
 
 ### Index Properties
 
 - **Random**: Cryptographically random to prevent guessing
-- **Unique per transport**: No two active sessions on the same transport share
-  an index
-- **Scoped to transport**: The same index value may appear on different
-  transports
 - **Rotated on rekey**: New indices allocated on rekey to prevent cross-session
   correlation by passive observers
 
@@ -326,11 +341,13 @@ The tuple `(transport_id, receiver_idx)` uniquely identifies a session.
 
 1. Read the 4-byte common prefix to determine the phase (established,
    handshake msg1, msg2)
-2. For established frames (phase 0x0): look up `(transport_id, receiver_idx)`
-   in the session table — O(1) hash lookup. Unknown indices are rejected
-   before any cryptographic operation.
+2. For established frames (phase 0x0): look up `receiver_idx` in the session
+   table — O(1) hash lookup. Unknown indices are rejected before any
+   cryptographic operation.
 3. For handshake msg2 (phase 0x2): look up by our sender index to match to a
-   pending outbound handshake
+   pending outbound handshake; a msg2 answering a new dial must arrive on the
+   transport its msg1 went out on, while a rekey msg2 is matched by the index
+   alone
 4. For handshake msg1 (phase 0x1): rate-limited processing, creates new state
 
 This approach follows WireGuard's design: source address is informational,
@@ -341,8 +358,9 @@ authenticity.
 
 When an encrypted packet successfully decrypts, the sender is the
 authenticated peer regardless of what transport address the packet arrived
-from. FMP updates the peer's current address to the packet's source address,
-and subsequent outbound packets use the updated address.
+from. While the peer's link holds only its original path (the path the link
+was set up on), FMP updates that path's address to the packet's source
+address, and subsequent outbound packets use the updated address.
 
 This allows peers to change transport addresses (e.g., host:port for UDP)
 without session interruption. The mechanism is:
@@ -350,7 +368,25 @@ without session interruption. The mechanism is:
 1. Packet arrives from a different address than expected
 2. Receiver index lookup finds the session
 3. AEAD decryption succeeds — the sender is cryptographically authenticated
+   — and the frame passes the replay check
 4. Peer's address is updated to the new source address
+
+The roam follows the source address only on the path's own transport. A
+frame that arrives on another transport is delivered, but moves nothing.
+Once a link holds more than one path, or its original path is gone, no
+ordinary frame (a heartbeat, a datagram and the like) moves an address.
+Only an authenticated path probe, or an ack matching one of the link's
+probes, can then move a path, and only to a new address on that path's own
+transport that no other path of the link holds; a path other than the
+original must also be allowed there by path policy. Which path carries the
+link's traffic is decided by path probing (see
+[fips-multi-path-switchover.md](fips-multi-path-switchover.md)).
+
+With multipath on, a path probe, ack or close message never moves the
+address of a link that holds only its original path, and an authenticated
+frame other than a path message, from a transport and address the link
+holds no path at and which the roam did not follow, makes that address a
+path candidate rather than moving the link to it.
 
 Roaming is most useful for UDP, where source addresses can change due to NAT
 rebinding or network changes. For connection-oriented transports, "roaming"
@@ -571,10 +607,20 @@ link's memory of the msg1s it answered or refused.
 
 ### Operator Visibility
 
-Successful cutover is reported at INFO level on the K-bit observation;
-intermediate steps (handshake start, msg1/msg2 exchange, drain-window
-fallback decrypts) log at DEBUG/TRACE. Failures (handshake error,
-drain-window expiry without cutover) log at WARN.
+The rekey's own steps log at DEBUG or TRACE: its start, the msg1/msg2
+exchange and resends, the cutover, a cycle abandoned (no answer after the
+last resend, or given up in a dual initiation), a msg2 that does not
+authenticate, a late or unknown msg2, and most refused msg1s. A peer restart
+detected during a rekey is logged at INFO.
+
+These log at WARN: a rekey msg1 the transport fails to send (a transient
+failure while the transport is between interfaces is DEBUG), a rekey msg2
+the transport refuses to send, no free session index to answer a rekey,
+any other msg2 processing failure, and the rekey machine ending the link.
+Configured rekey settings the node cannot use as given are warned once per
+process: a handshake timeout that does not fit the rekey timer, for which
+the default timers are used, and a rekey interval below its floor (the
+jitter plus the 30 s link age), which is raised to the floor.
 
 The end-to-end rekey at the session layer follows a parallel design;
 see [fips-session-layer.md](fips-session-layer.md).
@@ -703,7 +749,9 @@ an attacker sends invalid packets to elicit responses.
 | Link encryption (ChaCha20-Poly1305) | **Implemented** |
 | Index-based session dispatch | **Implemented** |
 | Replay protection (sliding window) | **Implemented** |
-| Roaming (address-follows-crypto) | **Implemented** |
+| Roaming (address-follows-crypto, one-path links) | **Implemented** |
+| Multipath switchover (several paths, on by default) | **Implemented** |
+| Multipath aggregation (one direction on several paths) | Not implemented |
 | Rate limiting (token bucket) | **Implemented** |
 | Disconnect with reason codes | **Implemented** |
 | Heartbeat liveness detection | **Implemented** |

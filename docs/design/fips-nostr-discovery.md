@@ -567,21 +567,29 @@ The runtime does two things concurrently:
 
 1. **Responder** (absent when browsing only). It registers a DNS-SD
    service with instance name `fips-<first-16-chars-of-npub>` and a TXT
-   record carrying the keys below. `mdns-sd`'s address auto-detection
-   appends every non-loopback interface address, with `127.0.0.1` seeded
-   so same-host peers and integration tests can still resolve the advert
-   (`crates/fips/src/mdns/mod.rs:179-212`).
+   record carrying the keys below. Only the address families the chosen
+   UDP socket receives are used: the runtime turns off mDNS on the
+   interfaces of a family the socket does not receive, since a peer
+   dialing an advertised address of that family would never be
+   answered. `mdns-sd`'s address auto-detection appends every
+   non-loopback interface address of those families, with a loopback
+   address seeded so same-host peers and integration tests can still
+   resolve the advert: `127.0.0.1` when the socket receives IPv4, and
+   `::1` when it does not (`LanRendezvous::register` in
+   `crates/fips/src/mdns/mod.rs`).
 2. **Browser.** A background pump receives `ServiceResolved` events for
    the same service type. For each resolved advert it extracts the
    `npub` and `scope` TXT values, drops adverts that echo the node's own
    npub, drops cross-scope adverts (see scope filtering), drops records
    without an `npub`, and surfaces one `LanDiscoveredPeer` per routable
-   interface address (`crates/fips/src/mdns/mod.rs:230-297`). IPv6
+   interface address (`check_advert` and the event pump in
+   `LanRendezvous::launch`, `crates/fips/src/mdns/mod.rs`). IPv6
    unicast link-local addresses without an interface scope id are
    skipped, since they cannot be dialed unambiguously
-   (`crates/fips/src/mdns/mod.rs:357-370`).
+   (`socket_addr_from_scoped_ip`).
 
-The TXT record carries three keys (`crates/fips/src/mdns/mod.rs:48-55`):
+The TXT record carries three keys (the `TXT_KEY_*` constants in
+`crates/fips/src/mdns/mod.rs`):
 
 | TXT key | Contents |
 | --- | --- |
@@ -590,11 +598,12 @@ The TXT record carries three keys (`crates/fips/src/mdns/mod.rs:48-55`):
 | `v` | FIPS protocol version (the same `PROTOCOL_VERSION` used by the Nostr advert) |
 
 Once per node tick, the node drains browser events and acts on them in
-`poll_lan_rendezvous()` (`crates/fips/src/node/lifecycle/mod.rs:1131`, called from
-`crates/fips/src/node/dataplane/rx_loop.rs:444`). For each discovered peer it finds
-a UDP transport whose family matches the peer address, parses the
-`npub` into a `PeerIdentity`, skips peers it is already connected to or
-currently connecting to, and otherwise initiates a connection.
+`poll_lan_rendezvous()` (in `crates/fips/src/node/lifecycle/mod.rs`, called
+from the node's tick in `crates/fips/src/node/dataplane/rx_loop.rs`). For
+each discovered peer it finds a UDP transport whose family matches the peer
+address, parses the `npub` into a `PeerIdentity`, skips peers it is already
+connected to or currently connecting to, and otherwise initiates a
+connection.
 
 ### Handshake: Noise IK
 
