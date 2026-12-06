@@ -35,8 +35,9 @@ pub struct RetryState {
     /// The peer config to use for initiating retries.
     pub peer_config: PeerConfig,
 
-    /// Number of failed dial rounds counted so far. A round dials all of the
-    /// peer's addresses and counts once, however many legs it had.
+    /// Number of failed dial rounds counted so far. A round dials up to four
+    /// of the peer's addresses together and counts once, however many legs
+    /// it had.
     pub retry_count: u32,
 
     /// When the next retry should be attempted; `None` means it is due now.

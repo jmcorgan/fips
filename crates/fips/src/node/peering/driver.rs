@@ -4,7 +4,7 @@
 //! [`super::reconcile::PeeringReconciler`]: they snapshot the live dataplane
 //! maps into the reconciler's plain-data inputs, invoke the pure core, and
 //! perform the dial / advert-refetch I/O each [`PeeringAction`] names. They also
-//! host the two gate-guarded reflex wrappers every peer-loss call site routes
+//! host the three gate-guarded reflex wrappers every peer-loss call site routes
 //! through, so drain suppression and the connected-guard live in one place.
 //!
 //! The `Policy` / `Observed` / `Budget` builders these methods consume live in
@@ -61,9 +61,9 @@ impl Node {
     /// Feed one failed dial round of `node_addr` to the reconciler's
     /// `on_handshake_timeout` reflex.
     ///
-    /// A dial round dials all of a peer's addresses together, and each leg
-    /// that fails reports here, so a failure is counted only when it ends the
-    /// round: when no other outbound leg or pending connect toward the peer is
+    /// A dial round dials up to `MAX_PARALLEL_PATH_CANDIDATES_PER_PEER` (4)
+    /// of a peer's addresses together, and each leg that fails reports here,
+    /// so a failure is counted only when it ends the round: when no other outbound leg or pending connect toward the peer is
     /// still in flight. `ending` is the failed leg's own link while it is still
     /// registered, so it does not hold its own round open. The retry count and
     /// backoff therefore advance once per round, however many addresses the

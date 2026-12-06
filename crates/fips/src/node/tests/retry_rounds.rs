@@ -1,11 +1,11 @@
 //! Retries of a configured peer are counted per dial round, not per address.
 //!
-//! A dial round dials all of a peer's addresses together, so a peer with
-//! several addresses that never answers has several handshake legs in flight,
-//! and each one times out on its own. The round counts as one failed attempt
-//! however many legs it had: `node.retry.max_retries` bounds the rounds of a
-//! peer with `auto_reconnect: false`, and the backoff of every peer advances
-//! once per round.
+//! A dial round dials up to four of a peer's addresses together, so a peer
+//! with several addresses that never answers has several handshake legs in
+//! flight, and each one times out on its own. The round counts as one failed
+//! attempt however many legs it had: `node.retry.max_retries` bounds the
+//! rounds of a peer with `auto_reconnect: false`, and the backoff of every
+//! peer advances once per round.
 //!
 //! Each test runs a node with a real UDP transport on loopback and a
 //! configured peer whose addresses are bound UDP sockets that never answer.

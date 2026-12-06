@@ -662,14 +662,14 @@ mod tests {
     fn socket_error_is_consumed_so_poll_does_not_spin() {
         let closed_peer = UdpSocket::bind("127.0.0.1:0").expect("bind closed peer");
         let peer_addr = closed_peer.local_addr().expect("closed peer local_addr");
-        drop(closed_peer);
-
+        // Bind before closing the peer, so the kernel cannot hand this socket
+        // the port just freed and leave it connected to itself.
         let socket = UdpSocket::bind("127.0.0.1:0").expect("bind connected socket");
+        drop(closed_peer);
         socket.connect(peer_addr).expect("connect to closed peer");
         socket
             .set_nonblocking(true)
             .expect("set connected socket nonblocking");
-        socket.send(&[0xA5]).expect("send to closed peer");
 
         let fd = socket.as_raw_fd();
         let mut pfd = libc::pollfd {
@@ -677,8 +677,20 @@ mod tests {
             events: libc::POLLIN,
             revents: 0,
         };
+        // Send on every round, not once. Libtest runs tests as threads of one
+        // process, and a sibling test that runs a program forks a child holding
+        // a copy of every open descriptor until it execs; while a child holds
+        // the dropped peer's port, a datagram to it draws no ICMP port
+        // unreachable, so a single send can leave the socket with no error.
         let mut saw_error = false;
         for _ in 0..100 {
+            match socket.send(&[0xA5]) {
+                Ok(_) => {}
+                // The send took the error an earlier round's datagram left
+                // after that round's poll gave up; this round draws another.
+                Err(e) if e.raw_os_error() == Some(libc::ECONNREFUSED) => continue,
+                Err(e) => panic!("send to closed peer: {e}"),
+            }
             pfd.revents = 0;
             let r = unsafe { libc::poll(&mut pfd, 1, 10) };
             assert!(r >= 0, "poll failed: {}", io::Error::last_os_error());
