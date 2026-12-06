@@ -1,15 +1,23 @@
 name: Crate
 
-# Checks on every maint push and every v* tag that fips-mesh would
-# publish to crates.io as fips-mesh (testing/check-crate.sh), and publishes it
-# at a release tag. A pre-release tag (v0.5.3-rc1) is checked, not published.
+# Checks on every maint and master push and every v* tag that the workspace's
+# crates would publish to crates.io (testing/check-crate.sh), and publishes
+# them at a release tag. Two crates publish together at one version: fips-core,
+# the protocol core, and fips-mesh, which requires exactly that version of it.
+# A pre-release tag (v0.6.0-rc1) is checked, not published.
 #
-# Only maint, for now: on master and next fips-mesh depends on the
-# unpublished fips-core by path, which crates.io refuses, so the check would
-# fail there until fips-core is published too.
+# master is checked now that both crates publish together. next is not
+# triggered: it carries its own dev version and is never released from.
+# maint keeps its own single-crate copy of this file and of check-crate.sh
+# until it carries fips-core.
+#
+# Not exercised until the first real release tag: the upload order (cargo
+# uploads fips-core, waits for it to appear in the index, then uploads
+# fips-mesh), the trusted publisher covering both crates, and the re-run path
+# that leaves out a crate already published.
 on:
   push:
-    branches: [maint]
+    branches: [maint, master]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -39,10 +47,10 @@ jobs:
           cache: false
           rustflags: ''
 
-      - name: Check the crate would publish
+      - name: Check the crates would publish
         run: bash testing/check-crate.sh
 
-      - name: Upload the packaged crate
+      - name: Upload the packaged crates
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: crate
@@ -62,8 +70,9 @@ jobs:
     runs-on: ubuntu-latest
     # The crates-io environment requires the maintainer's approval, so a tag
     # push waits for it before uploading. crates.io trusts this repository,
-    # this workflow file and this environment name together; a change to any
-    # of the three must be matched in the crate's trusted publishing settings.
+    # this workflow file and this environment name together, for each crate
+    # separately; a change to any of the three must be matched in both crates'
+    # trusted publishing settings.
     environment: crates-io
     # id-token lets the job request the OIDC token that crates.io exchanges for
     # a short-lived publish token. Job-level permissions replace the workflow's,
@@ -83,11 +92,46 @@ jobs:
           cache: false
           rustflags: ''
 
+      # A re-run of a tag run that failed after fips-core went up must finish
+      # the job rather than fail on "already exists": leave out each crate
+      # whose version crates.io already has, and skip the upload when both
+      # are there. Any answer but found (200) or not found (404) fails the job
+      # rather than guessing.
+      - name: Find the crates still to publish
+        id: pending
+        run: |
+          set -euo pipefail
+          meta=$(cargo metadata --locked --no-deps --format-version 1)
+          exclude=""
+          left=0
+          for crate in fips-core fips-mesh; do
+            version=$(jq -r --arg n "$crate" '.packages[] | select(.name == $n) | .version' <<<"$meta")
+            [ -n "$version" ] || { echo "no package $crate in the workspace" >&2; exit 1; }
+            code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -A "fips-crate-publish (https://github.com/jmcorgan/fips)" \
+              "https://crates.io/api/v1/crates/$crate/$version")
+            case "$code" in
+              200) echo "$crate $version is already on crates.io"; exclude="$exclude --exclude $crate" ;;
+              404) echo "$crate $version is to be published"; left=$((left + 1)) ;;
+              *) echo "crates.io answered $code for $crate $version" >&2; exit 1 ;;
+            esac
+          done
+          echo "exclude=$exclude" >>"$GITHUB_OUTPUT"
+          if [ "$left" -eq 0 ]; then echo "skip=true" >>"$GITHUB_OUTPUT"; else echo "skip=false" >>"$GITHUB_OUTPUT"; fi
+
       - name: Get a crates.io publish token
+        if: steps.pending.outputs.skip != 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
 
+      # The command the check job dry-runs. cargo packages both crates, uploads
+      # fips-core first, waits for it to appear in the index, then uploads
+      # fips-mesh.
       - name: Publish
+        if: steps.pending.outputs.skip != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked -p fips-mesh
+          EXCLUDE: ${{ steps.pending.outputs.exclude }}
+        # EXCLUDE is unquoted on purpose: it is zero or more `--exclude <crate>`
+        # pairs, built above from the fixed crate list.
+        run: cargo publish --workspace --locked $EXCLUDE

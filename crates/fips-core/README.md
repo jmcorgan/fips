@@ -419,6 +419,13 @@ both. The first published version is 0.6.0; versions of `fips-core`
 below 0.6.0 on crates.io are an unrelated library from another code
 base.
 
+`testing/check-crate.sh` checks both crates before publication: their
+metadata, the exact pin, that `test-hooks` is not reachable from
+fips-mesh's normal dependency or its default features, a dry-run
+publish of the workspace, and the unit tests from each unpacked
+`.crate`. `.github/workflows/crate.yml` runs it and publishes both
+crates at a release tag.
+
 ## Files at this level
 
 - `Cargo.toml`: the crate's manifest. Its `include` list decides what the

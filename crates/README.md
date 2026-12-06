@@ -43,3 +43,7 @@ the repository covers them all, and a crate added here needs no edit there.
   without an edit to the scans.
 - Any crate fips-mesh depends on must be publishable on crates.io before
   fips-mesh is published.
+- A crate that is published goes into the `CRATES` list in
+  `testing/check-crate.sh`, in publication order; that script fails when
+  the workspace's publishable members and its list differ. A crate that is
+  not published sets `publish = false`.

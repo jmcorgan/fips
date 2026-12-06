@@ -362,7 +362,7 @@ The rest are run by the package builds, by other workflows, or by hand:
 | --- | --- | --- |
 | `build-core-baremetal.sh` | Builds `fips-core` for `thumbv7em-none-eabihf` and `riscv32imac-unknown-none-elf`, where any dependency that links std fails. | GitHub's `core-baremetal` job; local CI's build stage as `core-baremetal` |
 | `check-members.sh` | Builds each workspace member on its own (`cargo check -p <member>`, the list read from `cargo metadata`), so a member that relies on another's features, such as an inherited shared dependency without `default-features = true`, fails. | GitHub's `clippy` job; local CI's build stage as `member-check` |
-| `check-crate.sh` | The fips-mesh crate would publish to crates.io as `fips-mesh`: metadata limits, a dry-run publish, the size limit and the unit tests from the unpacked crate. | `crate.yml` |
+| `check-crate.sh` | `fips-core` and `fips-mesh` would publish to crates.io together: the publishable members are exactly those two, fips-mesh requires fips-core's exact version, metadata limits, `test-hooks` unreachable from a dependent, a dry-run publish of the workspace, the size limit and each crate's unit tests from its unpacked `.crate`. | `crate.yml` |
 | `check-deb-depends.sh` | A `.deb`'s Depends match what `dpkg-shlibdeps` derives from its binaries, and its Recommends match `[package.metadata.deb]` in `crates/fips/Cargo.toml`. | `packaging/debian/build-deb-container.sh` |
 | `check-deb-revision.sh` | Every binary in a `.deb` carries the commit and dirty flag of the tree it was packaged from. | `packaging/debian/build-in-container.sh` |
 | `check-rpm-floor.sh` | An RPM records no glibc requirement above the floor. | `packaging/rpm/build-rpm-container.sh` |
