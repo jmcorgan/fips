@@ -116,6 +116,14 @@ impl Node {
     /// is retried under its new `auto_reconnect`: without limit when true, up
     /// to `node.retry.max_retries` when false.
     ///
+    /// With multipath on (`node.path.enabled`), every linked peer's configured
+    /// addresses, and the direct endpoints of its cached Nostr advert, are
+    /// also offered to its link as path candidates; `nat` and a UDP or TCP
+    /// address written as a host name are not. An address the new list drops
+    /// is no longer offered from the configuration: it stays a candidate if
+    /// another source still lists it or it is held back, and a path already
+    /// running on it is not closed.
+    ///
     /// Peer aliases follow the new list: `.fips` names, display names and
     /// peer ACL entries written as an alias are rebuilt from it, with the
     /// hosts file still taking precedence. Rebuilding the ACL re-reads the
@@ -1989,11 +1997,13 @@ impl Node {
         }
 
         // Execute each SpawnChild in order, reporting the outcome back so the
-        // FSM's up-set tracks what actually came up. Optional failures are
-        // warn/debug-and-continue (today's behavior); start still reaches
-        // Running. Two driver seams are woven in at their current positions:
-        // the post-transport-loop "Transports initialized" info!, and the
-        // peer-connect that today sits after mDNS and before TUN.
+        // FSM's up-set tracks what actually came up. A child that fails to
+        // start is logged and reported as `SubstrateFailed`, and start-up
+        // continues with the next child. The machine then resolves health:
+        // `Failed` if no transport came up, `Degraded` if at least one did
+        // but some child failed or is absent. Two driver seams are woven in:
+        // the "Transports initialized" info! after the last transport, and
+        // the peer-connect after mDNS and before TUN.
         let mut transports_info_emitted = false;
         let mut peer_connect_done = false;
         for action in actions {
