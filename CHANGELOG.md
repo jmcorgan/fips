@@ -9,14 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-#### Peer and link state
-
-- The `owd_trend` a node reports in its MMP receiver reports, and shows in
-  its link and session metrics, is now the one-way delay trend in µs per
-  second: zero for a steady path at any send rate. Before, it followed the
-  sender's frame spacing rather than the delay, and saturated when frames
-  were about two seconds apart. No node acts on the value.
-
 #### Identity and config
 
 - `node.bloom.update_debounce_ms` below 500 now runs as 500, and
@@ -26,9 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as configured: a debounce under 500 ms could send a peer two filter
   updates closer together than the protocol allows, a cap under 0.20
   discarded conformant peers' filters, and a cap of 1.0 or more turned the
-  filter-poisoning check off. A config that still pins the cap at `0.05` or
-  `0.10`, as earlier release notes suggested for rolling upgrades, now runs
-  at `0.20`.
+  filter-poisoning check off. A config that still pins the cap at `0.10`,
+  as the v0.4.1 release notes suggested during a rolling upgrade, or at
+  `0.05`, the default before v0.4.0, now runs at `0.20`.
 - An empty `node.lookup.attempt_timeouts_secs` now runs as the default
   `[3, 3, 3, 6]`, and a list longer than 255 entries runs its first 255,
   each with a warning at startup. Before, an empty list made nearly every
@@ -42,16 +34,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   started with a native API that refused every client connect and dropped
   every arrival.
 
+#### FreeBSD
+
+- A package upgrade no longer stops the daemon. The running daemon keeps the
+  replaced binary, and the package prints a message saying to run
+  `service fips restart` (and `service fips_dns restart` if it is used).
+  Before, every upgrade left the node with no daemon and without its `.fips`
+  resolver drop-in, because `pkg` ended the daemon the new package started.
+  An upgrade from 0.5.3 still runs 0.5.3's pre-deinstall, which stops the
+  daemon, so it still needs `service fips restart`.
+
+#### Transports
+
+- The UDP transport's default `mtu` is now 1357 bytes, up from 1280, the
+  smallest that carries a 1280-byte IPv6 packet. At the old default, IPv6
+  packets of 1204 to 1280 bytes other than TCP were dropped, and the
+  sending host kept resending them at the same size. A node using the
+  default now needs an underlay path that carries 1385-byte IPv4 packets,
+  or 1405-byte IPv6 packets; on a narrower path set `transports.udp.mtu`
+  to fit. The node now warns at start-up when its transports cannot carry
+  a 1280-byte IPv6 packet, naming the `mtu` needed. On a path narrower
+  than that, IPv6 packets of up to 1280 bytes are now split into IPv6
+  fragments rather than dropped (see TUN under Fixed).
+
+#### Peer and link state
+
+- The `owd_trend` a node reports in its MMP receiver reports, and shows in
+  its link and session metrics, is now the one-way delay trend in µs per
+  second: zero for a steady path at any send rate. Before, it followed the
+  sender's frame spacing rather than the delay, and saturated when frames
+  were about two seconds apart. No node acts on the value.
+
 #### Routing and discovery
 
-- A node sends a peer its outgoing bloom filter whatever its false-positive
-  rate, as 0.5.3 did, and the receiver's `node.bloom.max_inbound_fpr` alone
-  decides whether the filter is kept. The node no longer logs a warning
-  when its own outgoing filter is above its cap. Earlier 0.5.4 development
-  builds held a filter above 0.20 instead, so a peer whose cap was set
-  above 0.20 stopped receiving their reachability changes; that hold is
-  removed, with the `held_over_cap` key they added under `stats` in
-  `fipsctl show bloom` and the control socket's `show_bloom` response.
+- A node no longer logs a warning when the bloom filter it sends a peer is
+  above its own `node.bloom.max_inbound_fpr`. The receiver's cap alone
+  decides whether a filter is kept, as before.
 - The coordinate hint refusal reasons in the debug log are now
   `foreign-root` and `over-hint-budget`, like every other log reason, in
   place of `foreign root` and `over link peer's hint budget`.
@@ -65,26 +83,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `forward_min_interval_secs`. Only the originating node needs the new
   default.
 
-#### Transports
+#### Library
 
-- The UDP transport's default `mtu` is now 1357 bytes, up from 1280, the
-  smallest that carries a 1280-byte IPv6 packet. At the old default, IPv6
-  packets of 1204 to 1280 bytes other than TCP were dropped, and the
-  sending host kept resending them at the same size. A node using the
-  default now needs an underlay path that carries 1385-byte IPv4 packets,
-  or 1405-byte IPv6 packets; on a narrower path set `transports.udp.mtu`
-  to fit. The node now warns at start-up when its transports cannot carry
-  a 1280-byte IPv6 packet, naming the `mtu` needed.
-
-#### FreeBSD
-
-- A package upgrade no longer stops the daemon. The running daemon keeps the
-  replaced binary, and the package prints a message saying to run
-  `service fips restart` (and `service fips_dns restart` if it is used).
-  Before, every upgrade left the node with no daemon and without its `.fips`
-  resolver drop-in, because `pkg` ended the daemon the new package started.
-  An upgrade from 0.5.3 still runs 0.5.3's pre-deinstall, which stops the
-  daemon, so it still needs `service fips restart`.
+- Some public items of the `fips-mesh` library changed in ways that stop a
+  crate using them from building, though Cargo treats 0.5.3 to 0.5.4 as a
+  compatible update. `IdentityError` gains `NonCanonicalNpub`, returned by
+  `decode_npub` for an npub that is not in its NIP-19 form.
+  `DropReason` and `DropCause` in `fips::native` gain `PeerShare`, and
+  `OverlayTransportKind` in `fips::nostr` gains `Unknown`; none of these
+  enums is `#[non_exhaustive]`, so an exhaustive match needs a new arm.
+  `BloomState::next_sequence` now takes the peer's `NodeAddr` and a floor.
+  On Linux, `fips::gateway::nat::NatManager::new` takes the daemon's TUN
+  interface name between the LAN interface and the pool, and
+  `fips::gateway::dns::run_dns_resolver` and `fips::gateway::dns::serve`
+  take it as a new last parameter, `mesh_if: String`.
+  `EthernetStats` and `EthernetStatsSnapshot` gain the public field
+  `group_drops`, `BleConnection` gains `held_from` and `proven`, and on
+  Linux the `MappingCreated` variant of `fips::gateway::pool::PoolEvent`
+  gains `ready`, so code that builds one of these with a literal, or
+  destructures it without `..`, needs the new fields.
 
 ### Deprecated
 
@@ -98,78 +115,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-#### Linux packages
+#### Identity and config
 
-- `fips-dns-setup` no longer waits for `fips0`, so on a host whose TUN has
-  another name it no longer times out, and upgrading such a host no longer
-  leaves the package half-configured with apt exiting 100. Its per-link
-  `resolvectl` backend is removed: it could be reached only if
-  systemd-resolved started during the script's run, and then pointed
-  resolved at an address the daemon does not listen on.
-- An upgrade or reinstall no longer re-enables a `fips-dns.service` the
-  operator disabled. `fips-dns` is enabled on first install, and on an
-  install after a remove only if it was enabled when it was removed.
-
-#### Package builds
-
-- The macOS, FreeBSD and tarball package scripts take the binaries from
-  cargo's target directory, honouring `CARGO_TARGET_DIR` and
-  `build.target-dir`. Before, they copied from `target/release`, so a moved
-  target directory packaged stale binaries or failed.
-
-#### Windows
-
-- `fips --install-service`, and so `install-service.ps1`, now repoints an
-  existing `fips` service registration at the installed `fips.exe` with
-  `--service`, keeping its start type and account, and says "updated".
-  Before, a service registered from another folder kept starting that
-  folder's `fips.exe` after an install. The service commands it, the script
-  and the ZIP README print are now `sc.exe`: in PowerShell a bare `sc` is the
-  Set-Content alias.
-- A Nostr NAT traversal no longer gives up within milliseconds when one of
-  its punch targets answers with an ICMP port-unreachable. The punch attempt
-  keeps listening through a failed receive until it adopts an address or
-  its timeout passes, and the traversal socket no longer reports a
-  port-unreachable as a failed receive. A STUN server whose port is closed
-  is now waited out for its timeout before the next one is tried, as on
-  other platforms.
-
-#### OpenWrt
-
-- `.apk` packages are now uploaded to Blossom and announced on Nostr relays
-  on a release, as `.ipk` packages already were. Every upload had been
-  refused for its content type, without failing the release run. A failed
-  upload now raises a warning in the run.
-- `fips-gateway` waits up to 30 seconds for the daemon's TUN before it
-  starts, so its first start after a package upgrade no longer fails and
-  leaves the gateway down until procd restarts it.
-- Starting `fips-gateway` no longer replaces an IPv6 address set on the LAN
-  (`network.lan.ip6addr`); the gateway's prefix is added only to a LAN with
-  none. Stopping it puts back the LAN's `ra_default` as it was, instead of
-  deleting it. The pool route and its router advertisement follow
-  `gateway.lan_interface`, including a VLAN device such as `br-lan.3`,
-  instead of always using `br-lan` and `lan`.
-- An opkg upgrade from this release no longer fails when
-  `/tmp/fips-prerm-upgrade` cannot be written. The package's pre-removal
-  script kept its upgrade marker there, where any local account could occupy
-  the name, and when the write failed the script exited before stopping the
-  services, so opkg refused the upgrade. The marker now lives in `/var/run`,
-  and a failed write no longer ends the script. For the `.apk` package the
-  fix covers upgrades to this release and later, because apk runs the
-  incoming package's pre-upgrade script. An opkg upgrade from 0.5.2 or 0.5.3
-  still runs the old script: if it fails with
-  `prerm script for package "fips" failed`, run
-  `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root
-  and try again. A downgrade from this release to 0.5.3 or earlier
-  re-enables the gateway service.
-- Turning `fips-gateway` off with `stop` and then `disable` straight after
-  it, as on one command line, now deletes the gateway's LAN address
-  (`network.lan.ip6addr`), and so does removing the package. Before,
-  `disable` found the gateway still exiting, kept the address, and no later
-  stop came to delete it. On OpenWrt 23.05 and 24.10 the address usually
-  stayed. A `disable` straight after a `stop` now waits up to 10 seconds for
-  the gateway to exit. A router an older package left the address on still
-  needs it deleted by hand.
+- A start that changes the node's identity now says so in its log, naming
+  the old npub as `previous_npub` and the new one as `npub`. An ephemeral
+  start that moves `fips.key` aside to `fips.key.unused` warns "Node identity
+  changed" and names the npub that key holds. A persistent start that finds
+  no key file and generates one while `fips.key.unused` is present warns the
+  same way, names that key's npub and says how to return to it, including
+  when the new key cannot be saved and the node falls back to an ephemeral
+  identity. When only `fips.pub` names another npub, the start logs it at
+  info instead, since every ephemeral start writes `fips.pub` and switching
+  an ephemeral node to persistent always finds one. Before, the only sign was
+  a new npub turning up at the node's peers, where ACL rejections and hosts
+  entries that no longer resolved read as an attack or a network fault.
+  Anything in `fips.pub` that is not an npub is logged as "unreadable", so
+  an nsec put there by mistake does not reach the log. (#187,
+  [@Origami74](https://github.com/Origami74))
+- A node now takes a peer's npub in any letter case, and only in its NIP-19
+  form. A `.fips` name whose npub is in mixed case, as a resolver that
+  randomizes query-name case sends it, now resolves instead of getting
+  NXDOMAIN. A peer configured by its npub in upper case is now reached
+  through Nostr rendezvous, and open discovery recognizes it as configured
+  instead of queueing it as an unknown peer. An npub with a bech32m checksum
+  or non-zero padding bits used to name the same key; it is now refused
+  everywhere a node or `fipsctl` reads an npub.
 
 #### Gateway
 
@@ -194,9 +164,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only an answer to its own query from the configured upstream. A stray
   datagram reaching it while the resolver was down let the gateway start
   instead of exiting to be restarted.
-- On a non-loopback `gateway.dns.listen`, the gateway no longer sends the
-  reply to a LAN query with a forged mesh (`fd00::/8`) source into the mesh.
-  LAN clients with ULA addresses are still answered.
 - `fips-gateway` warns at start, naming the forward, when a
   `gateway.port_forwards[]` target is routed out of the daemon's TUN rather
   than a LAN interface. Such a forward loaded and was logged as applied, but
@@ -227,6 +194,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names of a large burst beyond the first 30 or so get `SERVFAIL`, and a
   repeat query answers once their entries are in.
 
+#### Linux packages
+
+- `fips-dns-setup` no longer waits for `fips0`, so on a host whose TUN has
+  another name it no longer times out, and upgrading such a host no longer
+  leaves the package half-configured with apt exiting 100. Its per-link
+  `resolvectl` backend is removed: it could be reached only if
+  systemd-resolved started during the script's run, and then pointed
+  resolved at an address the daemon does not listen on.
+- An upgrade or reinstall no longer re-enables a `fips-dns.service` the
+  operator disabled. `fips-dns` is enabled on first install, and on an
+  install after a remove only if it was enabled when it was removed.
+
+#### Package builds
+
+- The macOS, FreeBSD and tarball package scripts take the binaries from
+  cargo's target directory, honoring `CARGO_TARGET_DIR` and
+  `build.target-dir`. Before, they copied from `target/release`, so a moved
+  target directory packaged stale binaries or failed.
+- Building the AUR package no longer fails in `check()` on a kernel built
+  with `HZ=300`, Arch's default. A native API unit test expected a 1.5 s
+  socket timeout to read back exactly, and such a kernel rounds it to
+  1.503 s. (#197, [@Origami74](https://github.com/Origami74))
+
+#### OpenWrt
+
+- `.apk` packages are now uploaded to Blossom and announced on Nostr relays
+  on a release, as `.ipk` packages already were. Every upload had been
+  refused for its content type, without failing the release run.
+- `fips-gateway` waits up to 30 seconds for the daemon's TUN before it
+  starts, so its first start after a package upgrade no longer fails and
+  leaves the gateway down until procd restarts it.
+- Starting `fips-gateway` no longer replaces an IPv6 address set on the LAN
+  (`network.lan.ip6addr`); the gateway's prefix is added only to a LAN with
+  none. Stopping it puts back the LAN's `ra_default` as it was, instead of
+  deleting it. The pool route and its router advertisement follow
+  `gateway.lan_interface`, including a VLAN device such as `br-lan.3`,
+  instead of always using `br-lan` and `lan`.
+- Turning `fips-gateway` off with `stop` and then `disable` straight after
+  it, as on one command line, now deletes the gateway's LAN address
+  (`network.lan.ip6addr`), and so does removing the package. Before,
+  `disable` found the gateway still exiting, kept the address, and no later
+  stop came to delete it. On OpenWrt 23.05 and 24.10 the address usually
+  stayed. A `disable` straight after a `stop` now waits up to 10 seconds for
+  the gateway to exit. A router an older package left the address on still
+  needs it deleted by hand.
+
+#### Windows
+
+- `fips --install-service`, and so `install-service.ps1`, now repoints an
+  existing `fips` service registration at the installed `fips.exe` with
+  `--service`, keeping its start type and account, and says "updated".
+  Before, a service registered from another folder kept starting that
+  folder's `fips.exe` after an install. The service commands it, the script
+  and the ZIP README print are now `sc.exe`: in PowerShell a bare `sc` is the
+  Set-Content alias.
+- A Nostr NAT traversal no longer gives up within milliseconds when one of
+  its punch targets answers with an ICMP port-unreachable. The punch attempt
+  keeps listening through a failed receive until it adopts an address or
+  its timeout passes, and the traversal socket no longer reports a
+  port-unreachable as a failed receive. A STUN server whose port is closed
+  is now waited out for its timeout before the next one is tried, as on
+  other platforms.
+
 #### Peer and link state
 
 - At `max_peers`, a msg1 from a node this node is itself dialing is dropped,
@@ -245,16 +275,162 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The smoothed ETX and its trend move once per receiver report, as their
   smoothing factors intend. Before, each report moved them twice. Routing
   uses the unsmoothed ETX and is unaffected.
+- A configured peer with `auto_reconnect: false` that never connects is now
+  given up after `node.retry.max_retries` retry rounds. Before, it was
+  redialed every `node.retry.max_backoff_secs` for as long as the node ran,
+  because `max_retries` never applied to a configured peer. Retries and
+  their backoff now advance once per dial round, however many addresses the
+  peer has, so a peer with several addresses backs off at the same pace as
+  one with a single address. A peer-list update that changes a peer's
+  `auto_reconnect` while a retry is pending applies to that retry. A peer
+  with `auto_reconnect: true`, the default, is still retried without limit.
+  With `max_retries: 0` a failed dial schedules no retry for any peer, while
+  a peer with `auto_reconnect: true` removed as link-dead is still redialed,
+  without backoff. (#212, reported by
+  [@btcforplebs](https://github.com/btcforplebs))
+
+#### Transports
+
+- A UDP peer configured by hostname is now dialed at the first address the
+  resolver returns in the transport socket's own address family, and at the
+  resolver's first answer only when none is in that family. Before, the
+  transport always took the first answer. On a DNS64/NAT64 network, such as
+  an IPv6-only mobile carrier, a name with only an A record resolves with a
+  synthesized AAAA first, so a transport bound to `0.0.0.0` failed every
+  send to that peer with "Address family not supported by protocol" and
+  never linked. The IPv4 address is then reached through the platform's
+  464XLAT (CLAT on Android), which is how the fix was confirmed on such a
+  carrier. On an IPv6-only network without one an IPv4 socket still cannot
+  reach the peer, and the transport has to be bound to `[::]` to link. A send
+  from an IPv4 socket to an IPv6 address is now refused with an error that
+  names both families and the bind address. (#204,
+  [@fr34aky](https://github.com/fr34aky))
+- On Linux, macOS and FreeBSD, a frame to a UDP next hop larger than the UDP
+  MTU is refused on the encrypt-worker send path as on the inline one. A
+  transit node forwarding onto a smaller UDP link now signals `MtuExceeded`
+  to the source instead of sending the frame oversize and counting it as
+  forwarded. The node's own link messages are held to the UDP `mtu` the
+  same way. A frame slightly over it used to get through, so on a UDP
+  transport with `mtu` below 1,071 bytes bloom filters (`FilterAnnounce`)
+  no longer reach UDP peers; keep `transports.udp.mtu` at 1,071 or above.
+- With `transports.udp.mtu` set above 1600 on both ends, frames over 1600
+  bytes from a peer now arrive whole once its per-peer connected socket is
+  in use. Before, that socket read at most 1600 bytes whatever the MTU, so
+  larger frames failed authentication and were lost while the link stayed
+  up. On every receive path, a datagram longer than the receive buffer is
+  now dropped and counted in the UDP transport's new `recv_truncated`
+  counter (`fipsctl show transports`), not passed on cut short and counted
+  as a receive. The buffer is the local MTU plus 100 bytes, and at least
+  1600 on a connected socket. Peers whose MTUs differ by more than that see
+  this counter rise.
+- TCP, Tor and Nym links no longer reset or drop on frames they should
+  carry. On Linux, a frame above the local MSS but within the configured
+  `mtu` used to reset a TCP link, as over WireGuard, Tailscale or an
+  MSS-clamping middlebox. Between two peers configured with different `mtu`
+  values, every frame between the two values from the larger end used to
+  reset a TCP link, and the first such frame was refused and dropped a Tor
+  or Nym connection, including a Tor or Nym end that dials a TCP peer. A
+  TCP, Tor or Nym receiver now accepts frames up to 65535 bytes whatever its
+  own `mtu`, so a peer that upgrades receives frames up to its peer's value.
+  The largest frame a peer can make the receiver allocate for rises from
+  the local `mtu` (1400 bytes by default) to 64 KiB.
+- On Linux, an Ethernet transport whose interface is deleted and recreated,
+  as an OpenWrt network or wifi reload does, rebinds to the new interface
+  within about five seconds. Before, the node kept beaconing but formed no links
+  until it was restarted, and with `announce` off nothing recovered.
+- An Ethernet transport now drops frames whose source MAC is a multicast
+  or broadcast address, counting them in a new `group_drops` counter, and
+  refuses to send to such an address. Before, a forged beacon from one could
+  make a node with `auto_connect` send its handshake to the group address.
+- On macOS, an Ethernet transport receives through a 512 KiB BPF buffer, the
+  kernel's default maximum (`debug.bpf_maxbufsize`), instead of the 4 KiB a
+  new BPF descriptor gets. The 4 KiB buffer held two or three full frames, so
+  the kernel dropped most of any burst before the transport read it: a peer
+  sending to a Mac over Wi-Fi got about 10 Mbit/s through with half of it
+  lost, and TCP fell to 3-5 Mbit/s, on a link that carried 69 Mbit/s of plain
+  IP. The same link now carries 50 Mbit/s with no loss. Each Ethernet
+  transport on macOS takes about 1 MiB more kernel memory and 1.5 MiB more
+  process memory. (#202, [@Origami74](https://github.com/Origami74))
+- On macOS, an Ethernet transport no longer reads back the frames it sends.
+  Each sent frame was parsed, dispatched and counted as received, so on a
+  busy link the receive counters showed about the sum of both directions. A
+  kernel that refuses the setting gets a warning naming the interface, and
+  the transport keeps working.
+- On Linux, starting the BLE transport no longer unpairs the host's
+  Bluetooth devices. Scan start removed every device BlueZ had cached on
+  the adapter, which deletes pairing keys, trust and block settings and
+  drops a live connection, so starting a node unpaired keyboards, headsets
+  and other devices. It now removes only devices that are not paired,
+  trusted, blocked or connected.
+- On Linux, a BLE dial uses the address type BlueZ reports for the peer, so
+  a peer advertising from a random address (a BlueZ host with privacy
+  enabled, or Android) can be dialed. Before, every dial used the LE
+  public address type. A peer BlueZ has no record of is still dialed as
+  public.
+- A BLE peer that refuses the connect, never answers it, or fails or
+  stalls the key exchange is no longer dialed on every send to it. Every
+  send to an address with no connection started a dial, so a node
+  retrying a handshake dialed such a peer about once a second for as
+  long as it kept trying; on an Android tablet a run of these ended with
+  the Bluetooth controller timing out and Android restarting the
+  Bluetooth process. A failed dial now holds off the next one to that
+  address, doubling from 1 s to 60 s, and a dial whose key exchange
+  completes clears it. An inbound link or a scan probe that reaches the
+  address does not clear it, so the next dial there can wait up to 60 s. A
+  peer that completes the key exchange and then closes the link, or whose
+  link our own pool declines, is still dialed on every send, as before.
+  The scan loop's probes keep their own retry book. A send during the key
+  exchange no longer starts a second dial to the same address. (#210,
+  [@Origami74](https://github.com/Origami74))
+- A BLE address whose dial fails at once (an adapter that is off, or a
+  Bluetooth stack restarting) is no longer left reading as connecting.
+  Before, such an address could be left that way and was then never dialed
+  again until the transport restarted.
+- A BLE channel whose key exchange completed but that never carries a
+  handshake is now closed once the handshake timeout
+  (`node.rate_limit.handshake_timeout_secs`, 30 s by default) has passed
+  since it was admitted, or since the node last had a handshake or link on
+  it. Before, it kept its pool slot and adapter connection until the radio
+  link dropped or a newcomer evicted it, so with
+  `transports.ble.max_connections` above what the adapter can hold, devices
+  in range that never handshake could keep honest peers off BLE. A link on
+  which a handshake has completed is kept, as before.
+
+#### TUN
+
+- On Linux, the `fd00::/8` IPv6 policy rule is removed when the node stops,
+  and is added with `suppress_prefixlength 0`, so a rule left by a crash no
+  longer sends other ULA traffic, such as Tailscale's `fd7a:115c:a1e0::/48`,
+  out the default route. Startup replaces a rule left by an earlier
+  version.
+- The first TCP connection to a new destination across a link narrower
+  than 1280 bytes no longer stalls. The node clamped the connection's SYN
+  for a 1280-byte path before discovery had learned the narrower one, so
+  the far end sent segments the narrow link could not carry. A SYN or
+  SYN-ACK held until its session is established is now clamped again when
+  it is sent, with the path MTU discovery returned, on an app-owned TUN as
+  well as a system one.
+- IPv6 packets of up to 1280 bytes on a path that cannot carry 1280
+  bytes are no longer answered with a Packet Too Big below 1280, which
+  hosts ignore, so they are no longer lost for good, including on TCP
+  connections a server accepted with SYN cookies. The node that reads
+  such a packet from its TUN now splits it into IPv6 fragments that the
+  destination host reassembles. When the narrow link is beyond the
+  node's own transport, oversized packets sent before the narrow link's
+  `MtuExceeded` (or the destination's `PathMtuNotification`) arrives are
+  still lost there, as before, and the ones after it are fragmented. No
+  other node needs upgrading. A packet over 1280 bytes on such a path
+  is now answered with a Packet Too Big reporting 1280.
 
 #### Sessions and rekey
 
-- After a path MTU decrease, a destination's later report of the value it
-  had been raising towards is accepted again after the usual three reports.
-  Before, the estimate stayed at the lowered value.
-- A path MTU estimate lowered to a new first hop's smaller link MTU after an
-  accepted increase rises again when the destination reports the higher
-  value. Before, it stayed at the lowered value until the session was
-  rebuilt.
+- A lowered path MTU estimate recovers. After a path MTU decrease, a
+  destination's later report of the value it had been raising towards is
+  accepted again after the usual three reports; before, the estimate stayed
+  at the lowered value. An estimate lowered to a new first hop's smaller
+  link MTU after an accepted increase rises again when the destination
+  reports the higher value; before, it stayed at the lowered value until the
+  session was rebuilt.
 - The spin-bit round-trip time keeps working after a rekey, on links and
   sessions. Before, it went silent until the new session's frame counter
   passed the old session's highest.
@@ -285,31 +461,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   header is dropped, as it already was on the main path. Before, it was
   counted in the link statistics and could move the peer's address.
 
-#### Identity and config
-
-- A start that changes the node's identity now says so in its log, naming
-  the old npub as `previous_npub` and the new one as `npub`. An ephemeral
-  start that moves `fips.key` aside to `fips.key.unused` warns "Node identity
-  changed" and names the npub that key holds. A persistent start that finds
-  no key file and generates one while `fips.key.unused` is present warns the
-  same way, names that key's npub and says how to return to it, including
-  when the new key cannot be saved and the node falls back to an ephemeral
-  identity. When only `fips.pub` names another npub, the start logs it at
-  info instead, since every ephemeral start writes `fips.pub` and switching
-  an ephemeral node to persistent always finds one. Before, the only sign was
-  a new npub turning up at the node's peers, where ACL rejections and hosts
-  entries that no longer resolved read as an attack or a network fault.
-  Anything in `fips.pub` that is not an npub is logged as "unreadable", so
-  an nsec put there by mistake does not reach the log.
-- A node now takes a peer's npub in any letter case, and only in its NIP-19
-  form. A `.fips` name whose npub is in mixed case, as a resolver that
-  randomizes query-name case sends it, now resolves instead of getting
-  NXDOMAIN. A peer configured by its npub in upper case is now reached
-  through Nostr rendezvous, and open discovery recognises it as configured
-  instead of queueing it as an unknown peer. An npub with a bech32m checksum
-  or non-zero padding bits used to name the same key; it is now refused
-  everywhere a node or `fipsctl` reads an npub.
-
 #### Routing and discovery
 
 - The LAN mDNS advert now lists only the address families the advertised
@@ -320,7 +471,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address the node never answers on and rotate through them before
   resolving again. `LanRendezvous::start` is unchanged; the new
   `LanRendezvous::start_with_families` and `AdvertFamilies::of_socket`
-  take the families.
+  take the families (#207, [@Origami74](https://github.com/Origami74)).
+  The advert also now names a UDP transport that accepts inbound
+  handshakes. Before, the lowest-id UDP transport was advertised even when
+  it was `outbound_only` or had `accept_connections: false`, so LAN peers'
+  first dials were refused. A node whose UDP transports all refuse inbound
+  handshakes now advertises nothing and still browses for LAN peers and
+  dials them. `LanRendezvous::start` and `start_with_families` are
+  unchanged; the new `LanRendezvous::browse_only` and
+  `LanRendezvous::advertised_port` serve this.
+- On macOS with a VPN up, the node no longer warns that interface prefixes
+  are unreadable and that private traversal candidates and mDNS targets
+  will be refused. A VPN `utun` interface's netmask reads as prefix length
+  0 and is discarded, while the other interfaces read correctly and nothing
+  was refused. The warning now appears only when the read failed or left no
+  usable prefix, and a discarded prefix is logged at debug level.
 - When no peer with a round-trip measurement reaches the smallest visible
   root, a node now adopts that root through an unmeasured peer, and on
   losing its parent it takes such a peer rather than making itself root.
@@ -343,13 +508,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A loop drop that leaves the node root now refreshes the bloom filters it
   sends its peers. Before, its peers kept filters built for the old tree
   until some other change refreshed them.
-- With Nostr rendezvous enabled, a full seen-sessions memory now refuses a
-  new traversal offer instead of forgetting the session ids nearest expiry.
-  A forgotten id could be replayed until its offer stopped being fresh. The
-  default `node.rendezvous.nostr.seen_sessions_max_entries` rises from 2048
-  to 4096, more than the inbound signal rate limit admits in a 300 s replay
-  window, so the refusal is not reached at the defaults. A configured value
-  is kept as it is.
 - A stale or reordered tree announce no longer changes the tree position
   shown for its sender. A parent update that changes only its sequence no
   longer drops the cached coordinates of this node's descendants or clears
@@ -361,12 +519,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probe wait, and a very large `fipsctl probe --timeout` no longer
   overflows either. Before, a debug build panicked and a release build
   gave up at once.
-- A FilterAnnounce the link refuses as too large for its MTU is now
-  reported once per peering as a warning naming the link MTU and the frame
-  size. Before, it was reported only at debug level on every retry.
-- A TreeAnnounce the link refuses as too large for its MTU is now reported
-  once per peering as a warning naming the link MTU and the frame size.
-  Before, it was reported only at debug level on every retry.
+- A FilterAnnounce or TreeAnnounce the link refuses as too large for its
+  MTU is now reported once per peering as a warning naming the link MTU and
+  the frame size. Before, it was reported only at debug level on every
+  retry.
 - With Nostr rendezvous enabled, out-of-range timestamps from a responder no
   longer overflow the clock-skew estimate, which panicked the traversal
   task in a debug build. An advert endpoint of a transport kind the node
@@ -396,143 +552,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   routing`, the control socket's `show_routing` response and fipstop.
   Before, the transit sent a signal about it to the node that emitted the
   first one, which normally dropped it as unbound.
-- The LAN mDNS advert now names a UDP transport that accepts inbound
-  handshakes. Before, the lowest-id UDP transport was advertised even when
-  it was `outbound_only` or had `accept_connections: false`, so LAN peers'
-  first dials were refused. A node whose UDP transports all refuse inbound
-  handshakes now advertises nothing and still browses for LAN peers and
-  dials them. `LanRendezvous::start` and `start_with_families` are
-  unchanged; the new `LanRendezvous::browse_only` and
-  `LanRendezvous::advertised_port` serve this.
-
-#### Transports
-
-- A BLE peer that refuses the connect, never answers it, or fails or
-  stalls the key exchange is no longer dialled on every send to it. Every
-  send to an address with no connection started a dial, so a node
-  retrying a handshake dialled such a peer about once a second for as
-  long as it kept trying; on an Android tablet a run of these ended with
-  the Bluetooth controller timing out and Android restarting the
-  Bluetooth process. A failed dial now holds off the next one to that
-  address, doubling from 1 s to 60 s, and a dial whose key exchange
-  completes clears it. A peer that completes the key exchange and then
-  closes the link, or whose link our own pool declines, is still dialled
-  on every send, as before. The scan loop's probes keep their own retry
-  book.
-
-- A BLE address whose dial failed at once (an adapter that is off, or a
-  Bluetooth stack restarting) could be left reading as connecting, and
-  was then never dialled again until the transport restarted.
-
-- A UDP peer configured by hostname is now dialed at the first address the
-  resolver returns in the transport socket's own address family, and at the
-  resolver's first answer only when none is in that family. Before, the
-  transport always took the first answer. On a DNS64/NAT64 network, such as
-  an IPv6-only mobile carrier, a name with only an A record resolves with a
-  synthesized AAAA first, so a transport bound to `0.0.0.0` failed every
-  send to that peer with "Address family not supported by protocol" and
-  never linked. The IPv4 address is then reached through the platform's
-  464XLAT (CLAT on Android), which is how the fix was confirmed on such a
-  carrier. On an IPv6-only network without one an IPv4 socket still cannot
-  reach the peer, and the transport has to be bound to `[::]` to link. A send
-  from an IPv4 socket to an IPv6 address is now refused with an error that
-  names both families and the bind address.
-- A TCP link no longer resets on frames it should carry. On Linux, a frame
-  above the local MSS but within the configured `mtu` used to reset it, as
-  over WireGuard, Tailscale or an MSS-clamping middlebox. Between two peers
-  configured with different `transports.tcp.mtu` values, every frame between
-  the two values from the larger end used to reset it. A TCP receiver now
-  accepts frames up to 65535 bytes whatever its own `mtu`, so a peer that
-  upgrades receives frames up to its peer's value. The largest frame a peer
-  can make the receiver allocate for rises from the local `mtu` (1400 bytes
-  by default) to 64 KiB.
-- On Linux, macOS and FreeBSD, a frame to a UDP next hop larger than the UDP
-  MTU is refused on the encrypt-worker send path as on the inline one. A
-  transit node forwarding onto a smaller UDP link now signals `MtuExceeded`
-  to the source instead of sending the frame oversize and counting it as
-  forwarded. The node's own link messages are held to the UDP `mtu` the
-  same way. A frame slightly over it used to get through, so on a UDP
-  transport with `mtu` below 1,071 bytes bloom filters (`FilterAnnounce`)
-  no longer reach UDP peers; keep `transports.udp.mtu` at 1,071 or above.
-- On Linux, an Ethernet transport whose interface is deleted and recreated,
-  as an OpenWrt network or wifi reload does, rebinds to the new interface
-  within about five seconds. Before, the node kept beaconing but formed no links
-  until it was restarted, and with `announce` off nothing recovered.
-- On macOS, an Ethernet transport receives through a 512 KiB BPF buffer, the
-  kernel's default maximum (`debug.bpf_maxbufsize`), instead of the 4 KiB a
-  new BPF descriptor gets. The 4 KiB buffer held two or three full frames, so
-  the kernel dropped most of any burst before the transport read it: a peer
-  sending to a Mac over Wi-Fi got about 10 Mbit/s through with half of it
-  lost, and TCP fell to 3-5 Mbit/s, on a link that carried 69 Mbit/s of plain
-  IP. The same link now carries 50 Mbit/s with no loss. Each Ethernet
-  transport on macOS takes about 1 MiB more kernel memory and 1.5 MiB more
-  process memory.
-- On Linux, starting the BLE transport no longer unpairs the host's
-  Bluetooth devices. Scan start removed every device BlueZ had cached on
-  the adapter, which deletes pairing keys, trust and block settings and
-  drops a live connection, so starting a node unpaired keyboards, headsets
-  and other devices. It now removes only devices that are not paired,
-  trusted, blocked or connected.
-- On Linux, a BLE dial uses the address type BlueZ reports for the peer, so
-  a peer advertising from a random address (a BlueZ host with privacy
-  enabled, or Android) can be dialled. Before, every dial used the LE
-  public address type. A peer BlueZ has no record of is still dialled as
-  public.
-- A Tor or Nym link no longer drops on frames its peer may send. Between two
-  peers configured with different `mtu` values, including a Tor or Nym end
-  that dials a TCP peer, the first frame between the two values from the
-  larger end was refused and the connection dropped. A Tor or Nym receiver
-  now accepts frames up to 65535 bytes whatever its own `mtu`, as a TCP
-  receiver already does, so the largest frame a peer can make it allocate
-  for rises from the local `mtu` (1400 bytes by default) to 64 KiB.
-- An Ethernet transport now drops frames whose source MAC is a multicast
-  or broadcast address, counting them in a new `group_drops` counter, and
-  refuses to send to such an address. Before, a forged beacon from one could
-  make a node with `auto_connect` send its handshake to the group address.
-- A BLE channel whose key exchange completed but that never carries a
-  handshake is now closed once the handshake timeout
-  (`node.rate_limit.handshake_timeout_secs`, 30 s by default) has passed
-  since it was admitted, or since the node last had a handshake or link on
-  it. Before, it kept its pool slot and adapter connection until the radio
-  link dropped or a newcomer evicted it, so with
-  `transports.ble.max_connections` above what the adapter can hold, devices
-  in range that never handshake could keep honest peers off BLE. A link on
-  which a handshake has completed is kept, as before.
-- With `transports.udp.mtu` set above 1600 on both ends, frames over 1600
-  bytes from a peer now arrive whole once its per-peer connected socket is
-  in use. Before, that socket read at most 1600 bytes whatever the MTU, so
-  larger frames failed authentication and were lost while the link stayed
-  up. On every receive path, a datagram longer than the receive buffer is
-  now dropped and counted in the UDP transport's new `recv_truncated`
-  counter (`fipsctl show transports`), not passed on cut short and counted
-  as a receive. The buffer is the local MTU plus 100 bytes, and at least
-  1600 on a connected socket. Peers whose MTUs differ by more than that see
-  this counter rise.
-
-#### TUN
-
-- On Linux, the `fd00::/8` IPv6 policy rule is removed when the node stops,
-  and is added with `suppress_prefixlength 0`, so a rule left by a crash no
-  longer sends other ULA traffic, such as Tailscale's `fd7a:115c:a1e0::/48`,
-  out the default route. Startup replaces a rule left by an earlier
-  version.
-- The first TCP connection to a new destination across a link narrower
-  than 1357 bytes no longer stalls. The node clamped the connection's SYN
-  before discovery had learned the path, so the far end sent segments the
-  narrow link could not carry. A SYN or SYN-ACK held until its session
-  is established is now clamped again when it is sent, with the path
-  MTU discovery returned, on an app-owned TUN as well as a system one.
-- IPv6 packets of up to 1280 bytes on a path that cannot carry 1280
-  bytes are no longer answered with a Packet Too Big below 1280, which
-  hosts ignore, so they are no longer lost for good, including on TCP
-  connections a server accepted with SYN cookies. The node that reads
-  such a packet from its TUN now splits it into IPv6 fragments that the
-  destination host reassembles. When the narrow link is beyond the
-  node's own transport, oversized packets sent before the narrow link's
-  `MtuExceeded` (or the destination's `PathMtuNotification`) arrives are
-  still lost there, as before, and the ones after it are fragmented. No
-  other node needs upgrading. A packet over 1280 bytes on such a path
-  is now answered with a Packet Too Big reporting 1280.
 
 #### Native datagram API
 
@@ -560,10 +579,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection.
 - `fipstop` no longer panics when it shortens a hex field whose cut falls
   on a non-ASCII character.
-- `fipstop`'s Bloom tab keeps its peer filter columns aligned now that each
-  peer's filter sequence starts from a random offset. Before, a row with an
-  18 or 19 digit sequence pushed its fill and estimate columns nine or ten
-  places to the right of rows with short sequences.
 - `fipsctl probe` reports `sub_millisecond`, not `bad_timestamp_echo`, for a
   path under 1 ms such as loopback, a same-host mesh or a fast LAN. Each end
   truncates its timestamps to whole milliseconds, so such a path can give a
@@ -591,19 +606,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuse a ciphertext larger than `MAX_MESSAGE_SIZE` with `MessageTooLarge`,
   as the encrypt side does. The node itself never reached either; only a
   program using the `fips-mesh` library directly could.
+- On musl builds, binding the control, native API or gateway control socket
+  no longer uses `getgrnam`, whose unlocked static buffer could be freed
+  twice when two binds ran on different threads at once, corrupting the
+  heap. A program running several nodes in one process could crash; glibc
+  builds were unaffected.
 
 #### Documentation
 
 - Reference and design documents that disagreed with the code are
   corrected: wire sizes, traversal signaling, advert withdrawal, the
   spanning tree, bloom filters, forwarding, path MTU, FSP restart handling
-  and how link rekey messages are sent. Three corrections change what an
+  and how link rekey messages are sent. Four corrections change what an
   operator should expect: a declared UDP instance listens on
   `0.0.0.0:2121` by default unless `outbound_only` is set, the debug
-  `inject` command can write into any flow on the node, and Tor
-  `control_port` mode runs no inbound onion service.
-- The Nostr relay examples no longer advise `FIPS_UDP_MTU=1280`, which loses
-  IPv6 packets of 1204 to 1280 bytes; they name 1357. Also corrected: the
+  `inject` command can write into any flow on the node, Tor `control_port`
+  mode runs no inbound onion service, and `fipsctl` exits 2, not 1, for a
+  usage error its argument parser catches (an unknown command or option, a
+  missing or malformed argument).
+- The OpenWrt gateway documents and init script comments no longer say the
+  gateway advertises its pool through a `route6` entry. LAN clients reach
+  the pool by the default route odhcpd advertises, with `ra_default` set to
+  2, and the gateway adds a kernel route for the pool on the LAN device.
+- The Nostr relay examples now name `FIPS_UDP_MTU=1357` instead of 1280, at
+  which IPv6 packets of 1204 to 1280 bytes have to be split into IPv6
+  fragments. Also corrected: the
   address in `fips-dns-setup`'s header, the `dns.ttl` advice, the hostname
   case rule for host aliases, and the FreeBSD README, which said the TUN
   interface is destroyed when the daemon exits (the daemon takes it down,
@@ -611,151 +638,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-#### Links and transports
-
-- The security reference and the mesh layer design no longer say the peer
-  allowlist is consulted before the handshake. The node rate-limits an
-  inbound msg1, does its Diffie-Hellman operations to learn who sent it and
-  builds msg2 before it applies `peers.allow` and `peers.deny`, still before
-  it registers the link, gives it a session index or sends msg2, so a refused
-  initiator costs the responder's handshake computation, msg2 built but not
-  sent, within the msg1 rate limit.
-  Both now also say that `peers.allow` alone refuses no one: only the listed
-  peers are admitted when `peers.deny` holds `ALL`.
-- A forged msg2 now costs a dialling node one Diffie-Hellman operation
-  instead of two. Anyone who sees the node's msg1 can send msg2s naming its
-  handshake, on a first dial and at each link rekey, and the node reads every
-  one, because dropping the attempt on a refused msg2 would let a forger end
-  the genuine handshake. The wire format and the session keys are unchanged.
-  The number of forged msg2s a node reads during one handshake is still not
-  limited.
-- With Tor cookie authentication, the daemon no longer sends the cookie to
-  the control port. It runs Tor's SAFECOOKIE exchange and sends its own
-  hash only after the port has shown that it holds the cookie. A port that
-  refuses the exchange or answers with the wrong hash fails
-  authentication; there is no fallback to sending the cookie. Before,
-  whatever answered on `control_addr`, Tor or a process standing in for
-  it, received the cookie, as did anyone watching a TCP control
-  connection. An active on-path attacker on a TCP control connection that
-  crosses a network can still relay the exchange and use the session,
-  which the control protocol does not encrypt, so keep the control port on
-  the Unix socket or on loopback.
-- A `control_auth` password containing a CR or LF is refused at start.
-  Before, the line break ended the AUTHENTICATE command and the rest of
-  the password ran as a second control command. A password sent over TCP
-  to an address that is not loopback now draws a warning, at start and
-  whenever the daemon authenticates again, that it crosses the network in
-  clear; the config is still accepted. The error for an unrecognised
-  `control_auth` value no longer quotes it, since it could hold a
-  mistyped password.
-- The Tor control client reads replies as bytes, accepts a reply line of
-  at most 8 KiB and a reply of at most 64 KiB, and gives up on a connect or
-  a reply after 30 s. Before, a reply line with a multi-byte character
-  where the status code or separator belongs panicked the daemon, and a
-  control port that stopped answering blocked node start for good. In
-  `control_port` mode such a port now fails the Tor transport, and the
-  node starts DEGRADED without it, as it already did when authentication
-  was refused. A monitoring connection that fails part-way through a reply
-  is dropped, and the next monitoring round connects and authenticates
-  again.
-- A captured msg1 from a peer's earlier run no longer ends the live peering
-  when it is replayed during a short silence. A handshake from a restarted
-  peer now replaces a peering that is still heard from only once the peer
-  has been silent for `node.link_dead_timeout_secs` (30 s by default), and
-  never less than 15 s. Before, once the peer had been silent for 15 s, as
-  when one or two heartbeats are lost, anyone holding such a msg1 could
-  replay it from any address: the node tore the peering down and moved it
-  to the replayer's address, and the genuine peer was cut off until the two
-  re-peered. A peer that really restarted is now re-peered after the
-  link-dead timeout, about 30 to 40 s by default, instead of about 15 s.
-
-#### Routing and discovery
-
-- A `FilterAnnounce` whose hash count is not 5 is rejected as non-v1. A peer
-  could announce a nearly full filter with a large hash count, pass the
-  false-positive cap, and have its bits merged into every filter the node
-  sends.
-- Each peer gets its own `FilterAnnounce` sequence, starting from a random
-  offset. A node-wide counter let any direct peer watch the node's announces
-  to its other peers and estimate its uptime.
-- Accepted filters are merged into the outgoing filters once per tick, not on
-  every inbound announce, so one peer can no longer force a full recompute
-  per frame.
-- The 0.5.3 entry saying one peer repeating lookups for a target no longer
-  stops other peers' lookups for it being forwarded is true per link, but the
-  forward limiter never sees a lookup's origin, so it separates origins only
-  where their lookups arrive over different links. Lookups for one target from
-  different origins that arrive over the same link share one limiter entry, at
-  any node, the first transit node included when the neighbour there also
-  relays others' lookups. So one origin's lookup for a target can still stop
-  other origins' lookups for it being forwarded there for the forward
-  interval, and repeating it at the interval keeps them mostly stopped. The
-  lookup design document now says so. Closing this needs an authenticated
-  origin, which changes the wire format.
-- The configuration reference, the open discovery tutorial and the Nostr
-  discovery design now say that, with Nostr enabled and the node below
-  `max_peers`, the node answers a traversal offer from any npub under every
-  `policy`, `configured_only` included, and dials the offerer when the hole
-  punch succeeds. `accept_connections: false` does not stop that link; only
-  the peer ACL does, and the offer is still answered and punched.
-- A node sends a newly accepted peer its first `FilterAnnounce` only after
-  that peer has sent an authenticated frame. A msg1 under a forged UDP
-  source address, replayed or made under a fresh key, made the node send a
-  1 KB filter, and possibly a resend of it, to that address, several times
-  the size of the msg1. A working peer's filter now waits about one round
-  trip.
-- With Nostr rendezvous enabled, inbound traversal offers and answers have
-  a notification channel of their own. Anyone may publish adverts to the
-  advert relays, and a burst of about 2,048 arriving faster than the node
-  read them pushed a queued offer or answer out unread, so its traversal
-  waited out its timeout.
-- With Nostr rendezvous enabled, a traversal offer whose session id or
-  nonce is over 128 bytes is refused with a warning, before it is recorded
-  or answered. An advert whose content is over 8 KiB, or any of whose
-  `endpoints`, `signalRelays` and `stunServers` lists has more than 32
-  entries, is refused whole before it is cached. Before, the seen-sessions
-  memory kept a peer's session id at any length, the answer copied its
-  nonce at any length, and the advert cache kept lists of any length: one
-  advert of 1000 Tor endpoints held about 4 MB. A node now publishes at
-  most the first 32 entries of each of its own lists, in configured order,
-  with a warning when it cuts one, and warns if its advert is still over
-  8 KiB. The default configuration's advert is far inside both bounds.
-
-#### Sessions and rekey
-
-- An `MtuExceeded` from a transit node can only lower the path MTU estimate.
-  Reports from anywhere on the mesh could complete or reset a path MTU
-  increase, and spent the evidence an honest decrease needed.
-- A host can keep sending to an established session peer after the peer's
-  key leaves the bounded identity store. Any mesh node could open sessions
-  under fresh keys to push the entry out, after which the TUN answered
-  traffic to that peer with Destination Unreachable while the peer's own
-  traffic still arrived. Registering into a full store also no longer evicts
-  the entry just added.
-
-#### OpenWrt
-
-- The OpenWrt gateway tutorial no longer says the mesh firewall restricts
-  who reaches a port forward. On OpenWrt a port forward is open to every
-  mesh peer until fw4 rules with `src fips` refuse the others.
-
-#### Native datagram API
-
-- Ephemeral ports start from a random port in the range instead of counting
-  up from 49152, so a peer can no longer tell from two flows' ports how many
-  flows local programs opened in between.
-- One peer's inbound flows are limited to a quarter of
-  `node.native_api.max_flows` (64 at the default). One peer could fill the
-  flow table, after which every native connect failed with EMFILE and every
-  other peer's arrivals were dropped. Arrivals over the share are dropped as
-  `peer flow limit reached` and counted in `drop_peer_share`.
-
 #### DNS
 
-- The gateway's DNS listener drops queries that arrive on `fips0`, including
-  a local resolver forwarding to the `fips0` address. With
-  `listen: "[::]:53"` and no mesh firewall, any mesh node with a session
-  could fill the virtual-IP pool and probe host-map aliases.
+- The gateway's DNS listener drops queries that arrive on the daemon's TUN
+  (`tun.name`, `fips0` by default), including a local resolver forwarding to
+  the TUN's address. With `listen: "[::]:53"` and no mesh firewall, any
+  mesh node with a session could fill the virtual-IP pool and probe
+  host-map aliases.
 - The daemon's DNS responder now filters mesh queries with an
   application-supplied TUN and on Windows, where it did not know the mesh
   interface. Under a non-loopback `dns.bind_addr`, a query addressed to the
@@ -767,6 +656,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address can no longer have the responder's reply sent into the mesh. In
   that setup a ULA client reached through a LAN router is no longer
   answered.
+- On a non-loopback `gateway.dns.listen`, the gateway no longer sends the
+  reply to a LAN query with a forged mesh (`fd00::/8`) source into the mesh.
+  LAN clients with ULA addresses are still answered.
 
 #### TUN
 
@@ -813,6 +705,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-c`, as the packaged services do, see no warning. To start a root node
   by hand, pass `-c` with the config file to use.
 
+#### OpenWrt
+
+- The OpenWrt gateway tutorial no longer says the mesh firewall restricts
+  who reaches a port forward. On OpenWrt a port forward is open to every
+  mesh peer until fw4 rules with `src fips` refuse the others.
+- An opkg upgrade from this release no longer fails when
+  `/tmp/fips-prerm-upgrade` cannot be written. The package's pre-removal
+  script kept its upgrade marker there, where any local account could occupy
+  the name, and when the write failed the script exited before stopping the
+  services, so opkg refused the upgrade. The marker now lives in `/var/run`,
+  and a failed write no longer ends the script. For the `.apk` package the
+  fix covers upgrades to this release and later, because apk runs the
+  incoming package's pre-upgrade script. An opkg upgrade from 0.5.2 or 0.5.3
+  still runs the old script: if it fails with
+  `prerm script for package "fips" failed`, run
+  `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root
+  and try again. A downgrade from this release to 0.5.3 or earlier
+  re-enables the gateway service.
+
 #### NixOS
 
 - The NixOS module's service start no longer writes through a symlink
@@ -838,6 +749,146 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer gives root an empty password, and its ssh server accepts keys
   only. The Nostr relay example images no longer install an ssh server or
   clear root's password.
+
+#### Links and transports
+
+- The security reference and the mesh layer design no longer say the peer
+  allowlist is consulted before the handshake. The node rate-limits an
+  inbound msg1, does its Diffie-Hellman operations to learn who sent it and
+  builds msg2 before it applies `peers.allow` and `peers.deny`, still before
+  it registers the link, gives it a session index or sends msg2, so a refused
+  initiator costs the responder's handshake computation, msg2 built but not
+  sent, within the msg1 rate limit.
+  Both now also say that `peers.allow` alone refuses no one: only the listed
+  peers are admitted when `peers.deny` holds `ALL`.
+- A forged msg2 now costs a dialing node one Diffie-Hellman operation
+  instead of two. Anyone who sees the node's msg1 can send msg2s naming its
+  handshake, on a first dial and at each link rekey, and the node reads every
+  one, because dropping the attempt on a refused msg2 would let a forger end
+  the genuine handshake. The wire format and the session keys are unchanged.
+  The number of forged msg2s a node reads during one handshake is still not
+  limited.
+- With Tor cookie authentication, the daemon no longer sends the cookie to
+  the control port. It runs Tor's SAFECOOKIE exchange and sends its own
+  hash only after the port has shown that it holds the cookie. A port that
+  refuses the exchange or answers with the wrong hash fails
+  authentication; there is no fallback to sending the cookie. Before,
+  whatever answered on `control_addr`, Tor or a process standing in for
+  it, received the cookie, as did anyone watching a TCP control
+  connection. An active on-path attacker on a TCP control connection that
+  crosses a network can still relay the exchange and use the session,
+  which the control protocol does not encrypt, so keep the control port on
+  the Unix socket or on loopback.
+- A `control_auth` password containing a CR or LF is refused at start.
+  Before, the line break ended the AUTHENTICATE command and the rest of
+  the password ran as a second control command. A password sent over TCP
+  to an address that is not loopback now draws a warning, at start and
+  whenever the daemon authenticates again, that it crosses the network in
+  clear; the config is still accepted. The error for an unrecognized
+  `control_auth` value no longer quotes it, since it could hold a
+  mistyped password.
+- The Tor control client reads replies as bytes, accepts a reply line of
+  at most 8 KiB and a reply of at most 64 KiB, and gives up on a connect or
+  a reply after 30 s. Before, a reply line with a multi-byte character
+  where the status code or separator belongs panicked the daemon, and a
+  control port that stopped answering blocked node start for good. In
+  `control_port` mode such a port now fails the Tor transport, and the
+  node starts DEGRADED without it, as it already did when authentication
+  was refused. A monitoring connection that fails part-way through a reply
+  is dropped, and the next monitoring round connects and authenticates
+  again.
+- A captured msg1 from a peer's earlier run no longer ends the live peering
+  when it is replayed during a short silence. A handshake from a restarted
+  peer now replaces a peering that is still heard from only once the peer
+  has been silent for `node.link_dead_timeout_secs` (30 s by default), and
+  never less than 15 s. Before, once the peer had been silent for 15 s, as
+  when one or two heartbeats are lost, anyone holding such a msg1 could
+  replay it from any address: the node tore the peering down and moved it
+  to the replayer's address, and the genuine peer was cut off until the two
+  re-peered. A peer that really restarted is now re-peered after the
+  link-dead timeout, about 30 to 40 s by default, instead of about 15 s.
+
+#### Sessions and rekey
+
+- An `MtuExceeded` from a transit node can only lower the path MTU estimate.
+  Reports from anywhere on the mesh could complete or reset a path MTU
+  increase, and spent the evidence an honest decrease needed.
+- A host can keep sending to an established session peer after the peer's
+  key leaves the bounded identity store. Any mesh node could open sessions
+  under fresh keys to push the entry out, after which the TUN answered
+  traffic to that peer with Destination Unreachable while the peer's own
+  traffic still arrived. Registering into a full store also no longer evicts
+  the entry just added.
+
+#### Routing and discovery
+
+- A `FilterAnnounce` whose hash count is not 5 is rejected as non-v1. A peer
+  could announce a nearly full filter with a large hash count, pass the
+  false-positive cap, and have its bits merged into every filter the node
+  sends.
+- Each peer gets its own `FilterAnnounce` sequence, starting from a random
+  offset. A node-wide counter let any direct peer watch the node's announces
+  to its other peers and estimate its uptime.
+- Accepted filters are merged into the outgoing filters once per tick, not on
+  every inbound announce, so one peer can no longer force a full recompute
+  per frame.
+- The 0.5.3 entry saying one peer repeating lookups for a target no longer
+  stops other peers' lookups for it being forwarded is true per link, but the
+  forward limiter never sees a lookup's origin, so it separates origins only
+  where their lookups arrive over different links. Lookups for one target from
+  different origins that arrive over the same link share one limiter entry, at
+  any node, the first transit node included when the neighbor there also
+  relays others' lookups. So one origin's lookup for a target can still stop
+  other origins' lookups for it being forwarded there for the forward
+  interval, and repeating it at the interval keeps them mostly stopped. The
+  lookup design document now says so. Closing this needs an authenticated
+  origin, which changes the wire format.
+- The configuration reference, the open discovery tutorial and the Nostr
+  discovery design now say that, with Nostr enabled and the node below
+  `max_peers`, the node answers a traversal offer from any npub under every
+  `policy`, `configured_only` included, and dials the offerer when the hole
+  punch succeeds. `accept_connections: false` does not stop that link; only
+  the peer ACL does, and the offer is still answered and punched.
+- A node sends a newly accepted peer its first `FilterAnnounce` only after
+  that peer has sent an authenticated frame. A msg1 under a forged UDP
+  source address, replayed or made under a fresh key, made the node send a
+  1 KB filter, and possibly a resend of it, to that address, several times
+  the size of the msg1. A working peer's filter now waits about one round
+  trip.
+- With Nostr rendezvous enabled, inbound traversal offers and answers have
+  a notification channel of their own. Anyone may publish adverts to the
+  advert relays, and a burst of about 2,048 arriving faster than the node
+  read them pushed a queued offer or answer out unread, so its traversal
+  waited out its timeout.
+- With Nostr rendezvous enabled, a traversal offer whose session id or
+  nonce is over 128 bytes is refused with a warning, before it is recorded
+  or answered. An advert whose content is over 8 KiB, or any of whose
+  `endpoints`, `signalRelays` and `stunServers` lists has more than 32
+  entries, is refused whole before it is cached. Before, the seen-sessions
+  memory kept a peer's session id at any length, the answer copied its
+  nonce at any length, and the advert cache kept lists of any length: one
+  advert of 1000 Tor endpoints held about 4 MB. A node now publishes at
+  most the first 32 entries of each of its own lists, in configured order,
+  with a warning when it cuts one, and warns if its advert is still over
+  8 KiB. The default configuration's advert is far inside both bounds.
+- With Nostr rendezvous enabled, a full seen-sessions memory now refuses a
+  new traversal offer instead of forgetting the session ids nearest expiry.
+  A forgotten id could be replayed until its offer stopped being fresh. The
+  default `node.rendezvous.nostr.seen_sessions_max_entries` rises from 2048
+  to 4096, more than the inbound signal rate limit admits in a 300 s replay
+  window, so the refusal is not reached at the defaults. A configured value
+  is kept as it is.
+
+#### Native datagram API
+
+- Ephemeral ports start from a random port in the range instead of counting
+  up from 49152, so a peer can no longer tell from two flows' ports how many
+  flows local programs opened in between.
+- One peer's inbound flows are limited to a quarter of
+  `node.native_api.max_flows` (64 at the default). One peer could fill the
+  flow table, after which every native connect failed with EMFILE and every
+  other peer's arrivals were dropped. Arrivals over the share are dropped as
+  `peer flow limit reached` and counted in `drop_peer_share`.
 
 ## [0.5.3] - 2026-10-16
 

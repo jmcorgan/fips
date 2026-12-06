@@ -3,7 +3,7 @@
 ![banner](docs/logos/fips_banner.png)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-orange.svg)](https://www.rust-lang.org/)
-[![Status](https://img.shields.io/badge/status-v0.5.3-green.svg)](#status--roadmap)
+[![Status](https://img.shields.io/badge/status-v0.5.4-green.svg)](#status--roadmap)
 
 A self-organizing encrypted mesh network built on Nostr identities,
 capable of operating over arbitrary transports without central
@@ -267,7 +267,7 @@ Nix / NixOS section of [packaging/README.md](packaging/README.md).
   then [fips-architecture.md](docs/design/fips-architecture.md) for
   the protocol stack.
 - **[Release notes](docs/releases/)** — per-version notes, including
-  [v0.5.3](docs/releases/release-notes-v0.5.3.md).
+  [v0.5.4](docs/releases/release-notes-v0.5.4.md).
 
 If you want to contribute, see [CONTRIBUTING.md](CONTRIBUTING.md)
 and [testing/README.md](testing/README.md).
@@ -308,11 +308,12 @@ testing/      Docker-based integration test harnesses + chaos simulation
 
 ## Status & roadmap
 
-The current release is **v0.5.3**, a maintenance release
-that closes security gaps in the OpenWrt firewall zones, the gateway,
-the DNS responder, link and session handshakes, and discovery, and fixes
-link rekey recovery, the gateway, transports, and the Linux, OpenWrt,
-FreeBSD and Windows packages.
+The current release is **v0.5.4**, a maintenance release
+that closes security gaps in the DNS listeners, the TUN startup, the
+control tools, Tor control-port authentication, bloom filter exchange,
+Nostr rendezvous and the native datagram API, and fixes path MTU
+handling, the gateway, transports, the spanning tree, and the Linux,
+OpenWrt, FreeBSD, macOS and Windows packages.
 [v0.5.0](https://github.com/jmcorgan/fips/releases/tag/v0.5.0) was the
 last feature release, so how much of that release is new to you depends on
 which version you are upgrading from. The core
@@ -320,13 +321,16 @@ protocol
 works end-to-end over UDP, TCP, Ethernet, Tor, Nym, and Bluetooth on a
 global, public test mesh of thousands of nodes.
 
-v0.5.3, v0.5.2 and v0.5.1 are maintenance releases; the feature content
-below is v0.5.0's. v0.5.3 moves OpenWrt's `fips0` into a default-deny
-firewall zone of its own, and sets the 802.11s basic rates so 24.10 and
-25.12 routers peer, which stops an upgraded router peering on 2.4 GHz
-with one not yet upgraded. It also refuses a config file that configures
-nothing, and publishes the Rust package on crates.io as `fips-mesh`.
-See the [v0.5.3 release notes](docs/releases/release-notes-v0.5.3.md)
+v0.5.4, v0.5.3, v0.5.2 and v0.5.1 are maintenance releases; the
+feature content below is v0.5.0's. v0.5.4 raises the UDP transport's
+default MTU from 1280 to 1357, so a default node carries every IPv6
+packet up to 1280 bytes, and changes the default lookup retry timeouts
+to `[3, 3, 3, 6]`. Out-of-range bloom, lookup and one-way delay settings
+now run at their bounds with a warning, `fipsctl` and `fipstop` talk only
+to a control socket served by root, their own user or the `fips`
+account, and `gateway.conntrack.*` is deprecated. The Rust library
+has been on crates.io as `fips-mesh` since v0.5.3.
+See the [v0.5.4 release notes](docs/releases/release-notes-v0.5.4.md)
 before upgrading.
 
 v0.5.0 is a platform-and-lifecycle release. It adds FreeBSD as a
@@ -399,7 +403,6 @@ deprecation warning. New wire-format work continues to be staged on the
   packaged app on either platform.
 - Bandwidth-aware routing and QoS.
 - Protocol stability and a versioned wire format.
-- Published crate.
 
 ## License
 
