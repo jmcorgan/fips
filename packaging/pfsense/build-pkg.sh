@@ -291,10 +291,10 @@ fi
 # platform rustup does not serve.
 RUST_PKG="$(pkg info -q rust 2>/dev/null | head -1)"
 
-# Static linking is unusable on aarch64 FreeBSD, so the default does not
-# apply there. A statically linked aarch64 binary faults at addr=0x0
-# exactly where posix_spawn should be, killing the process the first time
-# it spawns anything:
+# Static linking has been unusable on aarch64 FreeBSD, so the default does
+# not apply there. A statically linked aarch64 binary was seen to fault at
+# addr=0x0 exactly where posix_spawn should be, killing the process the
+# first time it spawned anything:
 #
 #   openat("/dev/null", O_RDONLY|O_CLOEXEC) = 9
 #   pipe2() = 0
@@ -303,16 +303,16 @@ RUST_PKG="$(pkg info -q rust 2>/dev/null | head -1)"
 #
 # The same trace on static amd64 reaches rfork(RFSPAWN) and spawns
 # normally, so this is specific to the architecture, not to static
-# linking. FIPS spawns sysctl in is_ipv6_disabled() at the top of
-# TunDevice::create, so the daemon dies during TUN setup and looks like a
-# TUN bug; with tun.enabled false it never spawns and appears healthy.
+# linking. The daemon of that time started a program while setting up
+# the TUN, so it died there. The current daemon starts none during TUN
+# setup, but whether a static aarch64 build still faults is untested.
 #
 # Refused rather than silently downgraded: a package that quietly linked
 # differently from what was asked is how the wrong artifact ships.
 if [ "$STATIC" -eq 1 ] && [ "$ARCH" = "aarch64" ]; then
     echo "error: --static is not supported on aarch64: a statically linked" >&2
-    echo "error: aarch64 FreeBSD binary segfaults at posix_spawn, so the daemon" >&2
-    echo "error: dies the first time it shells out (sysctl, during TUN setup)." >&2
+    echo "error: aarch64 FreeBSD binary has been seen to segfault at posix_spawn," >&2
+    echo "error: and whether it still does is untested." >&2
     echo "error: Build with --dynamic and check ldd on the target, since that" >&2
     echo "error: reintroduces the base-drift exposure static linking removes." >&2
     exit 1
