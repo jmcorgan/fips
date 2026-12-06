@@ -34,6 +34,8 @@ Link layer (FMP):
 - `disconnect.svg`: `Disconnect` (0x50).
 - `sender-report.svg`, `receiver-report.svg`: the link-measurement
   `SenderReport` (0x01) and `ReceiverReport` (0x02).
+- `path-probe.svg`, `path-ack.svg`, `path-close.svg`: the multipath path
+  messages `PathProbe` (0x52), `PathAck` (0x53) and `PathClose` (0x54).
 
 Session layer (FSP):
 
