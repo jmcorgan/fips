@@ -14,12 +14,17 @@
 //!   it changes when `update_peers` replaces the peer list), and
 //! - the handshake, session, MMP and transport reject counters, which
 //!   `NodeStats` keeps on the rx_loop as plain integers, copied so
-//!   `show_metrics` can serve them.
+//!   `show_metrics` can serve them, and
+//! - the publish timestamp (`published_ms`), the wall-clock time of the
+//!   tick that published it, which `show_status` reports as
+//!   `published_at_ms`.
 //!
 //! The snapshot holds *data*, not rendered `Response` envelopes:
-//! rendering happens in the control task off the rx_loop. Staleness is bounded
-//! by the tick interval and is never staler than the underlying data, which
-//! also advances only on the tick.
+//! rendering happens in the control task off the rx_loop. While the main loop
+//! ticks, staleness is bounded by the tick interval and is never staler than
+//! the underlying data, which also advances only on the tick. When the loop
+//! stops ticking the snapshot grows stale without bound, and `published_ms`
+//! says how old it is.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -94,6 +99,12 @@ pub(crate) struct StatsSnapshot {
     /// The node-level transport reject counters, copied from `NodeStats` at
     /// publish time for `show_metrics`, as `handshake` is.
     pub transport: TransportStatsSnapshot,
+    /// Unix milliseconds, read from the node's wall clock
+    /// (`crate::time::wall_ms()`) by the tick that published this snapshot.
+    /// `show_status` reports it as `published_at_ms`, so a reader can tell a
+    /// main loop that has stopped publishing from one whose counters are
+    /// merely flat.
+    pub published_ms: u64,
 }
 
 /// A peer barred after a redial loop, as `show_acl` lists it.
@@ -130,6 +141,11 @@ pub(crate) struct StatsPeerMeta {
 impl StatsSnapshot {
     /// Build an empty snapshot for seeding the `ArcSwap` cell at construction,
     /// before the first tick has published real state.
+    ///
+    /// The seed is stamped with the wall clock at construction, since that is
+    /// when it is published: until the first tick, `published_ms` gives the
+    /// time the node was built, and a node that never ticks shows its
+    /// staleness growing from then.
     pub(crate) fn empty() -> Self {
         Self {
             history: Arc::new(StatsHistory::new()),
@@ -151,6 +167,7 @@ impl StatsSnapshot {
             session: SessionStatsSnapshot::default(),
             mmp: MmpStatsSnapshot::default(),
             transport: TransportStatsSnapshot::default(),
+            published_ms: crate::time::wall_ms(),
         }
     }
 }

@@ -41,8 +41,9 @@ before committing it.
 - `show_status_composed.json` and `show_status_fallback.json`: written by
   `../tests/queries.rs`. The first is the node's `show_status` with the
   IPv6 adapter's keys merged in, a byte copy of the node's fixture from
-  before the adapter answered those keys; the second is the reply with no
-  adapter, whose keys show the fallback values.
+  before the adapter answered those keys, plus `published_at_ms`; the
+  second is the reply with no adapter, whose keys show the fallback
+  values.
 - `probe_report.json`: the JSON shape of a probe report, built by hand
   from a terminal outcome in `probe_report_json_shape` in
   `../queries.rs`. It pins field names, nesting and the flattened stage

@@ -46,6 +46,7 @@
     "peer_count": 0,
     "persistent": false,
     "pid": "<redacted>",
+    "published_at_ms": "<redacted>",
     "root": "1b4788b7ab7a436a611fc59fb1e34c6e",
     "session_count": 0,
     "sparklines": {

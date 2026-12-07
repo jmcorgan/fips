@@ -42,6 +42,10 @@ pub(crate) fn trend_label(short: f64, long: f64) -> &'static str {
 }
 
 /// `show_status` — Node overview.
+///
+/// `published_at_ms` is when the tick last published the stats snapshot the
+/// off-loop renderer reads, not the time of this call, so this reply and the
+/// off-loop one stay byte-identical.
 pub fn show_status(node: &Node) -> Value {
     let pid = std::process::id();
     let exe_path = std::env::current_exe()
@@ -85,6 +89,7 @@ pub fn show_status(node: &Node) -> Value {
         "uptime_secs": uptime_secs,
         "estimated_mesh_size": node.estimated_mesh_size(),
         "persistent": node.config().node.identity.persistent,
+        "published_at_ms": node.published_ms(),
         "root": hex::encode(tree.root().as_bytes()),
         "is_root": tree.is_root(),
         "transport_peer_counts": transport_peer_counts,
@@ -164,6 +169,7 @@ pub(crate) fn show_status_from_handle(handle: &super::read_handle::ControlReadHa
         "uptime_secs": uptime_secs,
         "estimated_mesh_size": stats.estimated_mesh_size,
         "persistent": ctx.config.node.identity.persistent,
+        "published_at_ms": stats.published_ms,
         "root": hex::encode(stats.root.as_bytes()),
         "is_root": stats.is_root,
         "transport_peer_counts": serde_json::to_value(&stats.transport_peer_counts).unwrap_or_default(),
@@ -2632,6 +2638,7 @@ mod tests {
         "deny_file",
         // Wall-clock derived
         "uptime_secs",
+        "published_at_ms",
         "started_at_ms",
         "session_start_ms",
         "authenticated_at_ms",
