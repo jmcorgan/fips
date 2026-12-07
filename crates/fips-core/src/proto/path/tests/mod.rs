@@ -26,6 +26,7 @@ mod renew;
 mod returns;
 pub(crate) mod shell;
 mod sim;
+mod standby;
 mod stub;
 mod verdict;
 mod view;
@@ -116,6 +117,7 @@ const TESTS: &[(&str, &str)] = &[
     ("set.rs", include_str!("set.rs")),
     ("shell.rs", include_str!("shell.rs")),
     ("sim.rs", include_str!("sim.rs")),
+    ("standby.rs", include_str!("standby.rs")),
     ("stub.rs", include_str!("stub.rs")),
     ("verdict.rs", include_str!("verdict.rs")),
     ("view.rs", include_str!("view.rs")),

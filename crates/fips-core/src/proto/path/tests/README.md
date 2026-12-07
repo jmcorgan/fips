@@ -6,7 +6,7 @@ declares `shell.rs`, `exchange.rs`, `account.rs`, `liveness.rs`,
 `active.rs`, `admit.rs`, `capability.rs`, `close.rs`, `charge.rs`,
 `choice.rs`, `connect.rs`, `damping.rs`, `disabled.rs`, `floor.rs`,
 `hold.rs`, `intake.rs`, `mtu.rs`, `pin.rs`, `renew.rs`, `returns.rs`,
-`sim.rs`, `stub.rs`,
+`sim.rs`, `standby.rs`, `stub.rs`,
 `verdict.rs` and `view.rs`,
 which drive
 the machine, `Bundle`,
@@ -227,9 +227,10 @@ module of that file, sees its private items and keeps its test names.
   probe, the next asked for on the doubling discovery schedule, and the
   eighth makes the path Dead, after which it is neither connected nor
   probed; nothing is probed or timed for a path while its connection is
-  pending, over minutes of polls and an early probe asked for by the
-  peer's `ACTIVE` turning off; and a path a probe created needs no
-  connection.
+  pending, over minutes of polls and the peer's `ACTIVE` turning off,
+  which checks the gate against the path's cadence probes only, since no
+  request for a probe at once reaches a pending path (a coverage gap
+  recorded at the test); and a path a probe created needs no connection.
 - `damping.rs`: discretionary changes away from a loaded active path
   (`proto::path::tests::damping::...`), driven as `choice.rs` drives its
   tests and with its helpers and `pin.rs`'s `pin`, load being a rise of
@@ -340,7 +341,8 @@ module of that file, sees its private items and keeps its test names.
   padded size after the first padded one times out, proving that size,
   which the search may then raise within the receiver's, while a
   padded probe sent before a change of state and timing out after it
-  leaves the next probe padded, the receiver's
+  leaves the next probe padded (the probe at once when the active path
+  loses carrier with nothing Live), the receiver's
   lookup order (the peer's identifier, then the pair, then a new path,
   within the limits), the ack's length and `rx_time_us`, matching an ack
   on (`echo_path_id`, `probe_id`) on any transport, learning the peer's
@@ -366,7 +368,9 @@ module of that file, sees its private items and keeps its test names.
   answer bringing a Suspect and an acked Dead path back to Live; a path
   never answered given up after eight probes on the doubling schedule,
   and never Suspect; a late answer, late too when the host did not poll
-  between its probe's timeout and its arrival; which timeouts count; the
+  between its probe's timeout and its arrival, and refused as matching
+  nothing, with no round trip, once more than 10 s after its probe; which
+  timeouts count; the
   probe
   timeout of three round trips; the grace, with acked Dead paths kept
   while nothing is Live and discarded once a path is; a forgotten path
@@ -375,16 +379,20 @@ module of that file, sees its private items and keeps its test names.
   then held to the floor of the stop it kept; carrier loss and
   unreachable sends; a close of a Suspect path; a peer not known to be
   capable; the early probe on
-  the peer's `ACTIVE` turning off, and dropped when the ring is full;
+  the peer's `ACTIVE` turning off, and dropped when the ring is full,
+  sent on a Probing path whose answer in time clears the flag as it makes
+  it Live;
   the ETX in Suspect; `next_wake`; no probe over the link MTU; the
   sizes of unanswered Probing and Dead probes stepping down the ladder,
   padded first, then three quarters and half of it, then the smallest,
   and padded again; the cadence probes of a path answered back to Live,
-  counted apart from the padded search probe beside one of them; and a
-  Probing path held to eight probes while the peer's `ACTIVE` on it is
-  set and cleared every 150 ms or every 40 ms, sending all eight when
-  the flag never changes, and dropping a probe asked for at once after
-  its eighth. A path brought back from Dead by carrier or by the peer's
+  counted apart from the padded search probe beside one of them; a
+  Probing path not probed early while the peer's `ACTIVE` on it clears
+  every 300 ms or every 40 ms, its probes going at the instants they go
+  when the flag is never set, all eight when it never changes; and an
+  acked standby brought back to Probing by carrier, its eighth probe
+  sent, sending no probe at once when the active path loses carrier with
+  nothing Live. A path brought back from Dead by carrier or by the peer's
   probe, with a probe of its Dead cadence still outstanding, sends eight
   probes while Probing, since that probe's timeout counts as no miss;
   an answer to it before its timeout still makes the path Live, and one
@@ -406,12 +414,18 @@ module of that file, sees its private items and keeps its test names.
   probe since the last matching answer, only an answer in time is a matching
   one, a connection's slot moves the next free instant to its opening without
   doubling, a probe sent before the path left Dead times out uncounted while
-  an answer to it in time still matches, and the first counted `probe_id` is
-  dropped once no probe before it is outstanding.
+  an answer to it in time still matches, the first counted `probe_id` is
+  dropped once no probe before it is outstanding, and the answer 4 s after
+  the first of probes sent every 200 ms under a 400 ms timeout is late, not
+  lost (the only test that marks where the late record's count ends: it
+  needs `LATE` of at least 19, where `standby.rs` turns red only below
+  14), while one more than `LATE_AGE` after its probe gives no round trip and
+  the stale entry is given up; and an entry of the late record holds only a
+  `probe_id` and an instant, at most 24 bytes for a `u64` instant.
 - `mod.rs`: declares `shell`, `exchange`, `account`, `liveness`,
   `active`, `admit`, `capability`, `close`, `charge`, `choice`, `connect`,
   `damping`, `disabled`, `floor`, `hold`, `intake`, `mtu`, `pin`,
-  `renew`, `returns`, `sim`, `stub`, `verdict` and `view`, and
+  `renew`, `returns`, `sim`, `standby`, `stub`, `verdict` and `view`, and
   checks the module's source (`proto::path::tests::...`): the module
   root still denies
   wildcard match arms; no source file defines a `set_` setter, with a
@@ -707,6 +721,36 @@ module of that file, sees its private items and keeps its test names.
   the backoff's next probe makes both ends capable. With `slow-tests`,
   50 seeds of one simulated hour each of flaps, long outages past the
   Dead grace and loss keep every oracle.
+- `standby.rs`: a path whose round trip, 4 s, is ten times the probe
+  timeout's floor, as the loaded-standby chaos scenario's bridge path
+  has (`proto::path::tests::standby::...`), driven through `Bundle`'s
+  inputs in the shell by its own driver, which steps each input, each of
+  the peer's probes, each answer after its round trip and each wake in
+  order of its instant. Three orderings model the scenario's recorded
+  failures, the slow path losing everything from the load to the cut:
+  the redial's lone original, whose only answer before it is retired is
+  the capability probe's, learning its round trip from that answer; a
+  path probed on the ring when the delay starts learning it from a late
+  answer before it is retired; each answered without a refusal, Dead at
+  the cut and Live within 5 s of it, the scenario's bound; and a path
+  kept at the active cadence by the peer's `ACTIVE`, retired before its
+  first answer, swept over cuts from 30 s to 70 s after the delay
+  starts: up to 52 s, which takes in the scenario's cut at about 50 to
+  52 s, it is Probing and acked with fewer than eight probes spent,
+  unanswered and outstanding counted alike, and Live within 5 s; from
+  53 s to 64 s it has spent all eight and is Live only once the eighth
+  times out and makes it Dead, later than 5 s; from 65 s it is Dead at
+  the cut and Live within 5 s. That ordering holds at the scenario's cut
+  only because the peer's `ACTIVE` clearing asks for no probe at once on
+  a Probing path. The flag tests cover a separate defect that the failed
+  runs' logs do not show, the peer's probes setting and clearing
+  `ACTIVE`: with the flag changing every one or two probes at 100 to
+  500 ms, and as controls every three to eight at 200 ms or every one or
+  two at 1 s, the path learns its round trip within 5 s, is never given
+  up for want of answers and goes Live; and, starved of answers until it
+  is Dead, it is Live within 5 s of carrier lost on the active path.
+  Each ordering runs with one seed, since a seed draws identifiers and
+  not instants.
 - `stub.rs`: the deployed-peer model (`proto::path::tests::stub::...`).
   `Deployed` is a peer of a release that implements no path message: it
   authenticates every frame of the link and discards a path message

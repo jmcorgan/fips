@@ -1,7 +1,10 @@
 # One peer, two paths: the standby starved under load, then the cable lost
 #
 # Two nodes joined by a raw-Ethernet veth (the cable, 1 to 3 ms) and by UDP
-# over the bridge delayed 2 s each way. The cable carries the link.
+# over the bridge delayed 2 s each way. The cable carries the link once
+# both ends have found it, before the load. When the two ends' dials cross
+# at startup, the redial may make the bridge path the link's original, and
+# the cable is found only once each end learns that its peer is capable.
 #
 # The mechanism: under load, a standby probe sent on the slow bridge
 # arrives 2 s behind the frames sent on the cable at the same time.
@@ -19,7 +22,12 @@
 # jumps from about 1 ms to 4 s, and during the runner's convergence wait it
 # can go Dead once on its short early timeouts. A Dead standby is still
 # probed and answered, and it was Live again about 10 s later in every run
-# measured, 3 to 4 s into the run and well before the load.
+# measured, 3 to 4 s into the run and well before the load. After a redial
+# that made the bridge path the original, that path is probed only from the
+# peer turning capable, and the only answer that can come back before it
+# is retired is the capability probe's, which teaches it the 4 s round
+# trip; it is then Live again only about 0.3 to 1 s before the load, or not
+# before it, and the load still takes it Dead before the cut.
 #
 # Then the cable is taken down administratively at n01. With nothing Live,
 # the draft (5.7) requires each end to probe its acked Dead standby at

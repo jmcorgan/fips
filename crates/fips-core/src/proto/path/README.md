@@ -62,8 +62,10 @@ its node code steps it and acts on what it decides.
   measured and the frames received on it: the ring of up to `RING` (8) probes
   in send order, each with the instant it goes unanswered and the probe
   timeout it was sent under (`Sent::wait`, which a held verdict does not
-  change), returned by `expire` with whether it counted; the last four
-  probes that timed out, so a late answer still gives a round trip; the path's
+  change), returned by `expire` with whether it counted; the last `LATE`
+  (32) probes that timed out, by `probe_id` and send instant, so a late
+  answer still gives a round trip, unless the probe went more than
+  `LATE_AGE` (10 s) before it, when the answer matches nothing; the path's
   `probe_id` sequence, from which a capability probe held outside the ring
   also takes its identifier (`take_id`), to be kept with the timed-out probes
   once it times out or the peer turns capable (`lapse`); the count of
@@ -234,7 +236,19 @@ its node code steps it and acts on what it decides.
   the log can tell how long the node waited; every other change has
   `None`. Only a Live path's
   timeouts are ETX losses, and a late answer gives a round trip and
-  nothing else. Carrier loss and an unreachable send make a Live path
+  nothing else. A path whose round trip is several times the 400 ms
+  floor learns it from such late answers, and its timeout then rises to
+  three round trips, 12 s for a 4 s round trip. That has a limit: a
+  Suspect standby that has learned a 4 s round trip and is then starved
+  of answers fills its eight slots with probes under 12 s timeouts, and
+  while all eight are outstanding no probe can go, the one asked for at
+  once when the active path fails included. In the path tests' capability
+  ordering, load 8.5 s after the capability probe, a cut 25 s to 32 s
+  after that probe found the standby so and it was Live 4.6 s to 8.6 s
+  after the cut, not 4 s; from 33 s it was Dead at the cut and Live 4 s
+  after it. The loaded-standby scenario cuts about 50 s after its
+  capability probe, outside that span, and before the late record kept
+  such answers the same path took about 9 s. Carrier loss and an unreachable send make a Live path
   Suspect; carrier's return, a fresh candidate report of the pair, a
   fresh report from local discovery on its transport or the peer's probe
   brings a Dead path back to Probing, where path policy allows: probed
@@ -244,8 +258,13 @@ its node code steps it and acts on what it decides.
   outstanding probes, and a probe still outstanding when a path leaves
   Dead counts as no miss when it times out, though an answer to it in
   time still matches. The peer's `ACTIVE` turning off on a path asks for
-  one probe at once, which is dropped if the ring is full, and is counted
-  toward the eight on a Probing path; no such request outlives the step.
+  one probe at once, which is dropped if the ring is full; no such request
+  outlives the step. A path the step leaves Probing is not asked for one:
+  it carries none of our data and probes on its discovery cadence, and the
+  peer's changes of flag would otherwise spend its eight probes faster than
+  a slow path's answers come back. A Probing path whose answer in time
+  clears the flag is still asked for one, since that answer makes it
+  Live.
   A Probing path sends no more than eight probes in all, on its cadence or
   at once: one asked for at once after the eighth is dropped, and the
   path becomes Dead when the eighth times out. A Dead path that is not active is discarded once
@@ -267,7 +286,8 @@ its node code steps it and acts on what it decides.
   probe counts as one, and when it opens the next probe waits that
   slot's gap from the opening. The probe at once when the peer's probe
   brings a Dead path back, those Section 5.7 requires at once, the early
-  probe when the peer clears `ACTIVE` and the probe sent when a
+  probe when the peer clears `ACTIVE` on a path not left Probing and the
+  probe sent when a
   connection opens are neither held nor counted. An answer in time ends
   the stop, as does the peer's probe bringing a Dead path back, which
   starts the discovery probes afresh; carrier's return or finding the
