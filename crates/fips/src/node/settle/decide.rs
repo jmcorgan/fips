@@ -86,6 +86,7 @@ fn kind_of(input: &Input) -> &'static str {
         Input::Disconnect { .. } => "Disconnect",
         Input::Dead { .. } => "Dead",
         Input::Admin { .. } => "Admin",
+        Input::Unbar { .. } => "Unbar",
         Input::Adopted { .. } => "Adopted",
         Input::Sent { .. } => "Sent",
         Input::SendFailed { .. } => "SendFailed",
@@ -286,10 +287,22 @@ impl Node {
             _ => None,
         };
         let silent = peer.and_then(|p| self.gates().silent(&p));
+        let out = self.decide(input);
+        self.take_removal(silent, out)
+    }
+
+    /// Run the removal in `out`, outputs the core decided: remove the peer
+    /// it says to remove, `silent` being the identity's silent count read
+    /// before the core stepped. Returns what [`Node::decide_removal`]
+    /// returns.
+    pub(in crate::node) fn take_removal(
+        &mut self,
+        silent: Option<u32>,
+        mut out: Vec<Output>,
+    ) -> (Option<Removed>, bool, Vec<Output>) {
         let mut removed = None;
         let mut retry = false;
         let mut rest = Vec::new();
-        let mut out = self.decide(input);
         let mut retired = Self::retired(&mut out);
         for o in out {
             match o {

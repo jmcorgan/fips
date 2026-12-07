@@ -1984,6 +1984,7 @@ impl JointParty {
                 In::LegHeard {
                     link,
                     from: pair(src),
+                    seen: Default::default(),
                 },
                 at,
             );

@@ -53,7 +53,15 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   (`redial_frame`, `settle_redial`, `swap_redial`), keeping the identity's
   tree declaration and filter. A leg no frame proves is reaped at the
   handshake timeout. The module doc explains why the wire cannot tell a
-  roaming peer from a replayer until a frame arrives.
+  roaming peer from a replayer until a frame arrives. At the proof the
+  node hands the core what it saw of the peer's end-to-end traffic since
+  its last promotion (`Swapping`), and when the core refuses the proof as
+  a redial loop, `bar_redial` logs the trip, sends `Disconnect` on the leg
+  (`send_on_leg`) and the held link, and removes the peer as an operator
+  disconnect does (`admin_removal`, in `../lifecycle/`).
+  `handshake.rs` refuses a barred peer's msg1 and its own dial's msg2
+  (`refuse_barred`), and `session.rs` counts each held peer's readable and
+  unreadable session frames on its entry (`note_session`).
 - `session.rs`: the end-to-end (FSP) layer: dispatch of locally delivered
   session payloads by phase (SessionSetup, SessionAck, SessionMsg3, data,
   and the CoordsRequired, PathBroken and MtuExceeded signals), session

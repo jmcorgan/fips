@@ -387,6 +387,7 @@ impl Links {
             | Input::Disconnect { .. }
             | Input::Dead { .. }
             | Input::Admin { .. }
+            | Input::Unbar { .. }
             | Input::Adopted { .. }
             | Input::Sent { .. }
             | Input::SendFailed { .. }

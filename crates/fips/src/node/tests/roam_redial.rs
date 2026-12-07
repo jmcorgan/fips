@@ -219,6 +219,8 @@ pub(super) fn since(
         redial_session_reopens: now.redial_session_reopens - was.redial_session_reopens,
         restarts_held: now.restarts_held - was.restarts_held,
         restarts_proven: now.restarts_proven - was.restarts_proven,
+        redial_loops: now.redial_loops - was.redial_loops,
+        barred: now.barred - was.barred,
     }
 }
 

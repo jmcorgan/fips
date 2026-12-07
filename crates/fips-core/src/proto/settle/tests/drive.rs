@@ -711,6 +711,7 @@ impl Drive {
             let out = self.core(Input::LegHeard {
                 link,
                 from: pair(from),
+                seen: Default::default(),
             });
             self.effects(out, did);
         }
@@ -997,7 +998,7 @@ pub fn class(s: Source) -> Option<Class> {
         Source::Restart => Some(Class::Restart),
         Source::Replacement => Some(Class::Replacement),
         Source::Redial => Some(Class::Redial),
-        Source::OwnMsg2 | Source::RekeyMsg2 => None,
+        Source::OwnMsg2 | Source::RekeyMsg2 | Source::Dial => None,
     }
 }
 
@@ -1009,6 +1010,9 @@ pub fn refusal(d: Denial) -> Refusal {
         Denial::Gate(Gated::Dampened) => Refusal::Gate(Gate::Dampened),
         Denial::Gate(Gated::Replayed | Gated::ReplayFull | Gated::Redialed) => Refusal::Replay,
         Denial::Gate(Gated::Silent) => Refusal::Silent,
+        Denial::Gate(Gated::Looped | Gated::Barred) => {
+            panic!("no shadow history reaches the redial-loop bar: {d:?}")
+        }
         Denial::Full => Refusal::Full,
         Denial::Held => Refusal::Gate(Gate::Slot),
         Denial::Cap => Refusal::Cap,

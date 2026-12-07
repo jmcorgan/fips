@@ -55,7 +55,7 @@
 
 use crate::node::Node;
 use crate::node::acl::PeerAclContext;
-use crate::node::diag::{self, HsLine};
+use crate::node::diag::{self, HsLine, OrNone};
 use crate::node::handlers::handshake::Armed;
 use crate::node::handlers::path::NodeFacts;
 use crate::node::reject::{DataplaneReject, HandshakeReject, RejectReason};
@@ -65,9 +65,9 @@ use crate::node::settle::exec::{Ambient, By, Removed, Run};
 use crate::peer::{LinkCaps, PathCaps};
 use crate::proto::bloom::BloomFilter;
 use crate::proto::fmp::wire::{EncryptedHeader, build_msg2};
-use crate::proto::fmp::{ActiveBackoff, WireOutcome};
-use crate::proto::settle::gates::Refusal;
-use crate::proto::settle::input::{Hello, Input as SettleInput};
+use crate::proto::fmp::{ActiveBackoff, Disconnect, DisconnectReason, WireOutcome};
+use crate::proto::settle::gates::{Looping, Refusal};
+use crate::proto::settle::input::{Hello, Input as SettleInput, Seen};
 use crate::proto::settle::links::Pair;
 use crate::proto::settle::output::{Denial, Output, Why};
 use crate::proto::stp::{ParentDeclaration, TreeCoordinate};
@@ -422,7 +422,11 @@ impl Node {
             return;
         }
         let swapping = Swapping::of(self, &peer);
-        let out = self.decide(SettleInput::LegHeard { link: no, from });
+        let out = self.decide(SettleInput::LegHeard {
+            link: no,
+            from,
+            seen: swapping.seen,
+        });
         self.swap_redial(peer, link, out, swapping, now_ms).await;
     }
 
@@ -448,6 +452,18 @@ impl Node {
         swapping: Swapping,
         now_ms: u64,
     ) {
+        if out.iter().any(|o| {
+            matches!(
+                o,
+                Output::Reject {
+                    why: Denial::Gate(Refusal::Looped),
+                    ..
+                }
+            )
+        }) {
+            self.bar_redial(peer, link, out, &swapping).await;
+            return;
+        }
         let held = self
             .peers
             .get(&peer)
@@ -489,6 +505,9 @@ impl Node {
             had_session,
             ended,
             silent,
+            seen,
+            relayed,
+            ..
         } = swapping;
         let ctx = |our_index, why| Ambient {
             verified_identity: identity,
@@ -526,6 +545,9 @@ impl Node {
                         debug!(
                             peer = %self.peer_display_name(&gone),
                             link_id = %link,
+                            readable = seen.readable,
+                            unreadable = seen.unreadable,
+                            relayed,
                             "Redial proven by the peer's frame, replacing the peering"
                         );
                     }
@@ -614,6 +636,102 @@ impl Node {
                 ),
             }
         }
+    }
+}
+
+impl Node {
+    /// Run the core's refusal of the redial whose leg is on `link`, `out`:
+    /// `peer`'s redials kept replacing its peering while none of its
+    /// end-to-end traffic could be read, so the core barred the identity
+    /// instead of swapping again. The trip is logged and counted; the peer
+    /// is told `Disconnect` on the leg, where its frames now come from, and
+    /// on the held link while that is up; and the peer is removed as an
+    /// operator disconnect removes it, its leg and this node's own dials to
+    /// it given up. A configured peer's reconnect is kept, held back until
+    /// the bar ends. `swapping` is what the node read before the core
+    /// stepped.
+    pub(in crate::node) async fn bar_redial(
+        &mut self,
+        peer: NodeAddr,
+        link: LinkId,
+        out: Vec<Output>,
+        swapping: &Swapping,
+    ) {
+        let held = self.peer_link(&peer);
+        let now = Self::settle_now();
+        let barring = self.gates().barred(&peer, now);
+        let (swaps, window_s, unreadable) = swapping.looping.map_or((0, 0, 0), |l| {
+            (
+                l.swaps,
+                fips_core::time::Instant::saturating_duration_since(now, l.first).as_secs(),
+                l.unreadable.saturating_add(swapping.seen.unreadable),
+            )
+        });
+        let (transport_id, remote_addr) = self
+            .handshakes
+            .get(&link)
+            .map(|e| (e.conn_transport_id(), e.conn_source_addr().cloned()))
+            .unwrap_or_default();
+        warn!(
+            peer = %self.peer_display_name(&peer),
+            npub = %OrNone(self.peers.get(&peer).map(|p| p.npub().to_string())),
+            swaps,
+            window_s,
+            unreadable,
+            relayed = swapping.relayed,
+            barred_s = barring.map_or(0, |b| b.remaining.as_secs()),
+            trips = barring.map_or(0, |b| b.trips),
+            transport_id = %OrNone(transport_id),
+            remote_addr = %OrNone(remote_addr),
+            "Redial loop detected: disconnected the peer and refusing its connections"
+        );
+        self.stats_mut().handshake.redial_loops += 1;
+        let notice = Disconnect::new(DisconnectReason::ProtocolError).encode();
+        if !node_fault!(TripLegUnnoticed) {
+            self.send_on_leg(link, &notice).await;
+        }
+        if !node_fault!(TripHeldUnnoticed) {
+            self.send_disconnect_to_peer(&peer, DisconnectReason::ProtocolError)
+                .await;
+        }
+        self.admin_removal(peer, held, swapping.silent, out, Some(link))
+            .await;
+        self.note_barred(peer, Self::peering_now());
+    }
+
+    /// Send the link message `plaintext` on the redial leg on `link`, sealed
+    /// under the leg's session to the address its msg1 came from. Best
+    /// effort: whether it went out.
+    pub(in crate::node) async fn send_on_leg(&mut self, link: LinkId, plaintext: &[u8]) -> bool {
+        use crate::proto::fmp::wire::{
+            build_encrypted, build_established_header, prepend_inner_header,
+        };
+        let Some(entry) = self.handshakes.get_mut(&link) else {
+            return false;
+        };
+        let (Some(theirs), Some(tid), Some(addr)) = (
+            entry.conn_their_index(),
+            entry.conn_transport_id(),
+            entry.conn_source_addr().cloned(),
+        ) else {
+            return false;
+        };
+        let Some(session) = entry.leg_mut().and_then(|l| l.noise_session.as_mut()) else {
+            return false;
+        };
+        let inner = prepend_inner_header(0, plaintext);
+        let Ok(len) = u16::try_from(inner.len()) else {
+            return false;
+        };
+        let header = build_established_header(theirs, session.current_send_counter(), 0, len);
+        let Ok(sealed) = session.encrypt_with_aad(&inner, &header) else {
+            return false;
+        };
+        let frame = build_encrypted(&header, &sealed);
+        let Some(transport) = self.transports.get(&tid) else {
+            return false;
+        };
+        transport.send_existing(&addr, &frame).await.is_ok()
     }
 }
 
@@ -775,12 +893,18 @@ type Tree = Option<(ParentDeclaration, TreeCoordinate)>;
 /// What the node reads of a redialed peer's held peering before the core
 /// swaps it: its tree declaration and filter, kept across the swap, whether
 /// an end-to-end session was open, the paths the teardown releases unlogged,
-/// and its silent-session count.
+/// its silent-session count, what it saw of the peer's end-to-end traffic
+/// since the peering's promotion (and the unreadable frames that came over
+/// other peers' links, which the core does not read), and the identity's
+/// chain of split redial swaps, for the redial-loop line.
 pub(in crate::node) struct Swapping {
     held: Option<(Tree, Option<(BloomFilter, u64)>)>,
     had_session: bool,
     ended: Vec<(PathRef, u32, PathState)>,
     silent: Option<u32>,
+    seen: Seen,
+    relayed: u32,
+    looping: Option<Looping<crate::peer::PeerInstant>>,
 }
 
 impl Swapping {
@@ -798,6 +922,13 @@ impl Swapping {
             had_session: node.sessions.contains_key(peer),
             ended: node.path_states(peer),
             silent: node.gates().silent(peer),
+            seen: node
+                .peers
+                .get(peer)
+                .map(|p| p.session_seen().0)
+                .unwrap_or_default(),
+            relayed: node.peers.get(peer).map_or(0, |p| p.session_seen().1),
+            looping: node.gates().looping(peer),
         }
     }
 }

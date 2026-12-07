@@ -1,6 +1,9 @@
 //! Tests for the reconciler: what its layers do with claims of a node's key
-//! ([`Observed::claims_in_flight_by_peer`]), and the retry limit the
-//! handshake-timeout reflex applies from a configured peer's first failure.
+//! ([`Observed::claims_in_flight_by_peer`]), the retry limit the
+//! handshake-timeout reflex applies from a configured peer's first failure,
+//! and peers barred after a redial loop ([`Observed::barred`]): no layer
+//! dials one, its retry entry waits uncounted until the bar ends, and the
+//! bar's reflex re-seeds a configured peer's reconnect the removal dropped.
 //!
 //! A dial made on a transport neighbour's claim is unproven, so the driver
 //! leaves it out of `connecting` and `in_flight_by_peer` and counts it only
@@ -383,5 +386,209 @@ fn a_peer_without_auto_reconnect_is_given_up_from_its_first_failure() {
     assert_eq!(
         reconciler.retry_state(&kept).map(|state| state.retry_count),
         Some(10)
+    );
+}
+
+// ---- Peers barred after a redial loop -------------------------------------
+
+/// Default-sized policy, with `peers` configured and open discovery on.
+fn open_policy(peers: Vec<PeerConfig>) -> Policy {
+    Policy {
+        auto_connect_peers: peers,
+        max_peers: 0,
+        max_connections: 0,
+        max_links: 0,
+        retry_base_interval_ms: 1_000,
+        retry_max_backoff_ms: 60_000,
+        retry_max_retries: 5,
+        handshake_timeout_ms: 5_000,
+        open_discovery_enabled: true,
+        open_discovery_max_pending: 32,
+        open_discovery_expires_ms: 600_000,
+    }
+}
+
+/// `addr` barred, nothing else observed.
+fn barred_only(addr: NodeAddr) -> Observed {
+    Observed {
+        barred: [addr].into_iter().collect(),
+        ..Observed::default()
+    }
+}
+
+#[test]
+fn on_barred_reseeds_a_configured_peers_dropped_retry() {
+    let (_, addr, npub) = peer();
+    let p = open_policy(vec![configured(&npub)]);
+    let mut r = PeeringReconciler::default();
+    r.on_barred(addr, peering_at(1_000), &p, Gate::Reconciling);
+    let state = r
+        .retry_state(&addr)
+        .expect("defect: the reconnect is re-seeded");
+    assert!(state.reconnect && state.retry_after == Some(peering_at(1_000)));
+    let (_, other, _) = peer();
+    r.on_barred(other, peering_at(1_000), &p, Gate::Reconciling);
+    assert!(
+        r.retry_state(&other).is_none(),
+        "an unconfigured peer gets none"
+    );
+}
+
+#[test]
+fn a_barred_configured_peers_retry_is_kept_and_not_dialled_until_the_bar_ends() {
+    let (_, addr, npub) = peer();
+    let p = open_policy(vec![configured(&npub)]);
+    let mut r = PeeringReconciler::default();
+    r.on_barred(addr, peering_at(1_000), &p, Gate::Reconciling);
+    let pools = DiscoveryPools::default();
+    let none = open_policy(Vec::new());
+    let due = |r: &mut PeeringReconciler, observed: &Observed, at: u64| {
+        r.reconcile(
+            &none,
+            observed,
+            &budget(),
+            &pools,
+            peering_at(at),
+            at,
+            Gate::Reconciling,
+        )
+    };
+    let actions = due(&mut r, &barred_only(addr), 2_000);
+    assert_eq!(
+        connects_to(&actions, addr),
+        0,
+        "defect: a barred peer's retry is not dialled"
+    );
+    let state = r.retry_state(&addr).expect("the entry is kept");
+    assert_eq!(
+        (state.retry_count, state.retry_after),
+        (0, Some(peering_at(1_000))),
+        "the entry waits uncounted"
+    );
+    let actions = due(&mut r, &Observed::default(), 3_000);
+    assert_eq!(connects_to(&actions, addr), 1, "dialled once the bar ends");
+}
+
+#[test]
+fn an_overlay_advert_does_not_expedite_a_barred_peer() {
+    let (_, addr, npub) = peer();
+    let mut r = PeeringReconciler::default();
+    let p = open_policy(vec![configured(&npub)]);
+    r.on_barred(addr, peering_at(1_000), &p, Gate::Reconciling);
+    if let Some(state) = r.retry_pending.get_mut(&addr) {
+        state.retry_after = Some(peering_at(60_000));
+    }
+    let pools = DiscoveryPools {
+        overlay: vec![OverlayRow {
+            npub: npub.clone(),
+            addresses: vec![PeerAddress::new("udp", "203.0.113.2:2121")],
+            created_at_secs: 0,
+        }],
+        configured_npubs: [npub.clone()].into_iter().collect(),
+        ..DiscoveryPools::default()
+    };
+    r.reconcile_overlay(
+        &p,
+        &barred_only(addr),
+        &budget(),
+        &pools,
+        peering_at(2_000),
+        2_000,
+        Gate::Reconciling,
+    );
+    assert_eq!(
+        r.retry_state(&addr).and_then(|s| s.retry_after),
+        Some(peering_at(60_000)),
+        "defect: an advert does not make a barred peer's retry due"
+    );
+}
+
+#[test]
+fn an_open_advert_of_a_barred_peer_is_not_enqueued() {
+    let (_, addr, npub) = peer();
+    let mut r = PeeringReconciler::default();
+    let pools = DiscoveryPools {
+        overlay: vec![OverlayRow {
+            npub,
+            addresses: vec![PeerAddress::new("udp", "203.0.113.2:2121")],
+            created_at_secs: 0,
+        }],
+        ..DiscoveryPools::default()
+    };
+    let (_, tally) = r.reconcile_overlay(
+        &open_policy(Vec::new()),
+        &barred_only(addr),
+        &budget(),
+        &pools,
+        peering_at(2_000),
+        2_000,
+        Gate::Reconciling,
+    );
+    assert!(
+        r.retry_state(&addr).is_none() && tally.skipped_barred == 1,
+        "defect: a barred peer's open advert is not enqueued: {tally:?}"
+    );
+}
+
+#[test]
+fn a_transport_neighbour_claim_of_a_barred_key_is_not_dialled() {
+    let (id, addr, _) = peer();
+    let pools = DiscoveryPools {
+        transport_neighbors: vec![Candidate {
+            transport_id: TransportId::new(1),
+            remote_addr: TransportAddr::from_string("hci0/AA:BB:CC:DD:EE:01"),
+            identity: Some(id),
+            active_refresh: false,
+        }],
+        lan: vec![Candidate {
+            transport_id: TransportId::new(2),
+            remote_addr: TransportAddr::from_string("192.0.2.7:2121"),
+            identity: Some(id),
+            active_refresh: false,
+        }],
+        ..DiscoveryPools::default()
+    };
+    let actions = PeeringReconciler::default().reconcile_opportunistic(
+        &open_policy(Vec::new()),
+        &barred_only(addr),
+        &budget(),
+        &pools,
+        peering_at(1_000),
+        Gate::Reconciling,
+    );
+    assert_eq!(
+        connects_to(&actions, addr),
+        0,
+        "defect: no neighbour or LAN claim of a barred key is dialled"
+    );
+}
+
+/// The config floor dials no auto-connect peer while it is barred, and
+/// dials it once the bar ends.
+#[test]
+fn the_config_floor_does_not_dial_a_barred_auto_connect_peer() {
+    let (_, addr, npub) = peer();
+    let mut policy = policy();
+    policy.auto_connect_peers = vec![configured(&npub)];
+    let floor = |observed: &Observed| {
+        PeeringReconciler::default().reconcile(
+            &policy,
+            observed,
+            &budget(),
+            &DiscoveryPools::default(),
+            peering_at(10_000),
+            10_000,
+            Gate::Reconciling,
+        )
+    };
+    assert_eq!(
+        connects_to(&floor(&barred_only(addr)), addr),
+        0,
+        "defect: the config floor does not dial a barred peer"
+    );
+    assert_eq!(
+        connects_to(&floor(&Observed::default()), addr),
+        1,
+        "dialled with no bar"
     );
 }

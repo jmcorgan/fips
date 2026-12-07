@@ -271,6 +271,10 @@ pub enum HandshakeReject {
     /// restart dampener holds it. Tracked via
     /// [`HandshakeStats::redial_dampened`](crate::node::stats::HandshakeStats).
     RedialDampened,
+    /// A msg1, msg2 or this node's own dial refused because the peer is
+    /// barred after a redial loop. Tracked via
+    /// [`HandshakeStats::barred`](crate::node::stats::HandshakeStats).
+    Barred,
 }
 
 /// FSP session rejection reasons.

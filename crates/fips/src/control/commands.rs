@@ -15,6 +15,7 @@ pub async fn dispatch(node: &mut Node, command: &str, params: Option<&Value>) ->
     match command {
         "connect" => connect(node, params).await,
         "disconnect" => disconnect(node, params).await,
+        "unbar" => unbar(node, params),
         "probe_start" => probe_start(node, params).await,
         "probe_poll" => probe_poll(node, params),
         "probe_cancel" => probe_cancel(node, params).await,
@@ -70,6 +71,20 @@ async fn disconnect(node: &mut Node, params: Option<&Value>) -> Response {
     debug!(npub = %npub, "API disconnect requested");
 
     match node.api_disconnect(npub).await {
+        Ok(data) => Response::ok(data),
+        Err(msg) => Response::error(msg),
+    }
+}
+
+/// Clear a peer's redial-loop bar.
+///
+/// Params: `{"npub": "npub1..."}`
+fn unbar(node: &mut Node, params: Option<&Value>) -> Response {
+    let Some(npub) = params.and_then(|p| p.get("npub")).and_then(|v| v.as_str()) else {
+        return Response::error("missing 'npub' parameter");
+    };
+    debug!(npub = %npub, "API unbar requested");
+    match node.api_unbar(npub) {
         Ok(data) => Response::ok(data),
         Err(msg) => Response::error(msg),
     }

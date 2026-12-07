@@ -79,6 +79,7 @@ mod path_score;
 mod paths;
 mod peer_restart;
 mod probe;
+mod redial_loop;
 mod rekey_answer;
 mod rekey_attempt_ceiling;
 mod rekey_clock;

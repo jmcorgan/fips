@@ -3921,6 +3921,15 @@ impl Node {
 
     // === Identity Cache ===
 
+    /// Bar `peer` now as a redial loop's trip would, for a test outside
+    /// the node module.
+    #[cfg(test)]
+    pub(crate) fn bar_for_test(&mut self, peer: NodeAddr) {
+        let now = Self::settle_now();
+        let (gates, params) = self.core.gates_mut();
+        gates.bar(peer, now, params);
+    }
+
     /// Register a node in the identity cache for Ipv6Address → NodeAddr lookup.
     pub(crate) fn register_identity(&mut self, node_addr: NodeAddr, pubkey: secp256k1::PublicKey) {
         let prefix = node_addr.prefix();

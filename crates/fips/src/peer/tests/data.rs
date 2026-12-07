@@ -321,6 +321,12 @@ fn dirtied(at: At, is_initiator: bool) -> PeerData {
         heard_at: at.peer,
         heard: !is_initiator,
         frame_heard: true,
+        seen: super::SessionSeen {
+            readable: 2,
+            unreadable: 3,
+            lastbad: Some(at.peer),
+            relayed: 1,
+        },
         handshake_msg2: Some(vec![9; 40]),
         setup_ephemeral: EphemeralDigest::of_noise_msg1(&[5; 64]),
         hs_lines,
@@ -371,6 +377,7 @@ fn rows(data: &PeerData) -> Vec<(DataRow, String)> {
         heard_at,
         heard,
         frame_heard,
+        seen,
         handshake_msg2,
         setup_ephemeral,
         hs_lines,
@@ -403,7 +410,7 @@ fn rows(data: &PeerData) -> Vec<(DataRow, String)> {
         ),
         (
             DataRow::Heard,
-            format!("{heard} {frame_heard} {heard_at:?} {promoted_at:?}"),
+            format!("{heard} {frame_heard} {heard_at:?} {promoted_at:?} {seen:?}"),
         ),
         (
             DataRow::StoredSetup,
@@ -926,8 +933,8 @@ fn destructure_scans(source: &str) {
     let fields = declared_fields(source);
     assert_eq!(
         fields.len(),
-        25,
-        "precondition: the scan reads the record's 25 fields"
+        26,
+        "precondition: the scan reads the record's 26 fields"
     );
     assert_eq!(
         destructure_faults(source),

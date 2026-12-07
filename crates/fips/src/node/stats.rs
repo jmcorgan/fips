@@ -229,6 +229,13 @@ pub struct HandshakeStats {
     /// frame from the peer under the leg, or by this node's own dial's
     /// msg2 at the restart's epoch when the leg won the dial tie-break.
     pub restarts_proven: u64,
+    /// Redial loops detected: a peer whose redials kept replacing its
+    /// peering while none of its end-to-end traffic could be read was
+    /// disconnected and barred.
+    pub redial_loops: u64,
+    /// Msg1s, msg2s and this node's own dials refused because the peer is
+    /// barred after a redial loop. Not part of `bad_state`.
+    pub barred: u64,
 }
 
 impl HandshakeStats {
@@ -251,6 +258,8 @@ impl HandshakeStats {
             redial_session_reopens: self.redial_session_reopens,
             restarts_held: self.restarts_held,
             restarts_proven: self.restarts_proven,
+            redial_loops: self.redial_loops,
+            barred: self.barred,
         }
     }
 
@@ -267,6 +276,7 @@ impl HandshakeStats {
             HandshakeReject::RedialHeld => self.redial_held += 1,
             HandshakeReject::RedialSeen => self.redial_seen += 1,
             HandshakeReject::RedialDampened => self.redial_dampened += 1,
+            HandshakeReject::Barred => self.barred += 1,
         }
     }
 }
@@ -548,6 +558,8 @@ pub struct HandshakeStatsSnapshot {
     pub redial_session_reopens: u64,
     pub restarts_held: u64,
     pub restarts_proven: u64,
+    pub redial_loops: u64,
+    pub barred: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

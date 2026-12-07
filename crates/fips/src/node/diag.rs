@@ -365,11 +365,14 @@ pub(crate) enum HsLine {
     /// A msg1 was refused by the silent-session back-off. Counted on the
     /// identity's silent-session record, never on a peer entry.
     Refused,
+    /// A msg1, msg2 or dial was refused by a redial-loop bar. Counted on
+    /// the identity's bar, never on a peer entry.
+    Barred,
 }
 
 impl HsLine {
     /// Number of kinds.
-    const COUNT: usize = 11;
+    const COUNT: usize = 12;
 }
 
 impl fmt::Display for HsLine {
@@ -386,6 +389,7 @@ impl fmt::Display for HsLine {
             Self::Restart => "restart",
             Self::Redial => "redial",
             Self::Refused => "refused",
+            Self::Barred => "barred",
         })
     }
 }

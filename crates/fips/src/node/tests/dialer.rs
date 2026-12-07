@@ -10,7 +10,8 @@
 
 use super::*;
 use crate::proto::fmp::wire::{
-    Msg2Header, build_encrypted, build_established_header, build_msg1, prepend_inner_header,
+    ESTABLISHED_HEADER_SIZE, EncryptedHeader, Msg2Header, build_encrypted,
+    build_established_header, build_msg1, prepend_inner_header, strip_inner_header,
 };
 use fips_core::noise::NoiseSession;
 
@@ -58,13 +59,35 @@ impl Dialer {
     /// The next frame under the session the answer opened: a heartbeat
     /// link message, addressed by the responder's index.
     pub(super) fn frame(&mut self) -> Vec<u8> {
+        self.link(&[0x51])
+    }
+
+    /// The next frame under the session the answer opened, carrying the
+    /// link message `plaintext`, addressed by the responder's index.
+    pub(super) fn link(&mut self, plaintext: &[u8]) -> Vec<u8> {
         let (session, receiver) = self.session.as_mut().expect("a frame follows the answer");
-        let inner = prepend_inner_header(0, &[0x51]);
+        let inner = prepend_inner_header(0, plaintext);
         let counter = session.current_send_counter();
         let header = build_established_header(*receiver, counter, 0, inner.len() as u16);
         let ciphertext = session
             .encrypt_with_aad(&inner, &header)
             .expect("a frame encrypts");
         build_encrypted(&header, &ciphertext)
+    }
+
+    /// The link message an established frame from the responder carries,
+    /// read under the session the answer opened, or `None` when `frame`
+    /// is not one this session authenticates.
+    pub(super) fn unseal(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
+        let (session, _) = self.session.as_mut()?;
+        let header = EncryptedHeader::parse(frame)?;
+        let plaintext = session
+            .decrypt_with_replay_check_and_aad(
+                frame.get(ESTABLISHED_HEADER_SIZE..)?,
+                header.counter,
+                &header.header_bytes,
+            )
+            .ok()?;
+        strip_inner_header(&plaintext).map(|(_, link)| link.to_vec())
     }
 }

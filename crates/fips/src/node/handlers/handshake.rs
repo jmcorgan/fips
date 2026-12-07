@@ -78,6 +78,28 @@ pub(in crate::node) enum Installed {
     Refused(Vec<Pair>),
 }
 
+/// What a redial-loop bar refused, for its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum Barred {
+    /// A msg1 from the peer.
+    Msg1,
+    /// The msg2 of this node's own dial to it.
+    Msg2,
+    /// This node's own dial to it, before its msg1.
+    Dial,
+}
+
+impl Barred {
+    /// The `context` field of the refusal's line.
+    pub(in crate::node) fn label(self) -> &'static str {
+        match self {
+            Self::Msg1 => "msg1",
+            Self::Msg2 => "msg2",
+            Self::Dial => "dial",
+        }
+    }
+}
+
 /// A msg1 classified as a redial, with what arming it needs: the leg's
 /// handshake entry (its msg1 read and answered), the link allocated for it,
 /// the held peer and the authenticated identity, the msg1's ephemeral as
@@ -887,6 +909,23 @@ impl Node {
                     return;
                 }
                 Output::Reject {
+                    why: Denial::Gate(Refusal::Barred),
+                    ..
+                } => {
+                    // No ask was made, so nothing was drawn or registered;
+                    // the connection the msg1 came on closes unless a live
+                    // link uses it.
+                    self.refuse_barred(&peer_node_addr, Barred::Msg1);
+                    let pair = Pair {
+                        transport: packet.transport_id,
+                        addr: packet.remote_addr.clone(),
+                    };
+                    if self.core.links().at(&pair).next().is_none() {
+                        self.close_each(vec![pair]).await;
+                    }
+                    return;
+                }
+                Output::Reject {
                     why: Denial::Gate(refusal),
                     source,
                     ..
@@ -1103,6 +1142,23 @@ impl Node {
             )));
     }
 
+    /// Log and count a msg1, msg2 or dial of `peer` refused, in `context`,
+    /// because the peer is barred after a redial loop. The line is budgeted
+    /// on the identity's bar, which counted the refusal.
+    pub(in crate::node) fn refuse_barred(&mut self, peer: &NodeAddr, context: Barred) {
+        let barring = self.gates().barred(peer, Self::settle_now());
+        if barring.is_none_or(|b| self.show(peer, HsLine::Barred, b.refused)) {
+            debug!(
+                peer = %self.peer_display_name(peer),
+                context = context.label(),
+                remaining_s = %OrNone(barring.map(|b| b.remaining.as_secs())),
+                "Refused a peer barred after a redial loop"
+            );
+        }
+        self.stats_mut()
+            .record_reject(RejectReason::Handshake(HandshakeReject::Barred));
+    }
+
     /// Refuse `packet`'s msg1, a restart of the held `peer` or, when
     /// `replacing`, a same-epoch replacement, which the restart gates
     /// refused for `refusal`. Silent drop: the stored msg2 is bound to the
@@ -1138,6 +1194,8 @@ impl Node {
             // or one of more such legs than the memory holds.
             Refusal::Redialed => "remembered-ephemeral",
             Refusal::Dampened | Refusal::Replayed | Refusal::ReplayFull => "dampened",
+            // A bar is refused before this, by its own line.
+            Refusal::Looped | Refusal::Barred => "barred",
         };
         if replacing {
             if self.shown(peer, HsLine::Replace) {
@@ -2189,6 +2247,16 @@ impl Node {
             }
         }
 
+        if refusal == Some(Refusal::Barred) && !node_fault!(BarredMsg2AsRestart) {
+            // The peer was barred after a redial loop while this dial was
+            // in flight: the dial goes, as one the ACL refuses, with no
+            // failed attempt counted, so the reconnect does not escalate.
+            self.refuse_barred(&peer_node_addr, Barred::Msg2);
+            self.close_each(closes).await;
+            self.remove_handshake(link_id);
+            self.remove_link(&link_id);
+            return;
+        }
         if let Some(refusal) = refusal {
             debug!(
                 peer = %self.peer_display_name(&peer_node_addr),

@@ -126,6 +126,18 @@ impl Node {
             .on_link_dead(node_addr, now, &policy, gate);
     }
 
+    /// Reflex: `node_addr` was barred after a redial loop. A configured
+    /// auto-connect peer's reconnect is kept, held back until the bar ends.
+    pub(in crate::node) fn note_barred(&mut self, node_addr: NodeAddr, now: PeeringInstant) {
+        let policy =
+            self.build_peering_policy(self.config().auto_connect_peers().cloned().collect());
+        let gate = Gate::from_state(self.supervisor.state);
+        let _ = self
+            .peering
+            .reconciler
+            .on_barred(node_addr, now, &policy, gate);
+    }
+
     /// Process pending retries whose time has arrived (replaces the old
     /// `Node::process_pending_retries` body).
     ///
@@ -201,6 +213,13 @@ impl Node {
                 // window; a successful promotion clears the entry, a later
                 // timeout re-fires the reflex with proper backoff.
                 Ok(()) => {}
+                // A bar raised since the reconcile: the entry waits for the
+                // bar's end, and the refusal is no failed attempt.
+                Err(NodeError::AccessDenied(_))
+                    if self
+                        .gates()
+                        .barred(&node_addr, Self::settle_now())
+                        .is_some() => {}
                 Err(e) => {
                     warn!(
                         peer = %self.peer_display_name(&node_addr),

@@ -609,7 +609,12 @@ fn refusal_of(r: Option<Refusal>) -> Option<m::Gate> {
         Refusal::Unheard => m::Gate::Unheard,
         Refusal::Heard => m::Gate::Heard,
         Refusal::Dampened => m::Gate::Dampened,
-        Refusal::Replayed | Refusal::ReplayFull | Refusal::Silent | Refusal::Redialed => {
+        Refusal::Replayed
+        | Refusal::ReplayFull
+        | Refusal::Silent
+        | Refusal::Redialed
+        | Refusal::Looped
+        | Refusal::Barred => {
             panic!("the model has no {r:?} refusal")
         }
     })
@@ -877,5 +882,267 @@ fn the_redial_memory_outlives_the_first_frame_of_a_heard_session_and_a_move() {
         ),
         Some(Refusal::Redialed),
         "defect: the redial memory went with the frame or the move"
+    );
+}
+
+/// Seen evidence of a split interval: no readable frame, `n` unreadable,
+/// the last of them `last_ms` after the promotion.
+fn split(n: u32, last_ms: u64) -> crate::proto::settle::input::Seen {
+    crate::proto::settle::input::Seen {
+        readable: 0,
+        unreadable: n,
+        lastbad: Some(crate::time::Duration::from_millis(last_ms)),
+    }
+}
+
+/// Seen evidence of a working interval: readable frames and no unreadable.
+fn working() -> crate::proto::settle::input::Seen {
+    crate::proto::settle::input::Seen {
+        readable: 10,
+        unreadable: 0,
+        lastbad: None,
+    }
+}
+
+/// The chain's first swap at `at` (any evidence starts it), then a split
+/// swap every `every` ms after it, `n` swaps in all.
+fn chain(g: &mut Gates<TestInstant>, at: u64, every: u64, n: u32) -> u64 {
+    let p = Params::default();
+    let e = [1; 8];
+    g.chained(peer(), e, &working(), t(at), &p);
+    let mut now = at;
+    for _ in 1..n {
+        now += every;
+        g.chained(peer(), e, &split(20, every - 1_000), t(now), &p);
+    }
+    now
+}
+
+#[test]
+fn the_proof_that_would_make_four_consecutive_split_redial_swaps_of_one_identity_trips() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 20_000, 3);
+    assert!(
+        g.trips(&peer(), [1; 8], &split(20, 19_000), t(last + 20_000), &p),
+        "defect: the fourth split swap in a row trips"
+    );
+    assert_eq!(
+        g.looping(&peer()).map(|l| (l.swaps, l.unreadable)),
+        Some((3, 40))
+    );
+}
+
+#[test]
+fn three_consecutive_split_redial_swaps_do_not_trip() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 20_000, 2);
+    assert!(!g.trips(&peer(), [1; 8], &split(20, 19_000), t(last + 20_000), &p));
+}
+
+#[test]
+fn a_redial_swap_with_a_readable_frame_since_the_last_starts_a_new_chain() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 20_000, 3);
+    let mut seen = split(20, 19_000);
+    seen.readable = 1;
+    assert!(
+        !g.trips(&peer(), [1; 8], &seen, t(last + 20_000), &p),
+        "defect: an interval with a readable frame is no split"
+    );
+    g.chained(peer(), [1; 8], &seen, t(last + 20_000), &p);
+    assert_eq!(g.looping(&peer()).map(|l| l.swaps), Some(1));
+}
+
+#[test]
+fn a_redial_swap_whose_unreadable_frames_all_fall_within_the_grace_starts_a_new_chain() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 20_000, 3);
+    let seen = split(3, 4_999);
+    assert!(
+        !g.trips(&peer(), [1; 8], &seen, t(last + 20_000), &p),
+        "defect: frames inside the grace show no split"
+    );
+    assert!(g.trips(&peer(), [1; 8], &split(3, 5_000), t(last + 20_000), &p));
+}
+
+#[test]
+fn a_redial_swap_with_no_unreadable_frame_since_the_last_starts_a_new_chain() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 20_000, 3);
+    let none = crate::proto::settle::input::Seen::default();
+    assert!(
+        !g.trips(&peer(), [1; 8], &none, t(last + 20_000), &p),
+        "defect: an interval with no unreadable frame is no split"
+    );
+}
+
+#[test]
+fn split_redial_swaps_more_than_the_window_apart_do_not_join() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 20_000, 3);
+    assert!(
+        !g.trips(&peer(), [1; 8], &split(20, 600_000), t(last + 600_001), &p),
+        "defect: a split swap past the window starts a new chain"
+    );
+    assert!(g.trips(&peer(), [1; 8], &split(20, 599_000), t(last + 600_000), &p));
+}
+
+#[test]
+fn split_redial_swaps_two_hundred_seconds_apart_trip() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 200_000, 3);
+    assert!(g.trips(&peer(), [1; 8], &split(20, 199_000), t(last + 200_000), &p));
+}
+
+#[test]
+fn a_redial_swap_at_a_new_epoch_starts_a_new_chain() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = chain(&mut g, 1_000, 20_000, 3);
+    assert!(
+        !g.trips(&peer(), [2; 8], &split(20, 19_000), t(last + 20_000), &p),
+        "defect: a swap at another epoch does not join the chain"
+    );
+}
+
+#[test]
+fn a_bar_lasts_its_length_and_then_lapses() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let length = g.bar(peer(), t(1_000), &p);
+    assert_eq!(length, crate::time::Duration::from_secs(1_800));
+    let b = g.barred(&peer(), t(1_000)).expect("barred at its start");
+    assert_eq!((b.trips, b.remaining.as_secs()), (1, 1_800));
+    assert!(g.barred(&peer(), t(1_000 + 1_799_999)).is_some());
+    assert!(
+        g.barred(&peer(), t(1_000 + 1_800_000)).is_none(),
+        "defect: the bar ends at its length"
+    );
+}
+
+#[test]
+fn a_second_bar_within_the_horizon_doubles_up_to_the_cap() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let mut now = 1_000;
+    let mut lengths = Vec::new();
+    for _ in 0..6 {
+        let l = g.bar(peer(), t(now), &p);
+        lengths.push(l.as_secs() / 60);
+        now += l.as_millis() as u64 + 60_000;
+    }
+    assert_eq!(
+        lengths,
+        [30, 60, 120, 240, 480, 480],
+        "defect: each bar within the horizon doubles, capped at 8 h"
+    );
+}
+
+#[test]
+fn a_bar_after_the_horizon_starts_again_at_the_base_length() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let first = g.bar(peer(), t(1_000), &p);
+    let end = 1_000 + first.as_millis() as u64;
+    let day = 24 * 3_600_000;
+    let second = g.bar(peer(), t(end + day - 1), &p);
+    assert_eq!(second.as_secs(), 3_600);
+    let end = end + day - 1 + second.as_millis() as u64;
+    let third = g.bar(peer(), t(end + day), &p);
+    assert_eq!(
+        third.as_secs(),
+        1_800,
+        "defect: a bar a horizon after the last one's end starts again"
+    );
+}
+
+#[test]
+fn unbar_clears_the_bar_and_the_chain_and_keeps_the_escalation() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    g.bar(peer(), t(1_000), &p);
+    g.chained(peer(), [1; 8], &working(), t(2_000), &p);
+    assert!(
+        g.unbar(&peer(), t(3_000)),
+        "defect: unbar ends a running bar"
+    );
+    assert!(g.barred(&peer(), t(3_000)).is_none(), "defect: unbarred");
+    assert!(g.looping(&peer()).is_none(), "the chain went with the bar");
+    assert!(!g.unbar(&peer(), t(4_000)), "nothing left to unbar");
+    let next = g.bar(peer(), t(5_000), &p);
+    assert_eq!(next.as_secs(), 3_600, "a loop after an unbar escalates");
+}
+
+#[test]
+fn gate_refuses_every_source_from_a_barred_identity() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    g.bar(peer(), t(1_000), &p);
+    let sources = [
+        msg1(Source::NotHeld, None, 1),
+        msg1(Source::Restart, Some(heard(0, Some(0))), 2),
+        msg1(Source::Replacement, Some(heard(0, Some(0))), 3),
+        msg1(Source::Redial, Some(heard(0, Some(0))), 4),
+        msg2(Source::OwnMsg2, heard(0, Some(0))),
+        msg2(Source::RekeyMsg2, heard(0, Some(0))),
+    ];
+    for ask in sources {
+        assert_eq!(
+            gate(&mut g, ask, 60_000),
+            Some(Refusal::Barred),
+            "defect: the gate refuses {:?} from a barred identity",
+            ask.source
+        );
+    }
+    assert_eq!(g.barred(&peer(), t(60_000)).map(|b| b.refused), Some(6));
+}
+
+#[test]
+fn heard_framed_and_forget_never_drop_a_running_bar_or_chain() {
+    let p = Params::default();
+    let mut g = Gates::new();
+    g.chained(peer(), [1; 8], &working(), t(1_000), &p);
+    g.heard(&peer());
+    g.framed(&peer());
+    g.forget(&peer());
+    assert_eq!(
+        g.looping(&peer()).map(|l| l.swaps),
+        Some(1),
+        "defect: a frame or a move keeps the chain"
+    );
+    let other = identity(9);
+    g.bar(other, t(1_000), &p);
+    g.heard(&other);
+    g.framed(&other);
+    g.forget(&other);
+    assert!(g.barred(&other, t(2_000)).is_some(), "a frame keeps a bar");
+}
+
+#[test]
+fn lapse_keeps_an_identity_with_a_running_bar_and_drops_a_lapsed_one() {
+    let p = Params::default();
+    let mut g = Gates::new();
+    g.bar(peer(), t(0), &p);
+    // A question about another identity lapses the memory at its instant.
+    let _ = g.gate(
+        identity(7),
+        msg1(Source::NotHeld, None, 1),
+        t(1_799_000),
+        &p,
+    );
+    assert!(g.known().any(|k| *k == peer()), "a running bar is kept");
+    assert!(g.barred(&peer(), t(1_799_000)).is_some());
+    let end = 1_800_000 + 24 * 3_600_000;
+    let _ = g.gate(identity(7), msg1(Source::NotHeld, None, 2), t(end), &p);
+    assert!(
+        !g.known().any(|k| *k == peer()),
+        "defect: a bar past its horizon is dropped"
     );
 }

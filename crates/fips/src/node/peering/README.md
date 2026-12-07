@@ -41,8 +41,11 @@ and the held LAN candidates (`lan`).
   `Gate`, derived from the published `NodeState`, makes the core inert
   before the node runs and clears the schedule and emits nothing while it
   drains. `on_handshake_timeout` and `on_link_dead` are the reflexes that
-  reschedule a retry. The module doc states the cadence contract: the
-  driver fills only the input relevant to each cadence slot.
+  reschedule a retry, and `on_barred` keeps a configured peer's reconnect
+  through a redial-loop bar. No layer dials a peer in `Observed::barred`,
+  and its retry entry waits, uncounted, until the bar ends. The module doc
+  states the cadence contract: the driver fills only the input relevant to
+  each cadence slot.
 - `retry.rs`: `RetryState`, one peer's entry in the retry schedule
   (count, next attempt, reconnect flag, expiry, and where its addresses
   came from), and `PeeringClock`, the

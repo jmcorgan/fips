@@ -51,11 +51,26 @@
 //! sessions alone, and a move that makes the peering heard its replay
 //! memory alone.
 //!
+//! **The redial-loop bar.** A redial swap whose interval since the one
+//! before it showed a split session ([`Gates::split`]: none of the peer's
+//! end-to-end frames could be read, and one that could not arrived over the
+//! peer's own link later than [`Params::splitgrace`] after the promotion)
+//! extends the identity's chain of swaps at one epoch, when the last swap is
+//! within [`Params::loopwindow`]; any other redial swap starts a new chain,
+//! and an adoption clears it. The proof that would make the chain
+//! [`Params::loops`] long is not swapped: the identity is barred instead
+//! ([`Gates::bar`]), and every msg1, msg2 and dial of it is refused until
+//! the bar ends, after [`Params::barbase`], doubling for each bar within
+//! [`Params::barhorizon`] of the last one's end up to [`Params::barcap`],
+//! or until the operator clears it ([`Gates::unbar`]). The silent-session
+//! record and the bar share one escalating refusal ([`Lockout`]).
+//!
 //! The memory holds only identities with something live, as the node's
 //! replay memory, dampener and silent-session record each do: a question
 //! about an identity with no memory inserts none, and every call that
 //! takes an instant first drops each identity whose stamp, replays and
-//! silence have all lapsed. A lapsed entry decides nothing, so dropping it
+//! silence have all lapsed, and whose chain and bar have too. A lapsed entry
+//! decides nothing, so dropping it
 //! changes no answer; it bounds the memory by the identities whose state
 //! still counts, where a sender minting identities would otherwise grow it
 //! by one entry per msg1.
@@ -63,6 +78,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use super::input::Seen;
 use super::params::{Params, backoff, deadline};
 use crate::identity::NodeAddr;
 use crate::proto::fmp::EphemeralDigest;
@@ -88,6 +104,8 @@ pub enum Source {
     OwnMsg2,
     /// A new epoch revealed in the msg2 of a rekey.
     RekeyMsg2,
+    /// This node's own dial, before its msg1.
+    Dial,
 }
 
 impl Source {
@@ -95,7 +113,7 @@ impl Source {
     fn msg1(self) -> bool {
         match self {
             Self::NotHeld | Self::Restart | Self::Replacement | Self::Redial => true,
-            Self::OwnMsg2 | Self::RekeyMsg2 => false,
+            Self::OwnMsg2 | Self::RekeyMsg2 | Self::Dial => false,
         }
     }
 }
@@ -122,6 +140,11 @@ pub enum Refusal {
     /// The redial's ephemeral already armed a redial of the identity within
     /// [`Params::interval`], or [`Params::replays`] of them did.
     Redialed,
+    /// The redial's proof would have made [`Params::loops`] split redial
+    /// swaps of the identity in a row: the identity is barred instead.
+    Looped,
+    /// The identity is barred after a redial loop.
+    Barred,
 }
 
 /// What the gate knows of the peering a source would tear down.
@@ -164,22 +187,108 @@ pub struct Silencing {
     pub remaining: Duration,
 }
 
+/// A redial-loop bar in force.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Barring {
+    /// How long the bar still has to run.
+    pub remaining: Duration,
+    /// The bars of the identity counted within the horizon, this one
+    /// included.
+    pub trips: u32,
+    /// The msg1s, msg2s and dials it has refused.
+    pub refused: u32,
+}
+
+/// What the chain of split redial swaps holds, for the shell's line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Looping<I> {
+    /// The swaps in the chain.
+    pub swaps: u32,
+    /// When the first of them ran.
+    pub first: I,
+    /// The unreadable frames counted over the chain's split intervals.
+    pub unreadable: u32,
+}
+
+/// A refusal that lengthens with each repeat and is forgotten a horizon
+/// after it ends: the silent-session record's and the redial-loop bar's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Lockout<I> {
+    /// Repeats counted: silent sessions in a row, or bars.
+    count: u32,
+    /// When the last was counted, or when the refusal was cut short.
+    last: I,
+    /// When the refusal in force ends.
+    until: Option<I>,
+    /// Refused since the refusal in force started, for the shell's line
+    /// that reports them; it goes with the record.
+    refused: u32,
+}
+
+impl<I: Instant> Lockout<I> {
+    /// Nothing counted yet, at `now`.
+    fn new(now: I) -> Self {
+        Self {
+            count: 0,
+            last: now,
+            until: None,
+            refused: 0,
+        }
+    }
+
+    /// Whether the refusal runs at `now`.
+    fn running(&self, now: I) -> bool {
+        self.until.is_some_and(|u| u > now)
+    }
+
+    /// How long the refusal in force still runs at `now`.
+    fn remaining(&self, now: I) -> Option<Duration> {
+        let until = self.until.filter(|u| *u > now)?;
+        Some(until.saturating_duration_since(now))
+    }
+
+    /// Whether the record has outlived `horizon` at `now`, counted from the
+    /// end of its refusal, or from its last repeat when it started none.
+    fn expired(&self, now: I, horizon: Duration) -> bool {
+        now >= deadline(self.until.unwrap_or(self.last), horizon)
+    }
+
+    /// Start a refusal at `now`, `base` doubled `exponent` times up to
+    /// `cap`, and return its length.
+    fn start(&mut self, exponent: u32, base: Duration, cap: Duration, now: I) -> Duration {
+        let length = backoff(exponent, base, cap);
+        self.until = Some(deadline(now, length));
+        length
+    }
+
+    /// Count one refusal, returning how many since the refusal started.
+    fn refuse(&mut self) -> u32 {
+        self.refused = self.refused.saturating_add(1);
+        self.refused
+    }
+}
+
 /// A silent-session record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Silence<I> {
     /// The epoch of the sessions counted, if any carried one.
     epoch: Option<Epoch>,
-    /// Sessions counted in a row at that epoch.
-    count: u32,
-    /// When the last one ended.
-    last: I,
-    /// When the refusal in force ends.
-    until: Option<I>,
+    /// Sessions counted in a row at that epoch, when the last one ended,
+    /// the refusal in force and what it refused.
+    lock: Lockout<I>,
     /// The setup ephemerals already counted.
     counted: Vec<EphemeralDigest>,
-    /// Msg1s refused since the refusal in force started, for the shell's
-    /// line that reports them; it goes with the record.
-    refused: u32,
+}
+
+/// A run of split redial swaps of one identity at one epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Chain<I> {
+    /// The epoch of the swaps.
+    epoch: Epoch,
+    /// When each swap ran, oldest first.
+    at: Vec<I>,
+    /// The unreadable frames counted over its split intervals.
+    unreadable: u32,
 }
 
 /// What the gates remember of one identity. It outlives the peering, since
@@ -196,6 +305,11 @@ struct Memory<I> {
     /// `replays`, which a frame forgets: the held peering a redial meets
     /// keeps sending frames.
     redials: Vec<(EphemeralDigest, I)>,
+    /// The split redial swaps in a row. No frame forgets it: the peering a
+    /// looping peer holds keeps sending link frames.
+    chain: Option<Chain<I>>,
+    /// The redial-loop bar, running or within its horizon.
+    bar: Option<Lockout<I>>,
 }
 
 impl<I> Default for Memory<I> {
@@ -205,6 +319,8 @@ impl<I> Default for Memory<I> {
             replays: Vec::new(),
             silence: None,
             redials: Vec::new(),
+            chain: None,
+            bar: None,
         }
     }
 }
@@ -248,11 +364,16 @@ impl<I: Instant> Gates<I> {
         if kept() {
             self.peers.entry(peer).or_default();
         }
+        if !(fault!(BarredAdmitted) || node_fault!(BarredAdmitted))
+            && self.refuse_barred(&peer, now)
+        {
+            return Some(Refusal::Barred);
+        }
         let none = Memory::default();
         let mem = self.peers.get(&peer).unwrap_or(&none);
         let silenced = match ask.source {
             Source::NotHeld | Source::Replacement | Source::Redial => mem.silencing(ask.epoch, now),
-            Source::Restart | Source::OwnMsg2 | Source::RekeyMsg2 => false,
+            Source::Restart | Source::OwnMsg2 | Source::RekeyMsg2 | Source::Dial => false,
         };
         if silenced {
             return Some(Refusal::Silent);
@@ -267,7 +388,7 @@ impl<I: Instant> Gates<I> {
         let gated = match ask.source {
             Source::Restart | Source::Replacement | Source::Redial => true,
             Source::OwnMsg2 => fault!(OutboundGated) || node_fault!(OutboundGated),
-            Source::NotHeld | Source::RekeyMsg2 => false,
+            Source::NotHeld | Source::RekeyMsg2 | Source::Dial => false,
         };
         if !gated {
             if fault!(DampenerAtMsg2) {
@@ -300,6 +421,11 @@ impl<I: Instant> Gates<I> {
         if kept() {
             self.peers.entry(peer).or_default();
         }
+        if !(fault!(BarredAdmitted) || node_fault!(BarredAdmitted))
+            && self.refuse_barred(&peer, now)
+        {
+            return Some(Refusal::Barred);
+        }
         let none = Memory::default();
         let mem = self.peers.get(&peer).unwrap_or(&none);
         let held = ask.held?;
@@ -315,9 +441,9 @@ impl<I: Instant> Gates<I> {
         refusal
     }
 
-    /// Drop every identity whose stamp, replays, silence and redial memory
-    /// have all lapsed at `now`, the replays and the redial memory read at
-    /// `memory`, and the lapsed replays of the rest.
+    /// Drop every identity whose stamp, replays, silence, redial memory,
+    /// chain and bar have all lapsed at `now`, the replays and the redial
+    /// memory read at `memory`, and the lapsed replays of the rest.
     fn lapse(&mut self, now: I, memory: I, params: &Params) {
         if kept() {
             return;
@@ -360,10 +486,10 @@ impl<I: Instant> Gates<I> {
         if let Some(mem) = self.peers.get_mut(peer) {
             mem.replays.clear();
             mem.silence = None;
-            if mem.stamp.is_none()
-                && (mem.redials.is_empty() || fault!(RedialMemoryLapses))
-                && !kept()
-            {
+            if fault!(ChainLostOnHeard) {
+                mem.chain = None;
+            }
+            if mem.idle() && !kept() {
                 self.peers.remove(peer);
             }
         }
@@ -379,11 +505,7 @@ impl<I: Instant> Gates<I> {
         }
         if let Some(mem) = self.peers.get_mut(peer) {
             mem.silence = None;
-            if mem.stamp.is_none()
-                && mem.replays.is_empty()
-                && (mem.redials.is_empty() || fault!(RedialMemoryLapses))
-                && !kept()
-            {
+            if mem.idle() && !kept() {
                 self.peers.remove(peer);
             }
         }
@@ -395,11 +517,7 @@ impl<I: Instant> Gates<I> {
     pub fn forget(&mut self, peer: &NodeAddr) {
         if let Some(mem) = self.peers.get_mut(peer) {
             mem.replays.clear();
-            if mem.stamp.is_none()
-                && mem.silence.is_none()
-                && (mem.redials.is_empty() || fault!(RedialMemoryLapses))
-                && !kept()
-            {
+            if mem.idle() && !kept() {
                 self.peers.remove(peer);
             }
         }
@@ -423,14 +541,11 @@ impl<I: Instant> Gates<I> {
         let mem = self.peers.entry(peer).or_default();
         let fresh = || Silence {
             epoch,
-            count: 0,
-            last: now,
-            until: None,
+            lock: Lockout::new(now),
             counted: Vec::new(),
-            refused: 0,
         };
         let rec = match mem.silence.take() {
-            Some(r) if !r.expired(now, params) && !differ(r.epoch, epoch) => r,
+            Some(r) if !r.lock.expired(now, params.horizon) && !differ(r.epoch, epoch) => r,
             Some(_) | None => fresh(),
         };
         let rec = mem.silence.insert(rec);
@@ -446,24 +561,25 @@ impl<I: Instant> Gates<I> {
             }
             rec.counted.push(setup);
         }
-        rec.count = rec.count.saturating_add(1);
-        rec.last = now;
+        rec.lock.count = rec.lock.count.saturating_add(1);
+        rec.lock.last = now;
         let limit = if fault!(SilentEarly) {
             params.silent.saturating_sub(1)
         } else {
             params.silent
         };
-        if rec.count < limit {
+        if rec.lock.count < limit {
             return None;
         }
         let exponent = if fault!(SilentFlat) {
             0
         } else {
-            rec.count - limit
+            rec.lock.count - limit
         };
-        let length = backoff(exponent, params.silentbase, params.silentcap);
-        rec.until = Some(deadline(now, length));
-        Some(length)
+        Some(
+            rec.lock
+                .start(exponent, params.silentbase, params.silentcap, now),
+        )
     }
 
     /// Whether `peer`'s silent-session back-off refuses a msg1 at `epoch`
@@ -508,6 +624,163 @@ impl<I: Instant> Gates<I> {
         }
     }
 
+    /// Whether `seen`, what the shell saw of a peer's end-to-end traffic
+    /// since its last promotion, shows a split session: none of its frames
+    /// could be read, and one that could not, sent over the peer's own
+    /// link, arrived later than [`Params::splitgrace`] after the promotion.
+    /// A frame inside the grace may have been sealed under the peer's old
+    /// keys before a working session healed.
+    pub fn split(seen: &Seen, params: &Params) -> bool {
+        let grace = if fault!(SplitGraceIgnored) || node_fault!(SplitGraceIgnored) {
+            Duration::ZERO
+        } else {
+            params.splitgrace
+        };
+        let unread =
+            seen.readable == 0 || fault!(SplitIgnoresReadable) || node_fault!(SplitIgnoresReadable);
+        unread && seen.lastbad.is_some_and(|d| d >= grace)
+    }
+
+    /// Whether a redial swap of the held `peer` at `epoch`, proven at `now`
+    /// with `seen` since its last promotion, would make the chain
+    /// [`Params::loops`] long: the swap is refused and the identity barred.
+    /// Asking changes nothing.
+    pub fn trips(
+        &self,
+        peer: &NodeAddr,
+        epoch: Epoch,
+        seen: &Seen,
+        now: I,
+        params: &Params,
+    ) -> bool {
+        if fault!(LoopNeverBars) || node_fault!(LoopNeverBars) {
+            return false;
+        }
+        self.peers.get(peer).is_some_and(|m| {
+            m.extends(epoch, seen, now, params)
+                && m.chain.as_ref().is_some_and(|c| {
+                    c.at.len() + 1 + usize::from(fault!(LoopEarly)) >= params.loops as usize
+                })
+        })
+    }
+
+    /// A redial swap of the held `peer` at `epoch` ran at `now`, with
+    /// `seen` since its last promotion: it extends the chain if it is
+    /// split and joins the last swap at that epoch, and starts a new chain
+    /// with itself otherwise.
+    pub fn chained(&mut self, peer: NodeAddr, epoch: Epoch, seen: &Seen, now: I, params: &Params) {
+        self.lapse(now, now, params);
+        let mem = self.peers.entry(peer).or_default();
+        if mem.extends(epoch, seen, now, params)
+            && let Some(c) = mem.chain.as_mut()
+        {
+            c.at.push(now);
+            c.unreadable = c.unreadable.saturating_add(seen.unreadable);
+            // A chain longer than the trip, which only a broken trip makes,
+            // is kept to its last swaps.
+            while c.at.len() > (params.loops as usize).max(1) {
+                c.at.remove(0);
+            }
+            return;
+        }
+        mem.chain = Some(Chain {
+            epoch,
+            at: alloc::vec![now],
+            unreadable: 0,
+        });
+    }
+
+    /// A redial of `peer` was adopted onto its held link: the chain ends.
+    pub fn unchain(&mut self, peer: &NodeAddr) {
+        if let Some(mem) = self.peers.get_mut(peer) {
+            mem.chain = None;
+            if mem.idle() && !kept() {
+                self.peers.remove(peer);
+            }
+        }
+    }
+
+    /// What `peer`'s chain holds, if it has one.
+    pub fn looping(&self, peer: &NodeAddr) -> Option<Looping<I>> {
+        let c = self.peers.get(peer)?.chain.as_ref()?;
+        Some(Looping {
+            swaps: u32::try_from(c.at.len()).unwrap_or(u32::MAX),
+            first: *c.at.first()?,
+            unreadable: c.unreadable,
+        })
+    }
+
+    /// Bar `peer` at `now` after a redial loop: a bar of
+    /// [`Params::barbase`], doubled for each earlier bar whose end is
+    /// within [`Params::barhorizon`], up to [`Params::barcap`]. The chain
+    /// and the redial memory go. Returns the bar's length.
+    pub fn bar(&mut self, peer: NodeAddr, now: I, params: &Params) -> Duration {
+        self.lapse(now, now, params);
+        let mem = self.peers.entry(peer).or_default();
+        let mut lock = match mem.bar.take() {
+            Some(b) if !b.expired(now, params.barhorizon) => b,
+            Some(_) | None => Lockout::new(now),
+        };
+        lock.count = lock.count.saturating_add(1);
+        lock.last = now;
+        lock.refused = 0;
+        let exponent = if fault!(BarFlat) { 0 } else { lock.count - 1 };
+        let length = lock.start(exponent, params.barbase, params.barcap, now);
+        mem.bar = Some(lock);
+        mem.chain = None;
+        mem.redials.clear();
+        length
+    }
+
+    /// The redial-loop bar refusing `peer` at `now`, if one is.
+    pub fn barred(&self, peer: &NodeAddr, now: I) -> Option<Barring> {
+        let b = self.peers.get(peer)?.bar.as_ref()?;
+        barring(b, now).then(|| Barring {
+            remaining: b.remaining(now).unwrap_or(Duration::ZERO),
+            trips: b.count,
+            refused: b.refused,
+        })
+    }
+
+    /// Count one msg1, msg2 or dial of `peer` refused at `now` if a bar
+    /// refuses it; whether one does.
+    pub fn refuse_barred(&mut self, peer: &NodeAddr, now: I) -> bool {
+        let Some(b) = self.peers.get_mut(peer).and_then(|m| m.bar.as_mut()) else {
+            return false;
+        };
+        if !barring(b, now) {
+            return false;
+        }
+        b.refuse();
+        true
+    }
+
+    /// The operator clears `peer`'s bar at `now`: the bar ends now and the
+    /// chain goes; the count of bars and the end stay, so a loop within the
+    /// horizon of this end escalates. Whether a bar was running.
+    pub fn unbar(&mut self, peer: &NodeAddr, now: I) -> bool {
+        if fault!(UnbarIgnored) || node_fault!(UnbarIgnored) {
+            return false;
+        }
+        let Some(mem) = self.peers.get_mut(peer) else {
+            return false;
+        };
+        mem.chain = None;
+        let Some(b) = mem.bar.as_mut().filter(|b| barring(b, now)) else {
+            return false;
+        };
+        b.until = Some(now);
+        b.last = now;
+        true
+    }
+
+    /// Every bar running at `now`, by identity.
+    pub fn bars(&self, now: I) -> impl Iterator<Item = (NodeAddr, Barring)> + '_ {
+        self.peers
+            .keys()
+            .filter_map(move |p| Some((*p, self.barred(p, now)?)))
+    }
+
     /// The identities the gates remember anything of, for a shell's
     /// comparison of its own memory.
     #[cfg(any(test, feature = "test-hooks"))]
@@ -533,7 +806,7 @@ impl<I: Instant> Gates<I> {
         self.peers
             .get(peer)
             .and_then(|m| m.silence.as_ref())
-            .map(|r| r.count)
+            .map(|r| r.lock.count)
     }
 
     /// When a restart or replacement of `peer` last stamped the dampener.
@@ -545,11 +818,10 @@ impl<I: Instant> Gates<I> {
     /// what a shell that classifies a msg1 before it asks the gate reads.
     pub fn refusing(&self, peer: &NodeAddr, now: I) -> Option<Silencing> {
         let rec = self.peers.get(peer)?.silence.as_ref()?;
-        let until = rec.until.filter(|u| *u > now)?;
         Some(Silencing {
             epoch: rec.epoch,
-            silent: rec.count,
-            remaining: until.saturating_duration_since(now),
+            silent: rec.lock.count,
+            remaining: rec.lock.remaining(now)?,
         })
     }
 
@@ -557,9 +829,7 @@ impl<I: Instant> Gates<I> {
     /// runs, returning how many its record has refused since that refusal
     /// started, or `None` when it has no record.
     pub fn count_refused(&mut self, peer: &NodeAddr) -> Option<u32> {
-        let rec = self.peers.get_mut(peer)?.silence.as_mut()?;
-        rec.refused = rec.refused.saturating_add(1);
-        Some(rec.refused)
+        Some(self.peers.get_mut(peer)?.silence.as_mut()?.lock.refuse())
     }
 
     /// The msg1s `peer`'s silent-session record has refused since its
@@ -570,7 +840,7 @@ impl<I: Instant> Gates<I> {
         self.peers
             .get_mut(peer)
             .and_then(|m| m.silence.as_mut())
-            .map_or(0, |r| core::mem::take(&mut r.refused))
+            .map_or(0, |r| core::mem::take(&mut r.lock.refused))
     }
 
     /// Stamp the dampener for `peer` at `at`, as an accepted restart of a
@@ -688,7 +958,7 @@ impl<I: Instant> Memory<I> {
     fn silencing(&self, epoch: Option<Epoch>, now: I) -> bool {
         self.silence
             .as_ref()
-            .is_some_and(|r| r.until.is_some_and(|u| u > now) && !differ(r.epoch, epoch))
+            .is_some_and(|r| r.lock.running(now) && !differ(r.epoch, epoch))
     }
 
     /// Drop the replay entries older than the interval.
@@ -697,8 +967,11 @@ impl<I: Instant> Memory<I> {
     }
 
     /// Whether anything here still counts at `now`: a stamp within the
-    /// interval, a replay or a redial ephemeral within it at `memory`, or a
-    /// silent-session record within its horizon.
+    /// interval, a replay or a redial ephemeral within it at `memory`, a
+    /// silent-session record within its horizon, a chain whose last swap is
+    /// within the loop window, or a bar running or within its horizon. The
+    /// chain and the bar are read at `now`, as the stamp and the silence
+    /// are, never at `memory`.
     fn live(&self, now: I, memory: I, params: &Params) -> bool {
         self.stamp.is_some_and(|t| recent(t, now, params))
             || self
@@ -713,16 +986,55 @@ impl<I: Instant> Memory<I> {
             || self
                 .silence
                 .as_ref()
-                .is_some_and(|r| !r.expired(now, params))
+                .is_some_and(|r| !r.lock.expired(now, params.horizon))
+            || self.chain.as_ref().is_some_and(|c| c.joins(now, params))
+            || self
+                .bar
+                .as_ref()
+                .is_some_and(|b| barring(b, now) || !b.expired(now, params.barhorizon))
+    }
+
+    /// Whether nothing is held at all, at any age: what a frame or a move
+    /// that forgets part of the memory asks before dropping the identity.
+    fn idle(&self) -> bool {
+        self.stamp.is_none()
+            && self.replays.is_empty()
+            && self.silence.is_none()
+            && (self.redials.is_empty() || fault!(RedialMemoryLapses))
+            && self.chain.is_none()
+            && self.bar.is_none()
+    }
+
+    /// Whether a redial swap at `epoch` proven at `now`, with `seen` since
+    /// the last promotion, extends the chain.
+    fn extends(&self, epoch: Epoch, seen: &Seen, now: I, params: &Params) -> bool {
+        let Some(c) = self.chain.as_ref() else {
+            return false;
+        };
+        let split = Gates::<I>::split(seen, params)
+            || fault!(LoopIgnoresSplit)
+            || node_fault!(LoopIgnoresSplit);
+        let epoch_ok = c.epoch == epoch || fault!(LoopSpansEpochs);
+        split && epoch_ok && c.joins(now, params)
     }
 }
 
-impl<I: Instant> Silence<I> {
-    /// Whether the record has outlived its horizon at `now`.
-    fn expired(&self, now: I, params: &Params) -> bool {
-        let from = self.until.unwrap_or(self.last);
-        now >= deadline(from, params.horizon)
+impl<I: Instant> Chain<I> {
+    /// Whether a swap at `now` is close enough to the last to join it.
+    fn joins(&self, now: I, params: &Params) -> bool {
+        if fault!(LoopWindowUnbounded) || node_fault!(LoopWindowUnbounded) {
+            return true;
+        }
+        self.at
+            .last()
+            .is_some_and(|t| now.saturating_duration_since(*t) <= params.loopwindow)
     }
+}
+
+/// Whether `bar` refuses at `now`.
+fn barring<I: Instant>(bar: &Lockout<I>, now: I) -> bool {
+    bar.until.is_some()
+        && (bar.running(now) || fault!(BarNeverLapses) || node_fault!(BarNeverLapses))
 }
 
 /// Whether the memory keeps every identity that was ever asked about, as

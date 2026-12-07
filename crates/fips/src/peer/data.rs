@@ -30,6 +30,23 @@ use portable_atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+/// What the node saw of a peer's end-to-end session frames since the peer
+/// was promoted: those that authenticated, those that came over the peer's
+/// own link and that no session to it could read, and those that came over
+/// another peer's link and could not be read.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct SessionSeen {
+    /// Frames that authenticated, on any link.
+    pub(super) readable: u32,
+    /// Unreadable frames over the peer's own link.
+    pub(super) unreadable: u32,
+    /// When the last of those arrived, on the peer clock.
+    pub(super) lastbad: Option<PeerInstant>,
+    /// Unreadable frames over another peer's link, which the redial-loop
+    /// rule does not count: a transit node could forge them.
+    pub(super) relayed: u32,
+}
+
 /// What a node holds about one authenticated peer, its identity and its
 /// rekey and path machines apart.
 #[derive(Debug)]
@@ -95,6 +112,9 @@ pub(super) struct PeerData {
     /// Whether an authenticated frame from this peer has arrived since it was
     /// promoted.
     pub(super) frame_heard: bool,
+    /// What the node saw of the peer's end-to-end traffic since it was
+    /// promoted, which a redial's proof hands the settlement core.
+    pub(super) seen: SessionSeen,
 
     // === Handshake Resend ===
     /// Wire-format msg2 for resend on duplicate msg1 (responder only).
@@ -147,6 +167,7 @@ impl PeerData {
             heard_at: now,
             heard,
             frame_heard: false,
+            seen: SessionSeen::default(),
             handshake_msg2: None,
             setup_ephemeral: None,
             hs_lines: HsLineCounts::default(),
@@ -182,6 +203,7 @@ impl PeerData {
             heard_at: _,
             heard,
             frame_heard: _,
+            seen: _,
             handshake_msg2: _,
             setup_ephemeral: _,
             hs_lines,
@@ -376,6 +398,7 @@ impl PeerData {
             heard_at: _,
             heard,
             frame_heard,
+            seen: _,
             handshake_msg2: _,
             setup_ephemeral,
             hs_lines,

@@ -556,6 +556,7 @@ impl MasterParty {
                 | In::Replace(_)
                 | In::Redial(_)
                 | In::LegHeard { .. }
+                | In::Unbar { .. }
                 | In::Hello(_)
                 | In::Abandon { .. }
                 | In::Msg2 { .. }

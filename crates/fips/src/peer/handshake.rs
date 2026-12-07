@@ -201,6 +201,13 @@ impl Handshake {
         self.leg.as_ref()
     }
 
+    /// The handshake crypto carrier, mutably, if this handshake is still in
+    /// flight: for a frame sealed under a leg's session before any peer
+    /// holds it.
+    pub(crate) fn leg_mut(&mut self) -> Option<&mut HandshakeCrypto> {
+        self.leg.as_mut()
+    }
+
     /// Take the handshake crypto carrier off the entry (promotion and
     /// teardown consume it by value).
     pub(crate) fn take_leg(&mut self) -> Option<HandshakeCrypto> {

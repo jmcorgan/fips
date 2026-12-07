@@ -705,6 +705,54 @@ faults! {
     /// path tells the settlement core's record nothing of the pair it left,
     /// so the record gains the new pair and keeps the old.
     StandbyRoamUnfed,
+    /// A redial proof that would make the chain of split swaps as long as
+    /// the trip is swapped like any other, so no peer is ever barred. The
+    /// node half of the gates' switch of the same name.
+    LoopNeverBars,
+    /// Every redial swap extends the chain of split swaps. The node half
+    /// of the gates' switch of the same name.
+    LoopIgnoresSplit,
+    /// Any unreadable frame since the promotion shows a split. The node
+    /// half of the gates' switch of the same name.
+    SplitGraceIgnored,
+    /// An unreadable frame past the grace shows a split even when a frame
+    /// since the promotion could be read. The node half of the gates'
+    /// switch of the same name.
+    SplitIgnoresReadable,
+    /// Split redial swaps any time apart join one chain. The node half of
+    /// the gates' switch of the same name.
+    LoopWindowUnbounded,
+    /// A redial-loop bar never ends by itself. The node half of the gates'
+    /// switch of the same name.
+    BarNeverLapses,
+    /// The operator's unbar changes nothing. The node half of the gates'
+    /// switch of the same name.
+    UnbarIgnored,
+    /// The gate does not refuse a barred identity's msg1. The node half of
+    /// the gates' switch of the same name.
+    BarredAdmitted,
+    /// This node's own dial to a barred identity opens its link. The node
+    /// half of the table's switch of the same name.
+    BarredConnecting,
+    /// The node never counts a held peer's unreadable end-to-end frames,
+    /// so no redial swap shows a split.
+    SplitUnmeasured,
+    /// The peering reconciler dials a barred peer as it would any other.
+    BarredRetried,
+    /// An unreadable end-to-end frame a transit peer relays counts as one
+    /// its claimed source sent over its own link, so a transit node could
+    /// forge the evidence of a split.
+    RelayedCountsAsOwn,
+    /// A redial loop's trip sends no Disconnect on the refused redial's
+    /// leg.
+    TripLegUnnoticed,
+    /// A redial loop's trip sends no Disconnect on the held link.
+    TripHeldUnnoticed,
+    /// The peering reconciler's config floor dials a barred auto-connect
+    /// peer.
+    FloorDialsBarred,
+    /// The node takes a barred peer's msg2 refusal as a refused restart's.
+    BarredMsg2AsRestart,
 }
 
 impl Fault {

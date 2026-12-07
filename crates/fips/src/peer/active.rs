@@ -1386,6 +1386,40 @@ impl ActivePeer {
         self.data.promoted_at
     }
 
+    /// Count one end-to-end session frame from this peer at `now`: one
+    /// that authenticated (`readable`), or one no session to it could read,
+    /// which arrived over this peer's own link (`own`) or another's.
+    pub(crate) fn note_session_frame(&mut self, readable: bool, own: bool, now: PeerInstant) {
+        let seen = &mut self.data.seen;
+        if readable {
+            seen.readable = seen.readable.saturating_add(1);
+        } else if own {
+            seen.unreadable = seen.unreadable.saturating_add(1);
+            seen.lastbad = Some(now);
+        } else {
+            seen.relayed = seen.relayed.saturating_add(1);
+        }
+    }
+
+    /// What the node saw of this peer's end-to-end traffic since its
+    /// promotion, as the settlement core reads it at a redial's proof, and
+    /// the unreadable frames that came over other peers' links, which the
+    /// core does not read.
+    pub(crate) fn session_seen(&self) -> (crate::proto::settle::input::Seen, u32) {
+        let seen = &self.data.seen;
+        let lastbad = seen
+            .lastbad
+            .map(|t| fips_core::time::Instant::saturating_duration_since(t, self.data.promoted_at));
+        (
+            crate::proto::settle::input::Seen {
+                readable: seen.readable,
+                unreadable: seen.unreadable,
+                lastbad,
+            },
+            seen.relayed,
+        )
+    }
+
     /// When an authenticated frame from this peer last arrived, on the peer
     /// clock; the promotion instant before the first.
     pub(crate) fn heard_at(&self) -> PeerInstant {

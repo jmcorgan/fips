@@ -188,6 +188,14 @@ pub(crate) struct Observed {
     /// Unconfigured LAN dials still connecting, held against
     /// [`MAX_LAN_DIALS_IN_FLIGHT`].
     pub lan_in_flight: usize,
+    /// Peers barred after a redial loop: no layer dials one, and a retry
+    /// entry of one is kept as it is, uncounted, until the bar ends.
+    pub barred: HashSet<NodeAddr>,
+}
+
+/// Whether `addr` is barred after a redial loop, as `observed` says.
+fn barred(observed: &Observed, addr: &NodeAddr) -> bool {
+    !node_fault!(BarredRetried) && observed.barred.contains(addr)
 }
 
 /// A dialable candidate. Mirrors the discovery tuple exactly
@@ -359,6 +367,8 @@ pub(crate) struct OverlaySweepTally {
     pub skipped_invalid_npub: usize,
     /// Skipped: npub is in overlay cooldown.
     pub skipped_cooldown: usize,
+    /// Skipped: the peer is barred after a redial loop.
+    pub skipped_barred: usize,
 }
 
 /// The sans-IO decision core (mirror of `SupervisorFsm`). Holds the durable
@@ -526,7 +536,10 @@ impl PeeringReconciler {
                 continue;
             };
             let addr = *identity.node_addr();
-            if observed.connected.contains(&addr) || observed.connecting.contains(&addr) {
+            if observed.connected.contains(&addr)
+                || observed.connecting.contains(&addr)
+                || (barred(observed, &addr) && !node_fault!(FloorDialsBarred))
+            {
                 continue;
             }
             actions.push(PeeringAction::Connect(Candidate::for_peer_dial(
@@ -578,10 +591,12 @@ impl PeeringReconciler {
         }
 
         // Due entries, in HashMap iteration order (do not sort — preserves
-        // today's order), capped at retry_per_tick.
+        // today's order), capped at retry_per_tick. A barred peer's entry is
+        // left as it is, due the moment its bar ends.
         let due: Vec<NodeAddr> = self
             .retry_pending
             .iter()
+            .filter(|(addr, _)| !barred(observed, addr))
             .filter(|(_, state)| state.retry_after.is_none_or(|at| now >= at))
             .map(|(addr, _)| *addr)
             .collect();
@@ -681,6 +696,7 @@ impl PeeringReconciler {
                     let addr = *peer_identity.node_addr();
                     if !observed.connected.contains(&addr)
                         && !observed.connecting.contains(&addr)
+                        && !barred(observed, &addr)
                         && let Some(state) = self.retry_pending.get_mut(&addr)
                         && state.retry_after.is_some_and(|at| at > now)
                     {
@@ -701,6 +717,10 @@ impl PeeringReconciler {
             if observed.connected.contains(&addr) {
                 tally.skipped_connected = tally.skipped_connected.saturating_add(1);
                 continue; // skipped_connected
+            }
+            if barred(observed, &addr) {
+                tally.skipped_barred = tally.skipped_barred.saturating_add(1);
+                continue; // skipped_barred
             }
             if self.retry_pending.contains_key(&addr) {
                 tally.skipped_retry_pending = tally.skipped_retry_pending.saturating_add(1);
@@ -787,6 +807,9 @@ impl PeeringReconciler {
                 break;
             }
             let addr = *identity.node_addr();
+            if barred(observed, &addr) {
+                continue;
+            }
             let connected = observed.connected.contains(&addr);
             if !connected && !budget.admission_ok {
                 continue;
@@ -832,6 +855,7 @@ impl PeeringReconciler {
             let addr = *identity.node_addr();
             if observed.connected.contains(&addr)
                 || observed.connecting.contains(&addr)
+                || barred(observed, &addr)
                 || queued.contains(&addr)
             {
                 continue;
@@ -1003,6 +1027,51 @@ impl PeeringReconciler {
         vec![PeeringAction::ScheduleRetry {
             peer: addr,
             backoff_ms: delay,
+        }]
+    }
+
+    /// Reflex: `addr` was barred after a redial loop and removed as an
+    /// operator disconnect removes it, which drops its retry entry. A
+    /// configured auto-connect peer with `auto_reconnect` set gets a
+    /// reconnect entry again, due at `now`, which every layer leaves alone
+    /// while the bar runs, so it is dialled the moment the bar ends, by its
+    /// lapse or by an unbar. An entry it still holds is made due at `now` the
+    /// same way. A discovered peer's entry is left as it is. No-op when the
+    /// gate is `Suspended` (drain trap).
+    pub(crate) fn on_barred(
+        &mut self,
+        addr: NodeAddr,
+        now: PeeringInstant,
+        policy: &Policy,
+        gate: Gate,
+    ) -> Vec<PeeringAction> {
+        if gate == Gate::Suspended {
+            return Vec::new();
+        }
+        let Some(peer_config) = policy
+            .auto_connect_peers
+            .iter()
+            .find(|pc| {
+                PeerIdentity::from_npub(&pc.npub)
+                    .map(|id| *id.node_addr() == addr)
+                    .unwrap_or(false)
+            })
+            .cloned()
+        else {
+            return Vec::new();
+        };
+        if !peer_config.auto_reconnect {
+            return Vec::new();
+        }
+        let state = self
+            .retry_pending
+            .entry(addr)
+            .or_insert_with(|| RetryState::new(peer_config));
+        state.reconnect = true;
+        state.retry_after = Some(now);
+        vec![PeeringAction::ScheduleRetry {
+            peer: addr,
+            backoff_ms: 0,
         }]
     }
 

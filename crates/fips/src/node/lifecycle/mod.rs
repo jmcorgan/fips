@@ -667,6 +667,30 @@ impl Node {
                 .then_some(crate::peer::handshake::DISCOVERY_RESENDS),
         };
         let out = self.decide(connecting);
+        if out.iter().any(|o| {
+            matches!(
+                o,
+                crate::proto::settle::output::Output::Reject {
+                    why: crate::proto::settle::output::Denial::Gate(
+                        crate::proto::settle::gates::Refusal::Barred
+                    ),
+                    ..
+                }
+            )
+        }) {
+            // Barred after a redial loop: nothing is bound, and the link id
+            // allocated above stays unused.
+            let peer = *peer_identity.node_addr();
+            self.refuse_barred(&peer, crate::node::handlers::handshake::Barred::Dial);
+            let remaining = self
+                .gates()
+                .barred(&peer, Self::settle_now())
+                .map_or(0, |b| b.remaining.as_secs());
+            let npub = peer_identity.npub();
+            return Err(NodeError::AccessDenied(format!(
+                "peer {npub} barred after a redial loop for {remaining} s more; fipsctl acl unbar {npub} clears it"
+            )));
+        }
         let Some(no) = Self::opened(&out) else {
             debug_assert!(false, "a dial's connect opened no link: {out:?}");
             return Err(NodeError::ConnectionNotFound(link_id));
@@ -2728,7 +2752,7 @@ impl Node {
     /// Best-effort: a send failure (peer already gone, transport down) is
     /// logged and swallowed so callers can proceed with teardown regardless.
     /// Returns `true` if the message was sent successfully.
-    async fn send_disconnect_to_peer(
+    pub(in crate::node) async fn send_disconnect_to_peer(
         &mut self,
         node_addr: &NodeAddr,
         reason: DisconnectReason,
@@ -3137,7 +3161,8 @@ impl Node {
                     + tally.skipped_connecting
                     + tally.skipped_no_endpoints
                     + tally.skipped_invalid_npub
-                    + tally.skipped_cooldown;
+                    + tally.skipped_cooldown
+                    + tally.skipped_barred;
                 info!(
                     caller = %caller,
                     cached = cached_count,
@@ -3151,6 +3176,7 @@ impl Node {
                     skipped_no_endpoints = tally.skipped_no_endpoints,
                     skipped_invalid_npub = tally.skipped_invalid_npub,
                     skipped_cooldown = tally.skipped_cooldown,
+                    skipped_barred = tally.skipped_barred,
                     skipped_total = skipped_total,
                     "open-discovery sweep complete"
                 );
@@ -3269,12 +3295,19 @@ impl Node {
             }
             *in_flight_by_peer.entry(dial.peer).or_default() += 1;
         }
+        // The peers barred after a redial loop, whom no layer dials.
+        let barred = self
+            .gates()
+            .bars(Self::settle_now())
+            .map(|(peer, _)| peer)
+            .collect();
         Observed {
             connected,
             connecting,
             in_flight_by_peer,
             claims_in_flight_by_peer,
             lan_in_flight: self.peering.lan.in_flight(),
+            barred,
             ..Observed::default()
         }
     }
@@ -3818,6 +3851,28 @@ impl Node {
         result
     }
 
+    /// Clear the redial-loop bar of the peer `npub`: its msg1s are answered
+    /// and this node dials it again, a configured peer's reconnect at once.
+    /// The count of its bars is kept, so a loop within 24 h escalates.
+    pub(crate) fn api_unbar(&mut self, npub: &str) -> Result<serde_json::Value, String> {
+        let peer_identity =
+            PeerIdentity::from_npub(npub).map_err(|e| format!("invalid npub '{npub}': {e}"))?;
+        let node_addr = *peer_identity.node_addr();
+        if self
+            .gates()
+            .barred(&node_addr, Self::settle_now())
+            .is_none()
+        {
+            return Err(format!("peer not barred: {npub}"));
+        }
+        let _ = self.decide(crate::proto::settle::input::Input::Unbar { peer: node_addr });
+        info!(npub = %npub, "Cleared the peer's redial-loop bar");
+        Ok(serde_json::json!({
+            "npub": npub,
+            "unbarred": true,
+        }))
+    }
+
     /// The work of [`Self::api_disconnect`], which audits the per-peer maps
     /// after it.
     async fn disconnect_body(&mut self, npub: &str) -> Result<serde_json::Value, String> {
@@ -3855,19 +3910,59 @@ impl Node {
         // under the redial's leg promotes nothing: its leg's link retires,
         // and the leg's handshake entry and link go here.
         let pending = self.redials.of(&node_addr).map(|r| r.link);
-        let (gone, _, rest) =
-            self.decide_removal(crate::proto::settle::input::Input::Admin { peer: node_addr });
+        let silent = self.gates().silent(&node_addr);
+        let out = self.decide(crate::proto::settle::input::Input::Admin { peer: node_addr });
+        self.admin_removal(node_addr, held, silent, out, pending)
+            .await;
+
+        info!(npub = %npub, "API disconnect completed");
+
+        Ok(serde_json::json!({
+            "npub": npub,
+            "disconnected": true,
+        }))
+    }
+
+    /// Run `out`, the settlement core's removal of `node_addr` as an
+    /// operator disconnect removes it, by command or by the redial-loop
+    /// bar: the peer removed (full cleanup: sessions, indices, links, tree,
+    /// bloom), the connection at `held`, the pair it sent over read before
+    /// any notify, closed, and its pending redial on `pending` given up, its
+    /// leg's handshake entry and link gone, as are those of this node's own
+    /// dials to the peer that the core gave up with it. Any pending
+    /// auto-reconnect is suppressed, as the table says. `silent` is the
+    /// identity's silent count read before the core stepped.
+    pub(in crate::node) async fn admin_removal(
+        &mut self,
+        node_addr: NodeAddr,
+        held: Option<(TransportId, TransportAddr)>,
+        silent: Option<u32>,
+        out: Vec<crate::proto::settle::output::Output>,
+        pending: Option<LinkId>,
+    ) {
+        let (gone, _, rest) = self.take_removal(silent, out);
         for o in rest {
-            if let crate::proto::settle::output::Output::Retire { link, closes } = o
-                && let Some(id) = self.links.id(link).filter(|id| Some(*id) == pending)
-            {
+            let crate::proto::settle::output::Output::Retire { link, closes } = o else {
+                continue;
+            };
+            let Some(id) = self.links.id(link) else {
+                continue;
+            };
+            if Some(id) == pending {
                 debug!(
                     peer = %self.peer_display_name(&node_addr),
                     link_id = %id,
-                    "Dropping the pending redial of a peer disconnected by the operator"
+                    "Dropping the pending redial of a disconnected peer"
                 );
-                self.retired_leg(id, closes).await;
+            } else {
+                debug!(
+                    peer = %self.peer_display_name(&node_addr),
+                    link_id = %id,
+                    "Dropping this node's own dial to a disconnected peer"
+                );
+                self.peering.pending_connects.retain(|p| p.link_id != id);
             }
+            self.retired_leg(id, closes).await;
         }
         let (link, closes) = gone.map(|r| (r.link, r.closes)).unwrap_or_default();
         let removed = Removed {
@@ -3878,13 +3973,6 @@ impl Node {
             closes,
         };
         self.removed(&node_addr, removed).await;
-
-        info!(npub = %npub, "API disconnect completed");
-
-        Ok(serde_json::json!({
-            "npub": npub,
-            "disconnected": true,
-        }))
     }
 
     /// Adopt an already-established UDP traversal and start the normal FIPS

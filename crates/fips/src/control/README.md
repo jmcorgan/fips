@@ -65,8 +65,9 @@ and the native datagram API (`../native/`) reuses `Request` and
   `snapshots/` and the tests that each off-loop render equals its
   on-loop render byte for byte.
 - `commands.rs`: `dispatch` for what the rx loop answers: `connect`,
-  `disconnect`, `probe_start`, `probe_poll`, `probe_cancel`, and the path
-  commands `path_show`, `path_pin` and `path_unpin`. `path_show` is a read
+  `disconnect`, `unbar` (clear a peer's redial-loop bar), `probe_start`,
+  `probe_poll`, `probe_cancel`, and the path commands `path_show`,
+  `path_pin` and `path_unpin`. `path_show` is a read
   that needs the path machines at the instant of the request, which no
   snapshot carries. An unknown command is answered `unknown command: <name>`.
 - `probe.rs`: the JSON projection of a probe report, plain serde structs

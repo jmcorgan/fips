@@ -60,6 +60,19 @@ or are compiled for the unit tests alone.
   identity with no memory inserts none, and an identity whose stamp,
   replays, silence and redial memory have all lapsed is dropped; a frame
   or a move forgets an identity's redial memory never, only its swap does.
+  It also holds the redial-loop rule's state: the chain of split redial
+  swaps of an identity at one epoch (`split`, `trips`, `chained`,
+  `unchain`, `looping`) and its bar (`bar`, `barred`, `refuse_barred`,
+  `unbar`, `bars`). A swap whose interval since the last showed a split
+  session (no frame of the peer readable, and an unreadable one over its
+  own link later than `Params::splitgrace` after the promotion) extends
+  the chain within `Params::loopwindow`; any other starts it again, and an
+  adoption ends it. The proof that would make it `Params::loops` long is
+  refused and the identity barred, every msg1, msg2 and dial of it refused
+  for `Params::barbase`, doubling within `Params::barhorizon` up to
+  `Params::barcap`. The silent-session record and the bar share one
+  escalating refusal (`Lockout`). The memory keeps an identity while its
+  chain joins or its bar runs or is within its horizon.
   `refusing` gives the silent-session refusal in force, for a shell that
   classifies a msg1 before it asks the gate, and `silent` the sessions
   counted. The silent-session record also counts the msg1s refused while
@@ -172,7 +185,12 @@ or are compiled for the unit tests alone.
   wins the tie-break between its two dials does, and `hold_redial` keeps
   it on the held link and pair with the leg's session, seated as
   `move_answer` seats it, counted for the dampener as a swap is, then
-  `rehold`, and retires the leg's link, opens a dial's link
+  `rehold`, and retires the leg's link; a redial swap of a held peer that
+  would make the chain of split swaps the trip's length is not run, and
+  the identity is barred instead (`bar`): it is removed as an operator
+  disconnect removes it, with its leg and this node's own dials to it
+  (`dials_of`), and a msg2 or a `Connecting` for a barred identity is
+  refused; `Unbar` clears a bar; opens a dial's link
   when the node starts it (before its msg1 for a dial on a connection
   still to be opened), completes this node's own dials (install, restart,
   the own-dial move and the crossing's tie-break), removes peers, and

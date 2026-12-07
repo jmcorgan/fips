@@ -532,12 +532,28 @@ impl Node {
                 }
             }
             FSP_PHASE_ESTABLISHED => {
-                self.handle_encrypted_session_msg(src_addr, payload, path_mtu, ce_flag)
+                self.handle_encrypted_session_msg(src_addr, link_peer, payload, path_mtu, ce_flag)
                     .await;
             }
             _ => {
                 debug!(phase = prefix.phase, "Unknown FSP phase");
             }
+        }
+    }
+
+    /// Count one end-to-end session frame from the held peer `src` on its
+    /// entry: `readable` when it authenticated, and otherwise as having come
+    /// over the peer's own link when `link_peer` is `src`. Only a frame the
+    /// peer sent over its own authenticated link is evidence of a split the
+    /// redial-loop rule reads; a transit node could forge any other.
+    fn note_session(&mut self, src: &NodeAddr, link_peer: &NodeAddr, readable: bool) {
+        if !readable && src == link_peer && node_fault!(SplitUnmeasured) {
+            return;
+        }
+        let now = Self::settle_now();
+        if let Some(p) = self.peers.get_mut(src) {
+            let own = src == link_peer || node_fault!(RelayedCountsAsOwn);
+            p.note_session_frame(readable, own, now);
         }
     }
 
@@ -557,9 +573,15 @@ impl Node {
     /// 7. Once a key of the session has authenticated the message, write the
     ///    source coordinates under the peer's address
     /// 8. Dispatch by msg_type
+    ///
+    /// For a held peer, every frame that reaches the session lookup is
+    /// counted on its entry for the redial-loop rule (`note_session`): one
+    /// that authenticates, and one that cannot be read, apart by whether it
+    /// came over the peer's own link (`link_peer`).
     async fn handle_encrypted_session_msg(
         &mut self,
         src_addr: &NodeAddr,
+        link_peer: &NodeAddr,
         payload: &[u8],
         path_mtu: u16,
         ce_flag: bool,
@@ -622,6 +644,7 @@ impl Node {
                     debug!(src = %self.peer_display_name(src_addr), "Encrypted session message for unknown session");
                     self.stats_mut()
                         .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+                    self.note_session(src_addr, link_peer, false);
                     return;
                 }
             };
@@ -634,6 +657,7 @@ impl Node {
                 );
                 self.stats_mut()
                     .record_reject(RejectReason::Session(SessionReject::BadState));
+                self.note_session(src_addr, link_peer, false);
                 return;
             }
         }
@@ -668,11 +692,14 @@ impl Node {
             &local,
         );
         let mut delivered = None;
+        let mut unreadable = false;
         let mut rest_out = Vec::with_capacity(out.len());
         for output in out {
             match output {
                 Output::Deliver { range, tag, .. } => delivered = Some((range, tag)),
                 Output::Reject(reason @ (Reason::FrameUnauthenticated | Reason::Replay)) => {
+                    // A replay is a copy of a frame that was readable once.
+                    unreadable = matches!(reason, Reason::FrameUnauthenticated);
                     // Every held epoch refused it — a genuine drop. The
                     // upper layer retransmits.
                     debug!(
@@ -688,6 +715,11 @@ impl Node {
 
         self.sessions.insert(*src_addr, entry);
         self.run_session_outputs(src_addr, rest_out, false).await;
+        if delivered.is_some() {
+            self.note_session(src_addr, link_peer, true);
+        } else if unreadable {
+            self.note_session(src_addr, link_peer, false);
+        }
 
         let Some((range, tag)) = delivered else {
             return;

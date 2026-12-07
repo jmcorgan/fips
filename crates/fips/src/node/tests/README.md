@@ -68,7 +68,8 @@ and `reloadable.rs` (from `../reloadable.rs`).
   `cross_move`) that the other `path_*.rs` files use.
 - `dialer.rs`: `Dialer`, a hand-made dial from one node's identity that
   keeps its handshake state, so a test can send frames under the session
-  it opens, which a replayer of the same msg1 could not.
+  it opens, which a replayer of the same msg1 could not, and read the
+  frames the responder sends back on it.
 - `link_index_audit.rs`: `audit`, which checks a node's session-index map
   and allocator against each link's rekey machine and panics on a
   mismatch; `settle/audit.rs` runs it on every node.
@@ -112,7 +113,13 @@ it holds the node to. In outline:
   `claim_slots.rs`, `lan_label.rs` and `link_setup_diag.rs`.
 - **Restarts, roaming and redials:** `peer_restart.rs`,
   `restart_dial.rs`, `restart_replay.rs`, `roam_gates.rs`,
-  `roam_redial.rs`, `roam_rekey_unseen.rs` and `roam_replay.rs`.
+  `roam_redial.rs`, `roam_rekey_unseen.rs`, `roam_replay.rs` and
+  `redial_loop.rs` (the redial-loop rule: an emulated peer whose redials
+  keep replacing its peering while its session frames cannot be read is
+  disconnected and barred at the fourth, its msg1s, its msg2s and this
+  node's dials to it refused until the bar lapses or is cleared; master
+  peers that fail over or roam every 20 s with their own traffic, and a
+  peer whose unreadable frames a transit peer forges, are never barred).
 - **Link rekey:** `rekey_answer.rs`, `rekey_attempt_ceiling.rs`,
   `rekey_clock.rs`, `rekey_cutover_ceiling.rs`, `rekey_cutover_index.rs`,
   `rekey_msg2_cap.rs`, `rekey_parity.rs` and `link_session_diag.rs`.

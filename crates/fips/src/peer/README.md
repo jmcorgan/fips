@@ -38,7 +38,9 @@ nothing here decides a handshake, a restart, a crossing or a removal.
   authenticated peer but its identity and its two machines, reachable only
   from `active.rs`. `settle` applies the transition table's cell
   (`../node/settle/table.rs`) to each of its rows, and `depart` ends it at
-  a removal, handing over what the removal reads.
+  a removal, handing over what the removal reads. Its `seen` counts the
+  peer's end-to-end session frames since its promotion, readable and not,
+  which a redial's proof hands the settlement core (`SessionSeen`).
 - `handshake.rs`: `Handshake`, the node's entry for one handshake in
   flight beside the settlement core's leg: the Noise handshake and the
   session it completes, the pair, indices, epoch and wall stamps the

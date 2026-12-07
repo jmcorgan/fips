@@ -68,7 +68,8 @@ pub enum Why {
     Disconnect,
     /// Its link was declared dead.
     Dead,
-    /// The operator disconnected it.
+    /// The operator disconnected it, by command or by the redial-loop bar
+    /// ([`Refusal::Looped`]).
     Admin,
     /// The core was closed.
     Closed,
