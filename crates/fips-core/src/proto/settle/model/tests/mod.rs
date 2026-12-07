@@ -7,6 +7,7 @@ mod classify;
 mod close;
 mod crossing;
 mod gates;
+mod loops;
 mod redial;
 mod roam;
 

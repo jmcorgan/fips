@@ -165,6 +165,14 @@ pub enum Event {
     /// The peer is lost: its link is declared dead or it sent a
     /// `Disconnect`.
     Lost,
+    /// An end-to-end session frame of the peer reached this node: one that
+    /// authenticated under a session to the peer (`readable`), or one that
+    /// arrived over the peer's own link and that no session could read
+    /// ([`LocalRule::RedialLoop`](super::judge::LocalRule::RedialLoop)).
+    Session {
+        /// It authenticated.
+        readable: bool,
+    },
     /// This node's own process restarts and forgets everything.
     Restart,
 }

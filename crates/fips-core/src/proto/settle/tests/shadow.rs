@@ -269,6 +269,7 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     | Event::RekeyCutover
                     | Event::Close { .. }
                     | Event::Lost
+                    | Event::Session { .. }
                     | Event::Restart => false,
                 };
                 let before = j.clone();

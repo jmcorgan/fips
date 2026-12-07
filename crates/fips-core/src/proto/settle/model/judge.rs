@@ -28,6 +28,16 @@ pub struct Params {
     /// `REKEY_MIN_SESSION_AGE`, which a node chooses between 10 s and 30 s;
     /// the model's default is 10 s ([`LocalRule::SessionAge`]).
     pub sessionage: Ms,
+    /// The split redial swaps in a row whose next one is refused
+    /// ([`LocalRule::RedialLoop`]): 4.
+    pub loops: usize,
+    /// The longest gap between two split swaps of one chain: 600 s.
+    pub loopwindow: Ms,
+    /// How long after a peering's install an unreadable frame still counts
+    /// as sealed under the peer's old keys: 5 s.
+    pub splitgrace: Ms,
+    /// How long a bar runs: 30 min.
+    pub barbase: Ms,
 }
 
 impl Default for Params {
@@ -38,6 +48,10 @@ impl Default for Params {
             interval: 15_000,
             linkage: 30_000,
             sessionage: 10_000,
+            loops: 4,
+            loopwindow: 600_000,
+            splitgrace: 5_000,
+            barbase: 1_800_000,
         }
     }
 }
@@ -91,6 +105,12 @@ pub enum Gate {
     /// Another redial of the identity is pending and younger than
     /// [`Params::unheard`] ([`LocalRule::DeferredRedial`]).
     Slot,
+    /// The redial's proof would make [`Params::loops`] split swaps in a
+    /// row: the identity is barred ([`LocalRule::RedialLoop`]).
+    Looped,
+    /// The identity is barred after a redial loop
+    /// ([`LocalRule::RedialLoop`]).
+    Barred,
 }
 
 /// What the node sends in answer to an input.
@@ -194,6 +214,19 @@ pub enum LocalRule {
     /// discards any msg1 but the arming one's resend while a pending is
     /// held; it still does so under this node's own completed rekey.
     FreshDisplaces,
+    /// A redial swap whose interval since the peering's install showed a
+    /// split session (no session frame of the peer readable, and one over
+    /// its own link unreadable later than [`Params::splitgrace`] after the
+    /// install) extends the identity's chain of swaps at one epoch, when
+    /// the chain's last swap is within [`Params::loopwindow`]; any other
+    /// redial swap starts the chain with itself, and an adoption ends it.
+    /// The proof that would make the chain [`Params::loops`] long is
+    /// refused: the peer is removed, its link closed, a `Disconnect` sent,
+    /// and the identity barred for [`Params::barbase`]: its msg1s, this
+    /// node's dials to it and their msg2s are refused (the operator's
+    /// decision, 2026-12-07). The FRC does not cover a peer whose redials
+    /// keep replacing its peering.
+    RedialLoop,
 }
 
 /// What one event did.
@@ -363,6 +396,14 @@ pub struct Judge {
     pub stamp: Option<Ms>,
     /// Connections that have closed.
     pub closed: Vec<Addr>,
+    /// The peer's session frames since the install whose instant the
+    /// first holds: those readable, and when the last unreadable one came
+    /// ([`LocalRule::RedialLoop`]).
+    pub seen: (Ms, u32, Option<Ms>),
+    /// The split redial swaps in a row and their epoch.
+    pub chain: (Vec<Ms>, Option<Epoch>),
+    /// Until when the identity is barred.
+    pub barred: Option<Ms>,
 }
 
 impl Judge {
@@ -380,6 +421,9 @@ impl Judge {
             rekey: None,
             stamp: None,
             closed: Vec::new(),
+            seen: (0, 0, None),
+            chain: (Vec::new(), None),
+            barred: None,
         }
     }
 
@@ -477,10 +521,58 @@ impl Judge {
                 *self = Self::new(self.me, self.peer, self.params);
                 Step::default()
             }
+            Event::Session { readable } => {
+                self.session(readable);
+                Step::default()
+            }
         }
     }
 
+    /// Whether the identity is barred now ([`LocalRule::RedialLoop`]).
+    fn barring(&self) -> bool {
+        self.barred.is_some_and(|until| self.now < until)
+    }
+
+    /// A refusal of the barred identity.
+    fn bar_refusal(class: Option<Class>) -> Step {
+        Step {
+            class,
+            refused: Some(Gate::Barred),
+            reply: Some(Reply::Silent),
+            rule: Some(LocalRule::RedialLoop),
+            ..Step::default()
+        }
+    }
+
+    /// Count one session frame of the peer against the peering held now.
+    fn session(&mut self, readable: bool) {
+        let Some(installed) = self.peering.as_ref().map(|p| p.installed) else {
+            return;
+        };
+        if self.seen.0 != installed {
+            self.seen = (installed, 0, None);
+        }
+        if readable {
+            self.seen.1 += 1;
+        } else {
+            self.seen.2 = Some(self.now);
+        }
+    }
+
+    /// Whether the held peering's interval showed a split session.
+    fn split(&self, installed: Ms) -> bool {
+        self.seen.0 == installed
+            && self.seen.1 == 0
+            && self
+                .seen
+                .2
+                .is_some_and(|t| t >= installed + self.params.splitgrace)
+    }
+
     fn dial(&mut self, hs: Hs, link: LinkId, to: Addr, binding: Binding) -> Step {
+        if self.barring() {
+            return Self::bar_refusal(None); // RedialLoop: no dial opens
+        }
         let aged = self
             .peering
             .as_ref()
@@ -510,6 +602,9 @@ impl Judge {
             .is_some_and(|r| r.leg.from == leg.from && (!r.sent || r.leg.bytes == leg.bytes))
         {
             return reply(None, Reply::Stored);
+        }
+        if self.barring() {
+            return Self::bar_refusal(Some(Class::NotHeld)); // RedialLoop
         }
         let Some(p) = self.peering.as_ref() else {
             return self.install(Class::NotHeld, leg, sent); // rule 1 (frc-1201:1107)
@@ -684,6 +779,23 @@ impl Judge {
             return self.adopted(leg);
         }
         let held = self.peering.as_ref().map(|p| p.heard);
+        if !restart && let Some(installed) = self.peering.as_ref().map(|p| p.installed) {
+            // RedialLoop: the swap extends the chain or starts it again.
+            let (chain, epoch) = &self.chain;
+            let extends = self.split(installed)
+                && *epoch == Some(leg.epoch)
+                && chain
+                    .last()
+                    .is_some_and(|t| self.now - t <= self.params.loopwindow);
+            if extends && chain.len() + 1 >= self.params.loops {
+                return self.bar(leg);
+            }
+            if extends {
+                self.chain.0.push(self.now);
+            } else {
+                self.chain = (alloc::vec![self.now], Some(leg.epoch));
+            }
+        }
         if held == Some(true) {
             self.stamp = Some(self.now);
         }
@@ -714,6 +826,7 @@ impl Judge {
     /// replacement ([`LocalRule::DeferredRedial`]).
     fn adopted(&mut self, leg: Leg) -> Step {
         let now = self.now;
+        self.chain = (Vec::new(), None); // RedialLoop: an adoption ends the chain
         let p = self
             .peering
             .as_mut()
@@ -728,6 +841,29 @@ impl Judge {
         step.closes = self.close(leg.link, leg.from, leg.binding);
         step.rule = Some(LocalRule::DeferredRedial);
         step
+    }
+
+    /// The redial `leg`'s proof would make the chain of split swaps the
+    /// trip's length: the peer is removed with a `Disconnect`, the held
+    /// link and the leg's closed by the close rule, this node's own dials
+    /// to it given up, and the identity barred ([`LocalRule::RedialLoop`]).
+    fn bar(&mut self, leg: Leg) -> Step {
+        let p = self.peering.take().expect("a bar removes a held peer");
+        let mut closes = self.close(p.link, p.setup, p.binding);
+        closes.extend(self.close(leg.link, leg.from, leg.binding));
+        for a in core::mem::take(&mut self.attempts) {
+            closes.extend(self.close(a.link, a.to, a.binding));
+        }
+        self.chain = (Vec::new(), None);
+        self.barred = Some(self.now + self.params.barbase);
+        Step {
+            refused: Some(Gate::Looped),
+            change: Some(Transition::Remove),
+            closes,
+            disconnect: true,
+            rule: Some(LocalRule::RedialLoop),
+            ..Step::default()
+        }
     }
 
     /// Answers the peer's rekey msg1 and arms a pending session.
@@ -868,6 +1004,12 @@ impl Judge {
         };
         let a = self.attempts.remove(i);
         let dialed = self.dialed(a, epoch, from);
+        if self.peering.is_none() && self.barring() {
+            // RedialLoop: a dial to a barred identity installs nothing.
+            let mut step = Self::bar_refusal(None);
+            step.closes = self.close(a.link, a.to, a.binding);
+            return step;
+        }
         let Some(p) = self.peering.as_mut() else {
             self.peering = Some(dialed);
             return change(Transition::Promote);

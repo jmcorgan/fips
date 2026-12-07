@@ -293,6 +293,9 @@ impl Drive {
                 self.effects(out, &mut did);
             }
             Event::Restart => self.restart(),
+            // No history the drive replays carries what a node saw of the
+            // peer's end-to-end traffic.
+            Event::Session { .. } => {}
         }
         did.heard = self.table.held(&self.key()).is_some_and(|h| h.heard);
         did

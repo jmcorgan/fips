@@ -559,6 +559,7 @@ impl Beside {
                 | Event::RekeyCutover
                 | Event::Close { .. }
                 | Event::Lost
+                | Event::Session { .. }
                 | Event::Restart => None,
             };
             if let Some(r) = asked {

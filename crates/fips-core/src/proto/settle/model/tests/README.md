@@ -28,6 +28,11 @@ operator's decision whose value it asserts.
   at its own address or from a third transport, which replaces the
   peering, with the adopted msg1's resend and a redial within the
   dampener of the adoption refused.
+- `loops.rs`: `RedialLoop`: three split redial swaps run and the fourth
+  proof is refused and the peer barred; a readable frame, unreadable frames
+  inside the grace or none at all, swaps more than ten minutes apart and an
+  adoption each start the chain again; a barred identity's msg1 and this
+  node's dial to it are refused until the bar ends.
 - `roam.rs`: where the peer is, which follows the path bundle of its link
   (the README's "Where the peer is"): a switch of the active path, the
   bundle's follow of the path the peer is at, and a frame's roam of the
