@@ -75,3 +75,57 @@ jobs:
             gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1
             echo "Release ${TAG} was created concurrently; nothing to do."
           fi
+
+  # The source tarball the AUR package builds from, signed like every other
+  # release asset. GitHub's own archive/<tag>.tar.gz is generated on request
+  # and its gzip bytes were never promised stable, so the project publishes a
+  # git archive of the tag instead and signs those bytes. It is uploaded once
+  # and never replaced: gzip output can differ between git and zlib versions,
+  # and replacing it would change bytes that were already signed. The Release
+  # Signing workflow's provenance check accepts it by comparing its
+  # decompressed bytes with git archive of the tag.
+  source-tarball:
+    name: Attach the source tarball
+    needs: create-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Attach the source tarball if the release lacks it
+        id: attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          # A tag cut before release signing existed gets no tarball: nothing
+          # would sign it, and its PKGBUILD still builds from GitHub's archive.
+          if [ ! -f packaging/signing/request-signing.sh ]; then
+            echo "$TAG predates release signing; not attaching a source tarball."
+            exit 0
+          fi
+          echo "signing=true" >> "$GITHUB_OUTPUT"
+          VER="${TAG#v}"
+          NAME="fips-${VER}-source.tar.gz"
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qxF -- "$NAME" <<<"$assets"; then
+            echo "$NAME is already attached to $TAG; leaving it untouched."
+            exit 0
+          fi
+          git archive --format=tar.gz --prefix="fips-${VER}/" -o "$NAME" HEAD
+          sha256sum "$NAME"
+          gh release upload "$TAG" "$NAME" --repo "$GITHUB_REPOSITORY"
+
+      # A re-run or a manual run may attach the tarball after the tag's
+      # Release Signing run has finished; ask for another.
+      - name: Ask for the release to be signed again
+        if: steps.attach.outputs.signing == 'true' && (github.run_attempt > 1 || github.event_name != 'push')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: bash packaging/signing/request-signing.sh

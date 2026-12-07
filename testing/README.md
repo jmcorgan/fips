@@ -253,6 +253,21 @@ keeps the tarball in `${XDG_CACHE_HOME:-~/.cache}/fips-ci/shellcheck/`, so a
 host needs the network only for its first run. If the pinned binary cannot be
 installed the stage fails rather than falling back to the host's shellcheck.
 
+### Release signing key guard (`check-release-key.sh`)
+
+[`check-release-key.sh`](check-release-key.sh) checks the published release
+signing key, recorded as `release-key`. No tracked file may contain an
+armored private key block. `packaging/signing/fips-release-key.asc` and
+`packaging/signing/fips-release-key.fingerprint` must exist together or not
+at all. When they exist, the key must be one EdDSA primary that can only
+certify, with the fingerprint the file names and at least one signing
+subkey with an expiry, and the lines in `README.md` and
+`docs/how-to/verify-downloads.md` marked `<!-- release-key-fingerprint -->`
+must show that fingerprint. When neither exists, it reports the key as not
+yet published and passes. Its fixture tests, and the tests of the signing
+scripts themselves, are in `packaging/signing/test-release-signing.sh`,
+recorded as `release-signing`. Both need gpg 2.2 or later.
+
 ### nftables syntax check (`check-nft-syntax.sh`)
 
 [`check-nft-syntax.sh`](check-nft-syntax.sh) runs `nft -c -f` on

@@ -11,8 +11,12 @@
 # in its VM, over the root-only test runner that ci.yml and ci-local.sh run
 # and the internal builder is to run (testing/root-tests.sh), over the
 # local CI guards that check the nftables ruleset, the package versions and
-# the glibc floor, with the package-hint helper they share, and over the
-# WireGuard example's container entrypoint
+# the glibc floor, with the package-hint helper they share, over the
+# release signing scripts and their tests (packaging/signing/*.sh), which
+# the Release Signing workflow runs, with the guard that checks the published
+# release key (testing/check-release-key.sh) and the AUR jobs' source
+# signature helper and its tests (packaging/aur/source-signature.sh), and
+# over the WireGuard example's container entrypoint
 # (examples/wireguard-sidecar-macos/entrypoint-sidecar.sh).
 #
 # This is the one copy of that lint. The OpenWrt Package workflow calls it
@@ -41,10 +45,14 @@
 #     testing/root-tests.sh, testing/install-shellcheck.sh,
 #     testing/check-nft-syntax.sh, testing/check-package-versions.sh,
 #     testing/check-glibc-floor.sh, testing/glibc-floor/test.sh,
-#     testing/lib/tool-hint.sh and the WireGuard example's
-#     entrypoint-sidecar.sh as bash, with no exclusions. They are CI and
-#     example scripts, not shipped ones, and the sh exclusion set below
-#     misfires on bash.
+#     testing/lib/tool-hint.sh, every packaging/signing/*.sh,
+#     testing/check-release-key.sh, packaging/aur/source-signature.sh,
+#     packaging/aur/test-source-signature.sh and the WireGuard example's
+#     entrypoint-sidecar.sh as bash, with no exclusions, following the
+#     files they source (--external-sources) so a sourced helper's variables
+#     and functions are checked across the boundary. They are CI and example
+#     scripts, not shipped ones, and the sh exclusion set below misfires on
+#     bash.
 #
 # The sh exclusions, with reason:
 #   SC1008  the init scripts' `#!/bin/sh /etc/rc.common` shebang, an
@@ -62,7 +70,8 @@
 #
 # Every sh-family script in those two directories must be on the list below. A
 # new one that is not fails the guard, so a script added to the package is not
-# silently left unlinted.
+# silently left unlinted. The same holds for every packaging/signing/*.sh,
+# which must be in BASH_TARGETS: those scripts handle the release signing key.
 #
 # Exit 0 = clean. Exit 1 = a finding, a listed script missing, or a shipped
 # script not on the list. Exit 2 = the guard could not run (shellcheck or git
@@ -104,6 +113,16 @@ BASH_TARGETS=(
     "testing/check-package-versions.sh"
     "testing/check-glibc-floor.sh"
     "testing/glibc-floor/test.sh"
+    "packaging/signing/lib.sh"
+    "packaging/signing/sign-release.sh"
+    "packaging/signing/verify-release.sh"
+    "packaging/signing/check-provenance.sh"
+    "packaging/signing/await-signature.sh"
+    "packaging/signing/request-signing.sh"
+    "packaging/signing/test-release-signing.sh"
+    "testing/check-release-key.sh"
+    "packaging/aur/source-signature.sh"
+    "packaging/aur/test-source-signature.sh"
     "examples/wireguard-sidecar-macos/entrypoint-sidecar.sh"
 )
 
@@ -148,6 +167,23 @@ while IFS= read -r f; do
     fi
 done <<< "$shipped"
 
+# ── Completeness: every release signing script is on the list ──────────────
+signing=$(git ls-files -- 'packaging/signing/*.sh') || {
+    echo "check-shellcheck: git ls-files failed for packaging/signing, refusing to pass" >&2
+    exit 2
+}
+while IFS= read -r f; do
+    [[ -n "$f" && -f "$f" ]] || continue
+    listed=0
+    for t in "${BASH_TARGETS[@]}"; do
+        [[ "$t" == "$f" ]] && { listed=1; break; }
+    done
+    if [[ $listed -eq 0 ]]; then
+        echo "FAIL: $f is a release signing script missing from BASH_TARGETS in $0"
+        findings=1
+    fi
+done <<< "$signing"
+
 # ── Lint ─────────────────────────────────────────────────────────────────────
 lint() {
     # lint <file> <shellcheck args...>: one file; sets findings or broken.
@@ -172,7 +208,7 @@ for f in "${SH_TARGETS[@]}"; do
     lint "$f" --shell=sh --exclude="$SH_EXCLUDE"
 done
 for f in "${BASH_TARGETS[@]}"; do
-    lint "$f" --shell=bash
+    lint "$f" --shell=bash --external-sources
 done
 
 total=$(( ${#SH_TARGETS[@]} + ${#BASH_TARGETS[@]} ))

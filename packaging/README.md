@@ -78,8 +78,14 @@ packaging/
   systemd/        Generic Linux systemd tarball packaging
   openwrt-ipk/    OpenWrt .ipk packaging via cargo-zigbuild (opkg)
   openwrt-apk/    OpenWrt .apk packaging via cargo-zigbuild + apk mkpkg
+  signing/        Release signing: sign, verify and trace release assets
   windows/        Windows .zip package with service scripts
 ```
+
+`signing/` builds no package. It holds the scripts the Release Signing
+workflow uses to sign every GitHub release asset with the project's
+release key, and the key's public half once it is published; see
+[signing/README.md](signing/README.md).
 
 ## Formats
 
