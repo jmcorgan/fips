@@ -130,6 +130,11 @@ impl UsbLink {
         // the writer finishes its queue.
         let reader_stop = Arc::new(AtomicBool::new(false));
         let writer_stop = Arc::new(AtomicBool::new(false));
+        // Ends the writer's wait for its next chunk, which no signal ends:
+        // a link no transport has taken holds its sender in the queue, so
+        // after an unplug the writer would otherwise wait there for good,
+        // holding the descriptor.
+        let writer_wake = Arc::new(Notify::new());
         // Bytes the writer has put on the descriptor, so a drain can tell a
         // writer still making progress from one stuck in a write.
         let written = Arc::new(AtomicU64::new(0));
@@ -143,6 +148,7 @@ impl UsbLink {
         let spawned = std::thread::Builder::new()
             .name(format!("fips-usb-rd-{label}"))
             .spawn(move || {
+                unblock_wake_signal(&reader_label);
                 while !stop.load(Ordering::Acquire) {
                     let mut buf = vec![0u8; USB_TRANSFER_MAX];
                     match (&*reader).read(&mut buf) {
@@ -174,11 +180,16 @@ impl UsbLink {
         let writer_label = label.clone();
         let stop = Arc::clone(&writer_stop);
         let progress = Arc::clone(&written);
+        let wake_writer = Arc::clone(&writer_wake);
         let spawned = std::thread::Builder::new()
             .name(format!("fips-usb-wr-{label}"))
             .spawn(move || {
+                unblock_wake_signal(&writer_label);
                 let mut carried = None;
-                while let Some(first) = carried.take().or_else(|| out_rx.blocking_recv()) {
+                while let Some(first) = carried
+                    .take()
+                    .or_else(|| next_chunk(&mut out_rx, &stop, &wake_writer))
+                {
                     let chunk = gather(first, &mut out_rx, &mut carried);
                     if let Err(e) = write_all_until(&writer, &chunk, &stop, &progress) {
                         tracing::debug!(link = %writer_label, error = %e, "USB link write ended");
@@ -246,6 +257,7 @@ impl UsbLink {
                     }
                 }
                 writer_stop.store(true, Ordering::Release);
+                writer_wake.notify_one();
                 if let Some(thread) = writer_thread {
                     wake(&thread, &watcher_label);
                     let _ = thread.join();
@@ -262,6 +274,53 @@ impl UsbLink {
             node_close: NodeClose::default(),
         }
     }
+}
+
+/// The writer's next chunk: `None` once the queue is closed, or once `stop`
+/// is set, whichever comes first. `wake` is notified with `stop` set, and a
+/// notification that comes before the wait is kept for it, so none is lost.
+#[cfg(unix)]
+fn next_chunk(
+    queue: &mut mpsc::Receiver<Vec<u8>>,
+    stop: &AtomicBool,
+    wake: &Notify,
+) -> Option<Vec<u8>> {
+    use futures::future::{Either, select};
+    if stop.load(Ordering::Acquire) {
+        return None;
+    }
+    let recv = std::pin::pin!(queue.recv());
+    let woken = std::pin::pin!(wake.notified());
+    match futures::executor::block_on(select(recv, woken)) {
+        Either::Left((chunk, _)) => chunk,
+        Either::Right(_) => None,
+    }
+}
+
+/// Unblock the wake signal in the calling link thread. A thread inherits
+/// its creator's signal mask, so a caller that blocks the signal (one that
+/// takes signals on a dedicated thread, say) would leave [`wake`] unable to
+/// interrupt a blocked read or write, and the descriptor open.
+#[cfg(unix)]
+fn unblock_wake_signal(label: &str) {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let Some(signal) = wake_signal() else {
+            return;
+        };
+        // SAFETY: plain sigset calls on a zeroed set, applied to this thread.
+        let failed = unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, signal);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut()) != 0
+        };
+        if failed {
+            tracing::warn!(link = %label, signal, "could not unblock the USB link wake signal");
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _ = label;
 }
 
 /// How often a link's watcher looks whether a draining writer has ended.
@@ -333,7 +392,7 @@ fn wake(thread: &std::thread::JoinHandle<()>, label: &str) {
             std::thread::sleep(WAKE_INTERVAL);
         }
         if !thread.is_finished() {
-            tracing::debug!(link = %label, "USB link thread did not wake; leaving it to the next session");
+            tracing::warn!(link = %label, "USB link thread did not wake; its descriptor stays open until the next session");
         }
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -510,6 +569,11 @@ impl UsbAttach {
 
     /// Hand over an opened Android Open Accessory device. The node owns the
     /// descriptor from here and closes it when the link ends.
+    ///
+    /// A link waits in the queue until a USB transport takes it, holding
+    /// the descriptor meanwhile; while it is held Android cannot start the
+    /// next accessory session. A pulled cable ends a waiting link too, and
+    /// closes the descriptor.
     #[cfg(unix)]
     pub fn accessory(&self, fd: std::os::fd::OwnedFd, label: impl Into<String>) {
         self.queue.push(UsbLink::from_fd(fd, label));

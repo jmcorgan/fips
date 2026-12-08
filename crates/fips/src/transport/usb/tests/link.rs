@@ -128,3 +128,32 @@ async fn a_dropped_receiver_lets_the_writer_finish_its_queue() {
         "every queued byte reaches the far end"
     );
 }
+
+/// A link no transport takes, whose far end hangs up, still ends and gives
+/// its descriptor back: its writer, waiting for a chunk that never comes,
+/// is stopped with it. The far end sees our side close.
+/// Mutation: wait for the writer's next chunk with `blocking_recv` again.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_untaken_link_frees_its_descriptor_when_the_far_end_hangs_up() {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    // Held, as a queue holds a link no transport has taken: its sender
+    // stays open, so the writer has nothing to end on but the stop.
+    let _link = UsbLink::from_fd(ours.into(), "acc0");
+
+    let closed = tokio::task::spawn_blocking(move || {
+        theirs.shutdown(std::net::Shutdown::Write).unwrap();
+        theirs
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .unwrap();
+        let mut buf = [0u8; 16];
+        matches!(theirs.read(&mut buf), Ok(0))
+    });
+    assert!(
+        closed.await.unwrap(),
+        "our side of the descriptor is closed once the far end hangs up"
+    );
+}

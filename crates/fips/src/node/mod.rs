@@ -4613,7 +4613,10 @@ impl Node {
     ///
     /// Only links reach a node this way. Whether a USB transport takes them
     /// is configuration: without a `transports.usb` instance they wait
-    /// unused.
+    /// unused. An accessory waiting so holds its descriptor, and while it
+    /// does Android cannot start the next accessory session, until the link
+    /// is taken or its cable is pulled; a pulled cable ends the link and
+    /// closes the descriptor even if no transport ever took it.
     pub fn enable_app_owned_usb(&mut self) -> crate::transport::usb::UsbAttach {
         crate::transport::usb::UsbAttach::new(Arc::clone(&self.usb_links))
     }
