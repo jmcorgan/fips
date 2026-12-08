@@ -1433,6 +1433,9 @@ node's handshake then proves it. Which nodes may become peers is set by
 `peers.allow` and `peers.deny`, as for every transport; `host_serials` only
 chooses which devices the host role touches.
 
+One USB transport at most: a second `transports.usb` instance is refused
+at load, since every cable reaches the node through the same queue.
+
 No package build enables `usb-host`, and the daemon cannot obtain an
 accessory descriptor, so a packaged `fips` with `transports.usb`
 configured never forms a link. The transport is for embedders and custom

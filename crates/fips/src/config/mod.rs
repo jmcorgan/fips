@@ -2276,6 +2276,7 @@ impl Config {
         // test build does not compile either.
         self.validate_ble_instances(cfg!(all(target_os = "macos", not(test))))?;
         self.validate_ble_peer_addresses(cfg!(all(target_os = "macos", not(test))))?;
+        self.validate_usb_instances()?;
         self.validate_rendezvous()?;
         self.validate_tor_auth()?;
         self.validate_paths()
@@ -2331,6 +2332,19 @@ impl Config {
                 "{} BLE transports are configured; this platform has a single \
                  Bluetooth radio, so configure one",
                 self.transports.ble.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// One USB transport at most: every instance would take its links from
+    /// the node's one link queue, so which took a cable would be arbitrary.
+    fn validate_usb_instances(&self) -> Result<(), ConfigError> {
+        if self.transports.usb.len() > 1 {
+            return Err(ConfigError::Validation(format!(
+                "{} USB transports are configured; links arrive on one queue \
+                 for the whole node, so configure one",
+                self.transports.usb.len()
             )));
         }
         Ok(())
@@ -5634,5 +5648,25 @@ transports:
 
         let one: Config = serde_yaml::from_str("transports:\n  ble:\n    adapter: hci0\n").unwrap();
         assert!(one.validate_ble_instances(true).is_ok());
+    }
+
+    /// The node has one USB link queue, so a second USB instance is a
+    /// config error: which instance took a cable would be arbitrary.
+    /// Mutation: drop the check from `validate`.
+    #[test]
+    fn a_second_usb_instance_is_rejected() {
+        let yaml = r#"
+transports:
+  usb:
+    front:
+      host: true
+    back:
+      mtu: 4096
+"#;
+        let config: Config = serde_yaml::from_str(yaml).unwrap();
+        assert!(matches!(config.validate(), Err(ConfigError::Validation(_))));
+
+        let one: Config = serde_yaml::from_str("transports:\n  usb:\n    host: true\n").unwrap();
+        assert!(one.validate().is_ok());
     }
 }
