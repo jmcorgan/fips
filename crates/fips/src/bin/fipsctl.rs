@@ -229,8 +229,13 @@ enum PathCommands {
 
 #[derive(Subcommand, Debug)]
 enum AclCommands {
-    /// Loaded peer ACL state
+    /// Loaded peer ACL state, with the peers barred after a redial loop
     Show,
+    /// Clear a peer's redial-loop bar, so it may connect again
+    Unbar {
+        /// Peer identifier: npub (bech32) or hostname from /etc/fips/hosts
+        peer: String,
+    },
 }
 
 impl ShowCommands {
@@ -257,6 +262,7 @@ impl AclCommands {
     fn command_name(&self) -> &'static str {
         match self {
             AclCommands::Show => "show_acl",
+            AclCommands::Unbar { .. } => "unbar",
         }
     }
 }
@@ -404,6 +410,18 @@ fn build_query(command: &str) -> String {
 fn build_command(command: &str, params: serde_json::Value) -> String {
     let req = serde_json::json!({"command": command, "params": params});
     format!("{}\n", serde_json::to_string(&req).unwrap())
+}
+
+/// Build the request for an `acl` subcommand: `unbar` resolves the peer to
+/// an npub and sends it, `show` takes no params.
+fn acl_request(what: &AclCommands) -> String {
+    match what {
+        AclCommands::Unbar { peer } => build_command(
+            what.command_name(),
+            serde_json::json!({"npub": resolve_peer(peer)}),
+        ),
+        AclCommands::Show => build_query(what.command_name()),
+    }
 }
 
 /// Build the request for a `path` subcommand, resolving the peer to an
@@ -762,7 +780,7 @@ fn main() {
 
     let request = match &cli.command {
         Commands::Show { what } => build_query(what.command_name()),
-        Commands::Acl { what } => build_query(what.command_name()),
+        Commands::Acl { what } => acl_request(what),
         Commands::Connect {
             peer,
             address,
@@ -1907,6 +1925,10 @@ mod npub_tests;
 #[cfg(all(test, unix))]
 #[path = "tests/fipsctl_socket.rs"]
 mod socket_tests;
+
+#[cfg(test)]
+#[path = "tests/fipsctl_acl.rs"]
+mod acl_tests;
 
 #[cfg(test)]
 mod tests {

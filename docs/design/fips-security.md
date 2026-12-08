@@ -215,6 +215,21 @@ explicitly not:
   allowlist. Mesh-level ACLs are a separate concern from the inbound
   packet filter described here; see the peer ACL section in
   [../reference/security.md](../reference/security.md).
+- **The redial-loop bar.** Beside the ACL, a node bars a peer whose
+  redials keep replacing its peering while none of the peer's end-to-end
+  traffic can be read: the peer's session frames arrive over its own
+  authenticated link, none authenticate, and the last of them arrives
+  more than 5 s after the replacement, so it cannot be a frame sealed
+  under the peer's old keys before a working session healed. Three such
+  replacements in a row at one startup epoch, each within 10 minutes of
+  the last, bar the peer: it is disconnected, and its handshakes and this
+  node's dials to it are refused for 30 minutes, doubling up to 8 hours.
+  Only a frame over the peer's own link counts, so a transit node cannot
+  forge the evidence. An on-path attacker that blocks the peer's session
+  handshakes while passing its data and forces repeated replacements can
+  induce a bar; such an attacker can already drop the peer's traffic, and
+  the bar extends that harm by at most its length. `fipsctl acl unbar`
+  clears a bar.
 - **Compromised peers.** A peer whose key has been stolen or whose
   host has been taken over is, by mesh-level identity, still that
   peer. Source-address filtering in drop-ins operates on the source

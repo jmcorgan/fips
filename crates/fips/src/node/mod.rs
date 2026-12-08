@@ -2216,6 +2216,7 @@ impl Node {
             transport_peer_counts,
             peer_aliases: std::sync::Arc::new(self.peer_aliases.clone()),
             acl_status: self.peer_acl_status(),
+            barred: self.barred_peers(),
             peer_meta: std::sync::Arc::new(peer_meta),
             handshake: self.stats.handshake.snapshot(),
             session: self.stats.session.snapshot(),
@@ -3928,6 +3929,32 @@ impl Node {
         let now = Self::settle_now();
         let (gates, params) = self.core.gates_mut();
         gates.bar(peer, now, params);
+    }
+
+    /// Whether `peer` is barred now, for a test outside the node module.
+    #[cfg(test)]
+    pub(crate) fn barred_for_test(&self, peer: &NodeAddr) -> bool {
+        self.gates().barred(peer, Self::settle_now()).is_some()
+    }
+
+    /// The peers barred after a redial loop now, for `show_acl`: each with
+    /// its npub when the identity cache still holds its key.
+    pub(crate) fn barred_peers(&self) -> Vec<crate::control::snapshot::BarredPeer> {
+        let now = Self::settle_now();
+        self.gates()
+            .bars(now)
+            .map(|(addr, b)| crate::control::snapshot::BarredPeer {
+                npub: self
+                    .identity_cache
+                    .values()
+                    .find(|e| e.0 == addr)
+                    .map(|e| PeerIdentity::from_pubkey_full(e.1).npub()),
+                node_addr: hex::encode(addr.as_bytes()),
+                display_name: self.peer_display_name(&addr),
+                remaining_secs: b.remaining.as_secs(),
+                trips: b.trips,
+            })
+            .collect()
     }
 
     /// Register a node in the identity cache for Ipv6Address → NodeAddr lookup.

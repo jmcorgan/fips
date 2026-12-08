@@ -175,6 +175,7 @@ pub(crate) fn show_status_from_handle(handle: &super::read_handle::ControlReadHa
 /// `show_acl` — Loaded peer ACL state.
 pub fn show_acl(node: &Node) -> Value {
     let status = node.peer_acl_status();
+    let barred = node.barred_peers();
 
     json!({
         "allow_file": status.allow_file,
@@ -188,6 +189,7 @@ pub fn show_acl(node: &Node) -> Value {
         "deny_file_entries": status.deny_file_entries,
         "allow_entries": status.allow_entries,
         "deny_entries": status.deny_entries,
+        "barred": barred,
     })
 }
 
@@ -198,6 +200,7 @@ pub fn show_acl(node: &Node) -> Value {
 /// off the rx_loop. Output is byte-identical to [`show_acl`].
 pub(crate) fn show_acl_from_handle(handle: &super::read_handle::ControlReadHandle) -> Value {
     let status = &handle.stats().acl_status;
+    let barred = &handle.stats().barred;
 
     json!({
         "allow_file": status.allow_file,
@@ -211,6 +214,7 @@ pub(crate) fn show_acl_from_handle(handle: &super::read_handle::ControlReadHandl
         "deny_file_entries": status.deny_file_entries,
         "allow_entries": status.allow_entries,
         "deny_entries": status.deny_entries,
+        "barred": barred,
     })
 }
 
@@ -2552,6 +2556,10 @@ pub(crate) fn show_metrics_from_handle(handle: &super::read_handle::ControlReadH
 #[cfg(test)]
 #[path = "tests/queries.rs"]
 mod status_tests;
+
+#[cfg(test)]
+#[path = "tests/acl_barred.rs"]
+mod acl_barred_tests;
 
 #[cfg(test)]
 mod tests {

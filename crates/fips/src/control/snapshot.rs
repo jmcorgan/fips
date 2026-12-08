@@ -71,6 +71,9 @@ pub(crate) struct StatsSnapshot {
     /// and by `update_peers`;
     /// the human-readable status is a cheap projection of it.
     pub acl_status: PeerAclStatus,
+    /// The peers barred after a redial loop at publish time (`show_acl`'s
+    /// `barred`).
+    pub barred: Vec<BarredPeer>,
     /// Per-stats-history-peer metadata resolved against the live peer/session
     /// tables and host map at publish time (`show_stats_peers` /
     /// `show_stats_history_all_peers`), keyed by `NodeAddr`. The lifecycle
@@ -91,6 +94,22 @@ pub(crate) struct StatsSnapshot {
     /// The node-level transport reject counters, copied from `NodeStats` at
     /// publish time for `show_metrics`, as `handshake` is.
     pub transport: TransportStatsSnapshot,
+}
+
+/// A peer barred after a redial loop, as `show_acl` lists it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct BarredPeer {
+    /// The peer's npub, when the identity cache still holds its key.
+    pub npub: Option<String>,
+    /// Its node address, hex.
+    pub node_addr: String,
+    /// Its display name.
+    pub display_name: String,
+    /// Seconds the bar still runs.
+    pub remaining_secs: u64,
+    /// The bars counted within 24 h of the last one's end, this one
+    /// included.
+    pub trips: u32,
 }
 
 /// Cross-subsystem metadata for one peer tracked in the stats-history rings,
@@ -126,6 +145,7 @@ impl StatsSnapshot {
             transport_peer_counts: std::collections::BTreeMap::new(),
             peer_aliases: Arc::new(HashMap::new()),
             acl_status: empty_acl_status(),
+            barred: Vec::new(),
             peer_meta: Arc::new(HashMap::new()),
             handshake: HandshakeStatsSnapshot::default(),
             session: SessionStatsSnapshot::default(),

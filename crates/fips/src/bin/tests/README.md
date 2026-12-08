@@ -35,6 +35,9 @@ The tests run with `cargo test -p fips-mesh --bins`.
   session it does not own; a preexisting session with warmups gets that
   note, and a removed session is described as torn down. It opens no
   socket, so it runs on every platform.
+- `fipsctl_acl.rs` tests `../fipsctl.rs` as module `acl_tests`: `fipsctl
+  acl unbar <peer>` parses and asks the daemon's `unbar` command for the
+  peer's npub.
 - `fipsctl_npub.rs` tests `../fipsctl.rs` as module `npub_tests`: an npub
   given in any letter case. An argument in upper or mixed case is read as an
   npub rather than looked up as a host name (`resolve_peer`), its mesh

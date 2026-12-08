@@ -4,6 +4,7 @@
     "allow_entries": [],
     "allow_file": "<redacted>",
     "allow_file_entries": [],
+    "barred": [],
     "default_decision": "allow",
     "deny_all": false,
     "deny_entries": [],

@@ -23,6 +23,12 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   on the loop and off it, carries none of the adapter's keys, and the
   node's socket answers `show_listening_sockets` as an unknown command.
   Uses the snapshot helpers of the inline `tests` module of `../queries.rs`.
+- `acl_barred.rs` tests `../queries.rs` as module `acl_barred_tests`:
+  `show_acl` lists a peer barred after a redial loop, with its time left
+  and trips, on the loop and off it, and the `unbar` command
+  (`../commands.rs`) clears a running bar and answers `peer not barred`
+  when there is none. Uses the test node of the inline `tests` module of
+  `../queries.rs`.
 - `request_bound.rs` tests `../mod.rs` as module `bound_tests`: `serve`
   stops reading a request at its 4 KB cap (`MAX_REQUEST_SIZE`), and so do
   the callers that reach it, driven here through `serve` itself (as the

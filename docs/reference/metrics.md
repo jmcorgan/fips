@@ -349,6 +349,8 @@ Reconnection and Rekey.
 | `redial_session_reopens` | End-to-end sessions with the peer, in any state, that a redial's replacement of the peering removed and that this node then opened again successfully | Redials interrupting end-to-end sessions with the peer |
 | `restarts_held` | Msg1s at a new startup epoch from a held peer, answered as a pending leg beside the peering | The peer restarting |
 | `restarts_proven` | Pending restart legs that replaced the peering once proven | Peer restarts completing |
+| `redial_loops` | Redial loops detected: a peer whose redials kept replacing its peering, three times in a row, while none of its end-to-end traffic could be read, disconnected and barred (the line `Redial loop detected` names it) | Peers looping repeatedly; `fipsctl acl show` lists the barred ones |
+| `barred` | Msg1s, msg2s and this node's own dials refused because the peer is barred after a redial loop, not counted in `bad_state` | A barred peer still dialling this node |
 
 <!-- markdownlint-enable MD013 -->
 
