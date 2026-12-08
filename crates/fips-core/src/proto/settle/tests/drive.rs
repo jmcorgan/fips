@@ -1010,7 +1010,7 @@ pub fn refusal(d: Denial) -> Refusal {
         Denial::Gate(Gated::Dampened) => Refusal::Gate(Gate::Dampened),
         Denial::Gate(Gated::Replayed | Gated::ReplayFull | Gated::Redialed) => Refusal::Replay,
         Denial::Gate(Gated::Silent) => Refusal::Silent,
-        Denial::Gate(Gated::Looped | Gated::Barred) => {
+        Denial::Gate(Gated::Looped(_) | Gated::Barred) => {
             panic!("no shadow history reaches the redial-loop bar: {d:?}")
         }
         Denial::Full => Refusal::Full,

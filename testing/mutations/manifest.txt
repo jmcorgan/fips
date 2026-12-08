@@ -475,6 +475,14 @@ LoopIgnoresSplit	red	fips-core	proto::settle::gates::tests::a_redial_swap_with_n
 SplitGraceIgnored	red	fips-core	proto::settle::gates::tests::a_redial_swap_whose_unreadable_frames_all_fall_within_the_grace_starts_a_new_chain
 SplitIgnoresReadable	red	fips-core	proto::settle::gates::tests::a_redial_swap_with_a_readable_frame_since_the_last_starts_a_new_chain
 LoopWindowUnbounded	red	fips-core	proto::settle::gates::tests::split_redial_swaps_more_than_the_window_apart_do_not_join
+LoopWindowUnbounded	red	fips-core	proto::settle::gates::tests::alternating_redial_swaps_more_than_the_window_apart_do_not_join
+FlipNeverBars	red	fips-core	proto::settle::gates::tests::the_proof_that_would_make_six_consecutive_alternating_redial_swaps_of_one_identity_trips
+FlipNeverBars	red	fips-core	proto::settle::table::tests::the_sixth_alternating_redial_proof_is_not_swapped_and_the_peer_is_removed_and_barred_as_alternating
+FlipEarly	red	fips-core	proto::settle::gates::tests::five_consecutive_alternating_redial_swaps_do_not_trip
+FlipComparesPair	red	fips-core	proto::settle::table::tests::redial_swaps_on_the_held_transport_from_new_addresses_never_alternate
+FlipSurvivesSameTransport	red	fips-core	proto::settle::gates::tests::a_redial_swap_on_the_held_transport_clears_the_alternating_chain
+FlipSurvivesSameTransport	red	fips-core	proto::settle::table::tests::a_redial_swap_on_the_held_transport_between_alternating_ones_restarts_the_count
+FlipSurvivesAdoption	red	fips-core	proto::settle::table::tests::an_adoption_between_alternating_redial_swaps_ends_the_chain_so_five_more_do_not_bar
 BarNeverLapses	red	fips-core	proto::settle::gates::tests::a_bar_lasts_its_length_and_then_lapses
 UnbarIgnored	red	fips-core	proto::settle::gates::tests::unbar_clears_the_bar_and_the_chain_and_keeps_the_escalation
 UnbarIgnored	red	fips-core	proto::settle::table::tests::the_unbar_input_clears_a_bar

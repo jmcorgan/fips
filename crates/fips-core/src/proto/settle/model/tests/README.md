@@ -33,6 +33,10 @@ operator's decision whose value it asserts.
   inside the grace or none at all, swaps more than ten minutes apart and an
   adoption each start the chain again; a barred identity's msg1 and this
   node's dial to it are refused until the bar ends.
+  Five redial swaps that each move the peer onto the other transport run
+  and the sixth proof is refused and the peer barred, whatever its session
+  frames; a swap on the held transport, an adoption, and swaps more than
+  ten minutes apart each start that count again.
 - `roam.rs`: where the peer is, which follows the path bundle of its link
   (the README's "Where the peer is"): a switch of the active path, the
   bundle's follow of the path the peer is at, and a frame's roam of the

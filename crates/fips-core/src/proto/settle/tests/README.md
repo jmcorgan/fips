@@ -247,12 +247,22 @@ can rebuild any state by replaying the path that reached it.
   split redial proof refused and the peer removed with its leg and dials,
   no chain instant for a proof that swapped nothing, adoptions, restart
   legs and a crossed leg that yields never counted, and a barred
-  identity's msg1, msg2 and dial refused until `Unbar`.
+  identity's msg1, msg2 and dial refused until `Unbar`; and its
+  alternating trigger: the sixth alternating redial proof refused and the
+  peer removed and barred, swaps on the held transport from new addresses
+  never alternating, a swap on the held transport or an adoption between
+  alternating ones starting the count again, a proof both chains trip
+  refused once as a split loop with one bar clearing both, restart legs
+  never counted, this node's own-dial moves counted and a removal not
+  restarting the count, a transport the held link keeps a live path on
+  never alternating after a switch away from it while a probing path does
+  not count, and gaps up to seven minutes still joining.
 - `links.rs`: the unit tests of `../links.rs`, attached from it with
   `#[path]` (so it is that module's child, not declared in `mod.rs`): the
   derived index, the close rule's cases with a link a leg holds, a
-  live path, a probing path and a release marked keep, and each question
-  `Placement` answers, over a table of states, as the node answers it.
+  live path, a probing path and a release marked keep, each question
+  `Placement` answers, over a table of states, as the node answers it, and
+  the transports a link is on (`LinkRec::on`).
 - `gates.rs`: the unit tests of `../gates.rs`, attached from it with
   `#[path]`: each gate edge and source, the replay memory and its bound,
   the silent-session refusal and its doubling, the frame that forgets
@@ -261,10 +271,12 @@ can rebuild any state by replaying the path that reached it.
   an hour), the default intervals against the model's, and the gates run
   beside a model `Judge` on the model's own gate histories, comparing
   the dampener's stamp while it counts, since the model keeps its last
-  stamp for good; and the redial-loop chain (consecutive split swaps, the
-  grace, the window, the epoch) and its bar (length, doubling, horizon,
-  lapse, unbar, the gate's refusal of every source, and its memory kept
-  through frames and lapses).
+  stamp for good; and the redial-loop chains (consecutive split swaps, the
+  grace, the window, the epoch; consecutive alternating swaps, the trip at
+  the sixth, the reset by a swap that does not alternate, the window, the
+  epoch, the lapse) and their one bar (length, doubling across both rules,
+  horizon, lapse, unbar, the gate's refusal of every source, and its
+  memory kept through frames and lapses).
 - `join.rs`: the unit tests of `../join.rs`, attached from it with
   `#[path]`: what each rekey output and each bundle output becomes, a
   removal's outputs reaching no link, a released path going to the link

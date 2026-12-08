@@ -65,11 +65,22 @@
 //! or until the operator clears it ([`Gates::unbar`]). The silent-session
 //! record and the bar share one escalating refusal (`Lockout`).
 //!
+//! A second chain trips the same bar (operator decision 2026-12-08): a
+//! redial swap that alternates, moving the peer onto a transport the link it
+//! replaces is not on, whatever its session traffic showed, extends the
+//! identity's alternating chain at one epoch when the last swap is within
+//! [`Params::loopwindow`] ([`Gates::flipped`]); a redial swap that does not
+//! alternate, an adoption, a bar or an unbar clears it, and no frame, move
+//! or removal does. The proof that would make it [`Params::flips`] long is
+//! refused ([`Gates::flips`]). Either chain trips the one bar, which clears
+//! both, and the refusal names which ([`Loop`]); the split chain is asked
+//! first.
+//!
 //! The memory holds only identities with something live, as the node's
 //! replay memory, dampener and silent-session record each do: a question
 //! about an identity with no memory inserts none, and every call that
 //! takes an instant first drops each identity whose stamp, replays and
-//! silence have all lapsed, and whose chain and bar have too. A lapsed entry
+//! silence have all lapsed, and whose chains and bar have too. A lapsed entry
 //! decides nothing, so dropping it
 //! changes no answer; it bounds the memory by the identities whose state
 //! still counts, where a sender minting identities would otherwise grow it
@@ -141,10 +152,23 @@ pub enum Refusal {
     /// [`Params::interval`], or [`Params::replays`] of them did.
     Redialed,
     /// The redial's proof would have made [`Params::loops`] split redial
-    /// swaps of the identity in a row: the identity is barred instead.
-    Looped,
+    /// swaps, or [`Params::flips`] alternating ones, of the identity in a
+    /// row: the identity is barred instead. It names the chain that
+    /// tripped.
+    Looped(Loop),
     /// The identity is barred after a redial loop.
     Barred,
+}
+
+/// Which chain of redial swaps tripped a bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loop {
+    /// [`Params::loops`] swaps in a row, each with the peer's end-to-end
+    /// traffic split since the one before ([`Gates::split`]).
+    Split,
+    /// [`Params::flips`] swaps in a row, each onto a transport the link it
+    /// replaced was not on.
+    Alternating,
 }
 
 /// What the gate knows of the peering a source would tear down.
@@ -199,14 +223,16 @@ pub struct Barring {
     pub refused: u32,
 }
 
-/// What the chain of split redial swaps holds, for the shell's line.
+/// What a chain of redial swaps holds, split or alternating, for the
+/// shell's line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Looping<I> {
     /// The swaps in the chain.
     pub swaps: u32,
     /// When the first of them ran.
     pub first: I,
-    /// The unreadable frames counted over the chain's split intervals.
+    /// The unreadable frames counted over the chain's split intervals; 0
+    /// for the alternating chain, which reads no session traffic.
     pub unreadable: u32,
 }
 
@@ -280,14 +306,16 @@ struct Silence<I> {
     counted: Vec<EphemeralDigest>,
 }
 
-/// A run of split redial swaps of one identity at one epoch.
+/// A run of split, or of alternating, redial swaps of one identity at one
+/// epoch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chain<I> {
     /// The epoch of the swaps.
     epoch: Epoch,
     /// When each swap ran, oldest first.
     at: Vec<I>,
-    /// The unreadable frames counted over its split intervals.
+    /// The unreadable frames counted over its split intervals; 0 in the
+    /// alternating chain.
     unreadable: u32,
 }
 
@@ -308,6 +336,9 @@ struct Memory<I> {
     /// The split redial swaps in a row. No frame forgets it: the peering a
     /// looping peer holds keeps sending link frames.
     chain: Option<Chain<I>>,
+    /// The alternating redial swaps in a row. No frame forgets it either:
+    /// it reads no session traffic.
+    flips: Option<Chain<I>>,
     /// The redial-loop bar, running or within its horizon.
     bar: Option<Lockout<I>>,
 }
@@ -320,6 +351,7 @@ impl<I> Default for Memory<I> {
             silence: None,
             redials: Vec::new(),
             chain: None,
+            flips: None,
             bar: None,
         }
     }
@@ -442,7 +474,7 @@ impl<I: Instant> Gates<I> {
     }
 
     /// Drop every identity whose stamp, replays, silence, redial memory,
-    /// chain and bar have all lapsed at `now`, the replays and the redial
+    /// chains and bar have all lapsed at `now`, the replays and the redial
     /// memory read at `memory`, and the lapsed replays of the rest.
     fn lapse(&mut self, now: I, memory: I, params: &Params) {
         if kept() {
@@ -488,6 +520,7 @@ impl<I: Instant> Gates<I> {
             mem.silence = None;
             if fault!(ChainLostOnHeard) {
                 mem.chain = None;
+                mem.flips = None;
             }
             if mem.idle() && !kept() {
                 self.peers.remove(peer);
@@ -710,9 +743,88 @@ impl<I: Instant> Gates<I> {
         })
     }
 
+    /// Whether a redial swap of the held `peer` at `epoch`, proven at `now`,
+    /// that alternates would make the alternating chain [`Params::flips`]
+    /// long: the swap is refused and the identity barred. The caller asks
+    /// only for a swap that alternates. Asking changes nothing.
+    pub fn flips(&self, peer: &NodeAddr, epoch: Epoch, now: I, params: &Params) -> bool {
+        if fault!(FlipNeverBars) || node_fault!(FlipNeverBars) {
+            return false;
+        }
+        let early = usize::from(fault!(FlipEarly) || node_fault!(FlipEarly));
+        self.peers.get(peer).is_some_and(|m| {
+            m.alternates(epoch, now, params)
+                && m.flips
+                    .as_ref()
+                    .is_some_and(|c| c.at.len() + 1 + early >= params.flips as usize)
+        })
+    }
+
+    /// A redial swap of the held `peer` at `epoch` ran at `now`: one that
+    /// `alternates` extends the alternating chain if it joins the last swap
+    /// at that epoch, and starts a new chain with itself otherwise; one that
+    /// does not clears the chain.
+    pub fn flipped(
+        &mut self,
+        peer: NodeAddr,
+        epoch: Epoch,
+        alternates: bool,
+        now: I,
+        params: &Params,
+    ) {
+        self.lapse(now, now, params);
+        let mem = self.peers.entry(peer).or_default();
+        if !alternates {
+            if !(fault!(FlipSurvivesSameTransport) || node_fault!(FlipSurvivesSameTransport)) {
+                mem.flips = None;
+            }
+            if mem.idle() && !kept() {
+                self.peers.remove(&peer);
+            }
+            return;
+        }
+        if mem.alternates(epoch, now, params)
+            && let Some(c) = mem.flips.as_mut()
+        {
+            c.at.push(now);
+            // A chain longer than the trip, which only a broken trip makes,
+            // is kept to its last swaps.
+            while c.at.len() > (params.flips as usize).max(1) {
+                c.at.remove(0);
+            }
+            return;
+        }
+        mem.flips = Some(Chain {
+            epoch,
+            at: alloc::vec![now],
+            unreadable: 0,
+        });
+    }
+
+    /// A redial of `peer` was adopted onto its held link: the alternating
+    /// chain ends.
+    pub fn unflip(&mut self, peer: &NodeAddr) {
+        if let Some(mem) = self.peers.get_mut(peer) {
+            mem.flips = None;
+            if mem.idle() && !kept() {
+                self.peers.remove(peer);
+            }
+        }
+    }
+
+    /// What `peer`'s alternating chain holds, if it has one.
+    pub fn flipping(&self, peer: &NodeAddr) -> Option<Looping<I>> {
+        let c = self.peers.get(peer)?.flips.as_ref()?;
+        Some(Looping {
+            swaps: u32::try_from(c.at.len()).unwrap_or(u32::MAX),
+            first: *c.at.first()?,
+            unreadable: c.unreadable,
+        })
+    }
+
     /// Bar `peer` at `now` after a redial loop: a bar of
     /// [`Params::barbase`], doubled for each earlier bar whose end is
-    /// within [`Params::barhorizon`], up to [`Params::barcap`]. The chain
+    /// within [`Params::barhorizon`], up to [`Params::barcap`]. Both chains
     /// and the redial memory go. Returns the bar's length.
     pub fn bar(&mut self, peer: NodeAddr, now: I, params: &Params) -> Duration {
         self.lapse(now, now, params);
@@ -728,6 +840,7 @@ impl<I: Instant> Gates<I> {
         let length = lock.start(exponent, params.barbase, params.barcap, now);
         mem.bar = Some(lock);
         mem.chain = None;
+        mem.flips = None;
         mem.redials.clear();
         length
     }
@@ -755,8 +868,8 @@ impl<I: Instant> Gates<I> {
         true
     }
 
-    /// The operator clears `peer`'s bar at `now`: the bar ends now and the
-    /// chain goes; the count of bars and the end stay, so a loop within the
+    /// The operator clears `peer`'s bar at `now`: the bar ends now and both
+    /// chains go; the count of bars and the end stay, so a loop within the
     /// horizon of this end escalates. Whether a bar was running.
     pub fn unbar(&mut self, peer: &NodeAddr, now: I) -> bool {
         if fault!(UnbarIgnored) || node_fault!(UnbarIgnored) {
@@ -766,6 +879,7 @@ impl<I: Instant> Gates<I> {
             return false;
         };
         mem.chain = None;
+        mem.flips = None;
         let Some(b) = mem.bar.as_mut().filter(|b| barring(b, now)) else {
             return false;
         };
@@ -968,10 +1082,10 @@ impl<I: Instant> Memory<I> {
 
     /// Whether anything here still counts at `now`: a stamp within the
     /// interval, a replay or a redial ephemeral within it at `memory`, a
-    /// silent-session record within its horizon, a chain whose last swap is
-    /// within the loop window, or a bar running or within its horizon. The
-    /// chain and the bar are read at `now`, as the stamp and the silence
-    /// are, never at `memory`.
+    /// silent-session record within its horizon, a chain, split or
+    /// alternating, whose last swap is within the loop window, or a bar
+    /// running or within its horizon. The chain and the bar are read at
+    /// `now`, as the stamp and the silence are, never at `memory`.
     fn live(&self, now: I, memory: I, params: &Params) -> bool {
         self.stamp.is_some_and(|t| recent(t, now, params))
             || self
@@ -988,6 +1102,7 @@ impl<I: Instant> Memory<I> {
                 .as_ref()
                 .is_some_and(|r| !r.lock.expired(now, params.horizon))
             || self.chain.as_ref().is_some_and(|c| c.joins(now, params))
+            || self.flips.as_ref().is_some_and(|c| c.joins(now, params))
             || self
                 .bar
                 .as_ref()
@@ -1002,6 +1117,7 @@ impl<I: Instant> Memory<I> {
             && self.silence.is_none()
             && (self.redials.is_empty() || fault!(RedialMemoryLapses))
             && self.chain.is_none()
+            && self.flips.is_none()
             && self.bar.is_none()
     }
 
@@ -1017,10 +1133,20 @@ impl<I: Instant> Memory<I> {
         let epoch_ok = c.epoch == epoch || fault!(LoopSpansEpochs);
         split && epoch_ok && c.joins(now, params)
     }
+
+    /// Whether an alternating redial swap at `epoch` at `now` extends the
+    /// alternating chain: it has one, at that epoch, whose last swap is
+    /// within the window.
+    fn alternates(&self, epoch: Epoch, now: I, params: &Params) -> bool {
+        self.flips
+            .as_ref()
+            .is_some_and(|c| (c.epoch == epoch || fault!(FlipSpansEpochs)) && c.joins(now, params))
+    }
 }
 
 impl<I: Instant> Chain<I> {
-    /// Whether a swap at `now` is close enough to the last to join it.
+    /// Whether a swap at `now` is close enough to the last to join it. Both
+    /// chains read it, so one switch widens both windows.
     fn joins(&self, now: I, params: &Params) -> bool {
         if fault!(LoopWindowUnbounded) || node_fault!(LoopWindowUnbounded) {
             return true;

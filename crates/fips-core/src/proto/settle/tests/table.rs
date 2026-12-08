@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use super::*;
 use crate::proto::rekey::IndexLease;
-use crate::proto::settle::gates::Refusal;
+use crate::proto::settle::gates::{Loop, Refusal};
 use crate::proto::settle::input::Seen;
 use crate::testutil::TestInstant;
 use crate::transport::{TransportAddr, TransportId};
@@ -4367,7 +4367,7 @@ fn looped(out: &[Output]) -> bool {
         matches!(
             o,
             Output::Reject {
-                why: Denial::Gate(Refusal::Looped),
+                why: Denial::Gate(Refusal::Looped(_)),
                 ..
             }
         )
@@ -4441,7 +4441,8 @@ fn the_fourth_split_redial_proof_is_not_swapped_and_the_peer_is_removed_and_its_
 #[test]
 fn a_redial_proof_whose_swap_cannot_run_records_no_chain_instant() {
     let mut table = held_heard();
-    let link = redialed(&mut table, 2, 8, 60_000);
+    // From the other transport, so the swap would alternate as well.
+    let link = redialed_from(&mut table, 2, other(8), 60_000);
     // The leg's link record is gone, as a shell's own retirement of it
     // leaves it, while the leg is still pending: the swap cannot run.
     let _ = table.records().retire(link);
@@ -4449,7 +4450,7 @@ fn a_redial_proof_whose_swap_cannot_run_records_no_chain_instant() {
         &mut table,
         Input::LegHeard {
             link,
-            from: pair(8),
+            from: other(8),
             seen: split_seen(),
         },
         60_100,
@@ -4462,6 +4463,10 @@ fn a_redial_proof_whose_swap_cannot_run_records_no_chain_instant() {
     assert!(
         table.gates().looping(&large()).is_none(),
         "defect: a proof that swapped nothing recorded a chain instant"
+    );
+    assert!(
+        table.gates().flipping(&large()).is_none(),
+        "defect: a proof that swapped nothing recorded an alternating instant"
     );
 }
 
@@ -4710,4 +4715,568 @@ fn a_crossed_redial_leg_that_yields_extends_no_chain() {
         "defect: a crossed leg that yields is neither swapped nor counted: {out:?}"
     );
     assert_eq!(s.table.gates().looping(&large()).map(|l| l.swaps), Some(3));
+}
+
+/// The pair on the transport the larger node is not held on, of the first
+/// two, at `port`.
+fn away(table: &Table<TestInstant>, port: u16) -> Pair {
+    let held = table.held(&large()).map(|h| h.current.transport);
+    if held == Some(TransportId::new(1)) {
+        other(port)
+    } else {
+        pair(port)
+    }
+}
+
+/// The pair on the transport the larger node is held on, at `port`.
+fn home(table: &Table<TestInstant>, port: u16) -> Pair {
+    let held = table.held(&large()).map(|h| h.current.transport);
+    if held == Some(TransportId::new(1)) {
+        pair(port)
+    } else {
+        other(port)
+    }
+}
+
+/// Redial `n` of the larger node from `from` at `at`, proven there 100 ms
+/// later with `seen`, and the proving frame heard: the outputs of the proof.
+fn redial_round_from(
+    table: &mut Table<TestInstant>,
+    n: u32,
+    from: Pair,
+    at: u64,
+    seen: Seen,
+) -> Vec<Output> {
+    let link = redialed_from(table, n, from.clone(), at);
+    let out = go(
+        table,
+        Input::LegHeard {
+            link,
+            from: from.clone(),
+            seen,
+        },
+        at + 100,
+    );
+    go(
+        table,
+        Input::Heard {
+            peer: large(),
+            from,
+            kind: heartbeat(),
+        },
+        at + 100,
+    );
+    out
+}
+
+/// Redial `n` of the larger node from port `100 + n` of the transport it is
+/// not held on, at `at`, with nothing seen of its session traffic: one
+/// alternating swap. The outputs of the proof.
+fn alternating_round(table: &mut Table<TestInstant>, n: u32, at: u64) -> Vec<Output> {
+    let from = away(table, 100 + n as u16);
+    redial_round_from(table, n, from, at, Seen::default())
+}
+
+/// Whether `out` refused the proof as an alternating-transport loop.
+fn flipped_out(out: &[Output]) -> bool {
+    out.iter().any(|o| {
+        matches!(
+            o,
+            Output::Reject {
+                why: Denial::Gate(Refusal::Looped(Loop::Alternating)),
+                ..
+            }
+        )
+    })
+}
+
+/// Five alternating swaps of the larger node, 20 s apart from 60 s on,
+/// each checked to run: the instant of the last.
+fn five_alternating_swaps(table: &mut Table<TestInstant>) -> u64 {
+    let mut at = 40_000;
+    for n in 10..15u32 {
+        at += 20_000;
+        let out = alternating_round(table, n, at);
+        assert!(
+            swapped_for_redial(&out) && !looped(&out),
+            "precondition: alternating swap {n} ran: {out:?}"
+        );
+    }
+    at
+}
+
+#[test]
+fn the_sixth_alternating_redial_proof_is_not_swapped_and_the_peer_is_removed_and_barred_as_alternating()
+ {
+    let mut table = held_heard();
+    let mut at = five_alternating_swaps(&mut table);
+    assert_eq!(
+        table.gates().flipping(&large()).map(|l| l.swaps),
+        Some(5),
+        "precondition: five alternating swaps make a chain of five"
+    );
+    at += 20_000;
+    let out = alternating_round(&mut table, 20, at);
+    assert!(
+        flipped_out(&out),
+        "defect: the sixth alternating swap is refused as an alternating loop: {out:?}"
+    );
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Remove {
+                why: Why::Admin,
+                ..
+            }
+        )) && !swapped_for_redial(&out),
+        "defect: the peer is removed and nothing swapped in: {out:?}"
+    );
+    assert!(table.held(&large()).is_none());
+    assert!(table.gates().barred(&large(), t(at + 100)).is_some());
+    assert!(table.gates().flipping(&large()).is_none());
+}
+
+#[test]
+fn redial_swaps_on_the_held_transport_from_new_addresses_never_alternate() {
+    let mut table = held_heard();
+    let mut at = 40_000;
+    for n in 10..18u32 {
+        at += 20_000;
+        let from = home(&table, 100 + n as u16);
+        let out = redial_round_from(&mut table, n, from, at, Seen::default());
+        assert!(
+            swapped_for_redial(&out) && !looped(&out),
+            "defect: swap {n} on the held transport from a new address ran: {out:?}"
+        );
+        assert!(
+            table.gates().flipping(&large()).is_none(),
+            "defect: swap {n} on the held transport counted as alternating"
+        );
+    }
+}
+
+#[test]
+fn a_redial_swap_on_the_held_transport_between_alternating_ones_restarts_the_count() {
+    let mut table = held_heard();
+    let mut at = five_alternating_swaps(&mut table);
+    at += 20_000;
+    let from = home(&table, 150);
+    let out = redial_round_from(&mut table, 50, from, at, Seen::default());
+    assert!(
+        swapped_for_redial(&out),
+        "precondition: the swap on the held transport ran: {out:?}"
+    );
+    assert!(
+        table.gates().flipping(&large()).is_none(),
+        "defect: a swap on the held transport ends the alternating chain"
+    );
+    for n in 60..65u32 {
+        at += 20_000;
+        let out = alternating_round(&mut table, n, at);
+        assert!(
+            swapped_for_redial(&out) && !looped(&out),
+            "defect: alternating swap {n} after the restart barred the peer: {out:?}"
+        );
+    }
+    assert_eq!(
+        table.gates().flipping(&large()).map(|l| l.swaps),
+        Some(5),
+        "defect: five alternating swaps after the restart make five"
+    );
+}
+
+#[test]
+fn an_adoption_between_alternating_redial_swaps_ends_the_chain_so_five_more_do_not_bar() {
+    let mut table = held_heard();
+    let mut at = five_alternating_swaps(&mut table);
+    // A redial from the transport the peer is not held on, proven at the
+    // pair it is held at: adopted onto the held link.
+    at += 20_000;
+    let held = table
+        .held(&large())
+        .map(|h| h.current.clone())
+        .expect("held");
+    let from = away(&table, 150);
+    let leg = redialed_from(&mut table, 50, from, at);
+    let out = go(
+        &mut table,
+        Input::LegHeard {
+            link: leg,
+            from: held,
+            seen: Seen::default(),
+        },
+        at + 100,
+    );
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Reset {
+                transition: Transition::Move,
+                ..
+            }
+        )) && !looped(&out),
+        "precondition: the redial was adopted onto the held link: {out:?}"
+    );
+    assert!(
+        table.gates().flipping(&large()).is_none(),
+        "defect: the adoption left the alternating chain in place"
+    );
+    for n in 60..65u32 {
+        at += 20_000;
+        let out = alternating_round(&mut table, n, at);
+        assert!(
+            !looped(&out) && swapped_for_redial(&out),
+            "defect: alternating swap {n} after the adoption barred the peer: {out:?}"
+        );
+    }
+    assert_eq!(table.gates().flipping(&large()).map(|l| l.swaps), Some(5));
+    assert!(table.gates().barred(&large(), t(at + 100)).is_none());
+}
+
+#[test]
+fn a_proof_that_trips_both_rules_is_refused_as_a_split_loop_and_one_bar_clears_both_chains() {
+    let mut table = held_heard();
+    let mut at = 40_000;
+    let seen = [
+        Seen::default(),
+        Seen::default(),
+        Seen::default(),
+        split_seen(),
+        split_seen(),
+    ];
+    for (n, seen) in (10..15u32).zip(seen) {
+        at += 20_000;
+        let from = away(&table, 100 + n as u16);
+        let out = redial_round_from(&mut table, n, from, at, seen);
+        assert!(
+            swapped_for_redial(&out) && !looped(&out),
+            "precondition: swap {n} ran: {out:?}"
+        );
+    }
+    assert_eq!(
+        (
+            table.gates().looping(&large()).map(|l| l.swaps),
+            table.gates().flipping(&large()).map(|l| l.swaps),
+        ),
+        (Some(3), Some(5)),
+        "precondition: three split swaps and five alternating ones in a row"
+    );
+    at += 20_000;
+    let from = away(&table, 120);
+    let out = redial_round_from(&mut table, 20, from, at, split_seen());
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Reject {
+                why: Denial::Gate(Refusal::Looped(Loop::Split)),
+                ..
+            }
+        )) && !flipped_out(&out),
+        "defect: a proof both chains trip is refused once, as a split loop: {out:?}"
+    );
+    let rejects = out
+        .iter()
+        .filter(|o| matches!(o, Output::Reject { .. }))
+        .count();
+    assert_eq!(rejects, 1, "one refusal: {out:?}");
+    assert!(table.gates().looping(&large()).is_none());
+    assert!(table.gates().flipping(&large()).is_none());
+    let b = table.gates().barred(&large(), t(at + 100)).expect("barred");
+    assert_eq!(b.trips, 1, "one bar");
+}
+
+#[test]
+fn restart_leg_swaps_never_extend_an_alternating_chain() {
+    let mut table = held_heard();
+    let at = five_alternating_swaps(&mut table);
+    // The peer restarts from the transport it is not held on: its msg1 at a
+    // new epoch is held as a leg, and the leg's first frame swaps it in as
+    // a restart.
+    let mut read = read(large(), 30, 0, E2);
+    read.from = away(&table, 130);
+    let from = read.from.clone();
+    let out = greet(
+        &mut table,
+        Input::Msg1 {
+            read,
+            reachable: true,
+        },
+        30,
+        at + 20_000,
+    );
+    let link = answered(&out);
+    go(&mut table, Input::Sent { link }, at + 20_000);
+    let out = go(
+        &mut table,
+        Input::LegHeard {
+            link,
+            from,
+            seen: Seen::default(),
+        },
+        at + 20_100,
+    );
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Remove {
+                why: Why::Restart,
+                ..
+            }
+        )) && !looped(&out),
+        "precondition: the restart's leg is swapped in: {out:?}"
+    );
+    assert_eq!(
+        table.gates().flipping(&large()).map(|l| l.swaps),
+        Some(5),
+        "defect: a restart's swap is never counted in the alternating chain"
+    );
+}
+
+/// This node's own dial of the larger node to `to`, answered from there at
+/// epoch 1 at `at` and moved onto, then the peer heard there.
+fn moved_onto_own_dial(table: &mut Table<TestInstant>, n: u32, to: Pair, at: u64) {
+    let mut d = dial(large(), n, 0);
+    d.to = to.clone();
+    let link = opened(&go(table, Input::Dial(d), at));
+    go(
+        table,
+        Input::Msg2 {
+            link,
+            epoch: E1,
+            from: to.clone(),
+        },
+        at,
+    );
+    assert_eq!(
+        table.held(&large()).map(|h| h.link),
+        Some(link),
+        "precondition: the peering moved onto this node's own dial"
+    );
+    go(
+        table,
+        Input::Heard {
+            peer: large(),
+            from: to,
+            kind: heartbeat(),
+        },
+        at,
+    );
+}
+
+/// This node's own dial moving the peering onto the second transport
+/// changes the link the next redial swap replaces, so a peer whose every
+/// redial comes from the first transport alternates at each swap: the
+/// peering moves between transports at every swap (a reading of the
+/// operator's decision of 2026-12-08).
+#[test]
+fn an_own_dial_move_between_redial_swaps_from_one_transport_makes_each_swap_alternate_and_the_sixth_bars()
+ {
+    let mut table = held_heard();
+    let mut at = 40_000;
+    for n in 10..16u32 {
+        at += 20_000;
+        moved_onto_own_dial(&mut table, 100 + n, other(200 + n as u16), at);
+        let out = redial_round_from(
+            &mut table,
+            n,
+            pair(100 + n as u16),
+            at + 5_000,
+            Seen::default(),
+        );
+        if n < 15 {
+            assert!(
+                swapped_for_redial(&out) && !looped(&out),
+                "precondition: swap {n} ran: {out:?}"
+            );
+        } else {
+            assert!(
+                flipped_out(&out),
+                "defect: the sixth swap off this node's own dial on the other transport bars: {out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_removal_and_reinstall_between_alternating_redial_swaps_does_not_restart_the_count() {
+    let mut table = held_heard();
+    let mut at = 40_000;
+    for n in 10..13u32 {
+        at += 20_000;
+        let out = alternating_round(&mut table, n, at);
+        assert!(
+            swapped_for_redial(&out),
+            "precondition: swap {n} ran: {out:?}"
+        );
+    }
+    at += 20_000;
+    go(&mut table, Input::Dead { peer: large() }, at);
+    assert!(table.held(&large()).is_none(), "precondition: removed");
+    let mut read = read(large(), 40, 0, E1);
+    read.from = pair(140);
+    let out = greet(
+        &mut table,
+        Input::Msg1 {
+            read,
+            reachable: true,
+        },
+        40,
+        at + 1_000,
+    );
+    let link = answered(&out);
+    go(&mut table, Input::Sent { link }, at + 1_000);
+    go(
+        &mut table,
+        Input::Heard {
+            peer: large(),
+            from: pair(140),
+            kind: heartbeat(),
+        },
+        at + 1_000,
+    );
+    assert!(
+        table.held(&large()).is_some(),
+        "precondition: reinstalled from a msg1"
+    );
+    for n in 20..22u32 {
+        at += 20_000;
+        let out = alternating_round(&mut table, n, at);
+        assert!(
+            swapped_for_redial(&out) && !looped(&out),
+            "precondition: swap {n} ran: {out:?}"
+        );
+    }
+    at += 20_000;
+    let out = alternating_round(&mut table, 22, at);
+    assert!(
+        flipped_out(&out),
+        "defect: the sixth alternating swap counting across the removal bars: {out:?}"
+    );
+}
+
+/// The held link given Live paths at `pair(port)` on the first transport and
+/// `other(port)` on the second, and switched to the second.
+fn both_transports_switched_away(table: &mut Table<TestInstant>, port: u16, at: u64) {
+    let link = table.held(&large()).map(|h| h.link).expect("held");
+    for p in [pair(port), other(port)] {
+        go(
+            table,
+            Input::State {
+                link,
+                pair: p,
+                proven: Proven::Live,
+            },
+            at,
+        );
+    }
+    go(
+        table,
+        Input::Switched {
+            link,
+            to: other(port),
+            proven: Proven::Live,
+        },
+        at,
+    );
+}
+
+/// A multipath peer whose held link keeps a Live path on the first
+/// transport while its bundle switched to the second: a redial from a new
+/// pair on the first transport leaves no transport the link is on, so it
+/// never alternates, though the peer is held at the second.
+#[test]
+fn redial_swaps_from_a_transport_the_held_link_keeps_a_live_path_on_never_alternate_after_a_switch_away_from_it()
+ {
+    let mut table = held_heard();
+    let mut at = 40_000;
+    for n in 10..17u32 {
+        at += 20_000;
+        both_transports_switched_away(&mut table, 300 + n as u16, at);
+        if n == 10 {
+            assert_eq!(
+                table.held(&large()).map(|h| h.current.transport),
+                Some(TransportId::new(2)),
+                "precondition: the switch moved the peer to the second transport"
+            );
+        }
+        let out = redial_round_from(
+            &mut table,
+            n,
+            pair(100 + n as u16),
+            at + 5_000,
+            Seen::default(),
+        );
+        assert!(
+            swapped_for_redial(&out) && !looped(&out),
+            "defect: swap {n} from a transport the link keeps a Live path on ran: {out:?}"
+        );
+        assert!(
+            table.gates().flipping(&large()).is_none(),
+            "defect: swap {n} from a transport the link keeps a Live path on alternated"
+        );
+    }
+}
+
+#[test]
+fn a_redial_from_a_transport_the_held_link_holds_only_a_probing_path_on_alternates() {
+    let mut table = held_heard();
+    let link = table.held(&large()).map(|h| h.link).expect("held");
+    go(
+        &mut table,
+        Input::State {
+            link,
+            pair: pair(9),
+            proven: Proven::Live,
+        },
+        50_000,
+    );
+    go(
+        &mut table,
+        Input::State {
+            link,
+            pair: other(50),
+            proven: Proven::Probing,
+        },
+        50_000,
+    );
+    let out = redial_round_from(&mut table, 10, other(110), 60_000, Seen::default());
+    assert!(
+        swapped_for_redial(&out),
+        "precondition: the swap ran: {out:?}"
+    );
+    assert_eq!(
+        table.gates().flipping(&large()).map(|l| l.swaps),
+        Some(1),
+        "defect: a probing path does not put the link on its transport"
+    );
+}
+
+/// Six alternating swaps whose gaps are 60, 421, 81, 80 and 420 s, the shape
+/// of a slower looper seen in the field: every gap is inside the window, so
+/// the sixth proof is refused.
+#[test]
+fn alternating_redial_swaps_with_gaps_up_to_seven_minutes_bar_at_the_sixth() {
+    let mut table = held_heard();
+    let mut at = 60_000;
+    let gaps = [60_000, 421_000, 81_000, 80_000, 420_000];
+    let out = alternating_round(&mut table, 10, at);
+    assert!(
+        swapped_for_redial(&out),
+        "precondition: swap 10 ran: {out:?}"
+    );
+    for (n, gap) in (11..16u32).zip(gaps) {
+        at += gap;
+        let out = alternating_round(&mut table, n, at);
+        if n < 15 {
+            assert!(
+                swapped_for_redial(&out) && !looped(&out),
+                "precondition: swap {n} ran: {out:?}"
+            );
+        } else {
+            assert!(
+                flipped_out(&out),
+                "defect: the sixth alternating swap, {gap} ms after the fifth, bars: {out:?}"
+            );
+        }
+    }
 }

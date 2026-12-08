@@ -89,7 +89,7 @@ use alloc::vec::Vec;
 #[cfg(test)]
 use super::faults::Candidate;
 use super::flow::{Flow, Ik, Outs};
-use super::gates::{Ask, Epoch, Gates, Liveness, Refusal, Source};
+use super::gates::{Ask, Epoch, Gates, Liveness, Loop, Refusal, Source};
 use super::input::{Dial, Hello, Input, Read, Seen};
 use super::legs::{Kind, Leg, LegOut, Legs, Start};
 use super::links::{Dir, Holder, LinkNo, LinkRec, Links, Pair, Proven};
@@ -1448,8 +1448,11 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     /// held peer, or installs the peer if none is held by now. `seen` is
     /// what the shell saw of the held peer's end-to-end traffic since its
     /// last promotion: a redial swap of a held peer that would make the
-    /// chain of split swaps [`Params::loops`] long is not run, and the
-    /// identity is barred instead ([`Table::bar`]).
+    /// chain of split swaps [`Params::loops`] long, or the chain of swaps
+    /// that alternate ([`Table::alternates`]) [`Params::flips`] long, is not
+    /// run, and the identity is barred instead ([`Table::bar`]). A swap that
+    /// runs is recorded in both chains; an adoption is recorded in neither
+    /// and ends the alternating one.
     fn leg_heard(
         &mut self,
         link: LinkNo,
@@ -1480,24 +1483,37 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         let epoch = self.answered.get(&link).map(|a| a.epoch);
         if self.restart_leg(link) {
             let held = self.held.contains_key(&peer);
+            let alternates = self.alternates(peer, &from);
             if self.swap(peer, link, Some(from), Why::Restart, now, out)
                 && held
                 && fault!(LoopCountsRestart)
                 && let Some(e) = epoch
             {
                 self.gates.chained(peer, e, &seen, now, &self.params);
+                self.gates.flipped(peer, e, alternates, now, &self.params);
             }
             return;
         }
         let held = self.held.contains_key(&peer);
-        let trips = |t: &Self| {
+        let alternates = self.alternates(peer, &from);
+        let split = |t: &Self| {
             held && t.swappable(link)
                 && epoch.is_some_and(|e| t.gates.trips(&peer, e, &seen, now, &t.params))
         };
+        let trips = |t: &Self| {
+            if split(t) {
+                return Some(Loop::Split);
+            }
+            (held
+                && alternates
+                && t.swappable(link)
+                && epoch.is_some_and(|e| t.gates.flips(&peer, e, now, &t.params)))
+            .then_some(Loop::Alternating)
+        };
         if self.proven_off(peer, link, &from) {
             if fault!(LoopCountsAdoption) {
-                if trips(self) {
-                    self.bar(peer, now, out);
+                if split(self) {
+                    self.bar(peer, Loop::Split, now, out);
                     return;
                 }
                 self.hold_redial(peer, link, now, out);
@@ -1509,8 +1525,8 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             self.hold_redial(peer, link, now, out);
             return;
         }
-        if trips(self) {
-            self.bar(peer, now, out);
+        if let Some(rule) = trips(self) {
+            self.bar(peer, rule, now, out);
             return;
         }
         let swapped = self.swap(peer, link, Some(from), Why::Redial, now, out);
@@ -1519,7 +1535,32 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             && let Some(e) = epoch
         {
             self.gates.chained(peer, e, &seen, now, &self.params);
+            self.gates.flipped(peer, e, alternates, now, &self.params);
         }
+    }
+
+    /// Whether a redial swap of the held `peer` proven by a frame from
+    /// `from` alternates ([`Params::flips`]): `from`'s transport is none the
+    /// link the peer is held on is on ([`LinkRec::on`]), nor the transport
+    /// of the pair the peer is held at. Only the transport counts, never
+    /// the address. False with no held peer or no record of its link.
+    fn alternates(&self, peer: NodeAddr, from: &Pair) -> bool {
+        let Some(h) = self.held.get(&peer) else {
+            return false;
+        };
+        let Some(r) = self.links.get(h.link) else {
+            return false;
+        };
+        if fault!(FlipReadsCurrentOnly) {
+            return h.current.transport != from.transport;
+        }
+        if fault!(FlipComparesPair) || node_fault!(FlipComparesPair) {
+            let counting = || r.paths.iter().filter(|(_, s)| s.counts());
+            let on = counting().any(|(p, _)| p == from)
+                || (counting().next().is_none() && r.setup == *from);
+            return !(h.current == *from || on);
+        }
+        !(h.current.transport == from.transport || r.on(from.transport))
     }
 
     /// Whether the redial leg on `link` can be swapped in: its leg, its
@@ -1546,17 +1587,18 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         legs.chain(connects).collect()
     }
 
-    /// `peer`'s redials keep replacing its peering while none of its
-    /// end-to-end traffic can be read: the proof is not swapped, and the
+    /// `peer`'s redials keep replacing its peering, by the chain `rule`
+    /// names: while none of its end-to-end traffic can be read, or onto
+    /// another transport each time. The proof is not swapped, and the
     /// identity is barred ([`Gates::bar`]). The peer is removed as an
     /// operator disconnect removes it, with its pending redial, this leg,
     /// and this node's own dials to it given up as well, so no frame or
     /// msg2 of them promotes it again. Nothing stamps the dampener.
-    fn bar(&mut self, peer: NodeAddr, now: I, out: &mut Vec<Outs<I, F>>) {
+    fn bar(&mut self, peer: NodeAddr, rule: Loop, now: I, out: &mut Vec<Outs<I, F>>) {
         out.push(Output::Reject {
             peer: Some(peer),
             source: Some(Source::Redial),
-            why: Denial::Gate(Refusal::Looped),
+            why: Denial::Gate(Refusal::Looped(rule)),
         });
         self.gates.bar(peer, now, &self.params);
         self.admin(peer, now, out);
@@ -1641,6 +1683,9 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         self.moved.remove(&peer);
         if !fault!(LoopCountsAdoption) {
             self.gates.unchain(&peer);
+        }
+        if !(fault!(FlipSurvivesAdoption) || node_fault!(FlipSurvivesAdoption)) {
+            self.gates.unflip(&peer);
         }
         self.seat(peer, held, pair.clone(), a.epoch, a.ephemeral, now);
         if let Some(h) = self.held.get_mut(&peer) {
