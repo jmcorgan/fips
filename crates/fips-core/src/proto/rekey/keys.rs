@@ -94,14 +94,15 @@ impl<const AAD: usize> SessionKeys for NoiseKeys<AAD> {
         let (Some(aad), Some(body)) = (frame.get(..AAD), frame.get(hint.body..)) else {
             return false;
         };
-        match self.session.open_unmarked(body, hint.counter, aad) {
-            Ok(plaintext) => {
-                // The open already made a buffer of its own; taking it saves
-                // a copy of every frame on the inline session path.
-                *out = plaintext;
-                true
+        // The open writes into the caller's buffer, which the shell keeps
+        // across frames, so a frame costs no allocation once it has grown.
+        // A failed open leaves it empty, as it was when the trial began.
+        match self.session.open_into(body, hint.counter, aad, out) {
+            Ok(()) => true,
+            Err(_) => {
+                out.clear();
+                false
             }
-            Err(_) => false,
         }
     }
 
@@ -195,3 +196,7 @@ pub(crate) fn pinned(peer: &PeerKey) -> Result<secp256k1::PublicKey, HsError> {
         secp256k1::Parity::Even,
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/keys.rs"]
+mod tests;

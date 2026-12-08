@@ -156,6 +156,20 @@ impl TagSource {
     }
 }
 
+/// Where a machine draws its epoch tags: the capability `Env` lends, so a
+/// shell can take a lock for each draw rather than for a whole step.
+pub trait Tags {
+    /// The next tag.
+    fn draw(&mut self) -> EpochTag;
+}
+
+impl Tags for TagSource {
+    /// The next tag of this counter, as [`TagSource::draw`].
+    fn draw(&mut self) -> EpochTag {
+        TagSource::draw(self)
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/lease.rs"]
 mod tests;

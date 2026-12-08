@@ -8,13 +8,14 @@
 //! the promotion path does not carry those bytes to the machine's build.
 //! The rest are reads. None carries a rule or is reachable from a row.
 
-use super::Wire;
 use super::cycle::Cycle;
 use super::epoch::Slot;
 use super::lease::EpochTag;
 use super::machine::Rekey;
 use super::profile::{Profile, SessionKeys};
+use super::proof::Bond;
 use super::record::{Digest, Record};
+use super::{Identity, Wire};
 use crate::time::Clock;
 
 impl<P: Profile, C: Clock> Rekey<P, C> {
@@ -38,6 +39,26 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             Cycle::PendR(p) => p.answer.as_ref().map(|a| (a.msg1, &a.msg2)),
             Cycle::Idle | Cycle::Init(_) | Cycle::PendI(_) => None,
         }
+    }
+
+    /// Who the peer is known to be: its static key once an epoch is
+    /// current under a key bond, else the address the bond names. What
+    /// [`Rekey::view`] reports as `identity`, without building the view.
+    #[doc(hidden)]
+    pub fn identity(&self) -> Identity {
+        match (&self.cur, self.bond.bond()) {
+            (Some(_), Bond::Key(key)) => Identity::Proven(key),
+            (Some(_) | None, Bond::Key(_) | Bond::Claimed(_)) => {
+                Identity::Claimed(self.bond.addr())
+            }
+        }
+    }
+
+    /// The peer's startup epoch, as far as the machine knows it: what
+    /// [`Rekey::view`] reports as `peer_epoch`, without building the view.
+    #[doc(hidden)]
+    pub fn peer_epoch(&self) -> Option<[u8; 8]> {
+        self.mem.peer_epoch
     }
 
     /// The keys of the epoch in `slot`, read-only.
@@ -110,3 +131,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         self.mem.last_cutover
     }
 }
+
+#[cfg(test)]
+#[path = "tests/access.rs"]
+mod tests;

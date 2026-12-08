@@ -74,16 +74,20 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   clocks (`now_ms`, `session_now`, `interval_ms`, `settle_now`,
   `leg_stamp`). Its inline `held_tests` module covers the hold logic.
 - `rekey.rs`: the executors of the link and session rekey machines:
-  `link_params` and `session_params` map the configuration onto the
-  machines' parameters; `poll_link_rekeys` and `poll_session_rekeys` poll
-  them on the tick; `run_link_step`, `run_link_outputs`,
-  `run_session_outputs` and `send_rekey_message` carry out what they ask
-  for; `poll_overdue` polls a session whose deadline has passed before a
-  setup is stepped into it. `link_silence_ms` is the longest silence the
-  node tolerates on a link, and stream transports' inbound idle timeout is
-  set from it. `REKEY_HANDSHAKE` (30 s) caps a link rekey attempt whatever
-  the configured handshake timeout says, because a peer holding a pending
-  rekey assumes an unanswered attempt is given up within it.
+  `link_params` and `session_params` map the configuration onto the machines'
+  parameters; `poll_link_rekeys` and `poll_session_rekeys` poll them on the
+  tick; `step_link` and `link_frame` step a link's machine with the node's
+  cached keys and open buffer, `link_frame` answering a frame in steady state
+  as its delivery alone, and `sync_epoch` holds the settlement core at the
+  epoch the machine judges the peer by after either; `run_link_step` (which
+  returns at once for an empty step), `run_link_outputs`,
+  `run_session_outputs` and `send_rekey_message` carry out what they ask for;
+  `poll_overdue` polls a session whose deadline has passed before a setup is
+  stepped into it. `link_silence_ms` is the longest silence the node tolerates
+  on a link, and stream transports' inbound idle timeout is set from it.
+  `REKEY_HANDSHAKE` (30 s) caps a link rekey attempt whatever the configured
+  handshake timeout says, because a peer holding a pending rekey assumes an
+  unanswered attempt is given up within it.
 - `mmp.rs`: SenderReport and ReceiverReport handling, periodic report
   generation and operator logs, heartbeats, and the removal of a peer
   whose link is dead or whose bundle has no path left

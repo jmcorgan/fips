@@ -26,8 +26,9 @@ use crate::proto::settle::output::{Denial, Output as Decided};
 use crate::proto::stp::{TreeCoordinate, coords_wire_size, encode_coords};
 use fips_core::identity::NodeAddr;
 use fips_core::proto::rekey::{
-    Abandon, Config, DEPLOYED_SESSION_FLOOR, EpochTag, Input, MAX_AFTER, MsgKind, NodeKeys, Params,
-    Purpose, Reason, RecordStore, RecvCopy, Role, Route, Slot, msg1_span,
+    Abandon, Config, DEPLOYED_SESSION_FLOOR, EpochTag, FrameHint, Framed, Input, MAX_AFTER,
+    MsgKind, NodeKeys, Params, Purpose, Reason, RecordStore, RecvCopy, Role, Route, Slot,
+    msg1_span,
 };
 use fips_core::utils::index::SessionIndex;
 use std::ops::Range;
@@ -245,19 +246,51 @@ impl Node {
         node_addr: &NodeAddr,
         input: Input<'_, LinkProfile>,
     ) -> Option<LinkOutputs> {
-        let local = self.session_node_keys();
         let workers = self.link_workers();
         let peer = self.peers.get_mut(node_addr)?;
         let out = peer.step_link(
             peer_now(),
             input,
             &mut self.index_allocator,
-            &local,
+            &self.context.keys,
             workers,
+            &mut self.open_buf,
         );
-        // A rekey that revealed the peer's restart takes its new epoch at
-        // the msg2, ahead of the cutover that reports the restart; the core
-        // holds the peer at the epoch its rekey judges it by.
+        self.sync_epoch(node_addr);
+        Some(out)
+    }
+
+    /// Open the link frame `buf` under `node_addr`'s link rekey machine
+    /// now, as [`Self::step_link`] steps it with `Input::Frame`: the same
+    /// outputs, except that a frame under the current session in steady
+    /// state comes back as `Framed::Delivered`, its delivery alone. `None`
+    /// when no such peer is held.
+    pub(in crate::node) fn link_frame(
+        &mut self,
+        node_addr: &NodeAddr,
+        buf: &mut [u8],
+        hint: FrameHint,
+    ) -> Option<Framed<LinkProfile>> {
+        let workers = self.link_workers();
+        let peer = self.peers.get_mut(node_addr)?;
+        let framed = peer.step_frame(
+            peer_now(),
+            buf,
+            hint,
+            &mut self.index_allocator,
+            &self.context.keys,
+            workers,
+            &mut self.open_buf,
+        );
+        self.sync_epoch(node_addr);
+        Some(framed)
+    }
+
+    /// Hold `node_addr` in the settlement core at the startup epoch its
+    /// link rekey machine judges it by. A rekey that revealed the peer's
+    /// restart takes its new epoch at the msg2, ahead of the cutover that
+    /// reports the restart, so the core is told after every step.
+    fn sync_epoch(&mut self, node_addr: &NodeAddr) {
         let epoch = self.peers.get(node_addr).and_then(|p| p.remote_epoch());
         if let Some(epoch) = epoch
             && self.core.held(node_addr).is_some_and(|h| h.epoch != epoch)
@@ -267,7 +300,6 @@ impl Node {
                 epoch,
             });
         }
-        Some(out)
     }
 
     /// Whether a decrypt-worker pool exists now, to which a link's new
@@ -297,6 +329,11 @@ impl Node {
         out: LinkOutputs,
     ) -> LinkReport {
         let mut report = LinkReport::default();
+        // An empty step (a worker's report of a frame in steady state, a
+        // poll with nothing due) has nothing to join or carry out.
+        if out.is_empty() {
+            return report;
+        }
         let started = out.iter().any(|o| {
             matches!(
                 o,

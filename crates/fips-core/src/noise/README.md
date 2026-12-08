@@ -22,8 +22,8 @@ behind the `test-hooks` feature.
 
 The handshake and session state a driver reads or steps is public and
 documented: `HandshakeRole`, `HandshakeProgress`, the read-on-fork
-methods, the session's `check_replay`, `open_unmarked` and
-`accept_replay` receive sequence, its `role` and `remote_static`, and
+methods, the session's `check_replay`, `open_unmarked` (or `open_into`)
+and `accept_replay` receive sequence, its `role` and `remote_static`, and
 the size constants. Mechanism whose shape may still change is `pub` with
 `#[doc(hidden)]`, outside the semver promise: the `Fork` trait,
 `ReplayWindow::reset`, the session's one-call `encrypt_with_aad` and
@@ -48,6 +48,10 @@ are behind `test-hooks`.
   `CipherState`, the transport cipher with its nonce counter, its
   `seal` and `open` helpers, and `take_cleared` and `clear_slot`, which
   clear the bytes a moved-out secret leaves in its slot.
+  `CipherState::decrypt_into` and the crate-private `open_into` are
+  `decrypt_with_counter_and_aad` and `open` writing into a buffer the
+  caller keeps, with the same checks and errors, so a receiver that
+  opens frame after frame reuses one allocation.
 - `handshake.rs`: `HandshakeState<E>`, the IK and XK state machines,
   and the symmetric state under them; `into_session` turns a completed
   handshake into a `NoiseSession`. The IK initiator keeps msg1's `es`
@@ -66,7 +70,8 @@ are behind `test-hooks`.
   fips-mesh's encrypt and decrypt workers use. `open_unmarked`
   authenticates a frame without touching the window, for the rekey
   machine, which checks the window, opens, and marks the counter only
-  once it has decided to accept the frame.
+  once it has decided to accept the frame; `open_into` does the same
+  into the caller's buffer, which is what the rekey machine's keys use.
 - `replay.rs`: `ReplayWindow`, the sliding window that rejects repeated
   or too-old counters.
 - `aead.rs`: ChaCha20-Poly1305 (RFC 8439) behind the `Aead` trait, with

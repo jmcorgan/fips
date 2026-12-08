@@ -21,9 +21,9 @@ use fips_core::noise::aead::AeadKey;
 use fips_core::noise::{MAX_MESSAGE_SIZE, NoiseError, TAG_SIZE};
 use fips_core::proto::fsp::rekey::FspProfile;
 use fips_core::proto::rekey::{
-    Config, CycleView, Env, EpochTag, FrameHint, Identity, Input, JitterSource, MAX_AFTER,
-    NodeKeys, Output, Outputs, Params, PeerKey, Profile, Rekey, Role, SealRefusal, Sealed,
-    TagSource,
+    Config, CycleView, Env, EpochTag, FrameHint, Framed, Identity, Input, JitterSource, MAX_AFTER,
+    NodeKeys, Output, Outputs, Params, PeerKey, Profile, Rekey, Role, SealRefusal, Sealed, Slot,
+    TagSource, Tags,
 };
 use fips_core::time::{Clock, Instant};
 use rand::RngExt;
@@ -87,10 +87,16 @@ const _: () = assert!(Config::fsp().jitter as i64 == crate::node::REKEY_JITTER_S
 /// tag is reused while the process runs.
 static TAGS: Mutex<TagSource> = Mutex::new(TagSource::new());
 
-/// Run `f` with the process's epoch tag source.
-pub(crate) fn with_tags<R>(f: impl FnOnce(&mut TagSource) -> R) -> R {
-    let mut tags = TAGS.lock().unwrap_or_else(PoisonError::into_inner);
-    f(&mut tags)
+/// The process's epoch tag source as a machine's `Env` borrows it: each
+/// draw takes the lock for that draw alone, so a step that draws no tag
+/// (every frame a machine opens in steady state) never touches it.
+pub(crate) struct GlobalTags;
+
+impl Tags for GlobalTags {
+    /// The next tag of the process's source.
+    fn draw(&mut self) -> EpochTag {
+        TAGS.lock().unwrap_or_else(PoisonError::into_inner).draw()
+    }
 }
 
 /// Rekey jitter drawn from the thread's random generator.
@@ -171,19 +177,26 @@ pub(crate) fn session_params(node: &crate::config::NodeConfig) -> Params {
 /// indices, no transport, the process's epoch tags, no decrypt workers, the
 /// thread's jitter and this node's keys `local`.
 fn with_env<R>(local: &NodeKeys, f: impl FnOnce(&mut Env<'_, FspProfile<OsEntropy>>) -> R) -> R {
-    let mut scratch = Vec::new();
-    with_tags(|tags| {
-        let mut env = Env {
-            indices: &mut (),
-            transport: (),
-            tags,
-            workers: false,
-            jitter: &mut ThreadJitter,
-            local,
-            scratch: &mut scratch,
-        };
-        f(&mut env)
-    })
+    with_scratch(local, &mut Vec::new(), f)
+}
+
+/// As [`with_env`], with the trial opens writing into `scratch`, a buffer
+/// the caller keeps across frames.
+fn with_scratch<R>(
+    local: &NodeKeys,
+    scratch: &mut Vec<u8>,
+    f: impl FnOnce(&mut Env<'_, FspProfile<OsEntropy>>) -> R,
+) -> R {
+    let mut env = Env {
+        indices: &mut (),
+        transport: (),
+        tags: &mut GlobalTags,
+        workers: false,
+        jitter: &mut ThreadJitter,
+        local,
+        scratch,
+    };
+    f(&mut env)
 }
 
 /// The machine's form of the static key `key`: its X coordinate.
@@ -195,8 +208,10 @@ fn peer_key(key: &PublicKey) -> PeerKey {
 /// whose static key is `remote` completed at `now` with `session`, the peer
 /// in startup epoch `peer_epoch`, for a test that needs a session without
 /// running its handshake. `local` and `me` are this node's keys and
-/// address, and `params` the machine's parameters.
+/// address, and `params` the machine's parameters; its first epoch tag is
+/// drawn from `tags` and its jitter from `jitter`.
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn keyed(
     params: Params,
     local: &NodeKeys,
@@ -205,6 +220,8 @@ pub(crate) fn keyed(
     session: fips_core::noise::NoiseSession,
     peer_epoch: [u8; 8],
     now: SessionInstant,
+    tags: &mut dyn Tags,
+    jitter: &mut dyn JitterSource,
 ) -> SessionRekey {
     use fips_core::proto::fsp::rekey::xk::SessionKeys;
     use fips_core::proto::rekey::{Bond, Completed, Ids, Record, SetupFacts};
@@ -229,9 +246,25 @@ pub(crate) fn keyed(
     };
     // An unindexed profile with no decrypt workers makes no binding and no
     // delegation, so there are no outputs to execute.
-    let (machine, _) = with_env(local, |env| {
-        SessionRekey::established(params, bond, me, first, Ids::unindexed(()), facts, now, env)
-    });
+    let mut env = Env {
+        indices: &mut (),
+        transport: (),
+        tags,
+        workers: false,
+        jitter,
+        local,
+        scratch: &mut Vec::new(),
+    };
+    let (machine, _) = SessionRekey::established(
+        params,
+        bond,
+        me,
+        first,
+        Ids::unindexed(()),
+        facts,
+        now,
+        &mut env,
+    );
     machine
 }
 
@@ -465,7 +498,7 @@ impl SessionEntry {
     /// Who the peer is known to be: the static key a completion
     /// authenticated, or until then only the address the session is for.
     pub(crate) fn identity(&self) -> Identity {
-        self.machine.view().identity
+        self.machine.identity()
     }
 
     /// The peer's static key as its 32 bytes, once a completion has
@@ -512,7 +545,7 @@ impl SessionEntry {
 
     /// Check if the session is established: a first handshake completed.
     pub(crate) fn is_established(&self) -> bool {
-        self.machine.view().current.is_some()
+        self.machine.tag(Slot::Current).is_some()
     }
 
     /// Whether this node's own first-handshake attempt is in flight.
@@ -695,7 +728,7 @@ impl SessionEntry {
 
     /// The current epoch's tag, once the session is established.
     pub(crate) fn current_tag(&self) -> Option<EpochTag> {
-        self.machine.view().current.map(|cur| cur.tag)
+        self.machine.tag(Slot::Current)
     }
 
     // === Traffic Counters ===
@@ -945,8 +978,12 @@ impl SessionEntry {
     /// first when the frame's key-epoch bit `k` differs from the current
     /// epoch's), runs the row of the epoch that authenticated it, and
     /// delivers the plaintext into `frame` at the range a `Deliver` output
-    /// names. The ciphertext starts at `body`; the first 12 bytes are the
-    /// associated data. Refused while the first handshake is open.
+    /// names, or that `Framed::Delivered` names for a frame in steady
+    /// state. The ciphertext starts at `body`; the first 12 bytes are the
+    /// associated data. The trial opens write into `scratch`, which the
+    /// caller keeps across frames. Refused while the first handshake is
+    /// open.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step_frame(
         &mut self,
         frame: &mut [u8],
@@ -955,6 +992,35 @@ impl SessionEntry {
         k: bool,
         now: SessionInstant,
         local: &NodeKeys,
+        scratch: &mut Vec<u8>,
+    ) -> Framed<FspProfile<OsEntropy>> {
+        let hint = FrameHint {
+            counter,
+            k,
+            index: 0,
+            body,
+        };
+        let machine = &mut self.machine;
+        let framed = with_scratch(local, scratch, |env| {
+            machine.step_frame(now, frame, hint, env)
+        });
+        self.follow_epoch();
+        framed
+    }
+
+    /// As [`SessionEntry::step_frame`], through the machine's full frame
+    /// row (`step` with `Input::Frame`), for a test comparing the two.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_full(
+        &mut self,
+        frame: &mut [u8],
+        body: usize,
+        counter: u64,
+        k: bool,
+        now: SessionInstant,
+        local: &NodeKeys,
+        scratch: &mut Vec<u8>,
     ) -> SessionOutputs {
         let hint = FrameHint {
             counter,
@@ -962,7 +1028,12 @@ impl SessionEntry {
             index: 0,
             body,
         };
-        self.step(now, Input::Frame { buf: frame, hint }, local)
+        let machine = &mut self.machine;
+        let out = with_scratch(local, scratch, |env| {
+            machine.step(now, Input::Frame { buf: frame, hint }, env)
+        });
+        self.follow_epoch();
+        out
     }
 
     /// Poll the machine at `now`: its setup resends, probes, retained msg3,
@@ -1104,10 +1175,50 @@ impl SessionEntry {
         initiator: bool,
     ) -> Self {
         let remote = *session.remote_static();
-        let machine = keyed(params, local, me, &remote, session, TEST_PEER_EPOCH, now);
+        let machine = keyed(
+            params,
+            local,
+            me,
+            &remote,
+            session,
+            TEST_PEER_EPOCH,
+            now,
+            &mut GlobalTags,
+            &mut ThreadJitter,
+        );
         let mut entry = Self::new(remote_addr, machine, now);
         entry.initiator = initiator;
         entry
+    }
+
+    /// An established session for a test as [`Self::keyed_as`] builds it,
+    /// with its machine's first epoch tag drawn from `tags` and its jitter
+    /// from `jitter`, so two entries built alike agree field for field.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn keyed_twin(
+        remote_addr: NodeAddr,
+        session: fips_core::noise::NoiseSession,
+        params: Params,
+        local: &NodeKeys,
+        me: NodeAddr,
+        now: SessionInstant,
+        tags: &mut dyn Tags,
+        jitter: &mut dyn JitterSource,
+    ) -> Self {
+        let remote = *session.remote_static();
+        let machine = keyed(
+            params,
+            local,
+            me,
+            &remote,
+            session,
+            TEST_PEER_EPOCH,
+            now,
+            tags,
+            jitter,
+        );
+        Self::new(remote_addr, machine, now)
     }
 
     /// A session this node opened toward `remote` at `now` for a test, its

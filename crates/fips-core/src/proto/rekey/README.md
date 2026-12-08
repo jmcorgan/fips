@@ -49,17 +49,28 @@ deployed releases, and runs the session and link nodes this release ships
 
 ## Files
 
-- `mod.rs`: the public interface: `Input`, `Output`, `Env` (what a call
+- `mod.rs`: the public interface: `Input`, `Output`, `Framed` (what
+  `step_frame` returns), `Env` (what a call
   borrows from the shell), `SetupFacts` and `Carry` (what a machine is
   built from and hands back, and the conversion from one to the other a
   cross-connection move makes), `View` and the seal results; and the
   re-exports. It holds the module-wide `deny` of wildcard match arms.
 - `machine.rs`: `Rekey` itself: `step` as `judge` then `apply`, the poll,
   `next_wake`, `seal`, `seal_prompt`, `view`, `bindings` and `close`, and
-  every transition below.
+  every transition below. `step_frame` is `step` for one frame with the
+  same result in every case: a frame that opens under the current epoch
+  in steady state (the epoch heard and moved to, the frame no probe the
+  epoch cannot learn from, no completed own attempt waiting for evidence)
+  is answered as `Framed::Delivered` after the counter's mark, the copy
+  into the frame's buffer and the five writes that record the peer as
+  heard, which is all the full row does for it; every other frame takes
+  the full row and returns its outputs. The production shells feed frames
+  through it, so the common frame builds no output list.
 - `access.rs`: the read-only accessors the link shell reads (an epoch's
   keys, tag, indices and stamps, the key-epoch bit, the send counter, the
-  jitter, the drain's end, the last cutover, the held answer), and the
+  jitter, the drain's end, the last cutover, the held answer, and the
+  peer's identity and startup epoch, which `view()` reports too but the
+  shell reads on every frame without building a view), and the
   one move the shell still makes outside `step`: taking the link setup's
   record (its msg1 and answer) in front of the record the machine was
   built with, once the link is promoted. None carries a rule or is
@@ -112,7 +123,9 @@ deployed releases, and runs the session and link nodes this release ships
   shell's silence bounds allow for. The abandon backoff is
   `time::backoff` over the check interval, capped at the pending hold.
 - `lease.rs`: `IndexLease` (a linear session index), `allocate`, the
-  leak counter, `EpochTag` and `TagSource`. `IndexLease::for_test`, a
+  leak counter, `EpochTag`, `TagSource` and `Tags`, the capability
+  `Env::tags` lends, through which a shell can lock a node-wide source for
+  each draw instead of for a whole step. `IndexLease::for_test`, a
   lease no allocator handed out, exists only for tests and behind
   `test-hooks`.
 - `record.rs`: the IK replay record, the answer a responder pending
@@ -139,7 +152,9 @@ deployed releases, and runs the session and link nodes this release ships
   (authenticating the first `AAD` bytes of every frame, 16 for a link and
   12 for a session), the receive and send halves it hands out
   (`RecvCopy`, `SendCopy`), `NodeKeys` (the node's static keypair and
-  startup epoch), and the even-parity pinning of a peer's x-only key. The
+  startup epoch), and the even-parity pinning of a peer's x-only key. A
+  trial open writes the plaintext into the scratch buffer `Env` lends,
+  reusing its allocation, and leaves it empty when the open fails. The
   machine never names this file; next's XX profiles will use it too.
 - `tests/`: the tests; its README describes them.
 

@@ -18,6 +18,12 @@ Unit tests for `crates/fips-core/src/noise`.
   the IK initiator keeps msg1's `es`, so a msg2 refused at its epoch AEAD
   and a genuine msg2 each cost one DH, and an invalid ephemeral costs
   none.
+  The buffer-reusing opens are held to the functions they mirror:
+  `decrypt_into` to `decrypt_with_counter_and_aad`, `open_into` to
+  `open`, and `NoiseSession::open_into` to `open_unmarked` (which also
+  leaves the replay window unmarked), each over genuine, forged,
+  wrong-AAD, too-short, too-large and keyless input, with the same
+  plaintext or the same error.
   `HandshakeState` is named through `crate::testutil::TestEntropy`;
   `test_handshake_ephemeral_draws_from_the_entropy_source` uses
   `FixedEntropy` instead, to show the ephemeral key comes from the

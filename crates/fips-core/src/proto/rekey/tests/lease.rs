@@ -30,3 +30,18 @@ fn a_lease_dropped_without_release_is_counted_as_leaked_and_a_released_one_is_no
         "an empty source gives no lease"
     );
 }
+
+#[test]
+fn a_tag_source_drawn_through_the_tags_capability_draws_the_same_sequence_as_its_own_draw() {
+    let mut direct = TagSource::new();
+    let mut through = TagSource::new();
+    for _ in 0..5 {
+        let lent: &mut dyn Tags = &mut through;
+        assert_eq!(lent.draw(), direct.draw());
+    }
+    assert_eq!(
+        through.draw().get(),
+        5,
+        "the capability advanced the counter it lends"
+    );
+}

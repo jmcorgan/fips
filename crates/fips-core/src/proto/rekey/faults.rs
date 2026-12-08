@@ -196,6 +196,13 @@ pub(crate) enum Fault {
     GlobalJitter,
     /// The test hook `trigger` skips the floors, dampening and the back-off.
     TriggerForced,
+    /// `step_frame` takes its steady branch for every opened current-slot
+    /// frame, whether or not the epoch was heard and moved to, the frame
+    /// was a blind probe, or a completed attempt waits for evidence.
+    SteadyAlways,
+    /// `step_frame`'s steady branch leaves the frame's counter unmarked, so
+    /// a copy of a frame it delivered is delivered again.
+    SteadySkipsMark,
 }
 
 impl Fault {
@@ -276,6 +283,8 @@ impl Fault {
         Self::TriggerForced,
         Self::CapIgnored,
         Self::CapDropsOnLink,
+        Self::SteadyAlways,
+        Self::SteadySkipsMark,
     ];
 
     /// The switch whose variant name is `name`.

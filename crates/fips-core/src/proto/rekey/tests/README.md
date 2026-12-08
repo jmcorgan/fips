@@ -47,6 +47,12 @@ oracles.
     holds no more candidates than its profile allows; and `close`
     retires every epoch held, abandons an own attempt as closed, unbinds
     every index and returns every lease.
+  - `FrameRoute`: `Node::frame` feeds a frame through `step_frame`, the
+    entry the production shells use, unless a test sets the node's route
+    to `step`; `frame_routed` also says whether the steady branch answered
+    it, and the node counts the frames that took it. Every suite that
+    feeds frames through `Node::frame` therefore runs the production
+    entry with its source unchanged.
   - `Mid`, the jitter source, draws the middle of the band (a zero
     jitter) unless a test queued draws. `failed` counts the frames this
     thread's stub sessions failed to open, which shows the order epochs
@@ -97,10 +103,40 @@ oracles.
   stable identifier, so a run replays from its seed and a failing run's
   decisions are removed one at a time while it still fails (`shrink`).
   Scripted `Rule`s drop or withhold one class of datagram from one node
-  in a window. Its tests run faulty seed sets per profile, clean sets
-  (no rejects, abandons, reverts or assumed cutovers, cadence-exact
-  rotation; a healthy crossing's outcomes allowed), equal-jitter crossing
-  sets, lossless runs under forgery, and the byte-identical replay check.
+  in a window. `run_routed` and `clean_routed` run the same worlds with
+  both nodes on a chosen frame route and an opt-in state trail, a hash
+  chain of both machines' `state()` after every event, so `steady.rs` can
+  show two runs passed through the same states. Its tests run faulty
+  seed sets per profile, clean sets (no rejects, abandons, reverts or
+  assumed cutovers, cadence-exact rotation; a healthy crossing's outcomes
+  allowed), equal-jitter crossing sets, lossless runs under forgery, and
+  the byte-identical replay check.
+- `steady.rs`: `step_frame` against `step`. Each scenario is written once
+  and run on twin pairs of stub nodes built alike, one feeding frames
+  through `step` and one through `step_frame`, recording every input's
+  events, both digests and the variant `step_frame` returned. The
+  equivalence tests (`..._match_step_and_step_frame`, and
+  `a_steady_frame_replayed_after_steady_delivery_is_refused_by_both_routes`)
+  assert only that both twins produced the same events and digests after
+  every input, so a red one means the twins diverged; the guard rows for
+  `SteadyAlways` and `SteadySkipsMark` name these. The route tests
+  (`..._take_the_steady_branch_only_in_steady_state` and the replay's)
+  assert which variant each frame took, so they fail when the steady
+  branch is skipped where it applies or taken where it must not be; no
+  guard row names them. The scenarios cover steady frames on `Ik`, `Xk`
+  and `XkFrame`, a frame whose key-epoch bit differs from the current
+  epoch's, the first frames after a first handshake, after a session
+  cutover at proof or on a frame, after a link cutover and its adoption by
+  frame, after an assumed cutover, old-epoch frames beside a completed
+  attempt waiting for evidence (inside and past the probe grace), blind
+  probes before and after the initiator moved, a drained epoch's frame, a
+  forged frame, a short plaintext, and a steady frame's replay. A frame
+  buffer too short for its plaintext cannot be built with the stub keys,
+  which put a tag after the ciphertext. The simulator test
+  (`simulator_runs_are_identical_whether_frames_take_step_or_step_frame`)
+  runs the faulty, clean, crossing and forged configurations of each
+  profile on both routes and requires the same log and the same state
+  trail, then that the `step_frame` runs took the steady branch at all.
 - `explore.rs`: bounded exhaustive exploration. From each scenario's
   start, every sequence of events up to its depth (deliver, duplicate a
   handshake message, deliver a bit-flipped frame, advance to the next
@@ -162,10 +198,15 @@ oracles.
   compiles it reads from the test binary's own list, and every test a row
   names, the explorers included, must be compiled, so a misspelled or
   renamed name fails it.
-- `candidates.rs`, `ladder.rs`, `lease.rs`, `params.rs`, `proof.rs`,
-  `reason.rs`, `record.rs`, `resolve.rs`: tests of one module's private
-  items, each attached from that module with `#[path]`, so their names
-  are `proto::rekey::<module>::tests::...`.
+- `access.rs`, `candidates.rs`, `keys.rs`, `ladder.rs`, `lease.rs`,
+  `params.rs`, `proof.rs`, `reason.rs`, `record.rs`, `resolve.rs`: tests of one
+  module's items, each attached from that module with `#[path]`, so their
+  names are `proto::rekey::<module>::tests::...`. `access.rs` checks that
+  the accessors reading one field of the view without building it
+  (`identity`, `peer_epoch`) read what `view()` reports, for a key bond
+  and a claimed bond, before and after the first epoch. `keys.rs` checks
+  that the production keys' trial open leaves the plaintext alone in the
+  caller's reused buffer and the buffer empty when the open fails.
 
 ## Conventions
 

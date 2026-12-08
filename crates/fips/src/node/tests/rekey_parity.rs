@@ -1151,3 +1151,59 @@ async fn a_dial_from_a_restarted_peer_quiet_past_the_interval_while_our_restart_
     assert!(!answered, "the crossing dial must draw no msg2");
     cleanup_nodes(&mut r.nodes).await;
 }
+
+/// The link rekey machines take this node's keys from a copy the node
+/// context caches. A change of startup epoch through `replace_context` must
+/// rebuild that copy, or every link rekey msg1 this node writes would carry
+/// the old epoch. B changes its startup epoch, keeping its peer for A, and
+/// starts a link rekey: its poll steps the link machine through
+/// `Node::step_link`, which writes the msg1 under the cached keys (an IK
+/// msg2 is written by the handshake the node's msg1 read built, from keys
+/// it takes from the context directly, so it does not read the cache).
+/// The msg1 A receives must carry B's new epoch, read as A's node reads a
+/// rekey msg1.
+#[tokio::test]
+async fn a_startup_epoch_changed_through_replace_context_reaches_the_peer_in_the_next_link_rekey_msg1()
+ {
+    use fips_core::proto::rekey::Msg1Read;
+    let mut nodes = linked_pair(
+        rekey_config(REKEY_AFTER_SECS),
+        rekey_config(REKEY_AFTER_SECS),
+    )
+    .await;
+    let a_addr = *nodes[0].node.node_addr();
+    let old = nodes[1].node.startup_epoch();
+    let new = [0x5A; 8];
+    assert_ne!(old, new, "precondition: the epoch changes");
+    nodes[1].node.replace_context(|ctx| ctx.startup_epoch = new);
+    assert_eq!(nodes[1].node.startup_epoch(), new);
+    assert!(
+        nodes[1].node.get_peer(&a_addr).is_some(),
+        "precondition: B keeps its peer for A"
+    );
+
+    age_link(&mut nodes, 0, 1, trigger_age());
+    nodes[1].node.poll_link_rekeys().await;
+    assert!(
+        nodes[1].node.get_peer(&a_addr).unwrap().rekey_in_progress(),
+        "precondition: B started a rekey to A"
+    );
+    let queued: Vec<ReceivedPacket> =
+        std::iter::from_fn(|| nodes[0].packet_rx.try_recv().ok()).collect();
+    let a_keys = nodes[0].node.session_node_keys();
+    let epochs: Vec<[u8; 8]> = queued
+        .iter()
+        .filter_map(|p| {
+            fips_core::proto::fmp::rekey::ik::read_msg1::<crate::identity::OsEntropy>(
+                &a_keys, &p.data,
+            )
+        })
+        .map(|tok| tok.get().epoch())
+        .collect();
+    assert_eq!(
+        epochs,
+        vec![new],
+        "B's one rekey msg1 carries its new startup epoch"
+    );
+    cleanup_nodes(&mut nodes).await;
+}

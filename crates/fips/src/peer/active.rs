@@ -12,7 +12,7 @@ use super::{
 };
 use crate::config::MmpConfig;
 use crate::node::diag::HsLineCounts;
-use crate::node::session::{ThreadJitter, with_tags};
+use crate::node::session::{GlobalTags, ThreadJitter};
 use crate::node::settle::table::Transition;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::fmp::{EphemeralDigest, Msg1Digest};
@@ -28,8 +28,8 @@ use fips_core::proto::path::{Medium, Rebind};
 #[cfg(test)]
 use fips_core::proto::rekey::{Bond, Ids};
 use fips_core::proto::rekey::{
-    Close, Completed, CycleView, Env, IndexLease, Input, PeerKey, Record, Role, SealRefusal,
-    Sealed, SendCopy, SetupFacts, Slot,
+    Close, Completed, CycleView, Env, FrameHint, Framed, IndexLease, Input, PeerKey, Record, Role,
+    SealRefusal, Sealed, SendCopy, SetupFacts, Slot,
 };
 use fips_core::proto::settle::input::Input as In;
 use fips_core::proto::settle::join::{Caps, Event, Joined, Setup, Step, join};
@@ -92,27 +92,25 @@ fn link_machine(
     };
     let ids = Ids::new(ours, theirs.as_u32(), transport);
     let mut scratch = Vec::new();
-    Ok(with_tags(|tags| {
-        let mut env = Env {
-            indices: &mut *caps.indices,
-            transport,
-            tags,
-            workers: caps.workers,
-            jitter: &mut ThreadJitter,
-            local: caps.local,
-            scratch: &mut scratch,
-        };
-        LinkRekey::established(
-            caps.params,
-            bond,
-            caps.me,
-            first,
-            ids,
-            facts,
-            peer_now(),
-            &mut env,
-        )
-    }))
+    let mut env = Env {
+        indices: &mut *caps.indices,
+        transport,
+        tags: &mut GlobalTags,
+        workers: caps.workers,
+        jitter: &mut ThreadJitter,
+        local: caps.local,
+        scratch: &mut scratch,
+    };
+    Ok(LinkRekey::established(
+        caps.params,
+        bond,
+        caps.me,
+        first,
+        ids,
+        facts,
+        peer_now(),
+        &mut env,
+    ))
 }
 
 /// What the settlement core's join returns to a node: the steps for one
@@ -120,30 +118,28 @@ fn link_machine(
 type LinkJoined = Joined<LinkProfile, UdpSlot, PeerInstant>;
 
 /// Run `f` with the capabilities a link's rekey machine is built with,
-/// lent from `caps` for a machine bound on `transport`, now. The epoch tag
-/// source is held for the whole call.
+/// lent from `caps` for a machine bound on `transport`, now. Each epoch tag
+/// is drawn from the process's source as it is needed.
 fn lent<R>(
     caps: &mut LinkCaps<'_>,
     transport: TransportId,
     f: impl FnOnce(&mut Caps<'_, '_, LinkProfile, PeerInstant>) -> R,
 ) -> R {
     let mut scratch = Vec::new();
-    with_tags(|tags| {
-        let mut env = Env {
-            indices: &mut *caps.indices,
-            transport,
-            tags,
-            workers: caps.workers,
-            jitter: &mut ThreadJitter,
-            local: caps.local,
-            scratch: &mut scratch,
-        };
-        f(&mut Caps {
-            params: caps.params,
-            me: caps.me,
-            now: peer_now(),
-            env: &mut env,
-        })
+    let mut env = Env {
+        indices: &mut *caps.indices,
+        transport,
+        tags: &mut GlobalTags,
+        workers: caps.workers,
+        jitter: &mut ThreadJitter,
+        local: caps.local,
+        scratch: &mut scratch,
+    };
+    f(&mut Caps {
+        params: caps.params,
+        me: caps.me,
+        now: peer_now(),
+        env: &mut env,
     })
 }
 
@@ -1252,7 +1248,7 @@ impl ActivePeer {
 
     /// Get the remote peer's startup epoch (from handshake).
     pub(crate) fn remote_epoch(&self) -> Option<[u8; 8]> {
-        self.rekey.as_ref()?.view().peer_epoch
+        self.rekey.as_ref()?.peer_epoch()
     }
 
     /// Update the remote peer's startup epoch after a successful in-place
@@ -2016,24 +2012,54 @@ impl ActivePeer {
         indices: &mut crate::utils::index::IndexAllocator,
         local: &fips_core::proto::rekey::NodeKeys,
         workers: bool,
+        scratch: &mut Vec<u8>,
     ) -> LinkOutputs {
         let transport = self.bound_transport();
         let Some(rekey) = self.rekey.as_mut() else {
             return LinkOutputs::new();
         };
-        let mut scratch = Vec::new();
-        with_tags(|tags| {
-            let mut env = Env {
-                indices,
-                transport,
-                tags,
-                workers,
-                jitter: &mut ThreadJitter,
-                local,
-                scratch: &mut scratch,
-            };
-            rekey.step(now, input, &mut env)
-        })
+        let mut env = Env {
+            indices,
+            transport,
+            tags: &mut GlobalTags,
+            workers,
+            jitter: &mut ThreadJitter,
+            local,
+            scratch,
+        };
+        rekey.step(now, input, &mut env)
+    }
+
+    /// Open the link frame `buf` (its header read into `hint`) through the
+    /// rekey machine at `now`, as [`Self::step_link`] steps it with
+    /// `Input::Frame`, lending the same capabilities; a frame under the
+    /// current session in steady state comes back as `Framed::Delivered`.
+    /// Empty outputs for a peer without a session.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_frame(
+        &mut self,
+        now: PeerInstant,
+        buf: &mut [u8],
+        hint: FrameHint,
+        indices: &mut crate::utils::index::IndexAllocator,
+        local: &fips_core::proto::rekey::NodeKeys,
+        workers: bool,
+        scratch: &mut Vec<u8>,
+    ) -> Framed<LinkProfile> {
+        let transport = self.bound_transport();
+        let Some(rekey) = self.rekey.as_mut() else {
+            return Framed::Outputs(LinkOutputs::new());
+        };
+        let mut env = Env {
+            indices,
+            transport,
+            tags: &mut GlobalTags,
+            workers,
+            jitter: &mut ThreadJitter,
+            local,
+            scratch,
+        };
+        rekey.step_frame(now, buf, hint, &mut env)
     }
 
     /// Test-only: start this node's own rekey at `now` as a trigger that has
@@ -2052,18 +2078,16 @@ impl ActivePeer {
             return LinkOutputs::new();
         };
         let mut scratch = Vec::new();
-        with_tags(|tags| {
-            let mut env = Env {
-                indices,
-                transport,
-                tags,
-                workers: false,
-                jitter: &mut ThreadJitter,
-                local,
-                scratch: &mut scratch,
-            };
-            rekey.start_now(now, &mut env)
-        })
+        let mut env = Env {
+            indices,
+            transport,
+            tags: &mut GlobalTags,
+            workers: false,
+            jitter: &mut ThreadJitter,
+            local,
+            scratch: &mut scratch,
+        };
+        rekey.start_now(now, &mut env)
     }
 
     /// Test-only: the index of this node's own rekey in flight, which a msg2

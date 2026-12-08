@@ -78,7 +78,7 @@ pub use epoch::{Ids, Purpose, RecvHome, Role, Slot};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use hooks::{code_idents, code_text, lost_items};
 pub use keys::{NodeKeys, NoiseKeys, RecvCopy, SendCopy};
-pub use lease::{EpochTag, IndexLease, IndexSource, TagSource, allocate, leaked};
+pub use lease::{EpochTag, IndexLease, IndexSource, TagSource, Tags, allocate, leaked};
 pub use machine::Rekey;
 pub use params::{
     Config, DEPLOYED_SESSION_FLOOR, Inert, MAX_AFTER, Params, ParamsError, msg1_span,
@@ -100,6 +100,24 @@ pub type Wire = Vec<u8>;
 
 /// The outputs of one call, executed by the shell front to back.
 pub type Outputs<P> = Vec<Output<P>>;
+
+/// What [`Rekey::step_frame`] returns for one frame.
+#[derive(Debug)]
+pub enum Framed<P: Profile> {
+    /// The frame authenticated under the current epoch in steady state
+    /// and its plaintext is in the frame's buffer at `range`: exactly what
+    /// [`Rekey::step`] returns as `[Output::Deliver { slot: Slot::Current,
+    /// tag, range }]`, without building the list.
+    Delivered {
+        /// The current epoch's tag.
+        tag: EpochTag,
+        /// Where the plaintext is in the frame's buffer.
+        range: core::ops::Range<usize>,
+    },
+    /// Every other case: the outputs [`Rekey::step`] returns for the
+    /// frame.
+    Outputs(Outputs<P>),
+}
 
 /// The facts FMP's eligibility rule needs about where a msg1 arrived, and
 /// whether the peering it would act on has been heard from.
@@ -395,7 +413,7 @@ pub struct Env<'e, P: Profile> {
     /// The transport the link uses now (FMP) or `()`.
     pub transport: P::Transport,
     /// The node-wide epoch tags.
-    pub tags: &'e mut TagSource,
+    pub tags: &'e mut dyn Tags,
     /// A decrypt-worker pool exists now.
     pub workers: bool,
     /// The jitter source.

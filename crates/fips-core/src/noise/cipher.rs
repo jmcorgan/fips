@@ -381,6 +381,46 @@ impl CipherState {
         open(self.cipher.as_ref(), counter, aad, ciphertext)
     }
 
+    /// Decrypt with an explicit counter and AAD into `out`, reusing its
+    /// allocation: what [`decrypt_with_counter_and_aad`] returns, written
+    /// into the caller's buffer instead of a new one.
+    ///
+    /// Makes every check `decrypt_with_counter_and_aad` makes, in the same
+    /// order and with the same errors: without a key the ciphertext is the
+    /// plaintext, a ciphertext shorter than the tag is `MessageTooShort`
+    /// and one over `MAX_MESSAGE_SIZE` is `MessageTooLarge`. On an error
+    /// `out`'s contents are unspecified.
+    ///
+    /// [`decrypt_with_counter_and_aad`]: Self::decrypt_with_counter_and_aad
+    pub fn decrypt_into(
+        &self,
+        ciphertext: &[u8],
+        counter: u64,
+        aad: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), NoiseError> {
+        if !self.has_key {
+            out.clear();
+            out.extend_from_slice(ciphertext);
+            return Ok(());
+        }
+
+        if ciphertext.len() < TAG_SIZE {
+            return Err(NoiseError::MessageTooShort {
+                expected: TAG_SIZE,
+                got: ciphertext.len(),
+            });
+        }
+        if ciphertext.len() > MAX_MESSAGE_SIZE {
+            return Err(NoiseError::MessageTooLarge {
+                size: ciphertext.len(),
+                max: MAX_MESSAGE_SIZE,
+            });
+        }
+
+        open_into(self.cipher.as_ref(), counter, aad, ciphertext, out)
+    }
+
     /// Reserve and return the next nonce, advancing the internal counter.
     fn advance_nonce(&mut self) -> Result<u64, NoiseError> {
         if self.nonce == u64::MAX {
@@ -462,6 +502,28 @@ pub fn open(
         .map_err(|_| NoiseError::DecryptionFailed)?;
     buf.truncate(plaintext_len);
     Ok(buf)
+}
+
+/// Decrypt `ciphertext` (with appended tag) with the given keyed AEAD,
+/// counter, and AAD into `out`, reusing its allocation: what [`open`]
+/// returns, written into the caller's buffer. `out` is cleared, filled with
+/// the ciphertext, opened in place and truncated to the plaintext. On an
+/// error its contents are unspecified.
+pub fn open_into(
+    cipher: Option<&AeadKey>,
+    counter: u64,
+    aad: &[u8],
+    ciphertext: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<(), NoiseError> {
+    let cipher = cipher.ok_or(NoiseError::DecryptionFailed)?;
+    out.clear();
+    out.extend_from_slice(ciphertext);
+    let plaintext_len = cipher
+        .open(&aead::nonce(counter), aad, out)
+        .map_err(|_| NoiseError::DecryptionFailed)?;
+    out.truncate(plaintext_len);
+    Ok(())
 }
 
 /// Move the value out of `slot`, leaving `None`, and clear the bytes the

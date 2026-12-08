@@ -347,9 +347,14 @@ impl End {
     /// node would beside the network: a cutover's shell resets and the
     /// release of retired indices. Returns the outputs.
     fn step(&mut self, input: fips_core::proto::rekey::Input<'_, LinkProfile>) -> LinkOutputs {
-        let out = self
-            .peer
-            .step_link(peer_now(), input, &mut self.alloc, &self.keys, false);
+        let out = self.peer.step_link(
+            peer_now(),
+            input,
+            &mut self.alloc,
+            &self.keys,
+            false,
+            &mut Vec::new(),
+        );
         self.carry(&out);
         out
     }

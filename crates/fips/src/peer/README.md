@@ -33,7 +33,9 @@ nothing here decides a handshake, a restart, a crossing or a removal.
   change asked for from its one function (`with_session` to start,
   `rebuild` to move, `stop` to close), and the peer's record behind its
   accessors. The frame path seals, opens and steps the machines per frame
-  here.
+  here: `step_link` takes any input, and `step_frame` opens one frame
+  through the machine's `step_frame`; both lend the caller's keys and
+  open buffer, and epoch tags through `GlobalTags`.
 - `data.rs`: `PeerData`, the peer's record, everything held about an
   authenticated peer but its identity and its two machines, reachable only
   from `active.rs`. `settle` applies the transition table's cell

@@ -31,7 +31,8 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
 3. `handle_encrypted_frame` (`encrypted.rs`) opens a frame under the one
    session its receiver index names: in a decrypt worker
    (`../decrypt_worker.rs`) when one holds the session, else through the
-   link's rekey machine. An index that names a pending redial is tried
+   link's rekey machine (`link_frame`, whose steady-state delivery skips
+   the output join). An index that names a pending redial is tried
    under the redial's session first (`../handlers/redial.rs`). Both paths
    meet in `account_authentic`: path accounting and the one-path roaming
    rule, link counters, MMP and spin bit for current-session frames only

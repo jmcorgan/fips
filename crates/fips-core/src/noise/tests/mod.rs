@@ -1256,3 +1256,125 @@ fn an_invalid_point_msg2_runs_no_dh() {
         "a msg2 with an invalid ephemeral must be refused before any DH"
     );
 }
+
+/// The ciphertexts the buffer-reusing opens are checked on, each with the
+/// counter and AAD it is opened under: genuine, forged (a flipped tag
+/// byte), under the wrong AAD, shorter than a tag, and over
+/// `MAX_MESSAGE_SIZE`.
+fn open_cases(sender: &mut CipherState, receiver: &CipherState) -> Vec<(Vec<u8>, u64, Vec<u8>)> {
+    let genuine = sender.encrypt_with_aad(b"a frame body", b"hdr").unwrap();
+    let mut forged = genuine.clone();
+    let last = forged.len() - 1;
+    forged[last] ^= 1;
+    let big = vec![9u8; MAX_MESSAGE_SIZE - TAG_SIZE + 1];
+    let oversize = seal(receiver.cipher_clone().as_ref(), 7, b"hdr", &big).unwrap();
+    vec![
+        (genuine.clone(), 0, b"hdr".to_vec()),
+        (forged, 0, b"hdr".to_vec()),
+        (genuine, 0, b"other".to_vec()),
+        (vec![1u8; TAG_SIZE - 1], 1, b"hdr".to_vec()),
+        (oversize, 7, b"hdr".to_vec()),
+    ]
+}
+
+/// `decrypt_into` returns what `decrypt_with_counter_and_aad` returns,
+/// error for error, and on success leaves exactly the plaintext in a buffer
+/// that held other bytes before; a keyless state gives back the ciphertext.
+#[test]
+fn decrypt_into_agrees_with_decrypt_with_counter_and_aad_for_genuine_forged_short_large_and_keyless_input()
+ {
+    let key = [3u8; 32];
+    let mut sender = CipherState::new(key);
+    let receiver = CipherState::new(key);
+    let keyless = CipherState::empty();
+    for (ct, counter, aad) in open_cases(&mut sender, &receiver) {
+        for state in [&receiver, &keyless] {
+            let expected = state.decrypt_with_counter_and_aad(&ct, counter, &aad);
+            let mut out = vec![0xEE; 40];
+            let got = state.decrypt_into(&ct, counter, &aad, &mut out);
+            match expected {
+                Ok(plain) => {
+                    assert!(got.is_ok(), "both open: {got:?}");
+                    assert_eq!(out, plain, "the same plaintext");
+                }
+                Err(e) => assert_eq!(
+                    format!("{:?}", got.expect_err("both refuse")),
+                    format!("{e:?}"),
+                    "the same error"
+                ),
+            }
+        }
+    }
+}
+
+/// The free `open_into` opens what `open` opens and refuses what it
+/// refuses, without a key included.
+#[test]
+fn open_into_agrees_with_open_for_genuine_forged_and_keyless_input() {
+    let key = [4u8; 32];
+    let mut sender = CipherState::new(key);
+    let receiver = CipherState::new(key);
+    let cipher = receiver.cipher_clone();
+    for (ct, counter, aad) in open_cases(&mut sender, &receiver) {
+        for c in [cipher.as_ref(), None] {
+            let expected = super::cipher::open(c, counter, &aad, &ct);
+            let mut out = vec![0xEE; 40];
+            let got = super::cipher::open_into(c, counter, &aad, &ct, &mut out);
+            match expected {
+                Ok(plain) => {
+                    assert!(got.is_ok(), "both open: {got:?}");
+                    assert_eq!(out, plain);
+                }
+                Err(e) => assert_eq!(
+                    format!("{:?}", got.expect_err("both refuse")),
+                    format!("{e:?}")
+                ),
+            }
+        }
+    }
+}
+
+/// `NoiseSession::open_into` opens what `open_unmarked` opens, refuses
+/// what it refuses, and like it leaves the replay window unmarked.
+#[test]
+fn session_open_into_agrees_with_open_unmarked_and_leaves_the_window_unmarked() {
+    let keypair1 = generate_keypair();
+    let keypair2 = generate_keypair();
+    let mut init = HandshakeState::new_initiator(keypair1, keypair2.public_key());
+    init.set_local_epoch(generate_epoch());
+    let mut resp = HandshakeState::new_responder(keypair2);
+    resp.set_local_epoch(generate_epoch());
+    let msg1 = init.write_message_1().unwrap();
+    resp.read_message_1(&msg1).unwrap();
+    let msg2 = resp.write_message_2().unwrap();
+    init.read_message_2(&msg2).unwrap();
+    let mut sender = init.into_session().unwrap();
+    let receiver = resp.into_session().unwrap();
+
+    let genuine = sender.encrypt_with_aad(b"session body", b"hdr").unwrap();
+    let mut forged = genuine.clone();
+    forged[0] ^= 1;
+    for (ct, aad) in [
+        (&genuine, &b"hdr"[..]),
+        (&forged, &b"hdr"[..]),
+        (&genuine, &b"bad"[..]),
+    ] {
+        let expected = receiver.open_unmarked(ct, 0, aad);
+        let mut out = vec![0xEE; 40];
+        let got = receiver.open_into(ct, 0, aad, &mut out);
+        match expected {
+            Ok(plain) => {
+                assert!(got.is_ok(), "both open: {got:?}");
+                assert_eq!(out, plain);
+            }
+            Err(e) => assert_eq!(
+                format!("{:?}", got.expect_err("both refuse")),
+                format!("{e:?}")
+            ),
+        }
+    }
+    assert!(
+        receiver.check_replay(0).is_ok(),
+        "neither open marked the counter"
+    );
+}

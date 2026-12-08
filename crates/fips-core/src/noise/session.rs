@@ -190,6 +190,21 @@ impl NoiseSession {
             .decrypt_with_counter_and_aad(ciphertext, counter, aad)
     }
 
+    /// Authenticate and decrypt with an explicit counter and AAD into
+    /// `out`, reusing its allocation and leaving the replay window as it
+    /// is: what [`open_unmarked`](Self::open_unmarked) returns, written
+    /// into the caller's buffer. On an error `out`'s contents are
+    /// unspecified.
+    pub fn open_into(
+        &self,
+        ciphertext: &[u8],
+        counter: u64,
+        aad: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), NoiseError> {
+        self.recv_cipher.decrypt_into(ciphertext, counter, aad, out)
+    }
+
     /// Get the highest received counter.
     #[inline]
     pub fn highest_received_counter(&self) -> u64 {

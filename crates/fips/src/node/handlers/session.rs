@@ -52,7 +52,7 @@ use crate::transport::TransportHandle;
 use fips_core::identity::NodeAddr;
 use fips_core::node::rate_limit::Msg1Class;
 use fips_core::noise::{XK_HANDSHAKE_MSG1_SIZE, XK_HANDSHAKE_MSG2_SIZE, XK_HANDSHAKE_MSG3_SIZE};
-use fips_core::proto::rekey::{EpochTag, NodeKeys, Output, Params, Reason, Role};
+use fips_core::proto::rekey::{EpochTag, Framed, NodeKeys, Output, Params, Reason, Role};
 use fips_core::time::Clock as _;
 use secp256k1::PublicKey;
 use tracing::{debug, info, trace, warn};
@@ -668,53 +668,73 @@ impl Node {
         // authenticates the frame.
         let received_k_bit = header.flags & FSP_FLAG_K != 0;
 
-        let mut entry = match self.sessions.remove(src_addr) {
-            Some(e) => e,
-            None => return,
-        };
-
         let now = Self::session_now();
-        let local = self.session_node_keys();
+        // The entry is stepped where it lies in the table: it is large, and
+        // moving it out and back cost two copies of it and two lookups.
+        let Some(entry) = self.sessions.get_mut(src_addr) else {
+            return;
+        };
 
         // The session's rekey machine tries every key it holds on the
         // unmodified frame, runs the row of the epoch that authenticated it
         // (a frame under the pending epoch is the cutover; one under the
         // current epoch is the peer heard there; one under the previous
         // epoch counts for nothing but itself), and writes the plaintext
-        // into the frame's own buffer for delivery.
+        // into the frame's own buffer for delivery. A frame under the
+        // current epoch in steady state comes back as its delivery alone,
+        // with no outputs to carry out. The node's cached keys and open
+        // buffer are lent, so the frame copies no keypair and the open
+        // reuses its allocation.
         let mut frame = payload.to_vec();
-        let out = entry.step_frame(
+        let framed = entry.step_frame(
             &mut frame,
             ciphertext_offset,
             header.counter,
             received_k_bit,
             now,
-            &local,
+            &self.context.keys,
+            &mut self.open_buf,
         );
         let mut delivered = None;
         let mut unreadable = false;
-        let mut rest_out = Vec::with_capacity(out.len());
-        for output in out {
-            match output {
-                Output::Deliver { range, tag, .. } => delivered = Some((range, tag)),
-                Output::Reject(reason @ (Reason::FrameUnauthenticated | Reason::Replay)) => {
-                    // A replay is a copy of a frame that was readable once.
-                    unreadable = matches!(reason, Reason::FrameUnauthenticated);
-                    // Every held epoch refused it — a genuine drop. The
-                    // upper layer retransmits.
-                    debug!(
-                        src = %self.peer_display_name(src_addr),
-                        counter = header.counter,
-                        ?reason,
-                        "Session AEAD decryption failed (all epochs)"
-                    );
-                }
-                other => rest_out.push(other),
+        let rest_out = match framed {
+            Framed::Delivered { range, tag } => {
+                delivered = Some((range, tag));
+                None
             }
-        }
+            Framed::Outputs(out) => {
+                let mut rest_out = Vec::with_capacity(out.len());
+                for output in out {
+                    match output {
+                        Output::Deliver { range, tag, .. } => delivered = Some((range, tag)),
+                        Output::Reject(
+                            reason @ (Reason::FrameUnauthenticated | Reason::Replay),
+                        ) => {
+                            // A replay is a copy of a frame that was readable
+                            // once.
+                            unreadable = matches!(reason, Reason::FrameUnauthenticated);
+                            // Every held epoch refused it — a genuine drop.
+                            // The upper layer retransmits.
+                            // Named as when the entry was out of the
+                            // table during the step: without the session
+                            // table's key.
+                            debug!(
+                                src = %self.display_name(src_addr, false),
+                                counter = header.counter,
+                                ?reason,
+                                "Session AEAD decryption failed (all epochs)"
+                            );
+                        }
+                        other => rest_out.push(other),
+                    }
+                }
+                Some(rest_out)
+            }
+        };
 
-        self.sessions.insert(*src_addr, entry);
-        self.run_session_outputs(src_addr, rest_out, false).await;
+        if let Some(rest_out) = rest_out {
+            self.run_session_outputs(src_addr, rest_out, false).await;
+        }
         if delivered.is_some() {
             self.note_session(src_addr, link_peer, true);
         } else if unreadable {
@@ -853,11 +873,11 @@ impl Node {
                         // Established entry holds the key its handshake
                         // attested. Nothing has to invert the node address.
                         let payload = service_payload.to_vec();
-                        // The entry was removed for the trial-decrypt cascade
-                        // and re-inserted above, and this arm is reached only
-                        // for an Established session, so the lookup finds one.
-                        // It is written as a lookup rather than an unwrap
-                        // because a future path that skipped the re-insert
+                        // The entry was stepped where it lies in the table
+                        // above, and this arm is reached only for an
+                        // Established session, so the lookup finds one. It is
+                        // written as a lookup rather than an unwrap because a
+                        // future path that removed the entry before this point
                         // would otherwise panic on a peer's datagram. Skipping
                         // is scoped to the native dispatch alone: the idle
                         // timer and the pending-outbound flush at the end of

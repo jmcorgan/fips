@@ -18,6 +18,7 @@ mod next;
 pub(crate) mod oracles;
 mod regress;
 mod sim;
+mod steady;
 pub(crate) mod stub;
 mod survivors;
 

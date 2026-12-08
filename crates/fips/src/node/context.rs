@@ -12,8 +12,16 @@
 //! [`Node::replace_context`](super::Node::replace_context). Readers reach the
 //! fields through the `Node` accessors (`config()`, `identity()`,
 //! `startup_epoch()`, `is_leaf_only()`, `max_*()`, `uptime()`).
+//!
+//! It also caches `keys`, the static keypair and startup epoch as the rekey
+//! machines take them, derived from `identity` and `startup_epoch`, so the
+//! receive paths lend a reference instead of copying the keypair for every
+//! frame. [`NodeContext::new`] builds it, and `replace_context` rebuilds it
+//! after every change, so it always names the identity and epoch beside it.
 
 use std::sync::Arc;
+
+use fips_core::proto::rekey::NodeKeys;
 
 use crate::{Config, Identity};
 
@@ -44,6 +52,11 @@ pub(crate) struct NodeContext {
 
     /// Maximum links (0 = unlimited).
     pub max_links: usize,
+
+    /// The static keypair and startup epoch as the rekey machines take
+    /// them: derived from `identity` and `startup_epoch` by
+    /// [`NodeContext::rekeyed`], never set on its own.
+    pub keys: Arc<NodeKeys>,
 }
 
 impl NodeContext {
@@ -59,6 +72,7 @@ impl NodeContext {
         max_peers: usize,
         max_links: usize,
     ) -> Self {
+        let keys = Arc::new(NodeKeys::new(identity.keypair(), startup_epoch));
         Self {
             config,
             identity,
@@ -68,6 +82,13 @@ impl NodeContext {
             max_connections,
             max_peers,
             max_links,
+            keys,
         }
+    }
+
+    /// Rebuild `keys` from `identity` and `startup_epoch`, after either may
+    /// have changed.
+    pub fn rekeyed(&mut self) {
+        self.keys = Arc::new(NodeKeys::new(self.identity.keypair(), self.startup_epoch));
     }
 }

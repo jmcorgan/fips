@@ -66,7 +66,11 @@ here bind to the host clock.
   `BoundLog`.
 - `context.rs`: `NodeContext`, the effectively immutable fields
   (configuration, identity, startup epoch, limits) behind one `Arc`. It is
-  their only store; a change builds a new context and swaps the `Arc`.
+  their only store; a change builds a new context and swaps the `Arc`. It
+  also caches `keys`, the keypair and startup epoch as the rekey machines
+  take them, which `replace_context` rebuilds after every change; the
+  frame paths lend it instead of copying the keypair per frame, and
+  `rekey_parity.rs` shows a changed epoch reaching a link rekey msg1.
 - `acl.rs`: peer access control from `peers.allow` and `peers.deny`, keyed
   by npub or alias, evaluated in TCP Wrappers order (allow first, then
   deny, else allow), with the reloader the tick calls.

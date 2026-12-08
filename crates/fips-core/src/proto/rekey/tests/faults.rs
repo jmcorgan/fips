@@ -24,6 +24,7 @@ const FSP: &str = "proto::rekey::tests::fsp::";
 const FMP: &str = "proto::rekey::tests::fmp::";
 const NEXT: &str = "proto::rekey::tests::next::";
 const SIM: &str = "proto::rekey::tests::sim::";
+const STEADY: &str = "proto::rekey::tests::steady::";
 const EXPLORE: &str = "proto::rekey::tests::explore::";
 const REGRESS: &str = "proto::rekey::tests::regress::";
 const LINK: &str = "proto::rekey::tests::legacy::fmp::";
@@ -629,6 +630,47 @@ const ROWS: &[Row] = &[
     (
         &[Fault::GlobalJitter],
         &[(SIM, "simulator_replay_from_a_seed_is_byte_identical")],
+    ),
+    (
+        // The twins diverge at an epoch's first frame, which the switch
+        // answers without the heard row; the existing first-handshake test
+        // runs on the step_frame route and loses its msg3 confirmation.
+        &[Fault::SteadyAlways],
+        &[
+            (
+                STEADY,
+                "first_frames_after_a_first_handshake_match_step_and_step_frame",
+            ),
+            (
+                STEADY,
+                "frames_around_a_session_cutover_by_proof_or_frame_match_step_and_step_frame",
+            ),
+            (
+                STEADY,
+                "frames_around_a_link_cutover_match_step_and_step_frame",
+            ),
+            (
+                STEADY,
+                "frames_around_an_assumed_cutover_match_step_and_step_frame",
+            ),
+            (
+                FSP,
+                "first_handshake_installs_at_both_ends_and_the_first_frame_confirms_the_retained_msg3",
+            ),
+        ],
+    ),
+    (
+        &[Fault::SteadySkipsMark],
+        &[
+            (
+                STEADY,
+                "a_steady_frame_replayed_after_steady_delivery_is_refused_by_both_routes",
+            ),
+            (
+                STEADY,
+                "simulator_runs_are_identical_whether_frames_take_step_or_step_frame",
+            ),
+        ],
     ),
     (
         &[Fault::CapIgnored],

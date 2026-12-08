@@ -66,7 +66,7 @@ use alloc::vec::Vec;
 
 use super::oracles::{self, Before, Owed, Seen};
 use super::stub::{
-    DATA, Ev, Hs, Kid, Local, Mid, Msg, Node, Stub, bytes, frame, hint, kid, ordered,
+    DATA, Ev, FrameRoute, Hs, Kid, Local, Mid, Msg, Node, Stub, bytes, frame, hint, kid, ordered,
     pair_jittered, worker_open,
 };
 use crate::proto::rekey::{
@@ -441,6 +441,21 @@ pub(crate) struct World<P: Stub> {
     last_at: [u64; 2],
     /// The scripted rules that have withheld their one datagram.
     held: Vec<usize>,
+    /// When on, a hash chain of both machines' states after every event,
+    /// so two runs can be shown to pass through the same states.
+    pub(crate) trail: Option<u64>,
+}
+
+/// A `fmt::Write` that feeds a hasher.
+struct Feed(std::hash::DefaultHasher);
+
+impl core::fmt::Write for Feed {
+    /// Feed the string's bytes to the hasher.
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        use core::hash::Hasher as _;
+        self.0.write(s.as_bytes());
+        Ok(())
+    }
 }
 
 impl<P: Stub> World<P> {
@@ -528,6 +543,7 @@ impl<P: Stub> World<P> {
             first: [None, None],
             last_at: [0, 0],
             held: Vec::new(),
+            trail: None,
         }
     }
 
@@ -1171,6 +1187,7 @@ impl<P: Stub> World<P> {
 
     /// The per-step oracles at node `x`.
     fn check(&mut self, x: usize, polled: bool) {
+        self.retrace();
         let now = self.now;
         let Some(m) = &self.n[x].m else {
             return;
@@ -1212,6 +1229,24 @@ impl<P: Stub> World<P> {
         for e in errs {
             self.fail(e);
         }
+    }
+
+    /// Extend the state trail, when it is on, with both machines' states.
+    fn retrace(&mut self) {
+        use core::fmt::Write as _;
+        use core::hash::Hasher as _;
+        let Some(prev) = self.trail else {
+            return;
+        };
+        let mut h = Feed(std::hash::DefaultHasher::new());
+        h.0.write_u64(prev);
+        for n in &self.n {
+            let _ = match &n.m {
+                Some(m) => m.state(&mut h),
+                None => h.write_str("none"),
+            };
+        }
+        self.trail = Some(h.0.finish());
     }
 
     /// O2 at receiver `x` as frames arrive: with a zero bound, any data
@@ -1283,14 +1318,6 @@ impl<P: Stub> World<P> {
     pub(crate) fn key(&self) -> u64 {
         use core::fmt::Write as _;
         use core::hash::Hasher as _;
-        /// A `fmt::Write` that feeds a hasher.
-        struct Feed(std::hash::DefaultHasher);
-        impl core::fmt::Write for Feed {
-            fn write_str(&mut self, s: &str) -> core::fmt::Result {
-                self.0.write(s.as_bytes());
-                Ok(())
-            }
-        }
         let mut fl: Vec<(usize, &Msg, Origin, u8)> = self
             .flight
             .iter()
@@ -1621,6 +1648,38 @@ pub(crate) fn run<P: Stub>(
     bound: Option<u64>,
     script: Option<BTreeMap<(u64, u64), u64>>,
 ) -> Report {
+    run_routed::<P>(seed, cfg, opening, bound, script, None).0
+}
+
+/// What a routed run adds to its report: the state trail and the frames
+/// `step_frame` answered through its steady branch, both nodes together.
+pub(crate) type Routed = Option<(u64, u64)>;
+
+/// Mark `w`'s nodes to feed frames through `route` and start its state
+/// trail, when `route` is given.
+fn route_world<P: Stub>(w: &mut World<P>, route: Option<FrameRoute>) {
+    if let Some(r) = route {
+        w.n[0].route = r;
+        w.n[1].route = r;
+        w.trail = Some(0);
+    }
+}
+
+/// What `w` adds to a routed run's report.
+fn routed_of<P: Stub>(w: &World<P>) -> Routed {
+    w.trail.map(|t| (t, w.n[0].steady + w.n[1].steady))
+}
+
+/// As [`run`], with both nodes feeding frames through `route` and the
+/// state trail on when `route` is given.
+pub(crate) fn run_routed<P: Stub>(
+    seed: u64,
+    cfg: Cfg,
+    opening: bool,
+    bound: Option<u64>,
+    script: Option<BTreeMap<(u64, u64), u64>>,
+    route: Option<FrameRoute>,
+) -> (Report, Routed) {
     let params = params::<P>();
     let swap = SplitMix64::mix(seed, &[0xab]) % 2 == 1;
     let jitter = Some(SplitMix64::mix(seed, &[0xcd]));
@@ -1628,6 +1687,7 @@ pub(crate) fn run<P: Stub>(
     let workers = cfg.workers;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut w = world::<P>(params, opening, swap, jitter);
+        route_world(&mut w, route);
         w.n[0].workers = workers;
         w.n[1].workers = workers;
         let mut chan = Chan::new(seed, cfg);
@@ -1657,12 +1717,16 @@ pub(crate) fn run<P: Stub>(
             }
         }
         let fired = w.chan.as_ref().map(|c| c.fired.clone()).unwrap_or_default();
-        Report {
-            failure: w.failure.take(),
-            log: core::mem::take(&mut w.log),
-            track: core::mem::take(&mut w.t),
-            fired,
-        }
+        let routed = routed_of(&w);
+        (
+            Report {
+                failure: w.failure.take(),
+                log: core::mem::take(&mut w.log),
+                track: core::mem::take(&mut w.t),
+                fired,
+            },
+            routed,
+        )
     }));
     result.unwrap_or_else(|e| {
         let msg = e
@@ -1670,12 +1734,15 @@ pub(crate) fn run<P: Stub>(
             .cloned()
             .or_else(|| e.downcast_ref::<&str>().map(|s| String::from(*s)))
             .unwrap_or_default();
-        Report {
-            failure: Some(format!("panic: {msg}")),
-            log: Vec::new(),
-            track: Track::default(),
-            fired: BTreeMap::new(),
-        }
+        (
+            Report {
+                failure: Some(format!("panic: {msg}")),
+                log: Vec::new(),
+                track: Track::default(),
+                fired: BTreeMap::new(),
+            },
+            None,
+        )
     })
 }
 
@@ -1796,6 +1863,18 @@ pub(crate) fn replay<P: Stub>(seed: u64, opening: bool) -> Report {
 
 /// A clean run of `P` lasting about ten minutes, with data gaps `gap`.
 fn clean_run<P: Stub>(seed: u64, gap: [u64; 2], jitter: bool, opening: bool) -> Report {
+    clean_routed::<P>(seed, gap, jitter, opening, None).0
+}
+
+/// As [`clean_run`], with both nodes feeding frames through `route` and
+/// the state trail on when `route` is given.
+pub(crate) fn clean_routed<P: Stub>(
+    seed: u64,
+    gap: [u64; 2],
+    jitter: bool,
+    opening: bool,
+    route: Option<FrameRoute>,
+) -> (Report, Routed) {
     let mut cfg = Cfg::clean();
     cfg.gap = gap;
     cfg.fault_end = 600_000;
@@ -1803,6 +1882,7 @@ fn clean_run<P: Stub>(seed: u64, gap: [u64; 2], jitter: bool, opening: bool) -> 
     let swap = seed % 2 == 1;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut w = world::<P>(params, opening, swap, jitter.then_some(seed));
+        route_world(&mut w, route);
         w.chan = Some(Chan::new(seed, cfg));
         w.bound = Some(0);
         run_until(&mut w, 600_000);
@@ -1816,18 +1896,27 @@ fn clean_run<P: Stub>(seed: u64, gap: [u64; 2], jitter: bool, opening: bool) -> 
                 w.fail(e);
             }
         }
-        Report {
-            failure: w.failure.take(),
-            log: core::mem::take(&mut w.log),
-            track: core::mem::take(&mut w.t),
-            fired: BTreeMap::new(),
-        }
+        let routed = routed_of(&w);
+        (
+            Report {
+                failure: w.failure.take(),
+                log: core::mem::take(&mut w.log),
+                track: core::mem::take(&mut w.t),
+                fired: BTreeMap::new(),
+            },
+            routed,
+        )
     }));
-    result.unwrap_or_else(|_| Report {
-        failure: Some(String::from("panic")),
-        log: Vec::new(),
-        track: Track::default(),
-        fired: BTreeMap::new(),
+    result.unwrap_or_else(|_| {
+        (
+            Report {
+                failure: Some(String::from("panic")),
+                log: Vec::new(),
+                track: Track::default(),
+                fired: BTreeMap::new(),
+            },
+            None,
+        )
     })
 }
 

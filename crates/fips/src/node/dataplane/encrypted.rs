@@ -3,6 +3,7 @@
 use crate::node::Node;
 use crate::node::diag::{KeyView, OrNone, Trial};
 use crate::node::handlers::path_intake::Feed;
+use crate::node::handlers::rekey::LinkReport;
 use crate::node::reject::DataplaneReject;
 use crate::node::settle::exec::Run;
 use crate::node::settle::table::Transition;
@@ -15,7 +16,7 @@ use crate::transport::ReceivedPacket;
 use fips_core::noise::{NoiseError, TAG_SIZE};
 use fips_core::proto::path::Roam;
 use fips_core::proto::path::{Charge, Input as PathInput};
-use fips_core::proto::rekey::{FrameHint, Input, Reason, Slot};
+use fips_core::proto::rekey::{FrameHint, Framed, Input, Reason, Slot};
 use fips_core::transport::{TransportAddr, TransportId};
 use std::time::Instant;
 use tracing::{debug, trace, warn};
@@ -231,14 +232,19 @@ impl Node {
             header.receiver_idx,
         );
         let hint = frame_hint(&header, received_k_bit);
-        let input = Input::Frame {
-            buf: &mut packet.data,
-            hint,
-        };
-        let Some(out) = self.step_link(&node_addr, input) else {
+        let Some(framed) = self.link_frame(&node_addr, &mut packet.data, hint) else {
             return;
         };
-        let report = self.run_link_step(&node_addr, out).await;
+        // A frame under the current session in steady state is its delivery
+        // alone; anything else goes through the outputs as the machine
+        // returned them.
+        let report = match framed {
+            Framed::Delivered { range, .. } => LinkReport {
+                delivered: Some((Slot::Current, range)),
+                ..LinkReport::default()
+            },
+            Framed::Outputs(out) => self.run_link_step(&node_addr, out).await,
+        };
         if report.removed {
             return;
         }
@@ -649,17 +655,23 @@ impl Node {
         // replaced it, and counting the frame would mark that phantom heard
         // and move it to the genuine peer's address. The inline path cannot
         // decrypt such a frame at all, so it is dropped here too.
-        let (current, previous) = self
+        // One lookup reads both slots and the tag of the one the frame
+        // names, which the step below takes.
+        let (current, previous, tag) = self
             .peers
             .get(&fallback.source_node_addr)
             .map(|p| {
                 let receiver = Some(fallback.receiver_idx);
-                (
-                    p.our_index().map(|i| i.as_u32()) == receiver,
-                    p.previous_our_index().map(|i| i.as_u32()) == receiver,
-                )
+                let current = p.our_index().map(|i| i.as_u32()) == receiver;
+                let previous = p.previous_our_index().map(|i| i.as_u32()) == receiver;
+                let held = if current {
+                    Slot::Current
+                } else {
+                    Slot::Previous
+                };
+                (current, previous, p.epoch_tag(held))
             })
-            .unwrap_or((false, false));
+            .unwrap_or((false, false, None));
         if !current && !previous {
             debug!(
                 peer = %self.peer_display_name(&fallback.source_node_addr),
@@ -673,15 +685,6 @@ impl Node {
         // The link's rekey machine hears of the frame too: its key-epoch
         // bit is the one the peer was last seen sending, and a frame under
         // the current session shows the peer moved to it.
-        let held = if current {
-            Slot::Current
-        } else {
-            Slot::Previous
-        };
-        let tag = self
-            .peers
-            .get(&fallback.source_node_addr)
-            .and_then(|p| p.epoch_tag(held));
         if let Some(tag) = tag {
             let input = Input::WorkerFrame {
                 tag,
