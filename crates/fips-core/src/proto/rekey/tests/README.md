@@ -162,10 +162,10 @@ oracles.
   compiles it reads from the test binary's own list, and every test a row
   names, the explorers included, must be compiled, so a misspelled or
   renamed name fails it.
-- `candidates.rs`, `ladder.rs`, `lease.rs`, `params.rs`, `reason.rs`,
-  `record.rs`, `resolve.rs`: tests of one module's private items, each
-  attached from that module with `#[path]`, so their names are
-  `proto::rekey::<module>::tests::...`.
+- `candidates.rs`, `ladder.rs`, `lease.rs`, `params.rs`, `proof.rs`,
+  `reason.rs`, `record.rs`, `resolve.rs`: tests of one module's private
+  items, each attached from that module with `#[path]`, so their names
+  are `proto::rekey::<module>::tests::...`.
 
 ## Conventions
 

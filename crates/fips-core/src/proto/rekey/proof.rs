@@ -54,12 +54,52 @@ impl Bond {
         }
     }
 
-    /// The peer's node address.
+    /// The peer's node address. For a key this hashes it on every call;
+    /// the machine reads the address [`PeerBond`] derived once instead.
     pub fn addr(&self) -> NodeAddr {
         match self {
             Self::Key(key) => key.addr(),
             Self::Claimed(addr) => *addr,
         }
+    }
+}
+
+/// The [`Bond`] a machine holds, with the peer's node address derived once
+/// when it is made. The machine reads the address on every frame (the
+/// tie-break that decides which candidates outlive a heard epoch), and
+/// deriving it from a key is a SHA-256.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct PeerBond {
+    bond: Bond,
+    addr: NodeAddr,
+}
+
+impl PeerBond {
+    /// Hold `bond`, deriving its address now.
+    pub(super) fn new(bond: Bond) -> Self {
+        Self {
+            addr: bond.addr(),
+            bond,
+        }
+    }
+
+    /// The bond.
+    pub(super) fn bond(&self) -> Bond {
+        self.bond
+    }
+
+    /// The peer's node address: what [`Bond::addr`] returns, without the
+    /// hash.
+    pub(super) fn addr(&self) -> NodeAddr {
+        self.addr
+    }
+}
+
+impl fmt::Debug for PeerBond {
+    /// The bond alone, as [`Bond`] renders it: the address follows from it,
+    /// and the machine's state digests stay as they were.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.bond, f)
     }
 }
 
@@ -278,3 +318,7 @@ impl Evidence {
         self.kind == EvidenceKind::Frame
     }
 }
+
+#[cfg(test)]
+#[path = "tests/proof.rs"]
+mod tests;

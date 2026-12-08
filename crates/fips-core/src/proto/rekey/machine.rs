@@ -21,8 +21,8 @@ use super::profile::{
     Select, SessionKeys,
 };
 use super::proof::{
-    Authentic, Bond, Bonded, Evidence, EvidenceKind, FinalProof, FrameProof, PeerKey, Replayable,
-    ReplyProof,
+    Authentic, Bond, Bonded, Evidence, EvidenceKind, FinalProof, FrameProof, PeerBond, PeerKey,
+    Replayable, ReplyProof,
 };
 use super::reason::{Abandon, Close, Reason, Teardown};
 use super::record::{Digest, HeldAnswer, Record};
@@ -116,7 +116,7 @@ impl<I> Memory<I> {
 /// [`Rekey::close`].
 pub struct Rekey<P: Profile, C: Clock> {
     pub(super) params: Params,
-    pub(super) bond: Bond,
+    pub(super) bond: PeerBond,
     me: NodeAddr,
     /// The current epoch; `None` while the first handshake is open.
     pub(super) cur: Option<Epoch<P, C::Instant>>,
@@ -363,7 +363,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let _ = now;
         let mut machine = Self {
             params,
-            bond,
+            bond: PeerBond::new(bond),
             me,
             cur: None,
             drain: None,
@@ -430,7 +430,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     fn opening(params: Params, bond: Bond, me: NodeAddr, now: C::Instant) -> Self {
         Self {
             params,
-            bond,
+            bond: PeerBond::new(bond),
             me,
             cur: None,
             drain: None,
@@ -632,7 +632,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         }
     }
 
-    /// The peer's node address.
+    /// The peer's node address, derived when the bond was made.
     fn peer(&self) -> NodeAddr {
         self.bond.addr()
     }
@@ -747,7 +747,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let bond = if fault!(BondAfterEpoch) {
             Bond::Key(read.done.remote)
         } else {
-            self.bond
+            self.bond.bond()
         };
         match bond.check(read.done) {
             Ok(done) => Change::Reply {
@@ -853,7 +853,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         };
         let seq = cand.seq;
         let bound = cand.bound;
-        let done = match self.bond.check(done) {
+        let done = match self.bond.bond().check(done) {
             Ok(done) => done,
             Err(_) => {
                 return Change::Drop {
@@ -907,7 +907,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         if self.mem.peer_epoch != Some(m.epoch()) {
             return Change::Reject(Reason::EpochChanged);
         }
-        if self.bond != Bond::Key(m.remote()) {
+        if self.bond.bond() != Bond::Key(m.remote()) {
             return Change::Reject(Reason::KeyMismatch);
         }
         let cfg = &self.params.cfg;
@@ -1061,7 +1061,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             };
         }
         let Leg { done, lease } = leg;
-        let done = match self.bond.check(done) {
+        let done = match self.bond.bond().check(done) {
             Ok(done) => done,
             Err(done) => {
                 return Change::Release {
@@ -1170,7 +1170,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 Change::Reject(Reason::AttemptInFlight)
             }
             Cycle::Idle => {
-                let ok = match self.bond {
+                let ok = match self.bond.bond() {
                     Bond::Key(key) => key == peer,
                     Bond::Claimed(addr) => peer.addr() == addr,
                 };
@@ -1302,7 +1302,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 }
             }
             Change::Open(peer) => {
-                self.bond = Bond::Key(peer);
+                self.bond = PeerBond::new(Bond::Key(peer));
                 self.start(now, env, out);
             }
             Change::DataSent => self.mem.sent_data = true,
@@ -1343,7 +1343,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
 
     /// Start an own attempt.
     pub(super) fn start(&mut self, now: C::Instant, env: &mut Env<'_, P>, out: &mut Outputs<P>) {
-        let Bond::Key(peer) = self.bond else {
+        let Bond::Key(peer) = self.bond.bond() else {
             return;
         };
         let lease = if P::INDEXED {
@@ -1450,7 +1450,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let answered = m
             .answer(env.local, ours)
             .ok()
-            .and_then(|(done, msg2)| self.bond.check(done).ok().map(|d| (d, msg2)));
+            .and_then(|(done, msg2)| self.bond.bond().check(done).ok().map(|d| (d, msg2)));
         let Some((done, msg2)) = answered else {
             if let Some(lease) = lease {
                 out.push(Output::Release(lease));
@@ -1817,7 +1817,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             self.mem.damp = Some(later(now, self.params.cfg.dampening));
         }
         self.mem.peer_epoch = Some(done.epoch());
-        self.bond = Bond::Key(done.remote());
+        self.bond = PeerBond::new(Bond::Key(done.remote()));
         let tag = env.tags.draw();
         let ids = Ids::unindexed(env.transport);
         let Some(cur_k) = self.cur.as_ref().map(|c| c.k) else {
@@ -2909,10 +2909,10 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 ext: &ep.ext,
             }
         }
-        let identity = match (&self.cur, self.bond) {
+        let identity = match (&self.cur, self.bond.bond()) {
             (Some(_), Bond::Key(key)) => Identity::Proven(key),
-            (Some(_) | None, bond @ (Bond::Key(_) | Bond::Claimed(_))) => {
-                Identity::Claimed(bond.addr())
+            (Some(_) | None, Bond::Key(_) | Bond::Claimed(_)) => {
+                Identity::Claimed(self.bond.addr())
             }
         };
         View {

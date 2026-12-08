@@ -92,7 +92,10 @@ deployed releases, and runs the session and link nodes this release ships
   `Purpose`, and the trial open of one epoch's key.
 - `proof.rs`: the values that carry authority and the only code that
   makes them: `Bond` and `Bonded`, `Authentic` with `Fresh` and
-  `Replayable`, the reply, msg3 and frame proofs, and `Evidence`. It
+  `Replayable`, the reply, msg3 and frame proofs, and `Evidence`. The
+  machine holds its bond as a `PeerBond`, which derives the peer's node
+  address once when the bond is made: the tie-break reads that address on
+  every frame, and deriving it from a key is a SHA-256. It
   re-exports `PeerKey`, the peer's static key, from the identity module
   (`crate::identity`), which defines it beside the node address it
   derives, so `proto::rekey::PeerKey` keeps naming it.
