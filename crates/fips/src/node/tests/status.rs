@@ -3,7 +3,14 @@
 //! sockets each show their own adapter's TUN keys in the status a client
 //! composes; it is bound only while the control socket is; and the MTU a
 //! client shows follows the bound transports within the first tick. Also
-//! what the adapter publishes when its TUN fails to open.
+//! what the adapter publishes when its TUN fails to open, and that a node's
+//! local sockets (these two and the native API's) go with its receive loop,
+//! so a node started next on the same runtime binds the same paths.
+//!
+//! Unix only: on Windows the control and status sockets are TCP ports on
+//! localhost, fixed by config, and there is no native API, so the restart is
+//! covered there only by the unit tests of `Listeners`
+//! (`../dataplane/tests/listeners.rs`).
 
 use super::*;
 use crate::config::{TransportInstances, UdpConfig, ipv6tun_socket};
@@ -138,6 +145,60 @@ async fn a_node_started_after_another_on_one_runtime_binds_the_same_sockets() {
         result = second.run_rx_loop() => panic!("the second rx loop exited: {result:?}"),
         // The adapter's figure is the second node's, so its socket is too.
         _ = until(&control, |d| d["effective_ipv6_mtu"] == 1300 - 77) => {}
+    }
+    second.stop().await.unwrap();
+}
+
+/// The native API socket goes with its node as well: its file is gone once
+/// the first receive loop returns, and the second node binds the same path.
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+#[tokio::test]
+async fn a_node_started_after_another_on_one_runtime_binds_the_same_native_api_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let native = dir.path().join("native.sock");
+    let config = || {
+        let mut config = config_at(&dir.path().join("control.sock"), 1400);
+        config.node.native_api.enabled = true;
+        config.node.native_api.socket_path = native.to_string_lossy().into_owned();
+        config
+    };
+    // Whether a listener answers at `native` yet, within ten seconds. Only a
+    // listener bound to the path itself can be reached through it, so once
+    // the first node's file is gone, an answer is the second node's.
+    let accepts = |path: &Path| {
+        let path = path.to_path_buf();
+        async move {
+            let poll = async {
+                while tokio::net::UnixStream::connect(&path).await.is_err() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), poll)
+                .await
+                .expect("nothing answered on the native API socket");
+        }
+    };
+
+    let mut first = make_node_with(config());
+    first.start().await.unwrap();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let serve = first.run_rx_loop_with_shutdown(async {
+        let _ = shutdown_rx.await;
+    });
+    let client = async {
+        accepts(&native).await;
+        shutdown_tx.send(()).unwrap();
+    };
+    let (served, ()) = tokio::join!(serve, client);
+    served.unwrap();
+    assert!(!native.exists(), "the native API socket goes with its node");
+    first.finish_shutdown().await;
+
+    let mut second = make_node_with(config());
+    second.start().await.unwrap();
+    tokio::select! {
+        result = second.run_rx_loop() => panic!("the second rx loop exited: {result:?}"),
+        _ = accepts(&native) => {}
     }
     second.stop().await.unwrap();
 }

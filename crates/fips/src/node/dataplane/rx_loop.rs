@@ -49,6 +49,11 @@ impl Node {
     ///
     /// This method takes ownership of the packet_rx channel and runs
     /// until the channel is closed (typically when stop() is called).
+    ///
+    /// The node's local sockets (control, the IPv6 adapter's status socket
+    /// and the native API) are bound here and end with the loop; see
+    /// [`Node::run_rx_loop_with_shutdown`] for how to stop a node and start
+    /// another on the same runtime.
     pub async fn run_rx_loop(&mut self) -> Result<(), NodeError> {
         // No shutdown observer → today's infinite loop, byte-identical. All
         // existing callers/tests use this; `pending()` never fires, so the
@@ -73,6 +78,17 @@ impl Node {
     ///   deadline, then keeps servicing inbound/tick/peer-removal until all
     ///   peers clear or the deadline elapses, then returns. The caller
     ///   ([`Node::finish_shutdown`]) closes the window and tears down.
+    ///
+    /// The loop binds the node's local sockets (the control socket, the IPv6
+    /// adapter's status socket beside it, and the native API socket, each
+    /// when enabled) and ends them when it returns: it waits until each
+    /// accept loop is gone and its socket file removed, so a node started
+    /// next on the same runtime can bind the same paths. Dropping this future
+    /// instead only aborts the accept loops, without waiting, and a bind that
+    /// follows at once can still find a path in use until the runtime has
+    /// run the aborted tasks down. To restart on the same runtime, fire
+    /// `shutdown` and let the loop return. Connections a socket has already
+    /// accepted are not ended with it.
     pub async fn run_rx_loop_with_shutdown(
         &mut self,
         shutdown: impl std::future::Future<Output = ()>,
@@ -172,7 +188,7 @@ impl Node {
         let (control_tx, mut control_rx) =
             tokio::sync::mpsc::channel::<crate::control::ControlMessage>(32);
 
-        // The local sockets' accept loops, closed when this loop returns so a
+        // The local sockets' accept loops, ended when this loop returns so a
         // node started after this one on the same runtime can bind the same
         // paths.
         let mut listeners = super::listeners::Listeners::default();
