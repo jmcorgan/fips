@@ -817,3 +817,39 @@ switch        next-rule  RelinkClearsFirst  crates/fips-core/src/faults.rs
 # outside it; next's path input and its dial's msg2 quiet step the core from decide.rs, so next's
 # scan has no feeds and is named for that.
 test          replaced   the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide_and_the_two_path_feeds  crates/fips/src/node/settle/tests/scans.rs  the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide
+
+# The redial-loop rule's node half (merged from master 2026-12-07). next answers no msg1 as a
+# redial and never sends the settlement core a redial's proof, so the measurement, the trip,
+# the bar's refusals, the unbar command and their tests have no site; the core rule is carried.
+test          no-site    a_barred_configured_peers_retry_is_kept_and_not_dialled_until_the_bar_ends  crates/fips/src/node/peering/tests/reconcile.rs
+test          no-site    a_barred_peer_connects_again_after_the_bar_lapses  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_configured_peer_barred_after_a_redial_loop_is_dialled_again_only_after_the_bar_ends  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_master_peer_that_roams_by_detach_every_twenty_seconds_with_its_own_traffic_is_never_barred  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_master_peer_whose_failover_dials_replace_its_peering_with_its_own_traffic_is_never_barred  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_master_peer_whose_failovers_bring_readable_traffic_and_a_late_unreadable_frame_is_never_barred  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_master_peer_whose_only_frames_after_each_failover_swap_precede_the_session_heal_is_never_barred  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_master_peers_failover_after_its_session_has_rekeyed_has_its_own_traffic_read_after_the_swap  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_master_peers_failover_that_keeps_its_session_has_its_own_traffic_read_after_the_swap  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_msg2_answering_our_dial_of_a_peer_barred_while_the_dial_was_in_flight_is_refused_as_barred  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unreadable_is_disconnected_and_refused_at_the_fourth  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_transport_neighbour_claim_of_a_barred_key_is_not_dialled  crates/fips/src/node/peering/tests/reconcile.rs
+test          no-site    acl_show_asks_the_daemon_for_show_acl_with_no_params  crates/fips/src/bin/tests/fipsctl_acl.rs
+test          no-site    acl_unbar_asks_the_daemon_to_unbar_the_peers_npub  crates/fips/src/bin/tests/fipsctl_acl.rs
+test          no-site    an_open_advert_of_a_barred_peer_is_not_enqueued  crates/fips/src/node/peering/tests/reconcile.rs
+test          no-site    an_overlay_advert_does_not_expedite_a_barred_peer  crates/fips/src/node/peering/tests/reconcile.rs
+test          no-site    on_barred_reseeds_a_configured_peers_dropped_retry  crates/fips/src/node/peering/tests/reconcile.rs
+test          no-site    redial_swaps_eleven_minutes_apart_with_unreadable_traffic_never_bar  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    redial_swaps_with_no_session_traffic_never_bar  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    show_acl_lists_a_barred_peer_with_its_time_left_and_trips_on_and_off_the_loop  crates/fips/src/control/tests/acl_barred.rs
+test          no-site    test_cli_parses_acl_unbar  crates/fips/src/bin/tests/fipsctl_acl.rs
+test          no-site    the_config_floor_does_not_dial_a_barred_auto_connect_peer  crates/fips/src/node/peering/tests/reconcile.rs
+test          no-site    unbar_clears_a_running_bar_and_answers_peer_not_barred_when_there_is_none  crates/fips/src/control/tests/acl_barred.rs
+test          no-site    unbar_lets_a_barred_peer_connect_again  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    unreadable_frames_claiming_a_peer_relayed_by_a_transit_peer_while_its_redials_swap_never_bar_it  crates/fips/src/node/tests/redial_loop.rs
+switch        no-site    BarredMsg2AsRestart  crates/fips-core/src/faults.rs
+switch        no-site    BarredRetried  crates/fips-core/src/faults.rs
+switch        no-site    FloorDialsBarred  crates/fips-core/src/faults.rs
+switch        no-site    RelayedCountsAsOwn  crates/fips-core/src/faults.rs
+switch        no-site    SplitUnmeasured  crates/fips-core/src/faults.rs
+switch        no-site    TripHeldUnnoticed  crates/fips-core/src/faults.rs
+switch        no-site    TripLegUnnoticed  crates/fips-core/src/faults.rs
