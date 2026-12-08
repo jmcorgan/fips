@@ -199,6 +199,18 @@ fn with_scratch<R>(
     f(&mut env)
 }
 
+/// The peer's static key as its 32 bytes, once a completion has
+/// authenticated it, from the `identity` a caller already read
+/// ([`SessionEntry::identity`]): what [`SessionEntry::peer_key`] parses,
+/// without the parse, for a caller that names the peer by its bytes. `None`
+/// while the peer has only claimed its address.
+pub(crate) fn proven_key(identity: Identity) -> Option<PeerKey> {
+    match identity {
+        Identity::Proven(key) => Some(key),
+        Identity::Claimed(_) => None,
+    }
+}
+
 /// The machine's form of the static key `key`: its X coordinate.
 fn peer_key(key: &PublicKey) -> PeerKey {
     PeerKey::from_xonly(&key.x_only_public_key().0)
@@ -501,22 +513,9 @@ impl SessionEntry {
         self.machine.identity()
     }
 
-    /// The peer's static key as its 32 bytes, once a completion has
-    /// authenticated it: what [`SessionEntry::peer_key`] parses, without the
-    /// parse, for a caller that names the peer by its bytes.
-    pub(crate) fn proven(&self) -> Option<PeerKey> {
-        match self.identity() {
-            Identity::Proven(key) => Some(key),
-            Identity::Claimed(_) => None,
-        }
-    }
-
     /// The peer's static key, once a completion has authenticated it.
     pub(crate) fn peer_key(&self) -> Option<XOnlyPublicKey> {
-        match self.identity() {
-            Identity::Proven(key) => key.to_xonly().ok(),
-            Identity::Claimed(_) => None,
-        }
+        proven_key(self.identity()).and_then(|key| key.to_xonly().ok())
     }
 
     /// The peer's static key as far as this node knows it: proven by a

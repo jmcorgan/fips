@@ -1,7 +1,7 @@
 //! Unit tests for `SessionEntry` (`mod.rs`): what the entry keeps per key
 //! epoch (the MMP spin state, the inner-header timestamps) across the
-//! cutovers its rekey machine makes, and the parameters that machine is
-//! built with.
+//! cutovers its rekey machine makes, the parameters that machine is built
+//! with, and the key a proven identity names (`proven_key`).
 
 use super::*;
 use crate::noise::HandshakeState;
@@ -459,4 +459,11 @@ fn twin_receivers_on_real_noise_keys_agree_after_every_frame_whether_it_takes_st
         steady >= 3,
         "the later data frames and the prompt took the steady branch: {steady}"
     );
+}
+
+#[test]
+fn proven_key_names_the_key_of_a_proven_identity_and_nothing_for_a_claimed_one() {
+    let key = PeerKey::from_xonly(&crate::Identity::generate().pubkey());
+    assert_eq!(proven_key(Identity::Proven(key)), Some(key));
+    assert_eq!(proven_key(Identity::Claimed(key.addr())), None);
 }

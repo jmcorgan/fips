@@ -5,15 +5,17 @@
 //! SessionSetup (Noise XK msg1), SessionAck (msg2), SessionMsg3 (msg3),
 //! encrypted data, and error signals (CoordsRequired, PathBroken).
 
+use crate::ipv6tun::inbound;
 use crate::ipv6tun::lifecycle::Delivery;
 use crate::ipv6tun::link::{Deliver, PeerKey, Refusal};
 use crate::ipv6tun::mtu::mss_ceiling;
 use crate::ipv6tun::outbound;
+use crate::node::handlers::host_link::{Toward, sent_limit};
 use crate::node::handlers::mmp::format_throughput;
 use crate::node::path_mtu::payload_limit;
 use crate::node::reject::{RejectReason, SessionReject};
 use crate::node::session::{
-    SealFailure, SessionClock, SessionEntry, SessionInstant, session_params,
+    SealFailure, SessionClock, SessionEntry, SessionInstant, proven_key, session_params,
 };
 use crate::node::unsent::Unsent;
 #[cfg(unix)]
@@ -773,33 +775,48 @@ impl Node {
             self.write_stated(src_addr, coords);
         }
 
-        // MMP per-message recording on RX path, for the epoch MMP measures
-        // only: a frame the peer sealed under the epoch a cutover retired
-        // carries that epoch's counter and timestamp, and recording it would
-        // count every later frame of the new epoch as reordered.
-        if let Some(entry) = self.sessions.get_mut(src_addr)
-            && let Some(mmp) = entry.epoch_mmp(tag)
-        {
-            let now_ms = crate::time::mono_ms();
-            mmp.receiver
-                .record_recv(header.counter, timestamp, plaintext.len(), ce_flag, now_ms);
-            // Spin bit: advance state machine for correct TX reflection.
-            // RTT samples not fed into SRTT — timestamp-echo provides
-            // accurate RTT; spin bit includes variable inter-frame delays.
-            let inner_flags = FspInnerFlags::from_byte(inner_flags_byte);
-            let _spin_rtt = mmp
-                .spin_bit
-                .rx_observe(inner_flags.spin_bit, header.counter, now_ms);
-        }
+        // One lookup serves the MMP bookkeeping below and, for a data
+        // message, who sent it: nothing between here and the dispatch
+        // touches the session table.
+        let data = matches!(
+            SessionMessageType::from_byte(msg_type),
+            Some(SessionMessageType::DataPacket)
+        );
+        let identity = self.sessions.get_mut(src_addr).and_then(|entry| {
+            // MMP per-message recording on RX path, for the epoch MMP
+            // measures only: a frame the peer sealed under the epoch a
+            // cutover retired carries that epoch's counter and timestamp, and
+            // recording it would count every later frame of the new epoch as
+            // reordered.
+            if let Some(mmp) = entry.epoch_mmp(tag) {
+                let now_ms = crate::time::mono_ms();
+                mmp.receiver.record_recv(
+                    header.counter,
+                    timestamp,
+                    plaintext.len(),
+                    ce_flag,
+                    now_ms,
+                );
+                // Spin bit: advance state machine for correct TX reflection.
+                // RTT samples not fed into SRTT — timestamp-echo provides
+                // accurate RTT; spin bit includes variable inter-frame delays.
+                let inner_flags = FspInnerFlags::from_byte(inner_flags_byte);
+                let _spin_rtt =
+                    mmp.spin_bit
+                        .rx_observe(inner_flags.spin_bit, header.counter, now_ms);
+            }
 
-        // Feed path_mtu from datagram envelope to MMP path MTU tracking.
-        // Done for ALL session messages, not just DataPackets, so the
-        // destination learns the path MTU even when only reports flow.
-        if let Some(entry) = self.sessions.get_mut(src_addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            mmp.path_mtu.observe_incoming_mtu(path_mtu);
-        }
+            // Feed path_mtu from datagram envelope to MMP path MTU tracking.
+            // Done for ALL session messages, not just DataPackets, so the
+            // destination learns the path MTU even when only reports flow.
+            if let Some(mmp) = entry.mmp_mut() {
+                mmp.path_mtu.observe_incoming_mtu(path_mtu);
+            }
+
+            // Only a data message is delivered, so only its sender is read,
+            // whether or not MMP recorded the frame above.
+            data.then(|| entry.identity())
+        });
 
         // Dispatch by msg_type
         match SessionMessageType::from_byte(msg_type) {
@@ -826,13 +843,11 @@ impl Node {
                         // the native dispatch below, only the delivery is
                         // skipped without one; this message's bookkeeping after
                         // the dispatch is still owed.
-                        if let Some(peer) =
-                            self.sessions.get(src_addr).and_then(SessionEntry::proven)
-                        {
+                        if let Some(peer) = identity.and_then(proven_key) {
                             let len = service_payload.len();
                             let delivery = self.supervisor.ipv6tun.deliver(Deliver {
                                 peer,
-                                payload: service_payload.to_vec(),
+                                payload: inbound::with_room(service_payload),
                                 ce: ce_flag,
                             });
                             match delivery {
@@ -873,18 +888,20 @@ impl Node {
                         // Established entry holds the key its handshake
                         // attested. Nothing has to invert the node address.
                         let payload = service_payload.to_vec();
-                        // The entry was stepped where it lies in the table
-                        // above, and this arm is reached only for an
-                        // Established session, so the lookup finds one. It is
+                        // The key was read from the entry in the lookup after
+                        // decryption. The entry was stepped where it lies in
+                        // the table above, and this arm is reached only for an
+                        // Established session, so that lookup finds one. It is
                         // written as a lookup rather than an unwrap because a
-                        // future path that removed the entry before this point
+                        // future path that removed the entry before that lookup
                         // would otherwise panic on a peer's datagram. Skipping
                         // is scoped to the native dispatch alone: the idle
                         // timer and the pending-outbound flush at the end of
                         // this function are this message's bookkeeping and are
                         // owed whether or not it had anywhere to go.
-                        if let Some(peer_key) =
-                            self.sessions.get(src_addr).and_then(SessionEntry::peer_key)
+                        if let Some(peer_key) = identity
+                            .and_then(proven_key)
+                            .and_then(|key| key.to_xonly().ok())
                         {
                             let outcome = self
                                 .native_deliver(*src_addr, peer_key, src_port, dst_port, payload);
@@ -3289,7 +3306,9 @@ impl Node {
 
     /// Send one of the IPv6 adapter's datagrams to `dest_addr`, whose key is
     /// `dest_pubkey` as cached and `peer` as the adapter named it, or queue
-    /// it while the destination's session is set up.
+    /// it while the destination's session is set up. `toward` is what the
+    /// destination's session is and `limit` the node's own payload limit,
+    /// both as the checks before the send read them.
     ///
     /// Sends through an established session, behind anything still held for
     /// the destination, and holds the datagram behind a lookup for the route
@@ -3307,10 +3326,11 @@ impl Node {
         dest_pubkey: PublicKey,
         peer: PeerKey,
         payload: Vec<u8>,
+        limit: u16,
+        toward: Toward,
     ) {
-        // Check for established session
-        if let Some(entry) = self.sessions.get(&dest_addr) {
-            if entry.is_established() {
+        match toward {
+            Toward::Established { path_mtu } => {
                 // Datagrams held behind a lost route go first, so the host's
                 // order holds. The queue exists, so the hold is not refused.
                 if self.pending_tun_packets.contains_key(&dest_addr) {
@@ -3318,7 +3338,7 @@ impl Node {
                     self.flush_pending_packets(&dest_addr).await;
                     return;
                 }
-                let limit = self.dest_limit(&dest_addr);
+                let limit = sent_limit(limit, path_mtu);
                 if let Err(e) = self
                     .send_tun_packet(&dest_addr, &peer, &payload, limit)
                     .await
@@ -3330,20 +3350,23 @@ impl Node {
                 }
                 return;
             }
-            // Session exists but not yet established — queue the packet. A
-            // refusal from a full table stays a silent drop: the session's own
-            // establishment or timeout settles the flow, and a retransmit goes
-            // through once it is established.
-            //
-            // A session holding only the peer's setups was opened by setups
-            // nobody has proven, possibly forged, so this node starts its own
-            // attempt beside them at once.
-            if !entry.is_initiating() {
-                self.initiate_behind_candidates(dest_addr, dest_pubkey)
-                    .await;
+            Toward::Opening { initiating } => {
+                // Session exists but not yet established — queue the packet.
+                // A refusal from a full table stays a silent drop: the
+                // session's own establishment or timeout settles the flow,
+                // and a retransmit goes through once it is established.
+                //
+                // A session holding only the peer's setups was opened by
+                // setups nobody has proven, possibly forged, so this node
+                // starts its own attempt beside them at once.
+                if !initiating {
+                    self.initiate_behind_candidates(dest_addr, dest_pubkey)
+                        .await;
+                }
+                let _ = self.queue_pending_packet(dest_addr, peer, payload);
+                return;
             }
-            let _ = self.queue_pending_packet(dest_addr, peer, payload);
-            return;
+            Toward::Absent => {}
         }
 
         // No session, so this one would grow the table. Answer the local
@@ -3673,13 +3696,12 @@ impl Node {
     /// native API flow, may be sent as: the node's own payload limit, or the
     /// session's path MTU as a payload limit when that is smaller.
     pub(in crate::node) fn dest_limit(&self, dest_addr: &NodeAddr) -> u16 {
-        let limit = self.native_max_payload();
-        self.sessions
+        let path_mtu = self
+            .sessions
             .get(dest_addr)
             .and_then(|entry| entry.mmp())
-            .map_or(limit, |mmp| {
-                limit.min(payload_limit(mmp.path_mtu.current_mtu()))
-            })
+            .map(|mmp| mmp.path_mtu.current_mtu());
+        sent_limit(self.native_max_payload(), path_mtu)
     }
 
     /// Send a host's datagram on an established session: whole when it fits

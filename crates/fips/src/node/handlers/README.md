@@ -119,7 +119,10 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   `handle_datagram`, which sends, queues or refuses an adapter datagram
   in the order the TUN path always used (node-wide limit, identity, path
   MTU, send). A packet of at most 1280 bytes on a narrower path is sent
-  as IPv6 fragments rather than refused.
+  as IPv6 fragments rather than refused. The destination's session is
+  read once per datagram (`Toward`), and the path check and the send both
+  judge by that reading; `sent_limit` is the payload limit an established
+  session sends at, which `dest_limit` in `session.rs` shares.
 - `native.rs`: serves the native API registry from inside the loop, so the
   registry takes no lock. The logic is in `crate::native::link`; this file
   supplies only the clock.

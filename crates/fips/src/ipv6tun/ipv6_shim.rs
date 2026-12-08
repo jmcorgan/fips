@@ -75,6 +75,51 @@ pub fn decompress_ipv6(
     src_ipv6: [u8; 16],
     dst_ipv6: [u8; 16],
 ) -> Option<Vec<u8>> {
+    let head = header(shim_payload, src_ipv6, dst_ipv6)?;
+    let upper_payload = &shim_payload[1 + IPV6_SHIM_RESIDUAL_SIZE..];
+
+    let mut ipv6 = Vec::with_capacity(IPV6_HEADER_SIZE + upper_payload.len());
+    ipv6.extend_from_slice(&head);
+
+    // Upper-layer payload
+    ipv6.extend_from_slice(upper_payload);
+
+    Some(ipv6)
+}
+
+/// Decompress a shim payload in its own buffer, as [`decompress_ipv6`]
+/// would decompress a copy of it: the same bytes, without a second buffer
+/// when `packet` has room for the [`HEADER_SAVING`] bytes the header grows
+/// by.
+///
+/// Returns `None`, leaving nothing moved, for a payload
+/// [`decompress_ipv6`] refuses.
+pub(crate) fn decompress_owned(
+    mut packet: Vec<u8>,
+    src_ipv6: [u8; 16],
+    dst_ipv6: [u8; 16],
+) -> Option<Vec<u8>> {
+    let head = header(&packet, src_ipv6, dst_ipv6)?;
+    let len = packet.len();
+    packet.resize(len + usize::from(HEADER_SAVING), 0);
+    // The upper layer moves up by the bytes the header grows; the ranges
+    // overlap, which `copy_within` allows.
+    packet.copy_within(1 + IPV6_SHIM_RESIDUAL_SIZE..len, IPV6_HEADER_SIZE);
+    packet[..IPV6_HEADER_SIZE].copy_from_slice(&head);
+    Some(packet)
+}
+
+/// The 40-byte IPv6 header a shim payload decompresses to, from `src_ipv6`
+/// to `dst_ipv6`, or `None` if the format byte is unrecognized or the
+/// payload is too short.
+///
+/// Restores the version nibble to 6 and computes the payload length from
+/// the bytes after the residual fields.
+pub(crate) fn header(
+    shim_payload: &[u8],
+    src_ipv6: [u8; 16],
+    dst_ipv6: [u8; 16],
+) -> Option<[u8; IPV6_HEADER_SIZE]> {
     if shim_payload.len() < 1 + IPV6_SHIM_RESIDUAL_SIZE {
         return None;
     }
@@ -85,32 +130,28 @@ pub fn decompress_ipv6(
     }
 
     let residual = &shim_payload[1..1 + IPV6_SHIM_RESIDUAL_SIZE];
-    let upper_payload = &shim_payload[1 + IPV6_SHIM_RESIDUAL_SIZE..];
-    let upper_len = upper_payload.len();
+    let upper_len = shim_payload.len() - (1 + IPV6_SHIM_RESIDUAL_SIZE);
 
-    let mut ipv6 = Vec::with_capacity(IPV6_HEADER_SIZE + upper_len);
+    let mut ipv6 = [0u8; IPV6_HEADER_SIZE];
 
     // Bytes 0-3: restore version nibble to 6
-    ipv6.push((residual[0] & 0x0F) | 0x60);
-    ipv6.extend_from_slice(&residual[1..4]);
+    ipv6[0] = (residual[0] & 0x0F) | 0x60;
+    ipv6[1..4].copy_from_slice(&residual[1..4]);
 
     // Bytes 4-5: payload length (big-endian)
-    ipv6.extend_from_slice(&(upper_len as u16).to_be_bytes());
+    ipv6[4..6].copy_from_slice(&(upper_len as u16).to_be_bytes());
 
     // Byte 6: next header
-    ipv6.push(residual[4]);
+    ipv6[6] = residual[4];
 
     // Byte 7: hop limit
-    ipv6.push(residual[5]);
+    ipv6[7] = residual[5];
 
     // Bytes 8-23: source address
-    ipv6.extend_from_slice(&src_ipv6);
+    ipv6[8..24].copy_from_slice(&src_ipv6);
 
     // Bytes 24-39: destination address
-    ipv6.extend_from_slice(&dst_ipv6);
-
-    // Upper-layer payload
-    ipv6.extend_from_slice(upper_payload);
+    ipv6[24..40].copy_from_slice(&dst_ipv6);
 
     Some(ipv6)
 }

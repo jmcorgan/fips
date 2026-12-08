@@ -241,6 +241,33 @@ pub(in crate::node) fn path_refusal(len: usize, path_mtu: u16, limit: u16) -> Op
     (path_limit < limit && len > usize::from(path_limit)).then_some(path_limit)
 }
 
+/// The largest payload a datagram may be sent as on an established session
+/// whose path MTU is `path_mtu`, when the node's own limit is `limit`: the
+/// path MTU as a payload limit when that is smaller, `limit` otherwise or
+/// without a path MTU.
+pub(in crate::node) fn sent_limit(limit: u16, path_mtu: Option<u16>) -> u16 {
+    path_mtu.map_or(limit, |mtu| limit.min(payload_limit(mtu)))
+}
+
+/// What a host datagram's destination session is, read once for the checks
+/// and the send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum Toward {
+    /// An established session, with the path MTU its MMP has learned, if it
+    /// runs MMP.
+    Established {
+        /// The session's current path MTU.
+        path_mtu: Option<u16>,
+    },
+    /// A session still being set up.
+    Opening {
+        /// Whether this node initiated it.
+        initiating: bool,
+    },
+    /// No session.
+    Absent,
+}
+
 impl Node {
     /// Send, queue or refuse one of the adapter's datagrams, in the order
     /// the TUN path always has: the node-wide limit, the destination's
@@ -276,18 +303,18 @@ impl Node {
             return;
         };
 
+        let toward = self.toward(&dest_addr);
+
         // The path MTU an established session has learned. The first
         // oversized packet is forwarded normally and triggers the
         // MtuExceeded signal; later ones are fragmented when they can be,
         // or refused here, which the adapter answers with Packet Too Big.
         // Only a path narrower than the node-wide limit refuses anything the
         // limit above let through.
-        if let Some(path_limit) = self
-            .sessions
-            .get(&dest_addr)
-            .filter(|entry| entry.is_established())
-            .and_then(|entry| entry.mmp())
-            .and_then(|mmp| path_refusal(payload.len(), mmp.path_mtu.current_mtu(), limit))
+        if let Toward::Established {
+            path_mtu: Some(path_mtu),
+        } = toward
+            && let Some(path_limit) = path_refusal(payload.len(), path_mtu, limit)
             && !can_split(&payload, &peer, self.mesh_addr(), path_limit)
         {
             self.refuse(Refusal::TooBig {
@@ -298,8 +325,21 @@ impl Node {
             return;
         }
 
-        self.send_outbound(dest_addr, dest_pubkey, peer, payload)
+        self.send_outbound(dest_addr, dest_pubkey, peer, payload, limit, toward)
             .await;
+    }
+
+    /// What the session toward `dest_addr` is, for one host datagram.
+    fn toward(&self, dest_addr: &NodeAddr) -> Toward {
+        match self.sessions.get(dest_addr) {
+            Some(entry) if entry.is_established() => Toward::Established {
+                path_mtu: entry.mmp().map(|mmp| mmp.path_mtu.current_mtu()),
+            },
+            Some(entry) => Toward::Opening {
+                initiating: entry.is_initiating(),
+            },
+            None => Toward::Absent,
+        }
     }
 
     /// Our own mesh address, the one the attach gives the adapter and the
