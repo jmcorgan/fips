@@ -19,7 +19,9 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
    edges, the IPv6 adapter's datagrams and learned keys, app-owned TUN
    packets, netmon changes, native API and control requests, the path
    tick and carrier changes, encrypt workers' reports of unreachable
-   addresses, and the 1 s maintenance tick (`TICK` in `../mod.rs`).
+   addresses, a transport's notice that a link ended on its own (a USB
+   cable pulled; the arm calls `read_closed_links` in
+   `../handlers/path.rs`), and the 1 s maintenance tick (`TICK` in `../mod.rs`).
    Burst arms give the runtime thread back after `YIELD_AFTER` items, and
    decrypt worker bounces are interleaved into a transport burst every
    `FALLBACK_INTERLEAVE_EVERY` packets. When the shutdown future fires the
