@@ -295,6 +295,61 @@ async fn a_hello_of_a_later_version_links() {
     assert_eq!(seen[0].pubkey_hint.unwrap().serialize(), test_pubkey(2));
 }
 
+/// Send `theirs` as the far end's hello, then end the link if `eof`, and
+/// assert the link is refused: a hello failure counted and nothing pooled.
+async fn refused(theirs: Vec<u8>, eof: bool) {
+    let a = side(1).await;
+    let (link_a, far) = UsbLink::pair("acc0", "far");
+    a.links.push(link_a);
+    far.tx.send(theirs).await.unwrap();
+    // Hold the far end so the link stays up, unless `eof` ends it now.
+    let _far = if eof {
+        drop(far);
+        None
+    } else {
+        Some(far)
+    };
+
+    wait_for("hello failure", async || {
+        a.transport.stats().snapshot().hello_failures == 1
+    })
+    .await;
+    assert!(
+        !a.transport
+            .has_connection(&TransportAddr::from_string("acc0"))
+            .await
+    );
+    assert!(a.transport.discover().unwrap().is_empty());
+}
+
+/// Version 0 is below the lowest there is.
+/// Mutation: accept any version.
+#[tokio::test]
+async fn a_hello_of_version_0_is_refused() {
+    let mut theirs = hello_for(&test_pubkey(2));
+    theirs[4] = 0;
+    refused(theirs, false).await;
+}
+
+/// A key that is not on the curve is refused, all-0xff being past the
+/// field's modulus.
+/// Mutation: take the key's bytes unchecked.
+#[tokio::test]
+async fn a_hello_with_an_invalid_key_is_refused() {
+    refused(hello_for(&[0xff; 32]), false).await;
+}
+
+/// A hello cut short by the link ending is refused at once, not at the
+/// hello timeout.
+/// Mutation: treat end of file as more to wait for.
+#[tokio::test]
+async fn a_short_hello_then_end_of_file_is_refused() {
+    let theirs = hello_for(&test_pubkey(2))[..HELLO_SIZE - 5].to_vec();
+    tokio::time::timeout(HELLO_TIMEOUT / 2, refused(theirs, true))
+        .await
+        .expect("refused before the hello timeout");
+}
+
 #[tokio::test]
 async fn our_own_key_echoed_back_is_refused() {
     let a = side(1).await;

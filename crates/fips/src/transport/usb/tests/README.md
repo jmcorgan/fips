@@ -7,9 +7,13 @@ can reach its private items.
 
 - `transport.rs`, declared from `mod.rs`: the transport over in-memory
   `UsbLink::pair` links, the far end played by a second transport or by
-  hand. The hello publishes each peer with its key; a link that is not
-  FIPS, or that echoes our own key, is dropped; a far end that sends no
-  hello is dropped unpooled at `HELLO_TIMEOUT`. Packets cross whole, share
+  hand. The hello publishes each peer with its key, at every discovery
+  while the link is pooled and not after it is closed or ends; a hello of
+  a later version links, and the agreed version is the lower; a link that
+  is not FIPS, a hello of version 0, an invalid key, a short hello ended
+  by end of file, or our own key echoed back is dropped; a far end that
+  sends no hello is dropped unpooled at `HELLO_TIMEOUT`. Only a close the
+  node makes sets the link's `NodeClose`. Packets cross whole, share
   transfers in order and never exceed `USB_TRANSFER_MAX`. A replug ends the
   old link and reports it closed; a link at a label in use replaces the
   older one and reports nothing; a hello claiming a linked peer's key
@@ -34,5 +38,5 @@ queued before a close reaches the peer, stopping ends a draining writer,
 the receive bound) are checked for USB in
 `crates/fips/src/transport/tests/conformance/usb.rs`, the close rule also over
 descriptor links on Linux and Android. The node's side (a cable peering two
-nodes, a pulled cable removing the peer at once, `Gone` under one of
-several paths) is in `crates/fips/src/node/tests/usb.rs`.
+nodes, a pulled cable removing the peer at once, a cable bringing back a
+peer whose other link ended, `Gone` under one of several paths) is in `crates/fips/src/node/tests/usb.rs`.
