@@ -31,7 +31,12 @@ pub struct Params {
     /// The split redial swaps in a row whose next one is refused
     /// ([`LocalRule::RedialLoop`]): 4.
     pub loops: usize,
-    /// The longest gap between two split swaps of one chain: 600 s.
+    /// The redial swaps in a row, each onto another transport than the one
+    /// the peer was held on, whose next one is refused
+    /// ([`LocalRule::RedialLoop`]): 6.
+    pub flips: usize,
+    /// The longest gap between two swaps of one chain, split or
+    /// alternating: 600 s.
     pub loopwindow: Ms,
     /// How long after a peering's install an unreadable frame still counts
     /// as sealed under the peer's old keys: 5 s.
@@ -49,6 +54,7 @@ impl Default for Params {
             linkage: 30_000,
             sessionage: 10_000,
             loops: 4,
+            flips: 6,
             loopwindow: 600_000,
             splitgrace: 5_000,
             barbase: 1_800_000,
@@ -105,8 +111,9 @@ pub enum Gate {
     /// Another redial of the identity is pending and younger than
     /// [`Params::unheard`] ([`LocalRule::DeferredRedial`]).
     Slot,
-    /// The redial's proof would make [`Params::loops`] split swaps in a
-    /// row: the identity is barred ([`LocalRule::RedialLoop`]).
+    /// The redial's proof would make [`Params::loops`] split swaps or
+    /// [`Params::flips`] alternating swaps in a row: the identity is barred
+    /// ([`LocalRule::RedialLoop`]).
     Looped,
     /// The identity is barred after a redial loop
     /// ([`LocalRule::RedialLoop`]).
@@ -224,8 +231,20 @@ pub enum LocalRule {
     /// refused: the peer is removed, its link closed, a `Disconnect` sent,
     /// and the identity barred for [`Params::barbase`]: its msg1s, this
     /// node's dials to it and their msg2s are refused (the operator's
-    /// decision, 2026-12-07). The FRC does not cover a peer whose redials
-    /// keep replacing its peering.
+    /// decision, 2026-12-07).
+    ///
+    /// A second chain counts the redial swaps that alternate: each proven
+    /// from another transport than the one the peer is held on, whatever
+    /// its session frames show. Such a swap extends the identity's
+    /// alternating chain at one epoch when the chain's last swap is within
+    /// [`Params::loopwindow`], and starts it otherwise; a redial swap from
+    /// the transport the peer is held on, an adoption or a bar ends it, and
+    /// neither a frame, a move nor a removal does. The proof that would make
+    /// it [`Params::flips`] long is refused as the split one is, and
+    /// either chain's trip is the one bar (the operator's decision,
+    /// 2026-12-08). The model holds one path per link, so the transport the
+    /// peer is held on is its current address's. The FRC does not cover a
+    /// peer whose redials keep replacing its peering.
     RedialLoop,
 }
 
@@ -402,6 +421,8 @@ pub struct Judge {
     pub seen: (Ms, u32, Option<Ms>),
     /// The split redial swaps in a row and their epoch.
     pub chain: (Vec<Ms>, Option<Epoch>),
+    /// The alternating redial swaps in a row and their epoch.
+    pub flips: (Vec<Ms>, Option<Epoch>),
     /// Until when the identity is barred.
     pub barred: Option<Ms>,
 }
@@ -423,6 +444,7 @@ impl Judge {
             closed: Vec::new(),
             seen: (0, 0, None),
             chain: (Vec::new(), None),
+            flips: (Vec::new(), None),
             barred: None,
         }
     }
@@ -779,21 +801,36 @@ impl Judge {
             return self.adopted(leg);
         }
         let held = self.peering.as_ref().map(|p| p.heard);
-        if !restart && let Some(installed) = self.peering.as_ref().map(|p| p.installed) {
-            // RedialLoop: the swap extends the chain or starts it again.
-            let (chain, epoch) = &self.chain;
-            let extends = self.split(installed)
-                && *epoch == Some(leg.epoch)
-                && chain
-                    .last()
-                    .is_some_and(|t| self.now - t <= self.params.loopwindow);
-            if extends && chain.len() + 1 >= self.params.loops {
+        if !restart
+            && let Some((installed, current)) =
+                self.peering.as_ref().map(|p| (p.installed, p.current))
+        {
+            // RedialLoop: the swap extends each chain or starts it again.
+            let joins = |(chain, epoch): &(Vec<Ms>, Option<Epoch>)| {
+                *epoch == Some(leg.epoch)
+                    && chain
+                        .last()
+                        .is_some_and(|t| self.now - t <= self.params.loopwindow)
+            };
+            let extends = self.split(installed) && joins(&self.chain);
+            let alternates = from.transport != current.transport;
+            let flips = alternates && joins(&self.flips);
+            if (extends && self.chain.0.len() + 1 >= self.params.loops)
+                || (flips && self.flips.0.len() + 1 >= self.params.flips)
+            {
                 return self.bar(leg);
             }
             if extends {
                 self.chain.0.push(self.now);
             } else {
                 self.chain = (alloc::vec![self.now], Some(leg.epoch));
+            }
+            if flips {
+                self.flips.0.push(self.now);
+            } else if alternates {
+                self.flips = (alloc::vec![self.now], Some(leg.epoch));
+            } else {
+                self.flips = (Vec::new(), None);
             }
         }
         if held == Some(true) {
@@ -826,7 +863,8 @@ impl Judge {
     /// replacement ([`LocalRule::DeferredRedial`]).
     fn adopted(&mut self, leg: Leg) -> Step {
         let now = self.now;
-        self.chain = (Vec::new(), None); // RedialLoop: an adoption ends the chain
+        self.chain = (Vec::new(), None); // RedialLoop: an adoption ends both chains
+        self.flips = (Vec::new(), None);
         let p = self
             .peering
             .as_mut()
@@ -843,10 +881,11 @@ impl Judge {
         step
     }
 
-    /// The redial `leg`'s proof would make the chain of split swaps the
-    /// trip's length: the peer is removed with a `Disconnect`, the held
-    /// link and the leg's closed by the close rule, this node's own dials
-    /// to it given up, and the identity barred ([`LocalRule::RedialLoop`]).
+    /// The redial `leg`'s proof would make the chain of split swaps, or the
+    /// chain of alternating ones, the trip's length: the peer is removed
+    /// with a `Disconnect`, the held link and the leg's closed by the close
+    /// rule, this node's own dials to it given up, and the identity barred
+    /// ([`LocalRule::RedialLoop`]).
     fn bar(&mut self, leg: Leg) -> Step {
         let p = self.peering.take().expect("a bar removes a held peer");
         let mut closes = self.close(p.link, p.setup, p.binding);
@@ -855,6 +894,7 @@ impl Judge {
             closes.extend(self.close(a.link, a.to, a.binding));
         }
         self.chain = (Vec::new(), None);
+        self.flips = (Vec::new(), None);
         self.barred = Some(self.now + self.params.barbase);
         Step {
             refused: Some(Gate::Looped),

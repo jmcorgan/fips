@@ -94,8 +94,15 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
   make the chain four long is refused: the peer is removed with a
   `Disconnect`, its links closed by the close rule, this node's dials to it
   given up, and the identity barred for 30 minutes, its msg1s, dials and
-  their msg2s refused. The FRC does not cover a peer whose redials keep
-  replacing its peering.
+  their msg2s refused. A second trigger (the operator's decision,
+  2026-12-08): six redial swaps at one epoch, each proven from another
+  transport than the one the peer is held on and each within 10 minutes of
+  the last, trip the same bar whatever the session frames show; a swap from
+  the held transport, an adoption or a bar starts that count again, and a
+  frame, a move or a removal does not. The model holds one path per link,
+  so the held transport is the current address's; the core reads every
+  transport the held link is on, which is the same on a single-path link.
+  The FRC does not cover a peer whose redials keep replacing its peering.
 
 ## Where the peer is
 
