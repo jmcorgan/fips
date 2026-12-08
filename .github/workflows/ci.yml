@@ -161,6 +161,18 @@ jobs:
         env:
           SHELLCHECK: ${{ runner.temp }}/shellcheck/shellcheck
         run: bash testing/check-shellcheck.sh
+      # Signs, verifies and breaks release assets with throwaway keys made in
+      # the test, and runs the provenance, signature-wait and dispatch scripts
+      # against a stub gh. Hermetic apart from gpg, about a minute. Kept in step
+      # with ci-local.sh's run_release_signing by hand.
+      - name: Check the release signing scripts with a throwaway key
+        run: bash packaging/signing/test-release-signing.sh
+      # The published release key, its fingerprint file and the fingerprint
+      # lines in README.md and the verify-downloads how-to must agree, and no
+      # private key may be committed. Kept in step with ci-local.sh's
+      # run_release_key by hand.
+      - name: Check the release key and its published fingerprint
+        run: bash testing/check-release-key.sh
       # Hermetic: synthetic ping functions on a fake clock, no containers, a
       # few seconds. Lives beside the other two so both runners gate on it
       # identically — putting it in only one would create exactly the drift

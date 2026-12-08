@@ -1,0 +1,141 @@
+# Verify a FIPS download
+
+From v0.5.4 on, every file attached to a FIPS GitHub release has a
+detached OpenPGP signature beside it, named `<file>.asc`, made with the
+FIPS release signing key. A good signature shows that the file was signed
+by the project's key and is unchanged since. It does not show which
+release the file belongs to: a signature covers the file's bytes, not its
+name, so a file from an older release renamed to a newer version's name
+still has a good signature. What ties a file to its release is the
+release's checksums file, which is signed too and lists every file by its
+versioned name. This guide checks a download against both.
+
+The release signing key is not yet published, so no release carries
+signatures yet. <!-- release-key-fingerprint -->
+
+Releases before v0.5.4 were published without signatures.
+
+## What you need
+
+- `gpg` (GnuPG 2.2 or later)
+- `sha256sum` (coreutils), for the checksums files
+- the file you downloaded, its `.asc`, and the release's
+  `checksums-<platform>.txt` with its `.asc`
+
+## 1. Get the release key
+
+Import the public key from the repository:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/jmcorgan/fips/master/packaging/signing/fips-release-key.asc
+gpg --import fips-release-key.asc
+```
+
+or from the keyserver, by its full fingerprint:
+
+```sh
+gpg --keyserver hkps://keys.openpgp.org --recv-keys <fingerprint>
+```
+
+## 2. Check the fingerprint
+
+Ask gpg for the key by its full fingerprint, as given above, rather than by
+name:
+
+```sh
+gpg --fingerprint <fingerprint>
+```
+
+The fingerprint gpg prints must match the one above, the one in the
+project's `README.md`, and the one in
+`packaging/signing/fips-release-key.fingerprint`. Check at least two of
+those places. A key with the right name and a different fingerprint is not
+the project's key.
+
+## 3. Verify the signature and the checksum
+
+```sh
+gpg --verify fips_<version>_amd64.deb.asc fips_<version>_amd64.deb
+gpg --verify checksums-linux.txt.asc checksums-linux.txt
+sha256sum --ignore-missing -c checksums-linux.txt
+```
+
+The checksums file lists every package of its platform, so
+`--ignore-missing` skips the ones you did not download. Look for your own
+file in its output: `sha256sum` must print `<your file>: OK`. That line,
+from a checksums file with a good signature, is what shows the file belongs
+to this release. If it prints `no file was verified` and exits with status
+1, this release does not list a file of that name: do not use it.
+
+## 4. Read the result
+
+A good result looks like this:
+
+```text
+gpg: Good signature from "FIPS Release Signing Key <...>" [unknown]
+Primary key fingerprint: XXXX XXXX XXXX XXXX XXXX  XXXX XXXX XXXX XXXX XXXX
+     Subkey fingerprint: YYYY YYYY YYYY YYYY YYYY  YYYY YYYY YYYY YYYY YYYY
+```
+
+- **`Good signature`** with the primary key fingerprint you checked in step
+  2 means the file is intact and was signed by the project's key. Together
+  with `<your file>: OK` from step 3 it means the file is the one this
+  release lists.
+- **`WARNING: This key is not certified with a trusted signature!`** is
+  normal. It means you have not signed the key yourself in your own web of
+  trust. Checking the fingerprint in step 2 is what establishes trust here.
+- **`Note: This key has expired!`** on an older release is expected. The
+  signing subkey is replaced before it expires, and the old one is left to
+  expire; a signature it made while it was valid stays good.
+- **`BAD signature`** means the file does not match its signature. Do not
+  use it. Download it again from the release page.
+- **`WARNING: This key has been revoked by its owner!`** means stop. Do not
+  use the file, and look for the project's notice on the releases page and
+  in the repository.
+
+## 5. Verify the source tarball against the tag
+
+Each release also carries `fips-<version>-source.tar.gz`, a `git archive` of
+the tag, signed like everything else. Its decompressed contents can be
+compared with the tag in a clone:
+
+```sh
+git clone https://github.com/jmcorgan/fips.git
+cd fips
+git archive --format=tar --prefix=fips-<version>/ v<version> | sha256sum
+gunzip -c ../fips-<version>-source.tar.gz | sha256sum
+```
+
+The two hashes must be equal. The compressed bytes can differ between git
+versions, which is why the comparison is made on the decompressed archive.
+
+## 6. Arch Linux (AUR)
+
+The `fips` AUR package builds from that source tarball, and its PKGBUILD
+lists the tarball's signature and the key's fingerprint in `validpgpkeys`.
+makepkg checks the signature before building and stops if it is missing or
+bad. It checks against your own keyring, so it also stops, with an unknown
+public key error, until you have imported the key. Import it as in step 1,
+or from the copy the AUR package carries, in the package's directory:
+
+```sh
+gpg --import keys/pgp/*.asc
+```
+
+Some AUR helpers offer to import it for you. Either way, check its
+fingerprint as in step 2.
+
+## What the signatures do not cover
+
+- **crates.io.** The `fips-mesh` crate is published through crates.io's own
+  trusted publishing, not signed with this key.
+- **`fips-git`.** The development AUR package builds from git `master` and
+  has no release tarball to sign.
+- **Blossom and NIP-94 copies** of the OpenWrt packages. Check those
+  against the signed `checksums-openwrt.txt` from the GitHub release.
+
+## Earlier release keys
+
+None. If the project ever replaces its release key, the old key's
+fingerprint stays listed here, so releases signed with it can still be
+checked.

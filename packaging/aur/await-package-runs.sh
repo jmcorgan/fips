@@ -3,6 +3,8 @@
 #
 # The AUR publish job runs this before it pushes a new pkgver, so the AUR never
 # points at a tag whose release assets are still uploading or failed to build.
+# The Release Signing workflow runs it too, with release.yml added through
+# AWAIT_ALSO, so no asset is signed while another may still be uploading.
 # Each package-*.yml workflow uploads its assets from a `release` job inside
 # the same run, so a successful tag run means that workflow's assets are up.
 #
@@ -24,9 +26,28 @@
 #   WORKFLOW_DIR   - where to discover package-*.yml (default .github/workflows)
 #   AWAIT_POLLS    - number of polls before giving up (default 60)
 #   AWAIT_INTERVAL - seconds between polls (default 60)
-#   DISCOVER_ONLY  - if set to 1, print the discovered workflows and exit
+#   DISCOVER_ONLY  - if set to 1, print the discovered package workflows
+#                    (not AWAIT_ALSO) and exit
+#   AWAIT_ALSO     - space-separated workflow files to wait for as well as the
+#                    discovered ones (e.g. release.yml); each must exist in
+#                    WORKFLOW_DIR
+#   RUNS_FILE      - file to which one "<workflow> <run id>" line is appended
+#                    for each successful run
+#   AWAIT_FOR      - what a failure holds back, for the messages
+#                    (default "publishing to the AUR")
+#   AWAIT_RERUN    - the job to re-run once the runs have succeeded, for the
+#                    messages (default "the AUR Publish job")
+#   AWAIT_DISPATCH - if set to 1, also keep waiting on a workflow while any
+#                    workflow_dispatch run of it on TAG at SHA, or a re-run
+#                    of one, has not finished. Its conclusion is not judged
+#                    here: Release Signing sets this, and its provenance check
+#                    judges the bytes such a run uploaded. A manual package
+#                    run on a tag ends by dispatching Release Signing while it
+#                    is still running, so without this the signing run would
+#                    look at the release before that run had finished.
 #
-# Exit status: 0 when every discovered workflow has a successful tag run;
+# Exit status: 0 when every discovered workflow has a successful tag run (and,
+# with AWAIT_DISPATCH=1, no unfinished workflow_dispatch run on the tag);
 # 1 at once when a tag run concludes anything but success; 1 when the poll
 # budget runs out with any workflow unobserved, not finished, or unreadable.
 
@@ -38,12 +59,14 @@ set -euo pipefail
 WORKFLOW_DIR="${WORKFLOW_DIR:-.github/workflows}"
 AWAIT_POLLS="${AWAIT_POLLS:-60}"
 AWAIT_INTERVAL="${AWAIT_INTERVAL:-60}"
+AWAIT_FOR="${AWAIT_FOR:-publishing to the AUR}"
+AWAIT_RERUN="${AWAIT_RERUN:-the AUR Publish job}"
 
 # How to recover once the cause of a failure is fixed. A workflow_dispatch run
 # of a package workflow is not a push run of the tag and never satisfies this
 # gate; re-running the failed jobs of the tag's own run keeps it one.
 RECOVERY="If a run failed: use \"Re-run failed jobs\" on the package workflow's run for $TAG \
-(a new workflow_dispatch run does not count), then re-run the AUR Publish job for $TAG."
+(a new workflow_dispatch run does not count), then re-run $AWAIT_RERUN for $TAG."
 
 # Print the basenames of the package workflows found in WORKFLOW_DIR.
 discover() {
@@ -71,6 +94,23 @@ latest() {
       else last | "\(.status) \(.conclusion // "none") \(.html_url)" end' 2>&1
 }
 
+# Print "<status> <html_url>" for the oldest unfinished workflow_dispatch run
+# of TAG at SHA for one workflow, or "none" when every such run has finished.
+# On an API or parse failure, print the error text and return nonzero.
+dispatch_running() {
+  local wf=$1 body
+  if ! body=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$SHA&event=workflow_dispatch&per_page=100" 2>"$ERRS"); then
+    tr '\n' ' ' < "$ERRS"
+    return 1
+  fi
+  printf '%s\n' "$body" | jq -er --arg tag "$TAG" --arg sha "$SHA" '
+    [.workflow_runs[]
+      | select(.head_branch == $tag and .head_sha == $sha
+               and .event == "workflow_dispatch" and .status != "completed")]
+    | sort_by(.created_at)
+    | if length == 0 then "none" else first | "\(.status) \(.html_url)" end' 2>&1
+}
+
 mapfile -t pending < <(discover)
 if [ "${#pending[@]}" -eq 0 ]; then
   echo "No package-*.yml workflows found in $WORKFLOW_DIR; refusing to treat an empty set as done" >&2
@@ -80,6 +120,13 @@ if [ "${DISCOVER_ONLY:-}" = 1 ]; then
   printf '%s\n' "${pending[@]}"
   exit 0
 fi
+for wf in ${AWAIT_ALSO:-}; do
+  if [ ! -e "$WORKFLOW_DIR/$wf" ]; then
+    echo "AWAIT_ALSO names $wf, which is not in $WORKFLOW_DIR; refusing to wait on a workflow that does not exist" >&2
+    exit 1
+  fi
+  pending+=("$wf")
+done
 
 ERRS=$(mktemp)
 trap 'rm -f "$ERRS"' EXIT
@@ -101,10 +148,26 @@ for ((poll = 1; poll <= AWAIT_POLLS; poll++)); do
         # The tag run has not been created yet.
         still+=("$wf") ;;
       completed)
+        if [ "$conclusion" = success ] && [ "${AWAIT_DISPATCH:-}" = 1 ]; then
+          if ! dstate=$(dispatch_running "$wf"); then
+            seen[$wf]="API error: $dstate"
+            still+=("$wf")
+            continue
+          fi
+          if [ "$dstate" != none ]; then
+            read -r dstatus durl <<< "$dstate"
+            seen[$wf]="$dstatus (a workflow_dispatch run on the tag) $durl"
+            still+=("$wf")
+            continue
+          fi
+        fi
         if [ "$conclusion" = success ]; then
           echo "$wf: succeeded ($url)"
+          if [ -n "${RUNS_FILE:-}" ]; then
+            echo "$wf ${url##*/}" >> "$RUNS_FILE"
+          fi
         else
-          echo "$wf: run for $TAG concluded '$conclusion' ($url); not publishing to the AUR" >&2
+          echo "$wf: run for $TAG concluded '$conclusion' ($url); not $AWAIT_FOR" >&2
           echo "$RECOVERY" >&2
           exit 1
         fi ;;
@@ -122,10 +185,10 @@ for ((poll = 1; poll <= AWAIT_POLLS; poll++)); do
   if [ "$poll" -lt "$AWAIT_POLLS" ]; then sleep "$AWAIT_INTERVAL"; fi
 done
 
-echo "Gave up after $AWAIT_POLLS polls; not publishing to the AUR. Still unfinished:" >&2
+echo "Gave up after $AWAIT_POLLS polls; not $AWAIT_FOR. Still unfinished:" >&2
 for wf in "${pending[@]}"; do
   echo "  $wf: ${seen[$wf]}" >&2
 done
-echo "If a run is still going, re-run the AUR Publish job for $TAG once it has succeeded." >&2
+echo "If a run is still going, re-run $AWAIT_RERUN for $TAG once it has succeeded." >&2
 echo "$RECOVERY" >&2
 exit 1

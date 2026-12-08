@@ -54,7 +54,7 @@ jobs:
           # databases without upgrading the image pulls the newest libraries
           # in alongside an image built against older ones, which pacman
           # refuses outright when a soname moves (openssl 4.1's libcrypto.so).
-          pacman -Syu --noconfirm --needed base-devel namcap git curl jq
+          pacman -Syu --noconfirm --needed base-devel namcap git curl jq gnupg
 
       # The tree to build, lint and (in the publish job) publish. inputs.tag
       # is empty unless a dispatch names a tag, and an empty ref checks out
@@ -94,6 +94,11 @@ jobs:
         # Fixture tests, with canned namcap output, for the script the lint
         # below runs namcap through.
         run: bash gate-src/packaging/aur/test-namcap-gate.sh
+
+      - name: Test the source signature handling
+        # Fixture tests for the script the tarball step below and the publish
+        # job use, against this revision's PKGBUILD and a pre-signing tag's.
+        run: bash gate-src/packaging/aur/test-source-signature.sh
 
       - name: Resolve package version
         id: ver
@@ -141,32 +146,48 @@ jobs:
         # refuses root and because that is how the lint below runs.
         run: sudo -u builder bash gate-src/packaging/aur/test-namcap-gate.sh --live
 
-      - name: Build a local source tarball of the checkout
+      - name: Build a local source tarball of the checkout, signed if the PKGBUILD checks one
+        id: tarball
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          # The PKGBUILD source= points at GitHub archive/<tag>.tar.gz, which does
-          # not exist for a branch push, a PR, or an unreleased rc tag and would
-          # 404. Instead build the checked-out tree by packing it into a local
-          # tarball whose top-level directory matches what the PKGBUILD expects
-          # ("fips-<pkgver>/"); patch-pkgbuild.sh repoints source= at it.
-          TARBALL="packaging/aur/fips-${VERSION}.tar.gz"
+          # The PKGBUILD's source is a release asset, which does not exist for
+          # a branch push, a PR, or an unreleased rc tag and would 404. Instead
+          # build the checked-out tree by packing it into a local tarball with
+          # the name and top-level directory ("fips-<pkgver>/") the PKGBUILD
+          # expects; patch-pkgbuild.sh repoints source= at it. When the
+          # PKGBUILD checks a signature, the helper also signs the tarball with
+          # a throwaway key, whose public half goes into the build user's
+          # keyring, so makepkg checks it the way an AUR user's makepkg checks
+          # the release's, against validpgpkeys. A tag cut before release
+          # signing checks none, and its patch-pkgbuild.sh expects the older
+          # tarball name; the helper (from gate-src) handles both.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz \
-            --prefix="fips-${VERSION}/" -o "$TARBALL" HEAD
+          bash gate-src/packaging/aur/source-signature.sh local "$VERSION" > "$RUNNER_TEMP/local-source.txt"
+          cat "$RUNNER_TEMP/local-source.txt" >> "$GITHUB_OUTPUT"
+          TARBALL=$(sed -n 's/^tarball=//p' "$RUNNER_TEMP/local-source.txt")
+          PUBKEY=$(sed -n 's/^pubkey=//p' "$RUNNER_TEMP/local-source.txt")
           chown builder:builder "$TARBALL"
-          ls -l "$TARBALL"
+          if [ -n "$PUBKEY" ]; then
+            sudo -u builder -H gpg --batch --quiet --import "$PUBKEY"
+            chown builder:builder "$TARBALL.asc"
+            ls -l "$TARBALL" "$TARBALL.asc"
+          else
+            echo "The PKGBUILD at this revision checks no signature; the tarball is not signed."
+            ls -l "$TARBALL"
+          fi
 
       - name: Patch PKGBUILD
         env:
           TAG: v${{ steps.ver.outputs.version }}
           VERSION: ${{ steps.ver.outputs.version }}
           PKGREL: ${{ steps.ver.outputs.pkgrel }}
+          LOCAL_TARBALL: ${{ steps.tarball.outputs.tarball }}
+          LOCAL_SIGNING_FPR: ${{ steps.tarball.outputs.fpr }}
         run: |
           set -euo pipefail
-          LOCAL_TARBALL="packaging/aur/fips-${VERSION}.tar.gz" \
-            bash packaging/aur/patch-pkgbuild.sh
+          bash packaging/aur/patch-pkgbuild.sh
           chown builder:builder packaging/aur/PKGBUILD
 
       - name: makepkg build and namcap lint (as build user)
@@ -200,7 +221,8 @@ jobs:
   # It also waits for every package-*.yml run on the tag to succeed before it
   # pushes: the AUR must not point at a tag whose release assets are still
   # uploading or failed, and once it does, withdrawing the tag breaks the AUR
-  # package (its b2sum pins the tag's source archive).
+  # package (its b2sum pins the tag's source tarball). Then it waits for the
+  # source tarball's signature, which makepkg checks on every user's machine.
   #
   # Before anything else it checks that the tag resolves to the commit
   # aur-build built and linted, so a tag moved between the two jobs, or an
@@ -210,9 +232,9 @@ jobs:
     name: Publish fips to AUR
     needs: aur-build
     runs-on: ubuntu-latest
-    # Above the gate's own 60-minute budget, so the gate reports a timeout
-    # rather than the runner killing it.
-    timeout-minutes: 90
+    # Above the two waits' 60-minute budgets together, so each reports a
+    # timeout rather than the runner killing it.
+    timeout-minutes: 150
     permissions:
       contents: read
       actions: read
@@ -271,14 +293,16 @@ jobs:
           fi
           echo "Publishing ${SHA}, the commit aur-build linted"
 
-      # The gate script comes from this workflow's own revision, not the tag:
-      # a dispatch republishing a tag cut before the gate existed would not
+      # The gate scripts come from this workflow's own revision, not the tag:
+      # a dispatch republishing a tag cut before a gate existed would not
       # find it in the tag's tree. The workflows it waits on still come from
       # the tag's tree, which is what the tag push triggered.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: gate-src
-          sparse-checkout: packaging/aur
+          sparse-checkout: |
+            packaging/aur
+            packaging/signing
 
       - name: Wait for the tag's package workflows
         env:
@@ -291,12 +315,41 @@ jobs:
           SHA="$SHA" WORKFLOW_DIR=.github/workflows \
             bash gate-src/packaging/aur/await-package-runs.sh
 
+      # The PKGBUILD names the release's source tarball and its signature, and
+      # makepkg refuses a missing or bad signature, so wait until Release
+      # Signing has signed it (the maintainer approves that run). A tag whose
+      # PKGBUILD predates release signing builds from GitHub's archive and has
+      # nothing to wait for.
+      - name: Wait for the source tarball's signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          rc=0
+          bash gate-src/packaging/aur/source-signature.sh check || rc=$?
+          if [ "$rc" -eq 1 ]; then
+            echo "The PKGBUILD at $TAG checks no signature; nothing to wait for."
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          bash gate-src/packaging/signing/await-signature.sh --default-branch-key \
+            "$TAG" "fips-${VERSION}-source.tar.gz"
+
       - name: Patch PKGBUILD with pkgver, pkgrel, conflicts, and b2sums
         env:
           TAG: ${{ steps.tag.outputs.tag }}
           VERSION: ${{ steps.tag.outputs.version }}
           PKGREL: ${{ steps.tag.outputs.pkgrel }}
         run: bash packaging/aur/patch-pkgbuild.sh
+
+      # makepkg checks the signature against the user's own keyring, so the
+      # AUR package carries the release key as keys/pgp/<fingerprint>.asc,
+      # where AUR helpers and makepkg users look for it. A tag whose PKGBUILD
+      # checks no signature gets the directory empty, which adds nothing.
+      - name: Stage the release key for the AUR package
+        run: bash gate-src/packaging/aur/source-signature.sh stage-key
 
       - name: Publish to AUR
         uses: KSXGitHub/github-actions-deploy-aur@abe8ac26b51011c88be58c8809fd2ac674068ea5 # v4.1.2
@@ -308,6 +361,7 @@ jobs:
             packaging/aur/fips.sysusers
             packaging/aur/fips.tmpfiles
             packaging/aur/fips.install
+            packaging/aur/keys
           commit_username: ${{ github.repository_owner }}
           commit_email: ${{ secrets.AUR_EMAIL }}
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

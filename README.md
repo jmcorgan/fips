@@ -139,6 +139,10 @@ emulation.
 **Start from a released package.** Every packaged platform in the table
 below gets an installer built and published per release, with checksums,
 on the [releases page](https://github.com/jmcorgan/fips/releases/latest).
+From v0.5.4 on, each release file is signed with the project's release key;
+[docs/how-to/verify-downloads.md](docs/how-to/verify-downloads.md) shows
+how to check one.
+The release signing key is not yet published. <!-- release-key-fingerprint -->
 Building from source produces the same artifacts and the same
 post-install state, so it is the path to take when you want to modify
 FIPS rather than run it.

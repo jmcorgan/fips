@@ -23,7 +23,11 @@
 # the process-tree teardown library (testing/lib/proc-tree.sh), over the
 # integration stage's lane library, the build stage's step library and their
 # test (testing/lib/lanes.sh, testing/lib/steps.sh,
-# testing/lib/ci-lanes-test.sh), and over the
+# testing/lib/ci-lanes-test.sh), over the release signing scripts and their
+# tests (packaging/signing/*.sh), which the Release Signing workflow runs,
+# with the guard that checks the published release key
+# (testing/check-release-key.sh) and the AUR jobs' source signature helper
+# and its tests (packaging/aur/source-signature.sh), and over the
 # WireGuard example's container entrypoint
 # (examples/wireguard-sidecar-macos/entrypoint-sidecar.sh).
 #
@@ -60,10 +64,12 @@
 #     testing/check-package-versions.sh,
 #     testing/check-glibc-floor.sh, testing/glibc-floor/test.sh,
 #     testing/lib/tool-hint.sh, testing/lib/proc-tree.sh, lanes.sh, steps.sh
-#     and ci-lanes-test.sh in testing/lib/, and the WireGuard
+#     and ci-lanes-test.sh in testing/lib/, every packaging/signing/*.sh,
+#     testing/check-release-key.sh, packaging/aur/source-signature.sh,
+#     packaging/aur/test-source-signature.sh and the WireGuard
 #     example's entrypoint-sidecar.sh as bash, with no exclusions, following
-#     what each sources (-x), so a sourced helper is checked as the script
-#     uses it.
+#     what each sources (-x, --external-sources), so a sourced helper's
+#     variables and functions are checked as the script uses them.
 #     They are CI and example scripts, not shipped ones, and the sh
 #     exclusion set below misfires on bash.
 #
@@ -83,7 +89,8 @@
 #
 # Every sh-family script in those two directories must be on the list below. A
 # new one that is not fails the guard, so a script added to the package is not
-# silently left unlinted.
+# silently left unlinted. The same holds for every packaging/signing/*.sh,
+# which must be in BASH_TARGETS: those scripts handle the release signing key.
 #
 # Exit 0 = clean. Exit 1 = a finding, a listed script missing, or a shipped
 # script not on the list. Exit 2 = the guard could not run (shellcheck or git
@@ -141,6 +148,16 @@ BASH_TARGETS=(
     "testing/check-package-versions.sh"
     "testing/check-glibc-floor.sh"
     "testing/glibc-floor/test.sh"
+    "packaging/signing/lib.sh"
+    "packaging/signing/sign-release.sh"
+    "packaging/signing/verify-release.sh"
+    "packaging/signing/check-provenance.sh"
+    "packaging/signing/await-signature.sh"
+    "packaging/signing/request-signing.sh"
+    "packaging/signing/test-release-signing.sh"
+    "testing/check-release-key.sh"
+    "packaging/aur/source-signature.sh"
+    "packaging/aur/test-source-signature.sh"
     "examples/wireguard-sidecar-macos/entrypoint-sidecar.sh"
 )
 
@@ -184,6 +201,23 @@ while IFS= read -r f; do
         findings=1
     fi
 done <<< "$shipped"
+
+# ── Completeness: every release signing script is on the list ──────────────
+signing=$(git ls-files -- 'packaging/signing/*.sh') || {
+    echo "check-shellcheck: git ls-files failed for packaging/signing, refusing to pass" >&2
+    exit 2
+}
+while IFS= read -r f; do
+    [[ -n "$f" && -f "$f" ]] || continue
+    listed=0
+    for t in "${BASH_TARGETS[@]}"; do
+        [[ "$t" == "$f" ]] && { listed=1; break; }
+    done
+    if [[ $listed -eq 0 ]]; then
+        echo "FAIL: $f is a release signing script missing from BASH_TARGETS in $0"
+        findings=1
+    fi
+done <<< "$signing"
 
 # ── Lint ─────────────────────────────────────────────────────────────────────
 lint() {

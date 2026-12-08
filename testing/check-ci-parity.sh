@@ -435,6 +435,8 @@ STEPS = {
         "Check every CI container, network and volume carries the run label": "ci-labels",
         "Check every directory carries a README.md": "readmes",
         "Check the OpenWrt package's shell scripts with shellcheck": "shellcheck",
+        "Check the release signing scripts with a throwaway key": "release-signing",
+        "Check the release key and its published fingerprint": "release-key",
         "Run convergence-gate unit tests": "wait-converge",
         "Run NAT lab relay start and guard unit tests": "relay-verdict",
         "Run container start retry unit tests": "docker-run",
@@ -585,6 +587,10 @@ CMDS = {
         ["testing/check-readmes.py"],
     ("ci-parity", "Check the OpenWrt package's shell scripts with shellcheck"):
         ["testing/check-shellcheck.sh", "SHELLCHECK="],
+    ("ci-parity", "Check the release signing scripts with a throwaway key"):
+        ["packaging/signing/test-release-signing.sh"],
+    ("ci-parity", "Check the release key and its published fingerprint"):
+        ["testing/check-release-key.sh"],
     ("ci-parity", "Run convergence-gate unit tests"): ["testing/lib/wait-converge-test.sh"],
     ("ci-parity", "Run NAT lab relay start and guard unit tests"):
         ["testing/lib/relay-verdict-test.sh"],
