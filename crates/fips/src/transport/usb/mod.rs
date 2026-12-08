@@ -114,6 +114,15 @@ impl Drop for UsbConnection {
 
 type Pool = Arc<Mutex<HashMap<TransportAddr, UsbConnection>>>;
 
+/// The peer each pooled link's hello named, by link address.
+type Neighbors = Arc<std::sync::Mutex<HashMap<TransportAddr, DiscoveredPeer>>>;
+
+fn lock_neighbors(
+    neighbors: &Neighbors,
+) -> std::sync::MutexGuard<'_, HashMap<TransportAddr, DiscoveredPeer>> {
+    neighbors.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// USB transport for FIPS.
 pub struct UsbTransport {
     transport_id: TransportId,
@@ -129,8 +138,10 @@ pub struct UsbTransport {
     accept_task: Option<JoinHandle<()>>,
     /// The host role's bus watcher, when `host` is configured.
     host_task: Option<JoinHandle<()>>,
-    /// Peers whose hello completed, drained by `discover()`.
-    neighbors: Arc<std::sync::Mutex<Vec<DiscoveredPeer>>>,
+    /// The peer of each pooled link, as its hello named it, reported by
+    /// every `discover()`. Changed only under the pool's guard, so it holds
+    /// exactly the pooled links.
+    neighbors: Neighbors,
     /// Links that ended on their own, drained by `take_closed_links()`.
     closed: Arc<std::sync::Mutex<Vec<TransportAddr>>>,
     /// Poked when a link is added to `closed`, so the node reads it at once.
@@ -169,7 +180,7 @@ impl UsbTransport {
             packet_tx,
             accept_task: None,
             host_task: None,
-            neighbors: Arc::new(std::sync::Mutex::new(Vec::new())),
+            neighbors: Arc::new(std::sync::Mutex::new(HashMap::new())),
             closed: Arc::new(std::sync::Mutex::new(Vec::new())),
             closed_notify: Arc::new(tokio::sync::Notify::new()),
             draining: DrainingWriters::default(),
@@ -278,7 +289,11 @@ impl UsbTransport {
         if let Some(task) = self.host_task.take() {
             task.abort();
         }
-        self.pool.lock().await.clear();
+        {
+            let mut pool = self.pool.lock().await;
+            pool.clear();
+            lock_neighbors(&self.neighbors).clear();
+        }
         // Links the node closed are out of the pool; end their writers too.
         self.draining.stop().await;
         self.state = TransportState::Down;
@@ -372,7 +387,11 @@ impl UsbTransport {
     /// teardown (a replug, link loss, the transport stopping) drops the link
     /// with its writer and discards the queue.
     pub async fn close_connection_async(&self, addr: &TransportAddr) {
-        let removed = self.pool.lock().await.remove(addr);
+        let removed = {
+            let mut pool = self.pool.lock().await;
+            lock_neighbors(&self.neighbors).remove(addr);
+            pool.remove(addr)
+        };
         if let Some(mut conn) = removed {
             let writer = conn.send_task.take();
             // Aborts the reader and drops the queue's sender, so the writer
@@ -453,10 +472,13 @@ impl Transport for UsbTransport {
         ))
     }
 
+    /// Every pooled link's peer, at every call: a link stays a candidate
+    /// for as long as it is pooled. The node skips one whose peer it holds
+    /// live over another link, and the link must still be offered once that
+    /// other link ends, since nothing else would bring the peer back over
+    /// the cable.
     fn discover(&self) -> Result<Vec<DiscoveredPeer>, TransportError> {
-        Ok(std::mem::take(
-            &mut *self.neighbors.lock().unwrap_or_else(|e| e.into_inner()),
-        ))
+        Ok(lock_neighbors(&self.neighbors).values().cloned().collect())
     }
 
     /// Always: a completed hello is the only way a USB peer is ever reached,
@@ -482,7 +504,7 @@ struct LinkContext {
     local_node: NodeAddr,
     pool: Pool,
     packet_tx: PacketTx,
-    neighbors: Arc<std::sync::Mutex<Vec<DiscoveredPeer>>>,
+    neighbors: Neighbors,
     closed: Arc<std::sync::Mutex<Vec<TransportAddr>>>,
     closed_notify: Arc<tokio::sync::Notify>,
     stats: Arc<UsbStats>,
@@ -622,13 +644,16 @@ async fn admit(ctx: LinkContext, link: UsbLink) {
                 recv_task,
             },
         );
+        // Under the pool's guard, so a link ending at once cannot leave its
+        // peer behind. Replaces the peer of a link this one evicted.
+        lock_neighbors(&ctx.neighbors).insert(
+            ta.clone(),
+            DiscoveredPeer::with_hint(ctx.transport_id, ta, peer_key),
+        );
     }
 
     ctx.stats.record_link_established();
     info!(link = %label, peer = %peer_node, "USB link established");
-    let mut neighbors = ctx.neighbors.lock().unwrap_or_else(|e| e.into_inner());
-    neighbors.retain(|p| p.addr != ta);
-    neighbors.push(DiscoveredPeer::with_hint(ctx.transport_id, ta, peer_key));
 }
 
 /// The hello a node with `pubkey` sends, for tests that play the far end of a
@@ -753,7 +778,15 @@ async fn receive_loop(mut reader: LinkRead, addr: TransportAddr, id: ConnId, ctx
 /// if it was still the pooled link at that address, report it closed. A link
 /// already replaced or closed by the node is neither.
 async fn link_ended(ctx: &LinkContext, addr: &TransportAddr, id: ConnId) {
-    if remove_own(&mut *ctx.pool.lock().await, addr, id).is_some() {
+    let ended = {
+        let mut pool = ctx.pool.lock().await;
+        let ended = remove_own(&mut pool, addr, id).is_some();
+        if ended {
+            lock_neighbors(&ctx.neighbors).remove(addr);
+        }
+        ended
+    };
+    if ended {
         ctx.closed
             .lock()
             .unwrap_or_else(|e| e.into_inner())

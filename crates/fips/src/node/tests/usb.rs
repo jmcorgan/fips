@@ -310,6 +310,109 @@ async fn a_pair_whose_link_closed_is_offered_again_at_its_next_report() {
     cleanup_nodes(&mut nodes).await;
 }
 
+/// Give `tn`, a loopback test node, a started USB transport `id` whose
+/// packets reach the node's one receive channel, and return the queue its
+/// links arrive on.
+async fn add_usb_transport(tn: &mut TestNode, id: TransportId) -> Arc<UsbLinkQueue> {
+    let links = Arc::new(UsbLinkQueue::new());
+    let (packet_tx, mut packet_rx) = packet_channel(256);
+    let (_, node_rx) = spanning_tree::LOOPBACK_REGISTRY
+        .lock()
+        .unwrap()
+        .get(&tn.addr)
+        .expect("a loopback test node")
+        .clone();
+    tokio::spawn(async move {
+        while let Some(packet) = packet_rx.recv().await {
+            if node_rx.send(packet).is_err() {
+                break;
+            }
+        }
+    });
+    let mut transport = UsbTransport::new(
+        id,
+        None,
+        UsbConfig::default(),
+        Arc::clone(&links),
+        packet_tx,
+    );
+    transport.set_local_pubkey(tn.node.identity().pubkey().serialize());
+    transport.start_async().await.unwrap();
+    tn.node
+        .transports
+        .insert(id, TransportHandle::Usb(transport));
+    links
+}
+
+/// A cable plugged in while its peer is already connected over another
+/// transport is skipped then, as a live peer's every other candidate is;
+/// once that other link ends, the cable must bring the peer back. The
+/// transport therefore reports a pooled link at every discovery, not once.
+/// Mutation: drain the reports in `discover()` again.
+#[tokio::test]
+async fn a_cable_brings_back_a_peer_whose_other_link_ended() {
+    let mut nodes =
+        super::rekey_parity::linked_pair(super::paths::disabled(), super::paths::disabled()).await;
+    for n in nodes.iter_mut() {
+        n.node.supervisor.state = NodeState::Running;
+    }
+    let t1 = nodes[0].transport_id;
+    let usb = TransportId::new(2);
+    let links0 = add_usb_transport(&mut nodes[0], usb).await;
+    let links1 = add_usb_transport(&mut nodes[1], usb).await;
+    let (addr_0, addr_1) = (*nodes[0].node.node_addr(), *nodes[1].node.node_addr());
+
+    let (a, b) = UsbLink::pair("acc0", "host/1-1");
+    links0.push(a);
+    links1.push(b);
+    let label_0 = TransportAddr::from_string("acc0");
+    let label_1 = TransportAddr::from_string("host/1-1");
+    for (n, label) in [(&nodes[0], &label_0), (&nodes[1], &label_1)] {
+        let handle = n.node.transports.get(&usb).unwrap();
+        let mut pooled = false;
+        for _ in 0..200 {
+            if handle.has_connection(label).await {
+                pooled = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(pooled, "the cable's hello completes at {label}");
+    }
+    // Each node hears the cable while its peer is live over loopback.
+    settle(&mut nodes).await;
+    assert_eq!(
+        active_at(&nodes[0], &addr_1).map(|(t, _)| t),
+        Some(t1),
+        "precondition: the peer is still on loopback"
+    );
+
+    let (b1, a1) = (nodes[1].addr.clone(), nodes[0].addr.clone());
+    super::paths::loopback(&nodes[0], t1).end_link(&b1);
+    super::paths::loopback(&nodes[1], t1).end_link(&a1);
+    for n in nodes.iter_mut() {
+        n.node.read_closed_links().await;
+    }
+    assert!(
+        nodes[0].node.get_peer(&addr_1).is_none(),
+        "precondition: the loopback link's end removes the peer"
+    );
+
+    settle(&mut nodes).await;
+    assert_eq!(
+        active_at(&nodes[0], &addr_1),
+        Some((usb, label_0)),
+        "node 0 has node 1 back over the cable"
+    );
+    assert_eq!(
+        active_at(&nodes[1], &addr_0),
+        Some((usb, label_1)),
+        "node 1 has node 0 back over the cable"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
 /// Ask the control socket at `path` for its peer listing, as `fipsctl`
 /// does; `None` while nothing answers there.
 #[cfg(unix)]

@@ -89,13 +89,49 @@ async fn a_cable_publishes_each_peer_with_its_key() {
     assert_eq!(seen_by_b[0].addr, ta_b);
     assert_eq!(seen_by_b[0].pubkey_hint.unwrap().serialize(), a.pubkey);
 
-    // Drained: a second poll finds nothing new.
-    assert!(a.transport.discover().unwrap().is_empty());
+    // Not drained: a pooled link is reported at every poll.
+    let again = a.transport.discover().unwrap();
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].addr, ta_a);
     assert_eq!(
         a.transport.connection_state_sync(&ta_a),
         ConnectionState::Connected
     );
     a.transport.connect_async(&ta_a).await.unwrap();
+}
+
+/// A link the node closes is no longer reported.
+/// Mutation: leave the report in place in `close_connection_async`.
+#[tokio::test]
+async fn a_closed_link_is_no_longer_reported() {
+    let (a, _b, ta_a, _ta_b) = cabled().await;
+    assert_eq!(a.transport.discover().unwrap().len(), 1);
+
+    a.transport.close_connection_async(&ta_a).await;
+    assert!(a.transport.discover().unwrap().is_empty());
+}
+
+/// A link that ends on its own is no longer reported.
+/// Mutation: leave the report in place in `link_ended`.
+#[tokio::test]
+async fn an_ended_link_is_no_longer_reported() {
+    let a = side(1).await;
+    let (link_a, far) = UsbLink::pair("acc0", "far");
+    a.links.push(link_a);
+    far.tx.send(hello_for(&test_pubkey(2))).await.unwrap();
+    let ta = TransportAddr::from_string("acc0");
+    wait_for("link pooled", async || {
+        a.transport.has_connection(&ta).await
+    })
+    .await;
+    assert_eq!(a.transport.discover().unwrap().len(), 1);
+
+    drop(far);
+    wait_for("link ended", async || {
+        !a.transport.has_connection(&ta).await
+    })
+    .await;
+    assert!(a.transport.discover().unwrap().is_empty());
 }
 
 #[tokio::test]
