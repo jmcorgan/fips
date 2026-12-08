@@ -252,6 +252,8 @@ impl UsbTransport {
                 uri: self.config.uri().to_string(),
                 #[cfg(all(feature = "usb-host", any(target_os = "linux", target_os = "android")))]
                 switches: self.switches.clone(),
+                #[cfg(all(feature = "usb-host", any(target_os = "linux", target_os = "android")))]
+                serials: self.serials(),
             },
             Arc::clone(&self.links),
         )));
@@ -273,7 +275,17 @@ impl UsbTransport {
             Arc::clone(&self.links),
             self.config.uri().to_string(),
             self.switches.clone(),
+            self.serials(),
         )));
+    }
+
+    /// The configured `host_serials`, for the host role.
+    #[cfg(all(
+        feature = "usb-host",
+        any(target_os = "linux", target_os = "macos", target_os = "android")
+    ))]
+    fn serials(&self) -> host::Serials {
+        self.config.host_serials().map(Arc::from)
     }
 
     /// `host` is configured on a build that cannot watch the bus. On Android
@@ -531,6 +543,9 @@ struct LinkContext {
     /// See `UsbTransport::switches`.
     #[cfg(all(feature = "usb-host", any(target_os = "linux", target_os = "android")))]
     switches: host::Switches,
+    /// The configured `host_serials`, for handed-over host devices.
+    #[cfg(all(feature = "usb-host", any(target_os = "linux", target_os = "android")))]
+    serials: host::Serials,
 }
 
 /// Take attached links as they arrive and admit each on its own task, so a
@@ -577,6 +592,7 @@ fn adopt_host_device(
         Arc::clone(links),
         uri.to_string(),
         ctx.switches.clone(),
+        ctx.serials.clone(),
     ));
 }
 

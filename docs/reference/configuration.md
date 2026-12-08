@@ -1411,17 +1411,27 @@ The two roles come from different places:
   cable). With `host: true` and a build with the `usb-host` Cargo feature,
   the node watches the bus (Linux, macOS) and switches every device that
   looks like a phone: one exposing an MTP, PTP or adb interface, as an
-  Android phone does in every USB mode. There is no allowlist: an Android
-  phone plugged in only to charge or for adb leaves MTP mode and shows the
-  accessory dialog, and without a FIPS app it is asked again after each
-  failed switch, up to three times per plug, and an accessory that never
-  links is reopened every 5 s while it stays plugged in. A link that
+  Android phone does in every USB mode. Without `host_serials` that is
+  every such device: an Android phone plugged in only to charge or for adb
+  leaves MTP mode and shows the accessory dialog, and without a FIPS app
+  it is asked again after each failed switch, up to three times per plug.
+  Set `host_serials` to the serial numbers of the phones meant to link,
+  and every other device is left alone. An accessory that never answers
+  is reopened about every 11 s (the 5 s hello timeout, a 1 s drain and a
+  5 s pause), and left alone after six silent opens, about a minute, until
+  it is replugged. A link that
   ends while the phone stays an accessory is recovered by resetting the
   phone, at most once per 30 s; a second end within that, or a link the
   node closed itself (a peer denied by `peers.allow`/`peers.deny`, say),
   leaves the accessory unlinked until the phone is replugged. On Android, an
   app hands the node a device it holds the host role of through the same
-  handle.
+  handle, and `host_serials` applies to it too.
+
+Anything at the far end of a cable that completes the hello becomes a peer
+candidate, as a LAN beacon does: the hello's key is a claim, and the
+node's handshake then proves it. Which nodes may become peers is set by
+`peers.allow` and `peers.deny`, as for every transport; `host_serials` only
+chooses which devices the host role touches.
 
 No package build enables `usb-host`, and the daemon cannot obtain an
 accessory descriptor, so a packaged `fips` with `transports.usb`
@@ -1432,6 +1442,7 @@ builds.
 |-----------|------|---------|-------------|
 | `transports.usb.mtu` | u16 | `2048` | Link MTU, capped at one USB transfer (16384) |
 | `transports.usb.host` | bool | `false` | Act as USB host: switch phones into accessory mode and link with them. Needs the `usb-host` feature; Linux, macOS, Android |
+| `transports.usb.host_serials` | list of strings | unset | USB serial numbers of the only devices the host role switches or links with; a device with no serial number is left alone. Unset: every device that looks like a phone |
 | `transports.usb.uri` | string | the FIPS project page | Announced to a switched phone as the accessory's URI, where Android points a phone with no app for the accessory |
 | `transports.usb.role` | string | `"normal"` | This transport's part in a link's paths; see `role` under Multipath |
 

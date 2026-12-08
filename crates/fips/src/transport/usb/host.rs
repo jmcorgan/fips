@@ -18,6 +18,9 @@
 //! does not answer the AOA protocol query is left alone until it is next
 //! plugged in.
 //!
+//! With `host_serials` configured, only devices whose serial number it
+//! lists are touched at all, phones and accessories alike: see [`admits`].
+//!
 //! ## Asking a phone once
 //!
 //! Each AOA start makes the phone leave the bus and come back as an
@@ -129,6 +132,24 @@ impl Switches {
     }
 }
 
+/// The serial numbers the host role is held to (`host_serials`), shared and
+/// cheap to clone: `None` touches every device that looks like a phone.
+pub(crate) type Serials = Option<Arc<[String]>>;
+
+/// Whether the host role may touch a device with serial number `serial`:
+/// any when `allowed` is unset, otherwise only one it lists. A device with
+/// no serial number cannot be told apart from another, so a list admits
+/// none.
+pub(crate) fn admits(allowed: &Serials, serial: Option<&str>) -> bool {
+    let Some(allowed) = allowed else {
+        return true;
+    };
+    match serial.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(serial) => allowed.iter().any(|a| a.trim() == serial),
+        None => false,
+    }
+}
+
 /// The key a phone's switch is claimed under: its serial number, which it
 /// keeps across leaving and rejoining the bus, or `label` for a device with
 /// none.
@@ -225,9 +246,17 @@ async fn still_here(dev: &nusb::Device) -> bool {
 const RECOVER_COOLDOWN: Duration = Duration::from_secs(30);
 
 /// How long after a link that heard nothing ends the accessory is opened
-/// again.
+/// again. With the hello timeout and [`OUT_DRAIN`] before it, an accessory
+/// with no app is opened about every 11 s.
 #[cfg(not(target_os = "android"))]
 const REOPEN_DELAY: Duration = Duration::from_secs(5);
+
+/// The most links in a row an accessory may end without a word from the
+/// phone before it is left alone until replugged: about a minute of
+/// reopening. A phone with no FIPS app answers nothing, and opening it
+/// for as long as it stays plugged would never stop.
+#[cfg(not(target_os = "android"))]
+const SILENT_OPENS: usize = 6;
 
 /// When each phone, by switch key, was last reset to recover its link.
 #[cfg(not(target_os = "android"))]
@@ -268,7 +297,12 @@ const PUMP_QUEUE_DEPTH: usize = 8;
 ///
 /// `uri` is announced in the AOA handshake: a phone with no app that accepts
 /// the accessory offers it to the user, so it should say where to get one.
-pub(crate) async fn run(links: Arc<UsbLinkQueue>, uri: String, switches: Switches) {
+pub(crate) async fn run(
+    links: Arc<UsbLinkQueue>,
+    uri: String,
+    switches: Switches,
+    serials: Serials,
+) {
     // Watch before listing, so a device plugged in between the two is seen.
     let mut watch = match nusb::watch_devices() {
         Ok(watch) => watch,
@@ -294,6 +328,7 @@ pub(crate) async fn run(links: Arc<UsbLinkQueue>, uri: String, switches: Switche
                     &uri,
                     &switches,
                     &resets,
+                    &serials,
                 );
             }
         }
@@ -305,7 +340,7 @@ pub(crate) async fn run(links: Arc<UsbLinkQueue>, uri: String, switches: Switche
         tokio::select! {
             event = watch.next() => match event {
                 Some(HotplugEvent::Connected(device)) => {
-                    consider(device, &mut handled, &mut tasks, &links, &uri, &switches, &resets);
+                    consider(device, &mut handled, &mut tasks, &links, &uri, &switches, &resets, &serials);
                 }
                 Some(HotplugEvent::Disconnected(id)) => {
                     handled.remove(&id);
@@ -319,7 +354,9 @@ pub(crate) async fn run(links: Arc<UsbLinkQueue>, uri: String, switches: Switche
 
 #[cfg(not(target_os = "android"))]
 /// Act on a device: open it as a link if it is an accessory, ask it to
-/// become one if it looks like a phone, otherwise nothing.
+/// become one if it looks like a phone, otherwise nothing. A device
+/// `serials` does not admit is left alone.
+#[allow(clippy::too_many_arguments)]
 fn consider(
     device: DeviceInfo,
     handled: &mut HashSet<DeviceId>,
@@ -328,11 +365,19 @@ fn consider(
     uri: &str,
     switches: &Switches,
     resets: &Resets,
+    serials: &Serials,
 ) {
     if handled.contains(&device.id()) {
         return;
     }
     let label = label_of(&device);
+    if (is_accessory(&device) || looks_like_phone(&device))
+        && !admits(serials, device.serial_number())
+    {
+        handled.insert(device.id());
+        debug!(device = %label, "USB host: serial number not in host_serials; leaving the device alone");
+        return;
+    }
     let key = switch_key(device.serial_number(), &label);
     if is_accessory(&device) {
         handled.insert(device.id());
@@ -344,7 +389,9 @@ fn consider(
             // while the device is on the bus: the app on the phone may have
             // had the accessory closed when this side opened it, and opens it
             // again later with nothing on the bus to say so. Opening is
-            // invisible to the phone, so a phone with no app costs nothing.
+            // invisible to the phone, so a phone with no app costs nothing,
+            // but it is given up after SILENT_OPENS in a row.
+            let mut silent = 0;
             loop {
                 let dev = match device.open().await {
                     Ok(dev) => dev,
@@ -369,6 +416,11 @@ fn consider(
                         }
                         if heard {
                             recover(&dev, &label, &key, &resets).await;
+                            return;
+                        }
+                        silent += 1;
+                        if silent >= SILENT_OPENS {
+                            warn!(link = %label, opens = silent, "USB host: accessory never answered; leaving it until it is replugged");
                             return;
                         }
                         debug!(link = %label, "USB host: accessory link ended without a word from the phone; opening it again");
@@ -435,6 +487,7 @@ pub(crate) async fn adopt(
     links: Arc<UsbLinkQueue>,
     uri: String,
     switches: Switches,
+    serials: Serials,
 ) {
     let dev = match nusb::Device::from_fd(fd).await {
         Ok(dev) => dev,
@@ -455,6 +508,10 @@ pub(crate) async fn adopt(
             .ok(),
         None => None,
     };
+    if !admits(&serials, serial.as_deref()) {
+        debug!(device = %label, "USB host: serial number not in host_serials; leaving the device alone");
+        return;
+    }
     let key = switch_key(serial.as_deref(), &label);
     if desc.vendor_id() == AOA_VID && AOA_PIDS.contains(&desc.product_id()) {
         switches.release(&key);

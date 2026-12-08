@@ -66,7 +66,11 @@ one transfer.
   for 10 s after, at most three times per plug. A link that ends while the
   phone stays an accessory is recovered: one that carried data by a device
   reset (at most once per 30 s per phone; a second end within that is left
-  until a replug), one that heard nothing by reopening it every 5 s. A link
+  until a replug), one that heard nothing by reopening it about every 11 s
+  (hello timeout, `OUT_DRAIN`, `REOPEN_DELAY`), given up after
+  `SILENT_OPENS` (6) in a row until a replug. With `host_serials` set, a
+  device whose serial number it does not list (or that has none) is not
+  touched, by the bus watcher or a handover. A link
   the node closed itself (its `NodeClose` set) is neither: the accessory
   stays unlinked until the phone is replugged. Bulk IN keeps four reads in flight; a bulk OUT
   transfer that ends on a packet boundary short of 16 KiB is followed by a

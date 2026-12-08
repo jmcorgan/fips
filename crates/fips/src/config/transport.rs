@@ -1004,10 +1004,17 @@ pub struct UsbConfig {
     /// `usb-host` feature. Default: false.
     ///
     /// Every device that looks like a phone (an MTP, PTP or adb interface)
-    /// is switched; there is no allowlist. A phone plugged in only to charge
-    /// or for adb leaves MTP mode and shows the accessory dialog.
+    /// is switched unless `host_serials` lists which. A phone plugged in only
+    /// to charge or for adb leaves MTP mode and shows the accessory dialog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<bool>,
+
+    /// The USB serial numbers of the only devices the host role touches:
+    /// phones it switches into accessory mode, and accessories it links
+    /// with. A device with no serial number is not touched. Default: unset,
+    /// every device that looks like a phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_serials: Option<Vec<String>>,
 
     /// Where a phone with no FIPS app is pointed, announced in the accessory
     /// handshake as the accessory's URI. Default: the FIPS project page.
@@ -1031,6 +1038,11 @@ impl UsbConfig {
     /// The URI announced to phones. Default: the FIPS project page.
     pub fn uri(&self) -> &str {
         self.uri.as_deref().unwrap_or(DEFAULT_USB_URI)
+    }
+
+    /// The serial numbers the host role is held to, if any.
+    pub fn host_serials(&self) -> Option<&[String]> {
+        self.host_serials.as_deref()
     }
 }
 

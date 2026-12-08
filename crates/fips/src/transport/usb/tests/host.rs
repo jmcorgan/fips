@@ -1,5 +1,30 @@
 use super::*;
 
+/// Without `host_serials` every device is admitted; with it, only a listed
+/// serial number, and never a device with none.
+/// Mutation: admit everything; or admit a device with no serial number.
+#[test]
+fn host_serials_admit_only_the_devices_they_list() {
+    assert!(admits(&None, Some("R58M12345")));
+    assert!(admits(&None, None));
+
+    let listed: Serials = Some(Arc::from(vec!["R58M12345".to_string()]));
+    assert!(admits(&listed, Some("R58M12345")));
+    assert!(
+        admits(&listed, Some(" R58M12345 ")),
+        "whitespace is ignored"
+    );
+    assert!(!admits(&listed, Some("ZY22ABCDE")));
+    assert!(!admits(&listed, None));
+    assert!(!admits(&listed, Some("")));
+
+    let none: Serials = Some(Arc::from(Vec::<String>::new()));
+    assert!(
+        !admits(&none, Some("R58M12345")),
+        "an empty list admits none"
+    );
+}
+
 /// A phone is asked once while its switch runs and for the cooldown
 /// after, whoever offers it; asked again after the cooldown, after a
 /// failed switch, and after it came up as an accessory.
@@ -83,6 +108,7 @@ async fn aoa_echo_against_a_phone() {
         Arc::clone(&links),
         "https://example.invalid".into(),
         Switches::default(),
+        None,
     ));
     let mut link = tokio::time::timeout(Duration::from_secs(15), links.next_link())
         .await
