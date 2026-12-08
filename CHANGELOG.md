@@ -463,6 +463,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Routing and discovery
 
+- On macOS, a daemon that moves to another network without a restart
+  answers LAN mDNS queries again. mdns-sd left the IPv4 mDNS group by the
+  old address, which macOS took as a different interface's membership, and
+  a join that failed was never retried, so the responder stopped answering
+  on the new network until the daemon restarted. mdns-sd 0.22.1 fixes both
+  (keepsimple1/mdns-sd#543, #523); fips now depends on 0.22.
 - The LAN mDNS advert now lists only the address families the advertised
   UDP socket receives: IPv4 for an IPv4 bind, IPv6 for a `[::]` bind with
   `IPV6_V6ONLY` set (the default under `net.ipv6.bindv6only=1`, as on
