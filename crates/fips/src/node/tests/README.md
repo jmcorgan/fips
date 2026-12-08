@@ -120,8 +120,14 @@ it holds the node to. In outline:
   `redial_loop.rs` (the redial-loop rule: an emulated peer whose redials
   keep replacing its peering while its session frames cannot be read is
   disconnected and barred at the fourth, its msg1s, its msg2s and this
-  node's dials to it refused until the bar lapses or is cleared; master
-  peers that fail over or roam every 20 s with their own traffic, and a
+  node's dials to it refused until the bar lapses or is cleared; one whose
+  redials alternate transports every 20 s with no session traffic, the
+  field shape, is barred at the sixth, with multipath off and on at the
+  node, as is a master peer failing over between transports a sixth time
+  within ten minutes; five alternating swaps, alternating swaps eleven
+  minutes apart, and a same-transport swap or an adoption between
+  alternating ones restart nothing early; master peers that fail over five
+  times or roam on one transport every 20 s with their own traffic, and a
   peer whose unreadable frames a transit peer forges, are never barred).
 - **Link rekey:** `rekey_answer.rs`, `rekey_attempt_ceiling.rs`,
   `rekey_clock.rs`, `rekey_cutover_ceiling.rs`, `rekey_cutover_index.rs`,

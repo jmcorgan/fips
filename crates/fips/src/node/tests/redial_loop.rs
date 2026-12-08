@@ -1,6 +1,16 @@
 //! A peer whose redials keep replacing its peering while none of its
-//! end-to-end traffic can be read: the redial-loop rule, the bar it raises,
-//! and the redials of a working peer, which never raise one.
+//! end-to-end traffic can be read, or keep moving it onto the other
+//! transport: the redial-loop rule's two triggers, the bar they raise, and
+//! the redials of a working peer that do neither, which never raise one.
+//!
+//! The split-session trigger bars at the fourth swap in a row whose
+//! interval showed A's session traffic over its own link unreadable. The
+//! alternating-transport trigger bars at the sixth swap in a row that moved
+//! A onto a transport its link was not on, whatever its session traffic
+//! showed (the operator's decision of 2026-12-08), so a working peer that
+//! fails over between transports more than five times within ten minutes is
+//! barred too, and the tests of working peers that are never barred make
+//! fewer alternating swaps or stay on one transport.
 //!
 //! The pair is the one of `roam_redial`: two loopback nodes on a frozen
 //! clock, every receive-loop timer run in its order. B is given a second
@@ -232,6 +242,17 @@ struct Looping {
     held: Option<Dialer>,
     /// What reached that redial's address since the last redial began.
     to_held: Vec<ReceivedPacket>,
+    /// The transport B holds A on, as the emulation last left it.
+    held_tid: TransportId,
+}
+
+/// Which transport an emulated redial comes from.
+#[derive(Clone, Copy, Debug)]
+enum Hop {
+    /// The one B does not hold A on.
+    Alternate,
+    /// The one B holds A on, at a new address.
+    Stay,
 }
 
 /// A third identity, emulated as A is, that B holds as a peer over its own
@@ -243,10 +264,11 @@ struct Transit {
 }
 
 impl Looping {
-    /// A and B peered, then A held still, with B given a second transport;
-    /// with `configure`, B holds A as a configured auto-connect peer.
-    async fn new(configure: bool) -> Looping {
-        let mut pair = Pair::new(Multipath::Off, true).await;
+    /// A and B peered with `multipath`, then A held still, with B given a
+    /// second transport; with `configure`, B holds A as a configured
+    /// auto-connect peer. The emulated A sends no multipath capability.
+    async fn new(configure: bool, multipath: Multipath) -> Looping {
+        let mut pair = Pair::new(multipath, true).await;
         second_transport(&mut pair.nodes[1], t2(), 1280);
         if configure {
             let a = &pair.nodes[0];
@@ -259,6 +281,7 @@ impl Looping {
             pair.pump().await;
         }
         assert!(pair.b_holds_a(), "precondition: B holds A");
+        let held_tid = pair.nodes[1].transport_id;
         Looping {
             pair,
             dialer: None,
@@ -271,6 +294,7 @@ impl Looping {
             proved: Vec::new(),
             held: None,
             to_held: Vec::new(),
+            held_tid,
         }
     }
 
@@ -437,6 +461,45 @@ impl Looping {
         let frame = dialer.frame();
         self.dialer = Some(dialer);
         self.proved = self.deliver(frame).await;
+        if self.pair.b_holds_a() {
+            self.held_tid = tid;
+        }
+        true
+    }
+
+    /// The emulated A redials B from a new address on transport `tid`, then
+    /// proves the redial by its first frame under it sent from the address B
+    /// holds it at, as a peer that moved onto the redial's session without
+    /// moving address does: B adopts the redial onto the held link. The
+    /// emulated A then sends from the held address under the redial's
+    /// session. Whether B answered.
+    async fn adopt(&mut self, tid: TransportId) -> bool {
+        self.settle().await;
+        let (held_tid, held_at) = self.at.clone().expect("the emulated A holds a link");
+        let (at, rx) = super::spanning_tree::loopback_tap(tid);
+        self.taps.push(rx);
+        self.sidx += 1;
+        let (mut dialer, msg1) = Dialer::new(
+            &self.pair.nodes[0].node,
+            &self.pair.nodes[1].node,
+            self.sidx,
+        );
+        let packet = ReceivedPacket::with_timestamp(tid, at, msg1, Node::now_ms());
+        self.b().process_packet(packet).await;
+        let replies = self.settle().await;
+        let Some(msg2) = replies
+            .iter()
+            .find(|p| super::roam_redial::phase(p) == Some(crate::proto::fmp::wire::PHASE_MSG2))
+        else {
+            self.taps.pop();
+            return false;
+        };
+        dialer.answered(&msg2.data);
+        let frame = dialer.frame();
+        // The new address is given up: B's replies go to the held one.
+        self.taps.pop();
+        self.dialer = Some(dialer);
+        self.proved = self.deliver_from(held_tid, held_at, frame).await;
         true
     }
 
@@ -495,17 +558,18 @@ impl Looping {
         }
     }
 
-    /// `rounds` redials `every` seconds apart, alternating B's transports
-    /// from the emulated A's first redial on, each followed by `talk`; stops
-    /// at the first redial B does not answer. The redials answered.
-    async fn rounds(&mut self, rounds: usize, every: u64, talk: Talk) -> usize {
+    /// `rounds` redials `every` seconds apart, each from a new address on
+    /// the transport `hop` picks against the one B holds A on, each
+    /// followed by `talk`; stops at the first redial B does not answer, or
+    /// once B no longer holds A. The redials answered.
+    async fn rounds(&mut self, rounds: usize, every: u64, talk: Talk, hop: Hop) -> usize {
         let t1 = self.pair.nodes[1].transport_id;
         let mut answered = 0;
         for _ in 0..rounds {
-            let tid = if self.sidx.is_multiple_of(2) {
-                t2()
-            } else {
-                t1
+            let tid = match hop {
+                Hop::Alternate if self.held_tid == t1 => t2(),
+                Hop::Alternate => t1,
+                Hop::Stay => self.held_tid,
             };
             if !self.redial(tid).await {
                 break;
@@ -545,22 +609,25 @@ use super::dialer::Dialer;
 #[tokio::test]
 async fn a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unreadable_is_disconnected_and_refused_at_the_fourth()
  {
-    let mut l = Looping::new(false).await;
+    let mut l = Looping::new(false, Multipath::Off).await;
     let a = l.pair.a_addr();
     let a_key = l.pair.nodes[0].node.identity().pubkey_full();
     let was = counters(&l.pair);
-    l.rounds(3, 20, Talk::Unreadable).await;
+    l.rounds(3, 20, Talk::Unreadable, Hop::Alternate).await;
     let opened = l.b().initiate_session(a, a_key).await;
     l.settle().await;
     assert!(
         opened.is_ok() && l.b().sessions.contains_key(&a),
         "precondition: B holds a session to A before the trip: {opened:?}"
     );
-    l.rounds(1, 20, Talk::Unreadable).await;
+    l.rounds(1, 20, Talk::Unreadable, Hop::Alternate).await;
     let r = since(&counters(&l.pair), &was);
     assert!(
-        r.redials_proven == 3 && r.redial_loops == 1,
-        "defect: three swaps run and the fourth is refused: {r:?}"
+        r.redials_proven == 3
+            && r.redial_loops == 1
+            && r.split_loops == 1
+            && r.alternating_loops == 0,
+        "defect: three swaps run and the fourth is refused as a split loop: {r:?}"
     );
     assert!(
         !l.pair.b_holds_a() && !l.b().sessions.contains_key(&a),
@@ -597,8 +664,8 @@ async fn a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unrea
 /// is not dialled while the bar runs, and is dialled once it ends.
 #[tokio::test]
 async fn a_configured_peer_barred_after_a_redial_loop_is_dialled_again_only_after_the_bar_ends() {
-    let mut l = Looping::new(true).await;
-    l.rounds(4, 20, Talk::Unreadable).await;
+    let mut l = Looping::new(true, Multipath::Off).await;
+    l.rounds(4, 20, Talk::Unreadable, Hop::Alternate).await;
     let a = l.pair.a_addr();
     assert!(
         !l.pair.b_holds_a() && counters(&l.pair).redial_loops == 1,
@@ -627,8 +694,8 @@ async fn a_configured_peer_barred_after_a_redial_loop_is_dialled_again_only_afte
 /// A barred peer's msg1 is answered again once the bar lapses.
 #[tokio::test]
 async fn a_barred_peer_connects_again_after_the_bar_lapses() {
-    let mut l = Looping::new(false).await;
-    l.rounds(4, 20, Talk::Unreadable).await;
+    let mut l = Looping::new(false, Multipath::Off).await;
+    l.rounds(4, 20, Talk::Unreadable, Hop::Alternate).await;
     assert!(!l.pair.b_holds_a(), "precondition: A is barred");
     crate::time::advance(std::time::Duration::from_secs(30 * 60));
     crate::time::step_wall(30 * 60 * 1000);
@@ -643,8 +710,8 @@ async fn a_barred_peer_connects_again_after_the_bar_lapses() {
 /// The operator's unbar lets a barred peer connect again at once.
 #[tokio::test]
 async fn unbar_lets_a_barred_peer_connect_again() {
-    let mut l = Looping::new(false).await;
-    l.rounds(4, 20, Talk::Unreadable).await;
+    let mut l = Looping::new(false, Multipath::Off).await;
+    l.rounds(4, 20, Talk::Unreadable, Hop::Alternate).await;
     assert!(!l.pair.b_holds_a(), "precondition: A is barred");
     let npub = l.pair.nodes[0].node.npub();
     assert!(l.b().api_unbar(&npub).is_ok(), "the unbar runs");
@@ -662,9 +729,9 @@ async fn unbar_lets_a_barred_peer_connect_again() {
 /// Split redial swaps eleven minutes apart never join one chain.
 #[tokio::test]
 async fn redial_swaps_eleven_minutes_apart_with_unreadable_traffic_never_bar() {
-    let mut l = Looping::new(false).await;
+    let mut l = Looping::new(false, Multipath::Off).await;
     let was = counters(&l.pair);
-    l.rounds(5, 11 * 60, Talk::Unreadable).await;
+    l.rounds(5, 11 * 60, Talk::Unreadable, Hop::Alternate).await;
     let r = since(&counters(&l.pair), &was);
     assert!(
         r.redials_proven == 5 && r.redial_loops == 0 && l.pair.b_holds_a(),
@@ -673,32 +740,33 @@ async fn redial_swaps_eleven_minutes_apart_with_unreadable_traffic_never_bar() {
     cleanup_nodes(&mut l.pair.nodes).await;
 }
 
-/// Redial swaps 20 s apart with no session frame between them never bar:
-/// nothing was unreadable.
+/// Redial swaps 20 s apart on the transport B holds A on, from a new
+/// address each time, with no session frame between them never bar:
+/// nothing was unreadable, and no swap moved A onto another transport.
 #[tokio::test]
-async fn redial_swaps_with_no_session_traffic_never_bar() {
-    let mut l = Looping::new(false).await;
+async fn redial_swaps_on_one_transport_with_no_session_traffic_never_bar() {
+    let mut l = Looping::new(false, Multipath::Off).await;
     let was = counters(&l.pair);
-    l.rounds(6, 20, Talk::Heartbeats).await;
+    l.rounds(6, 20, Talk::Heartbeats, Hop::Stay).await;
     let r = since(&counters(&l.pair), &was);
     assert!(
         r.redials_proven == 6 && r.redial_loops == 0 && l.pair.b_holds_a(),
-        "defect: swaps with no session traffic never bar: {r:?}"
+        "defect: swaps on one transport with no session traffic never bar: {r:?}"
     );
     cleanup_nodes(&mut l.pair.nodes).await;
 }
 
 /// Unreadable session frames claiming A as their source, relayed by a
-/// transit peer while A's redials swap every 20 s, never bar A: only a frame
-/// over A's own link shows a split, and a transit node could forge any
-/// other. B counts them as relayed, not as A's.
+/// transit peer while A's redials swap every 20 s on one transport, never
+/// bar A: only a frame over A's own link shows a split, and a transit node
+/// could forge any other. B counts them as relayed, not as A's.
 #[tokio::test]
-async fn unreadable_frames_claiming_a_peer_relayed_by_a_transit_peer_while_its_redials_swap_never_bar_it()
+async fn unreadable_frames_claiming_a_peer_relayed_by_a_transit_peer_while_its_redials_swap_on_one_transport_never_bar_it()
  {
-    let mut l = Looping::new(false).await;
+    let mut l = Looping::new(false, Multipath::Off).await;
     l.join_transit().await;
     let was = counters(&l.pair);
-    l.rounds(6, 20, Talk::Relayed).await;
+    l.rounds(6, 20, Talk::Relayed, Hop::Stay).await;
     let r = since(&counters(&l.pair), &was);
     assert!(
         r.redials_proven == 6 && r.redial_loops == 0 && l.pair.b_holds_a(),
@@ -713,15 +781,15 @@ async fn unreadable_frames_claiming_a_peer_relayed_by_a_transit_peer_while_its_r
     cleanup_nodes(&mut l.pair.nodes).await;
 }
 
-/// A peer whose only session frame after each swap reaches B before the
-/// session could have healed, inside the grace, as a master peer's frames
-/// sealed under its old keys do, is never barred.
+/// A peer whose only session frame after each redial swap on one transport
+/// reaches B before the session could have healed, inside the grace, as a
+/// master peer's frames sealed under its old keys do, is never barred.
 #[tokio::test]
-async fn a_master_peer_whose_only_frames_after_each_failover_swap_precede_the_session_heal_is_never_barred()
+async fn a_peer_whose_only_frames_after_each_redial_swap_on_one_transport_precede_the_session_heal_is_never_barred()
  {
-    let mut l = Looping::new(false).await;
+    let mut l = Looping::new(false, Multipath::Off).await;
     let was = counters(&l.pair);
-    l.rounds(6, 20, Talk::FirstOnly).await;
+    l.rounds(6, 20, Talk::FirstOnly, Hop::Stay).await;
     let r = since(&counters(&l.pair), &was);
     assert!(
         r.redials_proven == 6 && r.redial_loops == 0 && l.pair.b_holds_a(),
@@ -730,16 +798,37 @@ async fn a_master_peer_whose_only_frames_after_each_failover_swap_precede_the_se
     cleanup_nodes(&mut l.pair.nodes).await;
 }
 
-/// A master peer failing over every 20 s with its own traffic, six times,
-/// is never barred: each swap heals.
+/// A master peer failing over between B's transports every 20 s with its
+/// own traffic, five times, is never barred: each swap heals, and five
+/// alternating swaps do not reach the alternating trip.
 #[tokio::test]
-async fn a_master_peer_whose_failover_dials_replace_its_peering_with_its_own_traffic_is_never_barred()
+async fn a_master_peer_failing_over_five_times_every_twenty_seconds_with_its_own_traffic_is_never_barred()
+ {
+    for a_smaller in [true, false] {
+        let (intervals, r) = failovers(a_smaller, 0, 5, 20, None).await;
+        assert!(
+            r.redials_proven == 5 && r.redial_loops == 0,
+            "defect: a healing failover never bars, a_smaller {a_smaller}: {intervals:?} {r:?}"
+        );
+    }
+}
+
+/// A master peer failing over between B's transports a sixth time within
+/// ten minutes is barred at that sixth swap even though its own traffic is
+/// read after each: the alternating trigger reads no session traffic (the
+/// operator's decision of 2026-12-08 accepts barring a link that really
+/// flaps this fast).
+#[tokio::test]
+async fn a_master_peer_failing_over_between_transports_a_sixth_time_within_ten_minutes_is_barred_even_with_its_own_traffic()
  {
     for a_smaller in [true, false] {
         let (intervals, r) = failovers(a_smaller, 0, 6, 20, None).await;
         assert!(
-            r.redials_proven == 6 && r.redial_loops == 0,
-            "defect: a healing failover never bars, a_smaller {a_smaller}: {intervals:?} {r:?}"
+            r.redials_proven == 5
+                && r.redial_loops == 1
+                && r.alternating_loops == 1
+                && r.split_loops == 0,
+            "defect: the sixth alternating failover is refused as an alternating loop, a_smaller {a_smaller}: {intervals:?} {r:?}"
         );
     }
 }
@@ -758,15 +847,16 @@ async fn detach(pair: &mut Pair) {
 /// A master peer failing over every 20 s with its own traffic read, and one
 /// frame B cannot read 8 s after each swap, past the grace, is never
 /// barred: an interval with any readable frame shows no split, however late
-/// its unreadable one came.
+/// its unreadable one came. Five failovers, so the alternating trigger is
+/// not reached.
 #[tokio::test]
-async fn a_master_peer_whose_failovers_bring_readable_traffic_and_a_late_unreadable_frame_is_never_barred()
+async fn a_master_peer_whose_five_failovers_bring_readable_traffic_and_a_late_unreadable_frame_is_never_barred()
  {
     let grace = Params::default().splitgrace;
     for a_smaller in [true, false] {
-        let (intervals, r) = failovers(a_smaller, 0, 6, 20, Some(8)).await;
+        let (intervals, r) = failovers(a_smaller, 0, 5, 20, Some(8)).await;
         assert!(
-            r.redials_proven == 6 && r.redial_loops == 0,
+            r.redials_proven == 5 && r.redial_loops == 0,
             "defect: readable traffic in an interval keeps it from showing a split, a_smaller {a_smaller}: {intervals:?} {r:?}"
         );
         assert!(
@@ -780,7 +870,9 @@ async fn a_master_peer_whose_failovers_bring_readable_traffic_and_a_late_unreada
 }
 
 /// A master peer that roams by detach every 20 s, talking throughout, is
-/// never barred, and its traffic is read after each swap.
+/// never barred, and its traffic is read after each swap. Its redials come
+/// from a new address on the transport B holds it on, so no swap
+/// alternates.
 #[tokio::test]
 async fn a_master_peer_that_roams_by_detach_every_twenty_seconds_with_its_own_traffic_is_never_barred()
  {
@@ -853,4 +945,195 @@ async fn a_msg2_answering_our_dial_of_a_peer_barred_while_the_dial_was_in_flight
         "defect: the dial goes with the refusal"
     );
     cleanup_nodes(&mut nodes).await;
+}
+
+/// The field shape of the alternating loop, with B at `multipath`: an
+/// emulated A that redials every 20 s, each time from the transport B does
+/// not hold it on, and sends no session frame at all. Five swaps run and
+/// the sixth proof is refused: A is disconnected and barred as an
+/// alternating loop, told so on the refused redial's leg and on the link B
+/// held it on, and B's end-to-end session to it is closed. Its next msg1
+/// draws no msg2, and B's own dial to it is refused.
+async fn alternating_loop_is_barred_at_the_sixth(multipath: Multipath) {
+    let mut l = Looping::new(false, multipath).await;
+    let a = l.pair.a_addr();
+    let a_key = l.pair.nodes[0].node.identity().pubkey_full();
+    let was = counters(&l.pair);
+    l.rounds(5, 20, Talk::Heartbeats, Hop::Alternate).await;
+    let opened = l.b().initiate_session(a, a_key).await;
+    l.settle().await;
+    let r = since(&counters(&l.pair), &was);
+    let seen = b_seen(&l.pair);
+    assert!(
+        r.redials_proven == 5
+            && l.pair.b_holds_a()
+            && seen.is_some_and(|s| s.readable == 0 && s.unreadable == 0)
+            && opened.is_ok()
+            && l.b().sessions.contains_key(&a),
+        "precondition: five alternating swaps ran with no session traffic, and B holds a session to A: {r:?} {seen:?} {opened:?}"
+    );
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    l.rounds(1, 20, Talk::Heartbeats, Hop::Alternate).await;
+    drop(guard);
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 5
+            && r.redial_loops == 1
+            && r.alternating_loops == 1
+            && r.split_loops == 0,
+        "defect: five alternating swaps run and the sixth is refused as an alternating loop: {r:?}"
+    );
+    assert!(
+        !l.pair.b_holds_a() && !l.b().sessions.contains_key(&a),
+        "defect: the barred peer is disconnected and its session closed"
+    );
+    assert_eq!(
+        l.leg_disconnects(),
+        1,
+        "defect: the trip sends a Disconnect on the refused redial's leg"
+    );
+    assert_eq!(
+        l.held_disconnects(),
+        1,
+        "defect: the trip sends a Disconnect on the link B held A on"
+    );
+    let lines =
+        logs.lines_with("Redial loop detected: disconnected the peer and refusing its connections");
+    assert!(
+        lines.len() == 1 && lines[0].contains("rule=alternating-transports"),
+        "defect: the trip's line names the alternating rule: {lines:?}"
+    );
+    let barred = counters(&l.pair).barred;
+    assert!(
+        !l.redial(t2()).await,
+        "defect: a barred peer's msg1 draws no msg2"
+    );
+    assert!(
+        counters(&l.pair).barred > barred,
+        "defect: the refusal is counted"
+    );
+    let tid = l.pair.nodes[1].transport_id;
+    let a_at = l.pair.nodes[0].addr.clone();
+    let id = PeerIdentity::from_pubkey_full(l.pair.nodes[0].node.identity().pubkey_full());
+    let dial = l.b().initiate_connection(tid, a_at, id).await;
+    assert!(
+        matches!(&dial, Err(NodeError::AccessDenied(m)) if m.contains("barred after a redial loop for")),
+        "defect: B's own dial to a barred peer is refused: {dial:?}"
+    );
+    cleanup_nodes(&mut l.pair.nodes).await;
+}
+
+#[tokio::test]
+async fn a_peer_whose_redials_alternate_transports_every_twenty_seconds_with_no_session_traffic_is_disconnected_and_barred_at_the_sixth()
+ {
+    alternating_loop_is_barred_at_the_sixth(Multipath::Off).await;
+}
+
+#[tokio::test]
+async fn a_peer_whose_redials_alternate_transports_every_twenty_seconds_with_no_session_traffic_is_disconnected_and_barred_at_the_sixth_with_multipath_on_at_b()
+ {
+    alternating_loop_is_barred_at_the_sixth(Multipath::BOnly).await;
+}
+
+/// Five redial swaps alternating B's transports every 20 s, with no session
+/// traffic, with B at `multipath`: none bars.
+async fn five_alternating_swaps_never_bar(multipath: Multipath) {
+    let mut l = Looping::new(false, multipath).await;
+    let was = counters(&l.pair);
+    l.rounds(5, 20, Talk::Heartbeats, Hop::Alternate).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 5 && r.redial_loops == 0 && l.pair.b_holds_a(),
+        "defect: five alternating swaps never bar: {r:?}"
+    );
+    cleanup_nodes(&mut l.pair.nodes).await;
+}
+
+#[tokio::test]
+async fn five_redial_swaps_alternating_transports_every_twenty_seconds_never_bar() {
+    five_alternating_swaps_never_bar(Multipath::Off).await;
+}
+
+#[tokio::test]
+async fn five_redial_swaps_alternating_transports_every_twenty_seconds_never_bar_with_multipath_on_at_b()
+ {
+    five_alternating_swaps_never_bar(Multipath::BOnly).await;
+}
+
+/// A redial swap on the transport B holds A on, between alternating ones,
+/// starts the alternating count again: five more alternating swaps run, and
+/// only the sixth after it bars.
+#[tokio::test]
+async fn a_same_transport_redial_swap_between_alternating_ones_starts_the_count_again() {
+    let mut l = Looping::new(false, Multipath::Off).await;
+    let was = counters(&l.pair);
+    l.rounds(5, 20, Talk::Heartbeats, Hop::Alternate).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 5 && r.redial_loops == 0 && l.pair.b_holds_a(),
+        "precondition: five alternating swaps ran: {r:?}"
+    );
+    l.rounds(1, 20, Talk::Heartbeats, Hop::Stay).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 6 && r.redial_loops == 0 && l.pair.b_holds_a(),
+        "defect: the swap on the held transport runs and does not count as the sixth alternating one: {r:?}"
+    );
+    l.rounds(5, 20, Talk::Heartbeats, Hop::Alternate).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 11 && r.redial_loops == 0 && l.pair.b_holds_a(),
+        "defect: five alternating swaps after the same-transport one run: {r:?}"
+    );
+    l.rounds(1, 20, Talk::Heartbeats, Hop::Alternate).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 11 && r.alternating_loops == 1 && !l.pair.b_holds_a(),
+        "defect: the sixth alternating swap after the same-transport one bars: {r:?}"
+    );
+    cleanup_nodes(&mut l.pair.nodes).await;
+}
+
+/// A redial adopted onto the held link, between alternating swaps, starts
+/// the alternating count again: five more alternating swaps run.
+#[tokio::test]
+async fn a_redial_adopted_onto_the_held_link_between_alternating_swaps_starts_the_count_again() {
+    let mut l = Looping::new(false, Multipath::Off).await;
+    let t1 = l.pair.nodes[1].transport_id;
+    let was = counters(&l.pair);
+    l.rounds(5, 20, Talk::Heartbeats, Hop::Alternate).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 5 && l.pair.b_holds_a(),
+        "precondition: five alternating swaps ran: {r:?}"
+    );
+    let away = if l.held_tid == t1 { t2() } else { t1 };
+    let answered = l.adopt(away).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        answered && r.redials_adopted == 1 && r.redials_proven == 5 && l.pair.b_holds_a(),
+        "precondition: the redial was adopted onto the held link: {r:?}"
+    );
+    l.talk(20, Talk::Heartbeats).await;
+    l.rounds(5, 20, Talk::Heartbeats, Hop::Alternate).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 10 && r.redial_loops == 0 && l.pair.b_holds_a(),
+        "defect: five alternating swaps after the adoption run: {r:?}"
+    );
+    cleanup_nodes(&mut l.pair.nodes).await;
+}
+
+/// Alternating redial swaps eleven minutes apart never join one chain.
+#[tokio::test]
+async fn alternating_redial_swaps_eleven_minutes_apart_never_bar() {
+    let mut l = Looping::new(false, Multipath::Off).await;
+    let was = counters(&l.pair);
+    l.rounds(6, 11 * 60, Talk::Heartbeats, Hop::Alternate).await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 6 && r.redial_loops == 0 && l.pair.b_holds_a(),
+        "defect: alternating swaps past the loop window never bar: {r:?}"
+    );
+    cleanup_nodes(&mut l.pair.nodes).await;
 }

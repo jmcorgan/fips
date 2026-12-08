@@ -228,8 +228,26 @@ explicitly not:
   forge the evidence. An on-path attacker that blocks the peer's session
   handshakes while passing its data and forces repeated replacements can
   induce a bar; such an attacker can already drop the peer's traffic, and
-  the bar extends that harm by at most its length. `fipsctl acl unbar`
-  clears a bar.
+  the bar extends that harm by at most its length. A second trigger bars
+  a peer whose redials keep moving its link between transports, whatever
+  its end-to-end traffic shows: five redial replacements in a row at one
+  startup epoch, each onto a transport the replaced link was not on and
+  each within 10 minutes of the last, bar the peer at the sixth, with the
+  same disconnect and the same escalating bar. The transports a link is on
+  are those of its paths that are live or acknowledged (its setup
+  transport when it has none) and the one the peer is held at; this node's
+  own dial moving the peering onto another transport changes the link and
+  so counts, while a switch between a link's own paths cannot. A
+  replacement on a transport the link was already on, or a redial adopted
+  onto the held link, starts the count again; the peer's removal does not.
+  A peer whose link holds live paths on both transports never alternates,
+  and only the split-session trigger covers it. A peer whose link really
+  flaps between two transports this fast is barred too, a cost the
+  operator accepted. Only a redial sealed under the peer's key makes a
+  replacement, so no third party can count one against the peer; an
+  on-path attacker that forces the peer's failovers back and forth can
+  induce a bar, extending harm it could already cause by at most the
+  bar's length. `fipsctl acl unbar` clears a bar.
 - **Compromised peers.** A peer whose key has been stolen or whose
   host has been taken over is, by mesh-level identity, still that
   peer. Source-address filtering in drop-ins operates on the source

@@ -722,6 +722,22 @@ faults! {
     /// Split redial swaps any time apart join one chain. The node half of
     /// the gates' switch of the same name.
     LoopWindowUnbounded,
+    /// A redial proof that would make the chain of swaps alternating
+    /// between transports as long as the trip is swapped like any other.
+    /// The node half of the gates' switch of the same name.
+    FlipNeverBars,
+    /// The alternating-transport trip comes one swap early. The node half
+    /// of the gates' switch of the same name.
+    FlipEarly,
+    /// A redial swap from a new address on the held transport counts as
+    /// alternating. The node half of the table's switch of the same name.
+    FlipComparesPair,
+    /// A redial swap on the held transport leaves the alternating chain as
+    /// it was. The node half of the gates' switch of the same name.
+    FlipSurvivesSameTransport,
+    /// A redial adopted onto the held link leaves the alternating chain as
+    /// it was. The node half of the table's switch of the same name.
+    FlipSurvivesAdoption,
     /// A redial-loop bar never ends by itself. The node half of the gates'
     /// switch of the same name.
     BarNeverLapses,

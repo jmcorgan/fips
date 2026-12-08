@@ -213,6 +213,27 @@ pub(crate) enum Fault {
     LoopCountsRestart,
     /// A frame that makes the peering heard forgets the chain.
     ChainLostOnHeard,
+    /// A redial proof that would make the chain of alternating swaps as
+    /// long as the trip is swapped like any other.
+    FlipNeverBars,
+    /// The alternating trip comes one swap early.
+    FlipEarly,
+    /// A redial swap alternates when its proof's pair differs from the
+    /// pairs the held link is at, so a new address on the held transport
+    /// counts as another transport.
+    FlipComparesPair,
+    /// A redial swap that does not alternate leaves the alternating chain
+    /// as it was.
+    FlipSurvivesSameTransport,
+    /// Alternating redial swaps at different epochs join one chain.
+    FlipSpansEpochs,
+    /// A redial adopted onto the held link leaves the alternating chain as
+    /// it was.
+    FlipSurvivesAdoption,
+    /// A redial swap alternates when its proof's transport is not the held
+    /// peer's current one, so a switch among the held link's paths makes a
+    /// swap from a transport the link still has a live path on count.
+    FlipReadsCurrentOnly,
     /// A bar never ends by itself.
     BarNeverLapses,
     /// Every bar is the base length, however many came before it.
@@ -568,6 +589,13 @@ impl Fault {
         Self::LoopRecordsUnswapped,
         Self::LoopCountsRestart,
         Self::ChainLostOnHeard,
+        Self::FlipNeverBars,
+        Self::FlipEarly,
+        Self::FlipComparesPair,
+        Self::FlipSurvivesSameTransport,
+        Self::FlipSpansEpochs,
+        Self::FlipSurvivesAdoption,
+        Self::FlipReadsCurrentOnly,
         Self::BarNeverLapses,
         Self::BarFlat,
         Self::UnbarIgnored,

@@ -258,7 +258,17 @@ pub const ROWS: &[Row] = &[
     ),
     (
         Fault::ProbingCounts,
-        &[(LINKS, "a_probing_path_keeps_no_connection_open")],
+        &[
+            (LINKS, "a_probing_path_keeps_no_connection_open"),
+            (
+                LINKS,
+                "a_link_is_on_the_transports_of_its_counting_paths_and_on_its_setup_transport_only_when_it_has_none",
+            ),
+            (
+                TABLE,
+                "a_redial_from_a_transport_the_held_link_holds_only_a_probing_path_on_alternates",
+            ),
+        ],
     ),
     (
         Fault::KeepIgnored,
@@ -415,6 +425,10 @@ pub const ROWS: &[Row] = &[
             (
                 GATES,
                 "the_refused_count_goes_with_its_silent_session_record",
+            ),
+            (
+                GATES,
+                "lapse_keeps_an_identity_whose_alternating_chain_still_joins",
             ),
         ],
     ),
@@ -1104,6 +1118,10 @@ pub const ROWS: &[Row] = &[
                 TABLE,
                 "the_fourth_split_redial_proof_is_not_swapped_and_the_peer_is_removed_and_its_leg_and_dials_retired",
             ),
+            (
+                TABLE,
+                "a_proof_that_trips_both_rules_is_refused_as_a_split_loop_and_one_bar_clears_both_chains",
+            ),
         ],
     ),
     (
@@ -1139,10 +1157,16 @@ pub const ROWS: &[Row] = &[
     ),
     (
         Fault::LoopWindowUnbounded,
-        &[(
-            GATES,
-            "split_redial_swaps_more_than_the_window_apart_do_not_join",
-        )],
+        &[
+            (
+                GATES,
+                "split_redial_swaps_more_than_the_window_apart_do_not_join",
+            ),
+            (
+                GATES,
+                "alternating_redial_swaps_more_than_the_window_apart_do_not_join",
+            ),
+        ],
     ),
     (
         Fault::LoopSpansEpochs,
@@ -1170,13 +1194,89 @@ pub const ROWS: &[Row] = &[
     ),
     (
         Fault::LoopCountsRestart,
-        &[(TABLE, "restart_leg_swaps_never_extend_a_chain")],
+        &[
+            (TABLE, "restart_leg_swaps_never_extend_a_chain"),
+            (TABLE, "restart_leg_swaps_never_extend_an_alternating_chain"),
+        ],
     ),
     (
         Fault::ChainLostOnHeard,
         &[(
             GATES,
             "heard_framed_and_forget_never_drop_a_running_bar_or_chain",
+        )],
+    ),
+    (
+        Fault::FlipNeverBars,
+        &[
+            (
+                GATES,
+                "the_proof_that_would_make_six_consecutive_alternating_redial_swaps_of_one_identity_trips",
+            ),
+            (
+                TABLE,
+                "the_sixth_alternating_redial_proof_is_not_swapped_and_the_peer_is_removed_and_barred_as_alternating",
+            ),
+            (
+                TABLE,
+                "an_own_dial_move_between_redial_swaps_from_one_transport_makes_each_swap_alternate_and_the_sixth_bars",
+            ),
+            (
+                TABLE,
+                "a_removal_and_reinstall_between_alternating_redial_swaps_does_not_restart_the_count",
+            ),
+            (
+                TABLE,
+                "alternating_redial_swaps_with_gaps_up_to_seven_minutes_bar_at_the_sixth",
+            ),
+        ],
+    ),
+    (
+        Fault::FlipEarly,
+        &[(
+            GATES,
+            "five_consecutive_alternating_redial_swaps_do_not_trip",
+        )],
+    ),
+    (
+        Fault::FlipComparesPair,
+        &[(
+            TABLE,
+            "redial_swaps_on_the_held_transport_from_new_addresses_never_alternate",
+        )],
+    ),
+    (
+        Fault::FlipSurvivesSameTransport,
+        &[
+            (
+                GATES,
+                "a_redial_swap_on_the_held_transport_clears_the_alternating_chain",
+            ),
+            (
+                TABLE,
+                "a_redial_swap_on_the_held_transport_between_alternating_ones_restarts_the_count",
+            ),
+        ],
+    ),
+    (
+        Fault::FlipSpansEpochs,
+        &[(
+            GATES,
+            "an_alternating_redial_swap_at_a_new_epoch_starts_a_new_chain",
+        )],
+    ),
+    (
+        Fault::FlipSurvivesAdoption,
+        &[(
+            TABLE,
+            "an_adoption_between_alternating_redial_swaps_ends_the_chain_so_five_more_do_not_bar",
+        )],
+    ),
+    (
+        Fault::FlipReadsCurrentOnly,
+        &[(
+            TABLE,
+            "redial_swaps_from_a_transport_the_held_link_keeps_a_live_path_on_never_alternate_after_a_switch_away_from_it",
         )],
     ),
     (
@@ -1199,6 +1299,10 @@ pub const ROWS: &[Row] = &[
             (
                 GATES,
                 "a_bar_after_the_horizon_starts_again_at_the_base_length",
+            ),
+            (
+                GATES,
+                "an_alternating_trip_within_the_horizon_of_a_split_bar_doubles_it",
             ),
         ],
     ),

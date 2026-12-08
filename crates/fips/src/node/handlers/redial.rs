@@ -66,7 +66,7 @@ use crate::peer::{LinkCaps, PathCaps};
 use crate::proto::bloom::BloomFilter;
 use crate::proto::fmp::wire::{EncryptedHeader, build_msg2};
 use crate::proto::fmp::{ActiveBackoff, Disconnect, DisconnectReason, WireOutcome};
-use crate::proto::settle::gates::{Looping, Refusal};
+use crate::proto::settle::gates::{Loop, Looping, Refusal};
 use crate::proto::settle::input::{Hello, Input as SettleInput, Seen};
 use crate::proto::settle::links::Pair;
 use crate::proto::settle::output::{Denial, Output, Why};
@@ -452,16 +452,15 @@ impl Node {
         swapping: Swapping,
         now_ms: u64,
     ) {
-        if out.iter().any(|o| {
-            matches!(
-                o,
-                Output::Reject {
-                    why: Denial::Gate(Refusal::Looped),
-                    ..
-                }
-            )
-        }) {
-            self.bar_redial(peer, link, out, &swapping).await;
+        let tripped = out.iter().find_map(|o| match o {
+            Output::Reject {
+                why: Denial::Gate(Refusal::Looped(rule)),
+                ..
+            } => Some(*rule),
+            _ => None,
+        });
+        if let Some(rule) = tripped {
+            self.bar_redial(peer, link, rule, out, &swapping).await;
             return;
         }
         let held = self
@@ -548,6 +547,7 @@ impl Node {
                             readable = seen.readable,
                             unreadable = seen.unreadable,
                             relayed,
+                            alternating = self.gates().flipping(&gone).map_or(0, |l| l.swaps),
                             "Redial proven by the peer's frame, replacing the peering"
                         );
                     }
@@ -641,9 +641,11 @@ impl Node {
 
 impl Node {
     /// Run the core's refusal of the redial whose leg is on `link`, `out`:
-    /// `peer`'s redials kept replacing its peering while none of its
-    /// end-to-end traffic could be read, so the core barred the identity
-    /// instead of swapping again. The trip is logged and counted; the peer
+    /// `peer`'s redials kept replacing its peering, by the rule `rule`
+    /// names (while none of its end-to-end traffic could be read, or onto
+    /// another transport each time), so the core barred the identity
+    /// instead of swapping again. The trip is logged and counted, by rule
+    /// and in all; the peer
     /// is told `Disconnect` on the leg, where its frames now come from, and
     /// on the held link while that is up; and the peer is removed as an
     /// operator disconnect removes it, its leg and this node's own dials to
@@ -654,13 +656,18 @@ impl Node {
         &mut self,
         peer: NodeAddr,
         link: LinkId,
+        rule: Loop,
         out: Vec<Output>,
         swapping: &Swapping,
     ) {
         let held = self.peer_link(&peer);
         let now = Self::settle_now();
         let barring = self.gates().barred(&peer, now);
-        let (swaps, window_s, unreadable) = swapping.looping.map_or((0, 0, 0), |l| {
+        let (chain, name) = match rule {
+            Loop::Split => (swapping.looping, "split-session"),
+            Loop::Alternating => (swapping.flipping, "alternating-transports"),
+        };
+        let (swaps, window_s, unreadable) = chain.map_or((0, 0, 0), |l| {
             (
                 l.swaps,
                 fips_core::time::Instant::saturating_duration_since(now, l.first).as_secs(),
@@ -675,6 +682,7 @@ impl Node {
         warn!(
             peer = %self.peer_display_name(&peer),
             npub = %OrNone(self.peers.get(&peer).map(|p| p.npub().to_string())),
+            rule = %name,
             swaps,
             window_s,
             unreadable,
@@ -685,7 +693,12 @@ impl Node {
             remote_addr = %OrNone(remote_addr),
             "Redial loop detected: disconnected the peer and refusing its connections"
         );
-        self.stats_mut().handshake.redial_loops += 1;
+        let stats = &mut self.stats_mut().handshake;
+        stats.redial_loops += 1;
+        match rule {
+            Loop::Split => stats.split_loops += 1,
+            Loop::Alternating => stats.alternating_loops += 1,
+        }
         let notice = Disconnect::new(DisconnectReason::ProtocolError).encode();
         if !node_fault!(TripLegUnnoticed) {
             self.send_on_leg(link, &notice).await;
@@ -896,7 +909,8 @@ type Tree = Option<(ParentDeclaration, TreeCoordinate)>;
 /// its silent-session count, what it saw of the peer's end-to-end traffic
 /// since the peering's promotion (and the unreadable frames that came over
 /// other peers' links, which the core does not read), and the identity's
-/// chain of split redial swaps, for the redial-loop line.
+/// chains of split and of alternating redial swaps, for the redial-loop
+/// line.
 pub(in crate::node) struct Swapping {
     held: Option<(Tree, Option<(BloomFilter, u64)>)>,
     had_session: bool,
@@ -905,6 +919,7 @@ pub(in crate::node) struct Swapping {
     seen: Seen,
     relayed: u32,
     looping: Option<Looping<crate::peer::PeerInstant>>,
+    flipping: Option<Looping<crate::peer::PeerInstant>>,
 }
 
 impl Swapping {
@@ -929,6 +944,7 @@ impl Swapping {
                 .unwrap_or_default(),
             relayed: node.peers.get(peer).map_or(0, |p| p.session_seen().1),
             looping: node.gates().looping(peer),
+            flipping: node.gates().flipping(peer),
         }
     }
 }

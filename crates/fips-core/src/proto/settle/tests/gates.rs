@@ -436,6 +436,9 @@ fn the_default_intervals_are_the_frcs() {
     let core = Params::default();
     assert_eq!(u128::from(model.unheard), core.unheard.as_millis());
     assert_eq!(u128::from(model.interval), core.interval.as_millis());
+    assert_eq!(model.loops, core.loops as usize);
+    assert_eq!(model.flips, core.flips as usize);
+    assert_eq!(u128::from(model.loopwindow), core.loopwindow.as_millis());
 }
 
 /// The gates beside a model `Judge`: each msg1 the model classes as rule 1,
@@ -613,7 +616,7 @@ fn refusal_of(r: Option<Refusal>) -> Option<m::Gate> {
         | Refusal::ReplayFull
         | Refusal::Silent
         | Refusal::Redialed
-        | Refusal::Looped
+        | Refusal::Looped(_)
         | Refusal::Barred => {
             panic!("the model has no {r:?} refusal")
         }
@@ -1069,12 +1072,17 @@ fn unbar_clears_the_bar_and_the_chain_and_keeps_the_escalation() {
     let p = Params::default();
     g.bar(peer(), t(1_000), &p);
     g.chained(peer(), [1; 8], &working(), t(2_000), &p);
+    g.flipped(peer(), [1; 8], true, t(2_000), &p);
     assert!(
         g.unbar(&peer(), t(3_000)),
         "defect: unbar ends a running bar"
     );
     assert!(g.barred(&peer(), t(3_000)).is_none(), "defect: unbarred");
     assert!(g.looping(&peer()).is_none(), "the chain went with the bar");
+    assert!(
+        g.flipping(&peer()).is_none(),
+        "the alternating chain went with the bar"
+    );
     assert!(!g.unbar(&peer(), t(4_000)), "nothing left to unbar");
     let next = g.bar(peer(), t(5_000), &p);
     assert_eq!(next.as_secs(), 3_600, "a loop after an unbar escalates");
@@ -1109,6 +1117,7 @@ fn heard_framed_and_forget_never_drop_a_running_bar_or_chain() {
     let p = Params::default();
     let mut g = Gates::new();
     g.chained(peer(), [1; 8], &working(), t(1_000), &p);
+    g.flipped(peer(), [1; 8], true, t(1_000), &p);
     g.heard(&peer());
     g.framed(&peer());
     g.forget(&peer());
@@ -1116,6 +1125,11 @@ fn heard_framed_and_forget_never_drop_a_running_bar_or_chain() {
         g.looping(&peer()).map(|l| l.swaps),
         Some(1),
         "defect: a frame or a move keeps the chain"
+    );
+    assert_eq!(
+        g.flipping(&peer()).map(|l| l.swaps),
+        Some(1),
+        "defect: a frame or a move keeps the alternating chain"
     );
     let other = identity(9);
     g.bar(other, t(1_000), &p);
@@ -1145,4 +1159,123 @@ fn lapse_keeps_an_identity_with_a_running_bar_and_drops_a_lapsed_one() {
         !g.known().any(|k| *k == peer()),
         "defect: a bar past its horizon is dropped"
     );
+}
+
+/// `n` alternating redial swaps at epoch 1, the first at `at` and one every
+/// `every` ms after it: the instant of the last.
+fn flips_chain(g: &mut Gates<TestInstant>, at: u64, every: u64, n: u32) -> u64 {
+    let p = Params::default();
+    let mut now = at;
+    for i in 0..n {
+        if i > 0 {
+            now += every;
+        }
+        g.flipped(peer(), [1; 8], true, t(now), &p);
+    }
+    now
+}
+
+#[test]
+fn the_proof_that_would_make_six_consecutive_alternating_redial_swaps_of_one_identity_trips() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = flips_chain(&mut g, 1_000, 20_000, 5);
+    assert!(
+        g.flips(&peer(), [1; 8], t(last + 20_000), &p),
+        "defect: the sixth alternating swap in a row trips"
+    );
+    assert_eq!(
+        g.flipping(&peer())
+            .map(|l| (l.swaps, l.first, l.unreadable)),
+        Some((5, t(1_000), 0))
+    );
+    assert!(
+        g.looping(&peer()).is_none(),
+        "the alternating chain is apart from the split one"
+    );
+}
+
+#[test]
+fn five_consecutive_alternating_redial_swaps_do_not_trip() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = flips_chain(&mut g, 1_000, 20_000, 4);
+    assert!(
+        !g.flips(&peer(), [1; 8], t(last + 20_000), &p),
+        "defect: the fifth alternating swap in a row does not trip"
+    );
+}
+
+#[test]
+fn a_redial_swap_on_the_held_transport_clears_the_alternating_chain() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = flips_chain(&mut g, 1_000, 20_000, 5);
+    g.flipped(peer(), [1; 8], false, t(last + 20_000), &p);
+    assert!(
+        g.flipping(&peer()).is_none(),
+        "defect: a swap that does not alternate clears the alternating chain"
+    );
+    assert!(
+        !g.flips(&peer(), [1; 8], t(last + 40_000), &p),
+        "defect: the next alternating swap starts a new chain"
+    );
+}
+
+#[test]
+fn alternating_redial_swaps_more_than_the_window_apart_do_not_join() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = flips_chain(&mut g, 1_000, 20_000, 5);
+    assert!(
+        !g.flips(&peer(), [1; 8], t(last + 600_001), &p),
+        "defect: an alternating swap past the window starts a new chain"
+    );
+    assert!(g.flips(&peer(), [1; 8], t(last + 600_000), &p));
+}
+
+#[test]
+fn an_alternating_redial_swap_at_a_new_epoch_starts_a_new_chain() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let last = flips_chain(&mut g, 1_000, 20_000, 5);
+    assert!(
+        !g.flips(&peer(), [2; 8], t(last + 20_000), &p),
+        "defect: an alternating swap at another epoch does not join the chain"
+    );
+}
+
+#[test]
+fn lapse_keeps_an_identity_whose_alternating_chain_still_joins() {
+    let p = Params::default();
+    let mut g = Gates::new();
+    g.flipped(peer(), [1; 8], true, t(0), &p);
+    let _ = g.gate(identity(7), msg1(Source::NotHeld, None, 1), t(600_000), &p);
+    assert_eq!(
+        g.flipping(&peer()).map(|l| l.swaps),
+        Some(1),
+        "defect: an alternating chain that still joins is kept"
+    );
+    let _ = g.gate(identity(7), msg1(Source::NotHeld, None, 2), t(600_001), &p);
+    assert!(
+        !g.known().any(|k| *k == peer()),
+        "defect: an alternating chain past the window is dropped"
+    );
+}
+
+#[test]
+fn an_alternating_trip_within_the_horizon_of_a_split_bar_doubles_it() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let first = g.bar(peer(), t(1_000), &p);
+    let end = 1_000 + first.as_millis() as u64;
+    let last = flips_chain(&mut g, end + 60_000, 20_000, 5);
+    assert!(g.flips(&peer(), [1; 8], t(last + 20_000), &p));
+    let second = g.bar(peer(), t(last + 20_000), &p);
+    assert_eq!(
+        second.as_secs(),
+        3_600,
+        "defect: the two rules share one escalating bar"
+    );
+    assert!(g.flipping(&peer()).is_none(), "the bar clears the chain");
 }

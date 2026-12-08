@@ -134,6 +134,17 @@ impl LinkRec {
     fn proven(&self, pair: &Pair) -> bool {
         self.paths.iter().any(|(p, s)| p == pair && s.counts())
     }
+
+    /// Whether this link is on `transport`: its bundle holds a path there
+    /// that counts as in use, or, holding no such path, it was set up
+    /// there. A probing path does not put it on its transport, and a link
+    /// whose counting paths have all moved off its setup transport is no
+    /// longer on that one.
+    pub fn on(&self, transport: TransportId) -> bool {
+        let counting = || self.paths.iter().filter(|(_, s)| s.counts());
+        counting().any(|(p, _)| p.transport == transport)
+            || (counting().next().is_none() && self.setup.transport == transport)
+    }
 }
 
 /// The link the index names at a pair, as [`Placement`] keeps it.

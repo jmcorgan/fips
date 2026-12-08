@@ -405,17 +405,28 @@ carries the routing-signal ones).
 The full per-family variant list lives in `crates/fips/src/node/reject.rs`; it is
 not reproduced here to avoid duplicating the source.
 
-A peer whose redials keep replacing its peering while none of its
-end-to-end traffic can be read is barred: on the third such replacement in
-a row the node refuses the next, disconnects the peer, and refuses the
-peer's msg1s, the msg2s answering this node's dials to it, and this node's
-own dials to it (`AccessDenied`) for 30 minutes, doubling for each bar within 24 h of the last up to 8 hours.
-The trip is logged at warn (`Redial loop detected: disconnected the peer
-and refusing its connections`) and counted in `handshake.redial_loops`;
-each refusal is counted in `handshake.barred` (the Handshake family's
+A peer whose redials keep replacing its peering is barred, by either of
+two rules. By the split-session rule, on the third replacement in a row
+while none of its end-to-end traffic could be read, the node refuses the
+next. By the alternating-transport rule, on the fifth replacement in a row
+that moved the peer onto a transport its link was not on, each within 10
+minutes of the last, the node refuses the sixth, whatever the peer's
+end-to-end traffic shows; a replacement on a transport the link was
+already on, or a redial adopted onto the held link, starts that count
+again. Either way the node disconnects the peer and refuses the peer's
+msg1s, the msg2s answering this node's dials to it, and this node's own
+dials to it (`AccessDenied`) for 30 minutes, doubling for each bar within
+24 h of the last up to 8 hours. The trip is logged at warn (`Redial loop
+detected: disconnected the peer and refusing its connections`), whose
+`rule` field names the rule that tripped (`split-session` or
+`alternating-transports`), and counted in `handshake.redial_loops` and in
+`handshake.split_loops` or `handshake.alternating_loops`. The debug line
+for a replacement (`Redial proven by the peer's frame, replacing the
+peering`) carries `alternating`, the length of the alternating count after
+it. Each refusal is counted in `handshake.barred` (the Handshake family's
 `Barred` reason). `show_acl` lists the barred peers and `unbar` clears a
-bar. Bars are held in memory only, so a restart of the daemon clears
-them.
+bar; neither says which rule raised it. Bars are held in memory only, so
+a restart of the daemon clears them.
 
 ### Mutating commands
 

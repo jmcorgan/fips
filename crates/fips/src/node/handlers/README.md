@@ -56,7 +56,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   roaming peer from a replayer until a frame arrives. At the proof the
   node hands the core what it saw of the peer's end-to-end traffic since
   its last promotion (`Swapping`), and when the core refuses the proof as
-  a redial loop, `bar_redial` logs the trip, sends `Disconnect` on the leg
+  a redial loop, by either rule, `bar_redial` logs the trip with the rule
+  that tripped and counts it by rule, sends `Disconnect` on the leg
   (`send_on_leg`) and the held link, and removes the peer as an operator
   disconnect does (`admin_removal`, in `../lifecycle/`).
   `handshake.rs` refuses a barred peer's msg1 and its own dial's msg2

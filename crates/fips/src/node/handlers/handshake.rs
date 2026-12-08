@@ -1195,7 +1195,7 @@ impl Node {
             Refusal::Redialed => "remembered-ephemeral",
             Refusal::Dampened | Refusal::Replayed | Refusal::ReplayFull => "dampened",
             // A bar is refused before this, by its own line.
-            Refusal::Looped | Refusal::Barred => "barred",
+            Refusal::Looped(_) | Refusal::Barred => "barred",
         };
         if replacing {
             if self.shown(peer, HsLine::Replace) {

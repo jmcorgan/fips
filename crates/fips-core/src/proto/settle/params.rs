@@ -137,11 +137,32 @@ pub struct Params {
     /// in which the peer sent session frames over its own link and none of
     /// them could be read. A real roam or a failover heals within one of
     /// them, and any interval that does not split starts the count again.
+    /// [`Params::flips`] is the second trigger of the same bar.
     pub loops: u32,
-    /// The longest gap between two split redial swaps that still joins them
-    /// in one chain (600 s). The split, not the rate, is what tells a loop
-    /// from a roam; the window only keeps split events hours apart from
-    /// being joined. A loop whose swaps come up to about 200 s apart trips.
+    /// The redial swaps in a row that alternate, at which the next would be
+    /// the last, whatever the peer's end-to-end traffic shows: the proof
+    /// that would make a chain this long is refused and the identity barred
+    /// (6, the operator's decision of 2026-12-08). A swap alternates when
+    /// the pair its proof came from is on a transport the link it replaces
+    /// is not on: the transport of any path of that link's bundle that
+    /// counts as in use, its setup transport when it has none, and the
+    /// transport the peer is held at. On a link with one path all three
+    /// name one transport, so a swap alternates when it moves the peer to
+    /// another transport than the one it was held on; the address does not
+    /// count, since a peer's source port changes with each redial. This
+    /// node's own dial moving the peering counts, since it changes the link;
+    /// a switch or move among the link's own paths cannot make a swap
+    /// alternate. Five swaps run and the sixth is refused. A redial swap
+    /// that does not alternate or an adoption starts the count again; a
+    /// frame, a move or the peer's removal does not. A peer whose link
+    /// really flaps between two transports this fast is barred too, which
+    /// the operator accepted.
+    pub flips: u32,
+    /// The longest gap between two swaps that still joins them in one
+    /// chain, split or alternating (600 s), measured from each swap to the
+    /// next, so a chain may span more than the window in all. The window
+    /// only keeps swaps far apart from being joined: a loop trips whatever
+    /// its rate while every gap is within it.
     pub loopwindow: Duration,
     /// How long after a promotion an unreadable frame from the peer still
     /// counts as sent under its old keys (5 s): a peer whose session heals
@@ -188,6 +209,7 @@ impl Default for Params {
             pending: 1000,
             peers: 128,
             loops: 4,
+            flips: 6,
             loopwindow: Duration::from_secs(600),
             splitgrace: Duration::from_secs(5),
             barbase: Duration::from_secs(30 * 60),

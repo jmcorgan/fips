@@ -320,3 +320,35 @@ fn each_attribution_question_answers_as_the_node_does() {
         );
     }
 }
+
+#[test]
+fn a_link_is_on_the_transports_of_its_counting_paths_and_on_its_setup_transport_only_when_it_has_none()
+ {
+    let mut links = Links::new();
+    let link = links.open(pair(1, 1), Dir::Inbound, peer(2));
+    let on = |links: &Links, t: u32| {
+        links
+            .get(link)
+            .expect("the link is live")
+            .on(TransportId::new(t))
+    };
+    assert!(
+        on(&links, 1),
+        "a link with no path is on its setup transport"
+    );
+    assert!(!on(&links, 2));
+    links.path(link, pair(2, 5), Proven::Probing);
+    assert!(
+        !on(&links, 2),
+        "defect: a probing path does not put the link on its transport"
+    );
+    assert!(on(&links, 1), "a probing path counts for nothing");
+    links.path(link, pair(2, 5), Proven::Live);
+    assert!(on(&links, 2), "a live path puts the link on its transport");
+    assert!(
+        !on(&links, 1),
+        "a link whose counting paths are all off its setup transport is not on it"
+    );
+    links.path(link, pair(3, 6), Proven::Acked);
+    assert!(on(&links, 3), "an acknowledged path counts");
+}

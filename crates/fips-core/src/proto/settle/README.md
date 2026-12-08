@@ -70,9 +70,19 @@ or are compiled for the unit tests alone.
   adoption ends it. The proof that would make it `Params::loops` long is
   refused and the identity barred, every msg1, msg2 and dial of it refused
   for `Params::barbase`, doubling within `Params::barhorizon` up to
-  `Params::barcap`. The silent-session record and the bar share one
-  escalating refusal (`Lockout`). The memory keeps an identity while its
-  chain joins or its bar runs or is within its horizon.
+  `Params::barcap`. A second chain trips the same bar (operator decision
+  2026-12-08; `flips`, `flipped`, `unflip`, `flipping`): a redial swap that
+  alternates, moving the peer onto a transport the link it replaces is not
+  on, extends the identity's alternating chain at one epoch within
+  `Params::loopwindow` whatever its session traffic showed; a swap that
+  does not alternate, an adoption, a bar or an unbar clears it, and no
+  frame, move or removal does. The proof that would make it
+  `Params::flips` long is refused. Either chain trips the one bar, which
+  clears both, and the refusal (`Refusal::Looped`) names which chain
+  tripped (`Loop`); the split chain is asked first. The silent-session
+  record and the bar share one escalating refusal (`Lockout`). The memory
+  keeps an identity while either chain joins or its bar runs or is within
+  its horizon.
   `refusing` gives the silent-session refusal in force, for a shell that
   classifies a msg1 before it asks the gate, and `silent` the sessions
   counted. The silent-session record also counts the msg1s refused while
@@ -186,8 +196,9 @@ or are compiled for the unit tests alone.
   it on the held link and pair with the leg's session, seated as
   `move_answer` seats it, counted for the dampener as a swap is, then
   `rehold`, and retires the leg's link; a redial swap of a held peer that
-  would make the chain of split swaps the trip's length is not run, and
-  the identity is barred instead (`bar`): it is removed as an operator
+  would make the chain of split swaps, or the chain of alternating ones,
+  the trip's length is not run, and the identity is barred instead
+  (`bar`): it is removed as an operator
   disconnect removes it, with its leg and this node's own dials to it
   (`dials_of`), and a msg2 or a `Connecting` for a barred identity is
   refused; `Unbar` clears a bar; opens a dial's link

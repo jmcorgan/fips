@@ -349,7 +349,9 @@ Reconnection and Rekey.
 | `redial_session_reopens` | End-to-end sessions with the peer, in any state, that a redial's replacement of the peering removed and that this node then opened again successfully | Redials interrupting end-to-end sessions with the peer |
 | `restarts_held` | Msg1s at a new startup epoch from a held peer, answered as a pending leg beside the peering | The peer restarting |
 | `restarts_proven` | Pending restart legs that replaced the peering once proven | Peer restarts completing |
-| `redial_loops` | Redial loops detected: a peer whose redials kept replacing its peering, three times in a row, while none of its end-to-end traffic could be read, disconnected and barred (the line `Redial loop detected` names it) | Peers looping repeatedly; `fipsctl acl show` lists the barred ones |
+| `redial_loops` | Redial loops detected, by either rule: a peer whose redials kept replacing its peering, while none of its end-to-end traffic could be read or onto another transport each time, disconnected and barred (the line `Redial loop detected` names it and the rule) | Peers looping repeatedly; `fipsctl acl show` lists the barred ones |
+| `split_loops` | The redial loops tripped by the split-session rule: three replacements in a row with none of the peer's end-to-end traffic readable, the fourth refused | A peer whose session never heals after it moves its link |
+| `alternating_loops` | The redial loops tripped by the alternating-transport rule: five replacements in a row, each onto a transport the peer's link was not on and within 10 minutes of the last, the sixth refused | A peer whose link keeps moving between transports |
 | `barred` | Msg1s, msg2s and this node's own dials refused because the peer is barred after a redial loop, not counted in `bad_state` | A barred peer still dialling this node |
 
 <!-- markdownlint-enable MD013 -->

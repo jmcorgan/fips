@@ -229,10 +229,15 @@ pub struct HandshakeStats {
     /// frame from the peer under the leg, or by this node's own dial's
     /// msg2 at the restart's epoch when the leg won the dial tie-break.
     pub restarts_proven: u64,
-    /// Redial loops detected: a peer whose redials kept replacing its
-    /// peering while none of its end-to-end traffic could be read was
-    /// disconnected and barred.
+    /// Redial loops detected, by either rule: a peer whose redials kept
+    /// replacing its peering, while none of its end-to-end traffic could be
+    /// read or onto another transport each time, was disconnected and
+    /// barred.
     pub redial_loops: u64,
+    /// The redial loops tripped by the split-session rule.
+    pub split_loops: u64,
+    /// The redial loops tripped by the alternating-transport rule.
+    pub alternating_loops: u64,
     /// Msg1s, msg2s and this node's own dials refused because the peer is
     /// barred after a redial loop. Not part of `bad_state`.
     pub barred: u64,
@@ -259,6 +264,8 @@ impl HandshakeStats {
             restarts_held: self.restarts_held,
             restarts_proven: self.restarts_proven,
             redial_loops: self.redial_loops,
+            split_loops: self.split_loops,
+            alternating_loops: self.alternating_loops,
             barred: self.barred,
         }
     }
@@ -559,6 +566,8 @@ pub struct HandshakeStatsSnapshot {
     pub restarts_held: u64,
     pub restarts_proven: u64,
     pub redial_loops: u64,
+    pub split_loops: u64,
+    pub alternating_loops: u64,
     pub barred: u64,
 }
 

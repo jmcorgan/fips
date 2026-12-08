@@ -220,6 +220,8 @@ pub(super) fn since(
         restarts_held: now.restarts_held - was.restarts_held,
         restarts_proven: now.restarts_proven - was.restarts_proven,
         redial_loops: now.redial_loops - was.redial_loops,
+        split_loops: now.split_loops - was.split_loops,
+        alternating_loops: now.alternating_loops - was.alternating_loops,
         barred: now.barred - was.barred,
     }
 }
