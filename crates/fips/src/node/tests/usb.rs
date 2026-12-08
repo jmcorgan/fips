@@ -196,6 +196,54 @@ async fn pulling_the_cable_removes_the_peer_at_once() {
     cleanup_nodes(&mut nodes).await;
 }
 
+/// Two cables into one USB transport, to two nodes: pulling one removes
+/// only the peer at its address, not every peer on the transport.
+/// Mutation: drop the address check from the one-path removal in
+/// `read_closed_links`.
+#[tokio::test]
+async fn pulling_one_of_two_cables_removes_only_its_peer() {
+    let (hub, hub_links) = make_test_node_usb().await;
+    let (n1, links1) = make_test_node_usb().await;
+    let (n2, links2) = make_test_node_usb().await;
+    let mut nodes = vec![hub, n1, n2];
+
+    let (a1, b1) = UsbLink::pair("host/1-1", "acc0");
+    hub_links.push(a1);
+    links1.push(b1);
+    let (a2, b2, relays) = cable("host/1-2", "acc0");
+    hub_links.push(a2);
+    links2.push(b2);
+    wait_for_link(&nodes[0], "host/1-1").await;
+    wait_for_link(&nodes[0], "host/1-2").await;
+    wait_for_link(&nodes[1], "acc0").await;
+    wait_for_link(&nodes[2], "acc0").await;
+    settle(&mut nodes).await;
+    let (addr_1, addr_2) = (*nodes[1].node.node_addr(), *nodes[2].node.node_addr());
+    assert!(
+        nodes[0].node.get_peer(&addr_1).is_some() && nodes[0].node.get_peer(&addr_2).is_some(),
+        "precondition: the hub has both peers"
+    );
+
+    for relay in relays {
+        relay.abort();
+    }
+    let pulled = std::time::Instant::now();
+    while nodes[0].node.get_peer(&addr_2).is_some() {
+        nodes[0].node.read_closed_links().await;
+        assert!(
+            pulled.elapsed() < Duration::from_secs(1),
+            "the pulled cable's peer is still present"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        nodes[0].node.get_peer(&addr_1).is_some(),
+        "the other cable's peer is kept"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
 /// The active path, as (transport, address), of `tn`'s link to `peer`.
 fn active_at(tn: &TestNode, peer: &NodeAddr) -> Option<(TransportId, TransportAddr)> {
     let path = tn.node.get_peer(peer)?.active_path()?;

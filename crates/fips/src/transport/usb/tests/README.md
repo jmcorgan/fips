@@ -39,4 +39,5 @@ the receive bound) are checked for USB in
 `crates/fips/src/transport/tests/conformance/usb.rs`, the close rule also over
 descriptor links on Linux and Android. The node's side (a cable peering two
 nodes, a pulled cable removing the peer at once, a cable bringing back a
-peer whose other link ended, `Gone` under one of several paths) is in `crates/fips/src/node/tests/usb.rs`.
+peer whose other link ended, one of two cables pulled removing only its
+peer, `Gone` under one of several paths) is in `crates/fips/src/node/tests/usb.rs`.
