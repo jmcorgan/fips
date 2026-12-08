@@ -824,20 +824,19 @@ async fn receive_loop(mut reader: LinkRead, addr: TransportAddr, id: ConnId, ctx
 /// A link's own reader or writer found it gone: take it out of the pool and,
 /// if it was still the pooled link at that address, report it closed. A link
 /// already replaced or closed by the node is neither.
+///
+/// The report is pushed under the pool's guard: a replug at the same label
+/// pools its link under that guard and withdraws any report at its address,
+/// so it cannot slip in between and have a stale report name the new link.
 async fn link_ended(ctx: &LinkContext, addr: &TransportAddr, id: ConnId) {
-    let ended = {
-        let mut pool = ctx.pool.lock().await;
-        let ended = remove_own(&mut pool, addr, id).is_some();
-        if ended {
-            lock_neighbors(&ctx.neighbors).remove(addr);
-        }
-        ended
-    };
-    if ended {
+    let mut pool = ctx.pool.lock().await;
+    if remove_own(&mut pool, addr, id).is_some() {
+        lock_neighbors(&ctx.neighbors).remove(addr);
         ctx.closed
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(addr.clone());
+        drop(pool);
         ctx.closed_notify.notify_one();
     }
 }
