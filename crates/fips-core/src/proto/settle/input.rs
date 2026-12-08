@@ -29,6 +29,7 @@ use super::links::{LinkNo, Pair, Proven};
 use crate::identity::NodeAddr;
 use crate::proto::fmp::EphemeralDigest;
 use crate::proto::rekey::IndexLease;
+use crate::time::Duration;
 
 /// This node's own initial dial.
 #[derive(Debug, PartialEq, Eq)]
@@ -64,6 +65,22 @@ pub struct Read {
     pub ephemeral: EphemeralDigest,
     /// The epoch it carries.
     pub epoch: Epoch,
+}
+
+/// What the shell saw of a held peer's end-to-end traffic since the peer was
+/// last promoted, read when a frame proves a redial of it: the evidence
+/// [`Gates::split`](super::gates::Gates::split) reads. A shell that does not
+/// measure gives the default, no evidence, which never shows a split.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Session frames from the peer that authenticated, on any link.
+    pub readable: u32,
+    /// Session frames from the peer, arriving over the peer's own link, that
+    /// no session to it could read: no session, one not yet established, or
+    /// every key it holds refused the frame.
+    pub unreadable: u32,
+    /// How long after the promotion the last of those arrived.
+    pub lastbad: Option<Duration>,
 }
 
 /// The answer the shell built for an
@@ -149,6 +166,9 @@ pub enum Input<X = Infallible> {
         link: LinkNo,
         /// The frame's source.
         from: Pair,
+        /// What the shell saw of the held peer's end-to-end traffic since
+        /// its last promotion.
+        seen: Seen,
     },
     /// The answer to an admitted msg1, which opens its responder leg.
     Hello(Hello),
@@ -223,6 +243,11 @@ pub enum Input<X = Infallible> {
     },
     /// The operator disconnected the peer.
     Admin {
+        /// The peer.
+        peer: NodeAddr,
+    },
+    /// The operator cleared the peer's redial-loop bar.
+    Unbar {
         /// The peer.
         peer: NodeAddr,
     },

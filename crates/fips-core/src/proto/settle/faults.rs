@@ -184,6 +184,50 @@ pub(crate) enum Fault {
     /// peering, or the lapse of the identity's other memory, drops the
     /// ephemerals that armed a redial of it.
     RedialMemoryLapses,
+    /// A redial proof that would make the chain of split swaps as long as
+    /// the trip is swapped like any other: no identity is ever barred.
+    LoopNeverBars,
+    /// The trip comes one split swap early.
+    LoopEarly,
+    /// Every redial swap extends the chain, whether or not the peer's
+    /// end-to-end traffic was split since the one before.
+    LoopIgnoresSplit,
+    /// Any unreadable frame since the promotion shows a split, however soon
+    /// after it the frame arrived.
+    SplitGraceIgnored,
+    /// An unreadable frame past the grace shows a split even when a frame
+    /// since the promotion could be read.
+    SplitIgnoresReadable,
+    /// Split redial swaps any time apart join one chain.
+    LoopWindowUnbounded,
+    /// Split redial swaps at different epochs join one chain.
+    LoopSpansEpochs,
+    /// A redial adopted onto the held link extends the chain as a swap
+    /// does, and can trip it.
+    LoopCountsAdoption,
+    /// A redial proof of a held peer records a chain instant even when its
+    /// swap could not run.
+    LoopRecordsUnswapped,
+    /// A restart's leg swapped in at its first frame extends the chain as a
+    /// redial swap does.
+    LoopCountsRestart,
+    /// A frame that makes the peering heard forgets the chain.
+    ChainLostOnHeard,
+    /// A bar never ends by itself.
+    BarNeverLapses,
+    /// Every bar is the base length, however many came before it.
+    BarFlat,
+    /// The operator's unbar changes nothing.
+    UnbarIgnored,
+    /// The gate does not refuse a barred identity.
+    BarredAdmitted,
+    /// The msg2 of this node's own dial to a barred identity it does not
+    /// hold installs the peer.
+    BarredMsg2Admitted,
+    /// This node's own dial to a barred identity opens its link.
+    BarredConnecting,
+    /// A trip leaves this node's own dials of the identity in flight.
+    BarKeepsDials,
     /// A redial's swap installs the peer heard, forgetting its replay
     /// memory and silent sessions at the swap, rather than unheard until
     /// the frame's own `Heard`.
@@ -513,6 +557,24 @@ impl Fault {
         Self::RedialNeverExpires,
         Self::AuthorizedRedialUnnoted,
         Self::RedialMemoryLapses,
+        Self::LoopNeverBars,
+        Self::LoopEarly,
+        Self::LoopIgnoresSplit,
+        Self::SplitGraceIgnored,
+        Self::SplitIgnoresReadable,
+        Self::LoopWindowUnbounded,
+        Self::LoopSpansEpochs,
+        Self::LoopCountsAdoption,
+        Self::LoopRecordsUnswapped,
+        Self::LoopCountsRestart,
+        Self::ChainLostOnHeard,
+        Self::BarNeverLapses,
+        Self::BarFlat,
+        Self::UnbarIgnored,
+        Self::BarredAdmitted,
+        Self::BarredMsg2Admitted,
+        Self::BarredConnecting,
+        Self::BarKeepsDials,
         Self::RedialSwapHeard,
         Self::CrossedLegSwaps,
         Self::LateLegUncrossed,

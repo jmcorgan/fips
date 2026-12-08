@@ -468,3 +468,16 @@ WithheldMsg3NotResent	red	fips-mesh	node::tests::settle::withheld::a_lost_first_
 WithheldMsg3NotResent	red	fips-mesh	node::tests::settle::withheld::a_lost_first_msg3_beside_a_withheld_second_dial_leaves_the_larger_node_holding_the_smaller_with_multipath_on
 WithheldMsg3NotResent	red	fips-mesh	node::tests::settle::withheld::a_lost_first_msg3_before_a_withheld_same_side_dial_leaves_the_smaller_node_holding_the_larger
 WithheldMsg3NotResent	red	fips-mesh	node::tests::settle::withheld::a_lost_first_msg3_before_a_withheld_same_side_dial_leaves_the_smaller_node_holding_the_larger_with_multipath_on
+LoopNeverBars	red	fips-core	proto::settle::gates::tests::the_proof_that_would_make_four_consecutive_split_redial_swaps_of_one_identity_trips
+LoopNeverBars	red	fips-core	proto::settle::table::tests::the_fourth_split_redial_proof_is_not_swapped_and_the_peer_is_removed_and_its_leg_and_dials_retired
+LoopIgnoresSplit	red	fips-core	proto::settle::gates::tests::a_redial_swap_with_a_readable_frame_since_the_last_starts_a_new_chain
+LoopIgnoresSplit	red	fips-core	proto::settle::gates::tests::a_redial_swap_with_no_unreadable_frame_since_the_last_starts_a_new_chain
+SplitGraceIgnored	red	fips-core	proto::settle::gates::tests::a_redial_swap_whose_unreadable_frames_all_fall_within_the_grace_starts_a_new_chain
+SplitIgnoresReadable	red	fips-core	proto::settle::gates::tests::a_redial_swap_with_a_readable_frame_since_the_last_starts_a_new_chain
+LoopWindowUnbounded	red	fips-core	proto::settle::gates::tests::split_redial_swaps_more_than_the_window_apart_do_not_join
+BarNeverLapses	red	fips-core	proto::settle::gates::tests::a_bar_lasts_its_length_and_then_lapses
+UnbarIgnored	red	fips-core	proto::settle::gates::tests::unbar_clears_the_bar_and_the_chain_and_keeps_the_escalation
+UnbarIgnored	red	fips-core	proto::settle::table::tests::the_unbar_input_clears_a_bar
+BarredAdmitted	red	fips-core	proto::settle::gates::tests::gate_refuses_every_source_from_a_barred_identity
+BarredAdmitted	red	fips-core	proto::settle::table::tests::a_barred_identitys_msg1_is_refused_before_any_ask
+BarredConnecting	red	fips-core	proto::settle::table::tests::connecting_to_a_barred_identity_is_refused_and_opens_no_link

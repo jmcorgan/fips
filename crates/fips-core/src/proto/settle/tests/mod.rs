@@ -74,6 +74,10 @@ const MODEL: &[(&str, &str)] = &[
         include_str!("../model/tests/gates.rs"),
     ),
     (
+        "model/tests/loops.rs",
+        include_str!("../model/tests/loops.rs"),
+    ),
+    (
         "model/tests/redial.rs",
         include_str!("../model/tests/redial.rs"),
     ),

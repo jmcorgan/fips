@@ -129,6 +129,37 @@ pub struct Params {
     /// The most peers held at once, the max-peers cap; 0 holds any number
     /// (128, `max_peers`; `node.rs:52`).
     pub peers: usize,
+    /// The redial swaps in a row, each with the peer's end-to-end traffic
+    /// unreadable since the one before ([`super::gates::Gates::split`]),
+    /// at which the next would be the last: the proof that would make a
+    /// chain this long is refused and the identity barred (4). Three swaps
+    /// run and the fourth is refused, so it takes three intervals in a row
+    /// in which the peer sent session frames over its own link and none of
+    /// them could be read. A real roam or a failover heals within one of
+    /// them, and any interval that does not split starts the count again.
+    pub loops: u32,
+    /// The longest gap between two split redial swaps that still joins them
+    /// in one chain (600 s). The split, not the rate, is what tells a loop
+    /// from a roam; the window only keeps split events hours apart from
+    /// being joined. A loop whose swaps come up to about 200 s apart trips.
+    pub loopwindow: Duration,
+    /// How long after a promotion an unreadable frame from the peer still
+    /// counts as sent under its old keys (5 s): a peer whose session heals
+    /// sends such frames until the session handshake the swap starts
+    /// completes, one round trip and a little more, so only an unreadable
+    /// frame later than this shows a split.
+    pub splitgrace: Duration,
+    /// The first redial-loop bar's length (30 min): long enough that a
+    /// looping peer's re-probes stop costing a full peering replacement
+    /// every 20 s, and short enough that a peer fixed meanwhile is not kept
+    /// out for long.
+    pub barbase: Duration,
+    /// The longest redial-loop bar (8 h): each bar of an identity within
+    /// [`Params::barhorizon`] of the last one's end doubles, up to this.
+    pub barcap: Duration,
+    /// How long after a bar ends a further trip still doubles the next bar
+    /// (24 h); a trip later than this starts again at [`Params::barbase`].
+    pub barhorizon: Duration,
 }
 
 impl Default for Params {
@@ -156,6 +187,12 @@ impl Default for Params {
             retry: Duration::from_secs(1),
             pending: 1000,
             peers: 128,
+            loops: 4,
+            loopwindow: Duration::from_secs(600),
+            splitgrace: Duration::from_secs(5),
+            barbase: Duration::from_secs(30 * 60),
+            barcap: Duration::from_secs(8 * 60 * 60),
+            barhorizon: Duration::from_secs(24 * 60 * 60),
         }
     }
 }

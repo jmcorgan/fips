@@ -85,6 +85,17 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
   stays in the record. Rule 4.2 discards any msg1 but the arming one's
   resend while a pending is held; it still does so for copies, and for
   every msg1 under this node's own completed rekey.
+- `RedialLoop` (the operator's decision, 2026-12-07): a redial swap whose
+  interval since the peering's install showed a split session (no session
+  frame of the peer readable, `Event::Session`, and one over its own link
+  unreadable more than 5 s after the install) extends the identity's chain
+  of swaps at one epoch when the last is within 10 minutes; any other redial
+  swap starts the chain again, and an adoption ends it. The proof that would
+  make the chain four long is refused: the peer is removed with a
+  `Disconnect`, its links closed by the close rule, this node's dials to it
+  given up, and the identity barred for 30 minutes, its msg1s, dials and
+  their msg2s refused. The FRC does not cover a peer whose redials keep
+  replacing its peering.
 
 ## Where the peer is
 

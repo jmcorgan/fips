@@ -733,6 +733,35 @@ faults! {
     /// the dial that installed it, so a lost one leaves the peer holding
     /// nothing until the link-dead timeout.
     WithheldMsg3NotResent,
+    /// A redial proof that would make the chain of split swaps as long as
+    /// the trip is swapped like any other, so no peer is ever barred. The
+    /// node half of the gates' switch of the same name.
+    LoopNeverBars,
+    /// Every redial swap extends the chain of split swaps. The node half
+    /// of the gates' switch of the same name.
+    LoopIgnoresSplit,
+    /// Any unreadable frame since the promotion shows a split. The node
+    /// half of the gates' switch of the same name.
+    SplitGraceIgnored,
+    /// An unreadable frame past the grace shows a split even when a frame
+    /// since the promotion could be read. The node half of the gates'
+    /// switch of the same name.
+    SplitIgnoresReadable,
+    /// Split redial swaps any time apart join one chain. The node half of
+    /// the gates' switch of the same name.
+    LoopWindowUnbounded,
+    /// A redial-loop bar never ends by itself. The node half of the gates'
+    /// switch of the same name.
+    BarNeverLapses,
+    /// The operator's unbar changes nothing. The node half of the gates'
+    /// switch of the same name.
+    UnbarIgnored,
+    /// The gate does not refuse a barred identity's msg1. The node half of
+    /// the gates' switch of the same name.
+    BarredAdmitted,
+    /// This node's own dial to a barred identity opens its link. The node
+    /// half of the table's switch of the same name.
+    BarredConnecting,
 }
 
 impl Fault {

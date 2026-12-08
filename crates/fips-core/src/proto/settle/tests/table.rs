@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use super::*;
 use crate::proto::rekey::IndexLease;
 use crate::proto::settle::gates::Refusal;
+use crate::proto::settle::input::Seen;
 use crate::testutil::TestInstant;
 use crate::transport::{TransportAddr, TransportId};
 
@@ -2269,6 +2270,7 @@ fn a_frame_under_a_sent_redial_leg_replaces_the_held_peer_for_redial() {
         Input::LegHeard {
             link,
             from: pair(8),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -2323,6 +2325,7 @@ fn a_redial_leg_reaped_at_its_deadline_leaves_the_held_peer() {
         Input::LegHeard {
             link,
             from: pair(8),
+            seen: Seen::default(),
         },
         70_200,
     );
@@ -2490,6 +2493,7 @@ fn a_redial_within_the_dampener_of_a_swap_is_refused() {
         Input::LegHeard {
             link,
             from: pair(8),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -2642,6 +2646,7 @@ fn a_peer_a_redials_swap_replaces_is_retried() {
         Input::LegHeard {
             link,
             from: pair(8),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -2664,6 +2669,7 @@ fn a_redials_swap_installs_the_peer_unheard_and_its_frames_heard_hears_it() {
         Input::LegHeard {
             link,
             from: pair(8),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -2705,6 +2711,7 @@ fn an_operator_disconnect_abandons_the_peers_pending_redial() {
         Input::LegHeard {
             link,
             from: pair(8),
+            seen: Seen::default(),
         },
         40_300,
     );
@@ -3145,6 +3152,7 @@ fn a_redial_proven_at_the_held_pair_from_another_transport_moves_the_held_link_o
         Input::LegHeard {
             link: leg,
             from: pair(9),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -3190,6 +3198,7 @@ fn a_redial_proven_at_the_held_pair_from_another_transport_rebuilds_from_the_car
         Input::LegHeard {
             link: leg,
             from: pair(9),
+            seen: Seen::default(),
         },
         t(40_200),
     );
@@ -3224,6 +3233,7 @@ fn a_redial_proven_at_the_legs_own_pair_replaces_the_peering() {
         Input::LegHeard {
             link: leg,
             from: other(8),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -3266,6 +3276,7 @@ fn a_redial_proven_at_a_counting_path_of_the_held_link_on_the_legs_transport_rep
         Input::LegHeard {
             link: leg,
             from: other(7),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -3286,6 +3297,7 @@ fn a_redial_proven_at_a_third_transports_pair_not_of_the_held_link_replaces_the_
         Input::LegHeard {
             link: leg,
             from: third(6),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -3309,6 +3321,7 @@ fn a_redial_msg1_sent_again_after_an_adoption_is_refused_and_opens_no_redial() {
         Input::LegHeard {
             link: leg,
             from: pair(9),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -3348,6 +3361,7 @@ fn a_redial_within_the_dampener_of_an_adoption_is_refused() {
         Input::LegHeard {
             link: leg,
             from: pair(9),
+            seen: Seen::default(),
         },
         40_200,
     );
@@ -3438,7 +3452,15 @@ fn moved(table: &mut Table<TestInstant>, link: LinkNo, at: u64) -> Vec<Output> {
 
 /// The first frame under the leg on `link`, from `from`, at `at`.
 fn leg_frame(table: &mut Table<TestInstant>, link: LinkNo, from: Pair, at: u64) -> Vec<Output> {
-    go(table, Input::LegHeard { link, from }, at)
+    go(
+        table,
+        Input::LegHeard {
+            link,
+            from,
+            seen: Seen::default(),
+        },
+        at,
+    )
 }
 
 /// One end of a pair whose second dials crossed: its table, its own second
@@ -4280,4 +4302,412 @@ fn a_restart_held_as_a_leg_stamps_the_dampener_at_its_first_frame_not_at_its_msg
         Some(t(56_100)),
         "defect: the leg's first frame did not stamp the dampener"
     );
+}
+
+/// Evidence of a split interval since the last promotion: nothing
+/// readable, and unreadable frames up to 19 s after it.
+fn split_seen() -> Seen {
+    Seen {
+        readable: 0,
+        unreadable: 30,
+        lastbad: Some(crate::time::Duration::from_secs(19)),
+    }
+}
+
+/// Redial `n` of the larger node from port `port` at `at`, proven at its
+/// own pair 100 ms later with `seen`, and the proving frame heard: the
+/// outputs of the proof.
+fn redial_round(
+    table: &mut Table<TestInstant>,
+    n: u32,
+    port: u16,
+    at: u64,
+    seen: Seen,
+) -> Vec<Output> {
+    let link = redialed(table, n, port, at);
+    let out = go(
+        table,
+        Input::LegHeard {
+            link,
+            from: pair(port),
+            seen,
+        },
+        at + 100,
+    );
+    go(
+        table,
+        Input::Heard {
+            peer: large(),
+            from: pair(port),
+            kind: heartbeat(),
+        },
+        at + 100,
+    );
+    out
+}
+
+/// Three split redial swaps of the larger node, 20 s apart from 60 s on:
+/// the instant of the last.
+fn three_split_swaps(table: &mut Table<TestInstant>) -> u64 {
+    let mut at = 40_000;
+    for i in 0..3u16 {
+        at += 20_000;
+        let out = redial_round(table, 10 + u32::from(i), 100 + i, at, split_seen());
+        assert!(
+            swapped_for_redial(&out),
+            "precondition: swap {i} ran: {out:?}"
+        );
+    }
+    at
+}
+
+/// Whether `out` refused the proof as a redial loop.
+fn looped(out: &[Output]) -> bool {
+    out.iter().any(|o| {
+        matches!(
+            o,
+            Output::Reject {
+                why: Denial::Gate(Refusal::Looped),
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn the_fourth_split_redial_proof_is_not_swapped_and_the_peer_is_removed_and_its_leg_and_dials_retired()
+ {
+    let mut table = held_heard();
+    let mut at = three_split_swaps(&mut table);
+    let held = table.held(&large()).map(|h| h.link).expect("held");
+    let dial_link = opened(&go(&mut table, Input::Dial(dial(large(), 50, 200)), at));
+    let connect = opened(&go(
+        &mut table,
+        Input::Connecting {
+            peer: large(),
+            to: pair(201),
+            resends: None,
+        },
+        at,
+    ));
+    at += 20_000;
+    let leg = redialed(&mut table, 20, 120, at);
+    let out = table.step(
+        Input::LegHeard {
+            link: leg,
+            from: pair(120),
+            seen: split_seen(),
+        },
+        t(at + 100),
+    );
+    let frees = out
+        .iter()
+        .filter(|o| matches!(o, Output::Free { .. }))
+        .count();
+    let out = drain(out);
+    assert!(
+        looped(&out),
+        "defect: the fourth split swap is refused as a loop: {out:?}"
+    );
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Remove {
+                why: Why::Admin,
+                ..
+            }
+        )) && !out.iter().any(|o| matches!(o, Output::Opened { .. })),
+        "defect: the peer is removed and nothing installed: {out:?}"
+    );
+    for (what, l) in [
+        ("held link", held),
+        ("leg", leg),
+        ("dial", dial_link),
+        ("connect", connect),
+    ] {
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Output::Retire { link, .. } if *link == l)),
+            "defect: the {what} is retired: {out:?}"
+        );
+    }
+    assert_eq!(frees, 2, "the leg's and the dial's leases come back");
+    assert!(table.held(&large()).is_none());
+    assert_eq!(table.redialing(&large()), None);
+    assert_eq!(table.legs().iter().count(), 0, "no leg is left in flight");
+    assert!(table.gates().barred(&large(), t(at + 100)).is_some());
+}
+
+#[test]
+fn a_redial_proof_whose_swap_cannot_run_records_no_chain_instant() {
+    let mut table = held_heard();
+    let link = redialed(&mut table, 2, 8, 60_000);
+    // The leg's link record is gone, as a shell's own retirement of it
+    // leaves it, while the leg is still pending: the swap cannot run.
+    let _ = table.records().retire(link);
+    let out = go(
+        &mut table,
+        Input::LegHeard {
+            link,
+            from: pair(8),
+            seen: split_seen(),
+        },
+        60_100,
+    );
+    assert!(
+        !out.iter()
+            .any(|o| matches!(o, Output::Remove { .. } | Output::Opened { .. })),
+        "precondition: the proof swapped nothing: {out:?}"
+    );
+    assert!(
+        table.gates().looping(&large()).is_none(),
+        "defect: a proof that swapped nothing recorded a chain instant"
+    );
+}
+
+#[test]
+fn redials_proven_on_the_held_link_from_another_transport_never_bar() {
+    let mut table = held_heard();
+    let mut at = 40_000;
+    for i in 0..6u16 {
+        at += 20_000;
+        let leg = redialed_from(&mut table, 10 + u32::from(i), other(100 + i), at);
+        let out = go(
+            &mut table,
+            Input::LegHeard {
+                link: leg,
+                from: pair(9),
+                seen: split_seen(),
+            },
+            at + 100,
+        );
+        assert!(
+            !looped(&out),
+            "defect: adoption {i} with split evidence barred the peer: {out:?}"
+        );
+        assert!(
+            out.iter().any(|o| matches!(
+                o,
+                Output::Reset {
+                    transition: Transition::Move,
+                    ..
+                }
+            )),
+            "precondition: adoption {i} moved the held link: {out:?}"
+        );
+    }
+    assert!(table.held(&large()).is_some());
+}
+
+#[test]
+fn an_adoption_between_split_redial_swaps_ends_the_chain_so_two_more_do_not_bar() {
+    let mut table = held_heard();
+    let mut at = 40_000;
+    for i in 0..2u16 {
+        at += 20_000;
+        let out = redial_round(&mut table, 10 + u32::from(i), 100 + i, at, split_seen());
+        assert!(
+            swapped_for_redial(&out),
+            "precondition: swap {i} ran: {out:?}"
+        );
+    }
+    assert_eq!(
+        table.gates().looping(&large()).map(|l| l.swaps),
+        Some(2),
+        "precondition: two split swaps make a chain of two"
+    );
+    // A redial from the other transport proven on the held link, now at
+    // port 101, is adopted onto it.
+    at += 20_000;
+    let leg = redialed_from(&mut table, 20, other(120), at);
+    let out = go(
+        &mut table,
+        Input::LegHeard {
+            link: leg,
+            from: pair(101),
+            seen: split_seen(),
+        },
+        at + 100,
+    );
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Reset {
+                transition: Transition::Move,
+                ..
+            }
+        )) && !looped(&out),
+        "precondition: the redial was adopted onto the held link: {out:?}"
+    );
+    assert!(
+        table.gates().looping(&large()).is_none(),
+        "defect: the adoption left the chain in place"
+    );
+    for i in 0..2u16 {
+        at += 20_000;
+        let out = redial_round(&mut table, 30 + u32::from(i), 130 + i, at, split_seen());
+        assert!(
+            !looped(&out) && swapped_for_redial(&out),
+            "defect: split swap {i} after the adoption barred the peer: {out:?}"
+        );
+    }
+    assert_eq!(table.gates().looping(&large()).map(|l| l.swaps), Some(2));
+    assert!(table.gates().barred(&large(), t(at + 100)).is_none());
+}
+
+#[test]
+fn restart_leg_swaps_never_extend_a_chain() {
+    let mut table = held_heard();
+    let at = three_split_swaps(&mut table);
+    // The peer restarts: its msg1 at a new epoch is held as a leg, and the
+    // leg's first frame swaps it in as a restart.
+    let out = greet(&mut table, msg1_at(large(), 30, 130, E2), 30, at + 20_000);
+    let link = answered(&out);
+    go(&mut table, Input::Sent { link }, at + 20_000);
+    let out = go(
+        &mut table,
+        Input::LegHeard {
+            link,
+            from: pair(130),
+            seen: split_seen(),
+        },
+        at + 20_100,
+    );
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Remove {
+                why: Why::Restart,
+                ..
+            }
+        )) && !looped(&out),
+        "defect: a restart's leg is swapped in, never counted as a loop: {out:?}"
+    );
+    assert_eq!(table.gates().looping(&large()).map(|l| l.swaps), Some(3));
+}
+
+/// Msg1 `n` from `peer` at `port`, at `epoch`.
+fn msg1_at(peer: NodeAddr, n: u32, port: u16, epoch: Epoch) -> Input {
+    Input::Msg1 {
+        read: read(peer, n, port, epoch),
+        reachable: true,
+    }
+}
+
+#[test]
+fn a_barred_identitys_msg1_is_refused_before_any_ask() {
+    let mut table = Table::new(small(), Params::default());
+    let p = Params::default();
+    table.gates_mut().0.bar(large(), t(0), &p);
+    let out = go(&mut table, msg1(large(), 1, 9), 1_000);
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Reject {
+                why: Denial::Gate(Refusal::Barred),
+                ..
+            }
+        )) && asked(&out).is_none(),
+        "defect: a barred identity's msg1 is refused before any ask: {out:?}"
+    );
+}
+
+#[test]
+fn a_dial_msg2_from_a_barred_identity_is_refused_and_its_leg_abandoned() {
+    let mut table = Table::new(small(), Params::default());
+    let link = opened(&go(&mut table, Input::Dial(dial(large(), 1, 9)), 0));
+    let p = Params::default();
+    table.gates_mut().0.bar(large(), t(100), &p);
+    let out = go(
+        &mut table,
+        Input::Msg2 {
+            link,
+            epoch: E1,
+            from: pair(9),
+        },
+        200,
+    );
+    assert!(
+        out.iter().any(|o| matches!(
+            o,
+            Output::Reject {
+                source: Some(Source::OwnMsg2),
+                why: Denial::Gate(Refusal::Barred),
+                ..
+            }
+        )) && out
+            .iter()
+            .any(|o| matches!(o, Output::Retire { link: l, .. } if *l == link)),
+        "defect: the barred identity's msg2 is refused and the dial abandoned: {out:?}"
+    );
+    assert!(table.held(&large()).is_none());
+}
+
+#[test]
+fn connecting_to_a_barred_identity_is_refused_and_opens_no_link() {
+    let mut table = Table::new(small(), Params::default());
+    let p = Params::default();
+    table.gates_mut().0.bar(large(), t(0), &p);
+    let out = go(
+        &mut table,
+        Input::Connecting {
+            peer: large(),
+            to: pair(9),
+            resends: None,
+        },
+        1_000,
+    );
+    assert_eq!(
+        out,
+        alloc::vec![Output::Reject {
+            peer: Some(large()),
+            source: Some(Source::Dial),
+            why: Denial::Gate(Refusal::Barred),
+        }],
+        "defect: a dial to a barred identity is refused and opens no link"
+    );
+    assert!(table.links().index().is_empty());
+}
+
+#[test]
+fn the_unbar_input_clears_a_bar() {
+    let mut table = Table::new(small(), Params::default());
+    let p = Params::default();
+    table.gates_mut().0.bar(large(), t(0), &p);
+    go(&mut table, Input::Unbar { peer: large() }, 1_000);
+    assert!(
+        table.gates().barred(&large(), t(1_000)).is_none(),
+        "defect: the unbar input ends the bar"
+    );
+    let out = go(&mut table, msg1(large(), 1, 9), 2_000);
+    assert!(
+        asked(&out).is_some(),
+        "the identity's msg1 is admitted again"
+    );
+}
+
+#[test]
+fn a_crossed_redial_leg_that_yields_extends_no_chain() {
+    let (mut s, _) = crossed_redials();
+    let p = Params::default();
+    for at in [20_000, 30_000, 40_000] {
+        s.table
+            .gates_mut()
+            .0
+            .chained(large(), E1, &split_seen(), t(at), &p);
+    }
+    let out = go(
+        &mut s.table,
+        Input::LegHeard {
+            link: s.leg,
+            from: other(8),
+            seen: split_seen(),
+        },
+        40_400,
+    );
+    assert!(
+        !looped(&out) && s.table.held(&large()).map(|h| h.link) == Some(s.dial),
+        "defect: a crossed leg that yields is neither swapped nor counted: {out:?}"
+    );
+    assert_eq!(s.table.gates().looping(&large()).map(|l| l.swaps), Some(3));
 }

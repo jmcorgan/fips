@@ -89,8 +89,8 @@ use alloc::vec::Vec;
 #[cfg(test)]
 use super::faults::Candidate;
 use super::flow::{Flow, Ik, Outs};
-use super::gates::{Ask, Epoch, Gates, Liveness, Source};
-use super::input::{Dial, Hello, Input, Read};
+use super::gates::{Ask, Epoch, Gates, Liveness, Refusal, Source};
+use super::input::{Dial, Hello, Input, Read, Seen};
 use super::legs::{Kind, Leg, LegOut, Legs, Start};
 use super::links::{Dir, Holder, LinkNo, LinkRec, Links, Pair, Proven};
 use super::output::{Build, Denial, Install, Output, Transition, Why};
@@ -466,7 +466,9 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         let mut out = Vec::new();
         match input {
             Input::Dial(d) => self.dial(d, now, &mut out),
-            Input::Connecting { peer, to, resends } => self.connecting(peer, to, resends, &mut out),
+            Input::Connecting { peer, to, resends } => {
+                self.connecting(peer, to, resends, now, &mut out)
+            }
             Input::Punched(d) if fault!(PunchedDropped) => {
                 out.push(Output::Free { lease: d.lease })
             }
@@ -477,7 +479,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             Input::Replace(read) => self.admit(Source::Replacement, read, now, &mut out),
             Input::Redial(read) => self.redial(read, now, &mut out),
             Input::LegHeard { .. } if fault!(LegHeardIgnored) => {}
-            Input::LegHeard { link, from } => self.leg_heard(link, from, now, &mut out),
+            Input::LegHeard { link, from, seen } => self.leg_heard(link, from, seen, now, &mut out),
             Input::Hello(hello) => self.hello(hello, now, &mut out),
             Input::Abandon { link, authorized } => self.unasked(link, authorized, now, &mut out),
             Input::Msg2 { link, epoch, from } => self.msg2(link, epoch, from, now, &mut out),
@@ -496,6 +498,9 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             Input::Disconnect { peer } => self.remove(peer, Why::Disconnect, now, &mut out),
             Input::Dead { peer } => self.remove(peer, Why::Dead, now, &mut out),
             Input::Admin { peer } => self.admin(peer, now, &mut out),
+            Input::Unbar { peer } => {
+                self.gates.unbar(&peer, now);
+            }
             Input::Adopted { peer } => self.adopted(peer, &mut out),
             Input::Sent { link } => self.sent(link, now, &mut out),
             Input::SendFailed { link } => self.unsent(link, now, &mut out),
@@ -668,14 +673,26 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     }
 
     /// A dial on a connection still to be opened: its link opens now, in
-    /// the index and in use, with no leg until its msg1.
+    /// the index and in use, with no leg until its msg1. A dial to an
+    /// identity barred after a redial loop is refused and opens nothing.
     fn connecting(
         &mut self,
         peer: NodeAddr,
         to: Pair,
         resends: Option<u32>,
+        now: I,
         out: &mut Vec<Outs<I, F>>,
     ) {
+        if !(fault!(BarredConnecting) || node_fault!(BarredConnecting))
+            && self.gates.refuse_barred(&peer, now)
+        {
+            out.push(Output::Reject {
+                peer: Some(peer),
+                source: Some(Source::Dial),
+                why: Denial::Gate(Refusal::Barred),
+            });
+            return;
+        }
         let link = self.links.open(to, Dir::Outbound, Holder::Leg);
         if fault!(ConnectingUnlinked) || node_fault!(ConnectingUnlinked) {
             // The link's record waits for the msg1, as when only a dial
@@ -889,7 +906,8 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
                 | Source::Replacement
                 | Source::Redial
                 | Source::OwnMsg2
-                | Source::RekeyMsg2 => Why::Replacement,
+                | Source::RekeyMsg2
+                | Source::Dial => Why::Replacement,
             };
             #[cfg(test)]
             self.hold_replaced(peer, source, now, out);
@@ -1427,8 +1445,19 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
 
     /// A frame authenticated under the redial's leg on `link`, from
     /// `from`: the peer holds the redial's keys, so the leg replaces the
-    /// held peer, or installs the peer if none is held by now.
-    fn leg_heard(&mut self, link: LinkNo, from: Pair, now: I, out: &mut Vec<Outs<I, F>>) {
+    /// held peer, or installs the peer if none is held by now. `seen` is
+    /// what the shell saw of the held peer's end-to-end traffic since its
+    /// last promotion: a redial swap of a held peer that would make the
+    /// chain of split swaps [`Params::loops`] long is not run, and the
+    /// identity is barred instead ([`Table::bar`]).
+    fn leg_heard(
+        &mut self,
+        link: LinkNo,
+        from: Pair,
+        seen: Seen,
+        now: I,
+        out: &mut Vec<Outs<I, F>>,
+    ) {
         let Some(peer) = self
             .redials
             .iter()
@@ -1448,15 +1477,94 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         // restarted holds no session of the peering's, so no adoption on the
         // held link applies. It is in `crossed` only when this node's own
         // dial's msg2 proved the restart and won the tie-break over it.
+        let epoch = self.answered.get(&link).map(|a| a.epoch);
         if self.restart_leg(link) {
-            self.swap(peer, link, Some(from), Why::Restart, now, out);
+            let held = self.held.contains_key(&peer);
+            if self.swap(peer, link, Some(from), Why::Restart, now, out)
+                && held
+                && fault!(LoopCountsRestart)
+                && let Some(e) = epoch
+            {
+                self.gates.chained(peer, e, &seen, now, &self.params);
+            }
             return;
         }
+        let held = self.held.contains_key(&peer);
+        let trips = |t: &Self| {
+            held && t.swappable(link)
+                && epoch.is_some_and(|e| t.gates.trips(&peer, e, &seen, now, &t.params))
+        };
         if self.proven_off(peer, link, &from) {
+            if fault!(LoopCountsAdoption) {
+                if trips(self) {
+                    self.bar(peer, now, out);
+                    return;
+                }
+                self.hold_redial(peer, link, now, out);
+                if let Some(e) = epoch {
+                    self.gates.chained(peer, e, &seen, now, &self.params);
+                }
+                return;
+            }
             self.hold_redial(peer, link, now, out);
             return;
         }
-        self.swap(peer, link, Some(from), Why::Redial, now, out);
+        if trips(self) {
+            self.bar(peer, now, out);
+            return;
+        }
+        let swapped = self.swap(peer, link, Some(from), Why::Redial, now, out);
+        if (swapped || fault!(LoopRecordsUnswapped))
+            && held
+            && let Some(e) = epoch
+        {
+            self.gates.chained(peer, e, &seen, now, &self.params);
+        }
+    }
+
+    /// Whether the redial leg on `link` can be swapped in: its leg, its
+    /// answer and its link record are all still there.
+    fn swappable(&self, link: LinkNo) -> bool {
+        self.legs.get(link).is_some()
+            && self.answered.contains_key(&link)
+            && self.links.get(link).is_some()
+    }
+
+    /// The links of this node's own dials to `peer` still in flight: its
+    /// dial legs and the dials still connecting.
+    fn dials_of(&self, peer: NodeAddr) -> Vec<LinkNo> {
+        let legs = self
+            .legs
+            .iter()
+            .filter(|l| matches!(l.kind(), Kind::Dial) && l.peer() == Some(peer))
+            .map(Leg::link);
+        let connects = self
+            .connects
+            .iter()
+            .filter(|(_, c)| c.peer == peer)
+            .map(|(l, _)| *l);
+        legs.chain(connects).collect()
+    }
+
+    /// `peer`'s redials keep replacing its peering while none of its
+    /// end-to-end traffic can be read: the proof is not swapped, and the
+    /// identity is barred ([`Gates::bar`]). The peer is removed as an
+    /// operator disconnect removes it, with its pending redial, this leg,
+    /// and this node's own dials to it given up as well, so no frame or
+    /// msg2 of them promotes it again. Nothing stamps the dampener.
+    fn bar(&mut self, peer: NodeAddr, now: I, out: &mut Vec<Outs<I, F>>) {
+        out.push(Output::Reject {
+            peer: Some(peer),
+            source: Some(Source::Redial),
+            why: Denial::Gate(Refusal::Looped),
+        });
+        self.gates.bar(peer, now, &self.params);
+        self.admin(peer, now, out);
+        if !fault!(BarKeepsDials) {
+            for link in self.dials_of(peer) {
+                self.abandon(link, out);
+            }
+        }
     }
 
     /// Give up `peer`'s redial leg on `link`, which crossed this node's own
@@ -1531,6 +1639,9 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         self.redials.remove(&peer);
         self.crossed.remove(&peer);
         self.moved.remove(&peer);
+        if !fault!(LoopCountsAdoption) {
+            self.gates.unchain(&peer);
+        }
         self.seat(peer, held, pair.clone(), a.epoch, a.ephemeral, now);
         if let Some(h) = self.held.get_mut(&peer) {
             h.heard = live.heard;
@@ -1554,7 +1665,8 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     /// `link`, proven at `now` by a frame from `from` (its setup address
     /// when `None`). As the node promotes a redial's leg, the peer is
     /// installed unheard, with the msg1's ephemeral in its replay memory,
-    /// and the frame's own `Heard`, which follows, hears it.
+    /// and the frame's own `Heard`, which follows, hears it. Whether the
+    /// swap ran: one whose leg is not [`Table::swappable`] changes nothing.
     fn swap(
         &mut self,
         peer: NodeAddr,
@@ -1563,13 +1675,16 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         why: Why,
         now: I,
         out: &mut Vec<Outs<I, F>>,
-    ) {
+    ) -> bool {
+        if !self.swappable(link) {
+            return false;
+        }
         let (Some(leg), Some(a), Some(setup)) = (
             self.legs.take(link),
             self.answered.remove(&link),
             self.links.get(link).map(|r| r.setup.clone()),
         ) else {
-            return;
+            return false;
         };
         let pair = from.unwrap_or(setup);
         self.redials.remove(&peer);
@@ -1616,6 +1731,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             Transition::Promote
         };
         out.push(Output::Reset { peer, transition });
+        true
     }
 
     /// A send the shell was asked for failed. A msg2: the leg keeps it
@@ -1672,6 +1788,17 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             Some((Kind::Dial, None) | (Kind::Answer { .. }, _)) | None => return,
         };
         let Some(h) = self.held.get(&peer) else {
+            // An identity barred after a redial loop is never held, so only
+            // a dial to one that is not held meets its bar here.
+            if !fault!(BarredMsg2Admitted) && self.gates.refuse_barred(&peer, now) {
+                out.push(Output::Reject {
+                    peer: Some(peer),
+                    source: Some(Source::OwnMsg2),
+                    why: Denial::Gate(Refusal::Barred),
+                });
+                self.abandon(link, out);
+                return;
+            }
             self.dialed(peer, link, epoch, from, Transition::Promote, now, out);
             return;
         };

@@ -1984,6 +1984,7 @@ impl JointParty {
                 In::LegHeard {
                     link,
                     from: pair(src),
+                    seen: Default::default(),
                 },
                 at,
             );
@@ -3333,6 +3334,7 @@ fn hearing(w: &World, x: usize, y: usize) -> (Option<Ms>, Option<Ms>) {
                 | Event::Switch { .. }
                 | Event::Follow { .. }
                 | Event::Close { .. }
+                | Event::Session { .. }
                 | Event::Restart => {}
             }
         }

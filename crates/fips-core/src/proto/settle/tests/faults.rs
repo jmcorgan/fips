@@ -1089,6 +1089,157 @@ pub const ROWS: &[Row] = &[
             "a_redials_answer_given_up_as_unsendable_is_no_longer_a_pending_redial",
         )],
     ),
+    // The redial-loop rule and its bar are reached by no joint test or
+    // scripted start: no history the world builds carries what the shell
+    // saw of a peer's end-to-end traffic, so every proof gives no evidence.
+    (
+        Fault::LoopNeverBars,
+        &[
+            (
+                GATES,
+                "the_proof_that_would_make_four_consecutive_split_redial_swaps_of_one_identity_trips",
+            ),
+            (GATES, "split_redial_swaps_two_hundred_seconds_apart_trip"),
+            (
+                TABLE,
+                "the_fourth_split_redial_proof_is_not_swapped_and_the_peer_is_removed_and_its_leg_and_dials_retired",
+            ),
+        ],
+    ),
+    (
+        Fault::LoopEarly,
+        &[(GATES, "three_consecutive_split_redial_swaps_do_not_trip")],
+    ),
+    (
+        Fault::LoopIgnoresSplit,
+        &[
+            (
+                GATES,
+                "a_redial_swap_with_a_readable_frame_since_the_last_starts_a_new_chain",
+            ),
+            (
+                GATES,
+                "a_redial_swap_with_no_unreadable_frame_since_the_last_starts_a_new_chain",
+            ),
+        ],
+    ),
+    (
+        Fault::SplitGraceIgnored,
+        &[(
+            GATES,
+            "a_redial_swap_whose_unreadable_frames_all_fall_within_the_grace_starts_a_new_chain",
+        )],
+    ),
+    (
+        Fault::SplitIgnoresReadable,
+        &[(
+            GATES,
+            "a_redial_swap_with_a_readable_frame_since_the_last_starts_a_new_chain",
+        )],
+    ),
+    (
+        Fault::LoopWindowUnbounded,
+        &[(
+            GATES,
+            "split_redial_swaps_more_than_the_window_apart_do_not_join",
+        )],
+    ),
+    (
+        Fault::LoopSpansEpochs,
+        &[(GATES, "a_redial_swap_at_a_new_epoch_starts_a_new_chain")],
+    ),
+    (
+        Fault::LoopCountsAdoption,
+        &[
+            (
+                TABLE,
+                "redials_proven_on_the_held_link_from_another_transport_never_bar",
+            ),
+            (
+                TABLE,
+                "an_adoption_between_split_redial_swaps_ends_the_chain_so_two_more_do_not_bar",
+            ),
+        ],
+    ),
+    (
+        Fault::LoopRecordsUnswapped,
+        &[(
+            TABLE,
+            "a_redial_proof_whose_swap_cannot_run_records_no_chain_instant",
+        )],
+    ),
+    (
+        Fault::LoopCountsRestart,
+        &[(TABLE, "restart_leg_swaps_never_extend_a_chain")],
+    ),
+    (
+        Fault::ChainLostOnHeard,
+        &[(
+            GATES,
+            "heard_framed_and_forget_never_drop_a_running_bar_or_chain",
+        )],
+    ),
+    (
+        Fault::BarNeverLapses,
+        &[
+            (GATES, "a_bar_lasts_its_length_and_then_lapses"),
+            (
+                GATES,
+                "lapse_keeps_an_identity_with_a_running_bar_and_drops_a_lapsed_one",
+            ),
+        ],
+    ),
+    (
+        Fault::BarFlat,
+        &[
+            (
+                GATES,
+                "a_second_bar_within_the_horizon_doubles_up_to_the_cap",
+            ),
+            (
+                GATES,
+                "a_bar_after_the_horizon_starts_again_at_the_base_length",
+            ),
+        ],
+    ),
+    (
+        Fault::UnbarIgnored,
+        &[
+            (
+                GATES,
+                "unbar_clears_the_bar_and_the_chain_and_keeps_the_escalation",
+            ),
+            (TABLE, "the_unbar_input_clears_a_bar"),
+        ],
+    ),
+    (
+        Fault::BarredAdmitted,
+        &[
+            (GATES, "gate_refuses_every_source_from_a_barred_identity"),
+            (TABLE, "a_barred_identitys_msg1_is_refused_before_any_ask"),
+        ],
+    ),
+    (
+        Fault::BarredMsg2Admitted,
+        &[(
+            TABLE,
+            "a_dial_msg2_from_a_barred_identity_is_refused_and_its_leg_abandoned",
+        )],
+    ),
+    (
+        Fault::BarredConnecting,
+        &[(
+            TABLE,
+            "connecting_to_a_barred_identity_is_refused_and_opens_no_link",
+        )],
+    ),
+    (
+        Fault::BarKeepsDials,
+        &[(
+            TABLE,
+            "the_fourth_split_redial_proof_is_not_swapped_and_the_peer_is_removed_and_its_leg_and_dials_retired",
+        )],
+    ),
     (
         Fault::RedialKeptAtDisconnect,
         &[(
@@ -1122,6 +1273,7 @@ pub const ROWS: &[Row] = &[
                 TABLE,
                 "a_redial_answered_inside_the_crossing_window_is_retired_at_its_first_frame",
             ),
+            (TABLE, "a_crossed_redial_leg_that_yields_extends_no_chain"),
         ],
     ),
     (

@@ -243,7 +243,11 @@ can rebuild any state by replaying the path that reached it.
   the leg's own pair, at a path the held link holds on the leg's
   transport and at a third transport's pair, each of which replaces the
   peering, with the adopted msg1 sent again and a redial within the
-  dampener of the adoption refused.
+  dampener of the adoption refused; and the redial-loop rule: the fourth
+  split redial proof refused and the peer removed with its leg and dials,
+  no chain instant for a proof that swapped nothing, adoptions, restart
+  legs and a crossed leg that yields never counted, and a barred
+  identity's msg1, msg2 and dial refused until `Unbar`.
 - `links.rs`: the unit tests of `../links.rs`, attached from it with
   `#[path]` (so it is that module's child, not declared in `mod.rs`): the
   derived index, the close rule's cases with a link a leg holds, a
@@ -257,7 +261,10 @@ can rebuild any state by replaying the path that reached it.
   an hour), the default intervals against the model's, and the gates run
   beside a model `Judge` on the model's own gate histories, comparing
   the dampener's stamp while it counts, since the model keeps its last
-  stamp for good.
+  stamp for good; and the redial-loop chain (consecutive split swaps, the
+  grace, the window, the epoch) and its bar (length, doubling, horizon,
+  lapse, unbar, the gate's refusal of every source, and its memory kept
+  through frames and lapses).
 - `join.rs`: the unit tests of `../join.rs`, attached from it with
   `#[path]`: what each rekey output and each bundle output becomes, a
   removal's outputs reaching no link, a released path going to the link
