@@ -80,47 +80,59 @@ async fn an_fd_link_carries_bytes_both_ways_and_closes_with_the_peer() {
 
 /// A deliberate close drops the link's receiver at once but lets its
 /// writer finish the queue: what was queued before the close, the
-/// Disconnect last of all, still reaches the far end. The far end reads
-/// slowly, so the writer is mid-write when the receiver goes and the
-/// reader is woken.
+/// Disconnect last of all, still reaches the far end.
+///
+/// The far end reads nothing until well after the drop, so the socket
+/// buffer is full and the writer is blocked mid-write when the receiver
+/// goes and the reader is woken; it then holds off for `HOLD`, well under
+/// `DRAIN_STALL`, before reading everything. A writer stopped with the
+/// reader is interrupted in that write and loses the rest.
 /// Mutation: stop the writer with the reader when the receiver drops.
 #[cfg(unix)]
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dropped_receiver_lets_the_writer_finish_its_queue() {
     use std::io::Read;
     use std::os::unix::net::UnixStream;
+    use std::time::Duration;
 
     const CHUNKS: usize = 64;
+    const HOLD: Duration = Duration::from_millis(200);
     let total = CHUNKS * USB_TRANSFER_MAX;
     let (ours, mut theirs) = UnixStream::pair().unwrap();
     let link = UsbLink::from_fd(ours.into(), "acc0");
 
+    // 1 MiB is far more than a socket buffer holds: with nobody reading,
+    // the writer blocks in a write and the rest waits in the queue.
+    let tx = link.tx;
+    let queued = tokio::spawn(async move {
+        for i in 0..CHUNKS {
+            tx.send(vec![i as u8; USB_TRANSFER_MAX])
+                .await
+                .expect("the writer is still taking chunks");
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!queued.is_finished(), "precondition: the writer is blocked");
+
+    // The transport's side of a close: the reader goes first, then the
+    // send loop drains into the link and drops its sender.
+    drop(link.rx);
     let far = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(HOLD);
         theirs
-            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         let mut got = 0;
-        let mut buf = vec![0u8; 4096];
+        let mut buf = vec![0u8; 64 * 1024];
         while got < total {
             match theirs.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => got += n,
             }
-            std::thread::sleep(std::time::Duration::from_micros(200));
         }
         got
     });
-
-    // The transport's side of a close: the reader goes first, then the
-    // send loop drains into the link and drops its sender.
-    drop(link.rx);
-    for i in 0..CHUNKS {
-        link.tx
-            .send(vec![i as u8; USB_TRANSFER_MAX])
-            .await
-            .expect("the writer is still taking chunks");
-    }
-    drop(link.tx);
+    queued.await.unwrap();
 
     assert_eq!(
         far.await.unwrap(),

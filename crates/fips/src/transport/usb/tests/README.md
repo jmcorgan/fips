@@ -24,9 +24,11 @@ can reach its private items.
 - `link.rs`, declared from `link.rs`: `LinkRead` joining and splitting
   chunks, `gather` filling a transfer and carrying the overflow, the link
   queue, and (Unix) descriptor links over a socket pair: bytes both ways,
-  and a dropped receiver that lets the writer finish 1 MiB still queued.
-  That last test reaches its defect only on Linux and Android, where the
-  watcher has a wake signal.
+  a dropped receiver that lets the writer finish 1 MiB still queued, the
+  writer held mid-write by a far end that reads only 200 ms after the
+  drop, and a link no transport took that frees its descriptor when the
+  far end hangs up. The drain test reaches its defect only on Linux and
+  Android, where the watcher has a wake signal.
 - `host.rs`, declared from `host.rs`, so built only with the `usb-host`
   feature on Linux, macOS and Android: a phone is asked once per plug, the
   switch key is the serial number else the label, and a zero-length packet

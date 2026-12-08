@@ -212,6 +212,12 @@ impl Closing for FdCable {
 /// Linux and Android only: the link ends, and the far end sees it, only
 /// once the watcher has woken the reader out of its blocking read, and
 /// elsewhere there is no wake signal.
+///
+/// The rule's frames are small and the socket idle, so the writer is
+/// rarely mid-write at the close: this checks the close end to end over
+/// the descriptor threads, not that the writer outlives the reader. That
+/// is `a_dropped_receiver_lets_the_writer_finish_its_queue` in the link
+/// tests, which holds the writer in a write across the drop.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 pub(super) async fn a_frame_queued_just_before_a_close_reaches_the_peer_over_a_descriptor() {
