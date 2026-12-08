@@ -289,7 +289,7 @@ fn a_failed_pinned_active_path_gives_way_to_another_the_pin_names() {
     assert_eq!((from, to, why), (Some(five), q(), Switch::Mandatory));
 }
 
-/// A pair reported gone for good ends a pin naming it, and the link moves
+/// A pair reported ended ends a pin naming it, and the link moves
 /// back to the path it had; a pin naming only the transport stays, since
 /// the transport is still up and may carry another path.
 /// Mutation: keep a pin naming a gone pair; or lift a transport-only pin.

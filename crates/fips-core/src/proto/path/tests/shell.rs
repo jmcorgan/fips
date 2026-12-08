@@ -716,7 +716,7 @@ impl Checks {
             .active()
             .map(|p| pair(p.transport_id(), p.addr().clone()));
         // The active path's transport going releases it with the rest, and
-        // its own pair reported gone for good releases it alone.
+        // its own pair reported ended releases it alone.
         let closing = matches!(
             input,
             Input::Removed { transport } | Input::Present { transport, present: false }
@@ -1287,7 +1287,7 @@ pub(super) fn slots(
 /// No path is released while it is active, starting from the path active
 /// before the call and following each switch in the outputs, except as
 /// the bundle closes, the active path's transport goes or its pair is
-/// reported gone for good (`closing`): the active path is never evicted.
+/// reported ended (`closing`): the active path is never evicted.
 pub(super) fn active_kept(
     out: &[Out],
     active: Option<&PathRef>,

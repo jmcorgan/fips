@@ -469,7 +469,7 @@ impl Node {
         let why = match input {
             Input::Present { present: false, .. } => "its interface went away",
             Input::Removed { .. } => "its transport was removed",
-            Input::Gone { .. } => "its address is gone for good",
+            Input::Gone { .. } => "the link at its address ended",
             _ => "no original or acked path left",
         };
         let denied = self
@@ -1150,8 +1150,10 @@ impl Node {
 
     /// Act on the links transports report ended on their own (a USB cable
     /// pulled) since the last read. Such a link's address named that one
-    /// attachment and never comes back, so a link holding more than one
-    /// path has the path there discarded at once ([`Input::Gone`]) and its
+    /// attachment, which has ended: a later link at the same address (a
+    /// cable plugged into the same port) is a new attachment and a new
+    /// candidate. So a link holding more than one path has the path there
+    /// discarded at once ([`Input::Gone`]) and its
     /// machine moves traffic off it; left to the probes, the path would
     /// hold its place toward the per-transport limit for minutes, and a few
     /// replugs in a row would leave no room for the next cable's path. A

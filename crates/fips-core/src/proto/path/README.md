@@ -484,9 +484,9 @@ its node code steps it and acts on what it decides.
   and released at once, the active path included; the interface's return
   is carrier's return. A removed transport's candidates are forgotten; an
   absent interface's are held back, the discarded pairs among them. A
-  pair its transport reports gone for good (`Input::Gone`: an address
-  that named one attachment, as a USB link's does, whose attachment
-  ended) has its one path discarded and released the same way, a
+  pair whose attachment its transport reports ended (`Input::Gone`: an
+  address that named one attachment, as a USB link's does; a later link
+  at the same address is a new candidate, reported afresh) has its one path discarded and released the same way, a
   capable peer told on another Live path, its candidate entry forgotten
   and a pin naming it lifted, so it gives up its place toward the limits
   at once rather than after its discovery probes run out. With

@@ -141,7 +141,7 @@ fn no_close_is_sent_for_a_path_whose_peer_id_is_unknown() {
     assert_eq!(n.b.paths().len(), 1);
 }
 
-/// A pair its transport reports gone for good (a pulled cable, with the
+/// A pair its transport reports ended (a pulled cable, with the
 /// transport still up) gets a close naming the peer's identifier for its
 /// path, on another Live path; the transport's other paths stay and get
 /// none.

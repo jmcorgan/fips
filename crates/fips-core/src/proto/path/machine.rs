@@ -1590,8 +1590,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// Discard the path on `to`, which its transport says can never be
-    /// reached again, as [`Self::removed`] discards a transport's paths:
+    /// Discard the path on `to`, whose attachment its transport says has
+    /// ended (a later one at the address is a new candidate), as
+    /// [`Self::removed`] discards a transport's paths:
     /// lift a pin naming the pair, tell a capable peer the path is going on another
     /// Live path, release it and forget its candidate entry. A pair the
     /// bundle holds no path on only loses its candidate entry.

@@ -364,7 +364,7 @@ fn a_probe_beyond_the_path_limits_creates_no_path_and_gets_no_answer() {
     assert_eq!(n.b.paths().find(t(1), &addr(5)), None);
 }
 
-/// A pair its transport reports gone for good (a USB attachment that
+/// A pair its transport reports ended (a USB attachment that
 /// ended) gives up its place toward the limits at once, so the next
 /// attachment's path is admitted; the other paths are untouched, and a
 /// report for a pair holding no path changes nothing.
