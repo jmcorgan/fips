@@ -758,10 +758,10 @@ fn a_padded_probe_sent_before_a_change_of_state_does_not_shrink_the_next_one() {
     // outstanding, the peer's probe brings q back to Probing, and q is
     // probed at once, padded. The Dead probe times out at 1.5 s, in the
     // new state, but it was sent in the old one, so it is not a padded
-    // probe of this state gone unanswered: when the peer clears ACTIVE
-    // on q at 1.56 s, the probe that prompts at once is padded too. Only
-    // once a padded probe of this state has timed out does q step down the
-    // ladder.
+    // probe of this state gone unanswered: when p loses carrier at
+    // 1.56 s, leaving nothing Live, the probe of acked, Probing q at once
+    // (Section 5.7) is padded too. Only once a padded probe of this state
+    // has timed out does q step down the ladder.
     let mut n = two(71);
     let mut log = Log::default();
     let q = pair(t(2), addr(2));
@@ -801,15 +801,8 @@ fn a_padded_probe_sent_before_a_change_of_state_does_not_shrink_the_next_one() {
         1,
         "precondition: the Dead probe timed out, the probe at once not"
     );
-    for (ms, k, active) in [(1_550, 2, true), (1_560, 3, false)] {
-        let input = crate::proto::path::Input::Probe {
-            transport: t(2),
-            addr: addr(2),
-            msg: marked(peer(&q), k, active),
-        };
-        at(&mut n, &mut log, ms, input);
-    }
-    run(&mut n, &mut log, 30_000, only_p);
+    at(&mut n, &mut log, 1_560, down(1));
+    run(&mut n, &mut log, 30_000, &mut |_, _| false);
     let probing = on_q(&log, 1_200);
     assert_eq!(
         probing.iter().take(2).copied().collect::<Vec<_>>(),

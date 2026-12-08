@@ -1,0 +1,347 @@
+name: Release Signing
+
+# Signs every asset of a tag's GitHub Release with the FIPS release signing
+# subkey, as a detached ASCII-armored <asset>.asc beside it, and checks that
+# the release is completely signed. packaging/signing/README.md describes the
+# key, its custody and the trust model; the scripts this runs live there too.
+#
+# Three jobs, so the secret is in one job and the approval is asked for once:
+#
+#   prepare  no secret. Waits for the tag's package workflows and release.yml
+#            to succeed, and for any manual run of them on the tag to
+#            finish, downloads the release, checks every asset traces to
+#            a CI build of the tag (check-provenance.sh), and lists the assets
+#            with no valid signature.
+#   sign     only when something needs signing. Runs in the protected
+#            release-signing environment, so it waits for the maintainer's
+#            approval; signs that list and uploads the signatures. A run with
+#            nothing to sign never asks for approval.
+#   verify   no secret. Downloads the release again and fails unless every
+#            asset has a valid signature, every signature has an asset, each
+#            package workflow's checksums file and the source tarball are
+#            there, and every checksums file verifies.
+#
+# A re-run or a manual run of a package workflow on a tag replaces assets, and
+# ends by dispatching this workflow again (packaging/signing/request-signing.sh),
+# so the replaced files are signed again.
+#
+# The rehearsal job runs the same download, sign, upload and verify calls with
+# a throwaway key on a draft release that has no tag, and deletes the draft. It
+# needs no secret. It runs on a push of the release-signing-rehearsal branch,
+# and on a dispatch with rehearse set once this workflow has run at least once:
+# GitHub refuses a dispatch of a workflow that is not on the default branch and
+# has never run. A rehearsal dispatch needs no tag, and it runs in a concurrency
+# group of its own, so it never displaces a signing run waiting for a tag.
+on:
+  push:
+    tags: ["v*"]
+    branches: ["release-signing-rehearsal"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to sign. Dispatch with --ref set to the same tag. Defaults to the ref; not used by a rehearsal."
+        required: false
+        default: ""
+      rehearse:
+        description: "Rehearse with a throwaway key on a draft release instead of signing the tag"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One group per tag, and one for every rehearsal (a push of the rehearsal branch
+# or a dispatch with rehearse set). A run queued in a group replaces the run
+# already pending there, so a rehearsal must never share a tag's group.
+concurrency:
+  group: release-signing-${{ (inputs.rehearse || github.ref_type != 'tag') && 'rehearsal' || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Find the assets to sign
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag')
+      || (github.event_name == 'workflow_dispatch' && !inputs.rehearse)
+    runs-on: ubuntu-latest
+    # Above the package-run wait's own 60-minute budget, so the wait reports a
+    # timeout rather than the runner killing it.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      needed: ${{ steps.list.outputs.needed }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      # A dispatch must run on the tag it names, so the scripts, the workflow
+      # list and the key file all come from that tag's tree.
+      - name: Resolve the tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "::error::Run this on the tag itself: gh workflow run release-signing.yml --ref $TAG -f tag=$TAG"
+            exit 1
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::'$TAG' is not a release tag (v*)"; exit 1 ;;
+          esac
+          SHA=$(git rev-parse "${TAG}^{commit}")
+          if [ "$SHA" != "$(git rev-parse 'HEAD^{commit}')" ]; then
+            echo "::error::The checkout is not at $TAG ($SHA)"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "Signing $TAG at $SHA"
+
+      # AWAIT_DISPATCH: a manual run of a package workflow on the tag requests
+      # signing as its last step, while it is still running, so this run must
+      # also wait for that run to finish before it looks at the assets.
+      - name: Wait for the tag's package workflows and release object
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: |
+          set -euo pipefail
+          AWAIT_ALSO=release.yml AWAIT_DISPATCH=1 RUNS_FILE="$RUNNER_TEMP/runs.txt" \
+            AWAIT_FOR="signing the release" \
+            AWAIT_RERUN='Release Signing ("Re-run all jobs")' \
+            bash packaging/aur/await-package-runs.sh
+          {
+            echo "### Runs that built $TAG"
+            sed 's/^/- /' "$RUNNER_TEMP/runs.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
+
+      - name: Check every asset was built by CI for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: bash packaging/signing/check-provenance.sh assets
+
+      - name: List the assets without a valid signature
+        id: list
+        run: |
+          set -euo pipefail
+          bash packaging/signing/verify-release.sh --default-branch-key --list-unsigned assets \
+            > "$RUNNER_TEMP/unsigned.txt"
+          mkdir -p to-sign
+          while IFS= read -r name; do
+            cp -- "assets/$name" to-sign/
+          done < "$RUNNER_TEMP/unsigned.txt"
+          if [ -s "$RUNNER_TEMP/unsigned.txt" ]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "To sign:"
+            sed 's/^/  /' "$RUNNER_TEMP/unsigned.txt"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "Every asset already has a valid signature; nothing to sign."
+          fi
+
+      # overwrite: "Re-run all jobs", the recovery verify recommends, uploads
+      # to-sign again in the same run.
+      - name: Upload the files to sign
+        if: steps.list.outputs.needed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: to-sign
+          path: to-sign/
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  sign:
+    name: Sign the assets
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    # Holds RELEASE_SIGNING_KEY and RELEASE_SIGNING_PASSPHRASE and requires the
+    # maintainer's approval, which GitHub asks for when this job starts. Its
+    # deployment policy admits v* tags only.
+    environment: release-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Download the files to sign
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: to-sign
+          path: to-sign
+
+      # The secrets are set on this step only. No third-party action runs after
+      # them, and nothing here traces commands.
+      - name: Sign
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_PASSPHRASE: ${{ secrets.RELEASE_SIGNING_PASSPHRASE }}
+        run: bash packaging/signing/sign-release.sh --default-branch-key to-sign
+
+      - name: Upload the signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release upload "$TAG" to-sign/*.asc --clobber --repo "$GITHUB_REPOSITORY"
+
+  verify:
+    name: Check the release is completely signed
+    needs: [prepare, sign]
+    # Also after a skipped sign job (nothing needed signing). A rejected
+    # approval fails sign, which skips this and leaves the run red.
+    if: >-
+      always()
+      && needs.prepare.result == 'success'
+      && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
+
+      - name: Check every asset is signed
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Every package workflow uploads checksums-<platform>.txt, and
+          # release.yml uploads the source tarball.
+          expect=(--expect "fips-${TAG#v}-source.tar.gz")
+          while IFS= read -r wf; do
+            name=${wf#package-}
+            expect+=(--expect "checksums-${name%.yml}.txt")
+          done < <(DISCOVER_ONLY=1 SHA="$GITHUB_SHA" bash packaging/aur/await-package-runs.sh)
+          if ! bash packaging/signing/verify-release.sh --default-branch-key "${expect[@]}" assets; then
+            echo "::error::$TAG is not completely signed."
+            echo "If a package workflow was re-run or dispatched on $TAG, its last step queued a new"
+            echo "Release Signing run; check for it first, since it normally fixes this."
+            echo "Otherwise start a full new pass: \"Re-run all jobs\" on this run (within 30 days of"
+            echo "it), or: gh workflow run release-signing.yml --ref $TAG -f tag=$TAG"
+            echo "Do not use \"Re-run failed jobs\": it re-runs this check alone against the same"
+            echo "assets, because the earlier jobs succeeded, and it fails again."
+            exit 1
+          fi
+
+  rehearsal:
+    name: Rehearse signing on a draft release
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/release-signing-rehearsal')
+      || (github.event_name == 'workflow_dispatch' && inputs.rehearse)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEYS: ${{ github.workspace }}/rehearsal-keys
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Make a throwaway key
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$KEYS/home"
+          pass=$(head -c 24 /dev/urandom | base64)
+          printf '%s' "$pass" > "$KEYS/passphrase"
+          g() { GNUPGHOME="$KEYS/home" gpg --batch --no-tty --quiet --pinentry-mode loopback --passphrase "$pass" "$@"; }
+          g --quick-gen-key "FIPS Rehearsal Key <rehearsal@example.invalid>" ed25519 cert 1d
+          fpr=$(GNUPGHOME="$KEYS/home" gpg --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+          g --quick-add-key "$fpr" ed25519 sign 1d
+          sub=$(GNUPGHOME="$KEYS/home" gpg --with-colons --list-keys \
+            | awk -F: '$1 == "sub" { want = 1; next } $1 == "fpr" && want { print $10; exit }')
+          printf '%s\n' "$fpr" > "$KEYS/fingerprint"
+          g --armor --export "$fpr" > "$KEYS/public.asc"
+          g --armor --export-secret-subkeys "${sub}!" > "$KEYS/secret.asc"
+          GNUPGHOME="$KEYS/home" gpgconf --kill all
+          GNUPGHOME="$KEYS/home" gpgconf --remove-socketdir || true
+          echo "Throwaway primary $fpr, signing subkey $sub"
+
+      - name: Create a draft release with test assets
+        id: draft
+        run: |
+          set -euo pipefail
+          NAME="signing-rehearsal-${GITHUB_SHA}"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          mkdir -p upload
+          files=(fips_0.0.0_amd64.deb fips-0.0.0-linux-x86_64.tar.gz fips_0.0.0_x86_64_openwrt.ipk)
+          for f in "${files[@]}"; do
+            head -c 4096 /dev/urandom > "upload/$f"
+          done
+          (cd upload && sha256sum "${files[@]}" > checksums-rehearsal.txt)
+          gh release create "$NAME" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Release signing rehearsal" --notes "Throwaway key; deleted at the end of the run."
+          gh release upload "$NAME" upload/* --repo "$GITHUB_REPOSITORY"
+          # A draft must not have created a tag.
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$NAME")" ]; then
+            echo "::error::Creating the draft created tag $NAME"
+            exit 1
+          fi
+
+      - name: Sign and verify, as for a tag
+        env:
+          NAME: ${{ steps.draft.outputs.name }}
+        run: |
+          set -euo pipefail
+          key=(--key-file "$KEYS/public.asc" --fingerprint "$(cat "$KEYS/fingerprint")")
+          gh release download "$NAME" --repo "$GITHUB_REPOSITORY" --dir assets
+          bash packaging/signing/verify-release.sh "${key[@]}" --list-unsigned assets > unsigned.txt
+          [ "$(wc -l < unsigned.txt)" -eq 4 ] || { echo "::error::expected 4 unsigned assets"; cat unsigned.txt; exit 1; }
+          mkdir -p to-sign
+          while IFS= read -r name; do cp -- "assets/$name" to-sign/; done < unsigned.txt
+          RELEASE_SIGNING_KEY="$(cat "$KEYS/secret.asc")" \
+            RELEASE_SIGNING_PASSPHRASE="$(cat "$KEYS/passphrase")" \
+            bash packaging/signing/sign-release.sh "${key[@]}" to-sign
+          gh release upload "$NAME" to-sign/*.asc --clobber --repo "$GITHUB_REPOSITORY"
+          rm -rf assets
+          gh release download "$NAME" --repo "$GITHUB_REPOSITORY" --dir assets
+          bash packaging/signing/verify-release.sh "${key[@]}" --expect checksums-rehearsal.txt assets
+
+      - name: Check a replaced asset goes red
+        env:
+          NAME: ${{ steps.draft.outputs.name }}
+        run: |
+          set -euo pipefail
+          key=(--key-file "$KEYS/public.asc" --fingerprint "$(cat "$KEYS/fingerprint")")
+          printf 'replaced\n' >> upload/fips_0.0.0_amd64.deb
+          gh release upload "$NAME" upload/fips_0.0.0_amd64.deb --clobber --repo "$GITHUB_REPOSITORY"
+          rm -rf assets
+          gh release download "$NAME" --repo "$GITHUB_REPOSITORY" --dir assets
+          listed=$(bash packaging/signing/verify-release.sh "${key[@]}" --list-unsigned assets)
+          if [ "$listed" != fips_0.0.0_amd64.deb ]; then
+            echo "::error::expected only the replaced asset to need signing, got: $listed"
+            exit 1
+          fi
+          if bash packaging/signing/verify-release.sh "${key[@]}" assets; then
+            echo "::error::the completeness check passed a replaced asset"
+            exit 1
+          fi
+          echo "The replaced asset was caught."
+
+      - name: Delete the draft release
+        if: always() && steps.draft.outputs.name != ''
+        env:
+          NAME: ${{ steps.draft.outputs.name }}
+        run: gh release delete "$NAME" --repo "$GITHUB_REPOSITORY" --yes

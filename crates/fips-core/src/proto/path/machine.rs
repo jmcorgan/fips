@@ -87,7 +87,8 @@
 //! starts the next gap. Exempt, neither held nor
 //! counted: the probe at once when the peer's probe brings a Dead path
 //! back, those Section 5.7 requires at once, the early probe when the peer
-//! clears `ACTIVE`, and the probe sent when a connection opens. An answer
+//! clears `ACTIVE` on a path that is not left Probing, and the probe sent
+//! when a connection opens. An answer
 //! in time ends the stop. So does the peer's probe bringing a Dead path
 //! back, which starts the discovery probes afresh. Carrier's return, or
 //! finding the peer again, brings a Dead path back with its stop kept, so
@@ -119,7 +120,7 @@ use core::marker::PhantomData;
 
 use super::candidate::{Candidates, Report};
 use super::capable::Capability;
-use super::live::{Answer, Sent};
+use super::live::{Answer, LATE_AGE, Sent};
 use super::params::{PATH_SILENCE_MAX, Params};
 use super::rules::{self, Rule, Scope};
 use super::select::{self, Field, Hold, Pin, Rival};
@@ -1239,7 +1240,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
             return;
         };
         self.attribute(i, frame, now);
-        self.flag(i, msg.flags.active());
+        if let Some(state) = self.state(i) {
+            self.flag(i, msg.flags.active(), state);
+        }
         let Some(path) = self.set.get(i) else {
             return;
         };
@@ -1330,7 +1333,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// proves no MTU. A matching answer, one in time or to the capability
     /// probe, ends a stop the path holds. An answer to a probe that has
     /// timed out gives a round trip and nothing else: it does not end a
-    /// stop ([`Answer::matching`]). The ack's `frame` counts on the
+    /// stop ([`Answer::matching`]). One to a probe sent more than
+    /// `LATE_AGE` before it, or no longer in the late record, is refused as
+    /// matching nothing. The ack's `frame` counts on the
     /// path of the probe it answers, on time or late. A match from a new
     /// address moves the path there only where path policy allows it, and
     /// never while it is the link's original path and the only one; a move
@@ -1371,7 +1376,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         let ring = self
             .set
             .path_mut(i)
-            .and_then(|p| p.live_mut().answer(msg.probe_id));
+            .and_then(|p| p.live_mut().answer(msg.probe_id, now, LATE_AGE));
         let held = match ring {
             Some(_) => None,
             None => self.record.answer(msg.echo_path_id, msg.probe_id),
@@ -1388,14 +1393,10 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         let horizon = self.params.cfg.horizon;
         let sent = match (ring, held) {
             (Some(Answer::InTime(sent)), _) | (None, Some(sent)) => sent,
-            (Some(Answer::Late(sent)), _) => {
+            (Some(Answer::Late(at)), _) => {
                 if let Some(p) = self.set.path_mut(i) {
-                    p.live_mut().sample(
-                        now,
-                        now.saturating_duration_since(sent.at),
-                        window,
-                        horizon,
-                    );
+                    p.live_mut()
+                        .sample(now, now.saturating_duration_since(at), window, horizon);
                 }
                 return;
             }
@@ -1428,7 +1429,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
             self.proven(i, out);
         }
         self.set.mark_acked(i);
-        self.flag(i, msg.flags.active());
+        // An answer in time leaves the path Live, below.
+        self.flag(i, msg.flags.active(), PathState::Live);
         // A move the rules refuse is skipped; the answer still counts.
         let _ = self.follow(i, &from, env, out);
         if from_state != PathState::Live {
@@ -2672,15 +2674,19 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Record the `ACTIVE` flag of the peer's probe or matched ack on path
-    /// `i`. When it goes from set to clear, the path is probed at once: the
-    /// change prompts a probe and changes no state (draft Section 5.6). On
-    /// a Probing path that probe counts toward `MAX_DISCOVERY_PROBES`. It is
-    /// not held to the floor of a path that has stopped answering, nor
-    /// counted there.
-    fn flag(&mut self, i: usize, active: bool) {
+    /// `i`, which the current step leaves in state `next`. When it goes from
+    /// set to clear, the path is probed at once: the change prompts a probe
+    /// and changes no state (draft Section 5.6, where the prompt is a may).
+    /// Not on a path the step leaves Probing, which carries none of our data
+    /// and probes on its own discovery cadence: there an early probe would
+    /// only spend `MAX_DISCOVERY_PROBES` on the peer's changes of flag,
+    /// faster than a slow path's answers come back. The probe at once is not
+    /// held to the floor of a path that has stopped answering, nor counted
+    /// there.
+    fn flag(&mut self, i: usize, active: bool, next: PathState) {
         if let Some(p) = self.set.path_mut(i) {
             let live = p.live_mut();
-            if live.flag(active) {
+            if live.flag(active) && next != PathState::Probing {
                 live.urge();
             }
         }

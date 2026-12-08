@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Patch packaging/aur/PKGBUILD in place with the release pkgver, pkgrel,
-# conflicts, options, and b2sums.
+# conflicts, options, b2sums and validpgpkeys.
 #
 # Shared by the AUR publish workflow's real-publish job and its dry-run job
 # so the patching logic lives in exactly one place.
@@ -10,12 +10,23 @@
 #   VERSION - tag without the leading 'v' (e.g. 0.4.0)
 #   PKGREL  - AUR pkgrel (positive integer)
 #
-# Source of the tarball b2sum:
-#   Default: fetch the GitHub source archive for $TAG and hash it.
-#   Dry-run: set LOCAL_TARBALL to a path; its b2sum is used instead and the
-#            PKGBUILD source= line is rewritten to point at that local file.
-#            This lets a dry-run validate an rc tag that has no published
-#            GitHub release archive yet (the archive URL would 404).
+# The PKGBUILD builds from the release asset fips-$VERSION-source.tar.gz and
+# has makepkg check its detached signature, fips-$VERSION-source.tar.gz.asc,
+# against the key named in validpgpkeys.
+#
+# Source of the tarball b2sum and the signing key:
+#   Default: fetch the release asset fips-$VERSION-source.tar.gz for $TAG and
+#            hash it; validpgpkeys is the fingerprint in
+#            packaging/signing/fips-release-key.fingerprint, and the script
+#            fails if that file is absent.
+#   Dry-run: set LOCAL_TARBALL to a local tarball named
+#            fips-$VERSION-source.tar.gz; its b2sum is used instead, and the
+#            PKGBUILD's tarball and signature entries are rewritten to that
+#            file and to LOCAL_SIGNATURE (default "$LOCAL_TARBALL.asc"), which
+#            must sit beside it. LOCAL_SIGNING_FPR, when set, names the key
+#            for validpgpkeys instead of the fingerprint file. This lets a
+#            dry-run build a branch, a pull request or an rc tag that has no
+#            published release, with a throwaway key.
 #
 # Uses $GITHUB_REPOSITORY for the source URL (owner/repo).
 
@@ -26,16 +37,37 @@ set -euo pipefail
 : "${PKGREL:?PKGREL must be set}"
 
 PKGBUILD="packaging/aur/PKGBUILD"
+FPR_FILE="packaging/signing/fips-release-key.fingerprint"
+SOURCE_NAME="fips-${VERSION}-source.tar.gz"
 
 SYSUSERS_SUM=$(b2sum packaging/aur/fips.sysusers | awk '{print $1}')
 TMPFILES_SUM=$(b2sum packaging/aur/fips.tmpfiles | awk '{print $1}')
 
+if [ -n "${LOCAL_TARBALL:-}" ] && [ -n "${LOCAL_SIGNING_FPR:-}" ]; then
+  SIGNING_FPR="$LOCAL_SIGNING_FPR"
+elif [ -f "$FPR_FILE" ]; then
+  SIGNING_FPR=$(head -n 1 "$FPR_FILE")
+else
+  echo "$FPR_FILE does not exist: no release signing key is published, so makepkg could not check the source"
+  exit 1
+fi
+if ! printf '%s\n' "$SIGNING_FPR" | grep -qxE '[0-9A-F]{40}'; then
+  echo "The signing key fingerprint '$SIGNING_FPR' is not 40 upper-case hex digits"; exit 1
+fi
+
 if [ -n "${LOCAL_TARBALL:-}" ]; then
   # Dry-run path: hash the locally-created tarball of the checkout.
   echo "Using local tarball $LOCAL_TARBALL for b2sum (dry-run)"
+  if [ "$(basename "$LOCAL_TARBALL")" != "$SOURCE_NAME" ]; then
+    echo "LOCAL_TARBALL must be named $SOURCE_NAME, the PKGBUILD's name for it"; exit 1
+  fi
+  LOCAL_SIGNATURE="${LOCAL_SIGNATURE:-$LOCAL_TARBALL.asc}"
+  if [ ! -f "$LOCAL_SIGNATURE" ]; then
+    echo "LOCAL_SIGNATURE $LOCAL_SIGNATURE does not exist"; exit 1
+  fi
   SOURCE_SUM=$(b2sum "$LOCAL_TARBALL" | awk '{print $1}')
 else
-  URL="https://github.com/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}/archive/${TAG}.tar.gz"
+  URL="https://github.com/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}/releases/download/${TAG}/${SOURCE_NAME}"
   echo "Fetching $URL"
   SOURCE_SUM=$(curl -fsSL --retry 3 "$URL" | b2sum | awk '{print $1}')
 fi
@@ -50,12 +82,20 @@ sed -i "s/^pkgrel=.*/pkgrel=${PKGREL}/" "$PKGBUILD"
 sed -i "s/^conflicts=.*/conflicts=('fips-git' 'fips-git-debug')/" "$PKGBUILD"
 sed -i "s/^options=.*/options=('!lto' '!debug')/" "$PKGBUILD"
 
+sed -i "s/^validpgpkeys=.*/validpgpkeys=('${SIGNING_FPR}')/" "$PKGBUILD"
+
 if [ -n "${LOCAL_TARBALL:-}" ]; then
-  # Repoint the first source entry at the local tarball so makepkg builds the
-  # checked-out tree instead of fetching the (possibly unpublished) GitHub
-  # archive. makepkg resolves a bare filename source against $startdir.
+  # Repoint the tarball and signature entries at the local files so makepkg
+  # builds the checked-out tree instead of fetching a (possibly unpublished)
+  # release asset. makepkg looks a local source up in $startdir by the name
+  # before '::', which is why the local files must carry those names.
   LOCAL_BASE=$(basename "$LOCAL_TARBALL")
-  sed -i "s|^source=(\"\$pkgname-\$pkgver.tar.gz::[^\"]*\"|source=(\"\$pkgname-\$pkgver.tar.gz::${LOCAL_BASE}\"|" "$PKGBUILD"
+  LOCAL_SIG_BASE=$(basename "$LOCAL_SIGNATURE")
+  sed -i "s|^source=(\"fips-\$pkgver-source.tar.gz::[^\"]*\"|source=(\"fips-\$pkgver-source.tar.gz::${LOCAL_BASE}\"|" "$PKGBUILD"
+  sed -i "s|^\([[:space:]]*\)\"fips-\$pkgver-source.tar.gz.asc::[^\"]*\"|\1\"fips-\$pkgver-source.tar.gz.asc::${LOCAL_SIG_BASE}\"|" "$PKGBUILD"
+  if ! grep -qF "::${LOCAL_BASE}\"" "$PKGBUILD" || ! grep -qF "::${LOCAL_SIG_BASE}\"" "$PKGBUILD"; then
+    echo "Could not repoint the PKGBUILD's source entries at the local files"; exit 1
+  fi
 fi
 
 sed -i "s|^b2sums=('SKIP'.*|b2sums=('${SOURCE_SUM}'|" "$PKGBUILD"
@@ -72,5 +112,6 @@ awk -v s1="$SYSUSERS_SUM" -v s2="$TMPFILES_SUM" '
 mv "$PKGBUILD.new" "$PKGBUILD"
 
 echo "Patched PKGBUILD:"
-grep -E "^(pkgver|pkgrel|conflicts|options|source)=" "$PKGBUILD"
+grep -E "^(pkgver|pkgrel|conflicts|options|validpgpkeys)=" "$PKGBUILD"
+awk '/^source=\(/,/\)$/' "$PKGBUILD"
 awk '/^b2sums=\(/,/\)$/' "$PKGBUILD"

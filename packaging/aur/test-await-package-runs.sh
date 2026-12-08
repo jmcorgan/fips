@@ -56,16 +56,18 @@ chmod +x "$WORK/bin/gh"
 
 # A workflow directory holding the five package workflows as empty files: the
 # gate discovers the population by file name only.
-mkdir -p "$WORK/workflows" "$WORK/empty-workflows"
-for wf in "${WORKFLOWS[@]}"; do : > "$WORK/workflows/$wf"; done
+mkdir -p "$WORK/workflows" "$WORK/empty-workflows" "$WORK/workflows-also"
+for wf in "${WORKFLOWS[@]}"; do : > "$WORK/workflows/$wf"; : > "$WORK/workflows-also/$wf"; done
+# The Release Signing workflow also waits for release.yml (AWAIT_ALSO).
+: > "$WORK/workflows-also/release.yml"
 
 # Print one run object in the shape of the v0.5.1 API response.
-# Args: head_branch status conclusion created_at id
+# Args: head_branch status conclusion created_at id [event, default push]
 run() {
   local conclusion=null
   [ "$3" = null ] || conclusion="\"$3\""
-  printf '{"id":%s,"name":"Package","head_branch":"%s","head_sha":"%s","event":"push","status":"%s","conclusion":%s,"created_at":"%s","updated_at":"%s","html_url":"https://github.com/example/fips/actions/runs/%s"}' \
-    "$5" "$1" "$SHA" "$2" "$conclusion" "$4" "$4" "$5"
+  printf '{"id":%s,"name":"Package","head_branch":"%s","head_sha":"%s","event":"%s","status":"%s","conclusion":%s,"created_at":"%s","updated_at":"%s","html_url":"https://github.com/example/fips/actions/runs/%s"}' \
+    "$5" "$1" "$SHA" "${6:-push}" "$2" "$conclusion" "$4" "$4" "$5"
 }
 
 # Wrap run objects, given as arguments in the order the API returns them, in
@@ -93,12 +95,14 @@ FAILED=0
 # pattern is given, that its output states the expected reason (so a red
 # caused by a crash in the gate does not pass as the intended red).
 # Args: name fixture-dir expect(zero|nonzero) [pattern] [workflow-dir]
+# Extra environment for the gate, as NAME=value words, goes in CHECK_ENV.
 # Sets LAST_OUT to the gate's combined output.
+CHECK_ENV=()
 check() {
   local name=$1 fixture=$2 expect=$3 pattern=${4:-} wfdir=${5:-$WORK/workflows} rc=0
   CASES_RAN=$((CASES_RAN + 1))
   rm -rf "$WORK/calls"; mkdir -p "$WORK/calls"
-  LAST_OUT=$(PATH="$WORK/bin:$PATH" STUB_FIXTURE="$fixture" STUB_CALLS="$WORK/calls" \
+  LAST_OUT=$(env "${CHECK_ENV[@]}" PATH="$WORK/bin:$PATH" STUB_FIXTURE="$fixture" STUB_CALLS="$WORK/calls" \
     GITHUB_REPOSITORY=example/fips TAG="$TAG" SHA="$SHA" WORKFLOW_DIR="$wfdir" \
     AWAIT_POLLS=3 AWAIT_INTERVAL=0 bash "$GATE" 2>&1) || rc=$?
   if { [ "$expect" = zero ] && [ "$rc" -eq 0 ]; } ||
@@ -228,6 +232,109 @@ else
   echo "FAIL 10 real workflow discovery: exit $rc, found: $found"
   FAILED=$((FAILED + 1))
 fi
+
+# 11: AWAIT_ALSO adds release.yml, and RUNS_FILE records every successful run.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+fx=$(fixture 11); all_green "$fx"
+runs "$(run "$TAG" completed success 2026-09-06T20:30:00Z 77)" > "$fx/release.yml.json"
+rm -f "$WORK/runs-11"
+CHECK_ENV=(AWAIT_ALSO=release.yml RUNS_FILE="$WORK/runs-11")
+if check "11 AWAIT_ALSO and RUNS_FILE" "$fx" zero "has succeeded$" "$WORK/workflows-also"; then
+  calls=$(cat "$WORK/calls/release.yml" 2>/dev/null || echo 0)
+  [ "$calls" -ge 1 ] || fail "11 AWAIT_ALSO and RUNS_FILE: release.yml was never queried"
+  recorded=$(cat "$WORK/runs-11" 2>/dev/null || true)
+  grep -qx 'release.yml 77' <<<"$recorded" ||
+    fail "11 AWAIT_ALSO and RUNS_FILE: RUNS_FILE lacks 'release.yml 77': $recorded"
+  [ "$(grep -c . <<<"$recorded")" -eq 6 ] ||
+    fail "11 AWAIT_ALSO and RUNS_FILE: expected 6 lines in RUNS_FILE, got: $recorded"
+fi
+CHECK_ENV=()
+
+# 12: the AWAIT_ALSO workflow's tag run failed; the message carries AWAIT_FOR
+# and AWAIT_RERUN.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+fx=$(fixture 12); all_green "$fx"
+runs "$(run "$TAG" completed failure 2026-09-06T20:30:00Z 78)" > "$fx/release.yml.json"
+CHECK_ENV=(AWAIT_ALSO=release.yml AWAIT_FOR="signing the release" AWAIT_RERUN="Release Signing")
+if check "12 AWAIT_ALSO workflow failed" "$fx" nonzero \
+    "release.yml: run for .* concluded 'failure' .*; not signing the release" "$WORK/workflows-also"; then
+  grep -q 'then re-run Release Signing for' <<<"$LAST_OUT" ||
+    fail "12 AWAIT_ALSO workflow failed: recovery text does not name AWAIT_RERUN"
+fi
+CHECK_ENV=()
+
+# 13: AWAIT_ALSO names a workflow that is not in the directory.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+fx=$(fixture 13); all_green "$fx"
+CHECK_ENV=(AWAIT_ALSO=release.yml)
+check "13 AWAIT_ALSO names a missing workflow" "$fx" nonzero "AWAIT_ALSO names release.yml, which is not in" || true
+CHECK_ENV=()
+
+# 14: DISCOVER_ONLY lists the package workflows only, not AWAIT_ALSO.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+CASES_RAN=$((CASES_RAN + 1))
+rc=0
+found=$(DISCOVER_ONLY=1 AWAIT_ALSO=release.yml WORKFLOW_DIR="$WORK/workflows-also" \
+  GITHUB_REPOSITORY=example/fips TAG="$TAG" SHA="$SHA" bash "$GATE" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$(grep -c . <<<"$found")" -eq 5 ] && ! grep -q release.yml <<<"$found"; then
+  echo "PASS 14 DISCOVER_ONLY ignores AWAIT_ALSO"
+else
+  echo "FAIL 14 DISCOVER_ONLY ignores AWAIT_ALSO: exit $rc, found: $found"
+  FAILED=$((FAILED + 1))
+fi
+
+# 15-18: AWAIT_DISPATCH. A manual (workflow_dispatch) run of a package
+# workflow on the tag ends by dispatching Release Signing while it is still
+# running. The stub answers the push query and the workflow_dispatch query
+# from the same file, so the gate's own filters are what tell them apart.
+dispatch_fixture() {
+  local dir=$1 dstatus=$2 dconclusion=$3
+  all_green "$dir"
+  runs "$(run "$TAG" "$dstatus" "$dconclusion" 2026-09-07T10:00:00Z 9 workflow_dispatch)" \
+       "$(run "$TAG" completed success 2026-09-06T20:31:48Z 2)" \
+       "$(run maint completed success 2026-09-06T20:31:10Z 1)" > "$dir/package-linux.yml.json"
+}
+
+# 15: the tag's push run succeeded, but a dispatch run on the tag is still in
+# progress for the whole budget.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+fx=$(fixture 15); dispatch_fixture "$fx" in_progress null
+CHECK_ENV=(AWAIT_DISPATCH=1)
+check "15 AWAIT_DISPATCH waits on an unfinished dispatch run" "$fx" nonzero \
+  "package-linux.yml: in_progress \(a workflow_dispatch run on the tag\) .*/runs/9" || true
+CHECK_ENV=()
+
+# 16: the dispatch run is in progress on the first poll (calls 1 and 2 are
+# the push and dispatch queries) and finished by the second.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+fx=$(fixture 16); dispatch_fixture "$fx" completed success
+running=$(fixture 16-running); dispatch_fixture "$running" in_progress null
+cp "$running/package-linux.yml.json" "$fx/package-linux.yml.1.json"
+cp "$running/package-linux.yml.json" "$fx/package-linux.yml.2.json"
+CHECK_ENV=(AWAIT_DISPATCH=1)
+if check "16 AWAIT_DISPATCH passes once the dispatch run finishes" "$fx" zero "has succeeded$"; then
+  calls=$(cat "$WORK/calls/package-linux.yml" 2>/dev/null || echo 0)
+  [ "$calls" -ge 4 ] ||
+    fail "16 AWAIT_DISPATCH: gate queried package-linux.yml $calls time(s), expected at least 4"
+fi
+CHECK_ENV=()
+
+# 17: without AWAIT_DISPATCH (the AUR gate), a dispatch run is ignored.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+fx=$(fixture 17); dispatch_fixture "$fx" in_progress null
+check "17 without AWAIT_DISPATCH a dispatch run is ignored" "$fx" zero "has succeeded$" || true
+
+# 18: with AWAIT_DISPATCH, a finished dispatch run that failed is not judged
+# (provenance judges its bytes), and an unfinished dispatch run of another
+# branch at the same commit is not waited on.
+CASES_DEFINED=$((CASES_DEFINED + 1))
+fx=$(fixture 18); all_green "$fx"
+runs "$(run "$TAG" completed failure 2026-09-07T10:00:00Z 9 workflow_dispatch)" \
+     "$(run maint in_progress null 2026-09-07T11:00:00Z 10 workflow_dispatch)" \
+     "$(run "$TAG" completed success 2026-09-06T20:31:48Z 2)" > "$fx/package-linux.yml.json"
+CHECK_ENV=(AWAIT_DISPATCH=1)
+check "18 AWAIT_DISPATCH ignores finished and other-branch dispatch runs" "$fx" zero "has succeeded$" || true
+CHECK_ENV=()
 
 # -----------------------------------------------------------------------------
 

@@ -2123,6 +2123,13 @@ impl Node {
         )
     }
 
+    /// Unix milliseconds at which the tick last published the stats snapshot
+    /// that the off-loop queries answer from, or the node's construction
+    /// time before the first tick.
+    pub(crate) fn published_ms(&self) -> u64 {
+        self.stats_snapshot.load().published_ms
+    }
+
     /// Get the stats history collector.
     // The history is fixed over the crate's own host clock, which nothing
     // outside the crate names; the accessor stays public as it was.
@@ -2196,7 +2203,8 @@ impl Node {
         // and it is published only here, rather than as a monolithic per-tick
         // rebuild of every query's result. It also is not gated behind any slow
         // I/O on the tick, which was the shape of an earlier, abandoned
-        // republish design.
+        // republish design. The snapshot carries the wall-clock time of this
+        // publish, so a reader can see when publishing stops.
         // Per-stats-history-peer metadata. `show_stats_peers` /
         // `show_stats_history_all_peers` need each tracked peer's live
         // membership (`is_active`), resolved npub, and display name — all
@@ -2263,6 +2271,7 @@ impl Node {
             session: self.stats.session.snapshot(),
             mmp: self.stats.mmp.snapshot(),
             transport: self.stats.transport.snapshot(),
+            published_ms: Self::now_ms(),
         };
         self.stats_snapshot.store(std::sync::Arc::new(snapshot));
 

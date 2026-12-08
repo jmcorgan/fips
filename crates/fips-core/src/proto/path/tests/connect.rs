@@ -122,8 +122,17 @@ fn nothing_is_probed_while_a_connect_is_pending() {
     at(&mut n, &mut log, 0, found(&q()));
     assert_eq!(dials(&log, &q()), [0]);
 
-    // The peer's probes on the pair are answered, but its `ACTIVE` turning
-    // off asks for a probe at once, which a pending connection drops.
+    // The peer's probes on the pair are answered, and its `ACTIVE` turning
+    // off asks for no probe at once on a path still Probing. So this checks
+    // the pending gate against probes on the path's cadence only. A probe
+    // asked for at once on a pending path goes unchecked, a coverage gap,
+    // because no remaining request for one reaches such a path: the
+    // handover and rescue probes go only to an acked path, the probe at
+    // once on a connection opening only once it has settled, and the probe
+    // bringing a Dead path back only to a Dead one. A pending path has
+    // never sent a probe, so it is not acked, and nothing moves it out of
+    // Probing until its connection settles. Letting a probe asked for at
+    // once pass the gate on a pending path turns no test red.
     let flagged = |active: bool, probe_id: u32| {
         PathProbe::new(
             probe_id,

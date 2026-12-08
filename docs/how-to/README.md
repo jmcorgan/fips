@@ -37,3 +37,4 @@ X" to "X is done".
 | [serve-many-peers-on-one-thread.md](serve-many-peers-on-one-thread.md) | Handle every native API flow from one `poll` loop instead of a thread per peer |
 | [migrate-an-embedder-to-v0.6.md](migrate-an-embedder-to-v0.6.md) | Move code that uses the `fips` library crate to v0.6.0: the core types' new import paths, then each other change that can stop it building or change what it does, and what to do |
 | [upgrade-a-node-to-v0.6.md](upgrade-a-node-to-v0.6.md) | Move a node that runs the `fips` daemon from v0.5.x to v0.6.0: the settings it now refuses or runs differently, changed peering behaviour, renamed log targets and socket fields, the mesh firewall merge, and the OpenWrt steps |
+| [verify-downloads.md](verify-downloads.md) | Check a release download against its OpenPGP signature and checksums, and the source tarball against its tag |

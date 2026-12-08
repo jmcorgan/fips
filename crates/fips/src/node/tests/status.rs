@@ -3,7 +3,9 @@
 //! sockets each show their own adapter's TUN keys in the status a client
 //! composes; it is bound only while the control socket is; and the MTU a
 //! client shows follows the bound transports within the first tick. Also
-//! what the adapter publishes when its TUN fails to open.
+//! what the adapter publishes when its TUN fails to open, and that the
+//! control socket's `published_at_ms` advances while the receive loop runs
+//! and stops advancing when the loop stops, while the socket still answers.
 
 use super::*;
 use crate::config::{TransportInstances, UdpConfig, ipv6tun_socket};
@@ -71,6 +73,68 @@ async fn until(control: &Path, check: impl Fn(&Value) -> bool) -> Value {
     tokio::time::timeout(Duration::from_secs(10), poll)
         .await
         .expect("the composed status never showed what was expected")
+}
+
+/// `published_at_ms` from a `show_status` reply, if it carries one.
+fn published(data: &Value) -> Option<u64> {
+    data["published_at_ms"].as_u64()
+}
+
+/// Start a node whose control socket is at `control` and whose loop ticks
+/// every 100 ms.
+async fn ticking_node(control: &Path) -> Node {
+    let mut node = make_node_with(config_at(control, 1400));
+    node.test_tick = Some(Duration::from_millis(100));
+    node.start().await.unwrap();
+    node
+}
+
+/// Wait, through the control socket at `control`, until `published_at_ms`
+/// has advanced past the first value it showed, and return the advanced
+/// value. The first read goes through `until`, so it waits for the socket
+/// to be bound.
+async fn published_advances(control: &Path) -> u64 {
+    let first = published(&until(control, |d| published(d).is_some()).await).unwrap();
+    published(&until(control, |d| published(d) > Some(first)).await).unwrap()
+}
+
+#[tokio::test]
+async fn published_at_ms_advances_at_the_control_socket_while_the_receive_loop_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let control = dir.path().join("control.sock");
+    let mut node = ticking_node(&control).await;
+    tokio::select! {
+        result = node.run_rx_loop() => panic!("the rx loop exited: {result:?}"),
+        _ = published_advances(&control) => {}
+    }
+    node.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn published_at_ms_stops_advancing_at_the_control_socket_once_the_receive_loop_stops_running()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let control = dir.path().join("control.sock");
+    let mut node = ticking_node(&control).await;
+    // Run the loop until the socket is bound and a tick has published.
+    tokio::select! {
+        result = node.run_rx_loop() => panic!("the rx loop exited: {result:?}"),
+        _ = published_advances(&control) => {}
+    }
+    // The loop future is dropped and no longer polled, as a wedged loop is
+    // not, while the socket's own task keeps answering off-loop queries.
+    let a = ask(&control, "show_status").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let b = ask(&control, "show_status").await;
+    let a = a.expect("the control socket answers after the loop stops");
+    let b = b.expect("the control socket still answers five ticks later");
+    assert!(published(&a).is_some());
+    assert_eq!(
+        published(&a),
+        published(&b),
+        "nothing publishes once the loop stops, so published_at_ms holds"
+    );
+    node.stop().await.unwrap();
 }
 
 #[tokio::test]

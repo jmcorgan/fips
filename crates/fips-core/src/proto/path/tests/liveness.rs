@@ -447,6 +447,43 @@ fn an_answer_after_its_probes_timeout_is_late_whether_or_not_the_host_polled() {
 }
 
 #[test]
+fn an_answer_more_than_ten_seconds_after_its_probe_is_refused_unmatched_and_teaches_no_round_trip()
+{
+    // A candidate's first probe goes at 0 ms and goes unanswered at 400 ms.
+    // Its answer at 10 s still gives a round trip; one 1 ms later gives
+    // none, and is refused as matching nothing, so the probe timeout stays
+    // at its floor.
+    let answered = |ms: u64| {
+        let mut n = Node::capable(56);
+        let out = n.candidate(t(2), addr(2));
+        let probe = probe_on(&out, &q());
+        while n.tick(TestInstant(ms - 1)).is_some() {}
+        n.now = TestInstant(ms);
+        let out = n.ack(t(2), addr(2), ack_for(&probe, 0xB));
+        let p = path(&n, &q());
+        (p.state(), p.live().rtt(), refusals(&out))
+    };
+    assert_eq!(
+        answered(10_000),
+        (
+            PathState::Probing,
+            Some(Duration::from_secs(10)),
+            Vec::new()
+        ),
+        "at the late record's age"
+    );
+    assert_eq!(
+        answered(10_001),
+        (
+            PathState::Probing,
+            None,
+            alloc::vec![(q(), crate::proto::path::Refusal::Unmatched)]
+        ),
+        "past it"
+    );
+}
+
+#[test]
 fn a_timeout_counts_only_if_no_later_probe_was_answered() {
     let mut n = two(53);
     let mut log = Log::default();
@@ -1084,28 +1121,60 @@ fn probing_under_peer_probes(seed: u64, every: u64, active: fn(u32) -> bool) -> 
 }
 
 #[test]
-fn a_probing_path_sends_no_more_than_eight_probes_when_the_peers_active_flag_clears() {
-    // Section 5.6, the Probing rows, and Appendix A: a Probing path sends
-    // at most MAX_DISCOVERY_PROBES (8) probes and becomes Dead when they
-    // go unanswered, the early probe on the peer clearing ACTIVE counted
-    // among them. Here the flag changes every 150 ms.
+fn a_probing_path_is_not_probed_early_when_the_peers_active_flag_clears_every_300_ms() {
+    // Section 5.6: the peer clearing ACTIVE may prompt an early probe. A
+    // Probing path carries none of our data and probes on its discovery
+    // cadence, so it is not prompted: with the flag changing every 150 ms,
+    // its probes go at the instants they go when the flag is never set, all
+    // eight of MAX_DISCOVERY_PROBES on the doubling schedule.
     let sent = probing_under_peer_probes(70, 150, |k| k % 2 == 1);
-    assert!(
-        sent.len() <= 8,
-        "{} probes on q while Probing: {sent:?}",
-        sent.len()
-    );
+    assert_eq!(sent, probing_under_peer_probes(70, 150, |_| false));
 }
 
 #[test]
-fn a_probing_path_sends_no_more_than_eight_probes_when_the_flag_clears_every_40_ms() {
-    // As above, with the flag set and cleared every 40 ms.
+fn a_probing_path_is_not_probed_early_when_the_peers_active_flag_clears_every_40_ms() {
+    // As above, with the flag changing every 20 ms.
     let sent = probing_under_peer_probes(70, 20, |k| k % 2 == 1);
-    assert!(
-        sent.len() <= 8,
-        "{} probes on q while Probing: {sent:?}",
-        sent.len()
+    assert_eq!(sent, probing_under_peer_probes(70, 20, |_| false));
+}
+
+/// A capable node's candidate q, its first probe unanswered while the
+/// peer's probe on q at 100 ms sets `ACTIVE`, then answered in time at
+/// 150 ms with `ACTIVE` as `active`. Returns q's state after the answer
+/// and how many probes went on q in its step.
+fn turned_live(active: bool) -> (PathState, usize) {
+    let mut n = Node::capable(73);
+    let mut log = Log::default();
+    let out = n.candidate(t(2), addr(2));
+    let first = probe_on(&out, &q());
+    handle(&mut n, &mut log, out, &mut |_, to| *to != q());
+    n.now = TestInstant(100);
+    let out = n.probe(t(2), addr(2), marked(0xB, 1, true));
+    handle(&mut n, &mut log, out, &mut |_, to| *to != q());
+    assert_eq!(
+        state(&n, &q()),
+        PathState::Probing,
+        "precondition: q Probing"
     );
+    assert!(path(&n, &q()).live().peer(), "precondition: ACTIVE set");
+    n.now = TestInstant(150);
+    let out = n.ack(t(2), addr(2), answer(&first, &q(), active));
+    let on_q = probes(&out).iter().filter(|(to, _)| *to == q()).count();
+    (state(&n, &q()), on_q)
+}
+
+#[test]
+fn a_probing_path_whose_answer_in_time_clears_the_peers_active_flag_is_probed_at_once_as_it_turns_live()
+ {
+    // The answer makes q Live in the same step, so the early probe the
+    // flag's clearing prompts (Section 5.6) still goes; with the flag
+    // left set, none does.
+    assert_eq!(
+        turned_live(true),
+        (PathState::Live, 0),
+        "precondition: no probe at once while the flag stays set"
+    );
+    assert_eq!(turned_live(false), (PathState::Live, 1));
 }
 
 #[test]
@@ -1117,56 +1186,67 @@ fn a_probing_path_whose_peer_never_sets_active_sends_eight_probes() {
 }
 
 #[test]
-fn a_probe_asked_for_at_once_after_eight_sent_on_a_probing_path_is_dropped() {
-    // q, Probing and unanswered, has sent its eighth probe, the last
-    // MAX_DISCOVERY_PROBES allows (Section 5.6, Appendix A). The peer then
-    // sets and clears ACTIVE on q, which asks for a probe at once: none
-    // goes, and q becomes Dead when the eighth times out.
+fn a_rescue_probe_asked_for_after_eight_sent_on_a_probing_standby_is_dropped() {
+    // q, an acked standby, is closed by the peer, loses carrier and gets it
+    // back: Probing, its stop kept, its discovery probes held to the floor
+    // and unanswered. Once it has sent its eighth, the last
+    // MAX_DISCOVERY_PROBES allows (Section 5.6, Appendix A), the active
+    // path p loses carrier with nothing Live, which asks for a probe of
+    // acked, Probing q at once (Section 5.7): none goes, and q becomes
+    // Dead when the eighth times out.
     let mut n = Node::capable(72);
     let mut log = Log::default();
-    let out = n.candidate(t(2), addr(2));
+    live_path(&mut n, t(2), addr(2), 0xB);
+    shut(&mut n, 100, &q());
+    step(&mut n, 150, down(2));
+    let up = Input::Carrier {
+        transport: t(2),
+        up: true,
+    };
+    let out = at(&mut n, &mut log, 200, up);
     handle(&mut n, &mut log, out, &mut |_, to| *to != q());
-    while log.on(&q()).len() < 8 {
-        let out = n.tick(TestInstant(40_000)).expect("a wake");
-        handle(&mut n, &mut log, out, &mut |_, to| *to != q());
-    }
     assert_eq!(
         state(&n, &q()),
         PathState::Probing,
         "precondition: q Probing"
     );
-    assert_eq!(
-        path(&n, &q()).live().misses(),
-        7,
-        "precondition: seven missed"
-    );
-    assert_eq!(
-        path(&n, &q()).live().outstanding(),
-        1,
-        "precondition: one out"
-    );
-    let eighth = *log.on(&q()).last().unwrap();
-    for (dt, k, active) in [(10, 1, true), (20, 2, false)] {
-        n.now = TestInstant(eighth + dt);
-        let out = n.step(Input::Probe {
-            transport: t(2),
-            addr: addr(2),
-            msg: marked(0xB, k, active),
-        });
-        handle(&mut n, &mut log, out, &mut |_, to| *to != q());
+    assert!(path(&n, &q()).acked(), "precondition: q acked");
+    let mut ms = 200;
+    loop {
+        let live = path(&n, &q()).live();
+        if live.misses() == 7 && live.outstanding() == 1 {
+            break;
+        }
+        assert_eq!(
+            state(&n, &q()),
+            PathState::Probing,
+            "q left Probing at {ms}"
+        );
+        ms += 10;
+        assert!(ms < 400_000, "q never reached seven misses and one out");
+        run(&mut n, &mut log, ms, &mut |_, to| *to != q());
     }
-    run(&mut n, &mut log, 60_000, &mut |_, to| *to != q());
+    assert_eq!(
+        state(&n, &p()),
+        PathState::Live,
+        "precondition: p Live at {ms}"
+    );
+    let out = at(&mut n, &mut log, ms + 1, down(1));
+    assert_eq!(state(&n, &p()), PathState::Suspect, "precondition: {out:?}");
+    let on_q = probes(&out).iter().filter(|(to, _)| *to == q()).count();
+    assert_eq!(on_q, 0, "a ninth probe went on q at once: {out:?}");
+    run(&mut n, &mut log, ms + 120_000, &mut |_, _| false);
     let dead = log
         .changes(&q())
         .iter()
-        .find(|c| c.2 == Some(PathState::Dead))
+        .find(|c| c.0 > 200 && c.2 == Some(PathState::Dead))
         .cloned()
         .expect("q went Dead");
     assert_eq!(dead.3, Why::Exhausted, "{dead:?}");
     let sent: Vec<u64> = log
         .on(&q())
         .into_iter()
-        .filter(|at| *at <= dead.0)
+        .filter(|at| (200..=dead.0).contains(at))
         .collect();
     assert_eq!(sent.len(), 8, "a ninth probe went on q: {sent:?}");
 }

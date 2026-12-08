@@ -18,11 +18,18 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   keys. The test node's reply with the adapter's merged in, whether the
   adapter's reply is the test node's own or a fixed one, equals
   `../snapshots/show_status_composed.json`, a byte copy of the node's
-  fixture from before the keys moved; without the adapter it equals
-  `show_status_fallback.json` (`disabled`, `-` and 0). The node's reply,
-  on the loop and off it, carries none of the adapter's keys, and the
-  node's socket answers `show_listening_sockets` as an unknown command.
-  Uses the snapshot helpers of the inline `tests` module of `../queries.rs`.
+  fixture from before the keys moved, plus `published_at_ms`; without the
+  adapter it equals `show_status_fallback.json` (`disabled`, `-` and 0).
+  The node's reply, on the loop and off it, carries none of the adapter's
+  keys, and the node's socket answers `show_listening_sockets` as an
+  unknown command. It also covers `published_at_ms`, when the node last
+  published its state: it is the wall-clock reading of the tick that
+  published, the same on the loop and off it; it advances by the wall time
+  between two ticks; it stays put while no tick publishes; and before the
+  first tick it is the time the node built its seed snapshot. These run
+  without a socket, moving the thread's wall clock with
+  `crate::time::step_wall`. Uses the snapshot helpers of the inline `tests`
+  module of `../queries.rs`.
 - `request_bound.rs` tests `../mod.rs` as module `bound_tests`: `serve`
   stops reading a request at its 4 KB cap (`MAX_REQUEST_SIZE`), and so do
   the callers that reach it, driven here through `serve` itself (as the

@@ -35,6 +35,12 @@
 //! has been answered in time; while none has, its loss says nothing about
 //! its size and it waits.
 //!
+//! A probe that times out, or that is held outside the ring and will not
+//! be matched in time, is kept in the late record by its `probe_id` and
+//! send instant, the last `LATE` of them, so that a late answer to it
+//! still gives a round trip; one sent more than `LATE_AGE` before its
+//! answer gives none.
+//!
 //! Beside the window, a path keeps its least round trip over the horizon,
 //! in spans: each span holds the least of the samples taken within its
 //! width of its first, and a span is dropped once its latest sample is
@@ -75,8 +81,22 @@ const SAMPLES: usize = 32;
 const SPANS: usize = 8;
 
 /// Timed-out probes a path remembers, so that a late answer to one still
-/// gives a round-trip sample.
-const LATE: usize = 4;
+/// gives a round-trip sample. A late answer is sampled while its round trip
+/// lies within both the count, about this many probe gaps plus the probe
+/// timeout, and [`LATE_AGE`]. At the active cadence, 200 ms, the count
+/// binds, at about 6.8 s; at the standby cadence, 1 s, and on a Dead path,
+/// whose gaps grow to the Dead cap and whose outstanding probes all enter
+/// the record as it enters Dead, the age binds. So a path whose round trip
+/// is ten times the probe timeout's floor, as a link across a slow bridge
+/// has, still learns it from the answers to probes sent under the floor.
+const LATE: usize = 32;
+
+/// The age past which a timed-out probe's answer gives no round trip: an
+/// entry of the late record sent longer than this before its answer is
+/// given up, and the answer matches nothing. It bounds the round trip a
+/// late answer can teach, and through it the probe timeout, three times
+/// the latest round trip, at three times this.
+pub(super) const LATE_AGE: Duration = Duration::from_secs(10);
 
 /// The resolution of the upward size search: it ends once the largest size
 /// proven and the smallest lost lie within this many bytes.
@@ -130,14 +150,24 @@ pub(crate) struct Sent<I> {
     pub(crate) len: usize,
 }
 
+/// A probe that timed out, as the late record keeps it: only what its
+/// answer's round trip needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Gone<I> {
+    /// The probe's `probe_id`.
+    probe_id: u32,
+    /// When it was sent.
+    at: I,
+}
+
 /// How an answer matched one of a path's probes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Answer<I> {
     /// It answered an outstanding probe.
     InTime(Sent<I>),
-    /// It answered a probe that had already timed out. It gives a round
-    /// trip and nothing else.
-    Late(Sent<I>),
+    /// It answered a probe that had already timed out, sent at the instant
+    /// it carries. It gives a round trip and nothing else.
+    Late(I),
 }
 
 impl<I> Answer<I> {
@@ -240,7 +270,7 @@ pub struct Liveness<I> {
     /// Outstanding probes, oldest first, packed at the front.
     ring: [Option<Sent<I>>; RING],
     /// Timed-out probes, newest last.
-    late: [Option<Sent<I>>; LATE],
+    late: [Option<Gone<I>>; LATE],
     /// The next `probe_id`, drawn at random before the path's first probe.
     next_id: Option<u32>,
     /// When the next probe is due; `None` for at once.
@@ -653,11 +683,13 @@ impl<I: Instant> Liveness<I> {
         self.remember(sent);
     }
 
-    /// Match an answer to the probe `probe_id`. An outstanding probe is
-    /// taken from the ring, keeping the rest in send order, and ends the
-    /// run of unanswered probes. A timed-out one is taken from the late
-    /// record and changes nothing else: its timeout still counts.
-    pub(super) fn answer(&mut self, probe_id: u32) -> Option<Answer<I>> {
+    /// Match an answer arriving at `now` to the probe `probe_id`. An
+    /// outstanding probe is taken from the ring, keeping the rest in send
+    /// order, and ends the run of unanswered probes. A timed-out one is
+    /// taken from the late record and changes nothing else: its timeout
+    /// still counts. One sent more than `age` before `now` is taken and
+    /// matches nothing, as one the record has given up.
+    pub(super) fn answer(&mut self, probe_id: u32, now: I, age: Duration) -> Option<Answer<I>> {
         let found = |s: &Option<Sent<I>>| s.is_some_and(|s| s.probe_id == probe_id);
         if let Some(slot) = self.ring.iter().position(found) {
             let sent = self.ring[slot].take()?;
@@ -668,8 +700,12 @@ impl<I: Instant> Liveness<I> {
             }
             return Some(Answer::InTime(sent));
         }
-        let slot = self.late.iter().position(found)?;
-        self.late[slot].take().map(Answer::Late)
+        let slot = self
+            .late
+            .iter()
+            .position(|g| g.is_some_and(|g| g.probe_id == probe_id))?;
+        let gone = self.late[slot].take()?;
+        (now.saturating_duration_since(gone.at) <= age).then_some(Answer::Late(gone.at))
     }
 
     /// Time out the oldest outstanding probe due at or before `now`, or
@@ -1093,7 +1129,10 @@ impl<I: Instant> Liveness<I> {
     /// Keep a timed-out probe in the late record, giving up the oldest.
     fn remember(&mut self, sent: Sent<I>) {
         self.late.rotate_left(1);
-        self.late[LATE - 1] = Some(sent);
+        self.late[LATE - 1] = Some(Gone {
+            probe_id: sent.probe_id,
+            at: sent.at,
+        });
     }
 
     /// Pack the ring's outstanding probes at its front, in send order.

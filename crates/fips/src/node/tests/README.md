@@ -91,7 +91,10 @@ it holds the node to. In outline:
   is held to by its `auto_reconnect`, through the start-up dial and the
   retry-dial tick), `retry_rounds.rs` (retries counted once per dial
   round, however many addresses the round dialed), `npub_spelling.rs`,
-  `acl.rs`, `status.rs`,
+  `acl.rs`, `status.rs` (the IPv6 adapter's status socket beside the
+  control socket, and `show_status`'s `published_at_ms` at the control
+  socket: it advances while the receive loop runs and holds once the loop
+  stops, while the socket still answers),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_iface.rs` (a UDP

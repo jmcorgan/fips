@@ -40,7 +40,7 @@ fn a_full_ring_takes_no_more_probes() {
     );
     assert_eq!(l.outstanding(), RING);
     // The refused probe used no identifier: the next one sent takes it.
-    assert!(l.answer(100).is_some());
+    assert!(l.answer(100, at(100), LATE_AGE).is_some());
     assert_eq!(
         l.send(at(100), at(100 + 400), 27, || 100),
         Some(100 + RING as u32)
@@ -53,12 +53,16 @@ fn an_answer_takes_its_probe_and_keeps_the_rest_in_send_order() {
     for n in 0..4 {
         l.send(at(n), at(n + 400), 27, || 10);
     }
-    let Some(Answer::InTime(sent)) = l.answer(11) else {
+    let Some(Answer::InTime(sent)) = l.answer(11, at(4), LATE_AGE) else {
         panic!("the second probe is outstanding");
     };
     assert_eq!(sent.probe_id, 11);
     assert_eq!(sent.at, at(1));
-    assert_eq!(l.answer(11), None, "an answer takes its probe once");
+    assert_eq!(
+        l.answer(11, at(4), LATE_AGE),
+        None,
+        "an answer takes its probe once"
+    );
     l.send(at(4), at(4 + 400), 27, || 10);
     let mut expected = alloc::vec![Some(10), Some(12), Some(13), Some(14)];
     expected.resize(RING, None);
@@ -263,10 +267,12 @@ fn only_an_answer_in_time_is_a_matching_one() {
     let first = l.send(at(0), at(400), 27, || 10).unwrap();
     let second = l.send(at(1), at(401), 27, || 10).unwrap();
     assert_eq!(l.expire(at(400), false, CAP), Some((true, WAIT)));
-    let late = l.answer(first).expect("a late answer");
+    let late = l.answer(first, at(400), LATE_AGE).expect("a late answer");
     assert!(matches!(late, Answer::Late(_)));
     assert!(!late.matching(), "a late answer is not a matching one");
-    let in_time = l.answer(second).expect("an answer in time");
+    let in_time = l
+        .answer(second, at(400), LATE_AGE)
+        .expect("an answer in time");
     assert!(matches!(in_time, Answer::InTime(_)));
     assert!(in_time.matching());
 }
@@ -314,11 +320,14 @@ fn a_probe_sent_before_a_path_leaves_dead_times_out_uncounted_and_an_answer_in_t
         "not counted"
     );
     assert_eq!(l.misses(), 0);
-    let Some(Answer::InTime(sent)) = l.answer(second) else {
+    let Some(Answer::InTime(sent)) = l.answer(second, at(400), LATE_AGE) else {
         panic!("an answer in time to a probe from before still matches");
     };
     assert_eq!(sent.probe_id, second);
-    assert!(matches!(l.answer(first), Some(Answer::Late(_))));
+    assert!(matches!(
+        l.answer(first, at(400), LATE_AGE),
+        Some(Answer::Late(_))
+    ));
     // A probe sent since counts as before.
     l.send(at(500), at(900), 27, || 10).unwrap();
     assert_eq!(l.expire(at(900), false, CAP), Some((true, WAIT)));
@@ -342,4 +351,78 @@ fn the_first_counted_probe_id_is_dropped_once_no_probe_before_it_is_outstanding(
     l.send(at(450), at(850), 27, || 10).unwrap();
     assert_eq!(l.since, None);
     assert_eq!(l.expire(at(500), false, CAP), Some((true, WAIT)));
+}
+
+#[test]
+fn an_answer_four_seconds_after_the_first_of_probes_sent_every_200_ms_under_a_400_ms_timeout_is_late_not_lost()
+ {
+    // A path probed every 200 ms, each probe due 400 ms after it goes,
+    // whose round trip is 4 s: by the first answer, the nineteen probes
+    // sent before 3.6 s have all timed out.
+    //
+    // This test alone marks where the count envelope of the late record
+    // ends: it needs `LATE` of at least 19. The path machine's standby
+    // tests turn red only below 14, ordering (c) at the scenario's cut
+    // first, because the machine holds a path that has stopped answering
+    // to the floor's stop and retires it, so none of them times out as
+    // many probes before a 4 s answer. Nor does a ring ordering with the
+    // peer's probes every 100 to 250 ms and its `ACTIVE` set until any of
+    // 0 to 5 s after the delay starts: none turns red at 16.
+    let mut l: Liveness<TestInstant> = Liveness::new();
+    let mut first = None;
+    for ms in (0..4_000).step_by(200) {
+        while l.expire(at(ms), false, CAP).is_some() {}
+        let id = l.send(at(ms), at(ms + 400), 27, || 10).unwrap();
+        first.get_or_insert(id);
+    }
+    while l.expire(at(4_000), false, CAP).is_some() {}
+    assert_eq!(
+        l.outstanding(),
+        1,
+        "precondition: only the last outstanding"
+    );
+    let got = l.answer(first.unwrap(), at(4_000), LATE_AGE);
+    assert!(
+        matches!(got, Some(Answer::Late(_))),
+        "the first probe's answer at 4 s gives its round trip: {got:?}"
+    );
+}
+
+#[test]
+fn an_answer_more_than_the_late_age_after_its_probe_is_refused_and_the_stale_entry_is_given_up() {
+    let mut l: Liveness<TestInstant> = Liveness::new();
+    let first = l.send(at(0), at(400), 27, || 10).unwrap();
+    let second = l.send(at(1), at(401), 27, || 10).unwrap();
+    while l.expire(at(401), false, CAP).is_some() {}
+    let age = LATE_AGE.as_millis() as u64;
+    assert_eq!(
+        l.answer(first, at(age), LATE_AGE),
+        Some(Answer::Late(at(0))),
+        "an answer at the age itself still gives its round trip"
+    );
+    assert_eq!(
+        l.answer(second, at(1 + age + 1), LATE_AGE),
+        None,
+        "one a millisecond past it gives none"
+    );
+    assert!(
+        l.late.iter().flatten().all(|g| g.probe_id != second),
+        "the stale entry is given up"
+    );
+    assert_eq!(
+        l.answer(second, at(1), LATE_AGE),
+        None,
+        "and matches nothing after"
+    );
+}
+
+#[test]
+fn a_late_record_entry_holds_only_a_probe_id_and_an_instant() {
+    // 32 entries on each path: an entry of a u64 instant stays at 24 bytes,
+    // where the whole `Sent` would take 48.
+    assert!(
+        core::mem::size_of::<Option<Gone<TestInstant>>>() <= 24,
+        "{} bytes",
+        core::mem::size_of::<Option<Gone<TestInstant>>>()
+    );
 }

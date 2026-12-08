@@ -42,6 +42,10 @@ call are in `../scripts/`.
   object to exist, then uploads the assets and their checksums. The OpenWrt
   jobs also upload each package to Blossom and publish a NIP-94 event on
   tags, using `../scripts/install-nak.sh` and `../scripts/blossom-upload.sh`.
+  A re-run or a manual run of a `release` job replaces assets whose
+  signatures were made from the earlier bytes, so it ends by asking the
+  Release Signing workflow to run again
+  (`packaging/signing/request-signing.sh`).
 - `rpm-images.yml` (RPM images): builds the RPM install suite's prebuilt
   runtime images and the packaging tools image from their recipes, runs the
   whole suite on the candidates, compares the RPM built in the tools
@@ -57,7 +61,22 @@ call are in `../scripts/`.
   creates the GitHub Release the packaging workflows wait for, unless it
   already exists. A stable tag's body is `docs/releases/release-notes-<tag>.md`
   (empty, with a warning, when that file is missing; never generated notes).
-  A tag with a `-` in it is marked a pre-release with a fixed note.
+  A tag with a `-` in it is marked a pre-release with a fixed note. A second
+  job attaches `fips-<version>-source.tar.gz`, a `git archive` of the tag, once
+  and never replaces it, so its signature stays valid; a tag cut before
+  release signing gets none.
+- `release-signing.yml` (Release Signing): on every `v*` tag, and on a
+  dispatch from a package workflow's re-run, signs each asset of the tag's
+  Release with the release signing subkey as a detached `<asset>.asc`. Its
+  `prepare` job waits for the tag's package workflows and `release.yml`,
+  checks that every asset is a file the tag's CI built
+  (`packaging/signing/check-provenance.sh`) and lists the unsigned ones; only
+  then does `sign` run, in the protected `release-signing` environment, which
+  holds the secret and needs the maintainer's approval; `verify` downloads the
+  Release again and fails unless it is completely and validly signed. A push
+  of the `release-signing-rehearsal` branch runs the same path with a
+  throwaway key on a draft release. `packaging/signing/README.md` describes
+  the key and the policy.
 - `crate.yml` (Crate): on pushes to `maint` and `master`, on `v*` tags and
   by hand, checks with `testing/check-crate.sh` that `fips-core` and
   `fips-mesh` would publish to crates.io together, and publishes both on a
@@ -71,7 +90,9 @@ call are in `../scripts/`.
   with makepkg and namcap in an Arch container on every trigger, from the
   checked-out tree. On a release tag without a `-`, or by hand, a second job
   publishes it to the AUR after `packaging/aur/await-package-runs.sh` has seen
-  every packaging workflow's run for that tag succeed.
+  every packaging workflow's run for that tag succeed and the source tarball
+  carries a valid signature (`packaging/aur/source-signature.sh`), since the
+  PKGBUILD lists that signature and makepkg checks it.
 - `aur-publish-git.yml` (AUR Publish (fips-git)): lints `PKGBUILD-git` on pull
   requests that touch the `fips-git` package's files, and publishes `fips-git`
   on pushes to `master` that change them and by hand.
@@ -82,8 +103,10 @@ A `v*` tag push starts `release.yml`, the five packaging workflows,
 `crate.yml` and `aur-publish.yml` at once. `release.yml` is the only creator
 of the Release object; each packaging workflow's `release` job polls for that
 object for a few minutes before it uploads. `aur-publish.yml` publishes only
-after every packaging workflow's tag run has succeeded, so the AUR never
-points at a tag whose assets are missing.
+after every packaging workflow's tag run has succeeded and the source
+tarball is signed, so the AUR never points at a tag whose assets are missing.
+`release-signing.yml` starts with the others and waits for the packaging
+workflows and `release.yml` before it signs anything.
 
 ## Rules for changing it
 

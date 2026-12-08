@@ -671,6 +671,8 @@ GUARDS=(
     "run_cilanes ci-lanes"
     "run_paritytest ci-parity-test"
     "run_fwtable fw-table"
+    "run_release_signing release-signing"
+    "run_release_key release-key"
     "run_fmt fmt"
     "run_node_context node-context-guard"
 )
@@ -3846,6 +3848,31 @@ run_veth_host() {
     info "[veth-host] Checking the chaos veth host-command bound against its cases"
     bash "$SCRIPT_DIR/chaos/veth-host-test.sh" || rc=$?
     record "veth-host" "$rc"
+    return 0
+}
+
+# The release signing scripts, with throwaway keys the test makes: signing,
+# verification, the fingerprint pin, refusals of unsafe secrets, expiry and
+# revocation, and the provenance, signature-wait and dispatch scripts against
+# a stub gh. Needs gpg; about a minute, mostly key generation. Mirrored in
+# ci.yml's ci-parity job by hand.
+run_release_signing() {
+    local rc=0
+    info "[release-signing] Checking the release signing scripts with a throwaway key"
+    bash "$PROJECT_ROOT/packaging/signing/test-release-signing.sh" || rc=$?
+    record "release-signing" "$rc"
+    return 0
+}
+
+# The published release signing key against its fingerprint file and the
+# fingerprint lines in README.md and docs/how-to/verify-downloads.md, and no
+# private key committed anywhere. Static, under a second. Mirrored in ci.yml's
+# ci-parity job by hand.
+run_release_key() {
+    local rc=0
+    info "[release-key] Checking the release key and its published fingerprint"
+    bash "$SCRIPT_DIR/check-release-key.sh" || rc=$?
+    record "release-key" "$rc"
     return 0
 }
 
