@@ -58,15 +58,19 @@ Decision modules:
   adapter and is the one clock read the guard allows; its bucket type is the
   one naming of the host clock the guard allows, since a bucket only counts
   the instants it is given.
-- `inbound.rs`: rebuilds a packet a peer delivered (`unpack`) and marks it
-  Congestion Experienced when the datagram was (`mark_ce`).
+- `inbound.rs`: rebuilds a packet a peer delivered (`rebuild`), in the
+  buffer the node handed over, and marks it Congestion Experienced when the
+  datagram was (`mark_ce`); `with_room` is how the node copies a payload into
+  a `Deliver`, with room for the header to grow back without reallocating.
 - `ipv6_frag.rs`: IPv6 fragmentation of a host's packet of at most 1280
   bytes for a path under 1280 (`can_fragment`, `fragment_for_path`), and the
   MTU a Packet Too Big reports (`packet_too_big_mtu`: 1280 for a packet over
   1280 on such a path). It walks the extension headers itself rather than
   through `exthdr.rs`, because it asks a different question (which headers
   may go into fragments, and how long they are through the upper layer).
-- `ipv6_shim.rs`: IPv6 header compression and decompression for port 256.
+- `ipv6_shim.rs`: IPv6 header compression and decompression for port 256:
+  `decompress_ipv6` into a new buffer, `decompress_owned` in the payload's
+  own, and `header`, the 40-byte header both build.
 - `mss.rs`: the node-wide MSS ceiling the TUN threads share, the
   per-destination ceiling (`flow_ceiling`, which the node's re-clamp of a held
   SYN shares), and the one clamp function both TUN writers and the reader
@@ -93,6 +97,10 @@ Drivers:
 - `lifecycle.rs`: start and stop of the TUN and DNS children, the `Handles`
   the node drives (`outbound`, `answer`, `deliver`), the task that applies the
   node's link messages (`run_link`), and the delivery outcome (`Delivery`).
+  `deliver` holds the address of the last peer it delivered from, so a run
+  of datagrams from one peer names its source without a lookup each; an
+  address is a pure function of the key, so the held one never needs a
+  reset.
 - `link.rs`: the link's messages and channel ends: `MeshLink` (the adapter's
   end), `HostLink` (the node's), `FromMesh`, `Datagram`, `Refusal`, `Deliver`
   and `PeerKey`.

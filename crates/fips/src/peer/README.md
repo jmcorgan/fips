@@ -46,10 +46,14 @@ name.
   moves and closes the two machines, and each change is asked for from
   one function here: `with_session` to start, `rebuild` (reached through
   `adopt_dial`) to move, `stop` to close. The frame path seals, opens and
-  steps the machines per frame here. `account` gives each authentic frame
-  to the path machine, which attributes it to its path and, while the link
-  holds one path, may roam that path's address within its transport but
-  never onto another; a peer with no path is bound by its first frame.
+  steps the machines per frame here: `step_link` takes any input,
+  `step_link_reply` a reply to this node's own rekey, and `step_frame`
+  opens one frame through the machine's `step_frame`; each lends the
+  caller's keys and open buffer, and epoch tags through `GlobalTags`.
+  `account` gives each authentic frame to the path machine, which
+  attributes it to its path and, while the link holds one path, may roam
+  that path's address within its transport but never onto another; a peer
+  with no path is bound by its first frame.
   Also `ConnectivityState`, derived by the node from the peer's silence
   and never stored.
 - `data.rs`: `PeerData`, everything held about an authenticated peer but

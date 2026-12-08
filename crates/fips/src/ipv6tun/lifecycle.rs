@@ -23,9 +23,9 @@ use super::config::{Alias, Settings};
 use super::core::{Applied, MeshState, PathMtuReplica};
 use super::dns::{MeshSide, bind_dns_socket, lookup_mesh_ifindex, run_responder};
 use super::icmp_rate_limit::IcmpRateLimiter;
-use super::inbound::unpack;
+use super::inbound::rebuild;
 use super::link::{
-    Attach, Datagram, Deliver, Feeds, FromMesh, IPV6_PORT, Learned, MeshLink, Refusal,
+    Attach, Datagram, Deliver, Feeds, FromMesh, IPV6_PORT, Learned, MeshLink, PeerKey, Refusal,
 };
 use super::outbound::{Host, Owed, answer, outbound};
 use super::status::{Responder, Shown, StatusSource, serve};
@@ -189,6 +189,10 @@ pub(crate) struct Handles {
     /// What the adapter runs by, as the node handed it over; the aliases
     /// follow each replacement.
     settings: Settings,
+    /// The last peer a datagram was delivered from and its address, so a
+    /// run of datagrams from one peer names its source without a lookup
+    /// each.
+    last: Option<(PeerKey, [u8; 16])>,
 }
 
 impl Handles {
@@ -238,6 +242,7 @@ impl Handles {
             shown,
             exit_tx: None,
             settings,
+            last: None,
         }
     }
 
@@ -401,9 +406,9 @@ impl Handles {
     /// Hand the host a datagram a peer sent to the IPv6 port: rebuild the
     /// packet from the sender to us, mark it CE if the datagram was, and
     /// queue it, dropping it if the host has left no room.
-    pub(crate) fn deliver(&self, deliver: Deliver) -> Delivery {
-        let source = *self.mesh.address(&deliver.peer).as_bytes();
-        let Some(packet) = unpack(&deliver, source, self.our_addr.octets()) else {
+    pub(crate) fn deliver(&mut self, deliver: Deliver) -> Delivery {
+        let source = self.source(&deliver.peer);
+        let Some(packet) = rebuild(deliver, source, self.our_addr.octets()) else {
             return Delivery::Malformed;
         };
         match &self.tun_tx {
@@ -413,6 +418,23 @@ impl Handles {
             },
             None => Delivery::NoDevice,
         }
+    }
+
+    /// The address `peer`'s datagrams are delivered from: the one held for
+    /// the last peer delivered from when that is `peer`, read from the
+    /// adapter's state otherwise.
+    ///
+    /// An address is a pure function of the key, so the held one never goes
+    /// stale: an attach, a detach or a forgotten key needs no reset here.
+    fn source(&mut self, peer: &PeerKey) -> [u8; 16] {
+        if let Some((held, address)) = self.last
+            && held == *peer
+        {
+            return address;
+        }
+        let address = *self.mesh.address(peer).as_bytes();
+        self.last = Some((*peer, address));
+        address
     }
 
     /// Answer the host for a datagram the node refused.

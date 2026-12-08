@@ -12294,3 +12294,92 @@ async fn a_1280_byte_packet_held_behind_discovery_is_fragmented_when_the_session
 
     cleanup_nodes(&mut nodes).await;
 }
+
+/// A data frame a peer sealed under the epoch the receiver's cutover
+/// retired still reaches its destination, on the IPv6 port and on a native
+/// port alike, though the receiver's session MMP does not count it.
+///
+/// node 1 reads node 0's msg3 and cuts over, and its prompt under the new
+/// keys is lost, so node 0 keeps sealing under the old epoch. Each frame then
+/// authenticates under the epoch node 1 is draining, for which there is no
+/// MMP record, so the delivery must not hang on the MMP lookup succeeding.
+#[tokio::test]
+async fn an_old_epoch_frame_reaching_a_receiver_that_cut_over_is_still_delivered_to_the_tun_and_the_native_port()
+ {
+    let mut nodes = rekey_pair([true, false], None).await;
+    let addr0 = *nodes[0].node.node_addr();
+    let addr1 = *nodes[1].node.node_addr();
+
+    start_rekey(&mut nodes, 0).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    process_available_packets(&mut nodes[1..=1]).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    process_available_packets(&mut nodes[0..=0]).await;
+    assert!(
+        holds_new_keys(&nodes[0], &addr1),
+        "node 0 must hold the new epoch"
+    );
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    process_available_packets(&mut nodes[1..=1]).await;
+    assert!(cut_over(&nodes[1], &addr0), "node 1 must cut over at msg3");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(
+        drop_queued(&mut nodes[0]) > 0,
+        "node 1's prompt must be lost"
+    );
+    assert!(
+        nodes[0]
+            .node
+            .get_session(&addr1)
+            .unwrap()
+            .pending_new_session()
+            .is_some(),
+        "node 0 must still seal under the old epoch"
+    );
+    let highest = |nodes: &[TestNode]| {
+        nodes[1]
+            .node
+            .get_session(&addr0)
+            .and_then(|entry| entry.mmp())
+            .expect("node 1 must run session MMP")
+            .receiver
+            .highest_counter()
+    };
+    assert_eq!(highest(&nodes), 0, "the cutover resets MMP");
+
+    let tun_rx = super::discovery::install_tun_channel(&mut nodes[1].node);
+    let native = |nodes: &[TestNode]| {
+        let native = &nodes[1].node.metrics().native;
+        native.received_datagrams.get() + native.drop_no_port.get()
+    };
+    let dispatched = native(&nodes);
+
+    let src = fips_core::identity::Ipv6Address::from_node_addr(&addr0);
+    let dst = fips_core::identity::Ipv6Address::from_node_addr(&addr1);
+    let packet = build_ipv6_packet(&src, &dst, b"old epoch to the tun");
+    nodes[0].node.handle_tun_outbound(packet.clone()).await;
+    nodes[0]
+        .node
+        .send_session_data(&addr1, 0, 0, b"old epoch to a native port")
+        .await
+        .expect("send_session_data failed");
+    pump_all(&mut nodes[1..=1]).await;
+
+    assert_eq!(
+        super::discovery::drain_tun(&tun_rx),
+        vec![packet],
+        "the old-epoch packet must reach node 1's TUN"
+    );
+    assert_eq!(
+        native(&nodes),
+        dispatched + 1,
+        "the old-epoch datagram must be dispatched to the native port"
+    );
+    assert_eq!(
+        highest(&nodes),
+        0,
+        "both frames ran under the retired epoch, which MMP does not record"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}

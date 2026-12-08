@@ -772,6 +772,11 @@ test          next-rule  a_rekey_msg1_at_the_pair_a_restart_leg_shares_with_the_
 # the msg3 and holds no restart leg; its own restart_dial.rs tests of both ends dialling stay.
 test          next-rule  both_ends_dialling_after_a_peer_restart_hold_one_session_before_either_ends_first_frame  crates/fips/src/node/tests/restart_dial.rs
 
+# The cached node keys reaching the peer after replace_context changes the startup epoch. An
+# IK rekey carries the initiator's epoch in its msg1; an XX rekey carries it in the msg3, so
+# next's test drives the rekey to its msg3 and reads the epoch the peer then holds.
+test          replaced   a_startup_epoch_changed_through_replace_context_reaches_the_peer_in_the_next_link_rekey_msg1  crates/fips/src/node/tests/rekey_parity.rs  a_startup_epoch_changed_through_replace_context_reaches_the_peer_in_the_next_link_rekey_msg3
+
 # The stream reader's handshake sizes. next's reader states its own XX set (an exact msg1,
 # minimum msg2 and msg3) rather than master's two exact IK sizes from the FMP wire module.
 test          next-rule  stream_reader_constants_are_sourced_from_the_fmp_wire_module  crates/fips/src/transport/framing.rs

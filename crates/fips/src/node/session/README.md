@@ -19,10 +19,10 @@ holds neither; it retains the initiator's first msg3 and resends it until
 any frame from the peer authenticates (the responder prompts at once
 under the new keys), and starts a repair rekey if its last copy goes
 unheard. Who the peer is stays the claimed address until a completion
-bonds its key (`identity`, `peer_key`, and `proven` for the key's bytes),
-and the shell caches, uses and reports a peer key only from there: the
-control socket shows an unproved session with no `npub` and
-`identity: "unproven"` (`identity_status`). The one exception is the key
+bonds its key (`identity`, `peer_key`, and `proven_key` for the key's
+bytes from an identity already read), and the shell caches, uses and
+reports a peer key only from there: the control socket shows an unproved
+session with no `npub` and `identity: "unproven"` (`identity_status`). The one exception is the key
 this node opened the session toward (`opened_key`, read through `key()`):
 before a completion the shell uses it only to name the destination of its
 own path MTU entries, whose address that key derives.
@@ -73,14 +73,21 @@ the session. The entry keeps no handshake or rekey state of its own.
   `key()` gives the peer's key as far as this node knows it: proven by a
   completion, or else the key it opened the session toward.
   The process-wide epoch tag source and the thread-RNG jitter source here
-  serve the link rekey machines too (`with_tags`, `ThreadJitter`), so no
-  epoch tag repeats across the two layers.
+  serve the link rekey machines too (`GlobalTags`, `ThreadJitter`), so no
+  epoch tag repeats across the two layers. `GlobalTags` takes the source's
+  lock for each draw alone, so a step that draws no tag, as a frame in
+  steady state does not, never takes it.
   The handlers that send and receive session messages, and the executor
   of the machine's outputs (`run_session_outputs` in
   `handlers/rekey.rs`), live under `crates/fips/src/node/handlers/`, not here.
 - `tests.rs`: unit tests for `mod.rs`, declared from it as
   `#[cfg(test)] #[path = "tests.rs"] mod overlapping_epoch_tests;` so they stay
   a child module that can reach private items and keep their test names.
+  `twin_receivers_on_real_noise_keys_agree_after_every_frame_whether_it_takes_step_frame_or_the_full_row`
+  forks one XX responder before msg3, builds two entries alike with
+  `keyed_twin` (private tag and jitter sources), and requires
+  `step_frame` and the full frame row (`step_full`) to leave the same
+  outputs, bytes, machine and MMP epoch after every frame.
   The scan that keeps the deployed session rekey shell out of this
   directory, and out of the rest of fips-mesh, is
   `node/tests/survivors.rs`, which covers both layers' shells.

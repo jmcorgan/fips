@@ -21,14 +21,14 @@ use super::profile::{
     Select, SessionKeys,
 };
 use super::proof::{
-    Authentic, Bond, Bonded, Evidence, EvidenceKind, FinalProof, FrameProof, PeerKey, Replayable,
-    ReplyProof,
+    Authentic, Bond, Bonded, Evidence, EvidenceKind, FinalProof, FrameProof, PeerBond, PeerKey,
+    Replayable, ReplyProof,
 };
 use super::reason::{Abandon, Close, Reason, Teardown};
 use super::record::{Digest, HeldAnswer, Record};
 use super::resolve::{Commit, Own, Verdict, resolve};
 use super::{
-    Arrival, Binding, Carry, CycleView, Env, EpochView, Identity, Input, Intent, JitterSource,
+    Arrival, Binding, Carry, CycleView, Env, EpochView, Framed, Input, Intent, JitterSource,
     MsgKind, Output, Outputs, Route, SealRefusal, Sealed, SealedPrompt, SetupFacts, View, Wire,
 };
 use crate::identity::NodeAddr;
@@ -82,6 +82,19 @@ pub(super) struct Memory<I> {
     due: bool,
 }
 
+impl<I: Copy> Memory<I> {
+    /// The peer was heard at `now` under the current epoch, with key-epoch
+    /// bit `k`: liveness and current-epoch receipt move to `now`, the
+    /// silence trigger disarms, and the bit is recorded.
+    pub(super) fn hear(&mut self, now: I, k: bool) {
+        self.last_rx = Some(now);
+        self.rx_cur = Some(now);
+        self.sent_data = false;
+        self.silence = 0;
+        self.peer_k = Some(k);
+    }
+}
+
 impl<I> Memory<I> {
     /// The memory of a machine that has learned nothing yet.
     fn new(link_since: I) -> Self {
@@ -116,7 +129,7 @@ impl<I> Memory<I> {
 /// [`Rekey::close`].
 pub struct Rekey<P: Profile, C: Clock> {
     pub(super) params: Params,
-    pub(super) bond: Bond,
+    pub(super) bond: PeerBond,
     me: NodeAddr,
     /// The current epoch; `None` while the first handshake is open.
     pub(super) cur: Option<Epoch<P, C::Instant>>,
@@ -363,7 +376,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let _ = now;
         let mut machine = Self {
             params,
-            bond,
+            bond: PeerBond::new(bond),
             me,
             cur: None,
             drain: None,
@@ -430,7 +443,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     fn opening(params: Params, bond: Bond, me: NodeAddr, now: C::Instant) -> Self {
         Self {
             params,
-            bond,
+            bond: PeerBond::new(bond),
             me,
             cur: None,
             drain: None,
@@ -454,6 +467,93 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         self.apply(now, change, env, &mut out);
         self.withdraw(&mut out);
         out
+    }
+
+    /// Process one frame at `now`, as [`Rekey::step`] processes
+    /// `Input::Frame { buf, hint }`, with the same result in every case and
+    /// the same state after it. A frame that opens under the current epoch
+    /// in steady state, the epoch heard and moved to, the frame no probe it
+    /// cannot learn from and no completed attempt of its own waiting for
+    /// evidence, is answered as `Framed::Delivered` without building an
+    /// output list; that is the only case in which the full row would do
+    /// nothing but mark the counter, deliver, and record the peer as heard.
+    /// Every other frame takes the full row and returns its outputs.
+    pub fn step_frame(
+        &mut self,
+        now: C::Instant,
+        buf: &mut [u8],
+        hint: FrameHint,
+        env: &mut Env<'_, P>,
+    ) -> Framed<P> {
+        let mut change = self.judge_frame(buf, hint, env);
+        if let Change::Frame { proof, buf, body } = &mut change
+            && self.steady(proof)
+            && let Some(range) = Self::room(proof, buf.len(), *body, env.scratch.len())
+        {
+            if let Some(cur) = self.cur.as_mut()
+                && !fault!(SteadySkipsMark)
+            {
+                cur.session.mark(proof.counter);
+            }
+            Self::place(buf, range.clone(), env.scratch, proof.len);
+            self.mem.hear(now, proof.k);
+            return Framed::Delivered {
+                tag: proof.tag,
+                range,
+            };
+        }
+        let mut out = Outputs::new();
+        self.apply(now, change, env, &mut out);
+        self.withdraw(&mut out);
+        Framed::Outputs(out)
+    }
+
+    /// Whether a frame `proof` names takes `step_frame`'s steady branch:
+    /// under the current epoch, already heard and moved to, not a probe of
+    /// an epoch at which a probe shows nothing, and no completed own attempt
+    /// waiting for evidence. For such a frame the full row's only effects
+    /// are the counter's mark, the delivery and the five writes of
+    /// `Memory::hear`; every branch with another effect, or with a guard
+    /// switch, is excluded here.
+    fn steady(&self, proof: &FrameProof) -> bool {
+        if fault!(SteadyAlways) {
+            return proof.slot == Slot::Current;
+        }
+        let Some(cur) = self.cur.as_ref() else {
+            return false;
+        };
+        proof.slot == Slot::Current
+            && cur.tag == proof.tag
+            && cur.heard.is_some()
+            && cur.moved.is_some()
+            && !(proof.probe && cur.probe_blind(P::RESPONDER_CUTOVER == ResponderCutover::AtProof))
+            && !matches!(&self.cycle, Cycle::PendI(p) if p.wait == Wait::Evidence)
+    }
+
+    /// Where a frame's plaintext goes in its buffer of `len` bytes, the
+    /// ciphertext starting at `body` and `held` bytes in the scratch
+    /// buffer: `None` when the plaintext is shorter than the layer's floor
+    /// or either buffer is too short, which `deliver` refuses as a short
+    /// plaintext.
+    fn room(
+        proof: &FrameProof,
+        len: usize,
+        body: usize,
+        held: usize,
+    ) -> Option<core::ops::Range<usize>> {
+        if proof.len < P::FLOOR {
+            return None;
+        }
+        let end = body.saturating_add(proof.len);
+        (end <= len && proof.len <= held).then_some(body..end)
+    }
+
+    /// Copy the first `len` bytes of `scratch` into `buf` at `range`, which
+    /// [`Self::room`] checked both can hold.
+    fn place(buf: &mut [u8], range: core::ops::Range<usize>, scratch: &[u8], len: usize) {
+        if let (Some(dst), Some(src)) = (buf.get_mut(range), scratch.get(..len)) {
+            dst.copy_from_slice(src);
+        }
     }
 
     /// Drop every prompt that no longer names an epoch `seal_prompt`
@@ -632,7 +732,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         }
     }
 
-    /// The peer's node address.
+    /// The peer's node address, derived when the bond was made.
     fn peer(&self) -> NodeAddr {
         self.bond.addr()
     }
@@ -747,7 +847,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let bond = if fault!(BondAfterEpoch) {
             Bond::Key(read.done.remote)
         } else {
-            self.bond
+            self.bond.bond()
         };
         match bond.check(read.done) {
             Ok(done) => Change::Reply {
@@ -853,7 +953,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         };
         let seq = cand.seq;
         let bound = cand.bound;
-        let done = match self.bond.check(done) {
+        let done = match self.bond.bond().check(done) {
             Ok(done) => done,
             Err(_) => {
                 return Change::Drop {
@@ -907,7 +1007,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         if self.mem.peer_epoch != Some(m.epoch()) {
             return Change::Reject(Reason::EpochChanged);
         }
-        if self.bond != Bond::Key(m.remote()) {
+        if self.bond.bond() != Bond::Key(m.remote()) {
             return Change::Reject(Reason::KeyMismatch);
         }
         let cfg = &self.params.cfg;
@@ -1061,7 +1161,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             };
         }
         let Leg { done, lease } = leg;
-        let done = match self.bond.check(done) {
+        let done = match self.bond.bond().check(done) {
             Ok(done) => done,
             Err(done) => {
                 return Change::Release {
@@ -1098,7 +1198,8 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let Some(cur) = &self.cur else {
             return Change::Reject(Reason::NotEstablished);
         };
-        let order: Vec<Slot> = match P::SELECT {
+        let named_one: [Slot; 1];
+        let order: &[Slot] = match P::SELECT {
             Select::ByIndex => {
                 let named = [Slot::Current, Slot::Pending, Slot::Previous]
                     .into_iter()
@@ -1112,18 +1213,19 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 if self.recv_of(slot) == Some(RecvHome::Delegated) {
                     return Change::Reject(Reason::DelegatedEpoch);
                 }
-                alloc::vec![slot]
+                named_one = [slot];
+                &named_one
             }
             Select::Trial => {
                 if hint.k == cur.k {
-                    alloc::vec![Slot::Current, Slot::Pending, Slot::Previous]
+                    &[Slot::Current, Slot::Pending, Slot::Previous]
                 } else {
-                    alloc::vec![Slot::Pending, Slot::Current, Slot::Previous]
+                    &[Slot::Pending, Slot::Current, Slot::Previous]
                 }
             }
         };
         let mut refused = false;
-        for slot in order {
+        for &slot in order {
             let Some(ep) = self.epoch(slot) else {
                 continue;
             };
@@ -1170,7 +1272,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 Change::Reject(Reason::AttemptInFlight)
             }
             Cycle::Idle => {
-                let ok = match self.bond {
+                let ok = match self.bond.bond() {
                     Bond::Key(key) => key == peer,
                     Bond::Claimed(addr) => peer.addr() == addr,
                 };
@@ -1302,7 +1404,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 }
             }
             Change::Open(peer) => {
-                self.bond = Bond::Key(peer);
+                self.bond = PeerBond::new(Bond::Key(peer));
                 self.start(now, env, out);
             }
             Change::DataSent => self.mem.sent_data = true,
@@ -1343,7 +1445,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
 
     /// Start an own attempt.
     pub(super) fn start(&mut self, now: C::Instant, env: &mut Env<'_, P>, out: &mut Outputs<P>) {
-        let Bond::Key(peer) = self.bond else {
+        let Bond::Key(peer) = self.bond.bond() else {
             return;
         };
         let lease = if P::INDEXED {
@@ -1450,7 +1552,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let answered = m
             .answer(env.local, ours)
             .ok()
-            .and_then(|(done, msg2)| self.bond.check(done).ok().map(|d| (d, msg2)));
+            .and_then(|(done, msg2)| self.bond.bond().check(done).ok().map(|d| (d, msg2)));
         let Some((done, msg2)) = answered else {
             if let Some(lease) = lease {
                 out.push(Output::Release(lease));
@@ -1817,7 +1919,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             self.mem.damp = Some(later(now, self.params.cfg.dampening));
         }
         self.mem.peer_epoch = Some(done.epoch());
-        self.bond = Bond::Key(done.remote());
+        self.bond = PeerBond::new(Bond::Key(done.remote()));
         let tag = env.tags.draw();
         let ids = Ids::unindexed(env.transport);
         let Some(cur_k) = self.cur.as_ref().map(|c| c.k) else {
@@ -1985,39 +2087,32 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         env: &Env<'_, P>,
         out: &mut Outputs<P>,
     ) {
-        if proof.len < P::FLOOR {
-            out.push(Output::Reject(Reason::ShortPlaintext));
-            return;
-        }
-        let end = body.saturating_add(proof.len);
-        match (buf.get_mut(body..end), env.scratch.get(..proof.len)) {
-            (Some(dst), Some(src)) => {
-                dst.copy_from_slice(src);
-                out.push(Output::Deliver {
-                    slot,
-                    tag,
-                    range: body..end,
-                });
+        match Self::room(proof, buf.len(), body, env.scratch.len()) {
+            Some(range) => {
+                Self::place(buf, range.clone(), env.scratch, proof.len);
+                out.push(Output::Deliver { slot, tag, range });
             }
-            (Some(_), None) | (None, Some(_)) | (None, None) => {
-                out.push(Output::Reject(Reason::ShortPlaintext));
-            }
+            None => out.push(Output::Reject(Reason::ShortPlaintext)),
         }
     }
 
     /// A frame (or worker report) under the current epoch.
     fn heard_current(&mut self, now: C::Instant, k: bool, probe: bool, out: &mut Outputs<P>) {
-        let keeps = self.keeps_completed();
-        let grace = self.grace();
+        // The tie-break and the grace are pure, and nothing below changes
+        // what they read, so each is computed only where it is used: the
+        // tie-break when the epoch is heard for the first time, the grace
+        // when a completed own attempt waits for evidence after a probe.
+        let keeps = self.cur.as_ref().is_some_and(|c| c.heard.is_none()) && self.keeps_completed();
+        let grace = matches!(
+            &self.cycle,
+            Cycle::PendI(p) if p.wait == Wait::Evidence && p.probed.is_some()
+        )
+        .then(|| self.grace());
         let drain = self.params.cfg.drain;
         let Some(cur) = self.cur.as_mut() else {
             return;
         };
-        self.mem.last_rx = Some(now);
-        self.mem.rx_cur = Some(now);
-        self.mem.sent_data = false;
-        self.mem.silence = 0;
-        self.mem.peer_k = Some(k);
+        self.mem.hear(now, k);
         if cur.heard.is_none() {
             cur.heard = Some(now);
             cur.assumed = false;
@@ -2053,6 +2148,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         }
         if let Cycle::PendI(p) = &mut self.cycle
             && p.wait == Wait::Evidence
+            && let Some(grace) = grace
             && p.probed.is_some_and(|t| now >= later(t, grace))
             && !fault!(StayedFromPrevious)
         {
@@ -2909,14 +3005,8 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 ext: &ep.ext,
             }
         }
-        let identity = match (&self.cur, self.bond) {
-            (Some(_), Bond::Key(key)) => Identity::Proven(key),
-            (Some(_) | None, bond @ (Bond::Key(_) | Bond::Claimed(_))) => {
-                Identity::Claimed(bond.addr())
-            }
-        };
         View {
-            identity,
+            identity: self.identity(),
             peer_epoch: self.mem.peer_epoch,
             last_rx: self.mem.last_rx,
             rx_cur: self.mem.rx_cur,

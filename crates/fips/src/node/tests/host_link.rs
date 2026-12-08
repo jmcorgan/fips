@@ -1556,3 +1556,20 @@ fn the_ipv6_minimum_watch_warns_once_per_fall_short_while_a_tun_is_up_and_never_
     feed.idle_short();
     assert!(!feed.judge_short(true), "an idle watch does not warn");
 }
+
+#[test]
+fn the_sent_limit_is_the_node_limit_or_the_narrower_path_limit_as_the_destination_limit_computed_it()
+ {
+    use super::super::handlers::host_link::sent_limit;
+    for limit in [0u16, 1, 466, 1170, 1247, 1342, 1390, 8890, u16::MAX] {
+        assert_eq!(sent_limit(limit, None), limit, "limit {limit}, no path");
+        for path_mtu in (0..=u16::MAX).step_by(7).chain([u16::MAX]) {
+            let old = limit.min(payload_limit(path_mtu));
+            assert_eq!(
+                sent_limit(limit, Some(path_mtu)),
+                old,
+                "limit {limit}, path MTU {path_mtu}"
+            );
+        }
+    }
+}

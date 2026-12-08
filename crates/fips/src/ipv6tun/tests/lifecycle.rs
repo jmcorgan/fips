@@ -165,6 +165,28 @@ fn attached_by(node: PeerKey) -> (Handles, HostLink, DatagramRx, LearnedRx) {
     (handles, host, datagrams, learned)
 }
 
+/// Handles attached as [`attached_by`] attaches them, except that the node
+/// also tells them of each key in `held` before the end of its replay, so
+/// the keys are in the adapter's map once the attach returns.
+fn attached_holding(node: PeerKey, held: &[PeerKey]) -> (Handles, HostLink, DatagramRx, LearnedRx) {
+    let mut handles = Handles::new("fd00::1".parse().unwrap(), dns_settings());
+    let (mesh, host, datagrams, learned) = pair(8, 8);
+    host.send(FromMesh::Attached {
+        node,
+        payload_limit: 1200,
+    });
+    for peer in held {
+        host.send(FromMesh::KnownKey { peer: *peer });
+    }
+    host.send(FromMesh::Synced);
+    let feeds = Feeds {
+        path_mtu: true,
+        identity: true,
+    };
+    handles.attached(mesh, feeds);
+    (handles, host, datagrams, learned)
+}
+
 /// Settings with the TUN enabled and a DNS responder on the IPv6 loopback
 /// at a port the kernel picks.
 fn dns_settings() -> Settings {
@@ -515,4 +537,40 @@ fn stopping_a_wintun_tun_returns_with_no_host_traffic() {
         "stop_tun did not return within {STOP_BOUND:?}: the TUN reader is \
          still blocked in the Wintun receive"
     );
+}
+
+/// Datagrams delivered alternately from a peer whose key the adapter holds
+/// and one whose key it does not each reach the host from their own
+/// sender's address: the source named for one peer's datagram is never
+/// reused for the other's.
+#[test]
+fn alternating_deliveries_from_a_held_and_an_unheld_peer_each_carry_their_own_source_address() {
+    use crate::ipv6tun::ipv6_shim::compress_ipv6;
+    use crate::ipv6tun::lifecycle::Delivery;
+    use crate::ipv6tun::link::Deliver;
+
+    let (a, b) = (any_key(), any_key());
+    assert_ne!(a, b);
+    let (mut handles, _host, _datagrams, _learned) = attached_holding(any_key(), &[a]);
+    assert_eq!(handles.mesh.key(&a.addr().prefix()), Some(a), "a is held");
+    assert_eq!(handles.mesh.key(&b.addr().prefix()), None, "b is not held");
+    let (tun_tx, rx) = crate::ipv6tun::tun::TunTx::bounded(8);
+    handles.install_sender(tun_tx);
+
+    let us: std::net::Ipv6Addr = "fd00::1".parse().unwrap();
+    let payload = compress_ipv6(&bare(us, us, 80)).unwrap();
+    for peer in [a, b, a, b] {
+        let delivery = handles.deliver(Deliver {
+            peer,
+            payload: payload.clone(),
+            ce: false,
+        });
+        assert_eq!(delivery, Delivery::Delivered);
+        let packet = rx.try_recv().expect("the packet reached the host");
+        assert_eq!(
+            &packet[8..24],
+            peer.address().as_bytes(),
+            "a datagram from {peer:?} carries its own address as source"
+        );
+    }
 }

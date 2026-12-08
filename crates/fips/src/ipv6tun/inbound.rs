@@ -7,21 +7,33 @@
 //! marks it CE when the datagram was, so the host's transport sees the
 //! congestion the mesh signalled, and queues it for the host.
 //!
-//! [`unpack`] and [`mark_ce`] are the synchronous decisions; they read only
-//! what they are given.
+//! [`rebuild`] and [`mark_ce`] are the synchronous decisions; they read only
+//! what they are given. [`with_room`] is how the node copies a payload into
+//! a [`Deliver`], with room for the header to grow back in place.
 
-use super::ipv6_shim::decompress_ipv6;
+use super::ipv6_shim::{HEADER_SAVING, decompress_owned};
 use super::link::Deliver;
 
 /// The IPv6 packet `deliver` carries, from `source` to `dest`, marked CE
 /// when the datagram arrived marked, or `None` if its payload is not a
 /// compressed IPv6 packet.
-pub(crate) fn unpack(deliver: &Deliver, source: [u8; 16], dest: [u8; 16]) -> Option<Vec<u8>> {
-    let mut packet = decompress_ipv6(&deliver.payload, source, dest)?;
+///
+/// The packet is rebuilt in the payload's own buffer, without a second one
+/// when the payload was made by [`with_room`].
+pub(crate) fn rebuild(deliver: Deliver, source: [u8; 16], dest: [u8; 16]) -> Option<Vec<u8>> {
+    let mut packet = decompress_owned(deliver.payload, source, dest)?;
     if deliver.ce {
         mark_ce(&mut packet);
     }
     Some(packet)
+}
+
+/// A copy of `payload` for a [`Deliver`], with room for [`rebuild`] to
+/// restore the full IPv6 header without reallocating.
+pub(crate) fn with_room(payload: &[u8]) -> Vec<u8> {
+    let mut copy = Vec::with_capacity(payload.len() + usize::from(HEADER_SAVING));
+    copy.extend_from_slice(payload);
+    copy
 }
 
 /// Mark ECN-CE in an IPv6 packet's Traffic Class field.

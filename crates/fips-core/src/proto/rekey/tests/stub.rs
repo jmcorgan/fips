@@ -29,7 +29,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::super::{
     Abandon, Authentic, Bond, Commit, Completed, Config, CycleView, DampenAt, Digest, DoneRead,
-    Env, EpochTag, EvidenceKind, FrameHint, Fresh, HsError, Ids, IndexLease, IndexSource,
+    Env, EpochTag, EvidenceKind, FrameHint, Framed, Fresh, HsError, Ids, IndexLease, IndexSource,
     InitiatorCutover, Input, JitterSource, Layer, Leg, Msg1Read, MsgKind, Output, Params, PeerKey,
     Profile, Purpose, Read, Reason, Record, Rekey, Replayable, ResponderCutover, Role, Route,
     Sealed, Select, SessionKeys, SetupFacts, Slot, TagSource, Teardown, Wire, allocate,
@@ -1093,6 +1093,15 @@ pub(crate) enum Msg {
     Frame(Wire, EpochTag),
 }
 
+/// Which entry a shell feeds a frame through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameRoute {
+    /// `Rekey::step` with `Input::Frame`.
+    Step,
+    /// `Rekey::step_frame`, the entry the production shells use.
+    StepFrame,
+}
+
 /// A test shell around one machine.
 pub(crate) struct Node<P: Stub> {
     pub(crate) m: Option<Rekey<P, TestClock>>,
@@ -1115,6 +1124,11 @@ pub(crate) struct Node<P: Stub> {
     /// The machine's `next_wake` after the last call, so a poll before it
     /// can be checked to do nothing.
     pub(crate) wake: Option<u64>,
+    /// The entry [`Node::frame`] feeds frames through: `step_frame` unless
+    /// a test asks for `step`.
+    pub(crate) route: FrameRoute,
+    /// Frames `step_frame` answered through its steady branch.
+    pub(crate) steady: u64,
 }
 
 impl<P: Stub> Node<P> {
@@ -1134,6 +1148,8 @@ impl<P: Stub> Node<P> {
             got: Vec::new(),
             offers: Vec::new(),
             wake: None,
+            route: FrameRoute::StepFrame,
+            steady: 0,
         }
     }
 
@@ -1367,22 +1383,56 @@ impl<P: Stub> Node<P> {
         }
     }
 
-    /// Deliver a frame's bytes.
-    pub(crate) fn frame(&mut self, now: u64, f: &[u8]) -> Vec<Ev<P::Transport>> {
+    /// Deliver a frame's bytes through this shell's route, and the
+    /// variant `step_frame` returned (`None` on the `step` route).
+    pub(crate) fn frame_routed(
+        &mut self,
+        now: u64,
+        f: &[u8],
+    ) -> (Vec<Ev<P::Transport>>, Option<bool>) {
         let mut buf = f.to_vec();
         let h = hint(&buf);
-        let out = self.with(|m, env| {
-            m.as_mut().expect("machine").step(
-                TestInstant(now),
-                Input::Frame {
-                    buf: &mut buf,
-                    hint: h,
-                },
-                env,
-            )
-        });
+        let (out, delivered) = match self.route {
+            FrameRoute::Step => {
+                let out = self.with(|m, env| {
+                    m.as_mut().expect("machine").step(
+                        TestInstant(now),
+                        Input::Frame {
+                            buf: &mut buf,
+                            hint: h,
+                        },
+                        env,
+                    )
+                });
+                (out, None)
+            }
+            FrameRoute::StepFrame => {
+                let framed = self.with(|m, env| {
+                    m.as_mut()
+                        .expect("machine")
+                        .step_frame(TestInstant(now), &mut buf, h, env)
+                });
+                match framed {
+                    Framed::Delivered { tag, range } => {
+                        self.steady += 1;
+                        let out = alloc::vec![Output::Deliver {
+                            slot: Slot::Current,
+                            tag,
+                            range,
+                        }];
+                        (out, Some(true))
+                    }
+                    Framed::Outputs(out) => (out, Some(false)),
+                }
+            }
+        };
         let copy = buf.clone();
-        self.run(now, out, Some(&copy))
+        (self.run(now, out, Some(&copy)), delivered)
+    }
+
+    /// Deliver a frame's bytes.
+    pub(crate) fn frame(&mut self, now: u64, f: &[u8]) -> Vec<Ev<P::Transport>> {
+        self.frame_routed(now, f).0
     }
 
     /// Seal `plaintext` under the current epoch and return the frame.

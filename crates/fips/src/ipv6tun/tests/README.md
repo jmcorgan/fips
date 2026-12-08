@@ -194,7 +194,12 @@ The others:
   ECN-capable packet, leaves a Not-ECT packet unmarked, and leaves a packet
   too short to hold a Traffic Class unchanged; a delivered packet is rebuilt
   from the sender to us and marked CE only when its datagram arrived marked;
-  and a payload that is not a compressed packet is not delivered.
+  and a payload that is not a compressed packet is not delivered. Those
+  tests call `unpack`, a helper that runs the production `rebuild` on a copy.
+  Rebuilding in place gives the bytes that decompressing a copy and marking
+  it gave, over short, malformed, ordinary and oversize payloads, every ECN
+  value, with and without room; and a payload copied with `with_room` is
+  rebuilt in its own buffer.
 - `link.rs` tests `../link.rs`: a peer key names the address its node
   address has and holds its key and nothing else, the link's peer key is the
   identity module's `PeerKey` (fips-core, `identity/key.rs`) rather than a
@@ -282,12 +287,15 @@ The others:
   hundred held packets each draw the Destination Unreachable burst and no
   more than the bucket refills meanwhile; and the host path the handles
   build for the TUN reader draws on their bucket, so tokens it spends are
-  gone for the handles' answers. On Windows, as Administrator with
-  `wintun.dll`, it stops a real Wintun adapter that has no host traffic and
-  fails if the stop has not returned within 20 seconds, on a thread of its
-  own so a hang fails the test and not the job. The test is ignored for the
-  unit-test run; the Administrator step of the Windows job in `ci.yml` runs
-  it by name.
+  gone for the handles' answers. Datagrams delivered alternately from a peer
+  whose key the handles hold and one whose key they do not each reach the
+  host from their own sender's address (`attached_holding` attaches handles
+  that hold the given keys once the attach returns). On Windows, as
+  Administrator with `wintun.dll`, it stops a real Wintun adapter that has
+  no host traffic and fails if the stop has not returned within 20 seconds,
+  on a thread of its own so a hang fails the test and not the job. The test
+  is ignored for the unit-test run; the Administrator step of the Windows
+  job in `ci.yml` runs it by name.
 - `firewall_state.rs` tests `../firewall_state.rs` (Linux only) as module
   `target_tests`: the warning about a firewall that polices another
   interface than the TUN keeps the `fips::control::firewall_state` target it

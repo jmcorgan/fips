@@ -146,6 +146,12 @@ const NODE: &[(&str, Held)] = &[
              session, dropped at its revoke",
         ),
     ),
+    (
+        "open_buf",
+        Exempt(
+            "working memory a rekey machine opens one frame into; it means nothing between calls",
+        ),
+    ),
     ("decrypt_fallback_rx", Exempt(CHANNEL)),
     ("decrypt_fallback_tx", Exempt(CHANNEL)),
 ];

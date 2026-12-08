@@ -938,3 +938,76 @@ async fn our_link_rekey_takes_the_inverse_of_the_k_bit_the_peer_was_last_seen_se
     assert_coherent(&mut nodes, "the end of the test, delivered until idle").await;
     cleanup_nodes(&mut nodes).await;
 }
+
+/// The link rekey machines take this node's keys from a copy the node
+/// context caches. A change of startup epoch through `replace_context` must
+/// rebuild that copy, or every link rekey msg3 this node writes would carry
+/// the old epoch. B changes its startup epoch, keeping its peer for A, and
+/// starts a link rekey: its poll steps the link machine through
+/// `Node::step_link`, which writes the msg1, and A's msg2 is read through
+/// `Node::step_link_reply`, which writes the msg3 under the cached keys. An
+/// XX msg3 carries the initiator's startup epoch. A has heard nothing from
+/// B for ten minutes when the msg3 arrives, so an epoch change is taken as
+/// B's restart rather than dampened, and the peer A then holds for B must
+/// carry B's new epoch. Were the msg3 written under the old epoch, A would
+/// take it as a rekey and keep B at the old one.
+#[tokio::test]
+async fn a_startup_epoch_changed_through_replace_context_reaches_the_peer_in_the_next_link_rekey_msg3()
+ {
+    let mut nodes = linked_pair(
+        rekey_config(REKEY_AFTER_SECS),
+        rekey_config(REKEY_AFTER_SECS),
+    )
+    .await;
+    let a_addr = *nodes[0].node.node_addr();
+    let b_addr = *nodes[1].node.node_addr();
+    let old = nodes[1].node.startup_epoch();
+    let new = [0x5A; 8];
+    assert_ne!(old, new, "precondition: the epoch changes");
+    assert_eq!(
+        nodes[0]
+            .node
+            .get_peer(&b_addr)
+            .and_then(|p| p.remote_epoch()),
+        Some(old),
+        "precondition: A holds B at its old epoch"
+    );
+    nodes[1].node.replace_context(|ctx| ctx.startup_epoch = new);
+    assert_eq!(nodes[1].node.startup_epoch(), new);
+    assert!(
+        nodes[1].node.get_peer(&a_addr).is_some(),
+        "precondition: B keeps its peer for A"
+    );
+
+    age_link(&mut nodes, 0, 1, trigger_age());
+    nodes[1].node.poll_link_rekeys().await;
+    assert!(
+        nodes[1].node.get_peer(&a_addr).unwrap().rekey_in_progress(),
+        "precondition: B started a rekey to A"
+    );
+    assert_eq!(
+        deliver(&mut nodes[0]).await,
+        1,
+        "precondition: only B's rekey msg1 is queued at A"
+    );
+    assert_eq!(
+        deliver(&mut nodes[1]).await,
+        1,
+        "precondition: only A's msg2 is queued at B"
+    );
+    crate::time::advance(Duration::from_secs(600));
+    assert_eq!(
+        deliver(&mut nodes[0]).await,
+        1,
+        "precondition: only B's msg3 is queued at A"
+    );
+    assert_eq!(
+        nodes[0]
+            .node
+            .get_peer(&b_addr)
+            .and_then(|p| p.remote_epoch()),
+        Some(new),
+        "B's rekey msg3 carries its new startup epoch"
+    );
+    cleanup_nodes(&mut nodes).await;
+}

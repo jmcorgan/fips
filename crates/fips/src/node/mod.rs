@@ -963,6 +963,11 @@ pub struct Node {
     #[cfg(unix)]
     pub(crate) decrypt_registered_sessions: std::collections::HashSet<u32>,
 
+    /// The buffer the rekey machines open frames into, kept across frames
+    /// so an open reuses its allocation. Its contents mean nothing between
+    /// calls.
+    open_buf: Vec<u8>,
+
     /// Decrypt worker fallback channel: workers bounce
     /// authenticated-FMP-plaintext back here for the rx_loop to
     /// finish the per-peer side-effects (stats, MMP, ECN
@@ -1260,6 +1265,7 @@ impl Node {
             netmon_trigger: netmon::NetmonTrigger::new(),
             #[cfg(unix)]
             decrypt_registered_sessions: std::collections::HashSet::new(),
+            open_buf: Vec::new(),
             #[cfg(unix)]
             decrypt_fallback_rx: Some(decrypt_fallback_rx),
             #[cfg(unix)]
@@ -1701,6 +1707,14 @@ impl Node {
     /// 4. Session endpoint's short npub (end-to-end, may not be direct peer)
     /// 5. Truncated NodeAddr hex (unknown address)
     pub(crate) fn peer_display_name(&self, addr: &NodeAddr) -> String {
+        self.display_name(addr, true)
+    }
+
+    /// [`Self::peer_display_name`], consulting the session table (step 4)
+    /// only when `sessions` is set: the name a caller logged while it held
+    /// the session out of the table, which the receive path reproduces now
+    /// that it steps the session in place.
+    pub(crate) fn display_name(&self, addr: &NodeAddr, sessions: bool) -> String {
         let hosts = self.host_map.load();
         if let Some(hostname) = hosts.lookup_hostname(addr) {
             return hostname.to_string();
@@ -1711,7 +1725,7 @@ impl Node {
         if let Some(peer) = self.peers.get(addr) {
             return peer.short_npub().to_string();
         }
-        if let Some(key) = self.sessions.get(addr).and_then(SessionEntry::peer_key) {
+        if sessions && let Some(key) = self.sessions.get(addr).and_then(SessionEntry::peer_key) {
             return PeerIdentity::from_pubkey(key).short_npub();
         }
         addr.short_hex()
@@ -1743,6 +1757,8 @@ impl Node {
     fn replace_context(&mut self, f: impl FnOnce(&mut context::NodeContext)) {
         let mut ctx = (*self.context).clone();
         f(&mut ctx);
+        // The cached rekey keys follow the identity and epoch the edit left.
+        ctx.rekeyed();
         self.context = Arc::new(ctx);
     }
 

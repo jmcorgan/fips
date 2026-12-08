@@ -28,8 +28,8 @@ use crate::proto::settle::output::Why;
 use crate::proto::stp::{TreeCoordinate, coords_wire_size, encode_coords};
 use fips_core::identity::NodeAddr;
 use fips_core::proto::rekey::{
-    Abandon, Config, DEPLOYED_SESSION_FLOOR, EpochTag, Input, MAX_AFTER, MsgKind, NodeKeys, Params,
-    Purpose, Reason, RecvCopy, Role, Slot, msg1_span,
+    Abandon, Config, DEPLOYED_SESSION_FLOOR, EpochTag, FrameHint, Framed, Input, MAX_AFTER,
+    MsgKind, NodeKeys, Params, Purpose, Reason, RecvCopy, Role, Slot, msg1_span,
 };
 use fips_core::utils::index::SessionIndex;
 use std::ops::Range;
@@ -228,7 +228,6 @@ impl Node {
         node_addr: &NodeAddr,
         input: Input<'_, LinkProfile>,
     ) -> Option<LinkOutputs> {
-        let local = self.session_node_keys();
         let profile = self.node_profile();
         let workers = self.link_workers();
         let peer = self.peers.get_mut(node_addr)?;
@@ -236,9 +235,10 @@ impl Node {
             peer_now(),
             input,
             &mut self.index_allocator,
-            &local,
+            &self.context.keys,
             profile,
             workers,
+            &mut self.open_buf,
         ))
     }
 
@@ -251,7 +251,6 @@ impl Node {
         node_addr: &NodeAddr,
         bytes: &[u8],
     ) -> Option<(LinkOutputs, bool)> {
-        let local = self.session_node_keys();
         let profile = self.node_profile();
         let workers = self.link_workers();
         let peer = self.peers.get_mut(node_addr)?;
@@ -259,9 +258,36 @@ impl Node {
             peer_now(),
             bytes,
             &mut self.index_allocator,
-            &local,
+            &self.context.keys,
             profile,
             workers,
+            &mut self.open_buf,
+        ))
+    }
+
+    /// Open the link frame `buf` under `node_addr`'s link rekey machine
+    /// now, as [`Self::step_link`] steps it with `Input::Frame`: the same
+    /// outputs, except that a frame under the current session in steady
+    /// state comes back as `Framed::Delivered`, its delivery alone. `None`
+    /// when no such peer is held.
+    pub(in crate::node) fn link_frame(
+        &mut self,
+        node_addr: &NodeAddr,
+        buf: &mut [u8],
+        hint: FrameHint,
+    ) -> Option<Framed<LinkProfile>> {
+        let profile = self.node_profile();
+        let workers = self.link_workers();
+        let peer = self.peers.get_mut(node_addr)?;
+        Some(peer.step_frame(
+            peer_now(),
+            buf,
+            hint,
+            &mut self.index_allocator,
+            &self.context.keys,
+            profile,
+            workers,
+            &mut self.open_buf,
         ))
     }
 
@@ -292,6 +318,11 @@ impl Node {
         out: LinkOutputs,
     ) -> LinkReport {
         let mut report = LinkReport::default();
+        // An empty step (a worker's report of a frame in steady state, a
+        // poll with nothing due) has nothing to join or carry out.
+        if out.is_empty() {
+            return report;
+        }
         let started = out.iter().any(|o| {
             matches!(
                 o,

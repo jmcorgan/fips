@@ -1,7 +1,7 @@
 //! Unit tests for `SessionEntry` (`mod.rs`): what the entry keeps per key
 //! epoch (the MMP receiver, the inner-header timestamps) across the
-//! cutovers its rekey machine makes, and the parameters that machine is
-//! built with.
+//! cutovers its rekey machine makes, the parameters that machine is built
+//! with, and the key a proven identity names (`proven_key`).
 
 use super::*;
 use crate::noise::HandshakeState;
@@ -141,14 +141,24 @@ fn open_tagged(
     let (ct, counter, hdr) = seal(sender, b"a frame", k);
     let mut frame = hdr.to_vec();
     frame.extend_from_slice(&ct);
-    entry
-        .step_frame(&mut frame, hdr.len(), counter, k, now, &local())
-        .into_iter()
-        .find_map(|o| match o {
-            Output::Deliver { slot, tag, .. } => Some((slot, tag)),
-            _ => None,
-        })
-        .expect("a held epoch opens and delivers the frame")
+    match entry.step_frame(
+        &mut frame,
+        hdr.len(),
+        counter,
+        k,
+        now,
+        &local(),
+        &mut Vec::new(),
+    ) {
+        Framed::Delivered { tag, .. } => (Slot::Current, tag),
+        Framed::Outputs(out) => out
+            .into_iter()
+            .find_map(|o| match o {
+                Output::Deliver { slot, tag, .. } => Some((slot, tag)),
+                _ => None,
+            })
+            .expect("a held epoch opens and delivers the frame"),
+    }
 }
 
 // The session MMP receiver belongs to the epoch it measures. A cutover
@@ -277,4 +287,157 @@ fn session_params_take_the_configured_timers_and_thresholds_and_fall_back_only_w
         (Duration::from_secs(16), 7),
         "the smallest interval the configuration accepts reaches the machine"
     );
+}
+
+/// A jitter source that always draws `0`.
+struct FixedJitter;
+
+impl JitterSource for FixedJitter {
+    /// Always zero.
+    fn draw(&mut self, _bound: u16) -> u16 {
+        0
+    }
+}
+
+/// What one step left an entry with, rendered for comparison: the outputs
+/// (a steady delivery written as the one `Deliver` it stands for), the
+/// frame's bytes, the machine's state digest and the epoch the MMP follows.
+fn stepped(
+    entry: &SessionEntry,
+    outputs: Vec<SessionOutput>,
+    frame: &[u8],
+) -> (String, Vec<u8>, String, Option<EpochTag>) {
+    (
+        format!("{outputs:?}"),
+        frame.to_vec(),
+        format!("{:?}", entry.machine),
+        entry.mmp_epoch,
+    )
+}
+
+/// Two receivers with identical keys and identical machines take the same
+/// frames, one through `step_frame` and one through the machine's full
+/// frame row (`step_full`). After every frame they must agree on the
+/// outputs, the delivered bytes, the whole machine (its `Debug` prints the
+/// current epoch with its tag and the memory with its jitter) and the epoch
+/// the MMP follows, with nothing masked.
+///
+/// The keys come from one XX handshake whose responder is forked before it
+/// reads msg3, so both receivers hold the same session. The machines are
+/// built by `keyed_twin` with a fresh tag source each (both draw tag 0)
+/// and a jitter source that always draws 0, so they agree field for field;
+/// no input below draws a tag or a jitter, so the process-wide sources the
+/// steps lend are never consulted. Were one to draw, the machines would
+/// differ and the test would fail rather than pass.
+#[test]
+fn twin_receivers_on_real_noise_keys_agree_after_every_frame_whether_it_takes_step_frame_or_the_full_row()
+ {
+    let init_kp = keypair(1);
+    let resp_kp = keypair(2);
+    let mut initiator = HandshakeState::new_initiator(init_kp);
+    initiator.set_local_epoch(TEST_PEER_EPOCH);
+    let mut responder = HandshakeState::new_responder(resp_kp);
+    responder.set_local_epoch([0xD4, 0xC3, 0xB2, 0xA1, 0x44, 0x33, 0x22, 0x11]);
+    let msg1 = initiator.write_message_1().unwrap();
+    responder.read_message_1(&msg1).unwrap();
+    let msg2 = responder.write_message_2().unwrap();
+    initiator.read_message_2(&msg2).unwrap();
+    let msg3 = initiator.write_message_3().unwrap();
+    let mut twin = fips_core::noise::Fork::fork(&responder);
+    responder.read_message_3(&msg3).unwrap();
+    twin.read_message_3(&msg3).unwrap();
+    let mut sender = initiator.into_session().unwrap();
+
+    let addr = NodeAddr::from_bytes([7u8; 16]);
+    let me = NodeAddr::from_bytes([0; 16]);
+    let params = session_params(&crate::config::NodeConfig::default());
+    let keys = local();
+    let now = session_at(1_000);
+    let build = |session| {
+        SessionEntry::keyed_twin(
+            addr,
+            session,
+            params,
+            &keys,
+            me,
+            now,
+            &mut TagSource::new(),
+            &mut FixedJitter,
+        )
+    };
+    let mut fast = build(responder.into_session().unwrap());
+    let mut full = build(twin.into_session().unwrap());
+    assert_eq!(
+        format!("{:?}", fast.machine),
+        format!("{:?}", full.machine),
+        "the twins start alike"
+    );
+
+    let data = |ts: u32| crate::proto::fsp::wire::fsp_prepend_inner_header(ts, DATA, 0, b"body");
+    let warmup = crate::proto::fsp::wire::fsp_prepend_inner_header(
+        5,
+        crate::proto::fsp::SessionMessageType::CoordsWarmup.to_byte(),
+        0,
+        &[],
+    );
+    let mut frames = Vec::new();
+    for plaintext in [data(1), data(2), data(3)] {
+        let (ct, counter, hdr) = seal(&mut sender, &plaintext, false);
+        let mut f = hdr.to_vec();
+        f.extend_from_slice(&ct);
+        frames.push((f, counter, "data"));
+    }
+    let replay = frames[1].clone();
+    frames.push((replay.0, replay.1, "a replay"));
+    let (ct, counter, hdr) = seal(&mut sender, &data(4), false);
+    let mut forged = hdr.to_vec();
+    forged.extend_from_slice(&ct);
+    let last = forged.len() - 1;
+    forged[last] ^= 1;
+    frames.push((forged, counter, "a forged frame"));
+    let (ct, counter, hdr) = seal(&mut sender, &warmup, false);
+    let mut prompt = hdr.to_vec();
+    prompt.extend_from_slice(&ct);
+    frames.push((prompt, counter, "a CoordsWarmup prompt"));
+    let (ct, counter, hdr) = seal(&mut sender, &data(6), false);
+    let mut after = hdr.to_vec();
+    after.extend_from_slice(&ct);
+    frames.push((after, counter, "data after them"));
+
+    let (mut buf_fast, mut buf_full) = (Vec::new(), Vec::new());
+    let mut steady = 0;
+    for (i, (f, counter, what)) in frames.iter().enumerate() {
+        let at = session_after(now, 10 * (i as u64 + 1));
+        let mut a = f.clone();
+        let outs = match fast.step_frame(&mut a, 12, *counter, false, at, &keys, &mut buf_fast) {
+            Framed::Delivered { tag, range } => {
+                steady += 1;
+                vec![Output::Deliver {
+                    slot: Slot::Current,
+                    tag,
+                    range,
+                }]
+            }
+            Framed::Outputs(out) => out,
+        };
+        let got_fast = stepped(&fast, outs, &a);
+        let mut b = f.clone();
+        let outs = full.step_full(&mut b, 12, *counter, false, at, &keys, &mut buf_full);
+        let got_full = stepped(&full, outs, &b);
+        assert_eq!(
+            got_fast, got_full,
+            "frame {i} ({what}): step_frame and the full row agree"
+        );
+    }
+    assert!(
+        steady >= 3,
+        "the later data frames and the prompt took the steady branch: {steady}"
+    );
+}
+
+#[test]
+fn proven_key_names_the_key_of_a_proven_identity_and_nothing_for_a_claimed_one() {
+    let key = PeerKey::from_xonly(&crate::Identity::generate().pubkey());
+    assert_eq!(proven_key(Identity::Proven(key)), Some(key));
+    assert_eq!(proven_key(Identity::Claimed(key.addr())), None);
 }
