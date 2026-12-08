@@ -63,7 +63,7 @@
 //! the bar ends, after [`Params::barbase`], doubling for each bar within
 //! [`Params::barhorizon`] of the last one's end up to [`Params::barcap`],
 //! or until the operator clears it ([`Gates::unbar`]). The silent-session
-//! record and the bar share one escalating refusal ([`Lockout`]).
+//! record and the bar share one escalating refusal (`Lockout`).
 //!
 //! The memory holds only identities with something live, as the node's
 //! replay memory, dampener and silent-session record each do: a question

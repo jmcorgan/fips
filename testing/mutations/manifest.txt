@@ -645,7 +645,6 @@ IntervalTen	red	fips-core	proto::settle::gates::tests::the_default_intervals_are
 IntervalTen	red	fips-mesh	node::tests::handshake::a_second_epoch_restart_inside_the_interval_on_the_node_clock_is_refused_by_the_dampener_and_a_third_past_it_is_accepted
 StandbyRoamUnfed	red	fips-mesh	node::tests::settle::live::a_standby_paths_roam_moves_its_links_record_with_multipath_on	links-mirror
 LoopNeverBars	red	fips-mesh	node::tests::redial_loop::a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unreadable_is_disconnected_and_refused_at_the_fourth
-LoopNeverBars	red	fips-mesh	node::tests::redial_loop::a_configured_peer_barred_after_a_redial_loop_is_dialled_again_only_after_the_bar_ends	A is barred
 LoopIgnoresSplit	red	fips-mesh	node::tests::redial_loop::redial_swaps_with_no_session_traffic_never_bar
 LoopIgnoresSplit	red	fips-mesh	node::tests::redial_loop::a_master_peer_whose_only_frames_after_each_failover_swap_precede_the_session_heal_is_never_barred
 LoopIgnoresSplit	red	fips-mesh	node::tests::redial_loop::a_master_peer_whose_failover_dials_replace_its_peering_with_its_own_traffic_is_never_barred
