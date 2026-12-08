@@ -262,6 +262,39 @@ async fn a_link_that_is_not_fips_is_dropped() {
     assert!(a.transport.discover().unwrap().is_empty());
 }
 
+/// Both ends use the lower of the two versions, and any of 1 or above is
+/// accepted.
+/// Mutation: require an exact match; or take the higher.
+#[test]
+fn the_agreed_hello_version_is_the_lower_of_the_two() {
+    assert_eq!(agreed_version(0), None);
+    assert_eq!(agreed_version(1), Some(1));
+    assert_eq!(agreed_version(2), Some(1));
+    assert_eq!(agreed_version(u8::MAX), Some(1));
+}
+
+/// A node of a later hello version links with this one: its hello, with
+/// a higher version byte and the same layout, is accepted.
+/// Mutation: refuse a version other than ours.
+#[tokio::test]
+async fn a_hello_of_a_later_version_links() {
+    let a = side(1).await;
+    let (link_a, far) = UsbLink::pair("acc0", "far");
+    a.links.push(link_a);
+    let mut theirs = hello_for(&test_pubkey(2));
+    theirs[4] = 2;
+    far.tx.send(theirs).await.unwrap();
+
+    let ta = TransportAddr::from_string("acc0");
+    wait_for("link pooled", async || {
+        a.transport.has_connection(&ta).await
+    })
+    .await;
+    assert_eq!(a.transport.stats().snapshot().hello_failures, 0);
+    let seen = a.transport.discover().unwrap();
+    assert_eq!(seen[0].pubkey_hint.unwrap().serialize(), test_pubkey(2));
+}
+
 #[tokio::test]
 async fn our_own_key_echoed_back_is_refused() {
     let a = side(1).await;

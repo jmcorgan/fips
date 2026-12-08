@@ -70,8 +70,18 @@ use tracing::{debug, info, trace, warn};
 /// Magic that opens every link's hello.
 const HELLO_MAGIC: [u8; 4] = *b"FUSB";
 
-/// Hello format version.
+/// The highest hello version this node speaks, sent in its hello.
+///
+/// Each side sends the highest version it speaks and accepts any of
+/// [`HELLO_VERSION_MIN`] or above, and both then use the lower of the two,
+/// so a node of a later version still links with one of this version. Every
+/// version's hello keeps this layout and size: both ends send theirs before
+/// either has read the other's, so anything a later version adds is
+/// exchanged after the hello, once both know the version agreed.
 const HELLO_VERSION: u8 = 1;
+
+/// The lowest hello version there is. A hello below it is not FIPS.
+const HELLO_VERSION_MIN: u8 = 1;
 
 /// Hello size: magic, version, x-only public key.
 const HELLO_SIZE: usize = HELLO_MAGIC.len() + 1 + 32;
@@ -704,14 +714,23 @@ async fn hello(
     if theirs[..4] != HELLO_MAGIC {
         return Err(TransportError::RecvFailed("hello: bad magic".into()));
     }
-    if theirs[4] != HELLO_VERSION {
+    let Some(version) = agreed_version(theirs[4]) else {
         return Err(TransportError::RecvFailed(format!(
             "hello: unsupported version {}",
             theirs[4]
         )));
-    }
-    XOnlyPublicKey::from_slice(&theirs[5..])
-        .map_err(|e| TransportError::RecvFailed(format!("hello: invalid key: {e}")))
+    };
+    let key = XOnlyPublicKey::from_slice(&theirs[5..])
+        .map_err(|e| TransportError::RecvFailed(format!("hello: invalid key: {e}")))?;
+    trace!(theirs = theirs[4], agreed = version, "USB hello version");
+    Ok(key)
+}
+
+/// The hello version two nodes use, given the highest the far end speaks:
+/// the lower of its and ours, or `None` for a version below the lowest
+/// there is.
+fn agreed_version(theirs: u8) -> Option<u8> {
+    (theirs >= HELLO_VERSION_MIN).then(|| theirs.min(HELLO_VERSION))
 }
 
 /// A link's writer: the only place its bytes are put on the wire.

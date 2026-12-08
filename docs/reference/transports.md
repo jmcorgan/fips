@@ -118,7 +118,7 @@ Nym is outbound-only (no inbound listener), so there are no
 | `mtu_exceeded` | Packets rejected for MTU violation |
 | `links_attached` | Links handed to the transport by a host backend or the embedder |
 | `links_established` | Links that completed the hello and joined the pool |
-| `hello_failures` | Links dropped because the hello failed: timeout, bad magic or version, an invalid key, or our own key echoed back |
+| `hello_failures` | Links dropped because the hello failed: timeout, bad magic, version 0, an invalid key, or our own key echoed back |
 | `links_replaced` | Links that displaced an older link at the same label (port or accessory) that had not yet noticed its cable go |
 
 ## See also

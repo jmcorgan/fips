@@ -20,7 +20,10 @@ A link has no address either end could dial: plugging in is the discovery.
 Each link opens with a 37-byte hello, `FUSB`, a version byte (1) and the
 x-only key, sent by both ends and read within `HELLO_TIMEOUT` (5 s); the
 node needs the responder's key before Noise IK's msg1, and nothing on a
-cable advertises one. A hello with another magic or version, an invalid
+cable advertises one. The version byte is the highest the sender speaks:
+any version of 1 or above is accepted and both ends use the lower, and
+every version keeps the 37-byte layout, so a later version adds what it
+needs after the hello. A hello with another magic, version 0, an invalid
 key, or our own key echoed back drops the link unpooled. A completed hello
 pools the link at its label and publishes the peer as a `DiscoveredPeer`
 with the key as hint; the node's ordinary discovery path dials it, or adds
