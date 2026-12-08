@@ -356,8 +356,17 @@ fn consider(
                 match open_link(dev.clone(), &label).await {
                     Ok((link, pumps)) => {
                         info!(link = %label, "USB host: accessory opened");
+                        let node_close = link.node_close.clone();
                         links.push(link);
                         let heard = pumps.await.unwrap_or(false);
+                        // The node meant to end this link (a denied peer,
+                        // say): bringing it back would only have it closed
+                        // again. The accessory stays as it is, unlinked,
+                        // until the phone is replugged.
+                        if node_close.is_set() {
+                            info!(link = %label, "USB host: node closed the accessory link; leaving the device until it is replugged");
+                            return;
+                        }
                         if heard {
                             recover(&dev, &label, &key, &resets).await;
                             return;
@@ -529,16 +538,19 @@ async fn switch_device(dev: &nusb::Device, uri: &str) -> Result<bool, String> {
 
 #[cfg(not(target_os = "android"))]
 /// A link with an accessory has ended and the phone may still be on the bus,
-/// still in accessory mode: the app on it restarted, or the node closed the
-/// link. Nothing on the bus changes then, so nothing would bring the link
-/// back short of a replug. Reset the device instead, which is that replug:
+/// still in accessory mode: the app on it restarted, or the link carried
+/// something that was not FIPS. Nothing on the bus changes then, so nothing
+/// would bring the link back short of a replug. A link the node itself
+/// closed does not get here: it stays down until the phone is replugged. Reset the device instead, which is that replug:
 /// the phone leaves the bus and returns, is asked to become an accessory
 /// again or comes back as one, and its app is offered the accessory anew.
 ///
 /// Only a link the phone sent something on gets here, so a phone with no
 /// app that takes the accessory is not reset over and over; and a phone is
-/// reset at most once per [`RECOVER_COOLDOWN`]. A phone that was unplugged
-/// fails the reset, which is the end of it.
+/// reset at most once per [`RECOVER_COOLDOWN`]. A second link ending within
+/// that cooldown is not recovered: the accessory stays on the bus with no
+/// link until the phone is replugged. A phone that was unplugged fails the
+/// reset, which is the end of it.
 async fn recover(dev: &nusb::Device, label: &str, key: &str, resets: &Resets) {
     if !resets.claim(key, Instant::now()) {
         debug!(link = %label, "USB host: accessory link ended; reset too recently to reset again");
@@ -627,6 +639,7 @@ pub(crate) async fn open_link(
             label: label.to_string(),
             rx: in_rx,
             tx: out_tx,
+            node_close: Default::default(),
         },
         pumps,
     ))

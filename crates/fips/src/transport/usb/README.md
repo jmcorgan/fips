@@ -62,8 +62,10 @@ one transfer.
   switch per phone by serial number: not asked again while one runs or
   for 10 s after, at most three times per plug. A link that ends while the
   phone stays an accessory is recovered: one that carried data by a device
-  reset (at most once per 30 s per phone), one that heard nothing by
-  reopening it every 5 s. Bulk IN keeps four reads in flight; a bulk OUT
+  reset (at most once per 30 s per phone; a second end within that is left
+  until a replug), one that heard nothing by reopening it every 5 s. A link
+  the node closed itself (its `NodeClose` set) is neither: the accessory
+  stays unlinked until the phone is replugged. Bulk IN keeps four reads in flight; a bulk OUT
   transfer that ends on a packet boundary short of 16 KiB is followed by a
   zero-length packet.
 - `stats.rs`: `UsbStats`, the transport's counters, including

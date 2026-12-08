@@ -13,7 +13,6 @@
 
 use std::collections::VecDeque;
 use std::pin::Pin;
-#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -49,6 +48,30 @@ pub struct UsbLink {
     /// Bytes to write, one transfer per message, each at most
     /// [`USB_TRANSFER_MAX`]. Dropping the sender ends the link's writer.
     pub tx: mpsc::Sender<Vec<u8>>,
+    /// Set by the transport when the node itself closes the link, before
+    /// it drops the link's channels, so whoever drives the far side can
+    /// tell that close from the link ending under it.
+    pub node_close: NodeClose,
+}
+
+/// Whether the node itself closed a link: an ACL denial, a peer it gave up
+/// on, a pair no live path uses. Shared between the transport, which sets
+/// it, and the link's backend, which reads it once the link's channels
+/// have closed. A link that ends any other way (a pulled cable, a link
+/// that carried something not FIPS, the transport stopping) leaves it
+/// unset.
+#[derive(Clone, Debug, Default)]
+pub struct NodeClose(Arc<AtomicBool>);
+
+impl NodeClose {
+    /// Whether the node closed the link.
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl UsbLink {
@@ -61,11 +84,13 @@ impl UsbLink {
                 label: a.to_string(),
                 rx: a_rx,
                 tx: a_tx,
+                node_close: NodeClose::default(),
             },
             UsbLink {
                 label: b.to_string(),
                 rx: b_rx,
                 tx: b_tx,
+                node_close: NodeClose::default(),
             },
         )
     }
@@ -234,6 +259,7 @@ impl UsbLink {
             label,
             rx: in_rx,
             tx: out_tx,
+            node_close: NodeClose::default(),
         }
     }
 }

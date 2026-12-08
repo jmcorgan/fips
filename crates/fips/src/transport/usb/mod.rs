@@ -43,7 +43,7 @@ pub mod host;
 pub mod link;
 pub mod stats;
 
-pub use link::{USB_TRANSFER_MAX, UsbAttach, UsbLink, UsbLinkQueue};
+pub use link::{NodeClose, USB_TRANSFER_MAX, UsbAttach, UsbLink, UsbLinkQueue};
 
 use super::framing::{RECV_CEILING, StreamError, read_fmp_packet};
 use super::stream::{
@@ -95,6 +95,8 @@ struct UsbConnection {
     /// queue; aborted with the link otherwise.
     send_task: Option<JoinHandle<()>>,
     recv_task: JoinHandle<()>,
+    /// Set when the node closes the link, for the link's backend.
+    node_close: NodeClose,
 }
 
 impl PooledConn for UsbConnection {
@@ -393,6 +395,9 @@ impl UsbTransport {
             pool.remove(addr)
         };
         if let Some(mut conn) = removed {
+            // Before the drop below closes the link's channels, so the
+            // backend sees it once they close.
+            conn.node_close.set();
             let writer = conn.send_task.take();
             // Aborts the reader and drops the queue's sender, so the writer
             // ends once it has written what was queued.
@@ -424,6 +429,7 @@ impl UsbTransport {
                 std::future::pending::<()>().await
             })),
             recv_task: tokio::spawn(std::future::pending::<()>()),
+            node_close: NodeClose::default(),
         };
         self.pool.lock().await.insert(remote.clone(), conn);
         guard_rx
@@ -588,7 +594,12 @@ fn adopt_host_device(
 /// Run a link's hello and, if it completes, pool the link and publish the
 /// peer for the node to dial.
 async fn admit(ctx: LinkContext, link: UsbLink) {
-    let UsbLink { label, rx, tx } = link;
+    let UsbLink {
+        label,
+        rx,
+        tx,
+        node_close,
+    } = link;
     let ta = TransportAddr::from_string(&label);
     // One reader across the hello and the receive loop, so bytes the peer
     // sent right behind its hello are kept.
@@ -642,6 +653,7 @@ async fn admit(ctx: LinkContext, link: UsbLink) {
                 send_tx,
                 send_task: Some(send_task),
                 recv_task,
+                node_close,
             },
         );
         // Under the pool's guard, so a link ending at once cannot leave its

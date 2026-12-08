@@ -111,6 +111,42 @@ async fn a_closed_link_is_no_longer_reported() {
     assert!(a.transport.discover().unwrap().is_empty());
 }
 
+/// A link the node closes tells its backend so; one that ends on its own
+/// does not, so a host backend recovers only the latter.
+/// Mutation: drop the `set()` in `close_connection_async`; or set it in
+/// `link_ended` as well.
+#[tokio::test]
+async fn only_a_node_close_marks_the_link_closed_by_the_node() {
+    let a = side(1).await;
+    let (link_a, far) = UsbLink::pair("acc0", "far");
+    let flag = link_a.node_close.clone();
+    a.links.push(link_a);
+    far.tx.send(hello_for(&test_pubkey(2))).await.unwrap();
+    let ta = TransportAddr::from_string("acc0");
+    wait_for("link pooled", async || {
+        a.transport.has_connection(&ta).await
+    })
+    .await;
+    a.transport.close_connection_async(&ta).await;
+    assert!(flag.is_set(), "a node close is marked");
+
+    let (link_a, far) = UsbLink::pair("acc1", "far");
+    let flag = link_a.node_close.clone();
+    a.links.push(link_a);
+    far.tx.send(hello_for(&test_pubkey(2))).await.unwrap();
+    let ta = TransportAddr::from_string("acc1");
+    wait_for("link pooled", async || {
+        a.transport.has_connection(&ta).await
+    })
+    .await;
+    drop(far);
+    wait_for("link ended", async || {
+        !a.transport.has_connection(&ta).await
+    })
+    .await;
+    assert!(!flag.is_set(), "a link that ended on its own is not");
+}
+
 /// A link that ends on its own is no longer reported.
 /// Mutation: leave the report in place in `link_ended`.
 #[tokio::test]

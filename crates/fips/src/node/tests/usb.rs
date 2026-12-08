@@ -137,11 +137,13 @@ fn cable(a_label: &str, b_label: &str) -> (UsbLink, UsbLink, Vec<tokio::task::Jo
             label: a_label.into(),
             rx: a_rx,
             tx: a_tx,
+            node_close: Default::default(),
         },
         UsbLink {
             label: b_label.into(),
             rx: b_rx,
             tx: b_tx,
+            node_close: Default::default(),
         },
         relays,
     )

@@ -1415,7 +1415,11 @@ The two roles come from different places:
   phone plugged in only to charge or for adb leaves MTP mode and shows the
   accessory dialog, and without a FIPS app it is asked again after each
   failed switch, up to three times per plug, and an accessory that never
-  links is reopened every 5 s while it stays plugged in. On Android, an
+  links is reopened every 5 s while it stays plugged in. A link that
+  ends while the phone stays an accessory is recovered by resetting the
+  phone, at most once per 30 s; a second end within that, or a link the
+  node closed itself (a peer denied by `peers.allow`/`peers.deny`, say),
+  leaves the accessory unlinked until the phone is replugged. On Android, an
   app hands the node a device it holds the host role of through the same
   handle.
 
