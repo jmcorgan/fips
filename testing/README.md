@@ -295,8 +295,8 @@ lists their two stages, `root-explorers` and `mutations-explorers`, as
 local-only. Matching by
 fragment does not parse the shell, so review still has to read a CI change.
 The only exceptions are what one
-runner cannot do, listed by name in the check: the Android, macOS and Windows
-jobs, the build job's native release builds on its arm64, macOS and Windows
+runner cannot do, listed by name in the check: the Android, iOS, macOS and
+Windows jobs, the build job's native release builds on its arm64, macOS and Windows
 legs, and nextest's retry-flake report on GitHub, the zig cross-checks
 locally. On Linux the release build is the `.deb` on both runners: GitHub's
 `deb-package` job, and `deb-build` locally, and the check fails if the build

@@ -87,11 +87,11 @@
 # mapped stage tier 2 does not run each fail it. So does an exception that
 # no longer matches anything, so the lists below cannot outlive their
 # reason. The exceptions, each only what one system cannot do:
-#   GitHub-only jobs — android-check, test-macos, test-windows, windows-lint:
-#                    native Android, macOS and Windows builds and tests. The
-#                    build job's macOS, Windows and arm64 legs run its mapped
-#                    steps on those platforms, and deb-package's arm64 leg
-#                    builds the arm64 package.
+#   GitHub-only jobs — android-check, ios-check, test-macos, test-windows,
+#                    windows-lint: native Android, iOS, macOS and Windows
+#                    builds and tests. The build job's macOS, Windows and
+#                    arm64 legs run its mapped steps on those platforms, and
+#                    deb-package's arm64 leg builds the arm64 package.
 #   GitHub-only steps — the test job's retry-flake report: nextest's ci
 #                    profile retries a failing test, and the internal builder
 #                    has no nextest until its host installs it; local CI runs
@@ -523,6 +523,7 @@ SUITE_JOBS = {"openwrt-scripts", "tarball-install", "integration",
               "dns-resolver", "deb-install", "rpm-install"}
 GITHUB_ONLY_JOBS = {
     "android-check": "native Android cross-builds",
+    "ios-check": "iOS cross-builds, which need a macOS runner's iOS SDK",
     "test-macos": "native macOS unit tests",
     "test-windows": "native Windows unit tests",
     "windows-lint": "PowerShell lint on a Windows runner",

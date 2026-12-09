@@ -1,8 +1,9 @@
 //! Seam implementation for Unix targets that are neither Linux nor macOS.
 //!
-//! Two supported targets land here: FreeBSD, and Android — which is
-//! `target_os = "android"` rather than `"linux"`, and is the one of the two
-//! that CI actually lints.
+//! Three supported targets land here: FreeBSD; Android, which is
+//! `target_os = "android"` rather than `"linux"`; and iOS, which is
+//! `target_os = "ios"` rather than `"macos"`. CI lints Android and iOS
+//! (the `android-check` and `ios-check` jobs), not FreeBSD.
 //!
 //! These targets get the portable `recvmsg(2)` path only: no kernel drop
 //! counter and no receive batching, so the shared code's `recv_batch` and

@@ -32,7 +32,7 @@ env:
 # set (testing/ci-local.sh) MUST run the same integration suites, EXCEPT for
 # the deliberate local-only entries below, and every build, lint, guard and
 # unit-test step here MUST be a stage of `ci-local.sh --tier 2`, EXCEPT for
-# what one runner cannot do: the Android, macOS and Windows jobs, the native
+# what one runner cannot do: the Android, iOS, macOS and Windows jobs, the native
 # release builds of the build job's arm64, macOS and Windows legs, and the
 # retry-flake report, here; the zig cross-checks there. The .deb is the
 # release build on both: deb-package here, deb-build there. Adding a suite or a
@@ -425,6 +425,44 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
           cargo ndk -t arm64-v8a -t armeabi-v7a clippy --lib -- -D warnings
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # iOS cross-check
+  #
+  # iOS embeds FIPS the way Android does: the host app's packet tunnel
+  # extension owns the TUN, so there is nothing to package. Like android-check,
+  # this job only cross-compiles the library, for the device and the Apple
+  # silicon simulator, to keep the iOS cfg paths (the app-owned TUN stubs and
+  # the platform lists that leave iOS out) from bit-rotting. It needs a macOS
+  # runner for the iOS SDK, which `ring` compiles its C against.
+  # ───────────────────────────────────────────────────────────────────────────
+  ios-check:
+    name: iOS cross-check (device, simulator)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install Rust toolchain (+ iOS targets)
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
+        with:
+          target: aarch64-apple-ios,aarch64-apple-ios-sim
+          components: clippy
+          cache: false
+          rustflags: ''
+      # Only the pinned toolchain may be installed when rust-cache computes its
+      # key; see the script.
+      - name: Remove the runner image's own Rust toolchains
+        shell: bash
+        run: bash .github/scripts/keep-pinned-toolchain.sh
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+      - name: Clippy the library for iOS
+        run: |
+          cargo clippy --lib --target aarch64-apple-ios -- -D warnings
+          cargo clippy --lib --target aarch64-apple-ios-sim -- -D warnings
 
   build:
     name: Build (${{ matrix.os }})

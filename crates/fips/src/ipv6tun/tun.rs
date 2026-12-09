@@ -1283,10 +1283,11 @@ pub(crate) use windows_tun::run_tun_reader;
 #[cfg(windows)]
 pub use windows_tun::{TunDevice, TunWriter, shutdown_tun_interface};
 
-// Android uses an app-owned TUN (the embedder owns the fd, e.g. an Android
-// VpnService); FIPS never creates or configures a system TUN here. These no-op
-// stubs stand in for the platform ops so the shared TunDevice code compiles.
-#[cfg(target_os = "android")]
+// Android and iOS use an app-owned TUN (the embedder owns the fd, e.g. an
+// Android VpnService or an iOS packet tunnel); FIPS never creates or
+// configures a system TUN here. These no-op stubs stand in for the platform
+// ops so the shared TunDevice code compiles.
+#[cfg(any(target_os = "android", target_os = "ios"))]
 mod platform {
     use super::TunError;
     use std::net::Ipv6Addr;

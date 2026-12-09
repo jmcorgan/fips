@@ -410,9 +410,11 @@ account with the capability granted on the binary — see
 
 ### App-Owned TUN (embedded hosts)
 
-On platforms where FIPS is embedded rather than run as a daemon — notably
-Android, where the `VpnService` owns the TUN fd and the app has no
-`CAP_NET_ADMIN` — FIPS does not create `fips0` itself. Instead the embedder owns
+On platforms where FIPS is embedded rather than run as a daemon — Android,
+where the `VpnService` owns the TUN fd and the app has no `CAP_NET_ADMIN`, and
+iOS, where a packet tunnel extension (`NEPacketTunnelProvider`) owns the
+interface and the app sees packets only through `packetFlow` — FIPS does not
+create `fips0` itself. Instead the embedder owns
 the fd and exchanges IPv6 packet bytes with FIPS over channels.
 
 `Node::enable_app_owned_tun()` sets this up. It is called after `Node::new` and
@@ -459,6 +461,15 @@ embedder is therefore responsible for routing only `fd00::/8` to its TUN, for
 expecting ICMPv6 errors on `app_inbound_rx`, and for clamping TCP MSS on
 SYN-flagged segments in both directions.
 
+On iOS the same contract maps onto the packet tunnel provider: the
+`NEPacketTunnelNetworkSettings` carry an `NEIPv6Settings` with the node's mesh
+address (prefix length 128) and a single included route, `fd00::/8`; the
+settings' `mtu` is 1280, the IPv6 minimum and the system TUN's default
+(`tun.mtu`), never the node's effective IPv6 MTU, which can be lower (the node
+fragments on narrower paths, as it does behind the system TUN); packets from
+`packetFlow.readPackets` go to `app_outbound_tx`, and packets from
+`app_inbound_rx` go back through `packetFlow.writePackets` as `AF_INET6`.
+
 ### App-Owned DNS Path (embedded hosts)
 
 An embedded host that owns the TUN fd generally has no system DNS socket to aim
@@ -482,6 +493,13 @@ into a background task, because `run_rx_loop` then borrows the node exclusively
 for its whole lifetime and no `&Node` remains to call it on. By that point the
 value is settled: the responder is either up for the rest of the node's life or
 it never came up.
+
+iOS is the same shape. The packet tunnel provider sets an `NEDNSSettings`
+whose server is an address inside `fd00::/8`, with `matchDomains = ["fips"]`
+(and `matchDomainsNoSearch`), so only `.fips` names are sent to it; because
+that address is routed into the tunnel, each query arrives as an IPv6/UDP
+packet on `packetFlow` and is proxied to the responder as above.
+Names outside `fips` keep using the device's own resolver.
 
 Proxying to the responder rather than resolving in the app is what keeps the
 [identity cache](#identity-cache) warm. Answering a `<npub>.fips` query is what
