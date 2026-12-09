@@ -134,6 +134,40 @@ async fn answer(
     }
 }
 
+/// An embedder's in-process control channel, from
+/// [`Node::enable_embedded_control`](crate::Node::enable_embedded_control).
+///
+/// It answers a request exactly as the control socket does: off the receive
+/// loop from the read handle when it can (`show_peers`, `show_sessions`,
+/// `show_tree`, ... from the snapshots published each tick), otherwise on the
+/// loop (every mutating command). Cheap to clone.
+#[derive(Clone)]
+pub struct EmbeddedControl {
+    control_tx: mpsc::Sender<ControlMessage>,
+    read_handle: ControlReadHandle,
+}
+
+impl EmbeddedControl {
+    pub(crate) fn new(
+        control_tx: mpsc::Sender<ControlMessage>,
+        read_handle: ControlReadHandle,
+    ) -> Self {
+        Self {
+            control_tx,
+            read_handle,
+        }
+    }
+
+    /// Answer `command` with `params` (an object when present).
+    pub async fn request(&self, command: &str, params: Option<serde_json::Value>) -> Response {
+        let request = Request {
+            command: command.to_string(),
+            params,
+        };
+        answer(request, self.control_tx.clone(), self.read_handle.clone()).await
+    }
+}
+
 /// Serve one client of the node's control socket, logging a response that
 /// could not be written.
 async fn handle_connection<S>(

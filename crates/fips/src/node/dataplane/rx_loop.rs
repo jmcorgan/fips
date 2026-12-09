@@ -169,8 +169,12 @@ impl Node {
         };
 
         // Set up control socket channel
-        let (control_tx, mut control_rx) =
-            tokio::sync::mpsc::channel::<crate::control::ControlMessage>(32);
+        // An embedder's in-process channel (`enable_embedded_control`) takes
+        // the place of a fresh one; the socket, when enabled, sends on it too.
+        let (control_tx, mut control_rx) = match self.embedded_control.take() {
+            Some(channel) => channel,
+            None => tokio::sync::mpsc::channel::<crate::control::ControlMessage>(32),
+        };
 
         if self.config().node.control.enabled {
             let config = self.config().node.control.clone();

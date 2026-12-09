@@ -65,6 +65,7 @@ const NODE: &[(&str, Held)] = &[
     ("packet_rx", Exempt(CHANNEL)),
     ("child_exit_tx", Exempt(CHANNEL)),
     ("child_exit_rx", Exempt(CHANNEL)),
+    ("embedded_control", Exempt(CHANNEL)),
     ("transport_presence_tx", Exempt(CHANNEL)),
     ("transport_presence_rx", Exempt(CHANNEL)),
     ("handshakes", Table),
