@@ -417,7 +417,8 @@ Detection uses the best backend the platform has:
 |----------|---------|---------|
 | Linux, Android | `NETLINK_ROUTE` multicast (as `ip monitor`) | kernel event, milliseconds |
 | macOS, FreeBSD | `PF_ROUTE` socket | kernel event, milliseconds |
-| Windows, iOS | timer | up to `poll_interval_secs` |
+| iOS | `PF_ROUTE` socket (checked on a real iPhone, TestFlight build, no fallback warning) | kernel event, milliseconds |
+| Windows | timer | up to `poll_interval_secs` |
 | any, from an embedder | `NetmonTrigger::poke()`, beside the platform's backend | at once, or one debounce period (`debounce_ms`) later when the callback runs ahead of the routing table |
 
 Where a backend exists, `poll_interval_secs` is only a backstop: a netlink
@@ -432,7 +433,14 @@ once, with the same debounce and pacing as a kernel event. This is how an
 Android app gets event-driven detection: Android refuses an app the netlink
 group bind, so the kernel source there falls back to the timer, while the
 app's `ConnectivityManager` callback knows when the default network moved. An
-iOS app would do the same from its path monitor. `poke()` can be called from
+iOS app does the same from its path monitor (`NWPathMonitor`). iOS takes the
+same code path as macOS and opens a `PF_ROUTE` socket. Apple does not
+document routing sockets as available on iOS (the SDK ships no
+`net/route.h`), but this was checked on a real iPhone (TestFlight build):
+inside a packet tunnel extension the node starts with no fallback warning.
+If a later iOS refuses the socket, the detector logs that warning and runs
+on the timer. Calling `poke()` from `NWPathMonitor` is still advised rather
+than relying on the kernel source alone. `poke()` can be called from
 any thread, before or after `start()`, and the handle keeps working across a
 `stop()` and the next `start()`; a node built anew has a new handle. A poke
 while no detector runs is held for the next start, and with `enabled: false`
