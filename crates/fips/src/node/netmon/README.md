@@ -31,10 +31,13 @@ tick stale.
 - **When it is sampled.** `WakeSource` decides only when sampling is worth
   doing: a `LinkWatcher` (`crate::transport::watcher`) on `NETLINK_ROUTE`
   (Linux, Android, subscribed to `groups::EGRESS_PATH`) or `PF_ROUTE`
-  (macOS, FreeBSD), a timer at `node.netmon.poll_interval_secs` on every
+  (macOS, FreeBSD, and iOS, which takes the same `cfg` branch; checked on
+  a real iPhone (TestFlight build) inside a packet tunnel extension, no
+  fallback warning), a timer at `node.netmon.poll_interval_secs` on every
   platform as the only source or as a backstop, and pushes from an
   embedder through `NetmonTrigger::poke` (the Android path, where the
-  netlink bind is refused). A backend that fails to start falls back to the
+  netlink bind is refused, and the path an iOS embedder should use from
+  `NWPathMonitor` whatever the routing socket does). A backend that fails to start falls back to the
   timer with one warning.
 - **What counts as a change.** Two samples are compared over the peers
   present in both; peers joining or leaving are not a change. A peer whose
