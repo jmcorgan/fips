@@ -8,7 +8,6 @@ use crate::proto::fmp::{
 };
 use crate::proto::fsp::{FspAction, InitialMsg3ResendSnapshot};
 use crate::transport::LinkId;
-use std::time::Duration;
 use tracing::{debug, info, warn};
 
 impl LifecycleView for Node {
@@ -128,7 +127,8 @@ impl Node {
     /// ended without a reap, a timeout after the node last held it.
     #[cfg(ble_available)]
     async fn close_unproven_ble_links(&mut self) {
-        let timeout = Duration::from_secs(self.config().node.rate_limit.handshake_timeout_secs);
+        let timeout =
+            std::time::Duration::from_secs(self.config().node.rate_limit.handshake_timeout_secs);
         for (tid, transport) in &self.transports {
             let crate::transport::TransportHandle::Ble(ble) = transport else {
                 continue;
