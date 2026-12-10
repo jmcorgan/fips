@@ -58,6 +58,14 @@ RUN chmod +x /usr/local/bin/fips /usr/local/bin/fipsctl /usr/local/bin/fipstop \
 # harness probe path (testing/chaos/sim/control.py).
 RUN mkdir -p /run/fips
 
+# A `fips` group with a fixed gid, as the packages create. The daemon gives
+# /run/fips and its sockets to the group named `fips` at every start, and
+# skips that when no such group exists. The gid is fixed because where this
+# image runs as a deployed node, a host process outside the container reads
+# the control socket through a bind mount of /run/fips, and the host needs a
+# group with the same gid to reach it.
+RUN groupadd --system --gid 900 fips
+
 # Static web page for HTTP server (chaos/static modes)
 RUN printf 'Fuck IPs!\n' > /root/index.html
 
