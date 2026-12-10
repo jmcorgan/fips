@@ -125,15 +125,22 @@ async fn published_at_ms_stops_advancing_at_the_control_socket_once_the_receive_
     let control = dir.path().join("control.sock");
     let mut node = ticking_node(&control).await;
     // Run the loop until the socket is bound and a tick has published.
-    tokio::select! {
-        result = node.run_rx_loop() => panic!("the rx loop exited: {result:?}"),
-        _ = published_advances(&control) => {}
-    }
-    // The loop future is dropped and no longer polled, as a wedged loop is
-    // not, while the socket's own task keeps answering off-loop queries.
-    let a = ask(&control, "show_status").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let b = ask(&control, "show_status").await;
+    let (a, b) = {
+        let rx_loop = node.run_rx_loop();
+        tokio::pin!(rx_loop);
+        tokio::select! {
+            result = &mut rx_loop => panic!("the rx loop exited: {result:?}"),
+            _ = published_advances(&control) => {}
+        }
+        // The loop future is kept but no longer polled, as a wedged loop is
+        // not. Dropping it would end the sockets, so it lives to the end of
+        // this block, while the socket's own task keeps answering off-loop
+        // queries.
+        let a = ask(&control, "show_status").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let b = ask(&control, "show_status").await;
+        (a, b)
+    };
     let a = a.expect("the control socket answers after the loop stops");
     let b = b.expect("the control socket still answers five ticks later");
     assert!(published(&a).is_some());

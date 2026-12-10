@@ -5,11 +5,11 @@ owns the node while it runs, the FMP phase dispatch, decryption of
 established frames and the bookkeeping that follows, the link message
 router, and transit and local datagram forwarding. The module is
 `node::dataplane`, private to `node` (`mod dataplane;` in `../mod.rs`).
-Every file but `wait.rs` and `listeners.rs` adds `impl Node` methods; the protocol decisions
-they act on are in `fips_core::proto` (routing, MMP, the link's rekey and
-path machines) and in `../settle/`, and the per-message behaviour the
-router hands off to lives in `../handlers/`, `../tree.rs` and
-`../bloom.rs`.
+Every file but `wait.rs` and `listeners.rs` adds `impl Node` methods; the
+protocol decisions they act on are in `fips_core::proto` (routing, MMP,
+the link's rekey and path machines) and in `../settle/`, and the
+per-message behaviour the router hands off to lives in `../handlers/`,
+`../tree.rs` and `../bloom.rs`.
 
 ## Data flow
 
@@ -100,8 +100,8 @@ router hands off to lives in `../handlers/`, `../tree.rs` and
 
 Unit tests of a single file here are in `tests/` (`listeners.rs`). The
 tests for this level are in `../tests/`, among them `status.rs` (a node
-stopped and another started on one runtime, binding the same sockets), `forwarding.rs`,
-`routing.rs`, `connected_udp.rs`, `decrypt_failure.rs`,
+stopped and another started on one runtime, binding the same sockets),
+`forwarding.rs`, `routing.rs`, `connected_udp.rs`, `decrypt_failure.rs`,
 `decrypt_forged.rs`, `decrypt_replay.rs`, `rx_stall.rs` and
 `task_wait.rs`.
 
