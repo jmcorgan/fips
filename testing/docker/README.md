@@ -15,7 +15,10 @@ Dockerfiles, the entrypoint and the resolver file.
   dnsmasq to forward `.fips` to the daemon on `[::1]:5354` and everything
   else to Docker's resolver, with negative caching off; copies in the six
   binaries; makes `/run/fips` so the daemon's control socket is at
-  `/run/fips/control.sock`, the path the chaos simulator queries; and sets
+  `/run/fips/control.sock`, the path the chaos simulator queries; creates a
+  `fips` group with the fixed gid 900, so the daemon gives `/run/fips` and its
+  sockets to that group as a packaged install does (a host reading the socket
+  through a bind mount needs a group with the same gid); and sets
   `entrypoint.sh` as the entrypoint.
 - `Dockerfile.app`: the `fips-test-app` image, built from this same
   context. Network tools, sshd configured as above but not started, and
