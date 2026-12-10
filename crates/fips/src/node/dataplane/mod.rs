@@ -6,7 +6,9 @@
 //! K-bit cutover and address-roam writes (`encrypted`), and the per-peer
 //! connected-UDP fast-path socket activation (`connected_udp`). Each module
 //! contributes `impl Node` methods driven by the run loop, except `wait`, a
-//! spawned task that reports how long such a task waits for the loop's thread.
+//! spawned task that reports how long such a task waits for the loop's thread,
+//! and `listeners`, the guard in which the run loop holds the local sockets'
+//! accept loops and ends them when it returns.
 
 #[cfg(unix)]
 pub(crate) mod connected_udp;
@@ -14,6 +16,7 @@ mod dispatch;
 mod encrypted;
 mod establish;
 mod forwarding;
+mod listeners;
 mod rx_loop;
 pub(in crate::node) mod wait;
 

@@ -133,7 +133,8 @@ impl Responder {
 }
 
 /// Bind the adapter's status socket beside the control socket at `control`
-/// and answer on it until the runtime ends. Logs and returns when no path
+/// and answer on it until the task is aborted, which drops the listener and
+/// removes the socket file. Logs and returns when no path
 /// follows from `control` or the bind fails.
 pub(crate) async fn serve(control: String, responder: Responder) {
     let Some(path) = crate::config::ipv6tun_socket(Path::new(&control)) else {

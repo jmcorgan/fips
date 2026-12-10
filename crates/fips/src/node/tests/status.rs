@@ -3,9 +3,17 @@
 //! sockets each show their own adapter's TUN keys in the status a client
 //! composes; it is bound only while the control socket is; and the MTU a
 //! client shows follows the bound transports within the first tick. Also
-//! what the adapter publishes when its TUN fails to open, and that the
+//! what the adapter publishes when its TUN fails to open, that the
 //! control socket's `published_at_ms` advances while the receive loop runs
-//! and stops advancing when the loop stops, while the socket still answers.
+//! and stops advancing when the loop stops, while the socket still answers,
+//! and that a node's local sockets (these two and the native API's) go with
+//! its receive loop, so a node started next on the same runtime binds the
+//! same paths.
+//!
+//! Unix only: on Windows the control and status sockets are TCP ports on
+//! localhost, fixed by config, and there is no native API, so the restart is
+//! covered there only by the unit tests of `Listeners`
+//! (`../dataplane/tests/listeners.rs`).
 
 use super::*;
 use crate::config::{TransportInstances, UdpConfig, ipv6tun_socket};
@@ -117,15 +125,22 @@ async fn published_at_ms_stops_advancing_at_the_control_socket_once_the_receive_
     let control = dir.path().join("control.sock");
     let mut node = ticking_node(&control).await;
     // Run the loop until the socket is bound and a tick has published.
-    tokio::select! {
-        result = node.run_rx_loop() => panic!("the rx loop exited: {result:?}"),
-        _ = published_advances(&control) => {}
-    }
-    // The loop future is dropped and no longer polled, as a wedged loop is
-    // not, while the socket's own task keeps answering off-loop queries.
-    let a = ask(&control, "show_status").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let b = ask(&control, "show_status").await;
+    let (a, b) = {
+        let rx_loop = node.run_rx_loop();
+        tokio::pin!(rx_loop);
+        tokio::select! {
+            result = &mut rx_loop => panic!("the rx loop exited: {result:?}"),
+            _ = published_advances(&control) => {}
+        }
+        // The loop future is kept but no longer polled, as a wedged loop is
+        // not. Dropping it would end the sockets, so it lives to the end of
+        // this block, while the socket's own task keeps answering off-loop
+        // queries.
+        let a = ask(&control, "show_status").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let b = ask(&control, "show_status").await;
+        (a, b)
+    };
     let a = a.expect("the control socket answers after the loop stops");
     let b = b.expect("the control socket still answers five ticks later");
     assert!(published(&a).is_some());
@@ -169,6 +184,95 @@ async fn two_nodes_on_one_host_each_answer_for_their_own_tun_at_their_own_socket
     }
     node_a.stop().await.unwrap();
     node_b.stop().await.unwrap();
+}
+
+/// A node stopped and another started on the same runtime, as an app that
+/// embeds the node does: the first node's sockets go when its receive loop
+/// returns, and the second binds the same paths and answers for itself.
+#[tokio::test]
+async fn a_node_started_after_another_on_one_runtime_binds_the_same_sockets() {
+    let dir = tempfile::tempdir().unwrap();
+    let control = dir.path().join("control.sock");
+    let adapter = ipv6tun_socket(&control).unwrap();
+
+    let mut first = make_node_with(config_at(&control, 1400));
+    first.start().await.unwrap();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let serve = first.run_rx_loop_with_shutdown(async {
+        let _ = shutdown_rx.await;
+    });
+    let client = async {
+        until(&control, |d| d["effective_ipv6_mtu"] == 1400 - 77).await;
+        shutdown_tx.send(()).unwrap();
+    };
+    let (served, ()) = tokio::join!(serve, client);
+    served.unwrap();
+    assert!(!control.exists(), "the control socket goes with its node");
+    assert!(!adapter.exists(), "the adapter's socket goes with its node");
+    first.finish_shutdown().await;
+
+    let mut second = make_node_with(config_at(&control, 1300));
+    second.start().await.unwrap();
+    tokio::select! {
+        result = second.run_rx_loop() => panic!("the second rx loop exited: {result:?}"),
+        // The adapter's figure is the second node's, so its socket is too.
+        _ = until(&control, |d| d["effective_ipv6_mtu"] == 1300 - 77) => {}
+    }
+    second.stop().await.unwrap();
+}
+
+/// The native API socket goes with its node as well: its file is gone once
+/// the first receive loop returns, and the second node binds the same path.
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+#[tokio::test]
+async fn a_node_started_after_another_on_one_runtime_binds_the_same_native_api_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let native = dir.path().join("native.sock");
+    let config = || {
+        let mut config = config_at(&dir.path().join("control.sock"), 1400);
+        config.node.native_api.enabled = true;
+        config.node.native_api.socket_path = native.to_string_lossy().into_owned();
+        config
+    };
+    // Whether a listener answers at `native` yet, within ten seconds. Only a
+    // listener bound to the path itself can be reached through it, so once
+    // the first node's file is gone, an answer is the second node's.
+    let accepts = |path: &Path| {
+        let path = path.to_path_buf();
+        async move {
+            let poll = async {
+                while tokio::net::UnixStream::connect(&path).await.is_err() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), poll)
+                .await
+                .expect("nothing answered on the native API socket");
+        }
+    };
+
+    let mut first = make_node_with(config());
+    first.start().await.unwrap();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let serve = first.run_rx_loop_with_shutdown(async {
+        let _ = shutdown_rx.await;
+    });
+    let client = async {
+        accepts(&native).await;
+        shutdown_tx.send(()).unwrap();
+    };
+    let (served, ()) = tokio::join!(serve, client);
+    served.unwrap();
+    assert!(!native.exists(), "the native API socket goes with its node");
+    first.finish_shutdown().await;
+
+    let mut second = make_node_with(config());
+    second.start().await.unwrap();
+    tokio::select! {
+        result = second.run_rx_loop() => panic!("the second rx loop exited: {result:?}"),
+        _ = accepts(&native) => {}
+    }
+    second.stop().await.unwrap();
 }
 
 #[tokio::test]

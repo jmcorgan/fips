@@ -94,7 +94,7 @@ futures = "0.3"
 simple-dns = "0.11.2"
 # 0.20 picks up socket-pktinfo 0.4.1, the first release that builds on
 # FreeBSD (IP_RECVDSTADDR/IP_RECVIF instead of Linux-style IP_PKTINFO).
-mdns-sd = "0.20"
+mdns-sd = "0.22"
 # Interface addresses with their prefix lengths, on Linux, macOS, FreeBSD and
 # Windows. `link-local` keeps 169.254.0.0/16 and fe80::/10 addresses in the
 # read; without it a link-local LAN peer would be judged off-link.
