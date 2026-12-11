@@ -95,7 +95,12 @@ fn with_every_ephemeral_port_but_one_held_an_ephemeral_request_gets_that_one_and
     // past a port in the middle.
     const FREE: u16 = PORT_EPHEMERAL_MIN;
     const ROUNDS: usize = 64;
-    let mut registry = Registry::new(limits());
+    // Listeners count against the flow ceiling, so it is raised past the
+    // whole range: the ceiling is not what this test is about.
+    let mut registry = Registry::new(Limits {
+        max_flows: usize::MAX,
+        ..limits()
+    });
     let (tx, _rx) = arrivals();
     for port in PORT_EPHEMERAL_MIN..=u16::MAX {
         if port != FREE {

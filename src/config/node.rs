@@ -1049,6 +1049,10 @@ pub struct NativeApiConfig {
 
     /// Flows this node holds at once (`node.native_api.max_flows`).
     ///
+    /// Listeners count as well when a client binds or connects, so one client
+    /// cannot bind listeners without bound; an arriving flow is checked
+    /// against the flows alone.
+    ///
     /// One peer's inbound flows, pending and accepted, may hold no more than a
     /// quarter of these (`native::registry::PEER_SHARE`).
     ///

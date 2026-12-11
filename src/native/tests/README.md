@@ -17,6 +17,13 @@ Unit tests for the modules in `src/native/`, kept out of the source files.
   peer's inbound flows, pending and accepted, are held to a quarter of
   `max_flows`; flows this node opened to that peer do not count, and a refusal
   names the share rather than the node ceiling.
+- `registry_cap.rs`: listeners counted against `max_flows`, declared from
+  `registry.rs` as `#[cfg(test)] #[path = "tests/registry_cap.rs"] mod
+  cap_tests;`. Listeners and flows together fill the ceiling, and the next
+  `listen` or `connect` is refused with `TooManyFlows`, whose errno is
+  `EMFILE`. A released listener gives its slot back, a taken port is still
+  refused as taken below the ceiling, and an arrival is not refused for the
+  listeners a client holds, since arrivals are counted against flows alone.
 - `flows.rs`: the same bound end to end, declared from `mod.rs` as
   `mod flow_tests` under the inline suite's platform gate (Linux, FreeBSD,
   macOS). It drives the real request path with the debug `arrive` command
@@ -35,6 +42,16 @@ Unit tests for the modules in `src/native/`, kept out of the source files.
   runs the real serving loop (`serve_socket`, `call`, `send_line`, also
   `pub(super)` in the inline harness) and checks the connection still answers
   after a refusal.
+
+- `setup.rs`: the bounds on setup connections, declared from `mod.rs` as
+  `mod setup_tests` under the same platform gate. One test binds the real
+  socket and runs the real `accept_loop` with its bound lowered to two
+  (`NativeApi::bounded`, test-only): a third connection's command gets no
+  reply while both slots are held, and is answered once one closes. The others
+  run the serving loop through `serve_socket` on a paused clock: a connection
+  that sends nothing, or a command with no newline, is closed at
+  `IDLE_TIMEOUT` with `TimedOut`, and one that sends a command within each
+  timeout stays open past several of them.
 
 Tests that drive the serving loop over a socket must write commands with
 `send_line`, never a blocking `write_all`. The serving task runs on the test's

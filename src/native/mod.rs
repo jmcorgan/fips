@@ -105,7 +105,7 @@ mod unix_impl {
     use std::sync::{Arc, Mutex};
     use tokio::io::BufReader;
     use tokio::net::{UnixListener, UnixStream};
-    use tokio::sync::{mpsc, oneshot};
+    use tokio::sync::{Semaphore, mpsc, oneshot};
     use tracing::{debug, info, warn};
 
     /// Largest command line a client may send, in bytes.
@@ -143,6 +143,27 @@ mod unix_impl {
     /// which is the worse failure, so the node-wide ceiling is what bounds it.
     const ARRIVAL_ALLOWANCE: usize = 4096;
 
+    /// Setup connections served at once.
+    ///
+    /// Each one holds a daemon descriptor, and the copy of its last reply's
+    /// descriptor, for as long as its client keeps it open, so without a bound
+    /// one client could open connections until the daemon had no descriptor
+    /// left for its transports and peers. The shipped client opens one per
+    /// setup call and closes it on the reply, so a program would need this
+    /// many setup calls in flight at once to meet the bound. A connection past
+    /// it is not refused: it waits in the socket's listen backlog until one
+    /// closes.
+    pub(super) const MAX_CONNECTIONS: usize = 64;
+
+    /// How long a setup connection may wait to deliver its next command.
+    ///
+    /// A connection that sends no complete command for this long is closed,
+    /// so one that is held open and idle gives its slot under
+    /// [`MAX_CONNECTIONS`] back. The bound runs from the end of the last reply
+    /// (or the accept) to the newline of the next command, so a command
+    /// trickled in a byte at a time is held to it as well.
+    pub(super) const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
     /// The native API listener.
     ///
     /// Binding is separate from serving so the caller can bind synchronously
@@ -156,6 +177,8 @@ mod unix_impl {
         flows: Arc<Flows>,
         /// Whether this node answers the debug commands at all.
         debug: bool,
+        /// One permit per setup connection being served.
+        slots: Arc<Semaphore>,
     }
 
     impl NativeApi {
@@ -180,6 +203,7 @@ mod unix_impl {
                 },
                 flows: Arc::new(Flows::new()),
                 debug: config.debug_commands,
+                slots: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             })
         }
 
@@ -188,6 +212,11 @@ mod unix_impl {
         /// Each connection is served by its own task and ends with its last
         /// command. `npub` is this node's own address, reported in every setup
         /// reply so a client can answer `getsockname` without asking again.
+        ///
+        /// At most `MAX_CONNECTIONS` (64) are served at once. The permit is
+        /// taken before the accept, so a connection over the bound stays in
+        /// the socket's backlog and costs the daemon no descriptor until a
+        /// slot frees.
         pub async fn accept_loop(
             self,
             node: mpsc::Sender<NativeMessage>,
@@ -196,13 +225,13 @@ mod unix_impl {
         ) {
             let npub: Arc<str> = Arc::from(npub);
             loop {
-                let (stream, _addr) = match self.listener.accept().await {
-                    Ok(conn) => conn,
-                    Err(error) => {
-                        warn!(error = %error, "Native API accept failed");
-                        continue;
-                    }
+                let Ok(permit) = Arc::clone(&self.slots).acquire_owned().await else {
+                    // Never closed, so this does not happen; stop rather than
+                    // serve without the bound.
+                    return;
                 };
+                let (stream, _addr) =
+                    crate::utils::accept::next("Native API", || self.listener.accept()).await;
 
                 let node = node.clone();
                 let outbound = outbound.clone();
@@ -211,6 +240,7 @@ mod unix_impl {
                 let npub = Arc::clone(&npub);
                 let debug = self.debug;
                 tokio::spawn(async move {
+                    let _permit = permit;
                     if let Err(error) =
                         serve(stream, node, outbound, flows, limits, npub, debug).await
                     {
@@ -804,6 +834,16 @@ mod unix_impl {
     }
 
     #[cfg(test)]
+    impl NativeApi {
+        /// The same listener serving at most `slots` connections at once, so a
+        /// test can reach the bound without opening [`MAX_CONNECTIONS`] of them.
+        pub(super) fn bounded(mut self, slots: usize) -> Self {
+            self.slots = Arc::new(Semaphore::new(slots));
+            self
+        }
+    }
+
+    #[cfg(test)]
     impl Connection {
         /// Another connection to the same node, sharing its flow table, as a
         /// second client of one daemon has.
@@ -1390,17 +1430,28 @@ mod unix_impl {
         /// until the client's next command arrives or the connection ends.
         /// Until the client reads the reply, the message carrying the
         /// descriptor can be its only reference, and xnu's collector flushes a
-        /// socket in that state, as it does an unread arrival's. A client that
-        /// sends another command has read the reply first, unless it pipelined,
-        /// which the shipped client never does. Once the copy is gone the
-        /// client holds the only reference, so its close tears the flow or the
-        /// listener down; until then a close it makes waits for the copy.
+        /// socket in that state, as it does an unread arrival's. Once the copy
+        /// is gone the client holds the only reference, so its close tears the
+        /// flow or the listener down; until then a close it makes waits for
+        /// the copy.
+        ///
+        /// The hold assumes a client that sends another command has read the
+        /// reply first. One that pipelined has not, and on macOS can lose any
+        /// descriptor but the last of its burst. That is documented as a limit
+        /// of the protocol rather than guarded against here: keeping every
+        /// copy until end of file would leave each flow a long-lived
+        /// connection opened counted against `max_flows` until that
+        /// connection closed, even after the client had closed the flow. The
+        /// shipped client sends one command per connection and never meets it.
+        ///
+        /// A connection that sends no complete command within
+        /// [`IDLE_TIMEOUT`] is closed, which also ends the hold.
         pub(super) async fn run(mut self, stream: UnixStream) -> Result<(), std::io::Error> {
             let mut reader = BufReader::new(stream);
             let mut line = Vec::new();
             let mut kept: Option<OwnedFd> = None;
 
-            while read_command(&mut reader, &mut line).await? {
+            while next_command(&mut reader, &mut line).await? {
                 drop(kept.take());
                 let (response, fd) = self.answer(&line).await;
                 let mut json = serde_json::to_vec(&response)?;
@@ -1413,6 +1464,22 @@ mod unix_impl {
             // with this frame, and with it the last copy the daemon holds.
             Ok(())
         }
+    }
+
+    /// Read the next command as [`read_command`] does, ending the connection
+    /// with `TimedOut` when it does not arrive within [`IDLE_TIMEOUT`].
+    async fn next_command(
+        reader: &mut BufReader<UnixStream>,
+        line: &mut Vec<u8>,
+    ) -> Result<bool, std::io::Error> {
+        tokio::time::timeout(IDLE_TIMEOUT, read_command(reader, line))
+            .await
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "native API connection sent no command in time",
+                )
+            })?
     }
 
     /// Read one newline-terminated command into `line`, refusing an oversized
@@ -1822,9 +1889,10 @@ mod tests {
 
         // The node's flow ceiling, which is the one row a registry refusal
         // other than a taken port produces. The descriptors are kept so the
-        // flows stay open while the ceiling is tested.
+        // flows stay open while the ceiling is tested. The listener on 4242
+        // holds one of the slots.
         let mut open_flows = Vec::new();
-        for index in 0..limits().max_flows {
+        for index in 0..limits().max_flows - 1 {
             let (value, client) = open(
                 &mut connection,
                 &format!(
@@ -2911,3 +2979,10 @@ mod flow_tests;
 ))]
 #[path = "tests/replies.rs"]
 mod reply_tests;
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "freebsd", target_os = "macos")
+))]
+#[path = "tests/setup.rs"]
+mod setup_tests;
