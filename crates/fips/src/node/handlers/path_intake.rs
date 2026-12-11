@@ -288,6 +288,24 @@ impl Listings {
         self.peers.remove(peer);
     }
 
+    /// Drop (`transport`, `addr`) from every feed's listing for `peer`, as
+    /// the link under the pair has closed and the path machine forgets the
+    /// pair with it (`Gone`). Gives no inputs: the core has nothing listed
+    /// to unlist. The next report of the pair, a cable plugged in again at
+    /// the same address, is then a `Candidate` and not a repeat.
+    pub(in crate::node) fn drop_pair(
+        &mut self,
+        peer: &NodeAddr,
+        transport: TransportId,
+        addr: &TransportAddr,
+    ) {
+        if let Some(listing) = self.peers.get_mut(peer) {
+            for list in listing.iter_mut() {
+                list.retain(|l| !(l.transport == transport && l.addr == *addr));
+            }
+        }
+    }
+
     /// The pairs `feed` lists for `peer`, for tests.
     #[cfg(test)]
     pub(in crate::node) fn listed(

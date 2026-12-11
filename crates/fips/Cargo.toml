@@ -63,6 +63,12 @@ explorers = []
 # `node_fault!` site is the literal `false`. A build with it logs
 # `Test hooks compiled in` when the node starts.
 test-hooks = ["fips-core/test-hooks"]
+# USB host role for the USB transport (`transports.usb.host`): switch phones
+# into Android Open Accessory mode and link with them, over `nusb`. Off by
+# default; a build that only ever is the accessory (an app on a phone that is
+# never USB host) does not need it. Does something only on Linux, macOS and
+# Android; elsewhere it enables nothing.
+usb-host = ["dep:nusb"]
 
 [dependencies]
 ratatui = "0.30"
@@ -110,6 +116,12 @@ fips-core = { workspace = true, features = ["ring"] }
 [target.'cfg(unix)'.dependencies]
 tun = { version = "0.8.7", features = ["async"] }
 libc = "0.2"
+
+# The USB host role (feature `usb-host`). nusb has backends for Linux,
+# macOS, Android and Windows only, and the host role runs on the first three,
+# so the feature pulls it in nowhere else (on FreeBSD it would not build).
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
+nusb = { version = "0.2", optional = true, features = ["tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rtnetlink = "0.21.0"

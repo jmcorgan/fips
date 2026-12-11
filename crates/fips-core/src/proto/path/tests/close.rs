@@ -140,3 +140,29 @@ fn no_close_is_sent_for_a_path_whose_peer_id_is_unknown() {
     );
     assert_eq!(n.b.paths().len(), 1);
 }
+
+/// A pair its transport reports ended (a pulled cable, with the
+/// transport still up) gets a close naming the peer's identifier for its
+/// path, on another Live path; the transport's other paths stay and get
+/// none.
+/// Mutation: send no close for a gone pair.
+#[test]
+fn a_gone_pair_sends_a_close_for_its_path_alone_on_another_live_path() {
+    let mut n = Node::capable(97);
+    live_path(&mut n, t(2), addr(2), 0xB);
+    n.probe(t(2), addr(5), probe_from(0xE, 1, 27));
+    let gone_pair = Input::Gone {
+        transport: t(2),
+        addr: addr(2),
+    };
+    let out = step(&mut n, 10, gone_pair);
+    assert_eq!(
+        sent_closes(&out),
+        [(p(), naming(0xB, PathCloseReason::InterfaceGone))]
+    );
+    assert_eq!(n.b.paths().find(t(2), &addr(2)), None);
+    assert!(
+        n.b.paths().find(t(2), &addr(5)).is_some(),
+        "the other path on the transport stays"
+    );
+}
