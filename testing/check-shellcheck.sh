@@ -4,6 +4,8 @@
 # .github/scripts/install-nak.sh, which the OpenWrt Package workflow runs to
 # fetch its publishing tool, over that workflow's Blossom upload helper and
 # its test (.github/scripts/blossom-upload.sh, test-blossom-upload.sh), over
+# the Ubuntu archive helper every host apt step runs, with its test
+# (ensure-ubuntu-archive.sh, test-ensure-ubuntu-archive.sh, beside it), over
 # the cross-target compile check that ci-local.sh runs (testing/cross-check/),
 # over the crate publication check that crate.yml runs
 # (testing/check-crate.sh), over the FreeBSD package's upgrade test
@@ -40,7 +42,8 @@
 #   * packaging/freebsd/test-upgrade.sh as POSIX sh with the same
 #     exclusions; it runs under FreeBSD's sh, which supports `local` too.
 #   * install-nak.sh, blossom-upload.sh, test-blossom-upload.sh,
-#     keep-pinned-toolchain.sh, the three
+#     keep-pinned-toolchain.sh, ensure-ubuntu-archive.sh,
+#     test-ensure-ubuntu-archive.sh, the three
 #     testing/cross-check/ scripts, testing/check-crate.sh,
 #     testing/root-tests.sh, testing/install-shellcheck.sh,
 #     testing/check-nft-syntax.sh, testing/check-package-versions.sh,
@@ -102,6 +105,8 @@ BASH_TARGETS=(
     ".github/scripts/blossom-upload.sh"
     ".github/scripts/test-blossom-upload.sh"
     ".github/scripts/keep-pinned-toolchain.sh"
+    ".github/scripts/ensure-ubuntu-archive.sh"
+    ".github/scripts/test-ensure-ubuntu-archive.sh"
     "testing/cross-check/check.sh"
     "testing/check-crate.sh"
     "testing/root-tests.sh"

@@ -187,6 +187,14 @@ jobs:
       # ci-local.sh's run_fwtable by hand.
       - name: Check the firewall suite's table check against its cases
         run: bash testing/firewall/table-check-test.sh
+      # The apt helper every host install step runs, against intact and
+      # stripped Ubuntu 24.04 and 26.04 images in containers, so a broken
+      # runner image does not affect it. It needs the Ubuntu archive and the
+      # registry, so it stays last: a network failure here (exit 2) leaves
+      # every guard above already run. GitHub-only; local CI runs no host apt
+      # step.
+      - name: Check the Ubuntu archive helper on a stripped image
+        run: bash .github/scripts/test-ensure-ubuntu-archive.sh
 
   fmt:
     name: Format check
@@ -206,7 +214,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           components: clippy
@@ -308,7 +316,7 @@ jobs:
 
       - name: Install system dependencies (Linux only)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
 
       - name: Validate fips.nft syntax (Linux only)
         if: runner.os == 'Linux'
@@ -400,7 +408,7 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
@@ -514,7 +522,7 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
