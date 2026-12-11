@@ -584,7 +584,7 @@ async fn a_ble_channel_claiming_a_peers_key_does_not_stop_that_peer_linking() {
     assert_eq!(
         verified_at(&nodes[0], &dialled).await,
         Some(true),
-        "the initiator's link is verified at its promotion"
+        "the initiator's link is verified"
     );
     cleanup_nodes(&mut nodes).await;
 }
@@ -1000,6 +1000,63 @@ async fn a_restart_over_the_same_ble_link_is_verified_by_the_initiators_first_fr
         verified_at(&nodes[1], &link).await,
         Some(true),
         "the initiator's first frame verifies the link"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// The next packet node `i` receives, waiting up to a second for the BLE
+/// stream and the receive bridge to deliver it.
+async fn next_packet(nodes: &mut [TestNode], i: usize) -> ReceivedPacket {
+    tokio::time::timeout(Duration::from_secs(1), nodes[i].packet_rx.recv())
+        .await
+        .expect("a packet arrives within a second")
+        .expect("the receive channel stays open")
+}
+
+/// The initiator's promotion verifies its link by itself. Stepped by hand so
+/// that node 0 processes the msg2 and nothing after it: the responder's first
+/// authenticated frame would mark the same link moments later and hide a
+/// missing mark.
+#[tokio::test]
+async fn the_initiators_link_is_verified_at_its_promotion_before_any_responder_frame() {
+    use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1, PHASE_MSG2};
+    let mut nodes = vec![
+        make_test_node_ble_identified(1).await,
+        make_test_node_ble_identified(2).await,
+    ];
+    larger_second(&mut nodes);
+    let _bank = link_genuinely(&nodes).await;
+    let dialled = nodes[1].addr.clone();
+
+    initiate_handshake(&mut nodes, 0, 1).await;
+    let msg1 = next_packet(&mut nodes, 1).await;
+    assert_eq!(
+        CommonPrefix::parse(&msg1.data).map(|p| p.phase),
+        Some(PHASE_MSG1)
+    );
+    nodes[1].node.handle_msg1(msg1).await;
+
+    let msg2 = next_packet(&mut nodes, 0).await;
+    assert_eq!(
+        CommonPrefix::parse(&msg2.data).map(|p| p.phase),
+        Some(PHASE_MSG2)
+    );
+    assert_eq!(
+        verified_at(&nodes[0], &dialled).await,
+        Some(false),
+        "nothing has verified the link before the msg2"
+    );
+    nodes[0].node.handle_msg2(msg2).await;
+
+    let addr_1 = *nodes[1].node.node_addr();
+    assert!(
+        nodes[0].node.get_peer(&addr_1).is_some(),
+        "node 0 promoted node 1 on its msg2"
+    );
+    assert_eq!(
+        verified_at(&nodes[0], &dialled).await,
+        Some(true),
+        "the initiator's promotion verified its link"
     );
     cleanup_nodes(&mut nodes).await;
 }

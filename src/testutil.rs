@@ -385,6 +385,98 @@ pub(crate) fn closed_tcp_port() -> std::net::SocketAddr {
         .expect("an IP address")
 }
 
+/// DNS messages written byte by byte, for the screening tests of the `.fips`
+/// responder, the gateway resolver and the shared message checks.
+///
+/// They build the bytes without the message code under test, so a test can
+/// send a message that code would refuse to build, and one set serves all
+/// three modules instead of a copy in each.
+pub(crate) mod dns {
+    /// Record type AAAA.
+    const TYPE_AAAA: u16 = 28;
+    /// Class IN.
+    const CLASS_IN: u16 = 1;
+
+    /// `name` in wire form, with a label per dot-separated part.
+    pub(crate) fn wire_name(name: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        for label in name.split('.').filter(|l| !l.is_empty()) {
+            out.push(label.len() as u8);
+            out.extend_from_slice(label.as_bytes());
+        }
+        out.push(0);
+        out
+    }
+
+    /// A message: header with `id`, `flags` and the four counts, then `body`.
+    pub(crate) fn message(id: u16, flags: u16, counts: [u16; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&id.to_be_bytes());
+        out.extend_from_slice(&flags.to_be_bytes());
+        for count in counts {
+            out.extend_from_slice(&count.to_be_bytes());
+        }
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// A question section entry for the wire name `name`.
+    pub(crate) fn question(name: &[u8], qtype: u16, qclass: u16) -> Vec<u8> {
+        let mut out = name.to_vec();
+        out.extend_from_slice(&qtype.to_be_bytes());
+        out.extend_from_slice(&qclass.to_be_bytes());
+        out
+    }
+
+    /// A one-question message asking for `name`, with no records.
+    pub(crate) fn query(id: u16, flags: u16, name: &str, qtype: u16, qclass: u16) -> Vec<u8> {
+        message(
+            id,
+            flags,
+            [1, 0, 0, 0],
+            &question(&wire_name(name), qtype, qclass),
+        )
+    }
+
+    /// A plain AAAA query for `name`, class IN, no flags.
+    pub(crate) fn aaaa_query(id: u16, name: &str) -> Vec<u8> {
+        query(id, 0, name, TYPE_AAAA, CLASS_IN)
+    }
+
+    /// An AAAA IN query for `name` carrying one EDNS OPT record whose
+    /// padding option makes the datagram exactly `total` bytes long.
+    pub(crate) fn padded_query(id: u16, name: &str, total: usize) -> Vec<u8> {
+        let mut body = question(&wire_name(name), TYPE_AAAA, CLASS_IN);
+        // The header, the question, the OPT record's fixed 11 bytes and the
+        // padding option's own 4.
+        let fixed = 12 + body.len() + 11 + 4;
+        let pad = total
+            .checked_sub(fixed)
+            .expect("total too small for the OPT");
+        body.push(0); // root owner
+        body.extend_from_slice(&41u16.to_be_bytes()); // OPT
+        body.extend_from_slice(&1232u16.to_be_bytes()); // UDP payload size
+        body.extend_from_slice(&0u32.to_be_bytes()); // extended rcode and flags
+        body.extend_from_slice(&((4 + pad) as u16).to_be_bytes());
+        body.extend_from_slice(&12u16.to_be_bytes()); // padding option
+        body.extend_from_slice(&(pad as u16).to_be_bytes());
+        body.extend(std::iter::repeat_n(0u8, pad));
+        let out = message(id, 0, [1, 0, 0, 1], &body);
+        assert_eq!(out.len(), total);
+        out
+    }
+
+    /// The big-endian `u16` at `offset`.
+    pub(crate) fn word(bytes: &[u8], offset: usize) -> u16 {
+        u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
+    }
+
+    /// The rcode in a reply's header.
+    pub(crate) fn rcode(reply: &[u8]) -> u16 {
+        word(reply, 2) & 0x000F
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

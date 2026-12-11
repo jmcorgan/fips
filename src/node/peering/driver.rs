@@ -4,7 +4,7 @@
 //! [`super::reconcile::PeeringReconciler`]: they snapshot the live dataplane
 //! maps into the reconciler's plain-data inputs, invoke the pure core, and
 //! perform the dial / advert-refetch I/O each [`PeeringAction`] names. They also
-//! host the two gate-guarded reflex wrappers every peer-loss call site routes
+//! host the three gate-guarded reflex wrappers every peer-loss call site routes
 //! through, so drain suppression and the connected-guard live in one place.
 //!
 //! The `Policy` / `Observed` / `Budget` builders these methods consume live in
@@ -26,7 +26,7 @@ use super::reconcile::{DiscoveryPools, Gate, PeeringAction};
 impl Node {
     /// Reflex: a dial toward a peer failed and left nothing of itself
     /// registered: its leg or pending connect was already removed, or the
-    /// dial started none (replaces the old `Node::schedule_retry` call sites).
+    /// dial started none.
     ///
     /// See [`Self::note_dial_failure`] for what is counted.
     pub(in crate::node) fn note_handshake_timeout(&mut self, node_addr: NodeAddr, now_ms: u64) {
@@ -49,18 +49,18 @@ impl Node {
     /// Feed one failed dial round of `node_addr` to the reconciler's
     /// `on_handshake_timeout` reflex.
     ///
-    /// A dial round dials all of a peer's addresses together, and each leg
-    /// that fails reports here, so a failure is counted only when it ends the
-    /// round: when no other outbound leg or pending connect toward the peer is
-    /// still in flight. `ending` is the failed leg's own link while it is still
-    /// registered, so it does not hold its own round open. The retry count and
-    /// backoff therefore advance once per round, however many addresses the
-    /// peer has.
+    /// A dial round dials up to `MAX_PARALLEL_PATH_CANDIDATES_PER_PEER` (4)
+    /// of a peer's addresses together, and each leg that fails reports here,
+    /// so a failure is counted only when it ends the round: when no other
+    /// outbound leg or pending connect toward the peer is still in flight.
+    /// `ending` is the failed leg's own link while it is still registered, so
+    /// it does not hold its own round open. The retry count and backoff
+    /// therefore advance once per round, however many addresses the peer has.
     ///
-    /// Replicates `schedule_retry`'s connected-guard — the pure core cannot
-    /// observe the peers map, so the driver drops the event when the peer is
-    /// already connected — then feeds the gate-guarded reconciler reflex with
-    /// the gate derived from the live published state.
+    /// The pure core cannot observe the peers map, so the driver drops the
+    /// event here when the peer is already connected, then feeds the
+    /// gate-guarded reconciler reflex with the gate derived from the live
+    /// published state.
     fn note_dial_failure(&mut self, node_addr: NodeAddr, ending: Option<LinkId>, now_ms: u64) {
         if self.peers.contains_key(&node_addr) {
             return;
@@ -94,13 +94,11 @@ impl Node {
             })
     }
 
-    /// Reflex: a link went dead / a peer was lost (replaces the old
-    /// `Node::schedule_reconnect` call sites).
+    /// Reflex: a link went dead / a peer was lost.
     ///
     /// No connected-guard — the peer is already gone by the time a link-dead /
-    /// disconnect event fires (`schedule_reconnect` had none). The gate is
-    /// derived from the live published state so a drain self-suppresses the
-    /// reconnect.
+    /// disconnect event fires. The gate is derived from the live published
+    /// state so a drain self-suppresses the reconnect.
     pub(in crate::node) fn note_link_dead(&mut self, node_addr: NodeAddr, now_ms: u64) {
         let policy =
             self.build_peering_policy(self.config().auto_connect_peers().cloned().collect());

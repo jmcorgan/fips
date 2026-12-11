@@ -847,14 +847,19 @@ impl PeeringReconciler {
             .min(budget.per_peer_cap.saturating_sub(in_flight))
     }
 
-    /// Reflex: an outbound handshake timed out (== `Node::schedule_retry`,
-    /// retry.rs:58). Byte-identical retry_count/backoff math. No-op when the gate
-    /// is `Suspended` (drain trap).
+    /// Reflex: an outbound handshake timed out. A peer with a retry entry has
+    /// its `retry_count` bumped and its next attempt scheduled after the
+    /// backoff; an entry that is not a reconnect is dropped once the count
+    /// passes `retry_max_retries`. The first failure of an auto-connect peer
+    /// starts an entry at a count of 1, a reconnect entry when the peer keeps
+    /// `auto_reconnect`. No-op when the gate is `Suspended` (drain trap) or
+    /// `retry_max_retries` is 0.
     ///
-    /// NOTE: today's `schedule_retry` also returns early if the peer is already
-    /// connected (`self.peers.contains_key`). The reflex takes no [`Observed`]
-    /// (the reflex signature is `(addr, now, policy, gate)`), so that
-    /// connected-guard is the driver's responsibility at the call site.
+    /// The reflex takes no [`Observed`] (its signature is
+    /// `(addr, now, policy, gate)`), so it cannot see whether the peer is
+    /// already connected. The driver drops the event for a connected peer
+    /// before it calls the reflex, in `Node::note_dial_failure`, which both
+    /// `Node::note_handshake_timeout` and `Node::note_leg_timeout` go through.
     ///
     /// Each call counts one failed dial round. The driver calls it once per
     /// round, when the last leg toward the peer has failed, not once per leg.
@@ -918,10 +923,12 @@ impl PeeringReconciler {
         }]
     }
 
-    /// Reflex: a link went dead (== `Node::schedule_reconnect`, retry.rs:134).
-    /// Byte-identical retry_count/backoff math, including preserving accumulated
-    /// backoff across repeated link-dead events. No-op when the gate is
-    /// `Suspended` (drain trap).
+    /// Reflex: a link went dead. For an auto-connect peer with
+    /// `auto_reconnect` set, an existing retry entry is marked a reconnect and
+    /// has its `retry_count` bumped, so backoff accumulated across repeated
+    /// link-dead events is kept; otherwise a reconnect entry starts at a count
+    /// of 0. Either way the next attempt is scheduled after the backoff. No-op
+    /// when the gate is `Suspended` (drain trap).
     pub(crate) fn on_link_dead(
         &mut self,
         addr: NodeAddr,
@@ -1454,7 +1461,7 @@ mod tests {
         assert_eq!(r.retry_pending_len(), 0, "expired entry is dropped");
     }
 
-    // ---- Reflex: max-retries exhaustion (schedule_retry parity) ------------
+    // ---- Reflex: max-retries exhaustion -------------------------------------
 
     #[test]
     fn handshake_timeout_gives_up_after_max_retries() {

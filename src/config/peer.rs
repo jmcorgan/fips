@@ -219,8 +219,8 @@ pub struct PeerConfig {
     /// followed by redials, without backoff, until the peer connects. When
     /// false, a peer that never connects is given up after the start-up dial
     /// and `node.retry.max_retries` retry rounds, and a peer removed on a
-    /// liveness timeout is not redialed. A round dials all of the peer's
-    /// addresses and counts once, however many it has.
+    /// liveness timeout is not redialed. A round dials up to four of the
+    /// peer's addresses at once and counts once, however many it has.
     #[serde(default = "default_auto_reconnect")]
     pub auto_reconnect: bool,
 

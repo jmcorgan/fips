@@ -514,20 +514,10 @@ fn word(bytes: &[u8], offset: usize) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::dns::{message, query as datagram, question, wire_name};
 
     /// An ordinary source port, as a resolver would send from.
     const PORT: u16 = 53000;
-
-    /// `name` in wire form, with a label per dot-separated part.
-    fn wire_name(name: &str) -> Vec<u8> {
-        let mut out = Vec::new();
-        for label in name.split('.').filter(|l| !l.is_empty()) {
-            out.push(label.len() as u8);
-            out.extend_from_slice(label.as_bytes());
-        }
-        out.push(0);
-        out
-    }
 
     /// A wire name of labels of the given lengths, every label byte `a`.
     fn labelled(lens: &[usize]) -> Vec<u8> {
@@ -540,39 +530,9 @@ mod tests {
         out
     }
 
-    /// A message with this header and `body` after it.
-    fn message(id: u16, flags: u16, counts: [u16; 4], body: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&id.to_be_bytes());
-        out.extend_from_slice(&flags.to_be_bytes());
-        for count in counts {
-            out.extend_from_slice(&count.to_be_bytes());
-        }
-        out.extend_from_slice(body);
-        out
-    }
-
-    /// A question section entry for the wire name `name`.
-    fn question(name: &[u8], qtype: u16, qclass: u16) -> Vec<u8> {
-        let mut out = name.to_vec();
-        out.extend_from_slice(&qtype.to_be_bytes());
-        out.extend_from_slice(&qclass.to_be_bytes());
-        out
-    }
-
-    /// A one-question message asking for `name`.
-    fn datagram(id: u16, flags: u16, name: &str, qtype: u16, qclass: u16) -> Vec<u8> {
-        message(
-            id,
-            flags,
-            [1, 0, 0, 0],
-            &question(&wire_name(name), qtype, qclass),
-        )
-    }
-
     /// A plain AAAA query for `name`, class IN, no flags.
     fn aaaa_query(name: &str) -> Vec<u8> {
-        datagram(0x1234, 0, name, TYPE_AAAA, CLASS_IN)
+        crate::testutil::dns::aaaa_query(0x1234, name)
     }
 
     /// One OPT record with `pad` bytes of padding.
