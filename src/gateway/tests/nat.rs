@@ -9,7 +9,6 @@
 //! each to the listing recorded beside it.
 
 use super::*;
-use rustables::expr::ExpressionVariant;
 use std::net::SocketAddrV6;
 
 /// A manager whose TUN is named `tun`, holding one mapping and one port
@@ -39,20 +38,14 @@ fn rules_naming(mgr: &NatManager, name: &str) -> usize {
     let mut bytes = name.as_bytes().to_vec();
     bytes.push(0);
     let matches = [
-        ExpressionVariant::Cmp(Cmp::new(CmpOp::Eq, bytes.clone())),
-        ExpressionVariant::Cmp(Cmp::new(CmpOp::Neq, bytes)),
+        Expr::cmp(Operator::Equal, bytes.clone()),
+        Expr::cmp(Operator::NotEqual, bytes),
     ];
     mgr.rebuild_batches()
         .into_iter()
         .flatten()
         .filter_map(|op| mgr.rule_for(op).expect("the rule builds"))
-        .filter(|rule| {
-            rule.get_expressions().is_some_and(|list| {
-                list.iter()
-                    .filter_map(|e| e.get_data())
-                    .any(|e| matches.contains(e))
-            })
-        })
+        .filter(|rule| rule.exprs.iter().any(|e| matches.contains(e)))
         .count()
 }
 
@@ -531,6 +524,181 @@ fn encoded_batches_match_the_recorded_bytes() {
     );
 }
 
+/// An expression's kind with the variant that changes its encoding: the
+/// meta key, compare operator, payload field, verdict, data register, NAT
+/// type with whether it rewrites a port, and reject type and code.
+fn expr_variant(expr: &Expr) -> String {
+    match expr {
+        Expr::Meta(key) => format!("meta {key:?}"),
+        Expr::Cmp(op, _) => format!("cmp {op:?}"),
+        Expr::Payload(field) => format!("payload {field:?}"),
+        Expr::Bitwise { .. } => "bitwise".to_string(),
+        Expr::Lookup { .. } => "lookup".to_string(),
+        Expr::Verdict(verdict) => format!("verdict {verdict:?}"),
+        Expr::Data { reg, .. } => format!("data {reg:?}"),
+        Expr::Nat { kind, port, .. } => format!("nat {kind:?} port {}", port.is_some()),
+        Expr::Masquerade => "masquerade".to_string(),
+        Expr::Counter => "counter".to_string(),
+        Expr::CtState => "ct state".to_string(),
+        Expr::Reject { kind, code } => format!("reject {kind:?} {code:?}"),
+    }
+}
+
+/// The recorded rebuilds between them use every expression the NAT table
+/// builds, in every variant it builds, so the byte comparison covers the
+/// whole encoder and not only the expressions one case happens to hold.
+#[test]
+fn the_recorded_cases_use_every_expression_kind() {
+    let expected: std::collections::BTreeSet<String> = [
+        "meta Nfproto",
+        "meta Iifname",
+        "meta Oifname",
+        "meta L4Proto",
+        "cmp Equal",
+        "cmp NotEqual",
+        "payload Ip6Saddr",
+        "payload Ip6Daddr",
+        "payload Icmp6Type",
+        "payload TcpDport",
+        "payload UdpDport",
+        "bitwise",
+        "lookup",
+        "verdict Accept",
+        "verdict Drop",
+        "data Reg1",
+        "data Reg2",
+        "nat Snat port false",
+        "nat Dnat port false",
+        "nat Dnat port true",
+        "masquerade",
+        "counter",
+        "ct state",
+        "reject IcmpxUnreach PortUnreach",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let mut used = std::collections::BTreeSet::new();
+    for case in golden_cases().into_iter().filter(|c| c.name != "cleanup") {
+        for op in &case.ops {
+            if let Some(rule) = case.mgr.rule_for(*op).expect("the rule builds") {
+                used.extend(rule.exprs.iter().map(expr_variant));
+            }
+        }
+    }
+    let missing: Vec<&String> = expected.difference(&used).collect();
+    assert!(
+        missing.is_empty(),
+        "no recorded case uses {missing:?}, so its encoding is unchecked"
+    );
+    let unlisted: Vec<&String> = used.difference(&expected).collect();
+    assert!(
+        unlisted.is_empty(),
+        "the rules build {unlisted:?}, which this list does not name"
+    );
+}
+
+/// The most distinct mesh addresses one element message of the mesh-source
+/// set carries: each element takes 28 bytes, and a message's elements go in
+/// one netlink attribute with a 16-bit length.
+const ELEMS_PER_MESSAGE: usize = 2340;
+
+/// The attributes of `buf` as (type, value), each value as long as its
+/// header says, walking to the end of `buf`.
+fn walk_attrs(buf: &[u8]) -> Vec<(u16, &[u8])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < buf.len() {
+        let len = usize::from(u16::from_ne_bytes([buf[at], buf[at + 1]]));
+        let kind = u16::from_ne_bytes([buf[at + 2], buf[at + 3]]) & libc::NLA_TYPE_MASK as u16;
+        assert!(
+            len >= 4 && at + len <= buf.len(),
+            "attribute at {at} runs off"
+        );
+        out.push((kind, &buf[at + 4..at + len]));
+        at += len.div_ceil(4) * 4;
+    }
+    out
+}
+
+/// The number of element messages in `batch` and the addresses they carry,
+/// in the order sent. Each message's element list must be its last
+/// attribute and reach the end of the message, so a list whose length
+/// wrapped fails here rather than reading as a shorter list.
+fn sent_mesh_sources(batch: &[u8]) -> (usize, Vec<Ipv6Addr>) {
+    const NEWSETELEM: u16 = (libc::NFNL_SUBSYS_NFTABLES as u16) << 8 | 12;
+    let mut messages = 0;
+    let mut sources = Vec::new();
+    for header in nl_headers(batch).expect("the batch parses") {
+        if header.kind != NEWSETELEM {
+            continue;
+        }
+        messages += 1;
+        // The nfgenmsg comes first, then the table, the set and the list.
+        let body = walk_attrs(&header.payload(batch)[4..]);
+        let kinds: Vec<u16> = body.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, [1, 2, 3], "element message {}", header.seq);
+        for (_, elem) in walk_attrs(body[2].1) {
+            let key = walk_attrs(elem);
+            let value = walk_attrs(key[0].1);
+            let octets: [u8; 16] = value[0].1.try_into().expect("a 16-byte key");
+            sources.push(Ipv6Addr::from(octets));
+        }
+    }
+    (messages, sources)
+}
+
+/// A rebuild with more distinct mesh addresses than one element message
+/// carries encodes, sending the mesh-source set's elements in as many
+/// messages as they need, every address once and in order, with the
+/// acknowledgement still asked only of the batch's last object. At the limit
+/// the list is one message, as it always was.
+///
+/// Before the gateway encoded its own batches, the element list's attribute
+/// length wrapped past this point, and the kernel accepted a batch whose
+/// mesh-source set was truncated or empty.
+#[test]
+fn a_rebuild_past_one_element_message_carries_every_mesh_address() {
+    for count in [2340u16, 2341, 4680, 5000] {
+        let mgr = golden_manager(count);
+        for ops in mgr.rebuild_batches() {
+            let batch = mgr
+                .encode_batch(&ops)
+                .unwrap_or_else(|e| panic!("{count} distinct mesh addresses: {e}"));
+            let (messages, sources) = sent_mesh_sources(&batch);
+            assert_eq!(
+                messages,
+                usize::from(count).div_ceil(ELEMS_PER_MESSAGE),
+                "{count} distinct mesh addresses: element messages"
+            );
+            let expected: Vec<Ipv6Addr> = (1..=count).map(golden_mesh).collect();
+            assert!(
+                sources == expected,
+                "{count} distinct mesh addresses: {} sent, not each once in order",
+                sources.len()
+            );
+            let headers = nl_headers(&batch).expect("the batch parses");
+            let acked: Vec<u32> = headers
+                .iter()
+                .filter(|h| h.flags & libc::NLM_F_ACK as u16 != 0)
+                .map(|h| h.seq)
+                .collect();
+            let last = headers[headers.len() - 2].seq;
+            assert_eq!(acked, [last], "{count}: acknowledgements asked");
+            check_admissible(batch.len()).expect("the batch is admissible");
+        }
+    }
+
+    // More mappings than one message carries, over fewer distinct mesh
+    // addresses, still send each address once, in one message.
+    let mut mgr = golden_manager(2340);
+    golden_map(&mut mgr, golden_vip(2341), golden_mesh(1));
+    let batch = mgr.encode_batch(&canonical_ops(&mgr)).unwrap();
+    let (messages, sources) = sent_mesh_sources(&batch);
+    assert_eq!(messages, 1);
+    assert_eq!(sources.len(), 2340);
+}
+
 /// `nft -j list ruleset` in this process's network namespace, normalised:
 /// the `metainfo` entry and every `handle` dropped, and each set's elements
 /// sorted, since the kernel's listing order of a hash set is not part of
@@ -696,4 +864,86 @@ fn golden_batches_install_the_recorded_ruleset() {
             dir.display()
         );
     }
+}
+
+/// The addresses in the set `set` of the gateway's table, from
+/// `nft -j list set`, sorted.
+fn listed_set(set: &str) -> Vec<Ipv6Addr> {
+    let output = std::process::Command::new("nft")
+        .args(["-j", "list", "set", "inet", TABLE_NAME, set])
+        .output()
+        .expect("nft runs");
+    assert!(
+        output.status.success(),
+        "nft list set failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let listing: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("nft prints JSON");
+    let entry = listing["nftables"]
+        .as_array()
+        .expect("a listing")
+        .iter()
+        .find_map(|entry| entry.get("set"))
+        .expect("the listing holds the set");
+    let mut addrs: Vec<Ipv6Addr> = entry
+        .get("elem")
+        .and_then(serde_json::Value::as_array)
+        .map(|elems| {
+            elems
+                .iter()
+                .map(|e| {
+                    e.as_str()
+                        .and_then(|a| a.parse().ok())
+                        .unwrap_or_else(|| panic!("element {e} is not an address"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    addrs.sort();
+    addrs
+}
+
+/// A rebuild with 5000 distinct mesh addresses, more than one element
+/// message carries, installs every one of them in the kernel's mesh-source
+/// set, and every rule it carries.
+///
+/// Run as root in a network namespace of its own (`sudo unshare -n`); it
+/// refuses to run in the host's.
+#[test]
+#[ignore = "requires CAP_NET_ADMIN and nft in an isolated network namespace"]
+fn a_rebuild_past_one_element_message_installs_every_mesh_address() {
+    let own = std::fs::read_link("/proc/self/ns/net").expect("own network namespace");
+    let host = std::fs::read_link("/proc/1/ns/net").expect("init's network namespace");
+    assert_ne!(own, host, "run this test in a network namespace of its own");
+    assert!(
+        listing_empty(&listed_ruleset()),
+        "the namespace already holds a ruleset"
+    );
+    const COUNT: u16 = 5000;
+    let mgr = golden_manager(COUNT);
+    mgr.rebuild().unwrap();
+    let expected: Vec<Ipv6Addr> = (1..=COUNT).map(golden_mesh).collect();
+    let listed = listed_set(MESH_SOURCE_SET);
+    assert!(
+        listed == expected,
+        "the kernel's {MESH_SOURCE_SET} holds {} of {COUNT} addresses",
+        listed.len()
+    );
+    let rules = canonical_ops(&mgr)
+        .iter()
+        .filter(|op| mgr.rule_for(**op).expect("the rule builds").is_some())
+        .count();
+    let listed_rules = listed_ruleset()["nftables"]
+        .as_array()
+        .expect("a listing")
+        .iter()
+        .filter(|entry| entry.get("rule").is_some())
+        .count();
+    assert_eq!(
+        listed_rules, rules,
+        "the kernel holds a different number of rules"
+    );
+    mgr.cleanup().unwrap();
+    assert!(listing_empty(&listed_ruleset()));
 }

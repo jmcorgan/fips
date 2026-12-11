@@ -422,7 +422,7 @@ async fn serve_excluding(
         tokio::select! {
             result = crate::upper::dns::recv_with_pktinfo(&socket, &mut buf) => {
                 let (len, client_addr, arrival) = result?;
-                let mesh_ifindex = rustables::iface_index(mesh_if).ok();
+                let mesh_ifindex = super::net::iface_index(mesh_if).ok();
                 if mesh_arrival(arrival.ifindex, mesh_ifindex, ipv6_socket) {
                     debug!(
                         src = %client_addr,

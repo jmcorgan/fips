@@ -84,6 +84,18 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   recorded beside it, then checks the cleanup leaves no table
   (`golden_batches_install_the_recorded_ruleset`). With
   `FIPS_NFT_FIXTURE_DIR` set, both record instead of comparing, then fail.
+  `the_recorded_cases_use_every_expression_kind` checks that the recorded
+  rebuilds between them use every expression the table builds in every
+  variant it builds (each meta key, compare operator, payload field,
+  verdict, data register and NAT form), so the byte comparison covers the
+  whole encoder in `../nft/`.
+  `a_rebuild_past_one_element_message_carries_every_mesh_address` checks
+  that a rebuild with more distinct mesh addresses than one element message
+  carries (2340) sends them in as many messages as they need, each once and
+  in order, still asking an acknowledgement of the last object only, and a
+  root network-namespace test sends a rebuild with 5000 and checks the
+  kernel's `fips_mesh_sources` set holds all of them
+  (`a_rebuild_past_one_element_message_installs_every_mesh_address`).
 - `fixtures/` holds those recorded batches and listings; its `README.md` says
   how they were made and how to record them again.
 - `net.rs` tests `../net.rs` as module `proxy_tests`: how the gateway reads
@@ -95,9 +107,12 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   outgoing interface from `ip -6 route get` (`route_dev`): the word after
   `dev`, or none when the answer has no `dev`; and how the proxy NDP sweep
   reads `ip -6 neigh show proxy` (`proxy_addrs`) and tests an address
-  against the pool prefix (`in_cidr`). Root network-namespace tests, on a
-  dummy `lan0`, stand for a host after an unclean exit: a `local` pool route
-  left behind is taken over by the next start and removed by its clean stop;
+  against the pool prefix (`in_cidr`), and the interface lookup by name
+  (`iface_index`): loopback is found, an unknown name fails, and a name
+  holding a NUL byte is refused as invalid input. Root network-namespace
+  tests, on a dummy `lan0`, stand for a host after an unclean exit: a
+  `local` pool route left behind is taken over by the next start and
+  removed by its clean stop;
   proxy NDP entries inside the pool are removed by the start's sweep and by
   the clean stop, and entries outside the pool are kept. With `ip` slowed by
   a script, a proxy add still running at the stop bound, or an earlier
