@@ -1,0 +1,215 @@
+{
+ "nftables": [
+  {
+   "metainfo": {
+    "version": "1.0.8",
+    "release_name": "Old Doc Yak #2",
+    "json_schema_version": 1
+   }
+  },
+  {
+   "chain": {
+    "family": "inet",
+    "table": "fw4",
+    "name": "input",
+    "handle": 1,
+    "type": "filter",
+    "hook": "input",
+    "prio": 0,
+    "policy": "drop"
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "fw4",
+    "chain": "input",
+    "handle": 290,
+    "comment": "!fw4: Accept traffic from loopback",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "lo"
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "fw4",
+    "chain": "input",
+    "handle": 291,
+    "comment": "!fw4: Allow inbound established and related flows",
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": [
+        "established",
+        "related"
+       ]
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "fw4",
+    "chain": "input",
+    "handle": 292,
+    "comment": "!fw4: Rate limit TCP syn packets",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "&": [
+         {
+          "payload": {
+           "protocol": "tcp",
+           "field": "flags"
+          }
+         },
+         [
+          "fin",
+          "syn",
+          "rst",
+          "ack"
+         ]
+        ]
+       },
+       "right": "syn"
+      }
+     },
+     {
+      "jump": {
+       "target": "syn_flood"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "fw4",
+    "chain": "input",
+    "handle": 293,
+    "comment": "!fw4: Handle lan IPv4/IPv6 input traffic",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "br-lan"
+      }
+     },
+     {
+      "jump": {
+       "target": "input_lan"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "fw4",
+    "chain": "input",
+    "handle": 294,
+    "comment": "!fw4: Handle wan IPv4/IPv6 input traffic",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "eth1"
+      }
+     },
+     {
+      "jump": {
+       "target": "input_wan"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "fw4",
+    "chain": "input",
+    "handle": 296,
+    "comment": "!fw4: Handle fips IPv4/IPv6 input traffic",
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": {
+        "set": [
+         "fips0",
+         "mesh1"
+        ]
+       }
+      }
+     },
+     {
+      "jump": {
+       "target": "input_fips"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "fw4",
+    "chain": "input",
+    "handle": 297,
+    "expr": [
+     {
+      "jump": {
+       "target": "handle_reject"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

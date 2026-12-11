@@ -13,6 +13,19 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   cap. A handler that keeps reading would instead buffer everything sent
   and answer `read timeout`. Runs on a paused clock with an in-memory
   stream and a default test node's read handle, no socket.
+- `firewall_state.rs` tests `../firewall_state.rs` as module `zone_tests`:
+  the listener classifier on an OpenWrt router, where fw4's `fips` zone
+  filters the TUN and no `inet fips` table is loaded. A zone that holds the
+  TUN makes the classifier active and policing, and every listener
+  `unknown`, since the zone's rules are not read. A TUN in another zone, a
+  router with no `fips` zone, and a dispatch rule with a wildcard or a
+  further match stay unpoliced.
+- `listening.rs` tests `../queries.rs` as module `listening_tests`: the
+  listening-sockets reply (`render`) for that classifier reports
+  `firewall_active: true` and `unknown` rows for a TUN in the zone, so
+  fipstop shows no "all listeners exposed" banner, and `no_firewall` for a
+  TUN outside it.
+- `fixtures/` holds the captured fw4 rulesets those two load.
 
 ## Rules
 

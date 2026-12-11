@@ -2452,7 +2452,10 @@ fn render_listening_sockets(node_addr: &NodeAddr, tun: &str) -> Value {
 ///
 /// A loaded table that does not police `tun` (scoped to another interface,
 /// or scoped in a way the classifier cannot read) protects nothing on the
-/// TUN, so the reply reports it exactly as if no table were loaded.
+/// TUN, so the reply reports it exactly as if no table were loaded. On
+/// OpenWrt, fw4's `fips` zone holding `tun` polices it: the reply reports an
+/// active firewall and, since the zone's rules are not read, every row
+/// `unknown`.
 pub(super) fn render(
     classifier: &super::firewall_state::FilterClassifier,
     tun: &str,
@@ -3822,3 +3825,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/listening.rs"]
+mod listening_tests;

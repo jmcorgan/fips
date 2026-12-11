@@ -530,6 +530,18 @@ uci import firewall < /tmp/fips-firewall.uci
 /etc/init.d/firewall reload
 ```
 
+Every install and upgrade also saves the dhcp configuration, to register the
+`.fips` forwarding with dnsmasq, and checks that save the same way. When
+`/etc/config/dhcp` was left damaged, which breaks DHCP and DNS on the router
+at the next dnsmasq reload or reboot, the warning names
+`/tmp/fips-dhcp.uci`; free space on the overlay and restore it before the
+router reboots:
+
+```bash
+uci import dhcp < /tmp/fips-dhcp.uci
+/etc/init.d/dnsmasq reload
+```
+
 While the block is in place the old ruleset is still loaded, with `fips0` in
 the `lan` zone. The block stops traffic from FIPS peers, but not traffic that
 the old ruleset forwards into the mesh from other zones: ICMPv6, ESP and IKE

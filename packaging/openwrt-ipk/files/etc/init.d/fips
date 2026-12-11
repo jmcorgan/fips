@@ -19,6 +19,17 @@ start_service() {
 	# platform missing it. Without it, fips-gateway — which creates /run/fips
 	# for its own gateway.sock — makes fipsctl/fipstop resolve a control socket
 	# under /run/fips that the daemon actually bound under /tmp.
+	#
+	# OpenWrt 24.10 and later link /run to /var/run, which is on tmpfs.
+	# Earlier releases have no /run, so mkdir would make it on the root
+	# filesystem, in flash, where the directory outlives a reboot. A tmpfs is
+	# mounted there instead, unless /run is already a link or a mount point.
+	if [ ! -L /run ] && ! grep -qs '^[^ ]* /run ' /proc/mounts; then
+		mkdir -p /run
+		if ! mount -t tmpfs -o nosuid,nodev,noatime,mode=0755 tmpfs /run; then
+			logger -t fips "could not mount a tmpfs at /run; /run/fips is on the root filesystem"
+		fi
+	fi
 	mkdir -p /run/fips
 	chmod 0750 /run/fips
 	chgrp fips /run/fips 2>/dev/null || true

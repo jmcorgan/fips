@@ -47,6 +47,7 @@ FLUSHONLY=/tmp/fw-flush-only
 FLUSHLIST=/tmp/fw-flush-listing
 SMALL=/fw-small
 COPY=/tmp/fips-firewall.uci
+DCOPY=/tmp/fips-dhcp.uci
 MCOPY=/tmp/fips-mesh-firewall.uci
 WCOPY=/tmp/fips-mesh-wireless.uci
 STUB=/tmp/fw-wrap/stub
@@ -55,7 +56,7 @@ SYSPATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 # The number of cases in the full run, counted by hand from the list at the
 # end of this file. A run that completes fewer exits 2.
-ALL_CASES=80
+ALL_CASES=82
 
 FAILURES=0
 CASES=0
@@ -339,6 +340,7 @@ fw_clean() {
 	rm -f /etc/nftables.d/zz-*.nft "$FLUSHONLY" "$FLUSHLIST" "$RELOADLOG"
 	rm -f /etc/fips/firewall.sh /etc/hotplug.d/net/99-fips /etc/uci-defaults/90-fips-setup
 	rm -f "$COPY" "$COPY.staged" "$COPY.now" "$MCOPY" "$MCOPY.staged" "$MCOPY.now"
+	rm -f "$DCOPY" "$DCOPY.staged" "$DCOPY.now"
 	rm -f "$WCOPY" "$WCOPY.staged" "$WCOPY.now"
 	rm -f /usr/bin/fips-mesh-setup
 	for l in /sys/class/net/fips-mesh*; do
@@ -1401,6 +1403,74 @@ fw_partial_save_blocks_and_keeps_setup() {
 	fw_begin fw_partial_save_blocks_and_keeps_setup "a save onto an overlay with one page free cuts the file short; fips0 is closed and the setup kept"
 	if full_save_start 1 pad; then
 		full_save_ok
+	fi
+	fw_end
+}
+
+# ── The dhcp save ───────────────────────────────────────────────────────────
+# Every run of the setup saves the dhcp configuration, also on an upgrade that
+# finds the fips zone in place and saves no firewall change. These cases make
+# that state with a first run that has room, pad the dhcp file with hosts so it
+# spans several pages, and run the setup again as the postinst does.
+
+DHCP_DAMAGED='the dhcp configuration could not be saved and /etc/config/dhcp was left damaged, which breaks DHCP and DNS on this router'
+DHCP_FORWARD='/fips/::1#5354'
+
+# dhcp_hosts: how many of the padding hosts the dhcp configuration holds.
+dhcp_hosts() { uci -q show dhcp | grep -c "^dhcp\.@host\[[0-9]*\]\.name='Pad-"; }
+
+# dhcp_forwards: the .fips forwarding is registered with dnsmasq, once.
+dhcp_forwards() {
+	[ "$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | grep -cxF "$DHCP_FORWARD")" = 1 ]
+}
+
+# dhcp_start <free pages|room>: the fips zone in place, /etc/config on the
+# small tmpfs, the dhcp file padded, then the setup run with <free pages> free,
+# or with the tmpfs left as it is.
+dhcp_start() {
+	local i=0
+	small_config
+	run_setup
+	precond "a first run with room made the fips zone" zone_made || return 1
+	while [ "$i" -lt 80 ]; do
+		uci add dhcp host >/dev/null &&
+			uci set "dhcp.@host[-1].name=Pad-$i-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" &&
+			uci set "dhcp.@host[-1].mac=02:00:00:00:00:$(printf '%02x' "$i")" || harness_fail "cannot add the padding hosts"
+		i=$((i + 1))
+	done
+	uci commit dhcp || harness_fail "cannot commit the padding hosts"
+	precond "the dhcp file spans several pages" eval '[ "$(wc -c < /etc/config/dhcp)" -gt 8192 ]' || return 1
+	if [ "$1" != room ]; then
+		precond "the small tmpfs has $1 page(s) free" small_free "$1" || return 1
+	fi
+	run_postinst
+}
+
+fw_dhcp_full_overlay_save_is_reported() {
+	fw_begin fw_dhcp_full_overlay_save_is_reported "a dhcp save onto a full overlay that cuts the file short is reported, and the copy restores it"
+	if dhcp_start 1; then
+		precond "the save left /etc/config/dhcp cut short" \
+			eval '[ "$(wc -c < /etc/config/dhcp)" -le 4096 ] && [ -z "$(uci -q changes dhcp)" ]'
+		check "the setup exits 0" same "$RC" 0
+		check "the damaged dhcp save is reported" said "$DHCP_DAMAGED"
+		check "the warning names the copy to import" said "uci import dhcp < $DCOPY"
+		check "the copy holds the .fips forwarding" grep -qF "$DHCP_FORWARD" "$DCOPY"
+		rm -f "$SMALL/fill"
+		uci import dhcp < "$DCOPY"
+		check "after the import: the .fips forwarding is registered" dhcp_forwards
+		check "after the import: all 80 padding hosts are back" same "$(dhcp_hosts)" 80
+	fi
+	fw_end
+}
+
+fw_dhcp_save_with_room_says_nothing() {
+	fw_begin fw_dhcp_save_with_room_says_nothing "with room, the dhcp save holds the .fips forwarding and nothing is said about it"
+	if dhcp_start room; then
+		check "the setup exits 0" same "$RC" 0
+		refute "nothing is said about the dhcp configuration" said "dhcp configuration"
+		check "the .fips forwarding is registered" dhcp_forwards
+		check "all 80 padding hosts are kept" same "$(dhcp_hosts)" 80
+		check "no copy is left" eval '[ ! -e "$DCOPY" ] && [ ! -e "$DCOPY.staged" ] && [ ! -e "$DCOPY.now" ]'
 	fi
 	fw_end
 }
@@ -2587,6 +2657,8 @@ fw_failed_commit_removes_leftover_files
 fw_second_run_completes_a_half_failsafe_pair
 fw_full_overlay_save_blocks_and_keeps_setup
 fw_partial_save_blocks_and_keeps_setup
+fw_dhcp_full_overlay_save_is_reported
+fw_dhcp_save_with_room_says_nothing
 fw_path_without_sbin_still_migrates
 fw_missing_nft_is_reported
 fw_probe_add_failure_blocks_fips0
