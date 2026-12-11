@@ -74,7 +74,18 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   the TUN by interface name uses the name the manager is given, the daemon's
   `tun.name`, so with a TUN named `fipsx` no rule names `fips0` and as many
   rules name `fipsx` as name `fips0` under the default name. Runs without
-  root; it builds the rules and opens no netlink socket.
+  root; it builds the rules and opens no netlink socket. It also holds the
+  golden tests: each of a fixed set of manager states encodes to exactly the
+  batch recorded for it in `fixtures/`
+  (`encoded_batches_match_the_recorded_bytes`, which on a difference decodes
+  the first differing message from the netlink layout alone), and a root
+  network-namespace test sends each recorded
+  rebuild to a kernel and compares `nft -j list ruleset` with the listing
+  recorded beside it, then checks the cleanup leaves no table
+  (`golden_batches_install_the_recorded_ruleset`). With
+  `FIPS_NFT_FIXTURE_DIR` set, both record instead of comparing, then fail.
+- `fixtures/` holds those recorded batches and listings; its `README.md` says
+  how they were made and how to record them again.
 - `net.rs` tests `../net.rs` as module `proxy_tests`: how the gateway reads
   the proxy NDP sysctls for its start-up warning (`proxy_on`). Proxy NDP
   counts as on when either `all/proxy_ndp` or the LAN interface's own

@@ -1948,6 +1948,8 @@ mod tun_tests;
 // finds nothing to do. What stays only in the ignored kernel test, which no
 // suite runs, is `retry_pending` itself applying a pending rebuild and
 // returning `Ok(true)`, and a kernel rejection leaving the old table in place.
+// No suite runs the ignored golden kernel test in `tests/nat.rs` either, so
+// only a manual root run checks the recorded rulesets against a kernel.
 #[cfg(test)]
 mod tests {
     use super::*;
