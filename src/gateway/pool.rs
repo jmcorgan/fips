@@ -7,6 +7,7 @@
 use crate::NodeAddr;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::Ipv6Addr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
@@ -161,6 +162,33 @@ pub struct MappingInfo {
 /// `SystemConntrack` then dumps the table over netlink instead.
 const CONNTRACK_PROC_PATH: &str = "/proc/net/nf_conntrack";
 
+/// An IPv6 prefix that a conntrack read is limited to.
+#[derive(Debug, Clone, Copy)]
+struct Scope {
+    /// The network address with its host bits cleared.
+    network: u128,
+    /// The prefix's mask.
+    mask: u128,
+}
+
+impl Scope {
+    /// The prefix of `prefix_len` bits at `network`; a length past 128 is
+    /// taken as 128.
+    fn new(network: Ipv6Addr, prefix_len: u8) -> Self {
+        let host_bits = 128 - u32::from(prefix_len.min(128));
+        let mask = u128::MAX.checked_shl(host_bits).unwrap_or(0);
+        Self {
+            network: u128::from(network) & mask,
+            mask,
+        }
+    }
+
+    /// Whether `addr` lies inside the prefix.
+    fn contains(self, addr: Ipv6Addr) -> bool {
+        u128::from(addr) & self.mask == self.network
+    }
+}
+
 /// Active conntrack sessions counted by destination address.
 ///
 /// Taken once per tick, so the pool does a map lookup per mapping instead of
@@ -177,6 +205,9 @@ pub struct ConntrackSnapshot {
     replied: HashMap<Ipv6Addr, HashSet<Ipv6Addr>>,
     /// Whether the snapshot is the result of a successful read.
     pub read: bool,
+    /// The prefix the snapshot keeps, when it is limited to one: an address
+    /// outside it is neither counted nor bound.
+    scope: Option<Scope>,
 }
 
 impl ConntrackSnapshot {
@@ -189,9 +220,36 @@ impl ConntrackSnapshot {
         }
     }
 
+    /// A read snapshot with no entries that keeps only addresses inside the
+    /// prefix of `prefix_len` bits at `network`.
+    pub(super) fn empty_within(network: Ipv6Addr, prefix_len: u8) -> Self {
+        Self {
+            scope: Some(Scope::new(network, prefix_len)),
+            ..Self::empty_read()
+        }
+    }
+
+    /// Whether the snapshot keeps what it learns about `addr`.
+    fn keeps(&self, addr: Ipv6Addr) -> bool {
+        self.scope.is_none_or(|scope| scope.contains(addr))
+    }
+
+    /// Drop every address outside `scope`, and keep only those from now on.
+    fn within(mut self, scope: Scope) -> Self {
+        self.scope = Some(scope);
+        self.sessions.retain(|addr, _| scope.contains(*addr));
+        self.bindings.retain(|addr, _| scope.contains(*addr));
+        self.replied.retain(|addr, _| scope.contains(*addr));
+        self
+    }
+
     /// Record that an entry with original destination `orig_dst` has reply
-    /// source `reply_src`, and whether it has seen a reply.
+    /// source `reply_src`, and whether it has seen a reply. A snapshot
+    /// limited to a prefix records only an `orig_dst` inside it.
     pub fn record_binding(&mut self, orig_dst: Ipv6Addr, reply_src: Ipv6Addr, replied: bool) {
+        if !self.keeps(orig_dst) {
+            return;
+        }
         self.bindings.entry(orig_dst).or_default().insert(reply_src);
         if replied {
             self.replied.entry(orig_dst).or_default().insert(reply_src);
@@ -207,8 +265,12 @@ impl ConntrackSnapshot {
         }
     }
 
-    /// Count one more entry naming `addr` among its destinations.
+    /// Count one more entry naming `addr` among its destinations. A snapshot
+    /// limited to a prefix counts only an `addr` inside it.
     pub fn add_session(&mut self, addr: Ipv6Addr) {
+        if !self.keeps(addr) {
+            return;
+        }
         *self.sessions.entry(addr).or_insert(0) += 1;
     }
 
@@ -250,6 +312,25 @@ impl ConntrackSnapshot {
 pub trait ConntrackQuerier: Send + Sync {
     /// Read the conntrack table once and count sessions by destination.
     fn snapshot(&self) -> Result<ConntrackSnapshot, std::io::Error>;
+
+    /// Read the conntrack table once, keeping only the addresses inside the
+    /// prefix of `prefix_len` bits at `network`: the sessions counted for
+    /// them, and the bindings whose original destination is one of them.
+    ///
+    /// The pool uses nothing outside its own prefix, and on a gateway that
+    /// also routes other IPv6 traffic the rest of the table can be far
+    /// larger. An entry whose only address inside the prefix is its reply
+    /// destination still counts for that address. The default takes a whole
+    /// snapshot and drops the rest; the gateway's readers leave it out as
+    /// they read.
+    fn snapshot_within(
+        &self,
+        network: Ipv6Addr,
+        prefix_len: u8,
+    ) -> Result<ConntrackSnapshot, std::io::Error> {
+        self.snapshot()
+            .map(|snapshot| snapshot.within(Scope::new(network, prefix_len)))
+    }
 }
 
 /// Conntrack querier that parses /proc/net/nf_conntrack.
@@ -260,6 +341,36 @@ impl ConntrackQuerier for ProcConntrack {
         let content = std::fs::read_to_string(CONNTRACK_PROC_PATH)?;
         Ok(parse_conntrack(&content))
     }
+
+    // No test reaches this override, which reads the live /proc file; its
+    // body is the tested `read_within`. Reverting it to the trait's default
+    // would pass every test and lose only the memory saving.
+    fn snapshot_within(
+        &self,
+        network: Ipv6Addr,
+        prefix_len: u8,
+    ) -> Result<ConntrackSnapshot, std::io::Error> {
+        read_within(
+            std::path::Path::new(CONNTRACK_PROC_PATH),
+            network,
+            prefix_len,
+        )
+    }
+}
+
+/// Read a conntrack table in `/proc/net/nf_conntrack` format from `path`,
+/// keeping only the addresses inside the prefix of `prefix_len` bits at
+/// `network`. Taking the path lets a test read a table from a file of its own.
+fn read_within(
+    path: &std::path::Path,
+    network: Ipv6Addr,
+    prefix_len: u8,
+) -> Result<ConntrackSnapshot, std::io::Error> {
+    let content = std::fs::read_to_string(path)?;
+    Ok(parse_into(
+        &content,
+        ConntrackSnapshot::empty_within(network, prefix_len),
+    ))
 }
 
 /// Where a conntrack snapshot was read from.
@@ -335,17 +446,23 @@ impl<P: ConntrackQuerier, N: ConntrackQuerier> SystemConntrack<P, N> {
     /// A proc error other than an absent file, such as a permission error, is
     /// returned without trying netlink.
     pub fn read(&self) -> Result<(ConntrackSource, ConntrackSnapshot), ConntrackUnreadable> {
-        match self.proc.snapshot() {
+        self.read_by(|querier| querier.snapshot())
+    }
+
+    /// `read`, taking each source's snapshot with `take`.
+    fn read_by(
+        &self,
+        take: impl Fn(&dyn ConntrackQuerier) -> Result<ConntrackSnapshot, std::io::Error>,
+    ) -> Result<(ConntrackSource, ConntrackSnapshot), ConntrackUnreadable> {
+        match take(&self.proc) {
             Ok(snapshot) => Ok((ConntrackSource::Proc, snapshot)),
-            Err(proc) if proc.kind() == std::io::ErrorKind::NotFound => {
-                match self.netlink.snapshot() {
-                    Ok(snapshot) => Ok((ConntrackSource::Netlink, snapshot)),
-                    Err(netlink) => Err(ConntrackUnreadable {
-                        proc,
-                        netlink: Some(netlink),
-                    }),
-                }
-            }
+            Err(proc) if proc.kind() == std::io::ErrorKind::NotFound => match take(&self.netlink) {
+                Ok(snapshot) => Ok((ConntrackSource::Netlink, snapshot)),
+                Err(netlink) => Err(ConntrackUnreadable {
+                    proc,
+                    netlink: Some(netlink),
+                }),
+            },
             Err(proc) => Err(ConntrackUnreadable {
                 proc,
                 netlink: None,
@@ -363,6 +480,16 @@ impl Default for SystemConntrack {
 impl<P: ConntrackQuerier, N: ConntrackQuerier> ConntrackQuerier for SystemConntrack<P, N> {
     fn snapshot(&self) -> Result<ConntrackSnapshot, std::io::Error> {
         self.read()
+            .map(|(_, snapshot)| snapshot)
+            .map_err(ConntrackUnreadable::into_error)
+    }
+
+    fn snapshot_within(
+        &self,
+        network: Ipv6Addr,
+        prefix_len: u8,
+    ) -> Result<ConntrackSnapshot, std::io::Error> {
+        self.read_by(|querier| querier.snapshot_within(network, prefix_len))
             .map(|(_, snapshot)| snapshot)
             .map_err(ConntrackUnreadable::into_error)
     }
@@ -408,10 +535,11 @@ pub fn probe_conntrack<P: ConntrackQuerier, N: ConntrackQuerier>(
 /// destination to the reply source, and whether it has seen a reply: the
 /// kernel marks a line that has not with `[UNREPLIED]`.
 fn parse_conntrack(content: &str) -> ConntrackSnapshot {
-    let mut snapshot = ConntrackSnapshot {
-        read: true,
-        ..ConntrackSnapshot::default()
-    };
+    parse_into(content, ConntrackSnapshot::empty_read())
+}
+
+/// `parse_conntrack` into `snapshot`, which keeps only what its scope allows.
+fn parse_into(content: &str, mut snapshot: ConntrackSnapshot) -> ConntrackSnapshot {
     let mut seen: HashSet<Ipv6Addr> = HashSet::new();
 
     for line in content.lines() {
@@ -430,7 +558,7 @@ fn parse_conntrack(content: &str) -> ConntrackSnapshot {
             }
         }
         for addr in &seen {
-            *snapshot.sessions.entry(*addr).or_insert(0) += 1;
+            snapshot.add_session(*addr);
         }
         if let (Some(Some(orig_dst)), Some(Some(reply_src))) =
             (destinations.first(), sources.get(1))
@@ -821,6 +949,9 @@ pub struct VirtualIpPool {
     /// Addresses of live mappings whose rules are not yet known to be in
     /// place, each with the flag that says when they are.
     unconfirmed: HashMap<Ipv6Addr, tokio::sync::watch::Receiver<bool>>,
+    /// Signalled when a new name is refused for want of a state write that
+    /// is already due, so the writer need not wait for its next tick.
+    mark_wanted: Arc<tokio::sync::Notify>,
 }
 
 impl VirtualIpPool {
@@ -893,6 +1024,7 @@ impl VirtualIpPool {
             reads_seen: 0,
             reads_needed: 0,
             unconfirmed: HashMap::new(),
+            mark_wanted: Arc::new(tokio::sync::Notify::new()),
         })
     }
 
@@ -963,8 +1095,7 @@ impl VirtualIpPool {
     /// routes to itself.
     fn in_prefix(&self, addr: Ipv6Addr) -> bool {
         let (network, prefix_len) = self.network;
-        let mask = u128::MAX << (128 - u32::from(prefix_len));
-        u128::from(addr) & mask == u128::from(network)
+        Scope::new(network, prefix_len).contains(addr)
     }
 
     /// The offset of `addr`, when it lies in the pool.
@@ -1243,6 +1374,17 @@ impl VirtualIpPool {
         Some(state)
     }
 
+    /// The signal the pool gives when it refuses a new name for want of a
+    /// state write that `mark_request` would now ask for.
+    ///
+    /// The gateway's tick task, the only writer of the state, waits on it to
+    /// write at once rather than at its next tick. The first refused name is
+    /// still refused, since issuing past the durable mark is what the mark
+    /// forbids; a name asked for after the write gets its address.
+    pub fn mark_signal(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.mark_wanted)
+    }
+
     /// Record that `state`, taken from `mark_request`, was written.
     pub fn confirm_mark(&mut self, state: &PoolState) {
         let here = self.offset_at(self.cursor);
@@ -1281,6 +1423,15 @@ impl VirtualIpPool {
             );
         }
         error
+    }
+
+    /// Refuse a new name for want of a confirmed state write, and signal the
+    /// writer when a write is due, so the next name need not wait for a tick.
+    fn refuse_unmarked(&mut self, now: Instant) -> PoolError {
+        if self.mark_request().is_some() {
+            self.mark_wanted.notify_one();
+        }
+        self.refuse(PoolError::AwaitingMark, now)
     }
 
     /// Record that the NAT table no longer translates `virtual_ip` to
@@ -1391,7 +1542,7 @@ impl VirtualIpPool {
             return Err(PoolError::RateLimited);
         }
         if self.marks == MarkMode::Pending {
-            return Err(self.refuse(PoolError::AwaitingMark, now));
+            return Err(self.refuse_unmarked(now));
         }
         // Skip an address that a surviving conntrack entry still binds to
         // this node: its old entry would read as the new mapping's traffic.
@@ -1404,7 +1555,7 @@ impl VirtualIpPool {
         if self.marks == MarkMode::Enforced
             && self.durable_mark.is_some_and(|mark| position >= mark)
         {
-            return Err(self.refuse(PoolError::AwaitingMark, now));
+            return Err(self.refuse_unmarked(now));
         }
         let evicted = victim.and_then(|node| self.evict(node));
         self.bucket.take();
@@ -1657,6 +1808,10 @@ fn parse_ipv6_cidr(cidr: &str) -> Result<(Ipv6Addr, u32), PoolError> {
         .map_err(|_| PoolError::InvalidCidr(cidr.to_string()))?;
     Ok((addr, prefix))
 }
+
+#[cfg(test)]
+#[path = "tests/pool.rs"]
+pub(super) mod pool_tests;
 
 #[cfg(test)]
 mod tests {

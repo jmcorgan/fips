@@ -5,6 +5,16 @@ source file. Each file here is a child module of the source file it tests,
 declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
 <name>;`, so it can reach the source file's private items.
 
+- `conntrack.rs` tests `../conntrack.rs` as module `conntrack_tests`: a
+  netlink conntrack dump read into a snapshot limited to the pool prefix
+  counts and binds no address outside it, and gives the pool the same
+  sessions, bindings and replies for pool addresses as a whole-table read,
+  including a pool address seen only as an entry's reply destination. It
+  uses the dump-building helpers of `../conntrack.rs`'s inline `tests`
+  module and `assert_view` from `pool.rs` here. `NetlinkConntrack`'s own
+  prefix read is not covered: it needs a netlink socket and
+  `CAP_NET_ADMIN`, so a revert of it to a whole-table read passes every
+  test and loses only the memory saving.
 - `control.rs` tests `../control.rs` as module `bound_tests`: the gateway
   control socket's connection handler stops reading a request at its 4 KB
   cap. A client on a Unix socket pair sends a request with no newline and
@@ -82,6 +92,23 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   a script, a proxy add still running at the stop bound, or an earlier
   change queued ahead of the one abandoned there, is stopped with it and
   does not land after the cleanup sweep.
+- `pool.rs` tests `../pool.rs` as module `pool_tests`: after a crash
+  restart on a seven-address pool that holds every offset, a hold that ends
+  inside an allocation, with no tick between, frees offsets past the durable
+  mark, so that name is refused with `AwaitingMark`; the refusal leaves a
+  state write due and signals the writer (`mark_signal`), and once that write
+  is confirmed the next name gets its address. A refusal while every offset
+  is still held signals nothing. It also covers conntrack reads limited to
+  the pool prefix (`snapshot_within`): a proc-format table mixing pool
+  entries, routed entries and an entry whose only pool address is its reply
+  destination is read with nothing outside the prefix kept, and with the
+  same view for pool addresses as a whole-table read, both parsed directly
+  and read from a temporary file through `read_within`; `SystemConntrack`
+  reads each source through its prefix read; a querier without one has the
+  rest dropped by the trait's default; and a prefix of length 0 or past 128
+  is well formed. `ProcConntrack`'s prefix read, a call to `read_within`
+  with the live `/proc` path, is not itself covered: a revert of it to a
+  whole-table read passes every test and loses only the memory saving.
 - `shutdown.rs` tests `../shutdown.rs` as module `tests`: stopping the
   gateway's tasks returns, so the cleanup after it is reached, with the real
   resolver or a stand-in with the tick's shape parked in `send` on a full

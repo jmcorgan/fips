@@ -7,6 +7,18 @@ it is a child module of the binary's crate root and can reach its private
 items. This directory has no `main.rs`, so Cargo does not take it for a binary
 of its own.
 
+- `fips_gateway.rs`: tests for `fips-gateway`, declared as `mod mark_tests`
+  (Linux only, like the binary), of the pool state write (`write_mark`) that
+  the start, the tick and the tick task's wake on a refused name all call. On
+  a restarted seven-address pool whose next name was refused for want of a
+  write, a write into a temporary directory confirms the mark and the next
+  name gets its address with no tick; a failed write turns marks off, so
+  names are issued, as a failed tick write always did; and a pool whose mark
+  is far enough ahead gets no write. The tick task's wake itself is a call to
+  this function and is not driven by a test: nothing here runs the gateway
+  through a restart. Nor is `read_conntrack`, which reads the live system:
+  a revert of it to a whole-table read passes every test and loses only the
+  memory saving of reading the pool prefix alone.
 - `fipsctl.rs`: tests for the probe client's ceiling (`probe_ceiling_ms`) and
   its cleanup lines (`probe_cleanup_lines`). The client waits for the daemon's
   reported budget plus five seconds, or for an explicit `--timeout` instead. A
