@@ -5,7 +5,9 @@
 # fetch its publishing tool, over that workflow's Blossom upload helper and
 # its test (.github/scripts/blossom-upload.sh, test-blossom-upload.sh), over
 # testing/build-core-baremetal.sh, which both CI runners run, over the
-# cross-target compile check that ci-local.sh runs (testing/cross-check/),
+# Ubuntu archive helper every host apt step runs, with its test
+# (ensure-ubuntu-archive.sh, test-ensure-ubuntu-archive.sh, beside it), over
+# the cross-target compile check that ci-local.sh runs (testing/cross-check/),
 # over the crate publication check that crate.yml runs
 # (testing/check-crate.sh), over the FreeBSD package's upgrade test
 # (packaging/freebsd/test-upgrade.sh), which the FreeBSD Package workflow runs
@@ -54,7 +56,8 @@
 #     So are testing/root-tests/privileged.sh and addrless-iface.sh, which
 #     run under the container's dash.
 #   * install-nak.sh, blossom-upload.sh, test-blossom-upload.sh,
-#     keep-pinned-toolchain.sh, build-core-baremetal.sh, the three
+#     keep-pinned-toolchain.sh, build-core-baremetal.sh,
+#     ensure-ubuntu-archive.sh, test-ensure-ubuntu-archive.sh, the three
 #     testing/cross-check/ scripts, testing/check-crate.sh,
 #     testing/root-tests.sh, testing/check-node-context.sh,
 #     testing/check-members.sh,
@@ -124,6 +127,8 @@ BASH_TARGETS=(
     ".github/scripts/test-blossom-upload.sh"
     ".github/scripts/keep-pinned-toolchain.sh"
     "testing/build-core-baremetal.sh"
+    ".github/scripts/ensure-ubuntu-archive.sh"
+    ".github/scripts/test-ensure-ubuntu-archive.sh"
     "testing/cross-check/check.sh"
     "testing/check-crate.sh"
     "testing/root-tests.sh"

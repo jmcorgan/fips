@@ -53,10 +53,31 @@ run `install-nak.sh` in their image builds (see its entry below).
   host really sends that type for a `.apk`, and fails saying so if not, since
   the host could not show the defect otherwise. It needs nak, jq and python3.
   The `build-apk` job runs it on every run, not only on tags.
+- `ensure-ubuntu-archive.sh`: makes sure apt lists an Ubuntu archive source
+  for the running release, since some runner images list only
+  `packages.microsoft.com` and fail `apt-get install` with "Unable to locate
+  package". It asks apt offline which indexes its sources name and does
+  nothing when the release's `main` and `universe` components are there;
+  otherwise it writes the release's stock archive and security sources to
+  `/etc/apt/sources.list.d/fips-ubuntu-archive.sources`, checks that apt now
+  sees `universe`, and prints a warning annotation. It does not run
+  `apt-get update`. Every workflow step that apt-installs on the host runner
+  runs it first, and both `package-freebsd.yml` jobs run it before
+  `vmactions/freebsd-vm`, which apt-installs qemu on the runner. A new host
+  apt step should do the same.
+- `test-ensure-ubuntu-archive.sh`: tests `ensure-ubuntu-archive.sh` in pinned
+  Ubuntu 24.04 and 26.04 containers: on stock sources in three spellings
+  (nothing may change), on an image stripped to a stand-in for Microsoft's
+  repository (the workflows' package list must fail to resolve before the
+  helper and install after it), as a user with sudo, against the stock amd64
+  and arm64 layouts, and on a non-Ubuntu os-release (it must refuse). It reads
+  the package list from the workflows. It needs docker, python3 with PyYAML
+  and network access to the archive and the registry, and exits 2 when it
+  cannot run. `ci.yml`'s `ci-parity` job runs it last.
 
 ## Rules for changing it
 
-- All four are linted with shellcheck as bash by `testing/check-shellcheck.sh`,
+- All six are linted with shellcheck as bash by `testing/check-shellcheck.sh`,
   which lists them by name. A new script here goes on that list.
 - Each script's header states which workflow and job calls it, and names
   any caller outside the workflows. Keep that true when a call moves.

@@ -248,7 +248,7 @@ jobs:
           zig version
 
       - name: Install llvm-strip
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
 
       # Cross-compile + strip once; both the .ipk and .apk packagers consume
       # these artifacts via --bin-dir, so the Rust build runs a single time
@@ -319,7 +319,7 @@ jobs:
       - name: Install jq
         run: |
           if ! command -v jq &>/dev/null; then
-            sudo apt-get update && sudo apt-get install -y jq
+            bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y jq
           fi
 
       # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral.
@@ -698,7 +698,7 @@ jobs:
           path: bins
 
       - name: Install fakeroot
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fakeroot
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends fakeroot
 
       # apk mkpkg lives in apk-tools v3, which is not packaged for Ubuntu, so we
       # build the pinned release from source. This is the SDK-free equivalent of
@@ -880,7 +880,7 @@ jobs:
       - name: Install jq
         run: |
           if ! command -v jq &>/dev/null; then
-            sudo apt-get update && sudo apt-get install -y jq
+            bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y jq
           fi
 
       # The Blossom upload helper against a stub server on this runner, with

@@ -262,6 +262,14 @@ jobs:
       # with the guards.
       - name: Check the chaos veth host-command bound against its cases
         run: bash testing/chaos/veth-host-test.sh
+      # The apt helper every host install step runs, against intact and
+      # stripped Ubuntu 24.04 and 26.04 images in containers, so a broken
+      # runner image does not affect it. It needs the Ubuntu archive and the
+      # registry, so it stays last: a network failure here (exit 2) leaves
+      # every guard above already run. GitHub-only; local CI runs no host apt
+      # step.
+      - name: Check the Ubuntu archive helper on a stripped image
+        run: bash .github/scripts/test-ensure-ubuntu-archive.sh
 
   fmt:
     name: Format check
@@ -281,7 +289,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           components: clippy
@@ -367,7 +375,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install llvm-ar
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
       - name: Install Rust toolchain (+ bare-metal targets)
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
@@ -463,7 +471,7 @@ jobs:
 
       - name: Install system dependencies (Linux only)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
 
       - name: Validate fips.nft syntax (Linux only)
         if: runner.os == 'Linux'
@@ -629,7 +637,7 @@ jobs:
       # nftables for the namespace tests run as root below, which count the
       # packets a test interface sends with an nft counter.
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
 
       # The same address-less interface the musl leg creates. Pinning the
       # contract on both libcs is what turns "glibc and musl agree about
@@ -735,7 +743,7 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
@@ -792,7 +800,7 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
@@ -835,7 +843,7 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
 
       # The same address-less interface the musl leg creates. Pinning the
       # contract on both libcs is what turns "glibc and musl agree about
@@ -916,7 +924,7 @@ jobs:
       # nftables for the namespace tests run as root below, which count the
       # packets a test interface sends with an nft counter.
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev nftables
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
@@ -1032,7 +1040,7 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
@@ -1225,7 +1233,7 @@ jobs:
       # toolchain the `cc`-driven dependencies link against. BLE is excluded on
       # musl by a cfg in crates/fips/Cargo.toml, so bluer is not in this build at all.
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev musl-tools
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y libdbus-1-dev musl-tools
 
       # The address-less interface the presence probe has to be tested
       # against; see the matching step on the glibc leg for why loopback

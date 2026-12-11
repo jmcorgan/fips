@@ -91,6 +91,13 @@ jobs:
           key: freebsd-cargo-15.1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: freebsd-cargo-15.1-
 
+      # vmactions/freebsd-vm apt-installs qemu on this runner, retrying after
+      # `apt-get update` when the first attempt fails. On a runner image that
+      # lists no Ubuntu archive both attempts fail, so add one first; the
+      # action's retry does the update.
+      - name: Make sure apt has an Ubuntu archive
+        run: bash .github/scripts/ensure-ubuntu-archive.sh
+
       - name: Build and smoke-install in FreeBSD VM
         uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1
         env:
@@ -465,6 +472,12 @@ jobs:
         run: |
           "$SHELLCHECK" --version
           "$SHELLCHECK" --shell=sh testing/pfsense-install-smoke.sh
+
+      # As in the build job: vmactions/freebsd-vm apt-installs qemu on this
+      # runner, and its retry after `apt-get update` cannot help on an image
+      # that lists no Ubuntu archive.
+      - name: Make sure apt has an Ubuntu archive
+        run: bash .github/scripts/ensure-ubuntu-archive.sh
 
       - name: Build and check the pfSense package in a FreeBSD VM
         uses: vmactions/freebsd-vm@f0552d3b69211736abd97f02ff3d4674c56b73b1 # v1

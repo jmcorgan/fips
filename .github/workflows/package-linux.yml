@@ -89,7 +89,7 @@ jobs:
       # toolchain and the build dependencies. llvm is here only for llvm-strip,
       # which build-tarball.sh uses on the binaries recovered from the package.
       - name: Install host packaging tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
+        run: bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm
 
       # The builder image travels between runners through the Actions cache,
       # shared with ci.yml's package job (same script, same key), rather than
