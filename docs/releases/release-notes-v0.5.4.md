@@ -223,7 +223,7 @@ Changes in what a node does with messages from an older peer:
 - **FreeBSD (x86_64)**: `.pkg` at the v0.5.4 release page.
 - **OpenWrt**: `.ipk` (OpenWrt 24.x and earlier) or `.apk` (OpenWrt 25+) at the v0.5.4 release page, for `aarch64_cortex-a53` and `x86_64`.
 - **Rust crate**: [`fips-mesh`](https://crates.io/crates/fips-mesh) 0.5.4 on crates.io, for embedding the library.
-- **From source**: `cargo build --release` from a checkout of the v0.5.4 tag (Rust 1.94.1 per `rust-toolchain.toml`; `libclang-dev` is a required Linux build prerequisite, and on glibc Linux so are `libdbus-1-dev` and `pkg-config`).
+- **From source**: `cargo build --release` from a checkout of the v0.5.4 tag (Rust 1.94.1 per `rust-toolchain.toml`; on glibc Linux `libdbus-1-dev` and `pkg-config` are required build prerequisites).
 - **Nix / NixOS**: `nix build .#fips` from a checkout of the v0.5.4 tag (see the Nix section of [`packaging/README.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/packaging/README.md)).
 
 There is no Android daemon artifact. Android is supported as an embedded crate.
