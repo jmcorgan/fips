@@ -23,6 +23,12 @@ source file already has a `mod tests` block, so the names would clash.
   the bounded book, timeouts and stalled key exchanges, and the `Failed`
   state the node reads while a dial is held off. Declared from `mod.rs` as
   `mod dial_backoff_tests`.
+- `mtu.rs`: tests for the link MTU the transport reports (`link_mtu` in
+  `mod.rs`): a pooled link's own MTU while a send stalled on the link holds
+  the pool's lock, the configured MTU for an address with no link, and that
+  a link closed, ended by its peer, or evicted no longer reports its MTU.
+  Its mock links carry an MTU other than the configured one, so the link's
+  value and the fallback differ. Declared from `mod.rs` as `mod mtu_tests`.
 - `unproven.rs`: tests for the pool's account of channels on which no
   handshake has completed, in `pool.rs`: when `unproven` names a
   never-verified link, that `hold` starts its timeout again, and that a link
