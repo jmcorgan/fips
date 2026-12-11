@@ -102,6 +102,10 @@
 #                    (deb-package, deb-build locally) is the release build.
 #                    Inside test-root's privileged step, one test runs on
 #                    GitHub only (testing/root-tests/privileged.sh says why).
+#                    The ci-parity job's test of
+#                    .github/scripts/ensure-ubuntu-archive.sh, the helper the
+#                    host apt steps of GitHub runners run; local CI runs no
+#                    host apt step.
 #   Local-only stages — cross-check-*: zig compiles of the macOS, Windows
 #                    and FreeBSD targets, which GitHub builds on their own
 #                    runners. root-explorers and mutations-explorers:
@@ -533,6 +537,9 @@ GITHUB_ONLY_STEPS = {
     ("build", "Build"):
         "native release builds on the arm64, macOS and Windows legs; on "
         "ubuntu-latest the .deb build (deb-build) is the release build",
+    ("ci-parity", "Check the Ubuntu archive helper on a stripped image"):
+        "the helper serves the host apt steps of GitHub runners; local CI "
+        "runs no host apt step",
 }
 LOCAL_ONLY = {
     "cross-check-*": "zig compiles of targets GitHub builds natively",

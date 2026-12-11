@@ -473,6 +473,12 @@ jobs:
           "$SHELLCHECK" --version
           "$SHELLCHECK" --shell=sh testing/pfsense-install-smoke.sh
 
+      # As in the build job: vmactions/freebsd-vm apt-installs qemu on this
+      # runner, and its retry after `apt-get update` cannot help on an image
+      # that lists no Ubuntu archive.
+      - name: Make sure apt has an Ubuntu archive
+        run: bash .github/scripts/ensure-ubuntu-archive.sh
+
       - name: Build and check the pfSense package in a FreeBSD VM
         uses: vmactions/freebsd-vm@f0552d3b69211736abd97f02ff3d4674c56b73b1 # v1
         env:
