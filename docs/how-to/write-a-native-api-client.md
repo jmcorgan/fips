@@ -56,6 +56,14 @@ Neither can happen while the daemon writes exactly one whole line per `sendmsg`
 and treats a short write as an error, which it does. That is an invariant of
 two programs, though, not of the socket type.
 
+**Do not pipeline setup commands if the client may run on macOS.** There the
+daemon's copy of a reply's descriptor goes when it reads the next command, and
+the kernel can then destroy a descriptor still unread in the earlier reply, so
+the flow or listener arrives already at end of file. Send one setup command
+per connection, as the Rust client does, or read each reply and its descriptor
+before sending the next command. See
+[Passing the descriptor](../reference/native-api.md#passing-the-descriptor).
+
 ## Step 3: Decide end of file from POLLHUP and an empty queue
 
 **An empty datagram and a closed peer both produce a zero-byte read, and

@@ -1,0 +1,501 @@
+{
+  "nftables": [
+    {
+      "table": {
+        "family": "inet",
+        "name": "fips_gateway"
+      }
+    },
+    {
+      "set": {
+        "elem": [
+          "fd02::1"
+        ],
+        "family": "inet",
+        "name": "fips_mesh_sources",
+        "table": "fips_gateway",
+        "type": "ipv6_addr"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "prerouting",
+        "name": "prerouting",
+        "policy": "accept",
+        "prio": -100,
+        "table": "fips_gateway",
+        "type": "nat"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "output",
+        "name": "output",
+        "policy": "accept",
+        "prio": -100,
+        "table": "fips_gateway",
+        "type": "nat"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "postrouting",
+        "name": "postrouting",
+        "policy": "accept",
+        "prio": 100,
+        "table": "fips_gateway",
+        "type": "nat"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "forward",
+        "name": "forward",
+        "policy": "accept",
+        "prio": 0,
+        "table": "fips_gateway",
+        "type": "filter"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "prerouting",
+        "name": "raw_prerouting",
+        "policy": "accept",
+        "prio": -300,
+        "table": "fips_gateway",
+        "type": "filter"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "input",
+        "name": "input",
+        "policy": "accept",
+        "prio": 0,
+        "table": "fips_gateway",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "prerouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "br-lan"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": "fd01::1"
+            }
+          },
+          {
+            "dnat": {
+              "addr": "fd02::1",
+              "family": "ip6"
+            }
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": "fd01::1"
+            }
+          },
+          {
+            "dnat": {
+              "addr": "fd02::1",
+              "family": "ip6"
+            }
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "postrouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "br-lan"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "fips0"
+            }
+          },
+          {
+            "masquerade": null
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "postrouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "fips0"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": "@fips_mesh_sources"
+            }
+          },
+          {
+            "masquerade": null
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "postrouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": "fd02::1"
+            }
+          },
+          {
+            "snat": {
+              "addr": "fd01::1",
+              "family": "ip6"
+            }
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "forward",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "nfproto"
+                }
+              },
+              "op": "==",
+              "right": "ipv6"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "fips0"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "!=",
+              "right": "br-lan"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "ct": {
+                  "key": "state"
+                }
+              },
+              "op": "!",
+              "right": [
+                "established",
+                "related"
+              ]
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "raw_prerouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "!=",
+              "right": "br-lan"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "!=",
+              "right": "lo"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": {
+                "prefix": {
+                  "addr": "fd01::",
+                  "len": 112
+                }
+              }
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "raw_prerouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "!=",
+              "right": "fips0"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "!=",
+              "right": "lo"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": "@fips_mesh_sources"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": {
+                "prefix": {
+                  "addr": "fd01::",
+                  "len": 112
+                }
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "type",
+                  "protocol": "icmpv6"
+                }
+              },
+              "op": "==",
+              "right": "nd-neighbor-solicit"
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip6"
+                }
+              },
+              "op": "==",
+              "right": {
+                "prefix": {
+                  "addr": "fd01::",
+                  "len": 112
+                }
+              }
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "reject": {
+              "expr": "port-unreachable",
+              "type": "icmpx"
+            }
+          }
+        ],
+        "family": "inet",
+        "table": "fips_gateway"
+      }
+    }
+  ]
+}

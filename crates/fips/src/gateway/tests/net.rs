@@ -354,3 +354,17 @@ fn an_address_is_in_a_cidr_when_its_prefix_bits_match() {
         assert!(!in_cidr(addr("fd01::7"), bad), "{bad}");
     }
 }
+
+/// The interface lookup finds loopback, fails for a name no interface has,
+/// and refuses a name holding a NUL byte instead of panicking on it.
+#[test]
+fn the_interface_index_is_found_by_name_and_a_bad_name_fails() {
+    let lo = iface_index("lo").expect("every network namespace has lo");
+    assert!(lo > 0, "lo has index {lo}");
+    assert!(
+        iface_index("nosuchiface0").is_err(),
+        "a name no interface has was found"
+    );
+    let nul = iface_index("lo\0x").expect_err("a name holding a NUL was looked up");
+    assert_eq!(nul.kind(), std::io::ErrorKind::InvalidInput);
+}

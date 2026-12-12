@@ -123,9 +123,9 @@ set. Because the delete and the recreate share one transaction, the
 table never leaves the packet path; the leading add gives the
 delete a target when no table exists yet, and a batch the kernel
 refuses leaves the previous table in place. Rebuilding the whole
-table avoids reliance on kernel rule-handle tracking, which the
-rustables crate does not expose. The table holds the two masquerades
-into `fips0`, the forward drop, the pool drop, the forged-source drop
+table avoids tracking the kernel's rule handles to edit rules in
+place. The table holds the two masquerades into `fips0`, the
+forward drop, the pool drop, the forged-source drop
 and its set, the pool reject and its neighbour-solicitation exception,
 three rules per live outbound mapping
 (at most 1000 mappings), one rule per inbound forward, and one extra
@@ -746,9 +746,9 @@ At a stop, changes still running are given one second and then
 abandoned, their `ip` killed; the cleanup that follows removes every
 proxy NDP entry in the pool.
 
-The rustables crate does not expose rule-handle tracking, so
-incremental update of individual rules is not available. Atomic
-rebuild was chosen for simplicity and correctness: it eliminates an
+The gateway does not track the kernel's rule handles, so it does
+not update individual rules in place. Atomic rebuild was chosen for
+simplicity and correctness: it eliminates an
 entire class of partial-update inconsistency bugs at the cost of
 repeating the (cheap) rule construction on every change. The total
 rule count is bounded by the live-mapping ceiling (1000 mappings,

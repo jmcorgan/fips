@@ -2221,12 +2221,16 @@ mod tests {
 /// Screening of untrusted datagrams by the `.fips` responder.
 ///
 /// These tests use only `handle_dns_packet`, `run_dns_responder`, the host
-/// map types and byte builders of their own, so they run unchanged against
-/// the responder before and after its datagrams were screened.
+/// map types and the byte builders in `crate::testutil::dns`, so they run
+/// unchanged against the responder before and after its datagrams were
+/// screened.
 #[cfg(test)]
 mod screening_tests {
     use super::*;
     use crate::Identity;
+    use crate::testutil::dns::{
+        aaaa_query, message, padded_query, query, question, rcode, wire_name, word,
+    };
     use simple_dns::Packet;
     use simple_dns::rdata::RData;
     use std::time::Duration;
@@ -2261,17 +2265,6 @@ mod screening_tests {
     /// A daytime service's reply, as it would arrive from port 13.
     const DAYTIME: &[u8] = b"Thu Oct  9 12:00:00 2026\r\n";
 
-    /// A dotted name in wire form, ending in the root label.
-    fn wire_name(name: &str) -> Vec<u8> {
-        let mut out = Vec::new();
-        for label in name.split('.').filter(|l| !l.is_empty()) {
-            out.push(label.len() as u8);
-            out.extend_from_slice(label.as_bytes());
-        }
-        out.push(0);
-        out
-    }
-
     /// A 255-byte wire name: three 63-byte labels and a 61-byte label, every
     /// label byte `fill`.
     fn longest_name(fill: u8) -> Vec<u8> {
@@ -2283,68 +2276,6 @@ mod screening_tests {
         out.push(0);
         assert_eq!(out.len(), 255);
         out
-    }
-
-    /// A message: header with `id`, `flags` and the four counts, then `body`.
-    fn message(id: u16, flags: u16, counts: [u16; 4], body: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&id.to_be_bytes());
-        out.extend_from_slice(&flags.to_be_bytes());
-        for count in counts {
-            out.extend_from_slice(&count.to_be_bytes());
-        }
-        out.extend_from_slice(body);
-        out
-    }
-
-    /// A question: a wire name, then type and class.
-    fn question(name: &[u8], qtype: u16, qclass: u16) -> Vec<u8> {
-        let mut out = name.to_vec();
-        out.extend_from_slice(&qtype.to_be_bytes());
-        out.extend_from_slice(&qclass.to_be_bytes());
-        out
-    }
-
-    /// A one-question query with no records.
-    fn query(id: u16, flags: u16, name: &str, qtype: u16, qclass: u16) -> Vec<u8> {
-        let body = question(&wire_name(name), qtype, qclass);
-        message(id, flags, [1, 0, 0, 0], &body)
-    }
-
-    /// An AAAA IN query for `name`, no flags.
-    fn aaaa_query(id: u16, name: &str) -> Vec<u8> {
-        query(id, 0, name, TYPE_AAAA, CLASS_IN)
-    }
-
-    /// An AAAA IN query for `name` carrying one EDNS OPT record whose
-    /// padding option makes the datagram exactly `total` bytes long.
-    fn padded_query(id: u16, name: &str, total: usize) -> Vec<u8> {
-        let mut body = question(&wire_name(name), TYPE_AAAA, CLASS_IN);
-        let fixed = 12 + body.len() + 11 + 4;
-        let pad = total
-            .checked_sub(fixed)
-            .expect("total too small for the OPT");
-        body.push(0); // root owner
-        body.extend_from_slice(&41u16.to_be_bytes()); // OPT
-        body.extend_from_slice(&1232u16.to_be_bytes()); // UDP payload size
-        body.extend_from_slice(&0u32.to_be_bytes()); // extended rcode and flags
-        body.extend_from_slice(&((4 + pad) as u16).to_be_bytes());
-        body.extend_from_slice(&12u16.to_be_bytes()); // padding option
-        body.extend_from_slice(&(pad as u16).to_be_bytes());
-        body.extend(std::iter::repeat_n(0u8, pad));
-        let out = message(id, 0, [1, 0, 0, 1], &body);
-        assert_eq!(out.len(), total);
-        out
-    }
-
-    /// The big-endian `u16` at `offset`.
-    fn word(bytes: &[u8], offset: usize) -> u16 {
-        u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
-    }
-
-    /// The rcode in a reply's header.
-    fn rcode(reply: &[u8]) -> u16 {
-        word(reply, 2) & 0x000F
     }
 
     /// A fresh identity and its `<npub>.fips` name.
@@ -2818,28 +2749,16 @@ mod interop_tests {
     use crate::gateway::dns::handle_query;
     use crate::gateway::dns::tests::confirmed_events;
     use crate::gateway::pool::{PoolEvent, VirtualIpPool};
+    use crate::testutil::dns::{query, word};
     use std::sync::Arc;
     use tokio::net::UdpSocket;
 
     /// The gateway's configured record TTL, in seconds.
     const TTL: u32 = 60;
 
-    /// The big-endian `u16` at `offset`.
-    fn word(bytes: &[u8], offset: usize) -> u16 {
-        u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
-    }
-
     /// An AAAA IN query for `name` with RD set.
     fn rd_query(id: u16, name: &str) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&id.to_be_bytes());
-        out.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
-        for label in name.split('.') {
-            out.push(label.len() as u8);
-            out.extend_from_slice(label.as_bytes());
-        }
-        out.extend_from_slice(&[0, 0, 28, 0, 1]);
-        out
+        query(id, 0x0100, name, 28, 1)
     }
 
     /// The daemon's responder on `127.0.0.1:0`, with a hosts file mapping

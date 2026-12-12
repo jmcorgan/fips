@@ -58,6 +58,14 @@ enabled by default; activation is an explicit operator gesture
 documented in
 [../how-to/enable-mesh-firewall.md](../how-to/enable-mesh-firewall.md).
 
+On OpenWrt the package loads no `inet fips` table. Its setup puts
+`fips0` in a fw4 firewall zone of its own, `fips`, which rejects new
+inbound connections except ping and gateway port forwards, and is on
+by default. fipstop's listener panel and the `show_listening_sockets`
+query see that the zone holds the TUN, so they report an active
+firewall and show every listener as `unknown`: the zone's rules are
+not read. `nft list chain inet fw4 input_fips` shows them.
+
 ## Drop-In File Format
 
 Operator extensions live under `/etc/fips/fips.d/` with the `.nft`
@@ -463,7 +471,7 @@ control socket, its config files and the native datagram API):
 | Spoofed msg2 | Index lookup + Noise ephemeral key binding |
 | Address spoofing | Cryptographic authority, not address-based |
 | Session correlation | Index rotation on rekey |
-| Inbound exposure on the mesh interface | Default-deny nftables baseline (operator opt-in), scoped by its `fips_if` define |
+| Inbound exposure on the mesh interface | Default-deny nftables baseline (operator opt-in), scoped by its `fips_if` define; on OpenWrt, the fw4 `fips` zone (on by default) |
 | Sybil identities | Discretionary peering + handshake rate limiting + optional peer ACL |
 | Eclipse attack | Diverse peering across independent operators and transports |
 | Unauthorized peer admission | Optional `peers.allow` and `peers.deny` lists, applied to an inbound initiator once msg3 reveals it, after msg2 has been sent and a session index allocated, and before the link is promoted; a refused initiator is sent an encrypted Disconnect, and the msg1 rate limit bounds how many handshakes refused initiators can open, not the msg3s sent on each. `peers.allow` alone refuses no one: the strict posture needs `ALL` in `peers.deny` (see [Peer ACL](#peer-acl)) |

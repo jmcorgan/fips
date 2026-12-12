@@ -426,7 +426,7 @@ async fn serve_excluding(
         tokio::select! {
             result = crate::ipv6tun::dns::recv_with_pktinfo(&socket, &mut buf) => {
                 let (len, client_addr, arrival) = result?;
-                let mesh_ifindex = rustables::iface_index(mesh_if).ok();
+                let mesh_ifindex = super::net::iface_index(mesh_if).ok();
                 if mesh_arrival(arrival.ifindex, mesh_ifindex, ipv6_socket) {
                     debug!(
                         src = %client_addr,
@@ -1367,6 +1367,7 @@ pub(crate) mod tests {
 mod screening_tests {
     use super::tests::confirmed_events;
     use super::*;
+    use crate::testutil::dns::{aaaa_query, message, padded_query, query, question, rcode, word};
     use simple_dns::Packet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1399,80 +1400,6 @@ mod screening_tests {
     const REFUSED: u16 = 5;
     /// A daytime service's reply, as it would arrive from port 13.
     const DAYTIME: &[u8] = b"Thu Oct  9 12:00:00 2026\r\n";
-
-    /// `name` in wire form, with a label per dot-separated part.
-    fn wire_name(name: &str) -> Vec<u8> {
-        let mut out = Vec::new();
-        for label in name.split('.').filter(|l| !l.is_empty()) {
-            out.push(label.len() as u8);
-            out.extend_from_slice(label.as_bytes());
-        }
-        out.push(0);
-        out
-    }
-
-    /// A message with this header and `body` after it.
-    fn message(id: u16, flags: u16, counts: [u16; 4], body: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&id.to_be_bytes());
-        out.extend_from_slice(&flags.to_be_bytes());
-        for count in counts {
-            out.extend_from_slice(&count.to_be_bytes());
-        }
-        out.extend_from_slice(body);
-        out
-    }
-
-    /// A question section entry for the wire name `name`.
-    fn question(name: &[u8], qtype: u16, qclass: u16) -> Vec<u8> {
-        let mut out = name.to_vec();
-        out.extend_from_slice(&qtype.to_be_bytes());
-        out.extend_from_slice(&qclass.to_be_bytes());
-        out
-    }
-
-    /// A one-question message asking for `name`.
-    fn query(id: u16, flags: u16, name: &str, qtype: u16, qclass: u16) -> Vec<u8> {
-        message(
-            id,
-            flags,
-            [1, 0, 0, 0],
-            &question(&wire_name(name), qtype, qclass),
-        )
-    }
-
-    /// A plain AAAA query for `name`, class IN, no flags.
-    fn aaaa_query(id: u16, name: &str) -> Vec<u8> {
-        query(id, 0, name, TYPE_AAAA, CLASS_IN)
-    }
-
-    /// An AAAA IN query for `name` with one EDNS OPT record padded so the
-    /// datagram is exactly `total` bytes long.
-    fn padded_query(id: u16, name: &str, total: usize) -> Vec<u8> {
-        let mut body = question(&wire_name(name), TYPE_AAAA, CLASS_IN);
-        let pad = total - (12 + body.len() + 15);
-        body.push(0);
-        body.extend_from_slice(&41u16.to_be_bytes());
-        body.extend_from_slice(&1232u16.to_be_bytes());
-        body.extend_from_slice(&0u32.to_be_bytes());
-        body.extend_from_slice(&((4 + pad) as u16).to_be_bytes());
-        body.extend_from_slice(&12u16.to_be_bytes());
-        body.extend_from_slice(&(pad as u16).to_be_bytes());
-        body.extend(std::iter::repeat_n(0u8, pad));
-        let out = message(id, 0, [1, 0, 0, 1], &body);
-        assert_eq!(out.len(), total);
-        out
-    }
-
-    /// The big-endian `u16` at `offset`.
-    fn word(bytes: &[u8], offset: usize) -> u16 {
-        u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
-    }
-
-    /// The rcode in a reply's header.
-    fn rcode(reply: &[u8]) -> u16 {
-        word(reply, 2) & 0x000F
-    }
 
     /// The upstream's answer to `query`: its header and question with QR,
     /// AA and `rcode` set, plus an AAAA record for `addr` when given.

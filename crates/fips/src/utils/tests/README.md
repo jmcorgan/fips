@@ -4,6 +4,16 @@ Unit tests for the modules in `crates/fips/src/utils/`, one file per module, eac
 as a child module of the file it tests so it can reach that file's private
 items.
 
+- `accept.rs`: the pause the daemon's accept loops take after an accept
+  error. The break is the real one: a listener with a connection waiting, in a
+  process whose descriptor table is full, so the kernel returns `EMFILE` and
+  the listener stays readable. Over a 2.5-second shortage the helper makes at
+  most one attempt per `ACCEPT_PAUSE`, where a retry with no pause makes
+  millions, and it returns the connection once a descriptor comes free. The
+  test lowers `RLIMIT_NOFILE`, so it re-runs itself in a child process to
+  keep the limit away from every other test. It tests the helper once; that
+  the native API's and the control socket's accept loops call it is checked
+  by reading.
 - `onlink.rs`: the test of `read_system` in `onlink.rs`, attached from there
   with `#[cfg(test)] #[path = "tests/onlink.rs"] mod tests;` (names
   `utils::onlink::tests::...`): the system read holds every decodable up

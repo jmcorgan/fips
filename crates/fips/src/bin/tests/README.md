@@ -6,6 +6,18 @@ declared from that binary's source file as `#[cfg(test)] #[path =
 "tests/<file>.rs"] mod <name>;`, so it can reach the binary's private items.
 The tests run with `cargo test -p fips-mesh --bins`.
 
+- `fips_gateway.rs` tests `../fips-gateway.rs` (Linux only, like the binary)
+  as module `mark_tests`: the pool state write (`write_mark`) that the
+  start, the tick and the tick task's wake on a refused name all call. On a
+  restarted seven-address pool whose next name was refused for want of a
+  write, a write into a temporary directory confirms the mark and the next
+  name gets its address with no tick; a failed write turns marks off, so
+  names are issued, as a failed tick write always did; and a pool whose mark
+  is far enough ahead gets no write. The tick task's wake itself is a call to
+  this function and is not driven by a test: nothing here runs the gateway
+  through a restart. Nor is `read_conntrack`, which reads the live system:
+  a revert of it to a whole-table read passes every test and loses only the
+  memory saving of reading the pool prefix alone.
 - `fipsctl.rs` tests `../fipsctl.rs` as module `query_tests`: `query`, which
   sends a request to the control socket and, for `show_status` when the
   node's reply leaves out one of the IPv6 adapter's keys, also asks the

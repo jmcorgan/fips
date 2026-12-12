@@ -949,7 +949,6 @@ async fn a_lan_advert_naming_another_interfaces_prefix_is_not_dialled() {
 
 /// 127.0.0.0/8 on interface [`LAN_TEST_IF`], for tests that dial several
 /// loopback addresses.
-#[cfg(target_os = "linux")]
 fn loopback_net() -> fips_core::utils::onlink::OnLinkPrefixes {
     fips_core::utils::onlink::OnLinkPrefixes::from_indexed([(
         "127.0.0.0".parse().unwrap(),
@@ -958,9 +957,13 @@ fn loopback_net() -> fips_core::utils::onlink::OnLinkPrefixes {
     )])
 }
 
-/// 100 adverts under fresh keys, two at each of 50 loopback addresses.
-/// Only Linux answers on all of 127.0.0.0/8 without configuration.
-#[cfg(target_os = "linux")]
+/// 100 adverts under fresh keys, two at each of 50 loopback addresses, so
+/// the per-address limit does not hide the in-flight cap.
+///
+/// The addresses need not answer, or even accept a send: macOS and FreeBSD
+/// configure only 127.0.0.1, and a dial whose msg1 send fails keeps its
+/// handshake leg until the stale-connection sweep, so it counts as in
+/// flight just as one that was sent does.
 fn spread_burst() -> Vec<crate::mdns::LanEvent> {
     (0..100u16)
         .map(|i| lan_event(&format!("127.0.0.{}:{}", 1 + i / 2, 10_001 + i)))
@@ -969,7 +972,6 @@ fn spread_burst() -> Vec<crate::mdns::LanEvent> {
 
 /// A burst of adverts under fresh keys, none of which will ever complete a
 /// handshake, starts no more handshakes than the in-flight cap.
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_burst_of_lan_adverts_under_fresh_keys_is_dialled_at_the_in_flight_cap() {
     let mut node = lan_node().await;
@@ -1040,7 +1042,6 @@ async fn an_off_link_lan_advert_never_enters_the_pending_set() {
 
 /// Held candidates are not dialled again while the first eight dials are
 /// still connecting.
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn pending_lan_dials_are_not_repeated_while_the_first_eight_are_connecting() {
     let mut node = lan_node().await;

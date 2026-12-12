@@ -253,7 +253,10 @@ pub(crate) fn listening(fips0: Ipv6Addr, tun: &str) -> Value {
 ///
 /// A loaded table that does not police `tun` (scoped to another interface,
 /// or scoped in a way the classifier cannot read) protects nothing on the
-/// TUN, so the reply reports it exactly as if no table were loaded.
+/// TUN, so the reply reports it exactly as if no table were loaded. On
+/// OpenWrt, fw4's `fips` zone holding `tun` polices it: the reply reports an
+/// active firewall and, since the zone's rules are not read, every row
+/// `unknown`.
 pub(crate) fn render(
     classifier: &FilterClassifier,
     tun: &str,
@@ -292,3 +295,7 @@ pub(crate) fn render(
 #[cfg(test)]
 #[path = "tests/status.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/status_fw4.rs"]
+mod fw4_tests;

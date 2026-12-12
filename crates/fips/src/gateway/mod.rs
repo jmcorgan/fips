@@ -9,6 +9,7 @@ pub mod dns;
 pub mod events;
 pub mod nat;
 pub mod net;
+mod nft;
 pub mod pool;
 pub mod shutdown;
 pub mod state;

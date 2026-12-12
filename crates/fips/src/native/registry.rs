@@ -120,8 +120,13 @@ pub enum RegistryError {
     #[error("no ephemeral port is free")]
     NoPort,
 
-    /// The node is already holding as many flows as it will.
-    #[error("this node holds its maximum of {0} flows")]
+    /// The node is already holding as many flows and listeners as it will.
+    ///
+    /// A listener takes a slot under `max_flows` as a flow does when a client
+    /// binds or connects, because each holds daemon descriptors until its
+    /// client lets go. An arriving flow is checked against the flows alone
+    /// (see [`Registry::deliver`]).
+    #[error("this node holds its maximum of {0} flows and listeners")]
     TooManyFlows(usize),
 
     /// The listener already has as many unaccepted flows as it will hold.
@@ -282,6 +287,12 @@ impl Registry {
         self.flows.len() + self.pending.len()
     }
 
+    /// How many of the `max_flows` slots a client's `listen` or `connect`
+    /// sees taken: every flow, established and pending, and every listener.
+    fn occupied(&self) -> usize {
+        self.flow_count() + self.listeners.len()
+    }
+
     /// How many local ports are held.
     pub fn port_count(&self) -> usize {
         self.ports.len()
@@ -347,14 +358,24 @@ impl Registry {
     /// listener hears from new peers alone: an established key outranks the
     /// port in [`Registry::deliver`], so the flows that outlived the previous
     /// listener keep their own traffic.
+    ///
+    /// A listener counts against `max_flows` with the flows, so one client
+    /// cannot bind listeners until the daemon runs out of descriptors: each
+    /// one holds a socket pair half and a task until its client closes it.
     pub fn listen(
         &mut self,
         port: Option<u16>,
         arrivals: Sender<Arrival>,
     ) -> Result<u16, RegistryError> {
+        if let Some(port) = port {
+            check_bindable(port)?;
+        }
+        if self.occupied() >= self.limits.max_flows {
+            return Err(RegistryError::TooManyFlows(self.limits.max_flows));
+        }
+
         let port = match port {
             Some(port) => {
-                check_bindable(port)?;
                 if self.ports.contains_key(&port) {
                     return Err(RegistryError::PortTaken(port));
                 }
@@ -390,7 +411,7 @@ impl Registry {
         now: HostInstant,
     ) -> Result<(u16, u64), RegistryError> {
         check_bindable(remote)?;
-        if self.flow_count() >= self.limits.max_flows {
+        if self.occupied() >= self.limits.max_flows {
             return Err(RegistryError::TooManyFlows(self.limits.max_flows));
         }
 
@@ -499,6 +520,10 @@ impl Registry {
         if !self.listeners.contains_key(&dst) {
             return Delivery::Drop(DropCause::NoPort);
         }
+        // Flows alone, not listeners: an arrival needs a listener to land on,
+        // so counting listeners here would let a client's own binds refuse
+        // the peers it is listening for. The listeners themselves are bounded
+        // where a client makes them, in `listen`.
         if self.flow_count() >= self.limits.max_flows {
             return Delivery::Drop(DropCause::TooManyFlows);
         }
@@ -690,6 +715,10 @@ mod alloc_tests;
 #[cfg(test)]
 #[path = "tests/registry_share.rs"]
 mod share_tests;
+
+#[cfg(test)]
+#[path = "tests/registry_cap.rs"]
+mod cap_tests;
 
 #[cfg(test)]
 mod tests {

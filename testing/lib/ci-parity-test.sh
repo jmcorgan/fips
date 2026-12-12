@@ -285,8 +285,8 @@ fresh && cp "$SCRATCH/freebsd.yml" "$SCRATCH/tree/.github/workflows/package-free
     && check "the healthy tree with the FreeBSD package workflow passes" \
         "$([ "$RC" -eq 0 ] && echo 0 || echo 1)" "rc=$RC" \
     && plant .github/workflows/package-freebsd.yml \
-    "            cargo test --no-run" \
-    "            cargo test --no-run --features explorers"
+    "            CARGO_BUILD_JOBS=2 cargo test --no-run" \
+    "            CARGO_BUILD_JOBS=2 cargo test --no-run --features explorers"
 expect_red "fips-mesh's explorers in a push-started package workflow" \
     "package-freebsd.yml: build: step"
 

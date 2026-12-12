@@ -564,6 +564,22 @@ fn the_endpoint_rule_refuses_a_zoned_address() {
     );
 }
 
+/// The standard parser reads a zone of `%0` or `%00` as scope id 0, the
+/// same value an unzoned address carries, so the zone has to be refused
+/// from the text rather than from the parsed scope id.
+#[test]
+fn the_endpoint_rule_refuses_a_zone_index_of_zero() {
+    let rows = [
+        ("udp", "[2600::1%0]:2121"),
+        ("udp", "[2600::1%00]:2121"),
+        ("tcp", "[2600::1%0]:443"),
+        ("udp", "[::ffff:8.8.8.8%0]:2121"),
+    ];
+    for (transport, addr) in rows {
+        assert!(!usable(transport, addr), "{transport} {addr:?}");
+    }
+}
+
 /// A host name of `len` bytes, of labels of 63 bytes but the last.
 fn name_of_len(len: usize) -> String {
     let name = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "b".repeat(len - 192));

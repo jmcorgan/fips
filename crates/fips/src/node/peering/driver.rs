@@ -63,11 +63,11 @@ impl Node {
     ///
     /// A dial round dials up to `MAX_PARALLEL_PATH_CANDIDATES_PER_PEER` (4)
     /// of a peer's addresses together, and each leg that fails reports here,
-    /// so a failure is counted only when it ends the round: when no other outbound leg or pending connect toward the peer is
-    /// still in flight. `ending` is the failed leg's own link while it is still
-    /// registered, so it does not hold its own round open. The retry count and
-    /// backoff therefore advance once per round, however many addresses the
-    /// peer has.
+    /// so a failure is counted only when it ends the round: when no other
+    /// outbound leg or pending connect toward the peer is still in flight.
+    /// `ending` is the failed leg's own link while it is still registered, so
+    /// it does not hold its own round open. The retry count and backoff
+    /// therefore advance once per round, however many addresses the peer has.
     ///
     /// The pure core cannot observe the peers map, so the driver drops the
     /// event here when the peer is already connected, then feeds the

@@ -81,7 +81,7 @@ use fips_core::identity::NodeAddr;
 use fips_core::transport::{TransportAddr, TransportId};
 use io::{BleIo, BleScanner, BleStream};
 use neighbor::NeighborBuffer;
-use pool::{Admission, Admitted, BleConnection, ConnectionPool, Verify};
+use pool::{Admission, Admitted, BleConnection, ConnectionPool, LinkMtus, Verify};
 use recall::Recall;
 use stats::BleStats;
 use stream_read::BleStreamRead;
@@ -171,6 +171,8 @@ pub struct BleTransport<I: BleIo> {
     io: Arc<I>,
     /// Established connection pool.
     pool: Arc<Mutex<ConnectionPool<Arc<I::Stream>>>>,
+    /// The pooled links' MTUs, kept by the pool and read without its lock.
+    mtus: LinkMtus,
     /// Pending connection attempts.
     connecting: Arc<Mutex<HashMap<TransportAddr, ConnectingEntry>>>,
     /// Addresses whose last dials failed, and when the next may start. See
@@ -537,15 +539,16 @@ impl<I: BleIo> BleTransport<I> {
         io: I,
         packet_tx: PacketTx,
     ) -> Self {
-        let max_conns = config.max_connections();
-        let verify_grace = config.verify_grace();
+        let pool = ConnectionPool::new(config.max_connections(), config.verify_grace());
+        let mtus = pool.mtus();
         Self {
             transport_id,
             name,
             config,
             state: TransportState::Configured,
             io: Arc::new(io),
-            pool: Arc::new(Mutex::new(ConnectionPool::new(max_conns, verify_grace))),
+            pool: Arc::new(Mutex::new(pool)),
+            mtus,
             connecting: Arc::new(Mutex::new(HashMap::new())),
             dial_backoff: DialBackoffs::default(),
             packet_tx,
@@ -1066,14 +1069,14 @@ impl<I: BleIo> BleTransport<I> {
         (pool.held(addr), pool.retiring(addr))
     }
 
-    /// Get the link MTU for a specific address.
+    /// Get the link MTU for a specific address: the pooled link's effective
+    /// MTU, or the configured MTU when no link is pooled there.
+    ///
+    /// Read from the pool's MTU map, not through the pool's lock: a pooled
+    /// link must not report the configured MTU just because another task
+    /// holds that lock.
     pub fn link_mtu(&self, addr: &TransportAddr) -> u16 {
-        if let Ok(pool) = self.pool.try_lock()
-            && let Some(conn) = pool.get(addr)
-        {
-            return conn.effective_mtu();
-        }
-        self.config.mtu()
+        self.mtus.get(addr).unwrap_or_else(|| self.config.mtu())
     }
 }
 
@@ -1619,6 +1622,10 @@ mod connection_tests;
 #[cfg(test)]
 #[path = "tests/dial_backoff.rs"]
 mod dial_backoff_tests;
+
+#[cfg(test)]
+#[path = "tests/mtu.rs"]
+mod mtu_tests;
 
 #[cfg(test)]
 mod tests {

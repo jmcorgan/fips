@@ -38,6 +38,13 @@
 //! treated as not protecting it. The first rule that returns or that
 //! matches on the input interface by any key decides the scope, so a
 //! chain scoped some other way is unreadable rather than unscoped.
+//!
+//! OpenWrt loads no `inet fips` table: its package puts the TUN in fw4's
+//! `fips` zone instead. When `inet fips` is absent the classifier reads
+//! which interfaces fw4's `input` chain hands to that zone
+//! (`iifname "fips0" jump input_fips`). A TUN among them is policed, but
+//! the zone's own rules are not read, so every listener on it is
+//! [`FilterState::Unknown`] rather than [`FilterState::NoFirewall`].
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -87,8 +94,12 @@ pub enum Scope {
 pub struct FilterClassifier {
     /// Parsed rule list for the `inbound` chain, in order. `None`
     /// when the table does not exist (`fips-firewall.service` not
-    /// active) — every classification call returns `NoFirewall`.
+    /// active) — every classification call returns `NoFirewall`,
+    /// unless fw4's `fips` zone holds interfaces.
     rules: Option<Vec<Rule>>,
+    /// The interfaces fw4's `input` chain hands to its `fips` zone, read
+    /// only when `rules` is `None`. The zone's rules are not read.
+    zone: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -157,20 +168,37 @@ enum Verdict {
 impl FilterClassifier {
     /// No-firewall classifier (used on non-Linux targets).
     pub fn no_firewall() -> Self {
-        Self { rules: None }
+        Self {
+            rules: None,
+            zone: Vec::new(),
+        }
     }
 
     /// Build a classifier by querying the running kernel for the
-    /// current `inet fips` inbound chain. Returns a [`Self::no_firewall`]
-    /// classifier when the table is absent.
+    /// current `inet fips` inbound chain. When the table is absent, the
+    /// interfaces fw4's `fips` zone holds are read instead; with neither,
+    /// this is a [`Self::no_firewall`] classifier.
     #[cfg(target_os = "linux")]
     pub fn query() -> Self {
-        let json = match run_nft_list() {
-            Some(j) => j,
-            None => return Self::no_firewall(),
-        };
-        let rules = parse_inbound_rules(&json);
-        Self { rules: Some(rules) }
+        if let Some(json) = nft_list(&["table", "inet", "fips"]) {
+            return Self {
+                rules: Some(parse_inbound_rules(&json)),
+                zone: Vec::new(),
+            };
+        }
+        match nft_list(&["chain", "inet", "fw4", "input"]) {
+            Some(json) => Self::from_fw4(&json),
+            None => Self::no_firewall(),
+        }
+    }
+
+    /// A classifier for a host with no `inet fips` table, from fw4's
+    /// `input` chain.
+    fn from_fw4(json: &Value) -> Self {
+        Self {
+            rules: None,
+            zone: zone_ifaces(json),
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -184,17 +212,27 @@ impl FilterClassifier {
     pub(crate) fn from_nft_json(json: &Value) -> Self {
         Self {
             rules: Some(parse_inbound_rules(json)),
+            zone: Vec::new(),
         }
     }
 
-    /// True iff the `inet fips` table is currently loaded — i.e.
-    /// `fips-firewall.service` is active.
-    pub fn is_active(&self) -> bool {
-        self.rules.is_some()
+    /// Build a classifier from captured `nft -j list chain inet fw4 input`
+    /// output, as [`Self::query`] would on a router with no `inet fips`
+    /// table.
+    #[cfg(test)]
+    pub(crate) fn from_input(json: &Value) -> Self {
+        Self::from_fw4(json)
     }
 
-    /// The interface scope of the loaded chain, `None` when no table is
-    /// loaded. Read from the first rule that returns or that matches on
+    /// True when a firewall that polices FIPS traffic is loaded: the
+    /// `inet fips` table (`fips-firewall.service` active), or, on
+    /// OpenWrt, fw4's `fips` zone holding at least one interface.
+    pub fn is_active(&self) -> bool {
+        self.rules.is_some() || !self.zone.is_empty()
+    }
+
+    /// The interface scope of the loaded chain, `None` when no `inet fips`
+    /// table is loaded, fw4's zone included. Read from the first rule that returns or that matches on
     /// the input interface.
     pub fn scope(&self) -> Option<Scope> {
         let rules = self.rules.as_ref()?;
@@ -225,12 +263,14 @@ impl FilterClassifier {
     /// unscoped, or scoped to exactly `tun`. A missing table, a chain
     /// scoped to another interface and an unreadable scope are all false,
     /// so the caller reports the TUN as unprotected rather than assuming
-    /// it is filtered.
+    /// it is filtered. With no table, true when fw4's `fips` zone holds
+    /// `tun`.
     pub fn polices(&self, tun: &str) -> bool {
         match self.scope() {
             Some(Scope::Unscoped) => true,
             Some(Scope::Iface(name)) => name == tun,
-            Some(Scope::Unreadable) | None => false,
+            Some(Scope::Unreadable) => false,
+            None => self.zone.iter().any(|name| name == tun),
         }
     }
 
@@ -247,7 +287,9 @@ impl FilterClassifier {
     /// Classify a single (proto, port) pair.
     pub fn classify(&self, proto: Proto, port: u16) -> FilterState {
         let rules = match &self.rules {
-            None => return FilterState::NoFirewall,
+            None if self.zone.is_empty() => return FilterState::NoFirewall,
+            // fw4's zone filters these listeners by rules not read here.
+            None => return FilterState::Unknown,
             Some(r) => r,
         };
 
@@ -381,20 +423,24 @@ fn rule_might_reference_port(rule: &Rule, proto: Proto, port: u16) -> bool {
 
 // ---------- nft -j shell-out + JSON parsing ----------
 
+/// `nft -j list <what>`, parsed. `None` when nft is missing, the object
+/// does not exist, or the output is not JSON.
 #[cfg(target_os = "linux")]
-fn run_nft_list() -> Option<Value> {
+fn nft_list(what: &[&str]) -> Option<Value> {
     use std::process::Command;
 
     let output = Command::new("nft")
-        .args(["-j", "list", "table", "inet", "fips"])
+        .args(["-j", "list"])
+        .args(what)
         .output()
         .ok()?;
 
     if !output.status.success() {
-        // Common case: table doesn't exist (fips-firewall.service not
-        // active) → exit code 1, stderr "Error: No such file or directory".
-        // Less common: nft binary missing (we already returned None
-        // above). Either way, no firewall data to classify against.
+        // Common case: the table or chain doesn't exist (fips-firewall.service
+        // not active, or not an fw4 host) → exit code 1, stderr "Error: No
+        // such file or directory". Less common: nft binary missing (we
+        // already returned None above). Either way, no firewall data to
+        // classify against.
         return None;
     }
 
@@ -415,6 +461,55 @@ fn parse_inbound_rules(json: &Value) -> Vec<Rule> {
         })
         .map(parse_rule)
         .collect()
+}
+
+/// The interfaces fw4's `input` chain hands to its `fips` zone. fw4 writes
+/// one rule per zone, `iifname "fips0" jump input_fips`, or with a set of
+/// names when the zone holds several devices. A rule with any further
+/// match, such as a zone restricted to one family or subnet, lets only part
+/// of an interface's traffic reach the zone, so it does not count. A
+/// wildcard (`fips*`) or named set (`@name`) is kept as written and so never
+/// equals a TUN's name: the TUN stays unpoliced rather than assumed covered.
+fn zone_ifaces(json: &Value) -> Vec<String> {
+    let Some(arr) = json.get("nftables").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for rule in arr.iter().filter_map(|entry| entry.get("rule")) {
+        if rule.get("table").and_then(|v| v.as_str()) != Some("fw4")
+            || rule.get("chain").and_then(|v| v.as_str()) != Some("input")
+        {
+            continue;
+        }
+        let Some(exprs) = rule.get("expr").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let [first, second] = exprs.as_slice() else {
+            continue;
+        };
+        let target = second.get("jump").and_then(|j| j.get("target"));
+        let Some(m) = first.get("match") else {
+            continue;
+        };
+        if target.and_then(|t| t.as_str()) != Some("input_fips")
+            || m.get("op").and_then(|v| v.as_str()) != Some("==")
+            || input_iface_key(m.get("left").unwrap_or(&Value::Null)) != Some("iifname")
+        {
+            continue;
+        }
+        let right = m.get("right").unwrap_or(&Value::Null);
+        let listed = match right.get("set").and_then(|v| v.as_array()) {
+            Some(set) => set.iter().collect::<Vec<_>>(),
+            None => vec![right],
+        };
+        names.extend(
+            listed
+                .into_iter()
+                .filter_map(|v| v.as_str())
+                .map(str::to_string),
+        );
+    }
+    names
 }
 
 fn parse_rule(rule: &Value) -> Rule {
@@ -566,6 +661,7 @@ mod tests {
         });
         FilterClassifier {
             rules: Some(parse_inbound_rules(&nft_json)),
+            zone: Vec::new(),
         }
     }
 
@@ -1008,3 +1104,7 @@ mod tests {
         assert_eq!(c.classify(Proto::Tcp, 22), FilterState::Unknown);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/firewall_zone.rs"]
+mod zone_tests;

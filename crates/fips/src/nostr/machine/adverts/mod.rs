@@ -103,13 +103,15 @@ fn numeric_label(label: &str) -> bool {
 /// label. A host that ends in a number is an IPv4 address in another
 /// spelling (`127.1`, `2130706433`, `0x7f000001`, `010.0.0.1`), which the
 /// system resolver turns into an address without asking DNS, so it is
-/// refused rather than judged.
+/// refused rather than judged. A bracketed host with a zone index is
+/// refused, whatever the index.
 fn dial_host(host: &str) -> bool {
     let host = host.trim();
     if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
-        return inner
-            .parse::<Ipv6Addr>()
-            .is_ok_and(|ip| routable_literal(IpAddr::V6(ip)));
+        return !inner.contains('%')
+            && inner
+                .parse::<Ipv6Addr>()
+                .is_ok_and(|ip| routable_literal(IpAddr::V6(ip)));
     }
     if host.contains(['[', ']']) {
         return false;
@@ -162,8 +164,9 @@ fn onion_endpoint(addr: &str) -> bool {
 /// or TCP address with a nonzero port whose host is not one of the addresses
 /// [`is_unroutable_direct_advert_ip`] refuses, judged by the address it
 /// actually names, or is a host name `dial_host` accepts. An IPv6 address
-/// with a zone index is refused: the zone names one of the receiver's own
-/// interfaces, which a remote publisher cannot know.
+/// with a zone index is refused, whatever the index, `%0` included: the
+/// zone names one of the receiver's own interfaces, which a remote
+/// publisher cannot know.
 pub fn endpoint_advert_is_publicly_usable(endpoint: &OverlayEndpointAdvert) -> bool {
     let addr = endpoint.addr.trim();
     if addr.is_empty() {
@@ -188,7 +191,9 @@ pub fn endpoint_advert_is_publicly_usable(endpoint: &OverlayEndpointAdvert) -> b
                 }
                 return dial_host(host);
             };
-            let zoned = matches!(socket_addr, SocketAddr::V6(v6) if v6.scope_id() != 0);
+            // The zone is judged from the text: the parser reads `%0` as
+            // scope id 0, the value an unzoned address carries.
+            let zoned = addr.contains('%');
             socket_addr.port() != 0 && !zoned && routable_literal(socket_addr.ip())
         }
         OverlayTransportKind::Tor => onion_endpoint(addr),

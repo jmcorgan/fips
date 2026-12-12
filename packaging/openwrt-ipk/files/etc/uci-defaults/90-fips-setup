@@ -240,22 +240,23 @@ fwzone_reload() {
 	return 0
 }
 
-# Save the staged firewall configuration and check that the file now holds it.
-# On a full overlay uci commit can exit 0 after writing a truncated or empty
-# file and dropping the staged changes. The staged configuration is first
-# exported to $fwcopy, unless an earlier run in this boot left a copy there,
-# and is removed once saved. Returns 0 when saved, 1 when it could not be
-# saved and is still staged, and 2 when the file no longer holds it.
-fwzone_commit() {
-	local staged="$fwcopy.staged" now="$fwcopy.now"
-	uci -q export firewall > "$staged" 2>/dev/null || return 1
-	[ -e "$fwcopy" ] || cp "$staged" "$fwcopy" 2>/dev/null
-	uci commit firewall || return 1
-	if uci -q export firewall > "$now" 2>/dev/null && cmp -s "$staged" "$now"; then
-		rm -f "$staged" "$now" "$fwcopy"
+# checked_commit <config> <copy>: save the staged uci configuration <config>
+# and check that the file now holds it. On a full overlay uci commit can exit
+# 0 after writing a truncated or empty file and dropping the staged changes.
+# The staged configuration is first exported to <copy>, unless an earlier run
+# in this boot left a copy there, and is removed once saved. Returns 0 when
+# saved, 1 when it could not be saved and is still staged, and 2 when the file
+# no longer holds it.
+checked_commit() {
+	local config="$1" copy="$2"
+	uci -q export "$config" > "$copy.staged" 2>/dev/null || return 1
+	[ -e "$copy" ] || cp "$copy.staged" "$copy" 2>/dev/null
+	uci commit "$config" || return 1
+	if uci -q export "$config" > "$copy.now" 2>/dev/null && cmp -s "$copy.staged" "$copy.now"; then
+		rm -f "$copy.staged" "$copy.now" "$copy"
 		return 0
 	fi
-	rm -f "$staged" "$now"
+	rm -f "$copy.staged" "$copy.now"
 	return 2
 }
 
@@ -364,7 +365,7 @@ fwzone_setup() {
 		want="$(uci -q get firewall.fips.name)"
 	fi
 
-	fwzone_commit
+	checked_commit firewall "$fwcopy"
 	saved=$?
 	if [ "$saved" != 0 ]; then
 		if [ "$saved" = 2 ]; then
@@ -445,14 +446,35 @@ fi
 # the first remove the gateway's entry for its old default port, left behind
 # by a gateway that stopped without its init script's stop running.
 
-uci -q del_list dhcp.@dnsmasq[0].server="/fips/127.0.0.1#5354" 2>/dev/null || true
-uci -q del_list dhcp.@dnsmasq[0].server="/fips/::1#5353" 2>/dev/null || true
-uci -q del_list dhcp.@dnsmasq[0].server="/fips/127.0.0.1#5353" 2>/dev/null || true
-uci -q del_list dhcp.@dnsmasq[0].server="/fips/::1#5354" 2>/dev/null || true
-uci add_list dhcp.@dnsmasq[0].server="/fips/::1#5354"
-uci -q del_list dhcp.@dnsmasq[0].rebind_domain="fips" 2>/dev/null || true
-uci add_list dhcp.@dnsmasq[0].rebind_domain="fips"
-uci commit dhcp
+# The save is checked as the firewall's is, since a dhcp file cut short
+# breaks DHCP and DNS on the router at the next dnsmasq reload or reboot. A
+# failure is reported and does not change the setup's status: running it
+# again at the next boot would stage the same lines onto the damaged file.
+
+dnsmasq_register() {
+	local PATH="$PATH:/usr/sbin:/usr/bin:/sbin:/bin"
+	local copy=/tmp/fips-dhcp.uci
+
+	uci -q del_list dhcp.@dnsmasq[0].server="/fips/127.0.0.1#5354" 2>/dev/null || true
+	uci -q del_list dhcp.@dnsmasq[0].server="/fips/::1#5353" 2>/dev/null || true
+	uci -q del_list dhcp.@dnsmasq[0].server="/fips/127.0.0.1#5353" 2>/dev/null || true
+	uci -q del_list dhcp.@dnsmasq[0].server="/fips/::1#5354" 2>/dev/null || true
+	uci add_list dhcp.@dnsmasq[0].server="/fips/::1#5354"
+	uci -q del_list dhcp.@dnsmasq[0].rebind_domain="fips" 2>/dev/null || true
+	uci add_list dhcp.@dnsmasq[0].rebind_domain="fips"
+
+	checked_commit dhcp "$copy"
+	case $? in
+	1)
+		fwzone_say "the dhcp configuration could not be saved, so dnsmasq does not forward .fips names to FIPS; free space on the overlay, then run 'uci commit dhcp' and '/etc/init.d/dnsmasq reload'"
+		;;
+	2)
+		fwzone_say "the dhcp configuration could not be saved and /etc/config/dhcp was left damaged, which breaks DHCP and DNS on this router at the next dnsmasq reload or reboot; free space on the overlay, then, before the router reboots, run 'uci import dhcp < $copy' and '/etc/init.d/dnsmasq reload'"
+		;;
+	esac
+	return 0
+}
+dnsmasq_register
 
 # ---------------------------------------------------------------------------
 # 4. Gateway prerequisites

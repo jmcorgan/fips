@@ -24,12 +24,11 @@
 # ── Build stage: compile FIPS from source ──
 FROM rust:1.94-slim-trixie@sha256:cf09adf8c3ebaba10779e5c23ff7fe4df4cccdab8a91f199b0c142c53fef3e1a AS builder
 
-# bluer (BLE) and rustables (nftables) are unconditional dependencies on
-# glibc Linux: bluer needs the dbus headers, rustables runs bindgen
-# (libclang) against the libnftnl headers.
+# bluer (BLE) is an unconditional dependency on glibc Linux and needs the
+# dbus headers.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        pkg-config libdbus-1-dev libnftnl-dev libclang-dev clang && \
+        pkg-config libdbus-1-dev && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build

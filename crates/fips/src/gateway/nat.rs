@@ -1,7 +1,7 @@
 //! NAT rule management.
 //!
-//! Manages nftables DNAT/SNAT rules via the rustables netlink API
-//! for translating between virtual IPs and FIPS mesh addresses.
+//! Manages nftables DNAT/SNAT rules, sent to the kernel over netfilter
+//! netlink, for translating between virtual IPs and FIPS mesh addresses.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -12,15 +12,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
-use rustables::expr::{
-    Bitwise, Cmp, CmpOp, ConnTrackState, Conntrack, ConntrackKey, Counter, HighLevelPayload,
-    ICMPv6HeaderField, IPv6HeaderField, IcmpCode, Immediate, Lookup, Masquerade, Meta, MetaType,
-    Nat, NatType, NetworkHeaderField, Register, Reject, RejectType, TCPHeaderField,
-    TransportHeaderField, UDPHeaderField, VerdictKind,
-};
-use rustables::set::{SetBuilder, SetElementList};
-use rustables::{
-    Batch, Chain, ChainType, Hook, HookClass, MsgType, ProtocolFamily, Rule, Set, Table,
+use super::nft::{
+    Batch, CT_ESTABLISHED, CT_RELATED, Chain, ChainKind, Elements, Expr, Field, Hook, IcmpxCode,
+    InetHookNumber, MetaKey, MsgType, NatKind, NetfilterProtoFamily, Operator, Register,
+    RejectKind, Rule, Set, Table, Verdict,
 };
 
 use crate::config::{PortForward, Proto};
@@ -174,14 +169,8 @@ impl NatError {
     }
 }
 
-impl From<rustables::error::QueryError> for NatError {
-    fn from(e: rustables::error::QueryError) -> Self {
-        NatError::Nftables(e.to_string())
-    }
-}
-
-impl From<rustables::error::BuilderError> for NatError {
-    fn from(e: rustables::error::BuilderError) -> Self {
+impl From<super::nft::Error> for NatError {
+    fn from(e: super::nft::Error) -> Self {
         NatError::Nftables(e.to_string())
     }
 }
@@ -244,11 +233,11 @@ enum NatOp {
     LanMasquerade,
 }
 
-/// NAT rule manager using nftables via rustables netlink API.
+/// NAT rule manager using nftables over netfilter netlink.
 ///
-/// Rebuilds the entire nftables table atomically on every change to
-/// avoid relying on kernel rule handle tracking (which rustables
-/// doesn't expose). The table is small, so this is cheap: two masquerades
+/// Rebuilds the entire nftables table atomically on every change rather
+/// than tracking the kernel's rule handles to edit rules in place. The
+/// table is small, so this is cheap: two masquerades
 /// into `fips0` (LAN traffic, and the gateway host's own traffic to a mapped
 /// node), the forward, pool and forged-source drops in their filter chains
 /// with the mesh-source set, the reject of unmapped pool traffic and its
@@ -301,31 +290,31 @@ impl NatManager {
         tun_interface: String,
         pool: (Ipv6Addr, u8),
     ) -> Self {
-        let table = Table::new(ProtocolFamily::Inet).with_name(table_name);
+        let table = Table::new(NetfilterProtoFamily::Inet, table_name);
         let pre_chain = Chain::new(&table)
             .with_name(PREROUTING_CHAIN)
-            .with_type(ChainType::Nat)
-            .with_hook(Hook::new(HookClass::PreRouting, DSTNAT_PRIORITY));
+            .with_type(ChainKind::Nat)
+            .with_hook(Hook::new(InetHookNumber::PreRouting, DSTNAT_PRIORITY));
         let post_chain = Chain::new(&table)
             .with_name(POSTROUTING_CHAIN)
-            .with_type(ChainType::Nat)
-            .with_hook(Hook::new(HookClass::PostRouting, SRCNAT_PRIORITY));
+            .with_type(ChainKind::Nat)
+            .with_hook(Hook::new(InetHookNumber::PostRouting, SRCNAT_PRIORITY));
         let out_chain = Chain::new(&table)
             .with_name(OUTPUT_CHAIN)
-            .with_type(ChainType::Nat)
-            .with_hook(Hook::new(HookClass::Out, DSTNAT_PRIORITY));
+            .with_type(ChainKind::Nat)
+            .with_hook(Hook::new(InetHookNumber::LocalOut, DSTNAT_PRIORITY));
         let forward_chain = Chain::new(&table)
             .with_name(FORWARD_CHAIN)
-            .with_type(ChainType::Filter)
-            .with_hook(Hook::new(HookClass::Forward, FILTER_PRIORITY));
+            .with_type(ChainKind::Filter)
+            .with_hook(Hook::new(InetHookNumber::Forward, FILTER_PRIORITY));
         let raw_chain = Chain::new(&table)
             .with_name(RAW_CHAIN)
-            .with_type(ChainType::Filter)
-            .with_hook(Hook::new(HookClass::PreRouting, RAW_PRIORITY));
+            .with_type(ChainKind::Filter)
+            .with_hook(Hook::new(InetHookNumber::PreRouting, RAW_PRIORITY));
         let in_chain = Chain::new(&table)
             .with_name(INPUT_CHAIN)
-            .with_type(ChainType::Filter)
-            .with_hook(Hook::new(HookClass::In, FILTER_PRIORITY));
+            .with_type(ChainKind::Filter)
+            .with_hook(Hook::new(InetHookNumber::LocalIn, FILTER_PRIORITY));
 
         Self {
             table,
@@ -451,11 +440,7 @@ impl NatManager {
 
     /// Flush all rules and delete the nftables table.
     pub fn cleanup(self) -> Result<(), NatError> {
-        let mut batch = Batch::new();
-        batch.add(&self.table, MsgType::Del);
-        batch
-            .send()
-            .map_err(|e| NatError::Nftables(error_chain(&e)))?;
+        send_batch(&self.encode_batch(&[NatOp::Table(MsgType::Del)])?)?;
 
         info!("Deleted nftables table '{TABLE_NAME}'");
         Ok(())
@@ -484,8 +469,8 @@ impl NatManager {
     /// so the table is deleted and recreated without ever leaving the packet
     /// path, and a batch the kernel rejects leaves the previous table in
     /// place. The leading `Add` is what makes the `Del` legal on a first run:
-    /// rustables sends a table `Add` with `NLM_F_CREATE` and no `NLM_F_EXCL`,
-    /// so it succeeds whether or not the table already exists and the `Del`
+    /// a table `Add` goes out with `NLM_F_CREATE` and no `NLM_F_EXCL`, so it
+    /// succeeds whether or not the table already exists and the `Del`
     /// that follows always has a target.
     fn rebuild_batches(&self) -> Vec<Vec<NatOp>> {
         let mut ops = vec![
@@ -538,11 +523,10 @@ impl NatManager {
         vec![ops]
     }
 
-    /// Build each op into its rustables object and encode the batch.
+    /// Build each op into its nftables object and encode the batch.
     ///
     /// Only the last object before the batch end requests an
-    /// acknowledgement. rustables sets `NLM_F_ACK` on every message, and one
-    /// ack per message overflows the socket's receive buffer from about a
+    /// acknowledgement. One ack per message would overflow the socket's receive buffer from about a
     /// hundred mappings, after the kernel has already committed the batch.
     /// The kernel reports a failing message whatever its flags, so errors
     /// stay attributable.
@@ -550,14 +534,14 @@ impl NatManager {
         let mut batch = Batch::new();
         for op in ops {
             match *op {
-                NatOp::Table(msg_type) => batch.add(&self.table, msg_type),
-                NatOp::MeshSourceSet => batch.add(&self.mesh_sources()?.0, MsgType::Add),
-                NatOp::MeshSourceElements => batch.add(&self.mesh_sources()?.1, MsgType::Add),
+                NatOp::Table(msg_type) => batch.add_table(&self.table, msg_type),
+                NatOp::MeshSourceSet => batch.add_set(&self.mesh_sources().0),
+                NatOp::MeshSourceElements => batch.add_elements(&self.mesh_sources().1)?,
                 _ => {
                     if let Some(chain) = self.chain_for(*op) {
-                        batch.add(chain, MsgType::Add);
+                        batch.add_chain(chain)?;
                     } else if let Some(rule) = self.rule_for(*op)? {
-                        batch.add(&rule, MsgType::Add);
+                        batch.add_rule(&rule)?;
                     }
                 }
             }
@@ -599,21 +583,18 @@ impl NatManager {
                 // Loopback is exempt: a LAN client may name the gateway's
                 // own node, which puts the gateway's own mesh address in the
                 // set, and its local connections re-enter on lo.
-                let (set, _) = self.mesh_sources()?;
+                let (set, _) = self.mesh_sources();
                 let rule = Rule::new(&self.raw_chain)?
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Neq, self.tun_bytes()))
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Neq, LOOPBACK_IFACE.to_vec()))
-                    .with_expr(
-                        HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Saddr))
-                            .build(),
-                    )
-                    .with_expr(Lookup::new(&set)?)
-                    .with_expr(Counter::default())
-                    .with_expr(Immediate::new_verdict(VerdictKind::Drop));
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::NotEqual, self.tun_bytes()))
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::NotEqual, LOOPBACK_IFACE.to_vec()))
+                    .with_expr(Expr::Payload(Field::Ip6Saddr))
+                    .with_expr(Expr::lookup(&set))
+                    .with_expr(Expr::Counter)
+                    .with_expr(Expr::Verdict(Verdict::Drop));
                 Ok(Some(rule))
             }
             NatOp::NonLanPoolDrop => {
@@ -631,20 +612,17 @@ impl NatManager {
                 // mesh address, outside the pool.
                 let (network, mask) = self.pool_match();
                 let rule = Rule::new(&self.raw_chain)?
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Neq, self.lan_iface_bytes()))
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Neq, LOOPBACK_IFACE.to_vec()))
-                    .with_expr(
-                        HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Daddr))
-                            .build(),
-                    )
-                    .with_expr(Bitwise::new(mask, [0u8; 16])?)
-                    .with_expr(Cmp::new(CmpOp::Eq, network.octets()))
-                    .with_expr(Counter::default())
-                    .with_expr(Immediate::new_verdict(VerdictKind::Drop));
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::NotEqual, self.lan_iface_bytes()))
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::NotEqual, LOOPBACK_IFACE.to_vec()))
+                    .with_expr(Expr::Payload(Field::Ip6Daddr))
+                    .with_expr(Expr::bitwise(mask, [0u8; 16])?)
+                    .with_expr(Expr::cmp(Operator::Equal, network.octets()))
+                    .with_expr(Expr::Counter)
+                    .with_expr(Expr::Verdict(Verdict::Drop));
                 Ok(Some(rule))
             }
             NatOp::PoolSolicitAccept => {
@@ -656,24 +634,16 @@ impl NatManager {
                 // drop the neighbour.
                 let (network, mask) = self.pool_match();
                 let rule = Rule::new(&self.in_chain)?
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(
-                        HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Daddr))
-                            .build(),
-                    )
-                    .with_expr(Bitwise::new(mask, [0u8; 16])?)
-                    .with_expr(Cmp::new(CmpOp::Eq, network.octets()))
-                    .with_expr(Meta::new(MetaType::L4Proto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::IPPROTO_ICMPV6 as u8]))
-                    .with_expr(
-                        HighLevelPayload::Transport(TransportHeaderField::ICMPv6(
-                            ICMPv6HeaderField::Type,
-                        ))
-                        .build(),
-                    )
-                    .with_expr(Cmp::new(CmpOp::Eq, [ND_NEIGHBOR_SOLICIT]))
-                    .with_expr(Immediate::new_verdict(VerdictKind::Accept));
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Payload(Field::Ip6Daddr))
+                    .with_expr(Expr::bitwise(mask, [0u8; 16])?)
+                    .with_expr(Expr::cmp(Operator::Equal, network.octets()))
+                    .with_expr(Expr::Meta(MetaKey::L4Proto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::IPPROTO_ICMPV6 as u8]))
+                    .with_expr(Expr::Payload(Field::Icmp6Type))
+                    .with_expr(Expr::cmp(Operator::Equal, [ND_NEIGHBOR_SOLICIT]))
+                    .with_expr(Expr::Verdict(Verdict::Accept));
                 Ok(Some(rule))
             }
             NatOp::UnmappedPoolReject => {
@@ -688,39 +658,35 @@ impl NatManager {
                 // sender fails at once.
                 let (network, mask) = self.pool_match();
                 let rule = Rule::new(&self.in_chain)?
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(
-                        HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Daddr))
-                            .build(),
-                    )
-                    .with_expr(Bitwise::new(mask, [0u8; 16])?)
-                    .with_expr(Cmp::new(CmpOp::Eq, network.octets()))
-                    .with_expr(Counter::default())
-                    .with_expr(
-                        Reject::default()
-                            .with_type(RejectType::IcmpxUnreach)
-                            .with_icmp_code(IcmpCode::PortUnreach),
-                    );
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Payload(Field::Ip6Daddr))
+                    .with_expr(Expr::bitwise(mask, [0u8; 16])?)
+                    .with_expr(Expr::cmp(Operator::Equal, network.octets()))
+                    .with_expr(Expr::Counter)
+                    .with_expr(Expr::Reject {
+                        kind: RejectKind::IcmpxUnreach,
+                        code: IcmpxCode::PortUnreach,
+                    });
                 Ok(Some(rule))
             }
             NatOp::NonLanForwardDrop => {
                 // "Drop unless established or related": new, invalid and
                 // untracked packets from other interfaces never reach the
                 // mesh under the gateway's identity.
-                let allowed = (ConnTrackState::ESTABLISHED | ConnTrackState::RELATED).bits();
+                let allowed = CT_ESTABLISHED | CT_RELATED;
                 let rule = Rule::new(&self.forward_chain)?
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(Meta::new(MetaType::OifName))
-                    .with_expr(Cmp::new(CmpOp::Eq, self.tun_bytes()))
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Neq, self.lan_iface_bytes()))
-                    .with_expr(Conntrack::new(ConntrackKey::State))
-                    .with_expr(Bitwise::new(allowed.to_ne_bytes(), [0u8; 4])?)
-                    .with_expr(Cmp::new(CmpOp::Eq, [0u8; 4]))
-                    .with_expr(Counter::default())
-                    .with_expr(Immediate::new_verdict(VerdictKind::Drop));
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Meta(MetaKey::Oifname))
+                    .with_expr(Expr::cmp(Operator::Equal, self.tun_bytes()))
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::NotEqual, self.lan_iface_bytes()))
+                    .with_expr(Expr::CtState)
+                    .with_expr(Expr::bitwise(allowed.to_ne_bytes(), [0u8; 4])?)
+                    .with_expr(Expr::cmp(Operator::Equal, [0u8; 4]))
+                    .with_expr(Expr::Counter)
+                    .with_expr(Expr::Verdict(Verdict::Drop));
                 Ok(Some(rule))
             }
             NatOp::FipsMasquerade => {
@@ -729,11 +695,11 @@ impl NatManager {
                 // fd02::20) are not routable on the mesh, so return
                 // traffic would be black-holed.
                 let rule = Rule::new(&self.post_chain)?
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Eq, self.lan_iface_bytes()))
-                    .with_expr(Meta::new(MetaType::OifName))
-                    .with_expr(Cmp::new(CmpOp::Eq, self.tun_bytes()))
-                    .with_expr(Masquerade::default());
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::Equal, self.lan_iface_bytes()))
+                    .with_expr(Expr::Meta(MetaKey::Oifname))
+                    .with_expr(Expr::cmp(Operator::Equal, self.tun_bytes()))
+                    .with_expr(Expr::Masquerade);
                 Ok(Some(rule))
             }
             NatOp::LocalMasquerade => {
@@ -745,18 +711,15 @@ impl NatManager {
                 // the masquerade above takes first; flows forwarded from any
                 // other interface, which the forward chain drops before
                 // postrouting; and the host's own, which this takes.
-                let (set, _) = self.mesh_sources()?;
+                let (set, _) = self.mesh_sources();
                 let rule = Rule::new(&self.post_chain)?
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(Meta::new(MetaType::OifName))
-                    .with_expr(Cmp::new(CmpOp::Eq, self.tun_bytes()))
-                    .with_expr(
-                        HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Daddr))
-                            .build(),
-                    )
-                    .with_expr(Lookup::new(&set)?)
-                    .with_expr(Masquerade::default());
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Meta(MetaKey::Oifname))
+                    .with_expr(Expr::cmp(Operator::Equal, self.tun_bytes()))
+                    .with_expr(Expr::Payload(Field::Ip6Daddr))
+                    .with_expr(Expr::lookup(&set))
+                    .with_expr(Expr::Masquerade);
                 Ok(Some(rule))
             }
             NatOp::Dnat(virtual_ip) => {
@@ -777,23 +740,19 @@ impl NatManager {
             NatOp::Snat(virtual_ip) => {
                 let mapping = self.mapping(virtual_ip)?;
                 let rule = Rule::new(&self.post_chain)?
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(
-                        HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Saddr))
-                            .build(),
-                    )
-                    .with_expr(Cmp::new(CmpOp::Eq, mapping.mesh_addr.octets()))
-                    .with_expr(Immediate::new_data(
-                        mapping.virtual_ip.octets().to_vec(),
-                        Register::Reg1,
-                    ))
-                    .with_expr(
-                        Nat::default()
-                            .with_nat_type(NatType::SNat)
-                            .with_family(ProtocolFamily::Ipv6)
-                            .with_ip_register(Register::Reg1),
-                    );
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Payload(Field::Ip6Saddr))
+                    .with_expr(Expr::cmp(Operator::Equal, mapping.mesh_addr.octets()))
+                    .with_expr(Expr::Data {
+                        value: mapping.virtual_ip.octets().to_vec(),
+                        reg: Register::Reg1,
+                    })
+                    .with_expr(Expr::Nat {
+                        kind: NatKind::Snat,
+                        addr: Register::Reg1,
+                        port: None,
+                    });
                 Ok(Some(rule))
             }
             NatOp::PortForward(index) => {
@@ -806,45 +765,49 @@ impl NatManager {
                     Proto::Udp => libc::IPPROTO_UDP as u8,
                 };
                 let dport_field = match pf.proto {
-                    Proto::Tcp => TransportHeaderField::Tcp(TCPHeaderField::Dport),
-                    Proto::Udp => TransportHeaderField::Udp(UDPHeaderField::Dport),
+                    Proto::Tcp => Field::TcpDport,
+                    Proto::Udp => Field::UdpDport,
                 };
                 let target_ip = *pf.target.ip();
                 let target_port_be = pf.target.port().to_be_bytes();
 
                 let rule = Rule::new(&self.pre_chain)?
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Eq, self.tun_bytes()))
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(Meta::new(MetaType::L4Proto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [l4proto]))
-                    .with_expr(HighLevelPayload::Transport(dport_field).build())
-                    .with_expr(Cmp::new(CmpOp::Eq, pf.listen_port.to_be_bytes().to_vec()))
-                    .with_expr(Immediate::new_data(
-                        target_ip.octets().to_vec(),
-                        Register::Reg1,
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::Equal, self.tun_bytes()))
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Meta(MetaKey::L4Proto))
+                    .with_expr(Expr::cmp(Operator::Equal, [l4proto]))
+                    .with_expr(Expr::Payload(dport_field))
+                    .with_expr(Expr::cmp(
+                        Operator::Equal,
+                        pf.listen_port.to_be_bytes().to_vec(),
                     ))
-                    .with_expr(Immediate::new_data(target_port_be.to_vec(), Register::Reg2))
-                    .with_expr(
-                        Nat::default()
-                            .with_nat_type(NatType::DNat)
-                            .with_family(ProtocolFamily::Ipv6)
-                            .with_ip_register(Register::Reg1)
-                            .with_port_register(Register::Reg2),
-                    );
+                    .with_expr(Expr::Data {
+                        value: target_ip.octets().to_vec(),
+                        reg: Register::Reg1,
+                    })
+                    .with_expr(Expr::Data {
+                        value: target_port_be.to_vec(),
+                        reg: Register::Reg2,
+                    })
+                    .with_expr(Expr::Nat {
+                        kind: NatKind::Dnat,
+                        addr: Register::Reg1,
+                        port: Some(Register::Reg2),
+                    });
                 Ok(Some(rule))
             }
             NatOp::LanMasquerade => {
                 let lan_iface = self.lan_iface_bytes();
                 let rule = Rule::new(&self.post_chain)?
-                    .with_expr(Meta::new(MetaType::IifName))
-                    .with_expr(Cmp::new(CmpOp::Eq, self.tun_bytes()))
-                    .with_expr(Meta::new(MetaType::OifName))
-                    .with_expr(Cmp::new(CmpOp::Eq, lan_iface))
-                    .with_expr(Meta::new(MetaType::NfProto))
-                    .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-                    .with_expr(Masquerade::default());
+                    .with_expr(Expr::Meta(MetaKey::Iifname))
+                    .with_expr(Expr::cmp(Operator::Equal, self.tun_bytes()))
+                    .with_expr(Expr::Meta(MetaKey::Oifname))
+                    .with_expr(Expr::cmp(Operator::Equal, lan_iface))
+                    .with_expr(Expr::Meta(MetaKey::Nfproto))
+                    .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+                    .with_expr(Expr::Masquerade);
                 Ok(Some(rule))
             }
         }
@@ -873,45 +836,36 @@ impl NatManager {
         let mut rule = Rule::new(chain)?;
         if let Some(iif) = iif {
             rule = rule
-                .with_expr(Meta::new(MetaType::IifName))
-                .with_expr(Cmp::new(CmpOp::Eq, iif));
+                .with_expr(Expr::Meta(MetaKey::Iifname))
+                .with_expr(Expr::cmp(Operator::Equal, iif));
         }
         Ok(rule
-            .with_expr(Meta::new(MetaType::NfProto))
-            .with_expr(Cmp::new(CmpOp::Eq, [libc::NFPROTO_IPV6 as u8]))
-            .with_expr(
-                HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Daddr)).build(),
-            )
-            .with_expr(Cmp::new(CmpOp::Eq, mapping.virtual_ip.octets()))
-            .with_expr(Immediate::new_data(
-                mapping.mesh_addr.octets().to_vec(),
-                Register::Reg1,
-            ))
-            .with_expr(
-                Nat::default()
-                    .with_nat_type(NatType::DNat)
-                    .with_family(ProtocolFamily::Ipv6)
-                    .with_ip_register(Register::Reg1),
-            ))
+            .with_expr(Expr::Meta(MetaKey::Nfproto))
+            .with_expr(Expr::cmp(Operator::Equal, [libc::NFPROTO_IPV6 as u8]))
+            .with_expr(Expr::Payload(Field::Ip6Daddr))
+            .with_expr(Expr::cmp(Operator::Equal, mapping.virtual_ip.octets()))
+            .with_expr(Expr::Data {
+                value: mapping.mesh_addr.octets().to_vec(),
+                reg: Register::Reg1,
+            })
+            .with_expr(Expr::Nat {
+                kind: NatKind::Dnat,
+                addr: Register::Reg1,
+                port: None,
+            }))
     }
 
     /// The set of mapped mesh addresses and its element list, each address
-    /// once although several virtual IPs may map to it.
+    /// once although several virtual IPs may map to it, in address order.
     ///
-    /// rustables leaves a new set's family unspecified while giving its
-    /// element list the table's, and a batch sends each object's own family,
-    /// so the set's family is set here or the kernel finds no table for it.
-    fn mesh_sources(&self) -> Result<(Set, SetElementList), NatError> {
-        let mut builder = SetBuilder::<Ipv6Addr>::new(MESH_SOURCE_SET, &self.table)?;
+    /// Both are sent with the table's family; a set sent with any other
+    /// family is refused with the table not found.
+    fn mesh_sources(&self) -> (Set, Elements) {
+        let set = Set::ipv6(&self.table, MESH_SOURCE_SET, MESH_SOURCE_SET_ID);
         let sources: std::collections::BTreeSet<Ipv6Addr> =
             self.mappings.values().map(|m| m.mesh_addr).collect();
-        for source in &sources {
-            builder.add(source);
-        }
-        let (mut set, list) = builder.finish();
-        set.family = ProtocolFamily::Inet;
-        set.set_id(MESH_SOURCE_SET_ID);
-        Ok((set, list))
+        let list = Elements::new(&set, sources.into_iter().collect());
+        (set, list)
     }
 
     /// The LAN interface name as the kernel compares it, with its NUL.
@@ -1746,18 +1700,6 @@ impl AckReader {
     }
 }
 
-/// Render an error with every source beneath it, so a wrapped errno is kept.
-fn error_chain(error: &dyn std::error::Error) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(inner) = source {
-        text.push_str(": ");
-        text.push_str(&inner.to_string());
-        source = inner.source();
-    }
-    text
-}
-
 /// Set an integer socket option.
 fn set_int_opt(
     sock: &OwnedFd,
@@ -1781,8 +1723,8 @@ fn set_int_opt(
 
 /// Size of the buffer each reply datagram is read into.
 ///
-/// The largest message nftables sends back, as rustables computes it
-/// (`nft_nlmsg_maxsize`, which it does not export), and at least 64 KiB.
+/// The largest message nftables sends back, the longest netlink message
+/// plus a page, and at least 64 KiB.
 fn recv_buffer_len() -> usize {
     // SAFETY: sysconf has no preconditions.
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
@@ -1948,10 +1890,11 @@ mod tun_tests;
 // finds nothing to do. What stays only in the ignored kernel test, which no
 // suite runs, is `retry_pending` itself applying a pending rebuild and
 // returning `Ok(true)`, and a kernel rejection leaving the old table in place.
+// No suite runs the ignored golden kernel test in `tests/nat.rs` either, so
+// only a manual root run checks the recorded rulesets against a kernel.
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustables::expr::ExpressionVariant;
     use std::net::SocketAddrV6;
 
     fn vip(last: u16) -> Ipv6Addr {
@@ -2125,13 +2068,7 @@ mod tests {
                 .expect("the pool drop is emitted");
             let prefix = Ipv6Addr::new(0xfd01, 0, 0, 0, 0, 0, 0, 0);
             assert!(
-                has_in_order(
-                    &rule,
-                    &[ExpressionVariant::from(Cmp::new(
-                        CmpOp::Eq,
-                        prefix.octets()
-                    ))]
-                ),
+                has_in_order(&rule, &[Expr::cmp(Operator::Equal, prefix.octets())]),
                 "the pool drop given {network:?} does not compare the masked destination with fd01::"
             );
         }
@@ -2210,8 +2147,8 @@ mod tests {
         assert!(mgr.add_mapping(vip(4), mesh(4)).is_err());
         mgr.pre_chain = Chain::new(&mgr.table)
             .with_name(PREROUTING_CHAIN)
-            .with_type(ChainType::Nat)
-            .with_hook(Hook::new(HookClass::PreRouting, DSTNAT_PRIORITY));
+            .with_type(ChainKind::Nat)
+            .with_hook(Hook::new(InetHookNumber::PreRouting, DSTNAT_PRIORITY));
         mgr.remove_mapping(vip(4)).unwrap();
         assert!(!mgr.retry_pending().unwrap());
         mgr.cleanup().unwrap();
@@ -2358,14 +2295,12 @@ mod tests {
     }
 
     /// The expressions of a rule, in order.
-    fn expressions(rule: &Rule) -> Vec<ExpressionVariant> {
-        rule.get_expressions()
-            .map(|list| list.iter().filter_map(|e| e.get_data().cloned()).collect())
-            .unwrap_or_default()
+    fn expressions(rule: &Rule) -> Vec<Expr> {
+        rule.exprs.clone()
     }
 
     /// Whether `rule` holds `expected` as consecutive expressions.
-    fn has_sequence(rule: &Rule, expected: &[ExpressionVariant]) -> bool {
+    fn has_sequence(rule: &Rule, expected: &[Expr]) -> bool {
         expressions(rule)
             .windows(expected.len())
             .any(|window| window == expected)
@@ -2373,7 +2308,7 @@ mod tests {
 
     /// Whether `rule` holds every expression of `expected`, in that order,
     /// though not necessarily adjacent.
-    fn has_in_order(rule: &Rule, expected: &[ExpressionVariant]) -> bool {
+    fn has_in_order(rule: &Rule, expected: &[Expr]) -> bool {
         let mut wanted = expected.iter().peekable();
         for expr in expressions(rule) {
             if wanted.peek() == Some(&&expr) {
@@ -2384,11 +2319,8 @@ mod tests {
     }
 
     /// A `meta <key>` load followed by a compare.
-    fn meta_cmp(key: MetaType, op: CmpOp, data: &[u8]) -> [ExpressionVariant; 2] {
-        [
-            ExpressionVariant::from(Meta::new(key)),
-            ExpressionVariant::from(Cmp::new(op, data.to_vec())),
-        ]
+    fn meta_cmp(key: MetaKey, op: Operator, data: &[u8]) -> [Expr; 2] {
+        [Expr::Meta(key), Expr::cmp(op, data.to_vec())]
     }
 
     #[test]
@@ -2398,17 +2330,17 @@ mod tests {
         let hook = |name: &str| {
             let chain = chains
                 .iter()
-                .find(|c| c.get_name().map(String::as_str) == Some(name))
+                .find(|c| c.name.as_deref() == Some(name))
                 .unwrap_or_else(|| panic!("no chain named {name}"));
-            chain.get_hook().cloned().expect("a base chain has a hook")
+            chain.hook.expect("a base chain has a hook")
         };
         assert_eq!(
             hook(PREROUTING_CHAIN),
-            Hook::new(HookClass::PreRouting, DSTNAT_PRIORITY)
+            Hook::new(InetHookNumber::PreRouting, DSTNAT_PRIORITY)
         );
         assert_eq!(
             hook(POSTROUTING_CHAIN),
-            Hook::new(HookClass::PostRouting, SRCNAT_PRIORITY)
+            Hook::new(InetHookNumber::PostRouting, SRCNAT_PRIORITY)
         );
     }
 
@@ -2418,13 +2350,13 @@ mod tests {
         let chains = emitted_chains(&mgr);
         let output: Vec<&&Chain> = chains
             .iter()
-            .filter(|c| c.get_name().map(String::as_str) == Some(OUTPUT_CHAIN))
+            .filter(|c| c.name.as_deref() == Some(OUTPUT_CHAIN))
             .collect();
         assert_eq!(output.len(), 1, "one output chain: {chains:?}");
-        assert_eq!(output[0].get_type(), Some(&ChainType::Nat));
+        assert_eq!(output[0].kind, Some(ChainKind::Nat));
         assert_eq!(
-            output[0].get_hook().cloned(),
-            Some(Hook::new(HookClass::Out, DSTNAT_PRIORITY)),
+            output[0].hook,
+            Some(Hook::new(InetHookNumber::LocalOut, DSTNAT_PRIORITY)),
             "the gateway host's own traffic is translated at the output hook"
         );
     }
@@ -2518,16 +2450,16 @@ mod tests {
             target: SocketAddrV6::new(Ipv6Addr::LOCALHOST, 80, 0, 0),
         }];
         let rules = emitted_rules(&mgr);
-        let from_tun = meta_cmp(MetaType::IifName, CmpOp::Eq, TUN_IFACE);
-        let to_lan = meta_cmp(MetaType::OifName, CmpOp::Eq, b"br-lan\0");
+        let from_tun = meta_cmp(MetaKey::Iifname, Operator::Equal, TUN_IFACE);
+        let to_lan = meta_cmp(MetaKey::Oifname, Operator::Equal, b"br-lan\0");
 
         let forward_dnat = rules
             .iter()
             .filter(|rule| {
                 has_sequence(rule, &from_tun)
-                    && expressions(rule).iter().any(|e| {
-                        matches!(e, ExpressionVariant::Nat(nat) if nat.get_port_register().is_some())
-                    })
+                    && expressions(rule)
+                        .iter()
+                        .any(|e| matches!(e, Expr::Nat { port: Some(_), .. }))
             })
             .count();
         assert_eq!(
@@ -2540,7 +2472,7 @@ mod tests {
             .filter(|rule| {
                 expressions(rule)
                     .iter()
-                    .any(|e| matches!(e, ExpressionVariant::Masquerade(_)))
+                    .any(|e| matches!(e, Expr::Masquerade))
                     && has_sequence(rule, &to_lan)
             })
             .collect();
@@ -2555,31 +2487,32 @@ mod tests {
     }
 
     /// The `ip6 daddr` load.
-    fn daddr() -> ExpressionVariant {
-        ExpressionVariant::from(
-            HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Daddr)).build(),
-        )
+    fn daddr() -> Expr {
+        Expr::Payload(Field::Ip6Daddr)
     }
 
     /// A verdict that drops the packet.
-    fn drop_verdict() -> ExpressionVariant {
-        ExpressionVariant::from(Immediate::new_verdict(rustables::expr::VerdictKind::Drop))
+    fn drop_verdict() -> Expr {
+        Expr::Verdict(Verdict::Drop)
     }
 
     /// Whether `rule` is a mapping DNAT, matching a virtual IP of
     /// `manager_with_mappings(count)` as its destination.
     fn is_mapping_dnat(rule: &Rule, count: u16) -> bool {
         let dnat = expressions(rule).iter().any(|e| {
-            matches!(e, ExpressionVariant::Nat(nat)
-                if nat.get_nat_type() == Some(&NatType::DNat) && nat.get_port_register().is_none())
+            matches!(
+                e,
+                Expr::Nat {
+                    kind: NatKind::Dnat,
+                    port: None,
+                    ..
+                }
+            )
         });
         dnat && (1..=count).any(|i| {
             has_sequence(
                 rule,
-                &[
-                    daddr(),
-                    ExpressionVariant::from(Cmp::new(CmpOp::Eq, vip(i).octets())),
-                ],
+                &[daddr(), Expr::cmp(Operator::Equal, vip(i).octets())],
             )
         })
     }
@@ -2590,9 +2523,7 @@ mod tests {
         let rules = emitted_rules(&mgr);
         let dnats: Vec<&Rule> = rules
             .iter()
-            .filter(|r| {
-                r.get_chain().map(String::as_str) == Some(PREROUTING_CHAIN) && is_mapping_dnat(r, 2)
-            })
+            .filter(|r| r.chain == PREROUTING_CHAIN && is_mapping_dnat(r, 2))
             .collect();
         assert_eq!(
             dnats.len(),
@@ -2600,7 +2531,7 @@ mod tests {
             "one prerouting DNAT per mapping must be found first"
         );
 
-        let from_lan = meta_cmp(MetaType::IifName, CmpOp::Eq, b"br-lan\0");
+        let from_lan = meta_cmp(MetaKey::Iifname, Operator::Equal, b"br-lan\0");
         for rule in dnats {
             assert!(
                 has_sequence(rule, &from_lan),
@@ -2614,7 +2545,7 @@ mod tests {
     #[test]
     fn the_fips0_masquerade_matches_only_the_lan_interface() {
         let mgr = manager_with_mappings(2);
-        let to_tun = meta_cmp(MetaType::OifName, CmpOp::Eq, TUN_IFACE);
+        let to_tun = meta_cmp(MetaKey::Oifname, Operator::Equal, TUN_IFACE);
         let rules = emitted_rules(&mgr);
         // The host's masquerade, which matches no input interface, is checked
         // by its own test.
@@ -2623,15 +2554,14 @@ mod tests {
             .filter(|rule| {
                 has_sequence(rule, &to_tun)
                     && is_masquerade(rule)
-                    && expressions(rule)
-                        .contains(&ExpressionVariant::from(Meta::new(MetaType::IifName)))
+                    && expressions(rule).contains(&Expr::Meta(MetaKey::Iifname))
             })
             .collect();
         assert_eq!(masquerades.len(), 1, "one LAN fips0 masquerade");
         assert!(
             has_sequence(
                 masquerades[0],
-                &meta_cmp(MetaType::IifName, CmpOp::Eq, b"br-lan\0")
+                &meta_cmp(MetaKey::Iifname, Operator::Equal, b"br-lan\0")
             ),
             "the fips0 masquerade does not match iifname br-lan, so traffic from \
              any interface leaves on the mesh under the gateway's identity: {:?}",
@@ -2642,33 +2572,37 @@ mod tests {
     /// Whether `rule` ends in a DNAT to an address, not a port forward.
     fn is_address_dnat(rule: &Rule) -> bool {
         expressions(rule).iter().any(|e| {
-            matches!(e, ExpressionVariant::Nat(nat)
-                if nat.get_nat_type() == Some(&NatType::DNat) && nat.get_port_register().is_none())
+            matches!(
+                e,
+                Expr::Nat {
+                    kind: NatKind::Dnat,
+                    port: None,
+                    ..
+                }
+            )
         })
     }
 
     /// Whether `rule` loads an interface name, input or output.
     fn matches_an_interface(rule: &Rule) -> bool {
-        expressions(rule).iter().any(|e| {
-            *e == ExpressionVariant::from(Meta::new(MetaType::IifName))
-                || *e == ExpressionVariant::from(Meta::new(MetaType::OifName))
-        })
+        expressions(rule)
+            .iter()
+            .any(|e| *e == Expr::Meta(MetaKey::Iifname) || *e == Expr::Meta(MetaKey::Oifname))
     }
 
     /// Whether `rule` ends in a masquerade.
     fn is_masquerade(rule: &Rule) -> bool {
         expressions(rule)
             .iter()
-            .any(|e| matches!(e, ExpressionVariant::Masquerade(_)))
+            .any(|e| matches!(e, Expr::Masquerade))
     }
 
     /// Whether `rule` looks its destination up in the mesh-source set.
     fn looks_up_mesh_destination(rule: &Rule) -> bool {
         expressions(rule).windows(2).any(|pair| {
             pair[0] == daddr()
-                && matches!(&pair[1], ExpressionVariant::Lookup(lookup)
-                    if lookup.get_set().map(String::as_str) == Some(MESH_SOURCE_SET)
-                        && lookup.get_set_id() == Some(&MESH_SOURCE_SET_ID))
+                && matches!(&pair[1], Expr::Lookup { set, id }
+                    if set == MESH_SOURCE_SET && *id == MESH_SOURCE_SET_ID)
         })
     }
 
@@ -2678,22 +2612,24 @@ mod tests {
         let rules = emitted_rules(&mgr);
         let output_dnats: Vec<&Rule> = rules
             .iter()
-            .filter(|rule| {
-                rule.get_chain().map(String::as_str) == Some("output") && is_address_dnat(rule)
-            })
+            .filter(|rule| rule.chain == "output" && is_address_dnat(rule))
             .collect();
 
-        let nfproto = meta_cmp(MetaType::NfProto, CmpOp::Eq, &[libc::NFPROTO_IPV6 as u8]);
+        let nfproto = meta_cmp(
+            MetaKey::Nfproto,
+            Operator::Equal,
+            &[libc::NFPROTO_IPV6 as u8],
+        );
         for i in 1..=3u16 {
             let expected = [
                 nfproto[0].clone(),
                 nfproto[1].clone(),
                 daddr(),
-                ExpressionVariant::from(Cmp::new(CmpOp::Eq, vip(i).octets())),
-                ExpressionVariant::from(Immediate::new_data(
-                    mesh(i).octets().to_vec(),
-                    Register::Reg1,
-                )),
+                Expr::cmp(Operator::Equal, vip(i).octets()),
+                Expr::Data {
+                    value: mesh(i).octets().to_vec(),
+                    reg: Register::Reg1,
+                },
             ];
             let found: Vec<&&Rule> = output_dnats
                 .iter()
@@ -2721,7 +2657,7 @@ mod tests {
     #[test]
     fn the_host_masquerade_matches_mapped_mesh_destinations_on_fips0() {
         let mgr = manager_with_mappings(2);
-        let to_tun = meta_cmp(MetaType::OifName, CmpOp::Eq, TUN_IFACE);
+        let to_tun = meta_cmp(MetaKey::Oifname, Operator::Equal, TUN_IFACE);
         let rules = emitted_rules(&mgr);
         let host: Vec<&Rule> = rules
             .iter()
@@ -2738,7 +2674,11 @@ mod tests {
              gateway host's own DNATed traffic leaves fips0 with a LAN source the \
              mesh cannot answer"
         );
-        let nfproto = meta_cmp(MetaType::NfProto, CmpOp::Eq, &[libc::NFPROTO_IPV6 as u8]);
+        let nfproto = meta_cmp(
+            MetaKey::Nfproto,
+            Operator::Equal,
+            &[libc::NFPROTO_IPV6 as u8],
+        );
         assert!(
             has_in_order(
                 host[0],
@@ -2754,18 +2694,18 @@ mod tests {
             expressions(host[0])
         );
         assert!(
-            !expressions(host[0]).contains(&ExpressionVariant::from(Meta::new(MetaType::IifName))),
+            !expressions(host[0]).contains(&Expr::Meta(MetaKey::Iifname)),
             "the host masquerade matches an input interface: {:?}",
             expressions(host[0])
         );
-        assert_eq!(host[0].get_chain().map(String::as_str), Some("postrouting"));
+        assert_eq!(host[0].chain, "postrouting");
     }
 
     #[test]
     fn every_fips0_masquerade_is_limited_to_the_lan_or_mapped_mesh_destinations() {
         let mgr = manager_with_mappings(2);
-        let to_tun = meta_cmp(MetaType::OifName, CmpOp::Eq, TUN_IFACE);
-        let from_lan = meta_cmp(MetaType::IifName, CmpOp::Eq, b"br-lan\0");
+        let to_tun = meta_cmp(MetaKey::Oifname, Operator::Equal, TUN_IFACE);
+        let from_lan = meta_cmp(MetaKey::Iifname, Operator::Equal, b"br-lan\0");
         let rules = emitted_rules(&mgr);
         let masquerades: Vec<&Rule> = rules
             .iter()
@@ -2787,13 +2727,13 @@ mod tests {
     }
 
     /// The masked pool match of `TEST_POOL`: daddr, mask, compare.
-    fn pool_daddr() -> [ExpressionVariant; 3] {
+    fn pool_daddr() -> [Expr; 3] {
         let (network, prefix) = TEST_POOL;
         let mask = (u128::MAX << (128 - u32::from(prefix))).to_be_bytes();
         [
             daddr(),
-            ExpressionVariant::from(Bitwise::new(mask, [0u8; 16]).expect("equal lengths")),
-            ExpressionVariant::from(Cmp::new(CmpOp::Eq, network.octets())),
+            Expr::bitwise(mask, [0u8; 16]).expect("equal lengths"),
+            Expr::cmp(Operator::Equal, network.octets()),
         ]
     }
 
@@ -2801,7 +2741,7 @@ mod tests {
     fn rejects(rule: &Rule) -> bool {
         expressions(rule)
             .iter()
-            .any(|e| matches!(e, ExpressionVariant::Reject(_)))
+            .any(|e| matches!(e, Expr::Reject { .. }))
     }
 
     #[test]
@@ -2810,13 +2750,13 @@ mod tests {
         let chains = emitted_chains(&mgr);
         let input: Vec<&&Chain> = chains
             .iter()
-            .filter(|c| c.get_name().map(String::as_str) == Some("input"))
+            .filter(|c| c.name.as_deref() == Some("input"))
             .collect();
         assert_eq!(input.len(), 1, "one input chain: {chains:?}");
-        assert_eq!(input[0].get_type(), Some(&ChainType::Filter));
+        assert_eq!(input[0].kind, Some(ChainKind::Filter));
         assert_eq!(
-            input[0].get_hook().cloned(),
-            Some(Hook::new(HookClass::In, 0)),
+            input[0].hook,
+            Some(Hook::new(InetHookNumber::LocalIn, 0)),
             "unmapped pool traffic is rejected at the input hook"
         );
     }
@@ -2825,16 +2765,16 @@ mod tests {
     fn traffic_still_addressed_to_the_pool_at_input_is_rejected() {
         let mgr = manager_with_mappings(2);
         let rules = emitted_rules(&mgr);
-        let nfproto = meta_cmp(MetaType::NfProto, CmpOp::Eq, &[libc::NFPROTO_IPV6 as u8]);
+        let nfproto = meta_cmp(
+            MetaKey::Nfproto,
+            Operator::Equal,
+            &[libc::NFPROTO_IPV6 as u8],
+        );
         let [d, mask, net] = pool_daddr();
         let expected = [nfproto[0].clone(), nfproto[1].clone(), d, mask, net];
         let found: Vec<&Rule> = rules
             .iter()
-            .filter(|rule| {
-                rule.get_chain().map(String::as_str) == Some("input")
-                    && rejects(rule)
-                    && has_in_order(rule, &expected)
-            })
+            .filter(|rule| rule.chain == "input" && rejects(rule) && has_in_order(rule, &expected))
             .collect();
         assert_eq!(
             found.len(),
@@ -2849,36 +2789,34 @@ mod tests {
             expressions(found[0])
         );
         let reject = expressions(found[0]).into_iter().find_map(|e| match e {
-            ExpressionVariant::Reject(r) => Some(r),
+            Expr::Reject { kind, code } => Some((kind, code)),
             _ => None,
         });
-        let reject = reject.expect("the rule rejects");
-        assert_eq!(reject.get_type(), Some(&RejectType::IcmpxUnreach));
-        assert_eq!(reject.get_icmp_code(), Some(&IcmpCode::PortUnreach));
+        let (kind, code) = reject.expect("the rule rejects");
+        assert_eq!(kind, RejectKind::IcmpxUnreach);
+        assert_eq!(code, IcmpxCode::PortUnreach);
     }
 
     #[test]
     fn a_neighbour_solicitation_to_the_pool_is_accepted_before_the_reject() {
         let mgr = manager_with_mappings(2);
         let rules = emitted_rules(&mgr);
-        let input: Vec<&Rule> = rules
-            .iter()
-            .filter(|rule| rule.get_chain().map(String::as_str) == Some("input"))
-            .collect();
+        let input: Vec<&Rule> = rules.iter().filter(|rule| rule.chain == "input").collect();
         let [d, mask, net] = pool_daddr();
-        let l4 = meta_cmp(MetaType::L4Proto, CmpOp::Eq, &[libc::IPPROTO_ICMPV6 as u8]);
+        let l4 = meta_cmp(
+            MetaKey::L4Proto,
+            Operator::Equal,
+            &[libc::IPPROTO_ICMPV6 as u8],
+        );
         let expected = [
             d,
             mask,
             net,
             l4[0].clone(),
             l4[1].clone(),
-            ExpressionVariant::from(
-                HighLevelPayload::Transport(TransportHeaderField::ICMPv6(ICMPv6HeaderField::Type))
-                    .build(),
-            ),
-            ExpressionVariant::from(Cmp::new(CmpOp::Eq, [135u8])),
-            ExpressionVariant::from(Immediate::new_verdict(VerdictKind::Accept)),
+            Expr::Payload(Field::Icmp6Type),
+            Expr::cmp(Operator::Equal, [135u8]),
+            Expr::Verdict(Verdict::Accept),
         ];
         let accept = input
             .iter()
@@ -2917,19 +2855,17 @@ mod tests {
     #[test]
     fn new_flows_into_fips0_from_other_interfaces_are_dropped() {
         let mgr = manager_with_mappings(2);
-        let mask = (ConnTrackState::ESTABLISHED | ConnTrackState::RELATED)
-            .bits()
-            .to_ne_bytes();
-        let [oif, oif_cmp] = meta_cmp(MetaType::OifName, CmpOp::Eq, TUN_IFACE);
-        let [iif, iif_cmp] = meta_cmp(MetaType::IifName, CmpOp::Neq, b"br-lan\0");
+        let mask = (CT_ESTABLISHED | CT_RELATED).to_ne_bytes();
+        let [oif, oif_cmp] = meta_cmp(MetaKey::Oifname, Operator::Equal, TUN_IFACE);
+        let [iif, iif_cmp] = meta_cmp(MetaKey::Iifname, Operator::NotEqual, b"br-lan\0");
         let expected = [
             oif,
             oif_cmp,
             iif,
             iif_cmp,
-            ExpressionVariant::from(Conntrack::new(ConntrackKey::State)),
-            ExpressionVariant::from(Bitwise::new(mask, [0u8; 4]).expect("equal lengths")),
-            ExpressionVariant::from(Cmp::new(CmpOp::Eq, [0u8; 4])),
+            Expr::CtState,
+            Expr::bitwise(mask, [0u8; 4]).expect("equal lengths"),
+            Expr::cmp(Operator::Equal, [0u8; 4]),
             drop_verdict(),
         ];
         let rules = emitted_rules(&mgr);
@@ -2946,34 +2882,33 @@ mod tests {
         let chains = emitted_chains(&mgr);
         let raw = chains
             .iter()
-            .find(|c| c.get_name().map(String::as_str) == Some("raw_prerouting"))
+            .find(|c| c.name.as_deref() == Some("raw_prerouting"))
             .expect("a raw_prerouting chain is emitted");
         assert_eq!(
-            raw.get_hook().cloned(),
-            Some(Hook::new(HookClass::PreRouting, -300)),
+            raw.hook,
+            Some(Hook::new(InetHookNumber::PreRouting, -300)),
             "the pool drop must run before conntrack, at raw priority"
         );
 
         let (network, prefix) = TEST_POOL;
         let mask = (u128::MAX << (128 - u32::from(prefix))).to_be_bytes();
-        let [iif, lan_cmp] = meta_cmp(MetaType::IifName, CmpOp::Neq, b"br-lan\0");
-        let [_, lo_cmp] = meta_cmp(MetaType::IifName, CmpOp::Neq, b"lo\0");
+        let [iif, lan_cmp] = meta_cmp(MetaKey::Iifname, Operator::NotEqual, b"br-lan\0");
+        let [_, lo_cmp] = meta_cmp(MetaKey::Iifname, Operator::NotEqual, b"lo\0");
         let expected = [
             iif.clone(),
             lan_cmp,
             iif,
             lo_cmp,
             daddr(),
-            ExpressionVariant::from(Bitwise::new(mask, [0u8; 16]).expect("equal lengths")),
-            ExpressionVariant::from(Cmp::new(CmpOp::Eq, network.octets())),
+            Expr::bitwise(mask, [0u8; 16]).expect("equal lengths"),
+            Expr::cmp(Operator::Equal, network.octets()),
             drop_verdict(),
         ];
         let rules = emitted_rules(&mgr);
         assert!(
-            rules.iter().any(|rule| {
-                rule.get_chain().map(String::as_str) == Some("raw_prerouting")
-                    && has_in_order(rule, &expected)
-            }),
+            rules
+                .iter()
+                .any(|rule| { rule.chain == "raw_prerouting" && has_in_order(rule, &expected) }),
             "no raw_prerouting rule drops traffic to the pool from other interfaces"
         );
     }
@@ -2981,27 +2916,22 @@ mod tests {
     #[test]
     fn forged_mesh_sources_are_dropped_unless_they_arrive_on_fips0_or_loopback() {
         let mgr = manager_with_mappings(2);
-        let (set, _) = mgr.mesh_sources().unwrap();
-        let [iif, tun_cmp] = meta_cmp(MetaType::IifName, CmpOp::Neq, TUN_IFACE);
-        let [_, lo_cmp] = meta_cmp(MetaType::IifName, CmpOp::Neq, b"lo\0");
+        let (set, _) = mgr.mesh_sources();
+        let [iif, tun_cmp] = meta_cmp(MetaKey::Iifname, Operator::NotEqual, TUN_IFACE);
+        let [_, lo_cmp] = meta_cmp(MetaKey::Iifname, Operator::NotEqual, b"lo\0");
         let expected = [
             iif.clone(),
             tun_cmp,
             iif,
             lo_cmp,
-            ExpressionVariant::from(
-                HighLevelPayload::Network(NetworkHeaderField::IPv6(IPv6HeaderField::Saddr)).build(),
-            ),
-            ExpressionVariant::from(Lookup::new(&set).unwrap()),
+            Expr::Payload(Field::Ip6Saddr),
+            Expr::lookup(&set),
             drop_verdict(),
         ];
         let rules = emitted_rules(&mgr);
         let drops: Vec<&Rule> = rules
             .iter()
-            .filter(|rule| {
-                rule.get_chain().map(String::as_str) == Some("raw_prerouting")
-                    && has_in_order(rule, &expected)
-            })
+            .filter(|rule| rule.chain == "raw_prerouting" && has_in_order(rule, &expected))
             .collect();
         assert_eq!(
             drops.len(),
@@ -3009,43 +2939,29 @@ mod tests {
             "no raw_prerouting rule drops a mapped mesh source arriving on another interface"
         );
         let lookup = expressions(drops[0]).into_iter().find_map(|e| match e {
-            ExpressionVariant::Lookup(lookup) => Some(lookup),
+            Expr::Lookup { set, id } => Some((set, id)),
             _ => None,
         });
-        let lookup = lookup.expect("the drop looks the source up");
-        assert_eq!(
-            lookup.get_set().map(String::as_str),
-            Some("fips_mesh_sources")
-        );
-        assert_eq!(lookup.get_set_id(), Some(&MESH_SOURCE_SET_ID));
+        let (set_name, id) = lookup.expect("the drop looks the source up");
+        assert_eq!(set_name, "fips_mesh_sources");
+        assert_eq!(id, MESH_SOURCE_SET_ID);
     }
 
     /// The mesh addresses in an element list, in order.
-    fn elements(list: &SetElementList) -> Vec<Ipv6Addr> {
-        list.get_elements()
-            .map(|elements| {
-                elements
-                    .iter()
-                    .filter_map(|e| e.get_key().and_then(|k| k.get_value()))
-                    .map(|bytes| {
-                        let octets: [u8; 16] = bytes.as_slice().try_into().expect("16 bytes");
-                        Ipv6Addr::from(octets)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+    fn elements(list: &Elements) -> Vec<Ipv6Addr> {
+        list.keys.clone()
     }
 
     #[test]
     fn the_mesh_source_set_holds_every_mapped_mesh_address() {
         let mut mgr = manager_with_mappings(3);
-        let (set, list) = mgr.mesh_sources().unwrap();
+        let (set, list) = mgr.mesh_sources();
         assert_eq!(
             set.family,
-            ProtocolFamily::Inet,
+            NetfilterProtoFamily::Inet,
             "a set left at the unspecified family is rejected with the table not found"
         );
-        assert_eq!(set.get_id(), Some(&MESH_SOURCE_SET_ID));
+        assert_eq!(set.id, MESH_SOURCE_SET_ID);
         assert_eq!(elements(&list), vec![mesh(1), mesh(2), mesh(3)]);
 
         // A reissued address can be mapped to the same node as another
@@ -3057,7 +2973,7 @@ mod tests {
                 mesh_addr: mesh(2),
             },
         );
-        let (_, list) = mgr.mesh_sources().unwrap();
+        let (_, list) = mgr.mesh_sources();
         assert_eq!(elements(&list), vec![mesh(1), mesh(2), mesh(3)]);
     }
 

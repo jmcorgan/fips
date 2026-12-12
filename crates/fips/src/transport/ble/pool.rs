@@ -27,6 +27,7 @@
 //! driver in `mod.rs` spawns the tasks and the linger timers.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
@@ -255,6 +256,30 @@ struct Slot<S> {
     grace_from: tokio::time::Instant,
 }
 
+/// The effective MTU of each pooled address's link, readable without the
+/// pool's lock.
+///
+/// The pool sits behind an async lock, so a synchronous reader that only
+/// tried that lock would miss a pooled link whenever another task held it.
+/// The pool updates this map in every method that changes which channel an
+/// address's sends use, so no admission, settlement or removal can leave an
+/// entry stale. A channel's MTU is fixed when it is admitted.
+#[derive(Debug, Clone, Default)]
+pub(super) struct LinkMtus(Arc<std::sync::Mutex<HashMap<TransportAddr, u16>>>);
+
+impl LinkMtus {
+    /// The map, whether or not a holder panicked: its entries are plain
+    /// values, each written whole.
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TransportAddr, u16>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The effective MTU of the link pooled at `addr`, if any.
+    pub(super) fn get(&self, addr: &TransportAddr) -> Option<u16> {
+        self.lock().get(addr).copied()
+    }
+}
+
 /// Connection pool managing BLE connections.
 ///
 /// Capacity counts addresses, not channels: the extra channels held during
@@ -264,6 +289,9 @@ pub struct ConnectionPool<S> {
     /// Retired channels still writing out their queue or lingering for the
     /// peer's last frames.
     retiring: Vec<(TransportAddr, BleConnection<S>)>,
+    /// The MTU of the channel sends to each address use, kept in step with
+    /// `slots`.
+    mtus: LinkMtus,
     max_connections: usize,
     /// How long a newly admitted address, or one whose peer has just left
     /// it, is protected from eviction so its handshake can complete. An
@@ -286,6 +314,7 @@ impl<S> ConnectionPool<S> {
         Self {
             slots: HashMap::new(),
             retiring: Vec::new(),
+            mtus: LinkMtus::default(),
             max_connections,
             verify_grace,
             refusals: 0,
@@ -313,9 +342,33 @@ impl<S> ConnectionPool<S> {
         self.max_connections
     }
 
+    /// A handle on the pooled addresses' MTUs that stays current as
+    /// channels come and go.
+    pub(super) fn mtus(&self) -> LinkMtus {
+        self.mtus.clone()
+    }
+
+    /// Record the MTU of the channel sends to `addr` now use, or drop the
+    /// entry when nothing is held there.
+    fn sync_mtu(&self, addr: &TransportAddr) {
+        let mut mtus = self.mtus.lock();
+        match self.get(addr) {
+            Some(conn) => mtus.insert(addr.clone(), conn.effective_mtu()),
+            None => mtus.remove(addr),
+        };
+    }
+
     /// The channel sends to `addr` use: the oldest held there.
     pub fn get(&self, addr: &TransportAddr) -> Option<&BleConnection<S>> {
         self.slots.get(addr).and_then(|slot| slot.held.first())
+    }
+
+    /// The channel sends to `addr` use, for a test to change in place.
+    #[cfg(test)]
+    pub fn get_mut(&mut self, addr: &TransportAddr) -> Option<&mut BleConnection<S>> {
+        self.slots
+            .get_mut(addr)
+            .and_then(|slot| slot.held.first_mut())
     }
 
     /// Check if a connection exists for the given address.
@@ -360,6 +413,7 @@ impl<S> ConnectionPool<S> {
             None => (0, 0, None),
         };
         let admission = admit(held_out, held_in, verdict, conn.outbound);
+        let at = addr.clone();
         let mut evicted = None;
         let mut retired = Vec::new();
         match admission {
@@ -402,6 +456,7 @@ impl<S> ConnectionPool<S> {
                 self.retiring.push((addr, conn));
             }
         }
+        self.sync_mtu(&at);
         let ended = self.note_admission(now);
         Ok(Admitted {
             admission,
@@ -478,6 +533,7 @@ impl<S> ConnectionPool<S> {
     /// many went.
     pub fn remove(&mut self, addr: &TransportAddr) -> usize {
         let held = self.slots.remove(addr).map_or(0, |slot| slot.held.len());
+        self.sync_mtu(addr);
         let before = self.retiring.len();
         self.retiring.retain(|(a, _)| a != addr);
         held + before - self.retiring.len()
@@ -505,6 +561,7 @@ impl<S> ConnectionPool<S> {
         if slot.held.is_empty() {
             self.slots.remove(addr);
         }
+        self.sync_mtu(addr);
         true
     }
 
@@ -526,6 +583,7 @@ impl<S> ConnectionPool<S> {
             conn.retire();
             self.retiring.push((addr.clone(), conn));
         }
+        self.sync_mtu(addr);
         losers
     }
 

@@ -1206,13 +1206,8 @@ jobs:
 #
 # Built for the musl target on a glibc host rather than inside an Alpine
 # container. The test binary links musl statically and runs natively on the
-# runner, so musl's `getifaddrs` is the one under test — while the build
-# scripts stay host artifacts, which keeps rustables' bindgen on the same
-# libclang the glibc leg already builds with. Building inside Alpine put
-# bindgen on a musl toolchain it does not work on: statically linked build
-# scripts cannot `dlopen` libclang, and turning the static CRT off then left
-# it loading libclang but unable to parse. None of that is anything this leg
-# is trying to test.
+# runner, so musl's `getifaddrs` is the one under test, while the build
+# scripts stay host artifacts built by the same toolchain as the glibc leg.
 # ─────────────────────────────────────────────────────────────────────────────
   test-musl:
     name: Unit tests (musl)

@@ -493,6 +493,18 @@ with v0.5.x or earlier peers.
   build-it-yourself because rustup ships no toolchain for it. See
   `packaging/pfsense/README.md`.
 
+- Release files are signed. From this release on, every file attached to a
+  GitHub release, the `checksums-<platform>.txt` files included, has a
+  detached OpenPGP signature beside it, named `<file>.asc`, made with the
+  FIPS release signing key. A good signature shows the file is unchanged
+  since the project signed it; the signed checksums file ties it to its
+  release. [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md)
+  says how to check a download. Every release also carries
+  `fips-<version>-source.tar.gz`, a signed archive of the tag, and the `fips`
+  AUR package now builds from it, so `makepkg` refuses a source tarball the
+  release key did not sign. Releases before this one stay unsigned, as do
+  the OpenWrt packages' Blossom copies and the `fips-git` AUR package.
+
 ### Changed
 
 - The source tree is now a Cargo workspace: `fips-mesh` is in `crates/fips`
@@ -2141,6 +2153,24 @@ with v0.5.x or earlier peers.
   stayed. A `disable` straight after a `stop` now waits up to 10 seconds for
   the gateway to exit. A router an older package left the address on still
   needs it deleted by hand.
+- The package's setup now checks its save of `/etc/config/dhcp`, made on
+  every install and upgrade to register the `.fips` forwarding with
+  dnsmasq, the way it checks its firewall save. On a full overlay
+  `uci commit` can exit 0 after cutting the file short, which broke DHCP
+  and DNS on the router at the next dnsmasq reload with nothing said. The
+  setup now warns and names `/tmp/fips-dhcp.uci`, a copy that restores the
+  file, or says the forwarding was not registered when the save failed
+  with the changes still staged.
+- On OpenWrt 22.03 and 23.05, which have no `/run` on a booted router, the
+  init script created `/run/fips` in flash, where it outlived a reboot. The
+  init script now mounts a tmpfs at `/run` when `/run` is neither a link nor
+  a mount point, so the control socket's directory is in memory on every
+  release.
+- `fipstop` on an OpenWrt router no longer says every listener on `fips0`
+  is exposed. The package filters `fips0` with fw4's `fips` zone rather
+  than an `inet fips` table, and the listener panel read only that table.
+  A TUN handed to the zone now counts as an active firewall; its listeners
+  read `unknown`, since the zone's own rules are not read.
 
 #### Gateway
 
@@ -2197,6 +2227,22 @@ with v0.5.x or earlier peers.
   add, so where `ip -6 neigh` is slow (about half a second per change) the
   names of a large burst beyond the first 30 or so get `SERVFAIL`, and a
   repeat query answers once their entries are in.
+- After a crash restart, a gateway whose free pool addresses all lie past
+  its last saved state writes its state as soon as it refuses a new `.fips`
+  name for want of that write, so the next new name gets an address. Before,
+  new names were refused until the next periodic save, up to 10 s later.
+  The name that was refused still gets no address.
+- The gateway's periodic conntrack read keeps only entries in its pool
+  prefix. Before, it recorded every IPv6 connection on the host every 10 s,
+  so on a host that also routes other IPv6 traffic its memory and time grew
+  with all of it. The result is unchanged.
+- `fips-gateway` no longer depends on the `rustables` crate. The gateway
+  encodes the same nftables netlink messages itself and installs the same
+  rules. Building from source on Linux no longer needs `libclang`, and the
+  AUR packages no longer need `clang` to build.
+- A gateway with more than about 2340 distinct mapped mesh addresses now
+  installs all of them in its mesh-source set. Before, the set was cut
+  short or left empty.
 
 #### Peer and link state
 
@@ -2726,6 +2772,11 @@ with v0.5.x or earlier peers.
   or broadcast address, counting them in a new `group_drops` counter, and
   refuses to send to such an address. Before, a forged beacon from one could
   make a node with `auto_connect` send its handshake to the group address.
+- A BLE link's MTU is now reported as the link's own while a send to that
+  peer is waiting on a slow L2CAP write. Before, it was reported as the
+  configured `transports.ble.mtu` (2048 by default) for as long as the
+  write waited, and the node could advertise a path MTU larger than the BLE
+  hop carries, so peers sent frames that were dropped.
 - On Linux, starting the BLE transport no longer unpairs the host's
   Bluetooth devices. Scan start removed every device BlueZ had cached on
   the adapter, which deletes pairing keys, trust and block settings and
@@ -3015,6 +3066,12 @@ with v0.5.x or earlier peers.
   case rule for host aliases, and the FreeBSD README, which said the TUN
   interface is destroyed when the daemon exits (the daemon takes it down,
   and the next start reuses it).
+- The native API reference and the guide to writing a client in another
+  language now say that pipelining `connect` or `listen` commands on one
+  setup connection is not safe on macOS: any reply but the last can lose
+  its descriptor before the client reads it. A client sends one setup
+  command per connection, as the shipped Rust client does, or reads each
+  reply before sending the next command.
 - The design documents now cite each RFC, NIP and paper for what it says,
   credit Yggdrasil and Ironwood for what FIPS inherits from them, and list what
   FIPS changes with the precedent for each. A few internals they misdescribed
@@ -3262,7 +3319,7 @@ with v0.5.x or earlier peers.
   - a host whose last label is a number (`127.1`, `2130706433`,
     `0x7f000001`, `010.0.0.1`), which the system resolver reads as an IPv4
     address;
-  - an IPv6 address with a zone index, or without brackets;
+  - an IPv6 address with a zone index, `%0` included, or without brackets;
   - a host with white space, brackets that do not hold an IPv6 address,
     or `%`;
   - `localhost` or a name under it;
@@ -3299,6 +3356,18 @@ with v0.5.x or earlier peers.
   flow table, after which every native connect failed with EMFILE and every
   other peer's arrivals were dropped. Arrivals over the share are dropped as
   `peer flow limit reached` and counted in `drop_peer_share`.
+- One local client of the native API, which is experimental and off by
+  default, can no longer use up the daemon's file descriptors. Listeners
+  now count against `node.native_api.max_flows` with the flows, and a bind
+  or connect past it is refused with EMFILE; an arriving flow is still
+  checked against the flows alone. The setup socket serves at most 64
+  connections at once, a later one waiting in the socket's backlog, and
+  closes a connection that sends no complete command for 30 s. Before, a
+  client could bind listeners and open setup connections without limit,
+  and the node then could not open sockets or files. The native API's and
+  the daemon control socket's accept loops also wait a second after an
+  accept error that is not the connection's own, rather than retrying at
+  once and spinning while out of descriptors.
 
 #### DNS
 
@@ -3407,7 +3476,7 @@ with v0.5.x or earlier peers.
 
 #### Dependencies
 
-- The Nostr client moves to `nostr-sdk` 0.45.6 and `nostr` 0.45.7, from 0.44.
+- The Nostr client moves to `nostr-sdk` 0.45.7 and `nostr` 0.45.10, from 0.44.
   This clears three advisories against crates only the 0.44 client pulled
   in: RUSTSEC-2026-0243 (`nostr-relay-pool` is unmaintained; 0.45 folds it
   into `nostr-sdk`), RUSTSEC-2024-0384 (`instant` is unmaintained) and
@@ -3415,6 +3484,12 @@ with v0.5.x or earlier peers.
   brings in `heapless` 0.8.0, against which `cargo audit` reports nine
   unsoundness advisories; its only user, `faster-hex`, uses it only when
   built without `alloc`, and `nostr` builds it with `alloc`.
+- The lockfile moves `negentropy` to 0.5.3, `rustls-webpki` to 0.103.17,
+  `webpki-roots` to 1.0.12, `serde_json` to 1.0.157, `url` to 2.5.9 (with
+  `form_urlencoded` 1.2.3) and `ctutils` to 0.4.8, each clear of the
+  RustSec advisories against the version it replaces, and `pin-project-lite`
+  to 0.2.19, replacing a yanked release. The updates are within the version
+  ranges the dependencies already allowed.
 
 ## [0.5.3] - 2026-10-16
 
