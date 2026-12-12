@@ -24,8 +24,8 @@ publish.
     literal is judged by the address it names, so an IPv4-mapped or NAT64
     (`64:ff9b::/96`) IPv6 address is judged as the IPv4 address it carries,
     an IPv4-compatible (`::/96`) or IPv4-translated (`::ffff:0:0:0/96`) one
-    is refused, and an IPv6 address with a zone index is refused, since the
-    zone names one of the receiver's interfaces. An
+    is refused, and an IPv6 address with a zone index, `%0` included, is
+    refused, since the zone names one of the receiver's interfaces. An
     endpoint that is not a socket address as written goes to `dial_host`:
     a bracketed host must be an IPv6 address and a canonical dotted quad an
     IPv4 one, each judged as a literal; anything else must be a host name
