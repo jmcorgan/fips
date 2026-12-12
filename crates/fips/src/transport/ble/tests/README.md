@@ -49,6 +49,13 @@ can reach that file's private items.
   at once, and one whose key exchange completes but whose link is declined,
   refused at an address another node's link holds, or refused by a full
   pool. Declared from `mod.rs` as `mod dial_backoff_tests`.
+- `mtu.rs`: tests for the link MTU the transport reports (`link_mtu` in
+  `mod.rs`): a pooled link's own MTU while another task holds the pool's
+  lock, the configured MTU for an address with no link, and that a link
+  closed, ended by its peer, removed by its own writer after a failed write,
+  or evicted no longer reports its MTU.
+  Its mock links carry an MTU other than the configured one, so the link's
+  value and the fallback differ. Declared from `mod.rs` as `mod mtu_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
   removes, and which LE address type a dial uses. Declared from

@@ -5,6 +5,16 @@ source file. Each file here is a child module of the source file it tests,
 declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
 <name>;`, so it can reach the source file's private items.
 
+- `conntrack.rs` tests `../conntrack.rs` as module `conntrack_tests`: a
+  netlink conntrack dump read into a snapshot limited to the pool prefix
+  counts and binds no address outside it, and gives the pool the same
+  sessions, bindings and replies for pool addresses as a whole-table read,
+  including a pool address seen only as an entry's reply destination. It
+  uses the dump-building helpers of `../conntrack.rs`'s inline `tests`
+  module and `assert_view` from `pool.rs` here. `NetlinkConntrack`'s own
+  prefix read is not covered: it needs a netlink socket and
+  `CAP_NET_ADMIN`, so a revert of it to a whole-table read passes every
+  test and loses only the memory saving.
 - `control.rs` tests `../control.rs` as module `bound_tests`: the gateway
   control socket's connection handler stops reading a request at its 4 KB
   cap, which `crate::control::serve` takes for every control-style socket.
@@ -75,7 +85,30 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   the TUN by interface name uses the name the manager is given, the daemon's
   `tun.name`, so with a TUN named `fipsx` no rule names `fips0` and as many
   rules name `fipsx` as name `fips0` under the default name. Runs without
-  root; it builds the rules and opens no netlink socket.
+  root; it builds the rules and opens no netlink socket. It also holds the
+  golden tests: each of a fixed set of manager states encodes to exactly the
+  batch recorded for it in `fixtures/`
+  (`encoded_batches_match_the_recorded_bytes`, which on a difference decodes
+  the first differing message from the netlink layout alone), and a root
+  network-namespace test sends each recorded
+  rebuild to a kernel and compares `nft -j list ruleset` with the listing
+  recorded beside it, then checks the cleanup leaves no table
+  (`golden_batches_install_the_recorded_ruleset`). With
+  `FIPS_NFT_FIXTURE_DIR` set, both record instead of comparing, then fail.
+  `the_recorded_cases_use_every_expression_kind` checks that the recorded
+  rebuilds between them use every expression the table builds in every
+  variant it builds (each meta key, compare operator, payload field,
+  verdict, data register and NAT form), so the byte comparison covers the
+  whole encoder in `../nft/`.
+  `a_rebuild_past_one_element_message_carries_every_mesh_address` checks
+  that a rebuild with more distinct mesh addresses than one element message
+  carries (2340) sends them in as many messages as they need, each once and
+  in order, still asking an acknowledgement of the last object only, and a
+  root network-namespace test sends a rebuild with 5000 and checks the
+  kernel's `fips_mesh_sources` set holds all of them
+  (`a_rebuild_past_one_element_message_installs_every_mesh_address`).
+- `fixtures/` holds those recorded batches and listings; its `README.md` says
+  how they were made and how to record them again.
 - `net.rs` tests `../net.rs` as module `proxy_tests`: how the gateway reads
   the proxy NDP sysctls for its start-up warning (`proxy_on`). Proxy NDP
   counts as on when either `all/proxy_ndp` or the LAN interface's own
@@ -85,14 +118,34 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   outgoing interface from `ip -6 route get` (`route_dev`): the word after
   `dev`, or none when the answer has no `dev`; and how the proxy NDP sweep
   reads `ip -6 neigh show proxy` (`proxy_addrs`) and tests an address
-  against the pool prefix (`in_cidr`). Root network-namespace tests, on a
-  dummy `lan0`, stand for a host after an unclean exit: a `local` pool route
-  left behind is taken over by the next start and removed by its clean stop;
+  against the pool prefix (`in_cidr`), and the interface lookup by name
+  (`iface_index`): loopback is found, an unknown name fails, and a name
+  holding a NUL byte is refused as invalid input. Root network-namespace
+  tests, on a dummy `lan0`, stand for a host after an unclean exit: a
+  `local` pool route left behind is taken over by the next start and
+  removed by its clean stop;
   proxy NDP entries inside the pool are removed by the start's sweep and by
   the clean stop, and entries outside the pool are kept. With `ip` slowed by
   a script, a proxy add still running at the stop bound, or an earlier
   change queued ahead of the one abandoned there, is stopped with it and
   does not land after the cleanup sweep.
+- `pool.rs` tests `../pool.rs` as module `pool_tests`: after a crash
+  restart on a seven-address pool that holds every offset, a hold that ends
+  inside an allocation, with no tick between, frees offsets past the durable
+  mark, so that name is refused with `AwaitingMark`; the refusal leaves a
+  state write due and signals the writer (`mark_signal`), and once that write
+  is confirmed the next name gets its address. A refusal while every offset
+  is still held signals nothing. It also covers conntrack reads limited to
+  the pool prefix (`snapshot_within`): a proc-format table mixing pool
+  entries, routed entries and an entry whose only pool address is its reply
+  destination is read with nothing outside the prefix kept, and with the
+  same view for pool addresses as a whole-table read, both parsed directly
+  and read from a temporary file through `read_within`; `SystemConntrack`
+  reads each source through its prefix read; a querier without one has the
+  rest dropped by the trait's default; and a prefix of length 0 or past 128
+  is well formed. `ProcConntrack`'s prefix read, a call to `read_within`
+  with the live `/proc` path, is not itself covered: a revert of it to a
+  whole-table read passes every test and loses only the memory saving.
 - `shutdown.rs` tests `../shutdown.rs` as module `tests`: stopping the
   gateway's tasks returns, so the cleanup after it is reached, with the real
   resolver or a stand-in with the tick's shape parked in `send` on a full

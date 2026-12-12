@@ -41,10 +41,9 @@
         meshToml = pkgs.lib.importTOML ./crates/fips/Cargo.toml;
 
         # libdbus-sys (pulled in transitively by `bluer`, Linux/glibc only)
-        # runs `bindgen` against the system D-Bus headers at build time.
+        # finds the system D-Bus library through pkg-config at build time.
         nativeBuildInputs = [
           pkgs.pkg-config
-          rustPlatform.bindgenHook # sets LIBCLANG_PATH + clang for bindgen
         ];
 
         buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [

@@ -111,8 +111,44 @@ jobs:
           # The fips-mesh crate's lib-test rustc peaks at 5.8 GiB on Linux; at 6144 it was killed with SIGKILL.
           mem: 10240
           envs: "SOURCE_DATE_EPOCH CARGO_TERM_COLOR FREEBSD_PACKAGE_VERSION FREEBSD_CARGO_CACHE"
+          # pkg has no deadline of its own, and the action leaves `prepare`
+          # unbounded. In November 2026 one run spent its whole 30-minute job
+          # here: a package mirror answered "No route to host", and pkg spent
+          # 459 s on its first catalogue file and about 230 s on each after.
+          # So each attempt is bounded, a failed one is tried once more in
+          # case the outage was brief, and a second failure ends the step.
+          # The bound is 420 s because healthy prepares are slower on GitHub
+          # than in a test VM: 68 to 127 s for this job over twelve runs in
+          # December 2026, and up to 254 s for the pfSense job, which fetches
+          # the same catalogue, on a slow runner. Two attempts still end
+          # within 15 minutes.
+          #
+          # pkg names a failing mirror only once it has given up on a file,
+          # which in that run would have come after the bound. The stock
+          # repositories name an SRV zone rather than a mirror, so on failure
+          # the step prints the mirrors those SRV records point pkg at, as
+          # well as the repositories. stdin is closed because the action
+          # feeds this script to the VM's shell on stdin, which a command
+          # reading it would consume.
           prepare: |
-            pkg install -y curl
+            pkg_ok=0
+            for attempt in 1 2; do
+              if timeout -k 10 420 pkg install -y curl < /dev/null; then
+                pkg_ok=1
+                break
+              fi
+              echo "pkg install failed, or ran past its 420 s bound (attempt $attempt of 2)" >&2
+            done
+            if [ "$pkg_ok" != 1 ]; then
+              echo "FAIL: pkg could not install curl. Its repositories:" >&2
+              pkg -vv < /dev/null | sed -n '/^Repositories:/,$p' >&2
+              zones=$(pkg -vv < /dev/null | sed -n 's|^ *url *: "pkg+\(https*\)://\([^/:"]*\).*|_\1._tcp.\2|p' | sort -u)
+              for zone in $zones; do
+                echo "The mirrors pkg looks up for $zone:" >&2
+                timeout 30 host -t SRV "$zone" >&2 || echo "(SRV lookup failed)" >&2
+              done
+              exit 1
+            fi
           run: |
             set -e
 
@@ -181,6 +217,13 @@ jobs:
             # test short of done, with the binaries' tests and the doc-tests
             # still to run.
             #
+            # That build runs two jobs at a time, not one per CPU, as margin
+            # against the VM's memory limit. A four-job build of the
+            # development branch's tests in a test VM of this size held three
+            # rustc processes at 6.2 GiB together with free memory near zero
+            # for most of a minute, and one run of this job there had its
+            # build killed for want of memory.
+            #
             # The tests that need a TCP address whose SYNs go unanswered
             # (`testutil::Blackhole`) run in a second pass. FreeBSD resets a
             # connect to a full accept queue, so it gets that address only
@@ -203,7 +246,7 @@ jobs:
             JOINT_TESTS="proto::settle::tests::joint::"
             skips=""
             for t in $BLACKHOLE_TESTS $JOINT_TESTS; do skips="$skips --skip $t"; done
-            cargo test --no-run
+            CARGO_BUILD_JOBS=2 cargo test --no-run
             if ! timeout -s KILL 900 cargo test -- $skips; then
               echo "FAIL: cargo test failed, or did not finish within its 900s bound." >&2
               echo "      If the output above stops mid-run, look for libtest's" >&2

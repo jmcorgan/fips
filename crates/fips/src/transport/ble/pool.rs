@@ -11,6 +11,7 @@
 //! the pooled link may carry a session.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
@@ -172,9 +173,34 @@ pub enum Insert {
     Occupied,
 }
 
+/// Each pooled link's effective MTU, readable without the pool's lock.
+///
+/// The pool sits behind an async lock, so a synchronous reader that only
+/// tried that lock would miss a pooled link whenever another task held it.
+/// The pool updates this map in its own admission and removal, so no
+/// removal site can leave an entry behind. A link's MTU is fixed when it is
+/// admitted.
+#[derive(Debug, Clone, Default)]
+pub(super) struct LinkMtus(Arc<std::sync::Mutex<HashMap<TransportAddr, u16>>>);
+
+impl LinkMtus {
+    /// The map, whether or not a holder panicked: its entries are plain
+    /// values, each written whole.
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TransportAddr, u16>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The effective MTU of the link pooled at `addr`, if any.
+    pub(super) fn get(&self, addr: &TransportAddr) -> Option<u16> {
+        self.lock().get(addr).copied()
+    }
+}
+
 /// Connection pool managing BLE connections.
 pub struct ConnectionPool<S> {
     connections: HashMap<TransportAddr, BleConnection<S>>,
+    /// Each pooled link's effective MTU, kept in step with `connections`.
+    mtus: LinkMtus,
     max_connections: usize,
     /// How long a newly admitted link, or one whose peer has just left it, is
     /// protected from eviction so its handshake can complete. An honest
@@ -195,6 +221,7 @@ impl<S> ConnectionPool<S> {
     pub fn new(max_connections: usize, verify_grace: Duration) -> Self {
         Self {
             connections: HashMap::new(),
+            mtus: LinkMtus::default(),
             max_connections,
             verify_grace,
             refusals: 0,
@@ -220,6 +247,12 @@ impl<S> ConnectionPool<S> {
     /// Get the maximum pool capacity.
     pub fn max_connections(&self) -> usize {
         self.max_connections
+    }
+
+    /// A handle on the pooled links' MTUs that stays current as links come
+    /// and go.
+    pub(super) fn mtus(&self) -> LinkMtus {
+        self.mtus.clone()
     }
 
     /// Look up a connection by transport address.
@@ -405,7 +438,7 @@ impl<S> ConnectionPool<S> {
             return Insert::Occupied;
         }
         if !self.is_full() {
-            self.connections.insert(addr, conn);
+            self.admit(addr, conn);
             let ended = self.note_admission(now);
             return Insert::Admitted {
                 evicted: None,
@@ -414,8 +447,8 @@ impl<S> ConnectionPool<S> {
         }
         match self.victim(now) {
             Some(victim) => {
-                self.connections.remove(&victim);
-                self.connections.insert(addr, conn);
+                self.remove(&victim);
+                self.admit(addr, conn);
                 let ended = self.note_admission(now);
                 Insert::Admitted {
                     evicted: Some(victim),
@@ -428,6 +461,7 @@ impl<S> ConnectionPool<S> {
 
     /// Remove a connection by address.
     pub fn remove(&mut self, addr: &TransportAddr) -> Option<BleConnection<S>> {
+        self.mtus.lock().remove(addr);
         self.connections.remove(addr)
     }
 
@@ -437,7 +471,17 @@ impl<S> ConnectionPool<S> {
     /// with another id belongs to a newer connection at the same address,
     /// and is left alone.
     pub fn remove_own(&mut self, addr: &TransportAddr, id: ConnId) -> Option<BleConnection<S>> {
-        remove_own(&mut self.connections, addr, id)
+        let removed = remove_own(&mut self.connections, addr, id);
+        if removed.is_some() {
+            self.mtus.lock().remove(addr);
+        }
+        removed
+    }
+
+    /// Pool `conn` at `addr`, which holds no link.
+    fn admit(&mut self, addr: TransportAddr, conn: BleConnection<S>) {
+        self.mtus.lock().insert(addr.clone(), conn.effective_mtu());
+        self.connections.insert(addr, conn);
     }
 
     /// Get all connection addresses.

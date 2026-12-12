@@ -29,7 +29,7 @@ use protocol::{Request, Response};
 use read_handle::{ControlReadHandle, snapshot_dispatch};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Maximum request size in bytes (4 KB).
 pub(crate) const MAX_REQUEST_SIZE: usize = 4096;
@@ -199,13 +199,8 @@ mod unix_impl {
             read_handle: ControlReadHandle,
         ) {
             loop {
-                let (stream, _addr) = match self.listener.accept().await {
-                    Ok(conn) => conn,
-                    Err(e) => {
-                        warn!(error = %e, "Control socket accept failed");
-                        continue;
-                    }
-                };
+                let (stream, _addr) =
+                    crate::utils::accept::next("Control socket", || self.listener.accept()).await;
 
                 let tx = control_tx.clone();
                 let handle = read_handle.clone();
@@ -243,6 +238,7 @@ mod unix_impl {
 mod windows_impl {
     use super::*;
     use tokio::net::TcpListener;
+    use tracing::warn;
 
     /// Default TCP port for the control socket on Windows.
     const DEFAULT_CONTROL_PORT: u16 = 21210;
@@ -306,13 +302,8 @@ mod windows_impl {
             read_handle: ControlReadHandle,
         ) {
             loop {
-                let (stream, addr) = match self.listener.accept().await {
-                    Ok(conn) => conn,
-                    Err(e) => {
-                        warn!(error = %e, "Control socket accept failed");
-                        continue;
-                    }
-                };
+                let (stream, addr) =
+                    crate::utils::accept::next("Control socket", || self.listener.accept()).await;
 
                 // Only accept connections from localhost
                 if !addr.ip().is_loopback() {

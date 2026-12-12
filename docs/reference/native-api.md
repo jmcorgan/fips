@@ -23,7 +23,7 @@ compiled into `crates/fips/src/config/node.rs`.
 | `socket_path` | resolved | See [Socket path](#socket-path). |
 | `pending_per_flow` | `16` | Datagrams held for one flow, whether it awaits hand-off or its program is slow to read. At least 1 and at most 64: a value outside that range is refused when the node starts, not clamped. |
 | `backlog` | `16` | Flows announced on one listener and not yet taken. At least 1: `0` is refused when the node starts. |
-| `max_flows` | `256` | Flows this node holds at once, across every program. Established and pending flows both count. At least 1: `0` is refused when the node starts. |
+| `max_flows` | `256` | Flows and listeners this node holds at once, across every program. Established and pending flows both count, and so does every listener a program binds. An arriving flow is checked against the flows alone. At least 1: `0` is refused when the node starts. |
 | `debug_commands` | `false` | Whether the three debug commands are answered. |
 | `grants` | `[]` | Who may use ports 256 to 1023, the identity feed and the learn request. Checked when the node starts, and not yet honoured over this socket; see below. |
 
@@ -436,7 +436,7 @@ differs between Linux, FreeBSD and macOS.
 | ----- | -------- | -------------- |
 | `EADDRINUSE` | `AddrInUse` | The local port is held, or a flow already exists between those two ends on those two ports. |
 | `EADDRNOTAVAIL` | `AddrNotAvailable` | A port in a reserved tier, local or remote, or the ephemeral range exhausted. Reserved rather than `EACCES`, because no program however privileged may hold port 256. |
-| `EMFILE` | `Uncategorized` | The node is at `max_flows`, or the socket pair could not be made. Unmatchable by kind. |
+| `EMFILE` | `Uncategorized` | The node is at `max_flows`, counting its flows and listeners together, or the socket pair could not be made. Unmatchable by kind. |
 | `EINVAL` | `InvalidInput` | An address that does not resolve locally, or a malformed command. |
 | `EMSGSIZE` | `Uncategorized` | A `send` above `max_payload()`. Raised locally, before the syscall. Unmatchable by kind. |
 | `EPIPE` | `BrokenPipe` | The daemon went away: it exited, the node shut down, or its own read failed. Never a peer finishing. |
@@ -634,8 +634,9 @@ all refused with `EINVAL`: the first four as `invalid request: <reason>`, an
 unknown member as `invalid params for '<name>': unknown field ...`.
 
 A command line is capped at 8192 bytes. A longer one ends the connection with
-`native API command too large`. **That is the only condition that ends the
-connection instead of producing a reply.** The cap is applied whether or not
+`native API command too large`. **That and the idle timeout below are the only
+conditions that end the connection instead of producing a reply.** The cap is
+applied whether or not
 the chunk in hand holds the newline, so a well formed 9000-byte line ends the
 connection exactly as a runaway one with no newline does. The connection is
 dropped with nothing written back, so a client sees end of file and never a
@@ -705,12 +706,24 @@ the client then receives a flow that reads as end of file with its datagrams
 gone. So the daemon keeps its copy until one of these:
 
 - For a `connect` or `listen` reply, at the client's next command on the same
-  connection, or when that connection closes.
+  connection, or when that connection closes, including the daemon's own close
+  of a connection idle for 30 seconds.
 - For an arrival on a listener, at the client's first write on the flow, when
   the listener closes, or when the flow ends any other way.
 
 A flow or listener the client closes before then ends when the daemon's copy
 goes, not at the client's close.
+
+**The hold on a reply's descriptor assumes the client read that reply before
+sending its next command.** The daemon cannot tell a command sent after
+reading from one pipelined before, and it keeps only the copy for the latest
+reply. So on macOS a client that pipelines setup commands on one connection
+can lose the descriptor of any reply but the last: the daemon lets its copy go
+when it reads the next command, and the collector can destroy the socket
+before the client's `recvmsg`. That flow or listener then reads as end of
+file. Linux keeps such a socket, so the loss is not seen there. This is a
+documented limit rather than a defect the daemon will repair; the setup call
+below says how a client avoids it.
 
 A refused `connect` leaves the port free: the socket pair is built before the
 port is claimed, so a failure to build it needs no rollback.
@@ -722,6 +735,18 @@ written, one reply line read. Replies come back in command order, and several
 commands are permitted on one connection, so a client may pipeline. The shipped
 Rust client does not: it opens a connection per setup call and drops it before
 returning.
+
+**Pipelining a `connect` or `listen` is not safe on macOS.** Any reply but the
+last in a pipelined burst can lose its descriptor (see Passing the descriptor).
+A client that may run on macOS sends one setup command per connection, as the
+shipped client does, or reads each reply, descriptor included, before it sends
+the next command. Pipelining commands that carry no descriptor is safe.
+
+The daemon serves at most 64 setup connections at once, and closes one that
+sends no complete command for 30 seconds (see
+[Compiled-in bounds](#compiled-in-bounds)). A connection past the 64th waits
+unanswered until another closes, so a client with a deadline, such as the
+shipped client's five seconds, sees it expire while every slot is held.
 
 **The connection owns nothing.** Closing it releases no flow and no listener,
 and a descriptor kept across the close keeps working. What owns the flow is the
@@ -767,7 +792,7 @@ Refusals, in the order they are decided, which is what lets a client read an
    any node state is touched.
 2. `EINVAL`: the npub does not decode.
 3. `EMFILE`: the socket pair could not be built, or the node holds its maximum
-   flows.
+   of flows and listeners together.
 4. `EADDRINUSE`: the named local port is held, or a flow to that peer between
    those two ports already exists.
 5. `EADDRNOTAVAIL`: no ephemeral port is free.
@@ -786,8 +811,10 @@ takes a depth as a parameter or exposes the reported one.
 
 Refusals: `EADDRNOTAVAIL` for a reserved tier or an exhausted ephemeral range;
 `EADDRINUSE` when the port is held, whether by another listener or by a
-connected flow; `EMFILE` when the socket pair could not be built;
-`ECONNREFUSED` when the node is shutting down.
+connected flow; `EMFILE` when the socket pair could not be built, or when the
+node holds its maximum of flows and listeners together; `ECONNREFUSED` when
+the node is shutting down. A named port in a reserved tier is refused before
+the ceiling is checked, and the ceiling before a held port.
 
 A flow announced on a listener but never taken is discarded after five seconds.
 This is not an accept timeout and a client cannot reach it: the window it
@@ -831,10 +858,20 @@ authenticated. Port tiers are not checked here.
 
 ## Compiled-in bounds
 
-Three bounds are not configurable: a command line of 8192 bytes, a per-arrival
-send-buffer allowance of 4096 bytes on a listener's pair, and a `repeat` of 64
-on the debug `inject`. The daemon reads each descriptor with a 65535-byte
-buffer, which is above anything the wire carries.
+Five bounds are not configurable: a command line of 8192 bytes, a per-arrival
+send-buffer allowance of 4096 bytes on a listener's pair, a `repeat` of 64 on
+the debug `inject`, 64 setup connections served at once, and 30 seconds for a
+setup connection to deliver its next command. The daemon reads each descriptor
+with a 65535-byte buffer, which is above anything the wire carries.
+
+The last two keep one client from using up the daemon's descriptors through
+the setup socket. A connection past the 64th is not refused: it waits in the
+socket's listen backlog and is served when another closes. A connection that
+sends no complete command for 30 seconds, counted from the accept or from its
+last reply to the newline of its next command, is closed with nothing written
+back. After an accept error that a retry would meet again, such as running out
+of descriptors, the daemon waits a second before accepting again rather than
+retrying at once.
 
 `pending_per_flow` has a compiled ceiling of 64, checked when the node starts
 rather than at the first arrival: the whole held batch is written onto a

@@ -60,7 +60,8 @@ fn elapsed_us(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
-/// Take a conntrack snapshot off the runtime thread.
+/// Take a conntrack snapshot off the runtime thread, keeping only the pool's
+/// `prefix`, the only addresses the pool looks up.
 ///
 /// A failed read yields an empty snapshot, so every mapping reads zero
 /// sessions, which is what the pool did with an unreadable source before. The
@@ -69,10 +70,18 @@ fn elapsed_us(started: Instant) -> u64 {
 /// pool that never reclaims. The cost is the opposite error: a mapping carrying
 /// live traffic can be reclaimed early while the source is unreadable.
 #[cfg(target_os = "linux")]
-async fn read_conntrack(log: &mut pool::ConntrackReadLog) -> pool::ConntrackSnapshot {
+async fn read_conntrack(
+    log: &mut pool::ConntrackReadLog,
+    prefix: (std::net::Ipv6Addr, u8),
+) -> pool::ConntrackSnapshot {
     use fips::gateway::pool::ConntrackQuerier;
 
-    match tokio::task::spawn_blocking(|| pool::SystemConntrack::default().snapshot()).await {
+    let (network, prefix_len) = prefix;
+    // No test reaches this read of the live system. A whole-table
+    // `snapshot()` here would pass every test, since the pool looks up only
+    // its own prefix, and lose only the memory saving.
+    let read = move || pool::SystemConntrack::default().snapshot_within(network, prefix_len);
+    match tokio::task::spawn_blocking(read).await {
         Ok(Ok(snapshot)) => {
             log.observe(None);
             snapshot
@@ -140,6 +149,33 @@ async fn save_pool_state(request: pool::PoolState) -> std::io::Result<()> {
     })
     .await
     .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+}
+
+/// Write the state the pool asks for, if any, and record the outcome in the
+/// pool: a confirmed write moves the durable mark, a failed one turns marks
+/// off until a later write is confirmed.
+///
+/// The write runs without the pool lock, so the resolver keeps answering;
+/// names issued meanwhile fall in the stretch the previous write covers. The
+/// tick task is the only caller once the gateway runs: two writers could
+/// finish out of order, leaving the older state on disk while the pool keeps
+/// the larger mark.
+#[cfg(target_os = "linux")]
+async fn write_mark<F, Fut>(pool: &Mutex<pool::VirtualIpPool>, log: &mut state::SaveLog, save: F)
+where
+    F: FnOnce(pool::PoolState) -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<()>>,
+{
+    let Some(request) = pool.lock().await.mark_request() else {
+        return;
+    };
+    let result = save(request.clone()).await;
+    log.report(&result);
+    let mut pool_guard = pool.lock().await;
+    match result {
+        Ok(()) => pool_guard.confirm_mark(&request),
+        Err(_) => pool_guard.mark_failed(),
+    }
 }
 
 /// Check once at startup which conntrack source the tick will read, and say so.
@@ -583,7 +619,7 @@ async fn main() {
         // only one. Mappings made before the quota is met never count
         // traffic.
         for _ in 0..pool::MAX_ABSENT_READS {
-            let snapshot = read_conntrack(&mut conntrack_log).await;
+            let snapshot = read_conntrack(&mut conntrack_log, pool_network).await;
             ip_pool.lock().await.tick(Instant::now(), &snapshot);
         }
     } else {
@@ -593,18 +629,9 @@ async fn main() {
     // Write the state that covers the first addresses before any is issued.
     // This is the first write with a stretch, made after the last step that
     // can end the start, so a start that fails earlier leaves no stretch for
-    // the next one to hold; later writes run off the runtime thread.
-    {
-        let mut pool_guard = ip_pool.lock().await;
-        if let Some(request) = pool_guard.mark_request() {
-            let result = state::save(Path::new(state::STATE_DIR), &request, state::is_tmpfs);
-            save_log.report(&result);
-            match result {
-                Ok(()) => pool_guard.confirm_mark(&request),
-                Err(_) => pool_guard.mark_failed(),
-            }
-        }
-    }
+    // the next one to hold. Nothing else runs yet, so this is the only writer.
+    write_mark(&ip_pool, &mut save_log, save_pool_state).await;
+    let mark_wanted = ip_pool.lock().await.mark_signal();
 
     let (mut nat_driver, nat_reports) = nat::NatDriver::start(Box::new(nat_mgr));
     let nat_removed = nat_reports.removed;
@@ -687,7 +714,7 @@ async fn main() {
                     // blocking read here would stall the DNS resolver, and the
                     // read must not happen under the lock the resolver needs.
                     let read_started = Instant::now();
-                    let conntrack = read_conntrack(&mut conntrack_log).await;
+                    let conntrack = read_conntrack(&mut conntrack_log, pool_network).await;
                     let read_us = elapsed_us(read_started);
                     let mut pool_guard = tick_pool.lock().await;
                     for (virtual_ip, mesh_addr) in removed {
@@ -700,22 +727,10 @@ async fn main() {
                     // Build snapshot for control socket
                     let pool_status = pool_guard.status();
                     let mappings = pool_guard.mapping_info(now);
-                    let request = pool_guard.mark_request();
                     drop(pool_guard);
                     debug!(mappings = mappings.len(), read_us, tick_us, "Pool tick");
 
-                    // Write the pool state off the runtime thread and without
-                    // the pool lock; names issued meanwhile fall in the stretch
-                    // the previous write already covers.
-                    if let Some(request) = request {
-                        let result = save_pool_state(request.clone()).await;
-                        save_log.report(&result);
-                        let mut pool_guard = tick_pool.lock().await;
-                        match result {
-                            Ok(()) => pool_guard.confirm_mark(&request),
-                            Err(_) => pool_guard.mark_failed(),
-                        }
-                    }
+                    write_mark(&tick_pool, &mut save_log, save_pool_state).await;
 
                     let snapshot = control::build_snapshot(
                         pool_status,
@@ -729,6 +744,14 @@ async fn main() {
                     for event in events {
                         let _ = tick_event_tx.send(event).await;
                     }
+                }
+                // A name was refused for want of a state write. Writing now
+                // lets the next one through instead of after the next tick;
+                // nothing else is read or ticked here. The arm only calls the
+                // tested write function: no test drives a restart through
+                // the running gateway to reach it.
+                _ = mark_wanted.notified() => {
+                    write_mark(&tick_pool, &mut save_log, save_pool_state).await;
                 }
                 _ = tick_shutdown.changed() => break,
             }
@@ -860,3 +883,7 @@ async fn main() {
         std::process::exit(exit_code);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/fips_gateway.rs"]
+mod mark_tests;

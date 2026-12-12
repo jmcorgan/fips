@@ -598,7 +598,7 @@ async fn a_ble_channel_claiming_a_peers_key_does_not_stop_that_peer_linking() {
     assert_eq!(
         verified_at(&nodes[0], &dialled).await,
         Some(true),
-        "the initiator's link is verified at its promotion"
+        "the initiator's link is verified"
     );
     cleanup_nodes(&mut nodes).await;
 }

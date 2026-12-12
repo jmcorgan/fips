@@ -73,9 +73,24 @@ pub fn check_proxy(lan_interface: &str) {
     }
 }
 
-/// Check that a network interface exists using rtnetlink.
+/// The index of the network interface named `name`.
+///
+/// A name holding a NUL byte cannot name an interface and is refused as
+/// invalid input; an unknown name fails with the lookup's own error.
+pub(crate) fn iface_index(name: &str) -> Result<u32, std::io::Error> {
+    let name = std::ffi::CString::new(name)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    // SAFETY: `name` is a NUL-terminated string that outlives the call.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    if index == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(index)
+}
+
+/// Check that a network interface exists, returning its index.
 pub async fn check_interface_exists(name: &str) -> Result<u32, std::io::Error> {
-    let index = rustables::iface_index(name)
+    let index = iface_index(name)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()))?;
     debug!(interface = %name, index, "Interface found");
     Ok(index)

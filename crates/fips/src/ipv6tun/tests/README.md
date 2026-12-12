@@ -268,6 +268,11 @@ The others:
   Windows the listener binds on loopback. The status socket's own use of
   that name, and the startup warning about a table scoped to another
   interface, are covered end to end by case (f) of `testing/firewall`.
+- `status_fw4.rs` tests `../status.rs` as module `fw4_tests`: the
+  listening-sockets reply (`render`) for the fw4 zone classifier
+  `firewall_zone.rs` covers reports `firewall_active: true` and `unknown`
+  rows for a TUN in the zone, so fipstop shows no "all listeners exposed"
+  banner, and `no_firewall` for a TUN outside it.
 - `lifecycle.rs` tests `../lifecycle.rs`: each child exit is reported once,
   after a panic or a return, and not after an abort; the DNS responder's task
   reports on the exit channel the start opened, the one `exits` returned;
@@ -301,6 +306,15 @@ The others:
   interface than the TUN keeps the `fips::control::firewall_state` target it
   had before the module moved here, and a table that polices the TUN draws
   no warning.
+- `firewall_zone.rs` tests `../firewall_state.rs` as module `zone_tests`:
+  the listener classifier on an OpenWrt router, where fw4's `fips` zone
+  filters the TUN and no `inet fips` table is loaded. A zone that holds the
+  TUN makes the classifier active and policing, and every listener
+  `unknown`, since the zone's rules are not read. A TUN in another zone, a
+  router with no `fips` zone, and a dispatch rule with a wildcard or a
+  further match stay unpoliced.
+- `fixtures/` holds the captured fw4 rulesets `firewall_zone.rs` and
+  `status_fw4.rs` load.
 
 - `bsdnet.rs` tests `../bsdnet.rs` (macOS and FreeBSD only) as module `tests`:
   the routing message layout and socket-address padding, the kernel's error

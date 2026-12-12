@@ -18,7 +18,7 @@ use netlink_packet_netfilter::{
 use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_NETFILTER};
 use std::collections::HashSet;
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -49,24 +49,41 @@ pub struct NetlinkConntrack;
 
 impl ConntrackQuerier for NetlinkConntrack {
     fn snapshot(&self) -> Result<ConntrackSnapshot, io::Error> {
-        let mut socket = Socket::new(NETLINK_NETFILTER)?;
-        socket.bind_auto()?;
-        socket.connect(&SocketAddr::new(0, 0))?;
-        socket2::SockRef::from(&socket).set_read_timeout(Some(READ_TIMEOUT))?;
-
-        let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
-        socket.send(&dump_request(seq), 0)?;
-
-        let mut snapshot = ConntrackSnapshot::empty_read();
-        loop {
-            // Sized by peeking first, so a large batch is not truncated.
-            let (buf, _) = socket.recv_from_full()?;
-            if count_dump(&buf, seq, &mut snapshot)? == DumpState::Done {
-                break;
-            }
-        }
-        Ok(snapshot)
+        dump_into(ConntrackSnapshot::empty_read())
     }
+
+    // No test reaches this override, which needs a netlink socket and
+    // CAP_NET_ADMIN; the tests cover `count_dump` filling a limited snapshot.
+    // Reverting it to the trait's default would pass every test and lose
+    // only the memory saving.
+    fn snapshot_within(
+        &self,
+        network: Ipv6Addr,
+        prefix_len: u8,
+    ) -> Result<ConntrackSnapshot, io::Error> {
+        dump_into(ConntrackSnapshot::empty_within(network, prefix_len))
+    }
+}
+
+/// Dump the IPv6 conntrack table into `snapshot`, which keeps only what its
+/// scope allows.
+fn dump_into(mut snapshot: ConntrackSnapshot) -> Result<ConntrackSnapshot, io::Error> {
+    let mut socket = Socket::new(NETLINK_NETFILTER)?;
+    socket.bind_auto()?;
+    socket.connect(&SocketAddr::new(0, 0))?;
+    socket2::SockRef::from(&socket).set_read_timeout(Some(READ_TIMEOUT))?;
+
+    let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
+    socket.send(&dump_request(seq), 0)?;
+
+    loop {
+        // Sized by peeking first, so a large batch is not truncated.
+        let (buf, _) = socket.recv_from_full()?;
+        if count_dump(&buf, seq, &mut snapshot)? == DumpState::Done {
+            break;
+        }
+    }
+    Ok(snapshot)
 }
 
 /// A request for a dump of the IPv6 conntrack table.
@@ -174,20 +191,24 @@ fn count_entry(attrs: &[ConntrackAttribute], snapshot: &mut ConntrackSnapshot) {
 }
 
 #[cfg(test)]
+#[path = "tests/conntrack.rs"]
+mod conntrack_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use netlink_packet_core::{DoneMessage, ErrorMessage};
     use std::net::Ipv6Addr;
     use std::num::NonZeroI32;
 
-    const SEQ: u32 = 7;
+    pub(super) const SEQ: u32 = 7;
 
-    fn v6(s: &str) -> Ipv6Addr {
+    pub(super) fn v6(s: &str) -> Ipv6Addr {
         s.parse().unwrap()
     }
 
     /// One tuple naming a source and a destination.
-    fn tuple(src: Ipv6Addr, dst: Ipv6Addr) -> Vec<Tuple> {
+    pub(super) fn tuple(src: Ipv6Addr, dst: Ipv6Addr) -> Vec<Tuple> {
         vec![Tuple::Ip(vec![
             IPTuple::SourceAddress(IpAddr::V6(src)),
             IPTuple::DestinationAddress(IpAddr::V6(dst)),
@@ -195,7 +216,7 @@ mod tests {
     }
 
     /// A conntrack entry as a dump reply carries it.
-    fn entry(orig: Vec<Tuple>, reply: Vec<Tuple>) -> NetfilterMessage {
+    pub(super) fn entry(orig: Vec<Tuple>, reply: Vec<Tuple>) -> NetfilterMessage {
         NetfilterMessage::new(
             NetfilterHeader::new(NetfilterProtoFamily::IPv6, 0, 0),
             ConntrackMessage::New(vec![
@@ -206,7 +227,7 @@ mod tests {
     }
 
     /// Serialise one netlink message with the given sequence number.
-    fn frame(payload: NetlinkPayload<NetfilterMessage>, seq: u32) -> Vec<u8> {
+    pub(super) fn frame(payload: NetlinkPayload<NetfilterMessage>, seq: u32) -> Vec<u8> {
         let mut header = NetlinkHeader::default();
         header.sequence_number = seq;
         header.flags = netlink_packet_core::NLM_F_MULTIPART;
@@ -356,7 +377,7 @@ mod tests {
 
     /// A DNAT'd entry: the LAN client to `virtual_ip`, and back from
     /// `mesh` to the gateway's fips0 address, with the given status.
-    fn dnat_entry(
+    pub(super) fn dnat_entry(
         virtual_ip: Ipv6Addr,
         mesh: Ipv6Addr,
         status: Option<Status>,

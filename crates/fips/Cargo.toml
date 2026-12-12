@@ -113,7 +113,6 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rtnetlink = "0.21.0"
-rustables = "0.8.7"
 procfs = { version = "0.18", default-features = false }
 # Conntrack dump for kernels without /proc/net/nf_conntrack. 0.3 is the
 # release on netlink-packet-core 0.8, the version rtnetlink 0.21 uses.
