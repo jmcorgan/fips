@@ -246,7 +246,7 @@ in the file name and the `.ipk`, and `0.0.0_git<height>-r0` in the
 | `.deb` | The shared libraries the binaries link (glibc, libgcc and, for BLE, libdbus), with the versions they need, and `systemd` | `bluez` for the BLE transport, `nftables` for `fips-firewall.service` |
 | RPM | `systemd`, the shared libraries the binaries link with their symbol versions, and `shadow-utils` (or `shadow`) to create the group. Conflicts with Fedora's `fips` | `bluez`, `nftables` |
 | Linux tarball | None declared. `install.sh` stops if `systemctl` is missing, and warns when `/dev/net/tun` is missing | None |
-| Arch (AUR) | `dbus`, `gcc-libs`, `glibc`; `cargo` and `clang` to build, and `git` for `fips-git` | `systemd-resolved` for `.fips` names, `nftables` for `fips-firewall.service` |
+| Arch (AUR) | `dbus`, `gcc-libs`, `glibc`; `cargo` to build, and `git` for `fips-git` | `systemd-resolved` for `.fips` names, `nftables` for `fips-firewall.service` |
 | NixOS | Resolved by the flake | None |
 | FreeBSD, pfSense, macOS | None | None |
 | OpenWrt (`.ipk`, `.apk`) | `kmod-tun`, `kmod-br-netfilter`, `kmod-nft-nat`, `kmod-nf-conntrack`, `ip-full` | None |
