@@ -533,11 +533,31 @@ jobs:
           copyback: true
           mem: 6144
           envs: "SOURCE_DATE_EPOCH CARGO_TERM_COLOR FREEBSD_PACKAGE_VERSION"
+          # pkg is bounded and retried once, and a second failure prints its
+          # repositories and the SRV mirrors behind them, as in the FreeBSD
+          # job above, where the reasons are given.
           prepare: |
             # curl for rustup; bash and php for testing/check-pfsense-pkg.sh
             # (the checker is bash, and it runs php -l plus a fips_strip_block
             # unit test on the config.xml helper).
-            pkg install -y curl bash php85
+            pkg_ok=0
+            for attempt in 1 2; do
+              if timeout -k 10 420 pkg install -y curl bash php85 < /dev/null; then
+                pkg_ok=1
+                break
+              fi
+              echo "pkg install failed, or ran past its 420 s bound (attempt $attempt of 2)" >&2
+            done
+            if [ "$pkg_ok" != 1 ]; then
+              echo "FAIL: pkg could not install curl, bash and php85. Its repositories:" >&2
+              pkg -vv < /dev/null | sed -n '/^Repositories:/,$p' >&2
+              zones=$(pkg -vv < /dev/null | sed -n 's|^ *url *: "pkg+\(https*\)://\([^/:"]*\).*|_\1._tcp.\2|p' | sort -u)
+              for zone in $zones; do
+                echo "The mirrors pkg looks up for $zone:" >&2
+                timeout 30 host -t SRV "$zone" >&2 || echo "(SRV lookup failed)" >&2
+              done
+              exit 1
+            fi
           run: |
             set -e
             # rustup-init from rustup's versioned archive, checked against
