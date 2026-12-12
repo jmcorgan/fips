@@ -632,6 +632,13 @@ pub struct Node {
     /// Receiver half of the runtime child-liveness channel, `take()`-en by the
     /// rx_loop select arm that feeds `Event::ChildExited` to the supervisor FSM.
     child_exit_rx: Option<tokio::sync::mpsc::Receiver<crate::node::lifecycle::supervisor::Child>>,
+    /// In-process control channel set up by [`Node::enable_embedded_control`],
+    /// `take()`-en by the rx_loop in place of the channel it would otherwise
+    /// create for the control socket.
+    embedded_control: Option<(
+        tokio::sync::mpsc::Sender<crate::control::ControlMessage>,
+        tokio::sync::mpsc::Receiver<crate::control::ControlMessage>,
+    )>,
 
     // === Interface Presence Channel ===
     /// Sender half of the interface-presence channel, cloned into every
@@ -1143,6 +1150,7 @@ impl Node {
             packet_rx: None,
             child_exit_tx: None,
             child_exit_rx: None,
+            embedded_control: None,
             transport_presence_tx: None,
             transport_presence_rx: None,
             handshakes: settle::HandshakeMap::default(),
@@ -4402,6 +4410,18 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn install_tun(&mut self, tun_tx: impl Into<TunTx>) {
         self.supervisor.ipv6tun.install_sender(tun_tx.into());
+    }
+
+    /// Set up an **in-process control channel** for an embedder that runs the
+    /// node in its own process and cannot bind the control socket (an app
+    /// sandbox, an iOS packet tunnel). The returned handle answers the same
+    /// requests the socket does, the same way: read-only `show_*` queries from
+    /// the tick-published snapshots, everything else (`connect`, ...) on the
+    /// rx loop. Call before [`Self::run_rx_loop`], which serves it.
+    pub fn enable_embedded_control(&mut self) -> crate::control::EmbeddedControl {
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        self.embedded_control = Some((tx.clone(), rx));
+        crate::control::EmbeddedControl::new(tx, self.control_read_handle())
     }
 
     /// Set up an **app-owned TUN**: rather than FIPS creating a system TUN
