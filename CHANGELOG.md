@@ -3101,7 +3101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - a host whose last label is a number (`127.1`, `2130706433`,
     `0x7f000001`, `010.0.0.1`), which the system resolver reads as an IPv4
     address;
-  - an IPv6 address with a zone index, or without brackets;
+  - an IPv6 address with a zone index, `%0` included, or without brackets;
   - a host with white space, brackets that do not hold an IPv6 address,
     or `%`;
   - `localhost` or a name under it;
@@ -3258,7 +3258,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Dependencies
 
-- The Nostr client moves to `nostr-sdk` 0.45.6 and `nostr` 0.45.7, from 0.44.
+- The Nostr client moves to `nostr-sdk` 0.45.7 and `nostr` 0.45.10, from 0.44.
   This clears three advisories against crates only the 0.44 client pulled
   in: RUSTSEC-2026-0243 (`nostr-relay-pool` is unmaintained; 0.45 folds it
   into `nostr-sdk`), RUSTSEC-2024-0384 (`instant` is unmaintained) and
