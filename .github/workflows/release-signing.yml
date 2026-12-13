@@ -5,6 +5,11 @@ name: Release Signing
 # the release is completely signed. packaging/signing/README.md describes the
 # key, its custody and the trust model; the scripts this runs live there too.
 #
+# v0.5.x and earlier releases, their release candidates included, are not
+# signed; signing starts with the v0.6 series. For such a tag prepare says so
+# (packaging/signing/tag-signed.sh decides) and does nothing else, and sign
+# and verify are skipped, so the run asks for no approval and stays green.
+#
 # Three jobs, so the secret is in one job and the approval is asked for once:
 #
 #   prepare  no secret. Waits for the tag's package workflows and release.yml
@@ -72,6 +77,7 @@ jobs:
       actions: read
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      signed: ${{ steps.signed.outputs.signed }}
       needed: ${{ steps.list.outputs.needed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -102,12 +108,28 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "Signing $TAG at $SHA"
+          echo "Tag $TAG is at $SHA"
+
+      - name: Decide whether the tag is signed
+        id: signed
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          rc=0
+          bash packaging/signing/tag-signed.sh "$TAG" || rc=$?
+          case "$rc" in
+            0) echo "signed=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "signed=false" >> "$GITHUB_OUTPUT"
+               echo "$TAG is published without signatures; nothing to sign or check." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$rc" ;;
+          esac
 
       # AWAIT_DISPATCH: a manual run of a package workflow on the tag requests
       # signing as its last step, while it is still running, so this run must
       # also wait for that run to finish before it looks at the assets.
       - name: Wait for the tag's package workflows and release object
+        if: steps.signed.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -124,12 +146,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download the release
+        if: steps.signed.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
 
       - name: Check every asset was built by CI for this tag
+        if: steps.signed.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -137,6 +161,7 @@ jobs:
         run: bash packaging/signing/check-provenance.sh assets
 
       - name: List the assets without a valid signature
+        if: steps.signed.outputs.signed == 'true'
         id: list
         run: |
           set -euo pipefail
@@ -170,6 +195,8 @@ jobs:
   sign:
     name: Sign the assets
     needs: prepare
+    # needed is empty for a tag that is not signed, so this job, and with it
+    # the release-signing environment, is never reached for one.
     if: needs.prepare.outputs.needed == 'true'
     runs-on: ubuntu-latest
     # Holds RELEASE_SIGNING_KEY and RELEASE_SIGNING_PASSPHRASE and requires the
@@ -205,10 +232,12 @@ jobs:
     name: Check the release is completely signed
     needs: [prepare, sign]
     # Also after a skipped sign job (nothing needed signing). A rejected
-    # approval fails sign, which skips this and leaves the run red.
+    # approval fails sign, which skips this and leaves the run red. Skipped
+    # for a tag that is not signed.
     if: >-
       always()
       && needs.prepare.result == 'success'
+      && needs.prepare.outputs.signed == 'true'
       && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:

@@ -2,8 +2,8 @@
 
 This directory contains Arch Linux packaging files for two AUR packages:
 
-- **`fips`** -- release package, builds from the signed source tarball
-  attached to each GitHub release
+- **`fips`** -- release package, builds from the source tarball attached
+  to each GitHub release, signed from the v0.6 series on
 - **`fips-git`** -- development package, builds from latest git master
 
 ## Overview
@@ -12,7 +12,7 @@ This directory contains Arch Linux packaging files for two AUR packages:
 
 | File | Purpose |
 |------|---------|
-| `PKGBUILD` | Release package build script (builds from the release's signed source tarball) |
+| `PKGBUILD` | Release package build script (builds from the release's source tarball, signed from the v0.6 series on) |
 | `PKGBUILD-git` | Git development package build script (builds from latest master) |
 | `fips.install` | Pacman post-install/post-upgrade messaging |
 | `fips.sysusers` | sysusers.d fragment (creates `fips` system group) |
@@ -20,12 +20,12 @@ This directory contains Arch Linux packaging files for two AUR packages:
 | `fips.service` | Symlink to `../debian/fips.service` |
 | `fips-dns.service` | Symlink to `../debian/fips-dns.service` |
 | `build-aur.sh` | Local `fips-git` build plus the namcap gate (run by `make aur`) |
-| `patch-pkgbuild.sh` | Rewrites `pkgver`, `pkgrel`, `conflicts`, `options`, `b2sums` and `validpgpkeys` in the PKGBUILD at publish time |
+| `patch-pkgbuild.sh` | Rewrites `pkgver`, `pkgrel`, `conflicts`, `options`, `b2sums` and `validpgpkeys` in the PKGBUILD at publish time, and drops the signature for a v0.5.x or earlier tag |
 | `patch-pkgbuild-git.sh` | Rewrites the asset `b2sums` in `PKGBUILD-git` at publish time |
 | `await-package-runs.sh` | Holds the AUR publish until every `package-*.yml` run for the release tag has succeeded. The Release Signing workflow runs it too, with `AWAIT_ALSO=release.yml` and `AWAIT_DISPATCH=1` (also wait for any unfinished manual run on the tag), before it signs; `packaging/signing/check-provenance.sh` uses its `DISCOVER_ONLY` mode |
 | `test-await-package-runs.sh` | Fixture tests for `await-package-runs.sh`, run by the `aur-build` job |
 | `source-signature.sh` | The AUR jobs' handling of the source tarball's signature for the tree being built, whichever tag it is: whether its PKGBUILD checks one (`check`), the local tarball for a build with no release, signed with a throwaway key when the PKGBUILD checks one (`local`), and the release key the AUR package carries as `keys/pgp/<fingerprint>.asc` (`stage-key`). Run from the workflow's own revision |
-| `test-source-signature.sh` | Fixture tests for `source-signature.sh`, against this PKGBUILD and a pre-signing tag's, run by the `aur-build` job |
+| `test-source-signature.sh` | Fixture tests for `source-signature.sh`, against this PKGBUILD and a pre-signing tag's, and for `patch-pkgbuild.sh` dropping the signature for v0.5.x versions, run by the `aur-build` job |
 | `namcap-gate.sh` | Fails the `aur-build` job on namcap error-level findings; warnings are advisory |
 | `test-namcap-gate.sh` | Fixture tests for `namcap-gate.sh` with canned namcap output, plus `--live` against real namcap; both run by the `aur-build` job |
 
@@ -49,10 +49,24 @@ up, re-run AUR Publish once Release Signing has finished. makepkg checks
 the signature against the user's own keyring, so the publish job also puts
 the release key into the AUR package as `keys/pgp/<fingerprint>.asc`, the
 AUR's place for the keys `validpgpkeys` names. The `aur-build` job signs
-its local tarball with a throwaway key whenever it runs, so makepkg's
-signature check runs on trunk pushes, tags, pull requests and manual runs
-alike. Topic-branch pushes do not run AUR Publish at all. See
-[../signing/README.md](../signing/README.md) for the key.
+its local tarball with a throwaway key whenever it runs. When the version
+it builds is signed (the v0.6 series or later), makepkg checks that
+signature, on trunk pushes, tags, pull requests and manual runs alike; for
+a v0.5.x version, such as a `maint` push or a v0.5.x tag, the signature is
+dropped from the PKGBUILD as described below and makepkg checks only the
+tarball's `b2sums` entry. Topic-branch pushes do not run AUR Publish at
+all. See [../signing/README.md](../signing/README.md) for the key.
+
+v0.5.x and earlier tags, their release candidates included, are not
+signed; signing starts with the v0.6 series
+(`packaging/signing/tag-signed.sh`).
+For such a tag `patch-pkgbuild.sh` removes the signature's source and
+`b2sums` entries and the `validpgpkeys` line, so makepkg builds the
+release's source tarball checking only its `b2sums` entry. The publish job
+then waits for `release.yml`, which attaches the tarball, alongside the
+package workflows, instead of for a signature, and ships no key. The
+`aur-build` job still signs its local tarball for such a version, but the
+patched PKGBUILD does not check that signature.
 
 A dispatch may republish a tag cut before release signing (pkgrel 2 or
 more). That tag's PKGBUILD builds from GitHub's archive and checks no
@@ -117,7 +131,8 @@ namcap PKGBUILD-git
 
 The `-git` variant builds from the local git clone, so no network download is
 needed for the source. The release PKGBUILD requires a tagged release's
-signed source tarball on GitHub to build and cannot be tested without one.
+source tarball (and from the v0.6 series on its signature) on GitHub to build and
+cannot be tested without one.
 
 ## Prerequisites for AUR Publication
 
@@ -253,6 +268,10 @@ Before pushing, ensure the PKGBUILD is correct for the current release:
    `keys/pgp/<fingerprint>.asc`, so users can import the key makepkg checks
    against
 
+For a v0.5.x or earlier release, skip steps 4 and 5 and instead remove the
+`.asc` entry from `source=()`, its `SKIP` entry from `b2sums=()`, and the
+`validpgpkeys` line.
+
 ### Step 4: Generate .SRCINFO
 
 ```sh
@@ -370,8 +389,9 @@ Push an update when a new version is tagged. The steps are:
 
 1. Update `pkgver` in the PKGBUILD to the new version
 2. Reset `pkgrel` to `1`
-3. Check that `fips-<NEW_VERSION>-source.tar.gz.asc` is on the release, then
-   recompute the tarball b2sum:
+3. From the v0.6 series on, check that `fips-<NEW_VERSION>-source.tar.gz.asc`
+   is on the release (for v0.5.x, remove the signature entries as in Step 3
+   above). Then recompute the tarball b2sum:
    ```sh
    url=https://github.com/jmcorgan/fips/releases/download/v<NEW_VERSION>
    curl -sL "$url/fips-<NEW_VERSION>-source.tar.gz" | b2sum | cut -d' ' -f1

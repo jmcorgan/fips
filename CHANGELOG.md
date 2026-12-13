@@ -11,17 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Packaging and Deployment
 
-- Release files are signed. From this release on, every file attached to a
-  GitHub release, the `checksums-<platform>.txt` files included, has a
-  detached OpenPGP signature beside it, named `<file>.asc`, made with the
-  FIPS release signing key. A good signature shows the file is unchanged
-  since the project signed it; the signed checksums file ties it to its
-  release. [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md)
-  says how to check a download. Every release also carries
-  `fips-<version>-source.tar.gz`, a signed archive of the tag, and the `fips`
-  AUR package now builds from it, so `makepkg` refuses a source tarball the
-  release key did not sign. Releases before this one stay unsigned, as do
-  the OpenWrt packages' Blossom copies and the `fips-git` AUR package.
+- Every release now carries `fips-<version>-source.tar.gz`, an archive of
+  the tag, and the `fips` AUR package builds from it instead of GitHub's
+  generated archive, whose compressed bytes are not promised stable.
+- Release files will be signed from the v0.6 series on, v0.6.0's release
+  candidates included. Every file attached to a GitHub release from then,
+  the `checksums-<platform>.txt` files and the source tarball included,
+  will have a detached OpenPGP signature beside it, named `<file>.asc`,
+  made with the FIPS release signing key, and the `fips` AUR package will
+  have `makepkg` refuse a source tarball the release key did not sign.
+  [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md)
+  says how to check a download. This release and every earlier one are
+  published without signatures, as are the OpenWrt packages' Blossom copies
+  and the `fips-git` AUR package.
 
 ### Changed
 

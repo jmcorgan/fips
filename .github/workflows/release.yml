@@ -77,13 +77,13 @@ jobs:
           fi
 
   # The source tarball the AUR package builds from, signed like every other
-  # release asset. GitHub's own archive/<tag>.tar.gz is generated on request
-  # and its gzip bytes were never promised stable, so the project publishes a
-  # git archive of the tag instead and signs those bytes. It is uploaded once
-  # and never replaced: gzip output can differ between git and zlib versions,
-  # and replacing it would change bytes that were already signed. The Release
-  # Signing workflow's provenance check accepts it by comparing its
-  # decompressed bytes with git archive of the tag.
+  # release asset from the v0.6 series on. GitHub's own archive/<tag>.tar.gz is
+  # generated on request and its gzip bytes were never promised stable, so the
+  # project publishes a git archive of the tag instead and signs those bytes.
+  # It is uploaded once and never replaced: gzip output can differ between git
+  # and zlib versions, and replacing it would change bytes that were already
+  # signed. The Release Signing workflow's provenance check accepts it by
+  # comparing its decompressed bytes with git archive of the tag.
   source-tarball:
     name: Attach the source tarball
     needs: create-release

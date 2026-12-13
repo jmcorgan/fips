@@ -1,9 +1,12 @@
 # Release signing
 
-Every asset of a FIPS GitHub release carries a detached, ASCII-armored
-OpenPGP signature beside it: `<asset>.asc`. This directory holds the
-scripts that make and check those signatures, their tests, and (once the
-key is published) the public key and its fingerprint.
+From the v0.6 series on, v0.6.0's release candidates included, every
+asset of a FIPS GitHub release carries a detached, ASCII-armored OpenPGP
+signature beside it: `<asset>.asc`. v0.5.x and earlier releases, their
+release candidates included, are published without signatures.
+This directory holds the scripts that make and check those signatures,
+their tests, and (once the key is published) the public key and its
+fingerprint.
 [docs/how-to/verify-downloads.md](../../docs/how-to/verify-downloads.md)
 tells users how to check a download.
 
@@ -25,7 +28,14 @@ tells users how to check a download.
   signature. The AUR publish job runs it for the source tarball.
 - `request-signing.sh`: dispatches the Release Signing workflow on a tag.
   The last step of every job that uploads release assets runs it after a
-  re-run or a manual run.
+  re-run or a manual run. It dispatches nothing for a tag that is not
+  signed.
+- `tag-signed.sh`: says whether a tag is signed: exit 0 for v0.6.0, its
+  release candidates and every later tag, and 1 for v0.5.x and earlier
+  tags, release candidates included, comparing the
+  major and minor versions as numbers. It is the one place the first signed
+  release is named; the Release Signing workflow, `request-signing.sh`, the
+  AUR Publish workflow and `packaging/aur/patch-pkgbuild.sh` ask it.
 - `test-release-signing.sh`: tests for all of the above and for
   `testing/check-release-key.sh`, with throwaway keys. `ci.yml` and
   `testing/ci-local.sh` run it.
@@ -35,9 +45,9 @@ tells users how to check a download.
   of 40 upper-case hex digits. Every script pins to it. Added at the key
   ceremony.
 
-Until the key file and the fingerprint file are added, signing any tag
-fails red, and `testing/check-release-key.sh` reports the key as not yet
-published.
+Until the key file and the fingerprint file are added, signing a tag of
+the v0.6 series or later fails red, and `testing/check-release-key.sh` reports the
+key as not yet published.
 
 Every script exits 0 when clean, 1 on a finding or a refusal, and 2 when
 it could not run.
@@ -115,7 +125,10 @@ signatures keep verifying under that same pin.
 ## The Release Signing workflow
 
 `.github/workflows/release-signing.yml` runs on every `v*` tag push, release
-candidates included. Its `prepare` job
+candidates included. For a v0.5.x or earlier tag, its `prepare` job reports that
+the tag is not signed (`tag-signed.sh`) and stops there; `sign` and `verify`
+are skipped, so the run needs no approval, no key and no secret, and stays
+green. For any other tag, its `prepare` job
 waits for the tag's package workflow runs and `release.yml` to succeed, and
 for any manual (`workflow_dispatch`) run of them on the tag to finish
 (`packaging/aur/await-package-runs.sh` with `AWAIT_ALSO=release.yml` and
@@ -175,11 +188,14 @@ The maintainer's decisions on release signing:
 
 - the primary key expires after five years and is extended offline at each
   subkey renewal; the signing subkey expires after two years;
-- every `v*` tag is signed, release candidates included;
-- releases before v0.5.4 are not signed;
+- every `v*` tag from the v0.6 series on is signed, v0.6.0's release
+  candidates included;
+- v0.5.x and earlier releases are not signed, their release candidates
+  included (`tag-signed.sh` holds the boundary);
 - administrator bypass of the `release-signing` environment is off;
-- the AUR package builds from the signed `fips-<version>-source.tar.gz`
-  release asset, not GitHub's generated archive;
+- the AUR package builds from the `fips-<version>-source.tar.gz` release
+  asset, not GitHub's generated archive, and from the v0.6 series on
+  makepkg checks that asset's signature;
 - the OpenWrt package copies uploaded to Blossom and announced over NIP-94,
   and the `fips-git` AUR package, are not signed; the same OpenWrt files are
   signed as GitHub release assets;

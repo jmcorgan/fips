@@ -17,7 +17,8 @@
 #       - it has at least one signing subkey with an expiry;
 #       - every marked line shows the same fingerprint, spaces aside.
 #   * When it is not, the marked lines carry no fingerprint, and the guard
-#     says the key is unpublished and passes. Signing any tag then fails red.
+#     says the key is unpublished and passes. Signing a tag of the v0.6
+#     series or later then fails red; v0.5.x and earlier tags are not signed.
 #
 # REPO_ROOT overrides the tree checked (the fixture tests use it); the tree
 # must be a git work tree, since only tracked files are swept.
@@ -93,7 +94,7 @@ if [[ $have_key -eq 0 && $have_fpr -eq 0 ]]; then
         echo "check-release-key FAILED"
         exit 1
     fi
-    echo "check-release-key: no release signing key is published yet ($KEY and $FPR_FILE are absent); signing a tag will fail until it is"
+    echo "check-release-key: no release signing key is published yet ($KEY and $FPR_FILE are absent); signing a tag of the v0.6 series or later will fail until it is"
     exit 0
 fi
 if [[ $have_key -ne $have_fpr ]]; then
