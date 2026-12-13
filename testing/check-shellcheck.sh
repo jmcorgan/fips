@@ -159,6 +159,7 @@ BASH_TARGETS=(
     "packaging/signing/check-provenance.sh"
     "packaging/signing/await-signature.sh"
     "packaging/signing/request-signing.sh"
+    "packaging/signing/tag-signed.sh"
     "packaging/signing/test-release-signing.sh"
     "testing/check-release-key.sh"
     "packaging/aur/source-signature.sh"

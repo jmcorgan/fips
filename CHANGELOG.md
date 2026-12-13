@@ -385,17 +385,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build-it-yourself because rustup ships no toolchain for it. See
   `packaging/pfsense/README.md`.
 
-- Release files are signed. From this release on, every file attached to a
-  GitHub release, the `checksums-<platform>.txt` files included, has a
+- Every release now carries `fips-<version>-source.tar.gz`, an archive of
+  the tag, and the `fips` AUR package builds from it instead of GitHub's
+  generated archive, whose compressed bytes are not promised stable.
+- Release files are signed. From this release on, its release candidates
+  included, every file attached to a GitHub release, the
+  `checksums-<platform>.txt` files and the source tarball included, has a
   detached OpenPGP signature beside it, named `<file>.asc`, made with the
   FIPS release signing key. A good signature shows the file is unchanged
   since the project signed it; the signed checksums file ties it to its
   release. [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md)
-  says how to check a download. Every release also carries
-  `fips-<version>-source.tar.gz`, a signed archive of the tag, and the `fips`
-  AUR package now builds from it, so `makepkg` refuses a source tarball the
-  release key did not sign. Releases before this one stay unsigned, as do
-  the OpenWrt packages' Blossom copies and the `fips-git` AUR package.
+  says how to check a download. The `fips` AUR package has `makepkg` refuse
+  a source tarball the release key did not sign. Releases before this one
+  stay unsigned, as do the OpenWrt packages' Blossom copies and the
+  `fips-git` AUR package.
 
 ### Changed
 
@@ -2274,6 +2277,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of these were accepted. A transit node still reads the coordinates of such
   messages, as Section 4.7 allows. FIPS senders already conform, so nothing on
   the wire changes.
+- A session that the other node sets up again while this node still holds
+  it is no longer removed as idle straight afterwards. The node took the
+  new setup as a rekey and kept the old session's idle deadline, so its
+  idle sweep could remove the session moments later without telling the
+  other node. That node's frames were then dropped until it set the
+  session up again, which with no data flowing took its own idle timeout
+  (90 s by default). A completed rekey now restarts the idle timeout on
+  both nodes. With `node.rekey.after_secs` well below
+  `node.session.idle_timeout_secs`, an idle session no longer times out.
 
 #### Identity and config
 

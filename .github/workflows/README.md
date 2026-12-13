@@ -45,7 +45,8 @@ call are in `../scripts/`.
   A re-run or a manual run of a `release` job replaces assets whose
   signatures were made from the earlier bytes, so it ends by asking the
   Release Signing workflow to run again
-  (`packaging/signing/request-signing.sh`).
+  (`packaging/signing/request-signing.sh`, which does nothing for a tag that
+  is not signed).
 - `rpm-images.yml` (RPM images): builds the RPM install suite's prebuilt
   runtime images and the packaging tools image from their recipes, runs the
   whole suite on the candidates, compares the RPM built in the tools
@@ -75,8 +76,10 @@ call are in `../scripts/`.
   holds the secret and needs the maintainer's approval; `verify` downloads the
   Release again and fails unless it is completely and validly signed. A push
   of the `release-signing-rehearsal` branch runs the same path with a
-  throwaway key on a draft release. `packaging/signing/README.md` describes
-  the key and the policy.
+  throwaway key on a draft release. Signing starts with the v0.6 series:
+  for a v0.5.x or earlier tag (`packaging/signing/tag-signed.sh`) `prepare`
+  reports that the tag is not signed and `sign` and `verify` are skipped.
+  `packaging/signing/README.md` describes the key and the policy.
 - `crate.yml` (Crate): on pushes to `maint` and `master`, on `v*` tags and
   by hand, checks with `testing/check-crate.sh` that `fips-core` and
   `fips-mesh` would publish to crates.io together, and publishes both on a
@@ -90,9 +93,12 @@ call are in `../scripts/`.
   with makepkg and namcap in an Arch container on every trigger, from the
   checked-out tree. On a release tag without a `-`, or by hand, a second job
   publishes it to the AUR after `packaging/aur/await-package-runs.sh` has seen
-  every packaging workflow's run for that tag succeed and the source tarball
-  carries a valid signature (`packaging/aur/source-signature.sh`), since the
-  PKGBUILD lists that signature and makepkg checks it.
+  every packaging workflow's run for that tag succeed and, for a tag of the
+  v0.6 series or later, the source tarball carries a valid signature
+  (`packaging/aur/source-signature.sh`), since the PKGBUILD lists that
+  signature and makepkg checks it. For a v0.5.x tag it waits for
+  `release.yml`, which attaches the tarball, instead, and
+  `packaging/aur/patch-pkgbuild.sh` drops the signature from the PKGBUILD.
 - `aur-publish-git.yml` (AUR Publish (fips-git)): lints `PKGBUILD-git` on pull
   requests that touch the `fips-git` package's files, and publishes `fips-git`
   on pushes to `master` that change them and by hand.
@@ -103,8 +109,9 @@ A `v*` tag push starts `release.yml`, the five packaging workflows,
 `crate.yml` and `aur-publish.yml` at once. `release.yml` is the only creator
 of the Release object; each packaging workflow's `release` job polls for that
 object for a few minutes before it uploads. `aur-publish.yml` publishes only
-after every packaging workflow's tag run has succeeded and the source
-tarball is signed, so the AUR never points at a tag whose assets are missing.
+after every packaging workflow's tag run has succeeded and, from the v0.6
+series on, the source tarball is signed, so the AUR never points at a tag
+whose assets are missing.
 `release-signing.yml` starts with the others and waits for the packaging
 workflows and `release.yml` before it signs anything.
 

@@ -12,7 +12,11 @@
 #
 # The PKGBUILD builds from the release asset fips-$VERSION-source.tar.gz and
 # has makepkg check its detached signature, fips-$VERSION-source.tar.gz.asc,
-# against the key named in validpgpkeys.
+# against the key named in validpgpkeys. A tag that is not signed
+# (packaging/signing/tag-signed.sh: v0.5.x and earlier) has no signature
+# to check, so for one this script removes the signature's source and b2sums
+# entries and the validpgpkeys line, and needs no key, fingerprint or
+# LOCAL_SIGNATURE.
 #
 # Source of the tarball b2sum and the signing key:
 #   Default: fetch the release asset fips-$VERSION-source.tar.gz for $TAG and
@@ -43,7 +47,17 @@ SOURCE_NAME="fips-${VERSION}-source.tar.gz"
 SYSUSERS_SUM=$(b2sum packaging/aur/fips.sysusers | awk '{print $1}')
 TMPFILES_SUM=$(b2sum packaging/aur/fips.tmpfiles | awk '{print $1}')
 
-if [ -n "${LOCAL_TARBALL:-}" ] && [ -n "${LOCAL_SIGNING_FPR:-}" ]; then
+rc=0
+bash packaging/signing/tag-signed.sh "$TAG" || rc=$?
+case "$rc" in
+  0) SIGNED=1 ;;
+  1) SIGNED=0 ;;
+  *) exit 1 ;;
+esac
+
+if [ "$SIGNED" -eq 0 ]; then
+  SIGNING_FPR=""
+elif [ -n "${LOCAL_TARBALL:-}" ] && [ -n "${LOCAL_SIGNING_FPR:-}" ]; then
   SIGNING_FPR="$LOCAL_SIGNING_FPR"
 elif [ -f "$FPR_FILE" ]; then
   SIGNING_FPR=$(head -n 1 "$FPR_FILE")
@@ -51,7 +65,7 @@ else
   echo "$FPR_FILE does not exist: no release signing key is published, so makepkg could not check the source"
   exit 1
 fi
-if ! printf '%s\n' "$SIGNING_FPR" | grep -qxE '[0-9A-F]{40}'; then
+if [ "$SIGNED" -eq 1 ] && ! printf '%s\n' "$SIGNING_FPR" | grep -qxE '[0-9A-F]{40}'; then
   echo "The signing key fingerprint '$SIGNING_FPR' is not 40 upper-case hex digits"; exit 1
 fi
 
@@ -62,7 +76,7 @@ if [ -n "${LOCAL_TARBALL:-}" ]; then
     echo "LOCAL_TARBALL must be named $SOURCE_NAME, the PKGBUILD's name for it"; exit 1
   fi
   LOCAL_SIGNATURE="${LOCAL_SIGNATURE:-$LOCAL_TARBALL.asc}"
-  if [ ! -f "$LOCAL_SIGNATURE" ]; then
+  if [ "$SIGNED" -eq 1 ] && [ ! -f "$LOCAL_SIGNATURE" ]; then
     echo "LOCAL_SIGNATURE $LOCAL_SIGNATURE does not exist"; exit 1
   fi
   SOURCE_SUM=$(b2sum "$LOCAL_TARBALL" | awk '{print $1}')
@@ -82,7 +96,36 @@ sed -i "s/^pkgrel=.*/pkgrel=${PKGREL}/" "$PKGBUILD"
 sed -i "s/^conflicts=.*/conflicts=('fips-git' 'fips-git-debug')/" "$PKGBUILD"
 sed -i "s/^options=.*/options=('!lto' '!debug')/" "$PKGBUILD"
 
-sed -i "s/^validpgpkeys=.*/validpgpkeys=('${SIGNING_FPR}')/" "$PKGBUILD"
+if [ "$SIGNED" -eq 1 ]; then
+  sed -i "s/^validpgpkeys=.*/validpgpkeys=('${SIGNING_FPR}')/" "$PKGBUILD"
+else
+  # Drop the signature: its source entry, its b2sums entry (the fourth) and
+  # validpgpkeys. A dropped entry that closed its array passes the ')' to the
+  # entry before it.
+  awk '
+    function flush() { if (held) print prev; held = 0 }
+    /^source=\(/ { blk = "source" }
+    /^b2sums=\(/ { blk = "b2sums"; n = 0 }
+    /^validpgpkeys=/ { next }
+    {
+      drop = 0
+      if (blk == "source" && index($0, "\"fips-$pkgver-source.tar.gz.asc::")) drop = 1
+      if (blk == "b2sums" && ++n == 4) drop = 1
+      closes = ($0 ~ /\)[[:space:]]*$/)
+      if (drop) {
+        if (closes) { prev = prev ")"; blk = "" }
+        next
+      }
+      if (closes) blk = ""
+      flush(); prev = $0; held = 1
+    }
+    END { flush() }
+  ' "$PKGBUILD" > "$PKGBUILD.new"
+  mv "$PKGBUILD.new" "$PKGBUILD"
+  if grep -qE 'source\.tar\.gz\.asc|^validpgpkeys=' "$PKGBUILD"; then
+    echo "Could not remove the signature from the PKGBUILD"; exit 1
+  fi
+fi
 
 if [ -n "${LOCAL_TARBALL:-}" ]; then
   # Repoint the tarball and signature entries at the local files so makepkg
@@ -92,9 +135,14 @@ if [ -n "${LOCAL_TARBALL:-}" ]; then
   LOCAL_BASE=$(basename "$LOCAL_TARBALL")
   LOCAL_SIG_BASE=$(basename "$LOCAL_SIGNATURE")
   sed -i "s|^source=(\"fips-\$pkgver-source.tar.gz::[^\"]*\"|source=(\"fips-\$pkgver-source.tar.gz::${LOCAL_BASE}\"|" "$PKGBUILD"
-  sed -i "s|^\([[:space:]]*\)\"fips-\$pkgver-source.tar.gz.asc::[^\"]*\"|\1\"fips-\$pkgver-source.tar.gz.asc::${LOCAL_SIG_BASE}\"|" "$PKGBUILD"
-  if ! grep -qF "::${LOCAL_BASE}\"" "$PKGBUILD" || ! grep -qF "::${LOCAL_SIG_BASE}\"" "$PKGBUILD"; then
+  if ! grep -qF "::${LOCAL_BASE}\"" "$PKGBUILD"; then
     echo "Could not repoint the PKGBUILD's source entries at the local files"; exit 1
+  fi
+  if [ "$SIGNED" -eq 1 ]; then
+    sed -i "s|^\([[:space:]]*\)\"fips-\$pkgver-source.tar.gz.asc::[^\"]*\"|\1\"fips-\$pkgver-source.tar.gz.asc::${LOCAL_SIG_BASE}\"|" "$PKGBUILD"
+    if ! grep -qF "::${LOCAL_SIG_BASE}\"" "$PKGBUILD"; then
+      echo "Could not repoint the PKGBUILD's source entries at the local files"; exit 1
+    fi
   fi
 fi
 

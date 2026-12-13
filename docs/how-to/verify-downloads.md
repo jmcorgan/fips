@@ -1,6 +1,6 @@
 # Verify a FIPS download
 
-From v0.5.4 on, every file attached to a FIPS GitHub release has a
+From the v0.6 series on, every file attached to a FIPS GitHub release has a
 detached OpenPGP signature beside it, named `<file>.asc`, made with the
 FIPS release signing key. A good signature shows that the file was signed
 by the project's key and is unchanged since. It does not show which
@@ -13,7 +13,9 @@ versioned name. This guide checks a download against both.
 The release signing key is not yet published, so no release carries
 signatures yet. <!-- release-key-fingerprint -->
 
-Releases before v0.5.4 were published without signatures.
+Signing starts with the v0.6 series, v0.6.0's release candidates
+included. v0.5.x and earlier releases, their release candidates
+included, are published without signatures.
 
 ## What you need
 
@@ -95,9 +97,10 @@ Primary key fingerprint: XXXX XXXX XXXX XXXX XXXX  XXXX XXXX XXXX XXXX XXXX
 
 ## 5. Verify the source tarball against the tag
 
-Each release also carries `fips-<version>-source.tar.gz`, a `git archive` of
-the tag, signed like everything else. Its decompressed contents can be
-compared with the tag in a clone:
+From v0.5.4 on, each release also carries `fips-<version>-source.tar.gz`,
+a `git archive` of the tag, signed like everything else from the v0.6
+series on. Its decompressed contents can be compared with the tag in a
+clone:
 
 ```sh
 git clone https://github.com/jmcorgan/fips.git
@@ -124,6 +127,11 @@ gpg --import keys/pgp/*.asc
 
 Some AUR helpers offer to import it for you. Either way, check its
 fingerprint as in step 2.
+
+For v0.5.4 and later v0.5.x releases, the `fips` AUR package builds from
+the same source tarball but lists no signature and no `validpgpkeys`, so
+makepkg checks only the tarball's `b2sums` entry. Earlier releases build
+from GitHub's generated archive of the tag.
 
 ## What the signatures do not cover
 

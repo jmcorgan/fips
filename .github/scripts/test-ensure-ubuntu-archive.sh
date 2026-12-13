@@ -33,6 +33,31 @@
 #     arm64 containers without emulation.
 #   nonubuntu: with /etc/os-release saying Debian, the helper exits non-zero,
 #     says why, and writes nothing.
+#   msfail: the stock image plus a one-line source for packages.microsoft.com,
+#     which --add-host points at a local server answering 403 to everything,
+#     as the real repository did, and a second one-line source with options
+#     for an https Microsoft URI, as runner images list it. First, as
+#     preconditions, apt lists the https repository and `apt-get update`
+#     exits non-zero naming packages.microsoft.com and 403. Then the helper
+#     exits 0, says it disabled both sources and moves both files out of
+#     sources.list.d, apt lists no Microsoft index, `apt-get update`
+#     succeeds, the package list resolves, and the image's own sources are
+#     untouched: ubuntu.sources unchanged and no archive file written.
+#   msfail-sudo: the msfail case with the helper run as an unprivileged user
+#     with passwordless sudo. The moved file must be root-owned and the
+#     sources directory must stay unwritable by that user.
+#   msonly: the stripped image with the 403 Microsoft source, in deb822 form,
+#     as its only source, as runner image 20261207.23.1 had, plus two https
+#     deb822 sources, one with Signed-By and one with lowercase field names.
+#     The helper adds the archive and disables all three; `apt-get update` succeeds and the
+#     package list resolves.
+#   mslegacy: the legacy one-line layout with the 403 Microsoft entry and an
+#     https one with options in /etc/apt/sources.list itself. The helper
+#     comments both entries out and leaves the archive entries, and `apt-get update` succeeds.
+#   msmixed: one file listing both packages.microsoft.com and the Ubuntu
+#     archive. The helper exits 0, names the file in a ::warning:: annotation
+#     and leaves it byte-identical: it fails open rather than editing a file
+#     it does not fully own.
 #
 # The package list is read from the workflows themselves: every step whose run
 # text holds `apt-get install`, its package arguments after continuation lines
@@ -82,6 +107,7 @@ in_strip() {
 }
 
 # A stand-in for packages.microsoft.com: suite = codename, component main.
+# Its file: URI is not Microsoft's host, so the helper leaves it in place.
 in_decoy() {
   mkdir -p "/srv/decoy/dists/$C/main/binary-amd64"
   : >"/srv/decoy/dists/$C/main/binary-amd64/Packages"
@@ -254,11 +280,200 @@ in_nonubuntu() {
   in_ok
 }
 
+# A server for packages.microsoft.com, mapped to 127.0.0.1 by run_case, that
+# answers every request with 403 Forbidden.
+in_ms_server() {
+  local _
+  python3 -c '
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_error(403)
+    do_HEAD = do_GET
+http.server.HTTPServer(("127.0.0.1", 80), H).serve_forever()
+' >/tmp/ms-server.log 2>&1 &
+  for _ in $(seq 50); do
+    if (exec 3<>/dev/tcp/127.0.0.1/80) 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  cat /tmp/ms-server.log
+  in_fail "precondition: the 403 server did not start"
+}
+
+# Installs python3 and any extra packages from the stock sources, then starts
+# the 403 server.
+in_ms_prep() {
+  in_apt /tmp/update-ms "update to fetch python3" update
+  in_apt /tmp/install-ms "install python3" install -y --no-install-recommends python3 "$@"
+  in_ms_server
+}
+
+# Shows the failure the Microsoft disable exists for: a plain update, outside
+# in_apt, whose classifier would read "Failed to fetch" as the network.
+in_ms_breaks() {
+  apt-get update >/tmp/update-403 2>&1 && { cat /tmp/update-403; in_fail "precondition: update succeeded with the 403 source"; }
+  if ! { grep -q 'packages.microsoft.com' /tmp/update-403 && grep -q '403' /tmp/update-403; }; then
+    cat /tmp/update-403
+    in_fail "precondition: the update failure does not name packages.microsoft.com and 403"
+  fi
+  echo "precondition met: $(grep -m1 '403' /tmp/update-403)"
+}
+
+# Prints any packages.microsoft.com URI apt would fetch.
+in_ms_listed() {
+  # shellcheck disable=SC2016  # apt expands this, not the shell
+  apt-get indextargets --no-release-info --format '$(REPO_URI)' \
+    | grep -E '^https?://packages\.microsoft\.com(/|$)' | sort -u
+}
+
+# Precondition: apt lists the repository $1, so the case can fail if the
+# helper leaves it.
+in_ms_seen() {
+  grep -qxF "$1" <<<"$(in_ms_listed)" \
+    || { in_ms_listed; in_fail "precondition: apt does not list $1"; }
+}
+
+# The helper's output in $1 and exit status in $2 show it disabled each source
+# file named after them; afterwards update succeeds and the package list
+# resolves.
+in_ms_disabled() {
+  local out=$1 rc=$2 f
+  shift 2
+  echo "$out"
+  [ "$rc" -eq 0 ] || in_fail "helper exited $rc"
+  for f in "$@"; do
+    grep -q "^Disabled the packages.microsoft.com source $f " <<<"$out" || in_fail "no 'Disabled' line for $f"
+    [ ! -e "$f" ] || in_fail "$f is still in place"
+    [ -f "/etc/apt/fips-disabled/$(basename "$f")" ] || in_fail "no /etc/apt/fips-disabled/$(basename "$f")"
+  done
+  [ -z "$(in_ms_listed)" ] || in_fail "apt still lists $(in_ms_listed)"
+  in_apt /tmp/update1 "update after the helper" update
+  apt-get install -s "${pkgs[@]}" >/tmp/sim1 2>&1 \
+    || { cat /tmp/sim1; in_fail "package list does not resolve after the helper"; }
+}
+
+# The repositories runner images list are https, with options, but nothing
+# here answers https; the http source gives the 403, and the https one, which
+# a disabled file never fetches, checks the helper matches both schemes.
+MS_HTTPS=https://packages.microsoft.com/repos/azure-cli/
+in_ms_list() {
+  echo "deb [arch=amd64] http://packages.microsoft.com/ubuntu/$V/prod $C main" \
+    >/etc/apt/sources.list.d/microsoft-prod.list
+  echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/microsoft-prod.gpg] $MS_HTTPS $C main" \
+    >/etc/apt/sources.list.d/azure-cli.list
+  in_ms_seen "$MS_HTTPS"
+}
+
+in_msfail() {
+  local out rc before
+  in_ms_prep
+  in_ms_list
+  in_ms_breaks
+  before=$(sha256sum /etc/apt/sources.list.d/ubuntu.sources)
+  out=$(bash "$H" 2>&1)
+  rc=$?
+  in_ms_disabled "$out" "$rc" /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/azure-cli.list
+  [ "$(sha256sum /etc/apt/sources.list.d/ubuntu.sources)" = "$before" ] || in_fail "ubuntu.sources changed"
+  [ ! -e "$DEST" ] || in_fail "helper wrote $DEST on an image with the archive"
+  in_ok
+}
+
+in_msfail_sudo() {
+  local out rc f
+  in_ms_prep sudo
+  useradd -m runner || in_fail "useradd failed"
+  echo 'runner ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/runner
+  chmod 0440 /etc/sudoers.d/runner
+  [ "$(runuser -u runner -- id -u)" != 0 ] || in_fail "precondition: runner is root"
+  in_ms_list
+  in_ms_breaks
+  out=$(runuser -u runner -- bash "$H" 2>&1)
+  rc=$?
+  in_ms_disabled "$out" "$rc" /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/azure-cli.list
+  for f in microsoft-prod.list azure-cli.list; do
+    [ "$(stat -c '%U %G' "/etc/apt/fips-disabled/$f")" = "root root" ] \
+      || in_fail "the moved $f is $(stat -c '%U %G' "/etc/apt/fips-disabled/$f"), not root root"
+  done
+  runuser -u runner -- test -w /etc/apt/sources.list.d \
+    && in_fail "runner can write the sources directory without sudo"
+  in_ok
+}
+
+in_msonly() {
+  local out rc
+  in_ms_prep
+  in_strip
+  printf '%s\n' 'Types: deb' "URIs: http://packages.microsoft.com/ubuntu/$V/prod" \
+    "Suites: $C" 'Components: main' >/etc/apt/sources.list.d/microsoft-prod.sources
+  printf '%s\n' 'Types: deb' "URIs: $MS_HTTPS" "Suites: $C" 'Components: main' \
+    'Architectures: amd64' 'Signed-By: /etc/apt/keyrings/microsoft.gpg' \
+    >/etc/apt/sources.list.d/azure-cli.sources
+  # Field names are case-insensitive in deb822.
+  printf '%s\n' 'types: deb' 'uris: https://packages.microsoft.com/repos/edge/' \
+    'suites: stable' 'components: main' >/etc/apt/sources.list.d/edge.sources
+  in_ms_seen "$MS_HTTPS"
+  in_ms_seen https://packages.microsoft.com/repos/edge/
+  in_ms_breaks
+  out=$(bash "$H" 2>&1)
+  rc=$?
+  in_added "$out" "$rc"
+  in_ms_disabled "$out" "$rc" /etc/apt/sources.list.d/microsoft-prod.sources \
+    /etc/apt/sources.list.d/azure-cli.sources /etc/apt/sources.list.d/edge.sources
+  in_ok
+}
+
+in_mslegacy() {
+  local out rc u=http://archive.ubuntu.com/ubuntu/ comp="main restricted universe multiverse"
+  in_ms_prep
+  rm -f /etc/apt/sources.list.d/ubuntu.sources
+  {
+    echo "deb $u $C $comp"
+    echo "deb $u $C-updates $comp"
+    echo "deb [arch=amd64] http://packages.microsoft.com/ubuntu/$V/prod $C main"
+    echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/microsoft-prod.gpg] $MS_HTTPS $C main"
+  } >/etc/apt/sources.list
+  in_ms_seen "$MS_HTTPS"
+  in_ms_breaks
+  out=$(bash "$H" 2>&1)
+  rc=$?
+  echo "$out"
+  [ "$rc" -eq 0 ] || in_fail "helper exited $rc"
+  grep -qx "Disabled the packages.microsoft.com entries in /etc/apt/sources.list" <<<"$out" \
+    || in_fail "no 'Disabled' line for /etc/apt/sources.list"
+  grep -qx "Ubuntu archive for $C present" <<<"$out" || in_fail "no 'present' message"
+  [ "$(grep -c "^deb $u " /etc/apt/sources.list)" -eq 2 ] || in_fail "the archive entries changed"
+  [ "$(grep -c '^# disabled by ensure-ubuntu-archive.sh: deb ' /etc/apt/sources.list)" -eq 2 ] \
+    || in_fail "the http and https Microsoft entries were not both commented out"
+  [ -z "$(in_ms_listed)" ] || in_fail "apt still lists $(in_ms_listed)"
+  in_apt /tmp/update1 "update after the helper" update
+  in_ok
+}
+
+in_msmixed() {
+  local out rc before f=/etc/apt/sources.list.d/mixed.list
+  {
+    echo "deb http://archive.ubuntu.com/ubuntu/ $C main universe"
+    echo "deb http://packages.microsoft.com/ubuntu/$V/prod $C main"
+  } >"$f"
+  before=$(sha256sum "$f")
+  out=$(bash "$H" 2>&1)
+  rc=$?
+  echo "$out"
+  [ "$rc" -eq 0 ] || in_fail "helper exited $rc on a mixed file"
+  grep -q "^::warning title=Microsoft apt source::$f " <<<"$out" || in_fail "no ::warning:: naming $f"
+  [ "$(sha256sum "$f" 2>/dev/null)" = "$before" ] || in_fail "$f was changed or moved"
+  in_ok
+}
+
 if [ "${1:-}" = --in-container ]; then
   H=/helper/$HELPER_NAME
   read -ra pkgs <<<"${PKGS:-}"
   # shellcheck disable=SC1091  # the container's own file
   C=$(. /etc/os-release && echo "$VERSION_CODENAME")
+  # shellcheck disable=SC1091  # the container's own file
+  V=$(. /etc/os-release && echo "$VERSION_ID")
   case "${2:-}" in
     intact) in_intact ;;
     mirror) in_mirror ;;
@@ -268,6 +483,11 @@ if [ "${1:-}" = --in-container ]; then
     layout-amd64) in_layout amd64 ;;
     layout-arm64) in_layout arm64 ;;
     nonubuntu) in_nonubuntu ;;
+    msfail) in_msfail ;;
+    msfail-sudo) in_msfail_sudo ;;
+    msonly) in_msonly ;;
+    mslegacy) in_mslegacy ;;
+    msmixed) in_msmixed ;;
     *) echo "RESULT fail unknown case '${2:-}'"; exit 1 ;;
   esac
 fi
@@ -399,6 +619,9 @@ for release in "2404 $U2404 $U2404_ARM64" "2604 $U2604 $U2604_ARM64"; do
   read -r rel image arm_image <<<"$release"
   for case in intact mirror legacy stripped sudo layout-amd64 nonubuntu; do
     run_case "$rel" "$image" "$case"
+  done
+  for case in msfail msfail-sudo msonly mslegacy msmixed; do
+    run_case "$rel" "$image" "$case" --add-host packages.microsoft.com:127.0.0.1
   done
   if STOCK=$(stock_sources "$arm_image" "$rel") && [ -n "$STOCK" ]; then
     run_case "$rel" "$image" layout-arm64 -e STOCK="$STOCK"
