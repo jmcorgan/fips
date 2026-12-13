@@ -152,8 +152,12 @@ it holds the node to. In outline:
 - **End-to-end sessions:** `session.rs` (the largest file),
   `session_peer_coords.rs`, `fsp_envelope.rs`, `held_tun.rs` (host
   packets held behind a lost route or a session in setup, and their
-  release) and `native_mtu.rs` (the native API's payload bound against a
-  session's path MTU).
+  release), `native_mtu.rs` (the native API's payload bound against a
+  session's path MTU) and `idle_rekey.rs` (the idle sweep against a
+  completed rekey: a session the peer sets up again while this node holds
+  it, which this node answers as a rekey, and a rekey on a quiet session,
+  keep their session past the old deadline at both ends; a session that is
+  neither still times out).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
