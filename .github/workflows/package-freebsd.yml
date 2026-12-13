@@ -520,7 +520,8 @@ jobs:
 
       # As in the build job: vmactions/freebsd-vm apt-installs qemu on this
       # runner, and its retry after `apt-get update` cannot help on an image
-      # that lists no Ubuntu archive.
+      # that lists no Ubuntu archive. That update also relies on the helper
+      # having disabled packages.microsoft.com.
       - name: Make sure apt has an Ubuntu archive
         run: bash .github/scripts/ensure-ubuntu-archive.sh
 

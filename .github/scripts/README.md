@@ -60,7 +60,13 @@ run `install-nak.sh` in their image builds (see its entry below).
   nothing when the release's `main` and `universe` components are there;
   otherwise it writes the release's stock archive and security sources to
   `/etc/apt/sources.list.d/fips-ubuntu-archive.sources`, checks that apt now
-  sees `universe`, and prints a warning annotation. It does not run
+  sees `universe`, and prints a warning annotation. Before that check it
+  disables every `packages.microsoft.com` source, whose 403 would fail the
+  caller's `apt-get update`: a `sources.list.d` file listing only Microsoft's
+  repository is moved to `/etc/apt/fips-disabled`, and matching lines in
+  `/etc/apt/sources.list` are commented out. That part fails open: a file
+  mixing Microsoft's repository with others is left in place with a warning
+  annotation, as is any Microsoft index apt still lists. It does not run
   `apt-get update`. Every workflow step that apt-installs on the host runner
   runs it first, and both `package-freebsd.yml` jobs run it before
   `vmactions/freebsd-vm`, which apt-installs qemu on the runner. A new host
@@ -70,7 +76,11 @@ run `install-nak.sh` in their image builds (see its entry below).
   (nothing may change), on an image stripped to a stand-in for Microsoft's
   repository (the workflows' package list must fail to resolve before the
   helper and install after it), as a user with sudo, against the stock amd64
-  and arm64 layouts, and on a non-Ubuntu os-release (it must refuse). It reads
+  and arm64 layouts, on a non-Ubuntu os-release (it must refuse), and with a
+  local server answering 403 for `packages.microsoft.com` (one-line, deb822,
+  legacy `sources.list` and Microsoft-only layouts, as root and through sudo:
+  the update must fail before the helper and succeed after it; a file mixing
+  Microsoft's repository with the archive must be left byte-identical). It reads
   the package list from the workflows. It needs docker, python3 with PyYAML
   and network access to the archive and the registry, and exits 2 when it
   cannot run. `ci.yml`'s `ci-parity` job runs it last.
