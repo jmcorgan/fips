@@ -499,6 +499,8 @@ class SimRunner:
             status_extra = f" peer_churns={peer_churns}" if self.peer_churn_mgr else ""
             if self.link_swap_mgr:
                 status_extra += f" swaps={self.link_swap_mgr.swap_count}"
+            if self.node_mgr and self.node_mgr.docker_timeouts:
+                status_extra += f" docker_timeouts={self.node_mgr.docker_timeouts}"
             print(
                 f"\r  [{elapsed:.0f}s/{duration}s] "
                 f"nodes={len(self.topology.nodes)} "

@@ -7,21 +7,36 @@ loss via handshake/link timeouts and reconverge the spanning tree.
 
 After restart, netem rules must be re-applied since tc state is lost
 when the container stops.
+
+A `docker stop` or `docker start` that runs past its bound is not fatal: the
+timeout is logged and counted, and docker is asked what became of the
+container. A timed-out stop is recorded as down whatever the answer, since the
+daemon may still complete it; a timed-out start leaves the node down unless
+docker reports it running, and the next tick tries again.
 """
 
 from __future__ import annotations
 
 import logging
 import random
+import subprocess
 import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from .docker_exec import docker_exec_quiet, is_container_running
+from .docker_exec import container_state, docker_exec_quiet, is_container_running
 from .scenario import NodeChurnConfig
 from .topology import SimTopology
 
 log = logging.getLogger(__name__)
+
+# Seconds a `docker stop` or `docker start` may take, and then the most spent
+# asking docker for the container's state after one times out. The simulation
+# loop is single-threaded, so a longer bound stalls every other manager; one
+# timed-out call costs at most its bound plus SETTLE_BUDGET.
+STOP_TIMEOUT = 15
+START_TIMEOUT = 15
+SETTLE_BUDGET = 5
 
 
 @dataclass
@@ -52,6 +67,7 @@ class NodeManager:
         self.veth_mgr = veth_mgr
         self.down_nodes = down_nodes or set()
         self.on_node_restart = on_node_restart
+        self.docker_timeouts = 0
         self.node_states: dict[str, NodeState] = {
             nid: NodeState(node_id=nid) for nid in topology.nodes
         }
@@ -98,13 +114,51 @@ class NodeManager:
                 self._start_node(nid)
 
     def restore_all(self):
-        """Restart all stopped nodes (for teardown — needed for log collection)."""
+        """Restart all stopped nodes (for teardown — needed for log collection).
+
+        A node whose start times out does not stop the others from being
+        tried. The run's count of timed-out docker calls is logged here,
+        since the status line that also shows it never reaches runner.log.
+        """
         for nid, state in list(self.node_states.items()):
             if state.is_down:
                 self._start_node(nid)
+        if self.docker_timeouts:
+            log.warning(
+                "%d docker stop/start call(s) timed out during the run",
+                self.docker_timeouts,
+            )
+
+    def _settle_timeout(self, cmd: list[str], bound: int, started: float,
+                        container: str, running: bool) -> bool:
+        """Count and log a docker call that ran past its bound, then settle.
+
+        Polls `docker inspect` for at most SETTLE_BUDGET seconds and returns
+        True once it reports the container in the state the call was meant
+        to reach. Anything else -- the other state, or no answer -- returns
+        False. The caller decides what that means for the node's record.
+        """
+        self.docker_timeouts += 1
+        log.warning(
+            "%s timed out after %ds (%.1fs elapsed); asking docker for the state of %s",
+            " ".join(cmd), bound, time.monotonic() - started, container,
+        )
+        deadline = time.monotonic() + SETTLE_BUDGET
+        state = None
+        while (remaining := deadline - time.monotonic()) > 0:
+            state = container_state(container, timeout=remaining)
+            if state is running:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.5, remaining))
+        seen = {True: "running", False: "not running", None: "in an unknown state"}[state]
+        log.warning("%s is %s after %ds of asking", container, seen, SETTLE_BUDGET)
+        return False
 
     def _stop_node(self, node_id: str, duration: float):
-        """Stop a container, and record it as down only if it stopped.
+        """Stop a container, and record it as down unless the stop failed.
 
         A `docker stop` that exits non-zero -- the container already gone,
         the daemon refusing -- once left the node marked down anyway. Every
@@ -114,24 +168,41 @@ class NodeManager:
         `down_nodes` set that netem, links and traffic all skip. Returning
         before the mutation keeps the model equal to the mesh and lets the
         next churn tick retry the node.
+
+        A stop that times out is different: the node is recorded as down
+        whatever docker then reports. PID 1 has already been sent SIGTERM,
+        and the daemon goes on with a stop after the CLI that asked for it
+        is killed, so the container may stop at any later moment. Marked up,
+        it would be invisible to the cap, the connectivity guard and the
+        shared set, and nothing would start it again. Marked down, it is
+        started at its restore time like any other stopped node: `docker
+        start` exits 0 on a running container, and the start path then
+        re-creates its veth pairs and re-applies netem.
         """
         container = self.topology.container_name(node_id)
         docker_exec_quiet(container, "kill 1", timeout=5)  # SIGTERM to PID 1
         # Use docker stop with a short grace period
-        import subprocess
-
-        result = subprocess.run(
-            ["docker", "stop", "-t", "2", container],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        if result.returncode != 0:
-            log.warning(
-                "Failed to stop %s: %s; leaving %s marked up",
-                container, result.stderr.strip(), node_id,
+        cmd = ["docker", "stop", "-t", "2", container]
+        started = time.monotonic()
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=STOP_TIMEOUT,
             )
-            return
+        except subprocess.TimeoutExpired:
+            if not self._settle_timeout(cmd, STOP_TIMEOUT, started, container, running=False):
+                log.warning(
+                    "Recording %s as down: its stop may still complete", node_id,
+                )
+        else:
+            if result.returncode != 0:
+                log.warning(
+                    "Failed to stop %s: %s; leaving %s marked up",
+                    container, result.stderr.strip(), node_id,
+                )
+                return
 
         now = time.time()
         state = self.node_states[node_id]
@@ -145,19 +216,30 @@ class NodeManager:
         log.info("Node STOPPED: %s (restore in %.0fs)", node_id, duration)
 
     def _start_node(self, node_id: str):
-        """Start a stopped container and re-apply netem."""
-        container = self.topology.container_name(node_id)
-        import subprocess
+        """Start a stopped container and re-apply netem.
 
-        result = subprocess.run(
-            ["docker", "start", container],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        if result.returncode != 0:
-            log.warning("Failed to start %s: %s", container, result.stderr)
-            return
+        A start that times out is settled by `_settle_timeout`; unless docker
+        then reports the container running, the node stays down and the next
+        `restore_expired` tick tries again.
+        """
+        container = self.topology.container_name(node_id)
+        cmd = ["docker", "start", container]
+        started = time.monotonic()
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=START_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            if not self._settle_timeout(cmd, START_TIMEOUT, started, container, running=True):
+                log.warning("Leaving %s marked down; the next tick retries it", node_id)
+                return
+        else:
+            if result.returncode != 0:
+                log.warning("Failed to start %s: %s", container, result.stderr)
+                return
 
         state = self.node_states[node_id]
         down_for = time.time() - state.down_since if state.down_since else 0
