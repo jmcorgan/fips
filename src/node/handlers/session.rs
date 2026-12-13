@@ -1374,6 +1374,7 @@ impl Node {
             let resend_interval = self.config().node.rate_limit.handshake_resend_interval_ms;
             entry.set_pending_session(session);
             entry.set_rekey_completed_ms(now_ms);
+            entry.mark_rekeyed(now_ms);
             entry.set_rekey_msg3_payload(msg3_payload, now_ms + resend_interval);
             self.sessions.insert(*src_addr, entry);
 
@@ -1694,8 +1695,10 @@ impl Node {
             // to. The keys it displaces may still be in use, so the event is
             // counted and logged rather than silent.
             let superseded = entry.pending_new_session().is_some();
+            let now_ms = Self::now_ms();
             entry.set_pending_session(session);
-            entry.set_rekey_completed_ms(Self::now_ms());
+            entry.set_rekey_completed_ms(now_ms);
+            entry.mark_rekeyed(now_ms);
             self.sessions.insert(*src_addr, entry);
             if superseded {
                 self.stats_mut().session.pending_replaced += 1;

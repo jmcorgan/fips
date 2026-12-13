@@ -231,8 +231,16 @@ pub(crate) struct SessionEntry {
     created_at: u64,
     /// Last application data activity timestamp (Unix milliseconds).
     /// Only updated for DataPacket send/receive and session establishment.
-    /// MMP reports do not update this field. Used for idle session timeout.
+    /// MMP reports do not update this field. One of the two inputs to the
+    /// idle session timeout; the other is `rekeyed_ms`.
     last_activity: u64,
+    /// When this side last completed an authenticated rekey handshake (Unix
+    /// milliseconds; 0 = never): the initiator on the peer's msg2, the
+    /// responder on the peer's msg3. The idle session timeout runs from the
+    /// later of this and `last_activity`, so a session the peer has just set
+    /// up again, which this node takes as a rekey, is not removed as idle.
+    /// Unlike `rekey_completed_ms`, cutover and abandon leave it in place.
+    rekeyed_ms: u64,
     /// When the session transitioned to Established (Unix milliseconds).
     /// Used to compute session-relative timestamps for the FSP inner header.
     /// Set to 0 until the session is established.
@@ -382,6 +390,7 @@ impl SessionEntry {
             initiator_paused: false,
             created_at: now_ms,
             last_activity: now_ms,
+            rekeyed_ms: 0,
             session_start_ms: 0,
             coords_warmup_remaining: 0,
             is_initiator,
@@ -464,9 +473,19 @@ impl SessionEntry {
     /// Update the last application data activity timestamp.
     ///
     /// Only call for DataPacket send/receive and session establishment,
-    /// not for MMP reports. Used by the idle session timeout.
+    /// not for MMP reports, and not for a completed rekey, which
+    /// `mark_rekeyed` records instead. Used by the idle session timeout.
     pub(crate) fn touch(&mut self, now_ms: u64) {
         self.last_activity = now_ms;
+    }
+
+    /// Record that this side completed an authenticated rekey handshake.
+    ///
+    /// Restarts the idle session timeout without counting as application
+    /// data, so `last_activity` keeps its meaning for the displays and the
+    /// probe.
+    pub(crate) fn mark_rekeyed(&mut self, now_ms: u64) {
+        self.rekeyed_ms = now_ms;
     }
 
     /// Check if the session is established.
@@ -679,6 +698,12 @@ impl SessionEntry {
     /// Get last activity time.
     pub(crate) fn last_activity(&self) -> u64 {
         self.last_activity
+    }
+
+    /// When this side last completed an authenticated rekey handshake
+    /// (Unix ms; 0 = never).
+    pub(crate) fn rekeyed_ms(&self) -> u64 {
+        self.rekeyed_ms
     }
 
     /// Remaining DataPackets that should include COORDS_PRESENT.

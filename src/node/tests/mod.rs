@@ -35,6 +35,7 @@ mod forged_initial_msg2;
 mod forwarding;
 mod handshake;
 mod heartbeat;
+mod idle_rekey;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;

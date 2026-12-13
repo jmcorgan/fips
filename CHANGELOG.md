@@ -517,6 +517,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the pending-session path, a decrypted frame too short for its inner
   header is dropped, as it already was on the main path. Before, it was
   counted in the link statistics and could move the peer's address.
+- A session that the other node sets up again while this node still holds
+  it is no longer removed as idle straight afterwards. The node took the
+  new setup as a rekey and kept the old session's idle deadline, so its
+  idle sweep could remove the session moments later without telling the
+  other node. That node's frames were then dropped until it set the
+  session up again, which with no data flowing took its own idle timeout
+  (90 s by default). A completed rekey now restarts the idle timeout on
+  both nodes. With `node.rekey.after_secs` well below
+  `node.session.idle_timeout_secs`, an idle session no longer times out.
 
 #### Routing and discovery
 
