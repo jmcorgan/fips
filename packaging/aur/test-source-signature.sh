@@ -14,6 +14,10 @@
 # For each, the local tarball must carry the name the tree's PKGBUILD looks
 # up after patch-pkgbuild.sh repoints it, signed exactly when the PKGBUILD
 # checks a signature, and stage-key must ship the release key exactly then.
+# In a "signed" tree, a v0.5.x version is not signed: patch-pkgbuild.sh
+# must drop the signature from the PKGBUILD for it, need no published key,
+# and leave stage-key nothing to ship, while the v0.6 series (its release
+# candidates included) and later still need the key.
 #
 # Needs bash, git and gpg 2.2 or later. Exits nonzero if any case fails or if
 # fewer cases ran than are defined.
@@ -100,6 +104,8 @@ mktree() {
     cp "$HERE/fips.sysusers" "$HERE/fips.tmpfiles" "$t/packaging/aur/"
     if [ "$2" = signed ]; then
         cp "$HERE/PKGBUILD" "$HERE/patch-pkgbuild.sh" "$t/packaging/aur/"
+        mkdir -p "$t/packaging/signing"
+        cp "$HERE/../signing/tag-signed.sh" "$t/packaging/signing/"
     else
         # The source lines of a pre-signing tag's PKGBUILD, as on v0.5.3.
         cat > "$t/packaging/aur/PKGBUILD" <<'PKG'
@@ -210,6 +216,53 @@ fi
 
 defcase
 check "local: a missing version is bad usage" nonzero "usage" bash "$SCRIPT" local || true
+
+# A v0.5.x version, as the AUR build job runs it for a v0.5.x tag or
+# a maint push: patch-pkgbuild.sh drops the signature, so the PKGBUILD lists
+# three sources with three sums and no validpgpkeys, and needs no key.
+for v in 0.5.4 0.5.4rc1; do
+    defcase
+    t=$(mktree "unsigned-$v" signed)
+    if check "local: version $v is not signed, so patch-pkgbuild.sh drops the signature" zero \
+            "^tarball=packaging/aur/fips-$v-source.tar.gz$" in_tree "$t" local "$v"; then
+        tarball=$(out_value tarball)
+        if pout=$(cd "$t" && VERSION="$v" TAG="v$v" PKGREL=1 LOCAL_TARBALL="$tarball" \
+                bash packaging/aur/patch-pkgbuild.sh 2>&1); then
+            assert_sources_exist "local unsigned $v" "$t"
+            pk="$t/packaging/aur/PKGBUILD"
+            ! grep -qE 'source\.tar\.gz\.asc|^validpgpkeys=' "$pk" ||
+                fail "local unsigned $v: the PKGBUILD still names a signature or validpgpkeys"
+            # shellcheck disable=SC1091,SC2154  # the PKGBUILD's arrays
+            counts=$(cd "$t/packaging/aur" && . ./PKGBUILD && echo "${#source[@]} ${#b2sums[@]}")
+            [ "$counts" = "3 3" ] || fail "local unsigned $v: source and b2sums counts are '$counts', not '3 3'"
+            check "local unsigned $v: the patched PKGBUILD checks no signature" one "" \
+                bash "$SCRIPT" check "$pk" || true
+            CASES_DEFINED=$((CASES_DEFINED + 1))
+            check "local unsigned $v: stage-key ships no key" zero "no key to ship" in_tree "$t" stage-key || true
+            CASES_DEFINED=$((CASES_DEFINED + 1))
+        else
+            fail "local unsigned $v: patch-pkgbuild.sh failed: $pout"
+        fi
+    fi
+done
+
+# Run tree $1's patch-pkgbuild.sh for version $2 against its local tarball,
+# with no throwaway key named.
+patch_local() {
+    (cd "$1" && VERSION="$2" TAG="v$2" PKGREL=1 LOCAL_TARBALL="packaging/aur/fips-$2-source.tar.gz" \
+        bash packaging/aur/patch-pkgbuild.sh)
+}
+
+# v0.6.0, its release candidates and a two-digit minor are signed: with no throwaway key and no
+# published key, patch-pkgbuild.sh must refuse rather than drop the signature.
+for v in 0.6.0 0.6.0-rc1 0.10.0; do
+    defcase
+    t=$(mktree "signed-nokey-$v" signed)
+    git -C "$t" archive --format=tar.gz --prefix="fips-$v/" -o "packaging/aur/fips-$v-source.tar.gz" HEAD
+    : > "$t/packaging/aur/fips-$v-source.tar.gz.asc"
+    check "patch-pkgbuild: v$v is signed and needs the published key" nonzero "no release signing key is published" \
+        patch_local "$t" "$v" || true
+done
 
 # ── stage-key ──────────────────────────────────────────────────────────────
 

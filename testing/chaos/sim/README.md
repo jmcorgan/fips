@@ -67,7 +67,10 @@ Stressors, each with its own seeded random stream:
 - `link_swap.py`: a deterministic rotation of named netem policies over
   named edges (bloom-storm's parent flap).
 - `nodes.py`: node churn by `docker stop` and `start`, re-applying netem
-  after a restart.
+  after a restart. A stop or start that runs past its bound is logged and
+  counted (`docker_timeouts`, on the status line and in the teardown log),
+  not fatal: the node's modelled state follows what `docker inspect` then
+  reports, and stays as it was when docker cannot say.
 - `peer_churn.py`: peer churn through the control socket's connect and
   disconnect commands, and ephemeral identities whose npubs it re-reads.
 - `traffic.py`: `iperf3` TCP sessions between random pairs, and the
@@ -82,7 +85,8 @@ Stressors, each with its own seeded random stream:
 Reading the mesh and scoring it:
 
 - `docker_exec.py`: the `docker exec` and `docker compose` wrappers,
-  container presence and forced removal.
+  container presence and forced removal, and `container_state`, which
+  tells a container that is not running from one docker cannot report on.
 - `control.py`: queries a node's control socket (`/run/fips/control.sock`)
   with a Python one-liner run through `docker exec`, so the image needs no
   `fipsctl` for it.

@@ -370,8 +370,15 @@ pub(crate) struct SessionEntry {
     created_at: SessionInstant,
     /// Last application data activity timestamp.
     /// Only updated for DataPacket send/receive and session establishment.
-    /// MMP reports do not update this field. Used for idle session timeout.
+    /// MMP reports do not update this field. One of the two inputs to the
+    /// idle session timeout; the other is `rekeyed_at`.
     last_activity: SessionInstant,
+    /// When this side last completed an authenticated rekey handshake: the
+    /// initiator on the peer's msg2, the responder on the peer's msg3.
+    /// `None` until the first. The idle session timeout runs from the later
+    /// of this and `last_activity`, so a session the peer has just set up
+    /// again, which this node takes as a rekey, is not removed as idle.
+    rekeyed_at: Option<SessionInstant>,
     /// Remaining data packets that should include COORDS_PRESENT.
     /// Initialized from config when session becomes Established;
     /// reset on CoordsRequired receipt.
@@ -420,6 +427,7 @@ impl SessionEntry {
             machine,
             created_at: now,
             last_activity: now,
+            rekeyed_at: None,
             coords_warmup_remaining: 0,
             initiator: false,
             max_sent_wire_len: 0,
@@ -542,9 +550,27 @@ impl SessionEntry {
     /// Update the last application data activity timestamp.
     ///
     /// Only call for DataPacket send/receive and session establishment,
-    /// not for MMP reports. Used by the idle session timeout.
+    /// not for MMP reports, and not for a completed rekey, which
+    /// `mark_rekeyed` records instead. Used by the idle session timeout.
     pub(crate) fn touch(&mut self, now: SessionInstant) {
         self.last_activity = now;
+    }
+
+    /// Record that this side completed an authenticated rekey handshake at
+    /// `now`.
+    ///
+    /// Restarts the idle session timeout without counting as application
+    /// data, so `last_activity` keeps its meaning for the idle displays and
+    /// the probe.
+    pub(crate) fn mark_rekeyed(&mut self, now: SessionInstant) {
+        self.rekeyed_at = Some(now);
+    }
+
+    /// Since when the session has been idle: the later of its last
+    /// application data and its last completed rekey.
+    pub(crate) fn quiet_since(&self) -> SessionInstant {
+        self.rekeyed_at
+            .map_or(self.last_activity, |t| t.max(self.last_activity))
     }
 
     /// Check if the session is established: a first handshake completed.

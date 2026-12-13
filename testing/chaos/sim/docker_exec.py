@@ -135,6 +135,29 @@ def is_container_running(container: str) -> bool:
         return False
 
 
+def container_state(container: str, timeout: float) -> bool | None:
+    """Report whether a container is running, or None when docker cannot say.
+
+    True or False comes from a `docker inspect` that succeeded. A query that
+    timed out, exited non-zero or printed anything else returns None, where
+    `is_container_running` would return False: a caller settling its own
+    record after a docker command timed out must not move that record on a
+    query that observed nothing.
+    """
+    try:
+        result = subprocess.run(
+            ["docker", "inspect", "-f", "{{.State.Running}}", container],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    if result.returncode != 0:
+        return None
+    return {"true": True, "false": False}.get(result.stdout.strip())
+
+
 def existing_containers(names: list[str], timeout: int = 30) -> list[str] | None:
     """Return which of `names` docker still knows about, running or not.
 

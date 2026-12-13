@@ -45,6 +45,7 @@ mod handshake_lines;
 mod heartbeat;
 mod held_tun;
 mod host_link;
+mod idle_rekey;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;

@@ -21,6 +21,8 @@
 #     no passphrase or secret key text in the output;
 #   * check-provenance.sh, await-signature.sh and request-signing.sh against
 #     a stub gh, in the pattern of packaging/aur/test-await-package-runs.sh;
+#   * tag-signed.sh, the decision which tags are signed, on tags either side
+#     of the v0.6 series, release candidates and two-digit minors included;
 #   * testing/check-release-key.sh against fixture trees.
 #
 # Needs bash, gpg 2.2 or later, git, jq, zip and unzip. Exits 2 when gpg is
@@ -40,6 +42,7 @@ VERIFY="$HERE/verify-release.sh"
 PROVENANCE="$HERE/check-provenance.sh"
 AWAIT_SIG="$HERE/await-signature.sh"
 REQUEST="$HERE/request-signing.sh"
+TAG_SIGNED="$HERE/tag-signed.sh"
 KEY_GUARD="$REPO_ROOT/testing/check-release-key.sh"
 
 # shellcheck source=packaging/signing/lib.sh
@@ -157,13 +160,15 @@ defcase() {
 
 # Run a command and check its exit status, and that its combined output
 # matches a pattern when one is given.
-# Args: name expect(zero|nonzero) pattern command...
+# Args: name expect(zero|nonzero|one|two) pattern command...
 check() {
     local name=$1 expect=$2 pattern=$3 rc=0
     shift 3
     CASES_RAN=$((CASES_RAN + 1))
     LAST_OUT=$("$@" 2>&1) || rc=$?
     if { [ "$expect" = zero ] && [ "$rc" -eq 0 ]; } ||
+       { [ "$expect" = one ] && [ "$rc" -eq 1 ]; } ||
+       { [ "$expect" = two ] && [ "$rc" -eq 2 ]; } ||
        { [ "$expect" = nonzero ] && [ "$rc" -ne 0 ]; }; then
         if [ -z "$pattern" ] || grep -qE -- "$pattern" <<<"$LAST_OUT"; then
             echo "PASS $name (exit $rc)"
@@ -729,6 +734,26 @@ sign_with b "$fx/release" >/dev/null
 check "await-signature: a signature by another key never satisfies it" nonzero \
     "is not valid: signed by a key that does not chain" await_sig "$fx" b || true
 
+# ── tag-signed.sh ───────────────────────────────────────────────────────────
+
+# v0.5.x and earlier tags are not signed (exit 1); v0.6.0, its release
+# candidates and later tags are (exit 0), compared as numbers, so a two-digit minor is later than 6. The rc1 and
+# dev forms without a dash are the versions the AUR build job derives.
+for t in v0.5.4 v0.5.4-rc1 v0.5.4rc1 v0.5.4dev v0.5.0 v0.4.2 v0.0.1 v0.05.9; do
+    defcase
+    check "tag-signed: $t is not signed" one "^$t is not signed" bash "$TAG_SIGNED" "$t" || true
+done
+for t in v0.6.0 v0.6.0-rc1 v0.6.0dev v0.6.1 v0.7.0 v0.10.0 v0.10.0-rc1 v0.12.3 v0.06.0 v1.0.0 v1.0.0-rc1 v1.2.3 v10.0.0; do
+    defcase
+    check "tag-signed: $t is signed" zero "^$t is signed$" bash "$TAG_SIGNED" "$t" || true
+done
+for t in maint v1 vtest v0.6x 0.6.0 ""; do
+    defcase
+    check "tag-signed: '$t' is not a release version" two "is not a release version" bash "$TAG_SIGNED" "$t" || true
+done
+defcase
+check "tag-signed: no argument is bad usage" two "usage" bash "$TAG_SIGNED" || true
+
 # ── request-signing.sh ──────────────────────────────────────────────────────
 
 defcase
@@ -749,6 +774,25 @@ check "request-signing: a failed dispatch fails the step" nonzero "Start it by h
 defcase
 check "request-signing: a branch is not a release tag" nonzero "is not a release tag" \
     with_stub "$WORK/rfx/ok" env TAG=maint bash "$REQUEST" || true
+
+for t in v0.5.4 v0.5.4-rc1; do
+    defcase
+    if check "request-signing: $t is not signed, so nothing is dispatched" zero "Not requesting Release Signing for $t" \
+            with_stub "$WORK/rfx/ok" env TAG="$t" bash "$REQUEST"; then
+        [ ! -e "$WORK/calls/workflow-run" ] ||
+            fail "request-signing: $t dispatched '$(cat "$WORK/calls/workflow-run")'"
+    fi
+done
+
+for t in v0.6.0 v0.6.0-rc1 v0.10.0; do
+    defcase
+    if check "request-signing: $t is signed, so Release Signing is dispatched" zero "Requested Release Signing for $t" \
+            with_stub "$WORK/rfx/ok" env TAG="$t" bash "$REQUEST"; then
+        recorded=$(cat "$WORK/calls/workflow-run" 2>/dev/null || true)
+        [ "$recorded" = "release-signing.yml --repo example/fips --ref $t -f tag=$t" ] ||
+            fail "request-signing: $t: gh workflow run got '$recorded'"
+    fi
+done
 
 # ── testing/check-release-key.sh ────────────────────────────────────────────
 

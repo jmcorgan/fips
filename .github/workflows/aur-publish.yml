@@ -63,14 +63,16 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
 
-      # The gate scripts, from this workflow's own revision. The second path
-      # is for the publish gate's test, which discovers the real workflows
-      # relative to the script.
+      # The gate scripts, from this workflow's own revision. The
+      # .github/workflows path is for the publish gate's test, which
+      # discovers the real workflows relative to the script; packaging/signing
+      # is for the source signature test, whose fixtures need tag-signed.sh.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: gate-src
           sparse-checkout: |
             packaging/aur
+            packaging/signing
             .github/workflows
 
       - name: Record the commit being linted
@@ -162,7 +164,10 @@ jobs:
           # keyring, so makepkg checks it the way an AUR user's makepkg checks
           # the release's, against validpgpkeys. A tag cut before release
           # signing checks none, and its patch-pkgbuild.sh expects the older
-          # tarball name; the helper (from gate-src) handles both.
+          # tarball name; the helper (from gate-src) handles both. For a
+          # version that is not signed (v0.5.x and earlier), patch-pkgbuild.sh
+          # drops the signature from the PKGBUILD, so makepkg builds the
+          # tarball without checking the signature made here.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           bash gate-src/packaging/aur/source-signature.sh local "$VERSION" > "$RUNNER_TEMP/local-source.txt"
           cat "$RUNNER_TEMP/local-source.txt" >> "$GITHUB_OUTPUT"
@@ -221,8 +226,10 @@ jobs:
   # It also waits for every package-*.yml run on the tag to succeed before it
   # pushes: the AUR must not point at a tag whose release assets are still
   # uploading or failed, and once it does, withdrawing the tag breaks the AUR
-  # package (its b2sum pins the tag's source tarball). Then it waits for the
-  # source tarball's signature, which makepkg checks on every user's machine.
+  # package (its b2sum pins the tag's source tarball). Then, for a tag that
+  # is signed (the v0.6 series or later), it waits for the source tarball's
+  # signature, which makepkg checks on every user's machine; for a v0.5.x or
+  # earlier tag it waits for release.yml, which attaches the tarball.
   #
   # Before anything else it checks that the tag resolves to the commit
   # aur-build built and linted, so a tag moved between the two jobs, or an
@@ -304,23 +311,48 @@ jobs:
             packaging/aur
             packaging/signing
 
+      # v0.5.x and earlier tags are not signed (packaging/signing/tag-signed.sh).
+      - name: Decide whether the tag is signed
+        id: signed
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          rc=0
+          bash gate-src/packaging/signing/tag-signed.sh "$TAG" || rc=$?
+          case "$rc" in
+            0) echo "signed=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "signed=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
+
+      # For a tag that is not signed but whose PKGBUILD builds from the
+      # release's source tarball, no signature wait covers the tarball, so
+      # wait for release.yml, which attaches it, as well.
       - name: Wait for the tag's package workflows
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
+          SIGNED: ${{ steps.signed.outputs.signed }}
         run: |
           set -euo pipefail
           SHA=$(git rev-parse 'HEAD^{commit}')
           echo "Tag $TAG is at $SHA"
-          SHA="$SHA" WORKFLOW_DIR=.github/workflows \
+          also=""
+          if [ "$SIGNED" != true ] && bash gate-src/packaging/aur/source-signature.sh check; then
+            also=release.yml
+          fi
+          SHA="$SHA" WORKFLOW_DIR=.github/workflows AWAIT_ALSO="$also" \
             bash gate-src/packaging/aur/await-package-runs.sh
 
       # The PKGBUILD names the release's source tarball and its signature, and
       # makepkg refuses a missing or bad signature, so wait until Release
       # Signing has signed it (the maintainer approves that run). A tag whose
       # PKGBUILD predates release signing builds from GitHub's archive and has
-      # nothing to wait for.
+      # nothing to wait for, and neither has a tag that is not signed, whose
+      # signature patch-pkgbuild.sh drops from the PKGBUILD.
       - name: Wait for the source tarball's signature
+        if: steps.signed.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
