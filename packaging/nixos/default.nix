@@ -13,19 +13,21 @@
 #
 # --- Hybrid config pattern ---
 #
-# fips.yaml and identity keys live in /var/lib/fips/ (writable, survives
-# reboots and rebuilds). The shipped default is seeded there on first run
-# only; operator edits are never clobbered.
+# fips.yaml and identity keys live in /etc/fips/ (writable, survives
+# reboots and rebuilds), matching the Debian/AUR packaging layout. The
+# shipped default is seeded there on first run only; operator edits are
+# never clobbered. The daemon derives key paths (fips.key/fips.pub) from
+# the config file's parent directory, so keys land alongside the config.
 #
-# The hosts file and ACL files (peers.allow, peers.deny) MUST stay at
+# The hosts file and ACL files (peers.allow, peers.deny) also live at
 # /etc/fips/ because fips hardcodes those paths on Linux
 # (DEFAULT_HOSTS_PATH, DEFAULT_PEERS_ALLOW_PATH, DEFAULT_PEERS_DENY_PATH).
 # They are seeded as real writable files (not Nix store symlinks) so the
 # operator can edit them directly.
 #
-# fips is launched with --config /var/lib/fips/fips.yaml, which bypasses
+# fips is launched with --config /etc/fips/fips.yaml, which bypasses
 # the config search path entirely — fips will never accidentally load
-# /etc/fips/fips.yaml instead of the user-managed version.
+# a stale or alternate config.
 {
   config,
   lib,
@@ -35,7 +37,6 @@
 
 let
   cfg = config.services.fips;
-  stateDir = "/var/lib/fips";
 in
 {
   options.services.fips = {
@@ -57,8 +58,8 @@ in
       defaultText = lib.literalExpression "''${cfg.package}/share/fips/fips.yaml";
       description = ''
         Default fips.yaml used to seed the writable config at
-        /var/lib/fips/fips.yaml on first run. The operator can then edit
-        /var/lib/fips/fips.yaml directly; this file is never overwritten
+        /etc/fips/fips.yaml on first run. The operator can then edit
+        /etc/fips/fips.yaml directly; this file is never overwritten
         after the initial seed.
       '';
     };
@@ -98,18 +99,20 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # 'fips' group so non-root users can run fipsctl/fipstop without sudo
-    # and edit config/hosts files group-writable.
+    # 'fips' group so non-root users can reach the control socket for
+    # fipsctl/fipstop without sudo. Editing /etc/fips files requires root,
+    # matching the Debian/AUR posture.
     users.groups.fips = { };
 
-    # Writable directories for hosts file, ACL files, and nftables drop-ins.
-    # fips hardcodes /etc/fips/hosts, /etc/fips/peers.allow,
-    # /etc/fips/peers.deny on Linux, so these MUST live here. Created as
-    # real directories (not environment.etc symlinks) so the operator can
-    # edit files in place.
+    # Root-owned writable directories for hosts file, ACL files, and
+    # nftables drop-ins. fips hardcodes /etc/fips/hosts,
+    # /etc/fips/peers.allow, /etc/fips/peers.deny on Linux, so these MUST
+    # live here. Created as real directories (not environment.etc
+    # symlinks) so the operator can edit files in place as root.
     systemd.tmpfiles.rules = [
-      "d /etc/fips 0775 root fips -"
-      "d /etc/fips/fips.d 0775 root fips -"
+      "d /etc/fips 0755 root root -"
+      "d /etc/fips/fips.d 0755 root root -"
+      "d /etc/fips/fips.d/forward 0755 root root -"
     ];
 
     systemd.services.fips = {
@@ -125,41 +128,65 @@ in
       # overwritten, so operator edits survive service restarts and system
       # rebuilds.
       preStart = ''
-        # seed DIR NAME SRC: copy SRC to DIR/NAME as root:fips 0664, only if
-        # nothing at all is at DIR/NAME. DIR is group-writable, so a member
-        # of group fips could plant a link there for root to write through.
-        # Group and other write come off DIR while it is tested and written,
-        # so no entry can appear or change in between, and an existing entry
-        # of any kind (the operator's file or symlink, or a planted link) is
-        # left alone. DIR's recorded mode is put back afterwards; if the
-        # script stops part-way, DIR is left less writable, not more.
-        seed() {
-          dir=$1 name=$2 src=$3
-          mode=$(stat -c %a "$dir")
-          chmod go-w "$dir"
-          if [ ! -e "$dir/$name" ] && [ ! -L "$dir/$name" ]; then
-            install -m 0664 -o root -g fips "$src" "$dir/$name"
+        # Earlier revisions of this module made /etc/fips and
+        # /etc/fips/fips.d 0775 root:fips, and tmpfiles `d` does not
+        # tighten an existing directory. Reclaim root:root and strip
+        # group/other write only when that legacy layout is present so
+        # later operator customizations are left alone.
+        for dir in /etc/fips /etc/fips/fips.d /etc/fips/fips.d/forward; do
+          if [ -d "$dir" ]; then
+            meta=$(stat -c '%U:%G %a' "$dir")
+            if [ "$meta" = "root:fips 775" ]; then
+              chmod go-w "$dir"
+              chown root:root "$dir"
+              echo "services.fips: tightened legacy $dir ($meta -> root:root 755)" >&2
+            fi
           fi
-          chmod "$mode" "$dir"
+        done
+
+        # Earlier revisions kept fips.yaml and identity keys in
+        # /var/lib/fips/. Fail loudly rather than silently minting a
+        # fresh config or identity when legacy state is still there.
+        if [ -e /var/lib/fips/fips.key ] && [ ! -e /etc/fips/fips.key ] && [ ! -L /etc/fips/fips.key ]; then
+          echo "services.fips: found a legacy identity at /var/lib/fips/fips.key but none at /etc/fips/fips.key; move it before starting" >&2
+          exit 1
+        fi
+        if [ ! -e /etc/fips/fips.yaml ] && [ ! -L /etc/fips/fips.yaml ] && [ -e /var/lib/fips/fips.yaml ]; then
+          echo "services.fips: found legacy state at /var/lib/fips/fips.yaml but no /etc/fips/fips.yaml." >&2
+          echo "Move /var/lib/fips/{fips.yaml,fips.key,fips.pub} into /etc/fips/ before starting fips." >&2
+          exit 1
+        fi
+
+        # seed DIR NAME SRC MODE: copy SRC to DIR/NAME as root:root MODE,
+        # only if nothing at all is at DIR/NAME. Never writes through an
+        # existing file or symlink (including a dangling symlink).
+        seed() {
+          dir=$1 name=$2 src=$3 mode=$4
+          if [ ! -e "$dir/$name" ] && [ ! -L "$dir/$name" ]; then
+            install -m "$mode" -o root -g root "$src" "$dir/$name"
+          fi
         }
 
         # Seed writable config from the shipped default (only if absent).
         # fips derives key paths (fips.key/fips.pub) from the config file's
-        # parent directory, so keys also land in /var/lib/fips/.
-        seed ${stateDir} fips.yaml "${cfg.configFile}"
+        # parent directory, so keys also land in /etc/fips/.
+        # 0600 root:root matches the Debian/AUR/tarball packaging posture.
+        seed /etc/fips fips.yaml "${cfg.configFile}" 0600
 
         # Seed hosts file (fips hardcodes /etc/fips/hosts on Linux).
-        seed /etc/fips hosts "${cfg.package}/share/fips/hosts"
+        # 0644 root:root — world-readable so fipsctl can load it without
+        # privileges; it holds only hostname → npub mappings.
+        seed /etc/fips hosts "${cfg.package}/share/fips/hosts" 0644
       '';
 
       serviceConfig = {
         Type = "simple";
         # Run as root:fips so the daemon has root for TUN/raw sockets while
-        # group members can access the control socket and state files.
+        # group members can reach the control socket.
         Group = "fips";
         # --config bypasses the search path: fips loads ONLY this file,
-        # never /etc/fips/fips.yaml.
-        ExecStart = "${cfg.package}/bin/fips --config ${stateDir}/fips.yaml";
+        # never a stale or alternate config.
+        ExecStart = "${cfg.package}/bin/fips --config /etc/fips/fips.yaml";
         Restart = "on-failure";
         RestartSec = 5;
         # Back off between automatic restarts: 5s, 7s, 10s, 15s, 21s, then
@@ -169,14 +196,11 @@ in
         RestartSteps = 5;
         RestartMaxDelaySec = 30;
 
-        # Writable state directory (/var/lib/fips/) for config + keys.
-        # root:fips 0775 so group members can edit the config.
-        StateDirectory = "fips";
-        StateDirectoryMode = "0775";
-
-        # Control socket directory (/run/fips/) — group-accessible.
+        # Control socket directory (/run/fips/) — group-traversable so
+        # 'fips' group members can reach the socket (write permission is
+        # on the socket file itself). Matches upstream fips.service.
         RuntimeDirectory = "fips";
-        RuntimeDirectoryMode = "0770";
+        RuntimeDirectoryMode = "0750";
 
         # Log directory (/var/log/fips/) for the built-in profiler.
         LogsDirectory = "fips";
@@ -206,7 +230,7 @@ in
 
       serviceConfig = {
         Type = "simple";
-        ExecStart = "${cfg.package}/bin/fips-gateway --config ${stateDir}/fips.yaml";
+        ExecStart = "${cfg.package}/bin/fips-gateway --config /etc/fips/fips.yaml";
         Restart = "on-failure";
         RestartSec = 5;
         # Back off between automatic restarts: 5s, 7s, 10s, 15s, 21s, then
