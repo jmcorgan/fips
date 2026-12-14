@@ -28,7 +28,7 @@ libc = "0.2"
 [dependencies.fips]
 package = "fips-mesh"
 git = "https://github.com/jmcorgan/fips"
-tag = "v0.5.3"
+tag = "v0.5.4"
 ```
 
 ```rust

@@ -89,7 +89,7 @@ the crate and uses `fips::native::client`. The package is named
 [dependencies.fips]
 package = "fips-mesh"
 git = "https://github.com/jmcorgan/fips"
-tag = "v0.5.3"
+tag = "v0.5.4"
 ```
 
 A checkout on the same machine can use a path dependency instead:
