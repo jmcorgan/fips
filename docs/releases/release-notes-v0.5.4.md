@@ -42,7 +42,7 @@ Read "Before you upgrade", below, if you run FIPS on OpenWrt or FreeBSD, run the
 - Routing: a smaller root is adopted through an unmeasured peer, a loop drop takes a loop-free parent instead of becoming root, a silent new parent is dropped, and the default lookup retries no longer fall inside the transits' forward interval.
 - Gateway: follows `tun.name`, bounded stop, crash leftovers removed, concurrent DNS answers, an address given only once its NAT rules and proxy NDP entry are in place.
 - Transports: UDP hostnames resolved in the socket's own address family; Ethernet rebinds a recreated interface and drops group-address sources; macOS Ethernet BPF buffer sized for bursts; BLE no longer unpairs host devices and backs off failing dials.
-- Packages: FreeBSD upgrades keep the daemon; Debian `fips-dns` follows `tun.name` and stays disabled when you disabled it; Windows install repoints an existing service; OpenWrt `.apk` packages published on Blossom.
+- Packages: FreeBSD upgrades keep the daemon; Debian `fips-dns` follows `tun.name` and stays disabled when you disabled it; Windows install repoints an existing service; OpenWrt `.apk` packages published on Blossom and the OpenWrt dhcp save checked; the AUR package builds from a source tarball attached to the release.
 - Deprecated: `gateway.conntrack.*`, removed in 0.6.0.
 
 ## Security fixes
@@ -82,7 +82,7 @@ With Nostr rendezvous enabled, inbound traversal offers and answers have a notif
 
 ### Native datagram API
 
-Ephemeral ports start from a random port in the range, so a peer can no longer count the flows local programs opened between two of its own. One peer's inbound flows are limited to a quarter of `node.native_api.max_flows` (64 at the default), counted in `drop_peer_share`, where one peer could fill the flow table. Sessions a native API flow opens toward new destinations go through session admission, so a client can no longer grow the session table past `node.limits.max_sessions`.
+Ephemeral ports start from a random port in the range, so a peer can no longer count the flows local programs opened between two of its own. One peer's inbound flows are limited to a quarter of `node.native_api.max_flows` (64 at the default), counted in `drop_peer_share`, where one peer could fill the flow table. Sessions a native API flow opens toward new destinations go through session admission, so a client can no longer grow the session table past `node.limits.max_sessions`. One local client can no longer use up the daemon's file descriptors: listeners now count against `node.native_api.max_flows` with the flows, the setup socket serves at most 64 connections at once, and a setup connection that sends no complete command for 30 s is closed.
 
 ### Packages and examples
 
@@ -116,6 +116,7 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 - A start that finds its pool route left by a crashed run takes it over, and proxy NDP entries inside the pool left by such a run are removed, so the host no longer keeps claiming the old pool range.
 - The DNS resolver answers queries side by side, with up to 64 `.fips` queries waiting on the daemon at once. A new `.fips` name gets its pool address only once its NAT rules and proxy NDP entry are in place, or `SERVFAIL` after 2 s.
 - The gateway warns at start when `proxy_ndp` is off, and when a `gateway.port_forwards[]` target is routed back into the mesh, where its traffic is dropped.
+- A gateway with more than about 2340 distinct mapped mesh addresses now installs all of them in its mesh-source set. Before, the set was cut short or left empty, so the forged-source drop and the local masquerade did not cover the addresses left out. The gateway encodes its nftables rules itself instead of through the `rustables` crate, so building from source on Linux no longer needs `libclang`.
 - `gateway.conntrack.*` is deprecated; see Deprecated.
 
 ## OpenWrt
@@ -125,6 +126,8 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 - **On Linux, including OpenWrt, an Ethernet transport whose interface is deleted and recreated rebinds within about five seconds.** A network or wifi reload recreates interfaces, and the node formed no links over the new one until it was restarted. The v0.5.3 advice to restart `fips` after a `wifi reload` or a LuCI apply no longer applies.
 - `fips-gateway` waits up to 30 seconds for the daemon's TUN, so its first start after a package upgrade no longer fails.
 - `.apk` packages are uploaded to Blossom and announced on Nostr relays on a release, as `.ipk` packages already were.
+- **The package's setup now checks its save of `/etc/config/dhcp`**, made on every install and upgrade. On a full overlay `uci commit` can exit 0 after cutting the file short, which broke DHCP and DNS on the router at the next dnsmasq reload with nothing said; the setup now warns and names `/tmp/fips-dhcp.uci`, a copy that restores the file.
+- On OpenWrt 22.03 and 23.05 the control socket's directory is no longer created in flash, where it outlived a reboot: the init script mounts a tmpfs at `/run` when the release has none. `fipstop` no longer says every listener on `fips0` is exposed when fw4's `fips` zone filters it.
 - A port forward is open to every mesh peer until fw4 rules with `src fips` refuse the others; the gateway tutorial now says so.
 
 ## Linux, FreeBSD, macOS and Windows
@@ -133,7 +136,7 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 - **BLE**: a peer that refuses or stalls the connect is no longer redialed on every send; a failed dial holds off the next, doubling from 1 s to 60 s ([#210](https://github.com/jmcorgan/fips/pull/210)). A channel that never carries a handshake is closed after the handshake timeout, so devices that never handshake cannot hold the adapter's connections.
 - **Debian and Ubuntu**: `fips-dns-setup` no longer waits for `fips0`, so a host with another TUN name no longer times out and an upgrade no longer leaves the package half-configured with apt exiting 100. An upgrade or reinstall keeps `fips-dns.service` disabled if you disabled it.
 - **FreeBSD**: a package upgrade leaves the running daemon alone and prints a message saying to run `service fips restart`. Before, `pkg` ended the daemon the new package started, so every upgrade left the node with no daemon and no `.fips` resolver drop-in.
-- **macOS**: an Ethernet transport receives through a 512 KiB BPF buffer instead of 4 KiB, which held two or three frames, and no longer reads back the frames it sends. On one Wi-Fi link that carried 69 Mbit/s of plain IP, FIPS went from about 10 Mbit/s with half of it lost to 50 Mbit/s with no loss ([#202](https://github.com/jmcorgan/fips/pull/202)). Each Ethernet transport takes about 1 MiB more kernel memory and 1.5 MiB more process memory. With a VPN up, the node no longer warns that interface prefixes are unreadable.
+- **macOS**: an Ethernet transport receives through a 512 KiB BPF buffer instead of 4 KiB, which held two or three frames, and no longer reads back the frames it sends. On one Wi-Fi link that carried 69 Mbit/s of plain IP, FIPS went from about 10 Mbit/s with half of it lost to 50 Mbit/s with no loss ([#202](https://github.com/jmcorgan/fips/pull/202)). Each Ethernet transport takes about 1 MiB more kernel memory and 1.5 MiB more process memory. With a VPN up, the node no longer warns that interface prefixes are unreadable. A daemon that moves to another network without a restart answers LAN mDNS queries again ([#219](https://github.com/jmcorgan/fips/pull/219)).
 - **Windows**: `fips --install-service`, and so `install-service.ps1`, repoints an existing `fips` service at the installed `fips.exe`, keeping its start type and account, where a service registered from another folder kept starting that folder's binary. A Nostr NAT traversal no longer gives up within milliseconds when a punch target answers with an ICMP port-unreachable.
 - **mDNS**: the LAN advert lists only the address families the advertised UDP socket receives ([#207](https://github.com/jmcorgan/fips/pull/207)) and names a UDP transport that accepts inbound handshakes, so LAN peers no longer dial addresses or ports the node never answers.
 - **Package builds**: the macOS, FreeBSD and tarball package scripts take binaries from cargo's target directory, honoring `CARGO_TARGET_DIR`, and the AUR package's `check()` no longer fails on a kernel built with `HZ=300`, Arch's default ([#197](https://github.com/jmcorgan/fips/pull/197)).
@@ -146,6 +149,7 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 - Three more public enums gain a variant: `DropReason::PeerShare` in `fips::native::link`, `DropCause::PeerShare` in `fips::native::registry`, and `OverlayTransportKind::Unknown` in `fips::nostr`. None of the four enums is `#[non_exhaustive]`, so a crate that matches one exhaustively needs a new arm or a wildcard.
 - `BloomState::next_sequence` takes the peer and a floor: `next_sequence(&mut self, peer: &NodeAddr, floor: u64)`, where it took no arguments.
 - On Linux, `fips::gateway::nat::NatManager::new` takes the daemon's TUN interface name between the LAN interface and the pool, and `fips::gateway::dns::run_dns_resolver` and `fips::gateway::dns::serve` take it as a new last parameter, `mesh_if: String`.
+- On Linux, `fips::gateway::nat::NatError` no longer converts from `rustables::error::BuilderError` or `rustables::error::QueryError`, since the gateway no longer uses `rustables`; code that turns those errors into a `NatError` with `?` or `.into()` needs its own conversion.
 - `EthernetStats` and `EthernetStatsSnapshot` gain a public field, `group_drops`, `BleConnection` gains `held_from` and `proven`, and on Linux the `MappingCreated` variant of `fips::gateway::pool::PoolEvent` gains `ready`; code that builds one of these with a literal, or destructures it without `..`, needs the new fields.
 - `ConntrackConfig` is deprecated with the `gateway.conntrack.*` settings.
 - `LanRendezvous::start_with_families`, `AdvertFamilies::of_socket`, `LanRendezvous::browse_only` and `LanRendezvous::advertised_port` are new; `LanRendezvous::start` is unchanged.
@@ -172,6 +176,7 @@ Changes in what a node does with messages from an older peer:
 - **On an IPv6-only network without 464XLAT**, a UDP transport bound to `0.0.0.0` still cannot reach an IPv4-only peer; bind it to `[::]`.
 - **Where the narrow link is beyond the node's own transport**, oversized packets sent before its `MtuExceeded` arrives are still lost there; later ones are fragmented.
 - **A burst of many new `.fips` names at a gateway where `ip -6 neigh` is slow** gets `SERVFAIL` for names beyond about the first 30; a repeat query answers once their entries are in.
+- **On macOS, a native API client that pipelines `connect` or `listen` commands on one setup connection can lose a reply's descriptor** before it reads it. Send one setup command per connection, as the shipped Rust client does, or read each reply before sending the next command; the [native API reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/reference/native-api.md) says so.
 
 ## Deprecated
 
@@ -225,8 +230,11 @@ Changes in what a node does with messages from an older peer:
 - **Rust crate**: [`fips-mesh`](https://crates.io/crates/fips-mesh) 0.5.4 on crates.io, for embedding the library.
 - **From source**: `cargo build --release` from a checkout of the v0.5.4 tag (Rust 1.94.1 per `rust-toolchain.toml`; on glibc Linux `libdbus-1-dev` and `pkg-config` are required build prerequisites).
 - **Nix / NixOS**: `nix build .#fips` from a checkout of the v0.5.4 tag (see the Nix section of [`packaging/README.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/packaging/README.md)).
+- **Source tarball**: `fips-0.5.4-source.tar.gz` at the v0.5.4 release page, a `git archive` of the tag, new with this release. The `fips` AUR package now builds from it instead of GitHub's generated archive, whose compressed bytes are not promised stable. [Verify a FIPS download](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/how-to/verify-downloads.md#5-verify-the-source-tarball-against-the-tag) says how to compare it with the tag.
 
 There is no Android daemon artifact. Android is supported as an embedded crate.
+
+This release's files are published without signatures, as are those of every earlier release. Release files will be signed from the v0.6 series on, v0.6.0's release candidates included, each with a detached OpenPGP signature beside it made with the FIPS release signing key.
 
 The full changelog lives in [`CHANGELOG.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/CHANGELOG.md). The release has 135 commits since v0.5.3 at the time of writing (`git rev-list --count --no-merges v0.5.3..v0.5.4`; provisional, recounted at the release). Issues and discussion at [github.com/jmcorgan/fips](https://github.com/jmcorgan/fips). Security reports have a private channel; see [`SECURITY.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/SECURITY.md).
 
@@ -235,7 +243,7 @@ The full changelog lives in [`CHANGELOG.md`](https://github.com/jmcorgan/fips/bl
 Thanks to everyone who contributed code, packaging work, bug reports, or reviews to this release.
 
 - [@jmcorgan](https://github.com/jmcorgan) (Johnathan Corgan): release shepherd; the security fixes, the path MTU, spanning tree, gateway, transport and packaging fixes, and the documentation corrections.
-- [@Origami74](https://github.com/Origami74) (Arjen): made a start that changes the node's identity say so ([#187](https://github.com/jmcorgan/fips/pull/187), landed as `7c7722da`); sized the macOS BPF buffer so bursts are not dropped ([#202](https://github.com/jmcorgan/fips/pull/202), `000a4b75`); made the mDNS advert list only the address families the UDP socket receives ([#207](https://github.com/jmcorgan/fips/pull/207), `9e3f0e30`); backed off BLE dials to an address that keeps failing ([#210](https://github.com/jmcorgan/fips/pull/210), `1396405e`); fixed the AUR `check()` failure on `HZ=300` kernels ([#197](https://github.com/jmcorgan/fips/pull/197), `30566365`); and fixed the AUR tooling install in CI ([#201](https://github.com/jmcorgan/fips/pull/201), `5d0c0c38`).
+- [@Origami74](https://github.com/Origami74) (Arjen): made a start that changes the node's identity say so ([#187](https://github.com/jmcorgan/fips/pull/187), landed as `7c7722da`); sized the macOS BPF buffer so bursts are not dropped ([#202](https://github.com/jmcorgan/fips/pull/202), `000a4b75`); made the mDNS advert list only the address families the UDP socket receives ([#207](https://github.com/jmcorgan/fips/pull/207), `9e3f0e30`); backed off BLE dials to an address that keeps failing ([#210](https://github.com/jmcorgan/fips/pull/210), `1396405e`); kept LAN mDNS answering on macOS after a network change by moving to mdns-sd 0.22 ([#219](https://github.com/jmcorgan/fips/pull/219), `5d53ea9f`); fixed the AUR `check()` failure on `HZ=300` kernels ([#197](https://github.com/jmcorgan/fips/pull/197), `30566365`); and fixed the AUR tooling install in CI ([#201](https://github.com/jmcorgan/fips/pull/201), `5d0c0c38`).
 - [@fr34aky](https://github.com/fr34aky): resolved a UDP peer's hostname in the socket's own address family, confirmed on an IPv6-only mobile carrier ([#204](https://github.com/jmcorgan/fips/pull/204), landed as `e25e8611`).
 - [@btcforplebs](https://github.com/btcforplebs) (Logen): reported that a peer with `auto_reconnect: false` was redialed forever because `max_retries` never applied ([#212](https://github.com/jmcorgan/fips/issues/212)).
 

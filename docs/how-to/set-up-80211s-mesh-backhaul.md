@@ -67,7 +67,9 @@ on the same router (see constraints below), or over BLE.
 
 ## Requirements
 
-- OpenWrt 22.03+ with the FIPS package installed.
+- OpenWrt 25.12, the release OpenWrt currently supports, with the FIPS
+  package installed. 22.03 to 24.10 are best-effort: the package is still
+  built for them, but OpenWrt no longer supports them.
 - A radio whose driver supports mesh point interfaces. Check with:
 
   ```sh

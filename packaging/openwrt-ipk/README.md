@@ -1,10 +1,15 @@
 # FIPS OpenWrt Package
 
-This directory builds FIPS as an `.ipk` for any OpenWrt 22.03+ router, installed
-through the standard `opkg` package system. It does so two ways: as an OpenWrt
-feed package built with the OpenWrt SDK (`Makefile`), and without the SDK by
-`build-ipk.sh`, which is what `make ipk` and the `package-openwrt.yml` GitHub
-workflow use.
+This directory builds FIPS as an `.ipk` for OpenWrt 22.03 to 24.10 routers,
+installed through the standard `opkg` package system. OpenWrt 25.12, the release
+OpenWrt currently supports, uses the `.apk` package from
+[`../openwrt-apk/`](../openwrt-apk/), which installs the same files. 22.03 to
+24.10 are best-effort: the `.ipk` is still built for them, but OpenWrt no longer
+supports them.
+
+The `.ipk` is built two ways: as an OpenWrt feed package built with the OpenWrt
+SDK (`Makefile`), and without the SDK by `build-ipk.sh`, which is what
+`make ipk` and the `package-openwrt.yml` GitHub workflow use.
 
 ## Files in this directory
 

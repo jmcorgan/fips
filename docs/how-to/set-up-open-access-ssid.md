@@ -93,8 +93,10 @@ Both can share a radio, at an airtime cost (see constraints).
 
 ## Requirements
 
-- OpenWrt 22.03+ with the FIPS package installed (fw4; dnsmasq and
-  odhcpd are part of the default images).
+- OpenWrt 25.12, the release OpenWrt currently supports, with the FIPS
+  package installed (fw4; dnsmasq and odhcpd are part of the default
+  images). 22.03 to 24.10 are best-effort: the package is still built for
+  them, but OpenWrt no longer supports them.
 - Any radio — AP mode needs no special driver support.
 
 ## Step 1 — create the access point(s)

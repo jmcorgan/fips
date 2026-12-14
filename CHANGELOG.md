@@ -969,6 +969,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Source-breaking for consumers of the library crate**:
   `fips::ipv6tun::tun::TunError::Ipv6Disabled` carries the reason as a
   `String`; match it as `Ipv6Disabled(_)`.
+- **Source-breaking for consumers of the library crate**: on Linux,
+  `fips::gateway::nat::NatError` no longer converts from
+  `rustables::error::BuilderError` or `rustables::error::QueryError`, since
+  the gateway no longer uses `rustables`; code that turns those errors into a
+  `NatError` with `?` or `.into()` needs its own conversion.
 - **Source-breaking for consumers of the library crate**:
   `fips::SessionFlags` no longer has the `request_ack` and `bidirectional`
   fields, or `with_ack()` and `bidirectional()`. FRC-1501 reserves the
@@ -2317,7 +2322,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   old address, which macOS took as a different interface's membership, and
   a join that failed was never retried, so the responder stopped answering
   on the new network until the daemon restarted. mdns-sd 0.22.1 fixes both
-  (keepsimple1/mdns-sd#543, #523); fips now depends on 0.22.
+  (keepsimple1/mdns-sd#543 and keepsimple1/mdns-sd#523); fips now depends
+  on 0.22. (#219, [@Origami74](https://github.com/Origami74))
 - The LAN mDNS advert now lists only the address families the advertised
   UDP socket receives: IPv4 for an IPv4 bind, IPv6 for a `[::]` bind with
   `IPV6_V6ONLY` set (the default under `net.ipv6.bindv6only=1`, as on
@@ -2867,6 +2873,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address in either order, or that removing the package does. On OpenWrt
   23.05.6, `disable` straight after `stop` left the address, and so did package
   removal. Run `disable` first, and see the package README for the rest.
+- The OpenWrt documents name 25.12, the release OpenWrt currently supports,
+  in place of "22.03+". Packages are still built for 22.03 to 24.10,
+  best-effort, since OpenWrt no longer supports those releases.
 
 #### Examples
 
