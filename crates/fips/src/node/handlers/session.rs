@@ -54,7 +54,7 @@ use crate::transport::TransportHandle;
 use fips_core::identity::NodeAddr;
 use fips_core::node::rate_limit::Msg1Class;
 use fips_core::noise::{XK_HANDSHAKE_MSG1_SIZE, XK_HANDSHAKE_MSG2_SIZE, XK_HANDSHAKE_MSG3_SIZE};
-use fips_core::proto::rekey::{EpochTag, Framed, MsgKind, NodeKeys, Output, Params, Reason, Role};
+use fips_core::proto::rekey::{EpochTag, Framed, NodeKeys, Output, Params, Reason, Role};
 use fips_core::time::Clock as _;
 use secp256k1::PublicKey;
 use tracing::{debug, info, trace, warn};
@@ -1196,23 +1196,6 @@ impl Node {
         };
         let opening = !entry.is_established();
         let out = entry.step_reply(&ack.handshake_payload, ack.src_coords.clone(), now, &local);
-        // The msg3 goes out only once the msg2 has authenticated and
-        // completed this node's attempt, so for a rekey it marks this side's
-        // completion, which restarts the idle timeout here as it does at the
-        // responder.
-        if !opening
-            && out.iter().any(|o| {
-                matches!(
-                    o,
-                    Output::Send {
-                        kind: MsgKind::Msg3,
-                        ..
-                    }
-                )
-            })
-        {
-            entry.mark_rekeyed(now);
-        }
         let established = opening && entry.is_established();
         if established {
             let warmup = self.config().node.session.coords_warmup_packets;
@@ -1309,12 +1292,6 @@ impl Node {
                 }
             )
         });
-        if answered && !opening {
-            // A rekey the peer completed with an authenticated msg3, possibly
-            // of a session it had let go and set up again: the session is in
-            // use, so its idle timeout restarts.
-            entry.mark_rekeyed(now);
-        }
         if completed && answered {
             // A completed rekey of this node's own, still waiting for the
             // peer, gave way to the peer's: only a msg3 carrying the
