@@ -63,7 +63,7 @@ file name, `<version>-<release>` is the RPM version that
 | RPM | `fips-mesh-<version>-<release>.<arch>.rpm` | `x86_64`, `aarch64` | `fips-mesh`, because Fedora's `fips` is an unrelated image viewer that owns `/usr/bin/fips`. The package conflicts with it |
 | Linux tarball | `fips-<version>-linux-<arch>.tar.gz` | `x86_64`, `aarch64` | None |
 | Arch (AUR) | No release file: the AUR builds from source | `x86_64` | `fips` (release tags) and `fips-git` (the default branch), which conflict with each other |
-| NixOS | No release file: the flake at the repository root builds from source | `x86_64-linux`, `aarch64-linux` | `fips` (the overlay's `pkgs.fips`) |
+| NixOS | No release file: the flake at the repository root builds from source | `x86_64-linux`, `aarch64-linux` | `fips` (set by `nixosModules.default`, or `pkgs.fips` via `overlays.default`) |
 | FreeBSD | `fips-<version>-freebsd-amd64.pkg` | `amd64` | `fips` |
 | pfSense | `fips-<version>-pfsense-ce2.8-amd64.pkg` for CE 2.8.1, and `fips-<version>-pfsense-ce2.9-plus26-amd64.pkg` for CE 2.9.0 and Plus 26.x on Intel | `amd64` | `fips` |
 | macOS | `fips-<version>-macos-<arch>.pkg` | `arm64`, `x86_64` | Installer package identifier `com.fips.pkg` |
@@ -133,7 +133,7 @@ file the daemon reads.
 | `.deb`, RPM | `fips`, `fipsctl`, `fipstop`, `fips-gateway` in `/usr/bin` | `/etc/fips/fips.yaml`, seeded from `/usr/share/fips/fips.yaml.example` only when absent; `fips.key`, `fips.pub`, `hosts`, `fips.nft` and `fips.d/` beside it | The journal: `journalctl -u fips` |
 | Linux tarball | The same four in `/usr/local/bin` | `/etc/fips/fips.yaml` and the rest as for the `.deb`. An existing `fips.yaml` or `fips.nft` is kept and the new one written beside it as `fips.yaml.template` or `fips.nft.template` | The journal |
 | Arch (AUR) | The same four in `/usr/bin` | `/etc/fips/fips.yaml`, a package file. An upgrade keeps an edited one and writes a changed packaged one beside it as `fips.yaml.pacnew`; `hosts` and `fips.nft` are handled the same way. `fips.key` and `fips.pub` beside it | The journal |
-| NixOS | The same four, run from the package's Nix store path; the module does not add them to the system path | `/etc/fips/fips.yaml`, seeded from `services.fips.configFile` only when absent, with `fips.key`, `fips.pub`, `hosts`, `peers.allow`, `peers.deny` and `fips.d/` beside it | The journal |
+| NixOS | The same four on the system `PATH` via `environment.systemPackages` | `/etc/fips/fips.yaml`, seeded from `services.fips.configFile` only when absent, with `fips.key`, `fips.pub`, `hosts`, `peers.allow`, `peers.deny` and `fips.d/` beside it | The journal |
 | FreeBSD | `fips`, `fipsctl`, `fipstop` in `/usr/local/bin` | `/usr/local/etc/fips/fips.yaml`, seeded from `fips.yaml.sample` only when absent; `fips.key`, `fips.pub` and `hosts` beside it. Service settings in `/etc/rc.conf` | `/var/log/fips.log` (`fips_logfile`) |
 | pfSense | As for FreeBSD | As for FreeBSD. Service settings in `/usr/local/etc/fips/fips.conf`, which a firmware upgrade keeps | `/var/log/fips.log` |
 | macOS | `fips`, `fipsctl`, `fipstop` in `/usr/local/bin`, and `fips-ble-agent`, a hard link to `fips` | `/usr/local/etc/fips/fips.yaml`, seeded from `fips.yaml.default` only when absent; `fips.key`, `fips.pub` and `hosts` beside it | `/usr/local/var/log/fips/fips.log`. `fips.stderr.log` beside it holds only what the daemon writes before it opens `fips.log`, chiefly a failure to open it. The BLE agent logs to `~/Library/Logs/fips/ble-agent.log` for each user, and the installer to `/var/log/fips-install.log` |

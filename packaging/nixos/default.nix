@@ -8,8 +8,9 @@
 #     services.fips.enable = true;
 #   }
 #
-# The package is provided via the flake's overlay (overlays.default), so it
-# lands in pkgs.fips without the consumer needing to know the input name.
+# The flake's nixosModules.default sets services.fips.package to its own
+# build automatically (no overlay needed). Importing this file directly
+# requires either overlays.default or an explicit services.fips.package.
 #
 # --- Hybrid config pattern ---
 #
@@ -60,11 +61,19 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.fips;
+      default =
+        pkgs.fips or (throw ''
+          services.fips.package: pkgs.fips does not exist. Import this
+          module via the flake's nixosModules.default (which provides the
+          package), or apply the fips overlay (overlays.default), or set
+          services.fips.package explicitly.
+        '');
       defaultText = lib.literalExpression "pkgs.fips";
       description = ''
-        The fips package to use. Defaults to the one provided by the
-        fips flake overlay (overlays.default).
+        The fips package to use. The flake's nixosModules.default sets
+        this to its own build automatically; when importing the raw
+        module, apply the fips flake overlay (overlays.default) or set
+        this option explicitly.
       '';
     };
 
@@ -176,11 +185,16 @@ in
     # matching the Debian/AUR posture.
     users.groups.fips = { };
 
+    # Put fipsctl/fipstop/fips-gateway on PATH so the operator can reach
+    # them without referencing the store path.
+    environment.systemPackages = [ cfg.package ];
+
     # .fips resolution presupposes systemd-resolved; surface a missing
     # resolver at eval time.
     warnings = lib.optionals (cfg.dns.enable && !config.services.resolved.enable) [
       "services.fips.dns.enable is true but services.resolved.enable is false — .fips names will not resolve. Enable services.resolved.enable = true, or forward the .fips zone to [::1]:5354 in your own resolver and set services.fips.dns.enable = false."
     ];
+
     # Root-owned writable directories for hosts file, ACL files, and
     # nftables drop-ins. fips hardcodes /etc/fips/hosts,
     # /etc/fips/peers.allow, /etc/fips/peers.deny on Linux, so these MUST
