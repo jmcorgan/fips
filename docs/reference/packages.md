@@ -156,7 +156,7 @@ FreeBSD and pfSense packages install them in `/usr/local/libexec/fips`.
 | RPM | As for the `.deb` | `fips` and `fips-dns`, on a first install only | None |
 | Linux tarball | As for the `.deb` | `fips` and `fips-dns`, on every run of `install.sh` | None |
 | Arch (AUR) | As for the `.deb` | None; the package prints the `systemctl enable --now` commands | None |
-| NixOS | `fips.service`, and `fips-gateway.service` with `services.fips.gateway.enable` | `fips` | `fips`, when the switch activates the configuration |
+| NixOS | `fips.service`, `fips-gateway.service` with `services.fips.gateway.enable`, and `fips-firewall.service` with `services.fips.firewall.enable` | `fips` | `fips`, when the switch activates the configuration |
 | FreeBSD | `fips` and `fips_dns` rc.d services | None: set `fips_enable` and `fips_dns_enable` with `sysrc` | None |
 | pfSense | `/usr/local/etc/rc.d/fips.sh` | `fips`, through `fips_enable="YES"` in `fips.conf` | None |
 | macOS | launchd daemon `com.fips.daemon`, and launchd agent `com.fips.ble-agent` in each logged-in user's session | Both, at every boot or login | Both |
