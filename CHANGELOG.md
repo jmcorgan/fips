@@ -115,6 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interface name between the LAN interface and the pool, and
   `fips::gateway::dns::run_dns_resolver` and `fips::gateway::dns::serve`
   take it as a new last parameter, `mesh_if: String`.
+  `fips::gateway::nat::NatError` no longer converts from
+  `rustables::error::BuilderError` or `rustables::error::QueryError`, since
+  the gateway no longer uses `rustables`; code that turns those errors into a
+  `NatError` with `?` or `.into()` needs its own conversion.
   `EthernetStats` and `EthernetStatsSnapshot` gain the public field
   `group_drops`, `BleConnection` gains `held_from` and `proven`, and on
   Linux the `MappingCreated` variant of `fips::gateway::pool::PoolEvent`
@@ -525,7 +529,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   old address, which macOS took as a different interface's membership, and
   a join that failed was never retried, so the responder stopped answering
   on the new network until the daemon restarted. mdns-sd 0.22.1 fixes both
-  (keepsimple1/mdns-sd#543, #523); fips now depends on 0.22.
+  (keepsimple1/mdns-sd#543 and keepsimple1/mdns-sd#523); fips now depends
+  on 0.22. (#219, [@Origami74](https://github.com/Origami74))
 - The LAN mDNS advert now lists only the address families the advertised
   UDP socket receives: IPv4 for an IPv4 bind, IPv6 for a `[::]` bind with
   `IPV6_V6ONLY` set (the default under `net.ipv6.bindv6only=1`, as on
