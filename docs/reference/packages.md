@@ -63,7 +63,7 @@ file name, `<version>-<release>` is the RPM version that
 | RPM | `fips-mesh-<version>-<release>.<arch>.rpm` | `x86_64`, `aarch64` | `fips-mesh`, because Fedora's `fips` is an unrelated image viewer that owns `/usr/bin/fips`. The package conflicts with it |
 | Linux tarball | `fips-<version>-linux-<arch>.tar.gz` | `x86_64`, `aarch64` | None |
 | Arch (AUR) | No release file: the AUR builds from source | `x86_64` | `fips` (release tags) and `fips-git` (the default branch), which conflict with each other |
-| NixOS | No release file: the flake at the repository root builds from source | `x86_64-linux`, `aarch64-linux` | `fips` (the overlay's `pkgs.fips`) |
+| NixOS | No release file: the flake at the repository root builds from source | `x86_64-linux`, `aarch64-linux` | `fips` (set by `nixosModules.default`, or `pkgs.fips` via `overlays.default`) |
 | FreeBSD | `fips-<version>-freebsd-amd64.pkg` | `amd64` | `fips` |
 | pfSense | `fips-<version>-pfsense-ce2.8-amd64.pkg` for CE 2.8.1, and `fips-<version>-pfsense-ce2.9-plus26-amd64.pkg` for CE 2.9.0 and Plus 26.x on Intel | `amd64` | `fips` |
 | macOS | `fips-<version>-macos-<arch>.pkg` | `arm64`, `x86_64` | Installer package identifier `com.fips.pkg` |
