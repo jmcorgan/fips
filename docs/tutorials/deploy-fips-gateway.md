@@ -74,9 +74,12 @@ covered by [../how-to/deploy-gateway.md](../how-to/deploy-gateway.md).
 
 ## Prerequisites
 
-- An OpenWrt 22.03+ AP serving DHCP and DNS to a wired or wireless
-  LAN segment.
-- The FIPS ipk installed and a working FIPS daemon on the AP. If you
+- An OpenWrt 25.12 AP, the release OpenWrt currently supports, serving
+  DHCP and DNS to a wired or wireless LAN segment. 22.03 to 24.10 are
+  best-effort: the package is still built for them, but OpenWrt no longer
+  supports them.
+- The FIPS package (`.apk` on 25.12, `.ipk` on 24.10 and earlier)
+  installed and a working FIPS daemon on the AP. If you
   haven't done that yet, follow
   [../../packaging/openwrt-ipk/README.md](../../packaging/openwrt-ipk/README.md)
   for the install, then come back here.

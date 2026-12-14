@@ -709,6 +709,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its descriptor before the client reads it. A client sends one setup
   command per connection, as the shipped Rust client does, or reads each
   reply before sending the next command.
+- The OpenWrt documents name 25.12, the release OpenWrt currently supports,
+  in place of "22.03+". Packages are still built for 22.03 to 24.10,
+  best-effort, since OpenWrt no longer supports those releases.
 
 ### Security
 

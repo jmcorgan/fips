@@ -2,8 +2,10 @@
 
 Builds a FIPS `.apk` for **OpenWrt 25+**, where apk-tools is the mandatory
 package manager. apk is also available opt-in on **24.10** (where opkg remains
-the default). For OpenWrt 24.x and earlier, the `.ipk` package in
-[`../openwrt-ipk/`](../openwrt-ipk/) still works.
+the default). OpenWrt 25.12 is the release OpenWrt currently supports. For
+OpenWrt 22.03 to 24.10 the `.ipk` package in
+[`../openwrt-ipk/`](../openwrt-ipk/) is still built, best-effort, since
+OpenWrt no longer supports those releases.
 
 Like the `.ipk` build, this is **SDK-free**: it cross-compiles with
 `cargo-zigbuild` and assembles the package directly — no OpenWrt SDK image. The

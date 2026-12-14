@@ -1,7 +1,11 @@
 # FIPS OpenWrt Package
 
-This directory is an OpenWrt feed package that builds and installs FIPS on any
-OpenWrt 22.03+ router via the standard `opkg` package system.
+This directory is an OpenWrt feed package that builds and installs FIPS on
+OpenWrt 22.03 to 24.10 routers via the standard `opkg` package system. OpenWrt
+25.12, the release OpenWrt currently supports, uses the `.apk` package from
+[`../openwrt-apk/`](../openwrt-apk/), which installs the same files. 22.03 to
+24.10 are best-effort: the `.ipk` is still built for them, but OpenWrt no
+longer supports them.
 
 ## Package contents
 
