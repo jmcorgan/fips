@@ -621,12 +621,6 @@ impl Node {
 
     /// Remove established sessions that have been idle too long.
     ///
-    /// A session is idle from the later of its last application data and
-    /// its last completed rekey (`SessionEntry::quiet_since`). The rekey
-    /// counts because a peer that sets up a session again while this node
-    /// still holds it is answered with a rekey, and removing that session on
-    /// the old deadline would leave the peer holding it alone.
-    ///
     /// Only targets sessions in the Established state. A session whose first
     /// handshake is still open is ended by its rekey machine, when its own
     /// attempt and every candidate it held have run out.
@@ -641,7 +635,7 @@ impl Node {
             .iter()
             .filter(|(_, entry)| {
                 entry.is_established()
-                    && now.saturating_duration_since(entry.quiet_since())
+                    && now.saturating_duration_since(entry.last_activity())
                         > Duration::from_millis(timeout_ms)
             })
             .map(|(addr, _)| *addr)

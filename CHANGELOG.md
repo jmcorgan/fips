@@ -2501,15 +2501,6 @@ with v0.5.x or earlier peers.
   Before, all of these were accepted. A transit node still reads the
   coordinates of such messages, as FRC-2501 Section 5.1 allows. FIPS senders
   already conform, so nothing on the wire changes.
-- A session that the other node sets up again while this node still holds
-  it is no longer removed as idle straight afterwards. The node took the
-  new setup as a rekey and kept the old session's idle deadline, so its
-  idle sweep could remove the session moments later without telling the
-  other node. That node's frames were then dropped until it set the
-  session up again, which with no data flowing took its own idle timeout
-  (90 s by default). A completed rekey now restarts the idle timeout on
-  both nodes. With `node.rekey.after_secs` well below
-  `node.session.idle_timeout_secs`, an idle session no longer times out.
 
 #### Identity and config
 
