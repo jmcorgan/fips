@@ -84,7 +84,7 @@ jobs:
         run: bash .github/scripts/ensure-ubuntu-archive.sh
 
       - name: Build and smoke-install in FreeBSD VM
-        uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1
         env:
           FREEBSD_PACKAGE_VERSION: ${{ needs.determine-versioning.outputs.freebsd_package_version }}
         with:
