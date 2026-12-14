@@ -37,6 +37,22 @@
 
 let
   cfg = config.services.fips;
+  useDnsDelegate = lib.versionAtLeast config.systemd.package.version "258";
+  dnsDropInText =
+    if useDnsDelegate then
+      ''
+        # Managed by services.fips.dns.enable — do not edit.
+        [Delegate]
+        DNS=[::1]:5354
+        Domains=fips
+      ''
+    else
+      ''
+        # Managed by services.fips.dns.enable — do not edit.
+        [Resolve]
+        DNS=[::1]:5354
+        Domains=~fips
+      '';
 in
 {
   options.services.fips = {
@@ -79,8 +95,13 @@ in
         default = true;
         description = ''
           Route .fips queries to the fips DNS responder on [::1]:5354
-          via systemd-resolved. Without this, .fips hostnames don't
-          resolve on the host.
+          via a systemd-resolved drop-in (/etc/systemd/dns-delegate.d/fips.dns-delegate
+          on systemd >= 258, falling back to /etc/systemd/resolved.conf.d/fips.conf
+          on older releases). Presupposes the host is running
+          systemd-resolved; the module does not force it on so an
+          operator's own resolver choice (dnsmasq, NetworkManager) is
+          left undisturbed. Without this, .fips hostnames don't resolve
+          on the host.
         '';
       };
     };
@@ -104,6 +125,11 @@ in
     # matching the Debian/AUR posture.
     users.groups.fips = { };
 
+    # .fips resolution presupposes systemd-resolved; surface a missing
+    # resolver at eval time.
+    warnings = lib.optionals (cfg.dns.enable && !config.services.resolved.enable) [
+      "services.fips.dns.enable is true but services.resolved.enable is false — .fips names will not resolve. Enable services.resolved.enable = true, or forward the .fips zone to [::1]:5354 in your own resolver and set services.fips.dns.enable = false."
+    ];
     # Root-owned writable directories for hosts file, ACL files, and
     # nftables drop-ins. fips hardcodes /etc/fips/hosts,
     # /etc/fips/peers.allow, /etc/fips/peers.deny on Linux, so these MUST
@@ -214,13 +240,28 @@ in
       };
     };
 
-    services.resolved = lib.mkIf cfg.dns.enable {
-      enable = true;
-      settings.Resolve = {
-        DNS = [ "[::1]:5354" ];
-        Domains = [ "~fips" ];
-      };
+    # Declarative systemd-resolved drop-in for the .fips zone. Mirrors the
+    # upstream fips-dns-setup script: uses systemd's dns-delegate drop-in
+    # on systemd >= 258 (scoping [::1]:5354 strictly to the .fips domain
+    # without touching global DNS=) and falls back to a resolved.conf.d
+    # drop-in on older releases. Purely additive — never forces
+    # systemd-resolved on or clobbers the operator's resolved config.
+    environment.etc."systemd/dns-delegate.d/fips.dns-delegate" =
+      lib.mkIf (cfg.dns.enable && useDnsDelegate)
+        {
+          text = dnsDropInText;
+        };
+
+    environment.etc."systemd/resolved.conf.d/fips.conf" = lib.mkIf (cfg.dns.enable && !useDnsDelegate) {
+      text = dnsDropInText;
     };
+
+    # Restart systemd-resolved automatically on switch whenever the .fips
+    # drop-in is added, updated, or removed — without a separate fips-dns
+    # oneshot unit and without bouncing resolved on every fips restart.
+    systemd.services.systemd-resolved.restartTriggers = lib.mkIf config.services.resolved.enable [
+      (if cfg.dns.enable then dnsDropInText else "fips-dns-disabled")
+    ];
 
     systemd.services.fips-gateway = lib.mkIf cfg.gateway.enable {
       description = "FIPS Outbound LAN Gateway";

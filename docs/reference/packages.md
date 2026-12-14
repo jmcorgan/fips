@@ -199,7 +199,7 @@ requires `fips.service`. Whether it is enabled differs:
 | RPM | Enabled on a first install only. An upgrade keeps your choice |
 | Linux tarball | Enabled by every run of `install.sh`, including an upgrade. Disable it again afterwards if you had turned it off |
 | Arch (AUR) | Never enabled by the package |
-| NixOS | No `fips-dns` service. `services.fips.dns.enable`, on by default, configures systemd-resolved to send `.fips` queries to `[::1]:5354` |
+| NixOS | No `fips-dns` service. `services.fips.dns.enable`, on by default, installs a systemd-resolved drop-in (`/etc/systemd/dns-delegate.d/fips.dns-delegate` on systemd ≥ 258, or `/etc/systemd/resolved.conf.d/fips.conf` on older releases) to send `.fips` queries to `[::1]:5354` without forcing `systemd-resolved` on |
 | FreeBSD | The `fips_dns` rc.d service, off until `fips_dns_enable=YES`. It configures base `local_unbound`, `unbound` or `dnsmasq`, in that order |
 | pfSense | No service. Run `/usr/local/libexec/fips/fips-dns-setup` once, by hand: it adds a block to the DNS Resolver's custom options in `config.xml`. `pkg delete` takes the block out |
 | macOS | No service. The package installs `/etc/resolver/fips`, which sends `.fips` queries to `::1` port 5354 |
