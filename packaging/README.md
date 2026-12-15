@@ -315,6 +315,11 @@ reference (`services.fips.enable`, `.package`, `.configFile`,
 
 - `fips.yaml` — default configuration (ephemeral identity, UDP/TCP/TUN/DNS)
 - `hosts` — static hostname-to-npub mappings for `.fips` DNS resolution
+- `fips.nft` — the nftables baseline for the mesh interface, installed as
+  `/etc/fips/fips.nft` by the Debian, AUR and tarball packages
+- `fips-dns-setup`, `fips-dns-teardown` — point the system resolver's
+  `.fips` queries at the daemon's DNS responder, and undo it; installed in
+  `/usr/lib/fips/` by the Debian and AUR packages and shipped in the tarball
 - `target-dir.sh` — sourced by the macOS, FreeBSD and tarball build scripts
   to find cargo's target directory; not installed by any package
 

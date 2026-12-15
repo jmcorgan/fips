@@ -4,9 +4,10 @@ Checks for the experimental native datagram API: a client process opens a flow
 to a remote pubkey over a Unix socket, receives a file descriptor, and sends and
 receives datagrams on it with no IPv6 emulation and no TUN device.
 
-Design of record: `design/native-api/v1-datagram-experiment.md` in the project
-workspace, which is a separate tree from this repository. The feature is off by
-default and Unix only.
+Design: [docs/design/fips-native-api.md](../../docs/design/fips-native-api.md);
+commands and wire format:
+[docs/reference/native-api.md](../../docs/reference/native-api.md).
+The feature is off by default and Unix only.
 
 ## Shape
 

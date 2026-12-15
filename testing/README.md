@@ -287,6 +287,133 @@ Debian leaves out. Ubuntu 24.04 blocks unprivileged user namespaces
 (`kernel.apparmor_restrict_unprivileged_userns = 1`), so there it needs
 passwordless sudo.
 
+### Test-image scoping guard (`check-image-scoping.sh`)
+
+[`check-image-scoping.sh`](check-image-scoping.sh) reads every tracked file
+under `testing/` except Markdown (the suites, compose files and helper
+scripts) and fails when one names the shared `fips-test:latest` image (tagged
+or left untagged), uses the shared `testing/docker/` directory as a build
+context, or gives an image that bakes in a run's artifact a tag not scoped to
+the run. It does not read the GitHub workflows. Local CI records it as
+`image-scoping`. A local CI run builds and hands out run-scoped
+images and build contexts (see "Per-run isolation" below); this guard stops a
+consumer of the shared names being reintroduced, which would go unnoticed on
+any host where a hand build has left them in place. Individually justified
+references are listed in the script.
+
+### Action pinning guard (`check-action-pins.sh`)
+
+[`check-action-pins.sh`](check-action-pins.sh) requires every third-party
+action in the tracked workflow and action files to be referenced by a
+40-character commit SHA with its tag in a trailing comment, recorded as
+`action-pins`. A tag can be moved to other code; a SHA cannot. Local actions
+and `docker://` references are allowed. Its header lists what it does not
+cover, such as what a pinned action itself fetches and anything a workflow
+downloads at run time.
+
+### Comment reference guard (`check-comment-refs.sh`)
+
+[`check-comment-refs.sh`](check-comment-refs.sh) requires every reference a
+source comment or committed document makes to resolve for a reader who has
+only this repository, recorded as `comment-refs`. It runs three `git grep`
+checks at HEAD: no private work-item identifier anywhere in the tree; no
+comment under `src/` citing an `*.md` path that does not exist in the tree;
+and no planning vocabulary (phase, milestone and step labels and the like)
+that names a plan a reader cannot open. Its header records the known coverage
+gaps.
+
+### Portable atomics guard (`check-portable-atomics.py`)
+
+[`check-portable-atomics.py`](check-portable-atomics.py) fails when non-test
+code under `src/` uses `std` or `core`'s `AtomicU64` or `AtomicI64`, in any
+import or path form, recorded as `portable-atomics`. The 32-bit MIPS targets
+the OpenWrt packages are meant to cover have no 64-bit atomics, and no CI leg
+builds for them, so such code uses `portable_atomic::AtomicU64` instead. Test
+files are out of scope, and `src/transport/ble/io_android.rs` is exempt by
+name because every Android target has 64-bit atomics.
+
+### Bind-mount temporary directory guard (`check-mount-tmpdir.py`)
+
+[`check-mount-tmpdir.py`](check-mount-tmpdir.py) fails when a bare `mktemp`
+result can become a `docker run` bind-mount source, recorded as
+`mount-tmpdir`. The Docker daemon resolves a mount source in the host's mount
+namespace, so under a private `/tmp` (the internal builder's CI worker sets
+systemd's `PrivateTmp=`) the container and the script work in two different
+directories without either saying so. The sanctioned way to make such a
+directory is `shared_tmpdir` in [`lib/image-build.sh`](lib/image-build.sh). A
+`mktemp -d` that is safe is marked on its line with `# mount-tmpdir: <reason>`.
+The check runs a self-test of planted cases first and exits 2 if any verdict
+is wrong.
+
+### CI resource label guard (`check-ci-labels.py`)
+
+[`check-ci-labels.py`](check-ci-labels.py) fails when a container, network or
+volume a CI script creates lacks the run label
+`com.corganlabs.fips-ci.run=<run id>`, recorded as `ci-labels`. A run's
+teardown reaps by that label alone, so a resource that carries only the
+generic `com.corganlabs.fips-ci=1` label, or no label, outlives a killed run.
+It reads the shell scripts, workflows and YAML files committed at HEAD and the
+Python files under `testing/` and `packaging/`, following labels passed
+literally, through a variable or through an array. A container that must not
+carry the labels is exempted by a trailing `# ci-labels: <reason>` comment. As
+with `check-mount-tmpdir.py`, a self-test runs first.
+
+### Log string guard (`check-log-strings.py`)
+
+[`check-log-strings.py`](check-log-strings.py) checks that every daemon log
+string a test matches on still appears under `src/`, recorded as
+`log-strings`. A test that greps for a message the daemon no longer emits
+observes nothing, and an assertion of a zero count then passes for the wrong
+reason. Strings that legitimately come from elsewhere (the Rust runtime's
+panic text, tracing's level tokens, other containers' logs) are listed in the
+script's `ALLOWED` table, each with its reason.
+
+### Trailing log call guard (`check-trailing-log.py`)
+
+[`check-trailing-log.py`](check-trailing-log.py) finds shell functions under
+`testing/` that end in a logging call (`echo`, `log`, `record` and the like)
+and whose exit status a caller tests, recorded as `trailing-log`. Such a
+function returns 0 on every path that reaches its end, so the caller's gate
+cannot fire. A function whose status is tested must end with an explicit
+`return`; a reporting helper whose status nobody tests is not flagged.
+
+### Chaos schedule guard (`check-chaos-schedule.py`)
+
+[`check-chaos-schedule.py`](check-chaos-schedule.py) fails when a chaos
+scenario's seeded draws depend on Python's string hash seed, recorded as
+`sim-schedule`. It runs the simulator's topology and fault managers from
+`chaos/sim/`, with their side-effecting methods replaced by recorders, under
+several `PYTHONHASHSEED` values, and compares every draw. Before comparing it
+shows the comparison can see a difference: a repeated seed must give the same
+hash and the same draws, and a deliberately unsorted control draw must differ
+between seeds. A method renamed in `chaos/sim/` makes it exit 2 until its
+stub list is updated. It needs PyYAML and nothing built.
+
+### Package version derivation check (`check-package-versions.sh`)
+
+[`check-package-versions.sh`](check-package-versions.sh) runs the version
+derivation steps of `package-linux.yml` and `package-openwrt.yml`, taken from
+the workflow text rather than copied, and checks the result for a release tag,
+a release-candidate tag and a branch build, recorded as `package-versions`. A
+tag such as `v0.5.3-rc1` must become `0.5.3~rc1` in the `.deb` and
+`v0.5.3~rc1` in the `.ipk`, so that dpkg and opkg sort the candidate below the
+release, and the check confirms that ordering with dpkg. It also reads the
+workflow wiring that passes the derived versions to the package builds. It
+needs dpkg and PyYAML.
+
+### Node test group guard (`check-node-test-groups.py`)
+
+[`check-node-test-groups.py`](check-node-test-groups.py) keeps the two
+one-at-a-time test groups in `.config/nextest.toml` in step with the source,
+recorded as `node-test-groups`: every test module under `src/node/tests/` that
+opens a real socket, directly or through a helper, must be in
+`node-synthetic`, and every test that takes `lock_large_network_test()` must
+be in `node-large`. It also checks that each profile's per-test
+`slow-timeout` carries `terminate-after`, and that the nextest version the
+config requires matches every pinned nextest install step in the workflows.
+[`node-test-groups/`](node-test-groups/) holds its exemption list and its
+fixture tests, run first under the same record; see its README.
+
 ### Per-run isolation and the `FIPS_CI_RUN_ID` override
 
 Every invocation derives a **run id** and scopes all of its Docker
@@ -385,3 +512,80 @@ So do not run a broad `--reap` while a bare simulation is up. Scope the
 interface sweep with `--veth-suffixes` (which is what `ci-local.sh`'s own
 teardown passes) or wait for the simulation to finish. `--project-prefix`
 does not help here: it scopes only the compose-project sweep.
+
+## Package, release and GitHub-only checks
+
+These scripts check packages, releases or GitHub-only output, so none is a
+stage of its own in local CI. The glibc floor, Debian Depends and Debian
+package revision checks still run in a default local CI run: the
+`dns-resolver` and `deb-install` suites share one package build through
+`packaging/debian/build-deb-container.sh`, and that build runs all three on
+the package it produces. Where local CI also runs a script's fixture tests,
+the entry says so.
+
+### Flaky-test reporter (`check-nextest-flaky.sh`)
+
+[`check-nextest-flaky.sh`](check-nextest-flaky.sh) reads the JUnit report of
+nextest's `ci` profile, which retries a failing test, and emits a GitHub
+warning annotation and a step-summary line for each test that failed and then
+passed on retry. It does not fail the step for a flaky test; it exits 2 when
+there is no report or the report lists no tests. GitHub CI's unit-test jobs
+run it after nextest. Nothing local runs nextest under the `ci` profile, so
+local CI runs its fixture tests,
+[`nextest-flaky/test.sh`](nextest-flaky/test.sh), recorded as
+`nextest-flaky`.
+
+### glibc floor check (`check-glibc-floor.sh`)
+
+[`check-glibc-floor.sh`](check-glibc-floor.sh) fails when a shipped binary
+needs a newer glibc than the floor in `packaging/build-floor.env` (or
+`FIPS_GLIBC_FLOOR`). It reads the version requirements the dynamic loader
+enforces, so it catches a binary that installs cleanly and then cannot start
+on an older distribution. A `.deb` argument is unpacked and each executable in
+`usr/bin` checked; anything else is checked as one ELF binary. An input it
+cannot examine exits 2, never 1.
+`packaging/debian/build-deb-container.sh` runs it on every package it builds,
+which includes the package local CI builds for its `dns-resolver` and
+`deb-install` suites, and `package-linux.yml` runs it on the release tarballs.
+Local CI also runs its fixture cases,
+[`glibc-floor/test.sh`](glibc-floor/test.sh), recorded as `glibc-floor`.
+
+### Debian Depends check (`check-deb-depends.sh`)
+
+[`check-deb-depends.sh`](check-deb-depends.sh) runs `dpkg-shlibdeps` over every
+ELF object in a `.deb` and fails when the package's declared `Depends` does not
+match: every derived entry must be shipped, and each shipped `>=` floor must
+equal the derived one. Entries nothing derives, which are written by hand in
+`Cargo.toml`, are listed rather than failed. It also compares the package's
+`Recommends` with the one `Cargo.toml` declares.
+`packaging/debian/build-deb-container.sh` runs it inside the build image, so it
+reads the same symbols files and C library cargo-deb read; local CI reaches it
+through the package build its `dns-resolver` and `deb-install` suites share.
+
+### Debian package revision check (`check-deb-revision.sh`)
+
+[`check-deb-revision.sh`](check-deb-revision.sh) checks that every binary in a
+`.deb` reports, through `--version`, the commit and dirty flag of the tree it
+was packaged from. A mismatch means the package was built from another tree or
+a stale build, usually through a cargo target directory shared between
+checkouts. `packaging/debian/build-in-container.sh` runs it after every package
+build, so local CI reaches it through the package build its `dns-resolver` and
+`deb-install` suites share.
+
+### Crate publication check (`check-crate.sh`)
+
+[`check-crate.sh`](check-crate.sh) checks that the root package would publish
+to crates.io as `fips-mesh`, without publishing: the package name, the version
+against a `v*` tag, the keyword and category metadata crates.io enforces at
+upload, a `cargo publish --dry-run --locked`, the `.crate` size limit, and the
+library's unit tests run from the unpacked `.crate`. `crate.yml` runs it on
+every push to `maint` and every `v*` tag, before its publish job. It needs
+cargo, jq and network access to crates.io.
+
+### Reproducible tarball check (`repro-tarball-gate.sh`)
+
+[`repro-tarball-gate.sh`](repro-tarball-gate.sh) builds the systemd install
+tarball for a given ref twice at the same path, in throwaway worktrees, and
+fails unless the two are byte-identical. A third build at a different path is
+compared too, as a probe that never fails the run, and any difference is
+narrowed to the files that differ. Run by hand at release time; no CI runs it.

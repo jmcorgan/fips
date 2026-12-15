@@ -50,6 +50,7 @@
 #
 # Integration suites (default coverage):
 #   static-mesh, static-chain, gateway,
+#   openwrt-scripts, tarball-install,
 #   firewall, nat-cone, nat-symmetric,
 #   nat-lan, nostr-publish-consume, stun-faults,
 #   chaos-churn-mixed-10, chaos-ethernet-mesh,

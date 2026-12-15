@@ -67,10 +67,12 @@ tun:
 
 dns:
   enabled: true
-  # bind_addr defaults to "::1" (IPv6 loopback). The shipped
-  # fips-dns-setup script configures systemd-resolved with a global
-  # /etc/systemd/resolved.conf.d/fips.conf drop-in pointing at
-  # [::1]:5354.
+  # bind_addr defaults to "::1" (IPv6 loopback). On Linux,
+  # fips-dns.service runs the shipped fips-dns-setup script, which
+  # forwards the system resolver's .fips queries to [::1]:5354 through
+  # systemd-resolved, standalone dnsmasq or NetworkManager's dnsmasq,
+  # whichever it finds first. The macOS package and FreeBSD's fips_dns
+  # service forward them to the same address.
   #
   # Set "::" to serve .fips names to other hosts on this machine's
   # networks (e.g. LAN clients behind a gateway host). Every host that

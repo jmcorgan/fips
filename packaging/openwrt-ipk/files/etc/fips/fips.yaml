@@ -61,10 +61,10 @@ tun:
 
 dns:
   enabled: true
-  # bind_addr defaults to "::1" (IPv6 loopback). The shipped
-  # fips-dns-setup script configures systemd-resolved with a global
-  # /etc/systemd/resolved.conf.d/fips.conf drop-in pointing at
-  # [::1]:5354.
+  # bind_addr defaults to "::1" (IPv6 loopback). The package's first-boot
+  # setup has dnsmasq forward .fips queries to [::1]:5354; while
+  # fips-gateway runs, its init script points that forward at the
+  # gateway's DNS port instead.
   #
   # A wildcard bind such as "::" serves hosts on the router's other
   # networks that the firewall admits to the port (the LAN zone, by

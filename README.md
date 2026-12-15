@@ -297,7 +297,8 @@ and [testing/README.md](testing/README.md).
 src/          Rust source: library + fips, fipsctl, fipstop, fips-gateway binaries
 docs/         Documentation: tutorials, how-to, reference, design
 packaging/    Debian, AUR, systemd tarball, OpenWrt ipk/apk,
-              macOS .pkg, FreeBSD .pkg, Windows ZIP
+              macOS .pkg, FreeBSD .pkg, Windows ZIP, NixOS module,
+              release signing scripts
 examples/     Deployment examples (Nostr relay, K8s sidecar, macOS WireGuard)
 testing/      Docker-based integration test harnesses + chaos simulation
 ```
