@@ -130,7 +130,7 @@ configuration and by connection attempts made by the rest of the node.
                                    adopt_established_traversal()
                                             |
                                             v
-                                      FMP IK handshake
+                                      FMP XX handshake
                                       on adopted socket
 ```
 
@@ -606,25 +606,25 @@ address, parses the `npub` into a `PeerIdentity`, skips peers it is already
 connected to or currently connecting to, and otherwise initiates a
 connection.
 
-### Handshake: Noise IK
+### Handshake: Noise XX
 
 LAN-discovered peers are dialed through the standard FMP outbound link
 path. `poll_lan_rendezvous()` dials through `initiate_connection_from()`
 (`dial_pending_lan` in `crates/fips/src/node/lifecycle/mod.rs`), which, for
 connectionless transports such as UDP, allocates a link and **starts the
-Noise IK handshake**. This is the same
-link-layer handshake used by every other FMP connection — IK at the
+Noise XX handshake**. This is the same
+link-layer handshake used by every other FMP connection — XX at the
 link layer per the FIPS architecture — not a different pattern for LAN
 peers.
 
 The mDNS advert is **unauthenticated**: anyone on the link can
 multicast a TXT claiming any `npub`. Identity is proven end-to-end by
-the Noise IK handshake against the observed endpoint. A spoofed advert
+the Noise XX handshake against the observed endpoint. A spoofed advert
 carrying another node's npub fails the handshake — the impostor does
 not hold the matching static key — and the half-open link is dropped.
 The mDNS advert is therefore a routing hint, never an identity
 assertion, exactly as a Nostr advert is treated (a successful contact
-is not trusted until FMP's Noise IK handshake completes).
+is not trusted until FMP's Noise XX handshake completes).
 
 ### Scope filtering
 
@@ -670,13 +670,13 @@ The two mechanisms are complementary and independent:
 | Signaling channel | Public Nostr relays | mDNS multicast on the local link |
 | NAT traversal | STUN + UDP hole-punch for `udp:nat` peers | None — endpoint is link-routable by construction |
 | Identity carrier | signed kind 37195 advert (authenticated at publish) | unauthenticated mDNS TXT (routing hint only) |
-| Identity proof | FMP Noise IK on the connection | FMP Noise IK on the connection |
+| Identity proof | FMP Noise XX on the connection | FMP Noise XX on the connection |
 | Default | disabled (`nostr.enabled: false`) | disabled (`lan.enabled: false`) |
 | Scope key | `app` tag (public) | `scope` TXT (link-local), falls back to `app` |
 
 Both ultimately converge on the same trust boundary: discovery only
 supplies candidate endpoints, and no peer is trusted until FMP's Noise
-IK handshake confirms the claimed identity. A node may run both at
+XX handshake confirms the claimed identity. A node may run both at
 once — for example, advertising globally over Nostr while also pairing
 instantly with same-LAN peers — with no interaction between the two
 beyond the shared scope fallback.
