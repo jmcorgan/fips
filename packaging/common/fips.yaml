@@ -1,4 +1,9 @@
 # FIPS Node Configuration
+#
+# Note: the active defaults below (node, tun, dns, transports, peers) are
+# mirrored in `defaultSettings` in packaging/nixos/default.nix for NixOS's
+# declarative `services.fips.settings` mode — keep them in sync when changing
+# active defaults here.
 
 node:
   identity:
