@@ -56,9 +56,6 @@ EOF
     # Responses are automatically de-NATed back to fc00::2 by conntrack.
     ip6tables -t nat -A POSTROUTING -o fips0 -s fc00::/64 -j MASQUERADE
 
-    # Also allow WireGuard peer to send to fd00::/8 destinations
-    # (AllowedIPs already permits fc00::2, add fd00::/8 for forwarded traffic)
-
     echo "WireGuard up: 10.99.0.1/24, fc00::1/64, port 51820 (NAT66 active)"
 fi
 

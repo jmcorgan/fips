@@ -39,6 +39,8 @@ RUN cargo build --release && \
 # is debian (glibc), so the musl dynamic loader and the exact set of shared
 # libraries strfry links against must come along.
 FROM ghcr.io/hoytech/strfry:latest AS strfry
+# The image runs as an unprivileged user; collecting the libraries needs root.
+USER root
 RUN mkdir -p /strfry-libs && \
     ldd /app/strfry | awk '$3 ~ /^\// {print $3}' | xargs -I{} cp {} /strfry-libs/ && \
     cp /lib/ld-musl-*.so.1 /strfry-libs/

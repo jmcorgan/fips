@@ -285,8 +285,10 @@ fi
 # ---------------------------------------------------------------------------
 # TCP MSS clamping on fips0
 #
-# The kernel derives MSS from the TUN MTU: 1280 - 60 = 1220. But FIPS adds
-# FIPS_IPV6_OVERHEAD (77) bytes of encapsulation that the kernel doesn't know
+# The kernel derives MSS from the TUN MTU: 1280 - 60 = 1220. FIPS adds
+# FIPS_IPV6_OVERHEAD (77) bytes of encapsulation the kernel does not see, so
+# a full 1280-byte packet needs a transport MTU of at least 1357, the UDP
+# transport's default; a narrower transport leaves a smaller effective MTU.
 # Clamp the MSS in TCP SYN packets traversing fips0 to the path MTU so that
 # segments fit within the effective MTU after FIPS encapsulation.
 # This is applied regardless of FIPS_ISOLATE mode since it's needed for
