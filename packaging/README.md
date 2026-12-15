@@ -513,8 +513,9 @@ environment.systemPackages = [ fips.packages.${system}.default ];
 ```
 
 See [`packaging/nixos/README.md`](nixos/README.md) for the full option
-reference (`services.fips.enable`, `.package`, `.configFile`,
-`.openFirewall`).
+reference (`services.fips.enable`, `.package`, `.settings`,
+`.configFile`, `.persistentIdentity`, `.identityKeyFile`,
+`.openFirewall`, `.firewall.*`, `.dns.enable`, `.gateway.enable`).
 
 ## Shared Assets
 
