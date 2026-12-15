@@ -288,3 +288,43 @@ fn a_failed_pinned_active_path_gives_way_to_another_the_pin_names() {
     let (_, from, to, why) = seen[0].clone();
     assert_eq!((from, to, why), (Some(five), q(), Switch::Mandatory));
 }
+
+/// A pair reported ended ends a pin naming it, and the link moves
+/// back to the path it had; a pin naming only the transport stays, since
+/// the transport is still up and may carry another path.
+/// Mutation: keep a pin naming a gone pair; or lift a transport-only pin.
+#[test]
+fn a_gone_pair_ends_a_pin_naming_it_and_keeps_a_pin_of_its_transport() {
+    let rtt = |_: u64, to: &PathRef| rtts(to, 1, 200);
+    let gone_q = || Input::Gone {
+        transport: t(2),
+        addr: addr(2),
+    };
+
+    let mut net = Net::new(&rtt);
+    let mut n = onto_q(195, &mut net);
+    let out = step(&mut n, 6_000, gone_q());
+    net.take(6_000, &out);
+    assert_eq!(n.b.pin(), None, "the pin of the gone pair ends");
+    assert_eq!(active(&n), Some(p()));
+
+    let mut net = Net::new(&rtt);
+    let mut n = onto_q(196, &mut net);
+    let on_transport = Input::Pin {
+        transport: t(2),
+        addr: None,
+    };
+    let out = step(&mut n, 6_000, on_transport);
+    net.take(6_000, &out);
+    let kept =
+        n.b.pin()
+            .cloned()
+            .expect("precondition: pinned to transport 2");
+    let out = step(&mut n, 6_100, gone_q());
+    net.take(6_100, &out);
+    assert_eq!(
+        n.b.pin(),
+        Some(&kept),
+        "a pin naming only the transport stays"
+    );
+}
