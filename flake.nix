@@ -119,9 +119,18 @@
           fipstop = mkApp "fipstop";
         };
 
-        # `nix flake check` builds the package (and thus validates the flake on
-        # the current system).
-        checks.fips = fips;
+        # `nix flake check` builds the package on every platform and runs the
+        # NixOS VM integration test on Linux.
+        checks = {
+          fips = fips;
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          nixos-module = import ./packaging/nixos/test.nix {
+            inherit pkgs;
+            fipsModule = self.nixosModules.default;
+            fipsPackage = fips;
+          };
+        };
 
         devShells.default = pkgs.mkShell {
           inherit buildInputs;

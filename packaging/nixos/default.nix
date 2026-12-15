@@ -646,9 +646,11 @@ in
       };
       # Package upgrades and extraRules/extraForwardRules edits reload in
       # place via ExecReload instead of running ExecStop (which deletes the
-      # table and would leave a gap).
+      # table and would leave a gap). With reloadIfChanged = true, NixOS
+      # turns restartTriggers into reloads (setting reloadTriggers alongside
+      # reloadIfChanged emits an evaluation warning).
       reloadIfChanged = true;
-      reloadTriggers = [
+      restartTriggers = [
         cfg.firewall.extraRules
         cfg.firewall.extraForwardRules
       ];
