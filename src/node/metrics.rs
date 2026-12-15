@@ -215,9 +215,8 @@ impl ForwardingMetrics {
         }
     }
 
-    /// Mirror of `ForwardingStats::record_reject_bytes`: route a typed
-    /// forwarding rejection of `bytes` payload to its packet and byte
-    /// counters.
+    /// Route a typed forwarding rejection of `bytes` payload to its packet
+    /// and byte counters.
     #[inline]
     pub fn record_reject_bytes(&self, reason: ForwardingReject, bytes: usize) {
         let bytes = bytes as u64;
@@ -315,8 +314,7 @@ pub struct LookupMetrics {
 }
 
 impl LookupMetrics {
-    /// Mirror of `DiscoveryStats::record_reject`: route a typed discovery
-    /// rejection to its counter.
+    /// Route a typed discovery rejection to its counter.
     #[inline]
     pub fn record_reject(&self, reason: DiscoveryReject) {
         match reason {
@@ -390,8 +388,7 @@ pub struct TreeMetrics {
 }
 
 impl TreeMetrics {
-    /// Mirror of `TreeStats::record_reject`: route a typed tree
-    /// rejection to its counter.
+    /// Route a typed tree rejection to its counter.
     #[inline]
     pub fn record_reject(&self, reason: TreeReject) {
         match reason {
@@ -441,8 +438,7 @@ pub struct BloomMetrics {
 }
 
 impl BloomMetrics {
-    /// Mirror of `BloomStats::record_reject`: route a typed bloom
-    /// rejection to its counter.
+    /// Route a typed bloom rejection to its counter.
     #[inline]
     pub fn record_reject(&self, reason: BloomReject) {
         match reason {
@@ -589,7 +585,7 @@ pub struct ErrorMetrics {
     /// Transit routing signals this node could neither route nor fit on the
     /// next link, dropped without a signal of their own: a node never sends a
     /// routing signal about a routing signal. Each is also counted under the
-    /// forwarding drop it met (`drop_no_route` or `drop_mtu_exceeded`).
+    /// forwarding drop it met (`drop_no_route_*` or `drop_mtu_exceeded_*`).
     pub signal_undeliverable: Counter,
 }
 

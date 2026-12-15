@@ -50,8 +50,8 @@
 //!
 //! ### Cadence contract (driver responsibility)
 //!
-//! Behavior-neutrality across the tick depends on the driver populating only the
-//! input relevant to each cadence slot: the config-peer floor
+//! Each cadence slot behaves correctly only if the driver populates just the
+//! input relevant to it: the config-peer floor
 //! runs only when `policy.auto_connect_peers` is non-empty (the startup
 //! peer-connect seam); the overlay/opportunistic layers run only
 //! when their pools are populated. The driver also excludes the node's own
@@ -139,9 +139,8 @@ pub(crate) struct Budget {
     pub per_peer_cap: usize,
 }
 
-/// What the reconciler observes of today's dataplane maps (it never owns them).
-/// Peer/leg identity is anonymous-capable so the XX first-contact path stays
-/// neutral.
+/// What the reconciler observes of the dataplane maps (it never owns them).
+/// A leg's identity may be absent: an XX first-contact leg has none yet.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Observed {
     /// `self.peers.len()`.
@@ -529,7 +528,7 @@ impl PeeringReconciler {
             return;
         }
 
-        // Drop expired entries (retry.rs:204–220).
+        // Drop expired entries (`RetryState::expires_at_ms`).
         let expired: Vec<NodeAddr> = self
             .retry_pending
             .iter()
@@ -547,13 +546,13 @@ impl PeeringReconciler {
             return;
         }
 
-        // At capacity → no growth (retry.rs:225).
+        // At capacity → no growth (`Budget::admission_ok`).
         if !budget.admission_ok {
             return;
         }
 
         // Due entries, in HashMap iteration order (do not sort — preserves
-        // today's order), capped at retry_per_tick (retry.rs:236–252).
+        // today's order), capped at `Budget::retry_per_tick`.
         let due: Vec<NodeAddr> = self
             .retry_pending
             .iter()
@@ -562,7 +561,7 @@ impl PeeringReconciler {
             .collect();
 
         for addr in due.into_iter().take(budget.retry_per_tick) {
-            // Peer may have connected inbound while we waited (retry.rs:254).
+            // Peer may have connected inbound while we waited (`Observed::connected`).
             if observed.connected.contains(&addr) {
                 self.retry_pending.remove(&addr);
                 continue;
@@ -575,7 +574,8 @@ impl PeeringReconciler {
             };
             let candidate = Candidate::for_peer_dial(identity, &state.peer_config);
             actions.push(PeeringAction::Connect(candidate));
-            // Suppress re-fire until the handshake window closes (retry.rs:298).
+            // Suppress re-fire until the handshake window closes
+            // (`Policy::handshake_timeout_ms`).
             if let Some(state) = self.retry_pending.get_mut(&addr) {
                 state.retry_after_ms = now + policy.handshake_timeout_ms;
             }

@@ -101,8 +101,9 @@ def derive_full(mesh_name, node_name):
     """As `derive`, plus the NodeAddr the daemon will compute for this key.
 
     NodeAddr is the first 16 bytes of SHA-256 over the serialized x-only
-    public key (`src/identity/node_addr.rs:36-43`), and the mesh elects the
-    numerically smallest one as root (`src/tree/state.rs:363-390`). Callers
+    public key (`NodeAddr::from_pubkey` in `src/identity/node_addr.rs`), and
+    the mesh elects the numerically smallest one as root
+    (`TreeState::evaluate_parent` in `src/proto/stp/state.rs`). Callers
     that need the tree's root to be predictable derive it from here rather
     than assuming it follows the node numbering.
     """

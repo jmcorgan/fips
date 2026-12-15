@@ -8,9 +8,8 @@
 //! timeout/teardown, msg1 resend, rekey cutover/drain/trigger, rekey-msg1
 //! resend) plus the inbound-msg1 classification decision
 //! ([`Fmp::establish_inbound`]). Handshake message bytes are opaque blobs
-//! throughout — the Noise wire construction and `promote_connection` effects,
-//! the outbound `handle_msg2` classification, and the born-on-next
-//! `handle_msg3` leaf stay in `node/`.
+//! throughout — the Noise wire construction and `promote_connection` effects
+//! and the outbound `handle_msg2` classification stay in `node/`.
 //!
 //! - `core.rs` — the [`LifecycleView`] read-seam trait, the [`ConnAction`]
 //!   effect vocabulary, the snapshot types, the pure `poll_*` decisions, and

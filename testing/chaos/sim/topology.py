@@ -210,7 +210,8 @@ def generate_topology(
     # Create nodes with IPs and keys.
     #
     # The mesh roots itself at the numerically smallest NodeAddr
-    # (`src/tree/state.rs:363-390`), which is a hash of the node's public key
+    # (`TreeState::evaluate_parent` in `src/proto/stp/state.rs`), which is a
+    # hash of the node's public key
     # and so bears no relation to the node numbering. Every scenario diagram in
     # this tree draws n01 at the top, and before this ordering was applied the
     # root landed on an arbitrary node in most scenarios — which is why the

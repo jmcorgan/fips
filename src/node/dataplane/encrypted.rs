@@ -93,7 +93,7 @@ impl Node {
         // diverge, every subsequent frame fails AEAD on the far side, the
         // receiver starves, and the link is declared dead at the heartbeat
         // timeout (routing failure, green crypto). This mirrors the FSP fix
-        // (node/session.rs / node/handlers/session.rs): the authenticated
+        // (node/session/mod.rs / node/handlers/session.rs): the authenticated
         // decrypt, not the header bit, is the cutover signal. Trial-decrypt
         // the frame against `pending` first; only promote if it
         // authenticates. On success the same frame is delivered via

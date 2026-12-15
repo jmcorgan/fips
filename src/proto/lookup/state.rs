@@ -89,7 +89,7 @@ impl RecentRequest {
 /// How many outstanding `request_id`s one pending lookup remembers.
 ///
 /// Bounds the per-target correlator at eight u64s. The retry ladder
-/// (`node.discovery.attempt_timeouts_secs`) is operator configuration and can
+/// (`node.lookup.attempt_timeouts_secs`) is operator configuration and can
 /// be longer than this, so the recorder evicts the oldest id rather than
 /// refusing the newest: dropping the newest would discard the id most likely
 /// to be answered and fail a healthy lookup. Raising this costs eight bytes

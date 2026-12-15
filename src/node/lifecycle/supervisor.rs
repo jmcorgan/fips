@@ -5,48 +5,24 @@
 //! and tear down and in what order; the async driver in [`super`]
 //! (`start()`/`stop()`) performs the actual I/O each [`Action`] names and reports
 //! results back as [`Event`]s. The core reads no clock, performs no I/O, and
-//! holds no runtime handles — time enters only as inputs (a future `Tick`/
-//! `DrainDeadlineElapsed`, added with the `Draining` phase) — so it is
+//! holds no runtime handles — time enters only as inputs (the
+//! `DrainDeadlineElapsed` event) — so it is
 //! unit-testable with synthetic sequences and survives a later thread-boundary
 //! move (cores are sans-IO).
 //!
-//! ## Scope: the behavior-neutral rewrite
+//! ## Start-up and teardown
 //!
-//! This module is strictly
-//! behavior-preserving. The machine mirrors today's `start()`/`stop()` exactly:
+//! Every configured child is spawned in a fixed order. Teardown stops the
+//! children that came up, also in a fixed order (transports by ascending id),
+//! and does **not** stop the encrypt/decrypt worker pools (they are spawned in
+//! `start()` but never torn down in `stop()`). The machine authors only the
+//! `SpawnChild`/`StopChild` *ordering*; the driver writes the published
+//! `NodeState` for the non-forking transitions (`Starting`/`Draining`/
+//! `Stopping`/`Stopped`) directly.
 //!
-//! - every configured child is spawned in the current order, and optional
-//!   failures are warn/debug-and-continue (there is no `Degraded` yet — a
-//!   failed child simply drains from `pending` and start still reaches
-//!   `Running`, as today an even-zero-transport node does);
-//! - teardown runs in today's order and, faithfully, does **not** stop the
-//!   encrypt/decrypt worker pools (they are spawned in `start()` but never torn
-//!   down in `stop()`);
-//! - the machine authors only the `SpawnChild`/`StopChild` *ordering*, and the
-//!   driver keeps its `self.state` writes at their current positions. The
-//!   behavior-neutral relocation left the published `NodeState` transitions
-//!   byte-for-byte unchanged; the bounded-drain phase below adds exactly one new
-//!   published transition (`Draining`), written directly like the others.
+//! ## Health: `Running{Full|Degraded}` and `Failed`
 //!
-//! ## Scope: the bounded `Draining` phase (this commit)
-//!
-//! This commit adds the operator-visible bounded-drain additions and nothing
-//! else: the [`SupState::Draining`] state, the [`Event::Drain`] /
-//! [`Event::DrainDeadlineElapsed`] events, the drain [`Action`]s
-//! ([`Action::BroadcastDisconnect`], [`Action::SetTimer`],
-//! [`Action::SetPeeringDesired`], [`Action::SuspendReplenish`]), and the new
-//! published [`NodeState::Draining`](crate::node::NodeState::Draining) —
-//! written directly by the driver at drain entry, exactly like the other
-//! `self.state` transitions this module uses. The existing immediate `Stop`
-//! path is untouched. `Draining` and `Stop` share a single teardown-plan author
-//! (`begin_stopping`), so the teardown ordering is defined once.
-//!
-//! ## Scope: the `Running{Full|Degraded}` + `Failed` health split (this commit)
-//!
-//! This module implements the operator-visible start-completion health policy
-//! and, with it, the FSM-owned [`Action::PublishState`]:
-//!
-//! - [`SupState::Running`] now carries a [`Health`] (`Full` or `Degraded`), and
+//! - [`SupState::Running`] carries a [`Health`] (`Full` or `Degraded`), and
 //!   [`SupState::Failed`] is the fatal path. When `Starting.pending` empties (or
 //!   the degenerate no-children path), the machine resolves health once
 //!   ([`SupervisorFsm::resolve_start_health`]): **zero transports up → `Failed`**
@@ -56,17 +32,23 @@
 //!   lacking it); worker-pool failures are `Degraded` at most, never `Failed`.
 //! - the health outcome is a fork that a single direct `self.state` write cannot
 //!   express, so the machine emits [`Action::PublishState`] carrying the resolved
-//!   [`NodeState`]; the driver writes it. The non-forking transitions
-//!   (`Starting`/`Draining`/`Stopping`/`Stopped`) keep their direct `self.state`
-//!   writes — only the start-completion health outcome routes through
-//!   `PublishState`, to minimize churn.
-//! - the degenerate no-children path now resolves to `Failed` (zero transports),
-//!   **not** the old immediate-`Running`.
+//!   [`NodeState`]; the driver writes it.
+//! - the degenerate no-children path resolves to `Failed` (zero transports).
+//! - a child that exits on its own while `Running` (`Event::ChildExited`) is
+//!   classified the same way: the last transport out → `Failed`, an optional
+//!   child out → `Degraded`. At runtime `Failed` is a published signal only:
+//!   the driver keeps serving, and nothing is restarted.
 //!
-//! Runtime child-liveness monitoring (a `ChildExited` event re-routing health
-//! when a task/thread dies at runtime) is **deferred**: start-completion health
-//! resolution is start-framed, and liveness monitoring is a substantial unbuilt
-//! mechanism. This commit is start-time health only.
+//! ## The bounded `Draining` phase
+//!
+//! [`Event::Drain`] moves a running node to [`SupState::Draining`] and emits the
+//! drain [`Action`]s ([`Action::BroadcastDisconnect`], [`Action::SetTimer`],
+//! [`Action::SetPeeringDesired`], [`Action::SuspendReplenish`]);
+//! [`Event::DrainDeadlineElapsed`] then starts teardown. The driver writes
+//! [`NodeState::Draining`] directly at drain
+//! entry. The immediate `Stop` path skips the drain. `Draining` and `Stop`
+//! share a single teardown-plan author (`begin_stopping`), so the teardown
+//! ordering is defined once.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -104,9 +86,8 @@ pub(crate) enum Child {
 /// An input to the supervisor. Results of executing [`Action`]s are fed back as
 /// `SubstrateUp` / `SubstrateFailed` / `ChildStopped`.
 ///
-/// `Tick` is **deferred** (the per-tick reconciler backstop lands
-/// with the cadence work). `ChildExited` is present: it feeds runtime
-/// child-liveness monitoring, routing health the same way a start failure does.
+/// `ChildExited` feeds runtime child-liveness monitoring, routing health the
+/// same way a start failure does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
     /// Begin bring-up. `transports` are the ids the driver has already created
@@ -134,16 +115,15 @@ pub(crate) enum Event {
         /// The child that started successfully.
         child: Child,
     },
-    /// A child the driver was asked to spawn failed to start. In the
-    /// behavior-neutral rewrite this is warn/debug-and-continue: the child
-    /// drains from `pending` and never joins the up-set (matching today), and
-    /// start still proceeds to `Running`.
+    /// A child the driver was asked to spawn failed to start. The child
+    /// drains from `pending`, never joins the up-set, and counts toward the
+    /// health resolved when `pending` empties.
     SubstrateFailed {
         /// The child that failed to start.
         child: Child,
     },
     /// Begin an immediate teardown (no drain). Valid from `Running`. This is
-    /// the path `node.stop()` uses; unchanged from the behavior-neutral rewrite.
+    /// the path `node.stop()` uses.
     Stop,
     /// Begin a bounded graceful drain. Valid from `Running`. Emits the drain
     /// entry actions (broadcast Disconnect, arm the deadline timer, gate the
@@ -312,7 +292,7 @@ pub(crate) enum SupState {
 ///
 /// Construct with [`SupervisorFsm::new`], feed [`Event`]s via [`SupervisorFsm::step`],
 /// and execute the returned [`Action`]s. See the module docs for the
-/// behavior-neutral scope.
+/// start-up, health and drain rules.
 #[derive(Clone, Debug)]
 pub(crate) struct SupervisorFsm {
     state: SupState,
@@ -446,8 +426,7 @@ impl SupervisorFsm {
         self.failed.clear();
 
         // A node with no children at all resolves health immediately. Zero
-        // transports up → `Failed` (this is the behavioral
-        // change from the old immediate-`Running`).
+        // transports up → `Failed`.
         if order.is_empty() {
             return vec![Action::PublishState(self.resolve_start_health())];
         }
@@ -621,13 +600,13 @@ impl SupervisorFsm {
         vec![Action::PublishState(self.classify_health())]
     }
 
-    /// Teardown order over the up-set, mirroring today's `stop()`:
+    /// Teardown order over the up-set:
     /// dns → nostr → mdns → transports (ascending id) → tun.
     ///
-    /// The encrypt/decrypt worker pools are deliberately excluded: today's
-    /// `stop()` spawns them in `start()` but never tears them down. Transports
-    /// are ordered by ascending id for determinism (today's `stop()` iterates
-    /// them in nondeterministic `HashMap` order, so this is neutral).
+    /// The encrypt/decrypt worker pools are deliberately excluded: the driver
+    /// spawns them in `start()` but never tears them down in `stop()`.
+    /// Transports are ordered by ascending id so the order is deterministic
+    /// (iterating the driver's `HashMap` of transports would not be).
     fn teardown_order(&self) -> Vec<Child> {
         let mut order = Vec::new();
         if self.up.contains(&Child::Dns) {

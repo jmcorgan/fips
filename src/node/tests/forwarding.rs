@@ -773,7 +773,7 @@ async fn test_forwarding_hop_limit_prevents_infinite_loops() {
 /// TTL-shaped predicates in `node::dataplane::forwarding` driving the
 /// authoritative rule in `Router::route`, across real links.
 ///
-/// The decision is split across those two files on this branch, and the
+/// The decision is split across those two files, and the
 /// core-level tests exercise only one side of that seam. This is the coverage
 /// that runs both together over a hop.
 ///

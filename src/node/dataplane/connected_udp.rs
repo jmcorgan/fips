@@ -9,8 +9,8 @@
 //!   handshake-completion code path.
 //! - **Idempotent:** if `peer.connected_udp()` is already `Some`,
 //!   skip. Replaces stale sockets lazily by clearing them on
-//!   address change / rekey from elsewhere (see
-//!   `deregister_session_index` and the rekey handler).
+//!   address change from elsewhere (see
+//!   `clear_connected_udp_for_peer`).
 //!
 //! Implementation note: only the **listen socket → wildcard** demux
 //! path delivers the very first packets of a session (handshakes).
@@ -202,11 +202,12 @@ impl Node {
     }
 
     /// Clear the per-peer connected UDP socket + drain for a peer.
-    /// Called on peer disconnect / removal. The drain thread exits
+    /// Called when a peer's address changes (the address-change paths
+    /// in `dataplane/encrypted.rs`). The drain thread exits
     /// via self-pipe; the kernel fd closes when the last `Arc`
     /// drops.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[allow(dead_code)] // wired by session-deregister + rekey teardown follow-up
+    #[allow(dead_code)] // called from the address-change paths in dataplane/encrypted.rs
     pub(in crate::node) fn clear_connected_udp_for_peer(&mut self, node_addr: &NodeAddr) {
         if let Some(peer) = self.peers.get_mut(node_addr)
             && peer.connected_udp().is_some()
@@ -216,10 +217,9 @@ impl Node {
         }
     }
 
-    /// No-op shim for non-Linux builds so the rx_loop tick site can
-    /// call us unconditionally.
+    /// No-op stand-in on targets other than Linux and macOS.
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    #[allow(dead_code)] // wired by session-deregister + rekey teardown follow-up
+    #[allow(dead_code)] // its callers are compiled only on Linux and macOS
     pub(in crate::node) fn clear_connected_udp_for_peer(&mut self, _node_addr: &NodeAddr) {}
 }
 

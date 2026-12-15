@@ -115,7 +115,7 @@ fn initiate_picks_only_tree_peers_and_never_falls_back() {
 fn initiate_returns_empty_when_only_non_tree_peers_reach() {
     // A tree peer exists but cannot reach the target; only cross-links reach.
     // plan_forward would fall back to the cross-links here; plan_initiate does
-    // NOT — the tree-only origination gap preserved for behavior-neutrality.
+    // NOT — the known tree-only origination gap (see `plan_initiate`).
     let tree_no_reach = make_node_addr(5);
     let non_tree_a = make_node_addr(3);
     let non_tree_b = make_node_addr(4);

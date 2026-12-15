@@ -382,7 +382,7 @@ impl Node {
     /// applies the thresholds without reading a clock (see [`PeerSnapshot`]).
     ///
     /// Lives here, beside the drain/dampening constants and the FSP analog, so
-    /// the forward-merge onto `next` reconciles rekey timing in one place.
+    /// the rekey timing is kept in one place.
     pub(in crate::node) fn rekey_peer_snapshots(&self) -> Vec<PeerSnapshot> {
         self.peers
             .iter()

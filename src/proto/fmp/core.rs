@@ -13,9 +13,8 @@
 //! effects stay shell-side; handshake message bytes are carried as opaque blobs
 //! only. The **inbound classification** decision, however, is modelled here:
 //! [`Fmp::establish_inbound`] maps an [`EstablishSnapshot`] + [`WireOutcome`]
-//! onto an [`InboundDecision`] the shell dispatches (E3). The outbound
-//! (`handle_msg2`) classification and the born-on-next `handle_msg3` leaf remain
-//! shell-side.
+//! onto an [`InboundDecision`] the shell dispatches. The outbound
+//! (`handle_msg2`) classification remains shell-side.
 
 use super::state::Fmp;
 use crate::transport::{LinkId, TransportAddr, TransportId};

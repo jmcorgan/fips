@@ -498,7 +498,7 @@ impl ActivePeer {
     /// drop (any in-flight worker jobs holding the old `Arc` stay
     /// valid until they complete).
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[allow(dead_code)] // called from session-deregister + rekey follow-up
+    #[allow(dead_code)] // called by `Node::clear_connected_udp_for_peer`
     pub(crate) fn clear_connected_udp(&mut self) {
         self.send.peer_recv_drain = None;
         self.send.connected_udp = None;

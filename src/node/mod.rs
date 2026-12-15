@@ -580,7 +580,7 @@ pub struct Node {
     /// `HandshakeRetransmit`/`HandshakeTimeout` kinds are driven by
     /// `drive_peer_timers` (the retransmit fires on the stored deadline; the
     /// timeout reap keys on the timer's presence, with the threshold read from
-    /// config); the rekey/liveness kinds are still SHADOWS of their
+    /// config); nothing reads the rekey/liveness kinds, which keep their
     /// own shell drivers, and the machine's `on_timeout` handlers stay dormant
     /// (`PeerEvent::Timeout` is never dispatched in production).
     peer_timers: HashMap<LinkId, HashMap<TimerKind, u64>>,
@@ -654,11 +654,12 @@ pub struct Node {
     next_transport_id: u32,
 
     // === Node Statistics ===
-    /// Routing, forwarding, discovery, and error signal counters.
+    /// Session, handshake, MMP and transport counters; the other families
+    /// live on `metrics`.
     stats: stats::NodeStats,
 
-    /// Lock-free atomic metric counters. Shadows `stats` during the
-    /// counter migration; bumped alongside it with a parity check.
+    /// Lock-free atomic counters for the forwarding, lookup, tree, bloom,
+    /// congestion, error and native families; the rest stay on `stats`.
     metrics: std::sync::Arc<metrics::MetricsRegistry>,
 
     /// Time-series history of node-level metrics (1s/1m rings).
@@ -3578,7 +3579,7 @@ impl Node {
     /// `CoordCache::insert_verified` directly and says so.
     ///
     /// **Foreign root: refused.** A coordinate under a root other than ours
-    /// cannot be reached by greedy tree routing: `StpState::find_next_hop`
+    /// cannot be reached by greedy tree routing: `TreeState::find_next_hop`
     /// returns `None` outright on a root mismatch. The bloom step would select
     /// only a peer advertising coordinates under that root, which a planted
     /// hint cannot make useful. Caching one costs something real: the entry's
@@ -3688,8 +3689,8 @@ impl Node {
             return self.peers.get(&next_hop);
         }
 
-        // 4. Greedy tree routing fallback. No peers are excluded from transit
-        //    on this branch; the non-full/leaf skip is a next-only refinement.
+        // 4. Greedy tree routing fallback. No peers are currently excluded
+        //    from transit, so the skip set is empty.
         let next_hop_id = self
             .tree_state
             .find_next_hop(&dest_coords, &BTreeSet::new())?;

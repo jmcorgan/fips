@@ -13,7 +13,7 @@ use crate::proto::routing::RouteClass;
 const T0: u64 = 1_000_000;
 
 fn budgets() -> Budgets {
-    // The default ladder [1,2,4,8] at a 1s tick.
+    // The [1,2,4,8] ladder (the default before 0.5.4) at a 1s tick.
     Budgets::derive(1_000, &[1, 2, 4, 8])
 }
 

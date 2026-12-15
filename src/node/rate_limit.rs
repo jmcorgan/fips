@@ -910,8 +910,8 @@ mod tests {
 //
 // Homed here rather than in `proto::lookup::limits` because it is an
 // `Instant`-based shell limiter, and the `proto` tree is `alloc`-based and
-// clockless. On `maint` it lived in `src/node/discovery_rate_limit.rs`, which
-// `master` dissolved into `proto/lookup/limits.rs`.
+// clockless. It previously lived in `src/node/discovery_rate_limit.rs`, whose
+// other limiters moved to `proto/lookup/limits.rs`.
 // ============================================================================
 
 /// Signatures one link peer may buy in a burst before the refill paces it.
@@ -919,7 +919,7 @@ mod tests {
 /// Sized for the case that actually produces a burst: a topology change
 /// invalidates correspondents' cached coordinates for this node and they all
 /// look this node up at once, through whichever few link peers lead here,
-/// each retrying on the `node.discovery.attempt_timeouts_secs` ladder. Lowering this makes a
+/// each retrying on the `node.lookup.attempt_timeouts_secs` ladder. Lowering this makes a
 /// genuinely popular node intermittently unresolvable, which is the same
 /// symptom as the flood it defends against; raising it raises the worst-case
 /// signing burst one neighbour can force.

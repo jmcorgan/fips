@@ -179,10 +179,9 @@ pub(crate) fn plan_transit_forward(
 /// Pure — no I/O, metrics, or logs; the shell generates and signs the request.
 ///
 /// NOTE: unlike [`plan_forward`], this does NOT fall back to non-tree
-/// (cross-link) bloom-matching peers. That asymmetry is preserved verbatim from
-/// the pre-sans-IO `initiate_lookup` to keep this extraction behavior-neutral;
-/// it is a known origination gap whose fix adds the fallback branch as a
-/// separate, behavior-changing change.
+/// (cross-link) bloom-matching peers. That asymmetry is a known origination
+/// gap: a lookup this node originates goes only to tree peers. Closing it
+/// means adding the fallback branch here, which changes behavior.
 pub(crate) fn plan_initiate(request: &LookupRequest, rv: &impl RoutingView) -> Vec<LookupAction> {
     let targets: Vec<NodeAddr> = rv
         .peers_reaching(&request.target)

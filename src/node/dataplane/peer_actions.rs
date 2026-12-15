@@ -28,8 +28,8 @@
 //! The timer arms (`SetTimer`/`CancelTimer`) populate/clear the per-peer timer
 //! store (`peer_timers`). The `HandshakeRetransmit` and `HandshakeTimeout`
 //! deadlines are read and fired by `drive_peer_timers` (the handshake resend +
-//! reap home). The rekey/liveness kinds are still SHADOW — driven by their own
-//! shell drivers — so populating them stays behavior-neutral.
+//! reap home). Nothing reads the rekey/liveness kinds, which their own shell
+//! drivers still run, so storing them has no effect.
 
 use crate::PeerIdentity;
 use crate::identity::NodeAddr;
@@ -232,7 +232,8 @@ impl Node {
                 }
                 PeerAction::SendRekey { .. } => {
                     // Rekey msg2 framing (`build_msg2(our_new_index, …)`,
-                    // `handshake.rs:365`) + send. Rekey fold is not yet wired.
+                    // as `handle_msg1` does for a rekey) + send. Rekey fold is not
+                    // yet wired.
                 }
                 PeerAction::SendLinkMessage { .. } => {
                     // Encrypt + send a link-control frame (heartbeat / filter
@@ -388,10 +389,8 @@ impl Node {
                                 // pre-refactor outbound warn! ("Failed to promote
                                 // connection").
                                 //
-                                // The outbound machine was persisted at dial; it is
-                                // additive state that did not exist pre-refactor, so
-                                // removing it on promote failure is neutral vs old and
-                                // prevents a leak.
+                                // The outbound machine was persisted at dial;
+                                // removing it on promote failure prevents a leak.
                                 warn!(
                                     target: "fips::node::handlers::handshake",
                                     link_id = %promote_link,
@@ -519,9 +518,8 @@ impl Node {
                     }
                 }
                 PeerAction::InvalidateSendState => {
-                    // The FULL teardown. `remove_active_peer`
-                    // (`dispatch.rs:107`) frees the four index slots
-                    // (current/rekey/pending/previous), drops `peers_by_index`,
+                    // The FULL teardown. `remove_active_peer` frees the four
+                    // index slots (current/rekey/pending/previous), drops `peers_by_index`,
                     // unregisters the decrypt worker, removes the FSP `sessions`
                     // entry and `pending_tun_packets`. The machine emits NO
                     // `FreeIndex` for those slots, so there is no double-free.
@@ -559,9 +557,9 @@ impl Node {
                 PeerAction::SetTimer { kind, at_ms } => {
                     // Populate the per-peer timer store (overwrite = reschedule).
                     // The `HandshakeRetransmit` and `HandshakeTimeout` deadlines
-                    // are read + fired by `drive_peer_timers`. Rekey/liveness kinds
-                    // are still SHADOW here — they keep their own shell drivers —
-                    // so populating them stays behavior-neutral.
+                    // are read + fired by `drive_peer_timers`. Nothing reads the
+                    // rekey/liveness kinds, which keep their own shell drivers, so
+                    // storing them has no effect.
                     self.peer_timers
                         .entry(link)
                         .or_default()

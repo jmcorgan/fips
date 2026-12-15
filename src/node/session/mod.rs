@@ -1762,7 +1762,7 @@ mod overlapping_epoch_tests {
     }
 
     // The retention ceiling the drain cap added. The five rekey-policy
-    // characterization tests that sat here on `maint` are not carried: they
+    // characterization tests that sat here earlier are not carried: they
     // pinned `check_session_rekey`'s boundaries before the `Fsp::poll_rekey`
     // hoist, and the hoisted predicate has its own tests in
     // `src/proto/fsp/tests/core.rs`.

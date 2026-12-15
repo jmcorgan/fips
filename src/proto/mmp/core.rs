@@ -53,18 +53,15 @@ pub(crate) struct PeerLivenessSnapshot {
 /// `rr_due` are the pre-evaluated `should_send_report` gates on the peer's
 /// `proto/mmp/` sender/receiver primitives, and `log_due` is the pre-evaluated
 /// `should_log` gate. `send_sr`/`send_rr` are the profile provide/want flags:
-/// on the master (IK) line there is no profile negotiation, so the shell sets
-/// them to the behavior-neutral constant `true` (ANDing a runtime `true` is a
-/// no-op); the forward-merge to `-next` wires them to `peer.send_sr()`/
-/// `peer.send_rr()` (plan §7.3 spot c).
+/// the IK handshake has no profile negotiation, so the shell sets them to the
+/// constant `true` (ANDing a runtime `true` is a no-op).
 pub(crate) struct LinkReportSnapshot {
     /// The peer's node address (report target).
     pub peer: NodeAddr,
     /// The peer's MMP reporting mode (gates which reports are eligible).
     pub mode: MmpMode,
-    /// The peer's profile provides/wants a SenderReport. Constant `true` on the
-    /// master line (no profile negotiation); the forward-merge wires this to the
-    /// profile predicate.
+    /// The peer's profile provides/wants a SenderReport. Constant `true`, since
+    /// the IK handshake has no profile negotiation.
     pub send_sr: bool,
     /// The peer's profile provides/wants a ReceiverReport. See `send_sr`.
     pub send_rr: bool,
@@ -85,8 +82,7 @@ pub(crate) struct LinkReportSnapshot {
 /// `proto/mmp/` sender/receiver primitives, `mtu_due` is the pre-evaluated
 /// `path_mtu.should_send_notification` gate, and `log_due` is the pre-evaluated
 /// `should_log` gate. Unlike the link path there is **no** `send_sr`/`send_rr`
-/// profile flag — the session handler has never gated on a profile, so no
-/// forward-merge fold applies here.
+/// profile flag: the session handler does not gate on a profile.
 pub(crate) struct SessionReportSnapshot {
     /// The session peer's node address (report target).
     pub dest: NodeAddr,
@@ -255,11 +251,10 @@ impl Mmp {
     pub(crate) fn plan_link_reports(&self, peers: &[LinkReportSnapshot]) -> Vec<MmpAction> {
         let mut actions = Vec::new();
         // Logs first: the operator log reads `cumulative_packets_sent`, which the
-        // report sends advance (send_encrypted_link_message -> sender.record_sent).
-        // The pre-refactor handler logged during its collect pass, before any
-        // send, so the logged tx_pkts excludes this tick's reports. Emitting the
-        // log markers ahead of the sends preserves that (build_report touches no
-        // log-read field, so ordering the logs before the builds is neutral).
+        // report sends advance (send_encrypted_link_message -> sender.record_sent),
+        // so the logged tx_pkts excludes this tick's reports. build_report
+        // touches no log-read field, so ordering the logs before the builds
+        // changes nothing else.
         for snap in peers {
             if snap.log_due {
                 actions.push(MmpAction::LogLink { peer: snap.peer });

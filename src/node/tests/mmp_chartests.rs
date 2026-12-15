@@ -1,9 +1,9 @@
 //! Characterization tests for the three under-tested MMP tick handlers.
 //!
 //! These lock in the *current* observable behavior of the MMP fan-out and
-//! first-RTT paths so a later behavior-neutral sans-IO extraction has an
-//! equality oracle. The `check_link_heartbeats` handler already has a good
-//! oracle (`heartbeat.rs` + `tcp.rs`) and is not re-covered here; this file
+//! first-RTT paths so any refactor of them has an equality oracle. The
+//! `check_link_heartbeats` handler already has a good oracle
+//! (`heartbeat.rs` + `tcp.rs`) and is not re-covered here; this file
 //! targets the three paths with no direct handler tests:
 //!
 //!   * `check_mmp_reports`         — link-layer mode/flag fan-out gating
