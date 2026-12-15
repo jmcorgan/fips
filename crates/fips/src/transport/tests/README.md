@@ -10,7 +10,7 @@ private items.
 - `conformance/`: declared as
   `#[cfg(test)] #[path = "tests/conformance/mod.rs"] mod conformance;`.
   The lifecycle rules every connection-oriented transport keeps, written
-  once and run against TCP, Tor, Nym and BLE, with a listing that fails the
+  once and run against TCP, Tor, Nym, BLE and USB, with a listing that fails the
   build when a transport kind has no entry. Its README states the rules.
 - `error.rs`: declared as `mod error_tests`, because `mod.rs` already has
   an inline `tests` module. It covers the unreachable class of

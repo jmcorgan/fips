@@ -1209,6 +1209,13 @@ const INPUTS: &[(&str, &str, bool, &str)] = &[
          below the link layer",
     ),
     (
+        "transport/usb/mod.rs",
+        "agreed_version",
+        false,
+        "the USB hello's version rule, the lower of two version bytes, below \
+         the link layer: it orders versions, not node addresses",
+    ),
+    (
         "nostr/machine/traversal/election.rs",
         "suppress_responder_for_own_initiator",
         false,

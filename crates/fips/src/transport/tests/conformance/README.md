@@ -37,7 +37,7 @@ makes visible to the crate: it never touches a pool directly.
   starting `precondition:`, as `testing/known-defect-lane.sh` requires.
 - `kinds.rs`: the listing, and the test that checks it against one handle
   of every kind.
-- `tcp.rs`, `tor.rs`, `nym.rs`, `ble.rs`: each kind's instances. An instance
+- `tcp.rs`, `tor.rs`, `nym.rs`, `ble.rs`, `usb.rs`: each kind's instances. An instance
   is a test that sets the connection up and hands it to the rule. Tor runs
   over a mock SOCKS5 proxy and a directory-mode onion listener bound on
   loopback; Nym over the mock proxy; BLE over `MockBleIo`, with no key
@@ -46,6 +46,11 @@ makes visible to the crate: it never touches a pool directly.
   transport's `close_unproven` once a second on tokio's paused clock, as
   the node's timeout tick does, and say whether the node holds the
   channel. The node-level twins are in `crates/fips/src/node/tests/ble_lifecycle.rs`.
+  USB runs over in-memory `UsbLink::pair` links, the far end's hello
+  played by hand, and rule 1's close half also over descriptor links at
+  each end of a socket pair on Linux and Android. Rule 2 is exempt: a link
+  is pooled only once the far end's hello arrives, and one that sends no
+  hello is dropped unpooled at `HELLO_TIMEOUT`.
 
 ## The listing
 
