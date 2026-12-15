@@ -338,6 +338,7 @@ control-socket access only, not config read or edits.
 ```
 packaging/nixos/
 ├── default.nix   # NixOS module (services.fips.*)
+├── test.nix      # NixOS VM integration test (checks.<system>.nixos-module)
 └── README.md     # this file
 ```
 
@@ -347,3 +348,5 @@ The flake also exposes:
   module does not need it)
 - `nixosModules.default` — the NixOS module, with its package default
   wired to the flake's own build
+- `checks.<system>.nixos-module` (Linux only) — runs the NixOS VM test
+  (`nix build .#checks.x86_64-linux.nixos-module` or `nix flake check`)
