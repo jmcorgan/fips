@@ -280,6 +280,17 @@ done
 # One service per node, image pinned to the node's slot. This supersedes
 # the static docker-compose.yml.
 
+# Some of the lines interop-test.sh's Phase 8 zero checks count are logged
+# at debug, so their targets are at debug here; at info the daemon never
+# writes them and the check passes whatever happened. "MMP link teardown" is
+# a debug! in handlers::mmp, "Session AEAD decryption failed" one in
+# handlers::session, and "Unknown FMP version" one in dataplane::rx_loop,
+# or in handlers::rx_loop in images built before v0.5.0, which mixed-version
+# runs still use; a target no module has is harmless.
+# testing/interop/check-log-levels.py fails when a pattern's line is below
+# the level this line sets.
+RUST_LOG_LINE="RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::mmp=debug,fips::node::handlers::session=debug,fips::node::dataplane::rx_loop=debug,fips::node::handlers::rx_loop=debug"
+
 COMPOSE_FILE="$OUT_DIR/docker-compose.generated.yml"
 {
     echo "# Mixed-version interop harness: generated compose, one service per node."
@@ -307,10 +318,7 @@ COMPOSE_FILE="$OUT_DIR/docker-compose.generated.yml"
     echo "    - net.ipv6.conf.all.disable_ipv6=0"
     echo "  restart: \"no\""
     echo "  environment:"
-    # handlers::mmp at debug so the driver's "MMP link teardown" scan, which
-    # catches a peer removed at any point of the run, can match: the line is
-    # a debug! in that module.
-    echo "    - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::mmp=debug"
+    echo "    - $RUST_LOG_LINE"
     echo ""
     echo "services:"
     for nid in "${NODE_IDS[@]}"; do

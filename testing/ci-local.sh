@@ -1838,6 +1838,16 @@ run_log_strings() {
     record "log-strings" $rc
 }
 
+# Every interop Phase 8 zero-check pattern must be logged at a level the
+# RUST_LOG generate-configs.sh writes enables, or the check counts lines the
+# daemon never writes and passes whatever happened.
+run_log_levels() {
+    local rc=0
+    info "[log-levels] Checking the interop zero checks against the levels their lines are logged at"
+    python3 "$SCRIPT_DIR/interop/check-log-levels.py" || rc=$?
+    record "log-levels" "$rc"
+}
+
 # A shell function's exit status is its last command's. One ending in a log
 # call returns 0 whatever it did, so a caller testing that status has a dead
 # gate — the run_chaos and build_fips_for_e2e defects, one of which certified
@@ -2016,6 +2026,7 @@ run_release_key() {
 run_guards() {
     run_ci_parity
     run_log_strings
+    run_log_levels
     run_trailing_log
     run_chaos_schedule
     run_image_scoping

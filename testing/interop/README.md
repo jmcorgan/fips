@@ -99,6 +99,7 @@ loss-induced instability with no version variable at all.
 | `generate-configs.sh`   | Generate per-node configs, the generated compose, manifests.    |
 | `interop-test.sh`       | Test driver: bring up, converge, rekey, analyze, attribute.     |
 | `interop-stress.sh`     | Netem stress loop: N reps, pass rate, mixed-vs-same attribution.|
+| `check-log-levels.py`   | Guard: Phase 8 patterns are logged at levels RUST_LOG enables.  |
 | `README.md`             | This document.                                                 |
 
 Generated at runtime: `generated-configs/` (per-node configs +
@@ -277,11 +278,30 @@ Phase 6 is the interop-specific part. It reports:
   same-version vs MIXED, with whether it stayed healthy through Phase 6.
 
 Phase 8 runs the global health checks last, so they cover the whole run,
-the Phase 7 warmup included: panics, `ERROR` lines, `unknown FMP version`
-drops, link teardowns (`MMP link teardown`, which the generated config
-makes visible by setting `fips::node::handlers::mmp` to debug), decrypt
-failures, handshake failures, rekey-msg2 failures. Any non-zero count is
-broken down per node, attributed to a specific build.
+the Phase 7 warmup included: panics, `ERROR` lines, `Unknown FMP version`
+drops, link teardowns (`MMP link teardown`), session decrypt failures
+(`Session AEAD decryption failed`), decryption-failure threshold crossings,
+handshake failures, rekey-msg2 failures. Any non-zero count is broken down
+per node, attributed to a specific build.
+
+Each of these is a zero check, so it proves something only if the daemon
+would have written the line. Three of the lines are `debug!` events, and
+the RUST_LOG that `generate-configs.sh` writes sets their targets to
+debug: `fips::node::handlers::mmp`, `fips::node::handlers::session` and
+`fips::node::dataplane::rx_loop`. Images built before v0.5.0 log
+`Unknown FMP version` in `fips::node::handlers::rx_loop`, which the same
+RUST_LOG also sets to debug, so mixed runs with older release tags log all
+three lines too. `check-log-levels.py` keeps it that way: it finds the
+tracing macro that logs each pattern's text in the crate sources, works
+out the macro's target and level, and fails when the generated RUST_LOG
+would leave it off, or when no macro logs the text at all. `handshake
+failed` is the one exception it names: it is the Display text of
+`NodeError::HandshakeFailed`, which callers log at more than one level,
+and the check fails if that variant's `#[error(...)]` attribute no longer
+carries the text or no non-test code constructs the variant.
+Both local CI (`log-levels`) and GitHub CI's `ci-parity` job run it. It
+reads only the checked-out source; when the pattern table or the RUST_LOG
+line changes, read the older refs' log sites by hand.
 
 The final verdict lists every failure attributed to a specific
 `x[ref@sha] <-> y[ref@sha]` pair or build, then states the attribution:

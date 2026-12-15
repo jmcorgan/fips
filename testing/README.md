@@ -59,7 +59,9 @@ On-demand harness that runs an N-node full mesh from a node-spec where
 each node can run a different build of the FIPS daemon, then attributes
 every FMP/FSP/rekey/connectivity failure to a specific version pair
 (same-version vs MIXED). Used to catch interop regressions between
-builds, not as a per-commit CI gate; not part of `ci-local.sh`.
+builds, not as a per-commit CI gate; not part of `ci-local.sh`, apart from
+its static guard `interop/check-log-levels.py`, which local CI runs as
+`log-levels` and GitHub CI's `ci-parity` job runs too.
 
 ### [mesh-lab/](mesh-lab/) -- Mesh Reliability Lab
 
