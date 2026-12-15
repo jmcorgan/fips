@@ -126,12 +126,16 @@ builder's `make image`.
 ### 4. Pin the source version
 
 For reproducible production builds, replace `PKG_SOURCE_VERSION:=master` in
-`Makefile` with a specific commit SHA and set `PKG_MIRROR_HASH` to the correct
-hash (or keep `skip` for development):
+`Makefile` with a specific commit SHA and set `PKG_MIRROR_HASH` (or keep
+`skip` for development). `PKG_MIRROR_HASH` is the sha256 of the tarball the
+OpenWrt build makes from that git checkout, not of a release asset such as
+`fips-<version>-source.tar.gz`. After setting the SHA, run
+`make package/fips/check FIXUP=1 V=s` from the buildroot or SDK to compute it
+and write it into the Makefile:
 
 ```makefile
 PKG_SOURCE_VERSION:=bf117dfabc123...  # full 40-char SHA
-PKG_MIRROR_HASH:=skip
+PKG_MIRROR_HASH:=<set by make package/fips/check FIXUP=1>  # skip only for development
 ```
 
 ## Building without the SDK
@@ -622,6 +626,16 @@ disabled, disable it again after that first upgrade:
 /etc/init.d/fips-gateway disable
 ```
 
+An upgrade from 0.5.2 or 0.5.3 still runs that package's `prerm`, which
+writes its marker to `/tmp/fips-prerm-upgrade`. If it cannot write there,
+the script exits before stopping the services and opkg fails with
+`prerm script for package "fips" failed`. Run the following as root and run
+`opkg install` again:
+
+```bash
+rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade
+```
+
 With either package, the upgrade enables and starts `fips` even if it was
 stopped or disabled before. If you had it stopped or disabled, stop and
 disable it again afterwards:
@@ -633,7 +647,10 @@ disable it again afterwards:
 
 If opkg refuses because the new file's version sorts lower than the installed
 one, as it can between development builds, add `--force-downgrade`. opkg then
-takes the same upgrade path.
+takes the same upgrade path. A downgrade from 0.5.4 or later to 0.5.3 or
+earlier re-enables `fips-gateway`: a 0.5.2 or 0.5.3 `postinst` looks for the
+marker only in `/tmp`, and earlier ones enable the gateway on every install.
+If you had the gateway disabled, disable it again as above.
 
 Do not use `--force-reinstall`. opkg runs it as a removal followed by a fresh
 install, so `fips-gateway` ends up disabled. To turn it back on:

@@ -1196,8 +1196,7 @@ async fn test_response_path_mtu_two_node() {
     // MTU before sending, so path_mtu reflects the target-edge link
     // constraint (the test transport MTU, 1280) even with no transit hops.
     // Without that target-edge fold, a 2-node lookup would leave path_mtu
-    // at u16::MAX since no transit min-fold runs — that's the gap closed
-    // alongside the configured-peer seed in the B3 follow-up.
+    // at u16::MAX since no transit min-fold runs.
     let edges = vec![(0, 1)];
     let mut nodes = run_tree_test(2, &edges, false).await;
 
@@ -1849,7 +1848,7 @@ async fn test_response_path_mtu_four_node_chain() {
 ///
 /// Uses `NostrRendezvous::new_for_test()` and `insert_advert_for_test()`
 /// (both `#[cfg(test)]`-gated test escape hatches in
-/// `src/discovery/nostr/runtime.rs`) to populate the cache without
+/// `crates/fips/src/nostr/runtime.rs`) to populate the cache without
 /// requiring live relay subscriptions.
 #[tokio::test]
 async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {

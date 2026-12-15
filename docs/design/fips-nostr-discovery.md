@@ -548,8 +548,9 @@ by default**, so doing nothing leaves it off.
 The LAN discovery runtime (`crates/fips/src/mdns/mod.rs`) is started
 during node initialization when `node.rendezvous.lan.enabled` is true.
 It is independent of Nostr discovery and runs even when Nostr is
-disabled (`crates/fips/src/node/lifecycle/supervisor.rs:432-437`). Startup requires an
-operational UDP transport: the node advertises the port of its
+disabled: `SupervisorFsm::on_start` in `crates/fips/src/node/lifecycle/supervisor.rs`
+adds `Child::Mdns` whether or not `Child::Nostr` is configured. Startup
+requires an operational UDP transport: the node advertises the port of its
 lowest-`TransportId` operational, non-bootstrap UDP transport that accepts
 inbound handshakes, chosen by id so the choice does not depend on map
 iteration order (the `Child::Mdns` arm in
@@ -608,10 +609,10 @@ connection.
 ### Handshake: Noise IK
 
 LAN-discovered peers are dialed through the standard FMP outbound link
-path. `poll_lan_rendezvous()` calls `initiate_connection()`
-(`crates/fips/src/node/lifecycle/mod.rs:448`), which, for connectionless transports
-such as UDP, allocates a link and **starts the Noise IK handshake**
-(documented at `crates/fips/src/node/lifecycle/mod.rs:438-442`). This is the same
+path. `poll_lan_rendezvous()` dials through `initiate_connection_from()`
+(`dial_pending_lan` in `crates/fips/src/node/lifecycle/mod.rs`), which, for
+connectionless transports such as UDP, allocates a link and **starts the
+Noise IK handshake**. This is the same
 link-layer handshake used by every other FMP connection — IK at the
 link layer per the FIPS architecture — not a different pattern for LAN
 peers.
@@ -633,7 +634,7 @@ carries a matching scope. Nodes on the same physical LAN but configured
 for different mesh networks therefore do not cross-feed each other.
 
 The scope is resolved by `lan_rendezvous_scope()`
-(`crates/fips/src/node/lifecycle/mod.rs:1104`): the explicit
+(`crates/fips/src/node/lifecycle/mod.rs`): the explicit
 `node.rendezvous.lan.scope`, if non-empty, is used directly. Otherwise
 the node falls back to deriving a scope from the Nostr discovery `app`
 tag (stripping the `fips-overlay-v1:` prefix when present). This lets
@@ -645,7 +646,8 @@ adverts it sees on the link.
 ### Configuration
 
 LAN discovery is configured under `node.rendezvous.lan.*`
-(`crates/fips/src/config/node.rs:334`, `crates/fips/src/mdns/mod.rs:92-114`):
+(`LanRendezvousConfig` in `crates/fips/src/mdns/mod.rs`, held in the `lan` field of
+the rendezvous config in `crates/fips/src/config/node.rs`):
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

@@ -9,6 +9,11 @@ deployment problems, see the
 most of the recipes below apply on OpenWrt as well, but paths and
 service names differ.
 
+In the commands below, a name in angle brackets, such as
+`<gateway-lan-addr>` or `<pool-cidr>`, stands for a value from your own
+setup, and `hostname.fips` for a `.fips` name you expect to resolve:
+replace each, angle brackets included, before running the command.
+
 ## Inspect gateway state via the control socket
 
 Before digging into nftables or conntrack, ask the gateway directly
@@ -483,7 +488,7 @@ the prerouting DNAT didn't match — recheck step 1.
 errors:
 
 ```sh
-sudo journalctl -u fips-gateway -e | grep -E 'port_forward|nftables'
+sudo journalctl -u fips-gateway -e | grep -E 'port[-_]forward|nftables'
 ```
 
 A "Failed to install port-forward rules" log line at startup means

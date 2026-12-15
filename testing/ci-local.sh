@@ -135,6 +135,7 @@
 #
 # Integration suites (default coverage):
 #   static-mesh, static-chain, gateway,
+#   openwrt-scripts, tarball-install,
 #   firewall, nat-cone, nat-symmetric,
 #   nat-lan, stun-faults,
 #   chaos-ethernet-mesh, chaos-ethernet-churn, chaos-tcp-mesh,
@@ -641,6 +642,7 @@ need_value() {
 GUARDS=(
     "run_ci_parity ci-parity"
     "run_log_strings log-strings"
+    "run_log_levels log-levels"
     "run_trailing_log trailing-log"
     "run_chaos_schedule sim-schedule"
     "run_simassert sim-assertions"
@@ -3568,6 +3570,16 @@ run_log_strings() {
     info "[log-strings] Checking test log matchers against the strings the crate sources emit"
     python3 "$SCRIPT_DIR/check-log-strings.py" || rc=$?
     record "log-strings" "$rc"
+}
+
+# Every interop Phase 8 zero-check pattern must be logged at a level the
+# RUST_LOG generate-configs.sh writes enables, or the check counts lines the
+# daemon never writes and passes whatever happened.
+run_log_levels() {
+    local rc=0
+    info "[log-levels] Checking the interop zero checks against the levels their lines are logged at"
+    python3 "$SCRIPT_DIR/interop/check-log-levels.py" || rc=$?
+    record "log-levels" "$rc"
 }
 
 # A shell function's exit status is its last command's. One ending in a log

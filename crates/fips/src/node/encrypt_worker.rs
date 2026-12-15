@@ -2861,7 +2861,7 @@ mod unix_tests {
 }
 
 /// Standalone tests for the GSO-eligibility predicate. The full
-/// `send_batch_gso` is exercised in `tests::gso_roundtrip` below
+/// `send_batch_gso` is exercised in `tests::gso_roundtrip_loopback` below
 /// (Linux only — UDP_GSO + connected-peer fast paths are Linux-only,
 /// so the entire test module is gated to Linux to avoid dead-code
 /// warnings on macOS / BSD builds).

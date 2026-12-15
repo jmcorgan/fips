@@ -116,6 +116,8 @@ jobs:
         run: bash testing/check-ci-parity.sh
       - name: Check test log matchers against the strings the crate sources emit
         run: python3 testing/check-log-strings.py
+      - name: Check the interop zero checks against the levels their lines are logged at
+        run: python3 testing/interop/check-log-levels.py
       - name: Check no tested function's exit status is a log call's
         run: python3 testing/check-trailing-log.py
       # Runs the chaos simulator's managers under several hash seeds; needs

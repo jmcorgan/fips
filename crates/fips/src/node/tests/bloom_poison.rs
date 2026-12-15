@@ -1,4 +1,4 @@
-//! Direct tests for the M1 antipoison FPR cap in handle_filter_announce.
+//! Direct tests for the anti-poisoning FPR cap in handle_filter_announce.
 //!
 //! These tests construct a minimal Node with a single synthetic peer,
 //! then call handle_filter_announce directly with crafted FilterAnnounce
