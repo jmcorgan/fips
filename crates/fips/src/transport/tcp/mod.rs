@@ -1042,11 +1042,11 @@ impl Transport for TcpTransport {
 /// that slot for as long as it keeps the socket open. The node-layer
 /// reaper cannot see such a socket: no frame means no link and no node
 /// state to time out. The value matches the node-layer handshake reaper
-/// (`handshake_timeout_secs`, `crates/fips/src/config/node.rs:101`), so a peer that
+/// (`node.rate_limit.handshake_timeout_secs`), so a peer that
 /// misses this deadline would have been reaped node-side anyway.
 ///
-/// Deliberately not a config key: `maint` takes no new operator-facing
-/// TOML surface.
+/// Deliberately not a config key, so this deadline adds no operator-facing
+/// configuration.
 pub(crate) const INBOUND_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Default deadline for each complete inbound frame after the first.

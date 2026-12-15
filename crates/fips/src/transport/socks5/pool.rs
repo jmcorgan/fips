@@ -315,7 +315,7 @@ pub(crate) async fn proxied_send_loop<S: ProxiedStats, M>(
 /// peer configured higher sends frames above it, and bounding receives by
 /// the local value would drop the connection on the first of them.
 ///
-/// Teardown/cleanup contract (reproduced exactly to stay behavior-neutral):
+/// Teardown/cleanup contract:
 /// the pool entry is removed, and `on_remove` fires **only** when the removal
 /// returned `Some`, taking the metadata from the removed entry, and after the
 /// pool guard is dropped. Firing on `Some` only means a concurrent

@@ -5,10 +5,14 @@
 # -----------------------------------------------------------------------------
 FROM rust:slim-trixie AS builder
 
+# bluer (BLE) is an unconditional dependency on glibc Linux, whatever the
+# features selected below, and its dbus bindings find the dbus headers
+# through pkg-config.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         pkg-config \
-        libssl-dev && \
+        libssl-dev \
+        libdbus-1-dev && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -17,9 +21,9 @@ WORKDIR /build
 # large paths so the context stays small.
 COPY . .
 
-# Build only the two binaries needed at runtime; skip the TUI (fipstop)
-# to avoid pulling in ratatui and crossterm. The daemon does not require
-# any default features to run.
+# Build only the two binaries needed at runtime, not the TUI (fipstop).
+# The default feature set is empty today; --no-default-features keeps any
+# feature later added to it out of this build, since the daemon needs none.
 RUN cargo build --release --no-default-features \
         --bin fips \
         --bin fipsctl

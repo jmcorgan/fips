@@ -74,7 +74,9 @@ On-demand harness that runs an N-node full mesh from a node-spec where
 each node can run a different build of the FIPS daemon, then attributes
 every FMP/FSP/rekey/connectivity failure to a specific version pair
 (same-version vs MIXED). Used to catch interop regressions between
-builds, not as a per-commit CI gate; not part of `ci-local.sh`.
+builds, not as a per-commit CI gate; not part of `ci-local.sh`, apart from
+its static guard `interop/check-log-levels.py`, which local CI runs as
+`log-levels` and GitHub CI's `ci-parity` job runs too.
 
 ### [mesh-lab/](mesh-lab/) -- Mesh Reliability Lab
 
@@ -338,6 +340,7 @@ what it cannot see.
 | `check-mount-tmpdir.py` | No bare `mktemp` result becomes a `docker run` bind-mount source; `shared_tmpdir` in `lib/image-build.sh` is the way to make one. | `mount-tmpdir` |
 | `check-ci-labels.py` | Every container, network, volume and image a CI script creates carries the run label beside the generic CI label. | `ci-labels` |
 | `check-log-strings.py` | Every daemon log string a test matches on still occurs in some `crates/*/src/`, apart from an allow-list with reasons. | `log-strings` |
+| [`interop/check-log-levels.py`](interop/check-log-levels.py) | Every pattern the interop harness's Phase 8 zero checks count is logged, in non-test code under `crates/*/src/`, at a level the RUST_LOG `interop/generate-configs.sh` writes enables, apart from a named list of error Display texts. | `log-levels` |
 | `check-trailing-log.py` | A shell function whose exit status a caller tests ends in an explicit `return`, not a logging call. | `trailing-log` |
 | `check-chaos-schedule.py` | A chaos scenario's seeded draws do not change with Python's string hash seed. | `sim-schedule` |
 | `check-package-versions.sh` | The package workflows' version steps, run from their own text, give a release candidate a `~` version that dpkg and opkg sort below the release. | `package-versions` |

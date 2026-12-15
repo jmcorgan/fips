@@ -21,7 +21,9 @@ This example lets macOS reach the FIPS mesh through a local Docker container.
 
 ## Configure Peers
 
-Before first use, replace the placeholder bootstrap peer in `fips.yaml` with a real peer for the mesh you want to join.
+Before first use, check the peers in `fips.yaml`. It ships with two public
+nodes, `fips.v0l.io` and the FIPS test node `test-us01.fips.network`; replace
+or add peers for the mesh you want to join.
 
 ## Startup Flow
 
@@ -72,9 +74,10 @@ macOS user        fips-on.sh      Docker / wireguard-sidecar     fips-host.sh (s
 2. Waits briefly for `identity/wireguard/client.pub` from the host.
 3. Writes the container-side `wg0` config.
 4. Brings up `wg0` on UDP port `51820`.
-5. Starts `fips --config /etc/fips/fips.yaml` using the bind-mounted `identity/fips.key`.
-6. Enables forwarding and NAT66 from `wg0` toward `fips0` for FIPS
+5. Enables forwarding and NAT66 from `wg0` toward `fips0` for FIPS
    `fd00::/8` destinations only.
+6. Starts `dnsmasq`, then `fips --config /etc/fips/fips.yaml` using the
+   bind-mounted `identity/fips.key`.
 
 Only FIPS traffic for `fd00::/8` is forwarded through the sidecar. Regular
 internet traffic still uses the macOS host network and does not route through

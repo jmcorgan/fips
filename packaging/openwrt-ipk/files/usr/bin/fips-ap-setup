@@ -1,5 +1,5 @@
 #!/bin/sh
-# fips-ap-setup — configure the open "FIPS" access SSID for phones/laptops.
+# fips-ap-setup — configure the open "!FIPS" access SSID for phones/laptops.
 #
 # Usage:
 #   fips-ap-setup <radio> [ssid]     e.g. fips-ap-setup radio0

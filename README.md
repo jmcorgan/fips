@@ -412,7 +412,7 @@ crates/repo-checks/ fips-repo-checks: checks on the repository as a whole,
 docs/               Documentation: tutorials, how-to, reference, design
 packaging/          Debian, RPM, AUR, systemd tarball, OpenWrt ipk/apk,
                     macOS .pkg, FreeBSD .pkg, pfSense .pkg, Windows ZIP,
-                    NixOS module
+                    NixOS module, release signing scripts
 examples/           Deployment examples (Nostr relay, mixnet Nostr relay,
                     K8s sidecar, macOS WireGuard)
 testing/            Docker-based integration test harnesses + chaos

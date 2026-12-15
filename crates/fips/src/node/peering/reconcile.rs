@@ -54,8 +54,8 @@
 //!
 //! ### Cadence contract (driver responsibility)
 //!
-//! Behavior-neutrality across the tick depends on the driver populating only the
-//! input relevant to each cadence slot: the config-peer floor
+//! Each cadence slot behaves correctly only if the driver populates just the
+//! input relevant to it: the config-peer floor
 //! runs only when `policy.auto_connect_peers` is non-empty (the startup
 //! peer-connect seam); the overlay/opportunistic layers run only
 //! when their pools are populated. The driver also excludes the node's own
@@ -145,9 +145,8 @@ pub(crate) struct Budget {
     pub per_peer_cap: usize,
 }
 
-/// What the reconciler observes of today's dataplane maps (it never owns them).
-/// Peer/leg identity is anonymous-capable so the XX first-contact path stays
-/// neutral.
+/// What the reconciler observes of the dataplane maps (it never owns them).
+/// A leg's identity may be absent: an XX first-contact leg has none yet.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Observed {
     /// `self.peers.len()`.

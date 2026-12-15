@@ -27,8 +27,8 @@ jobs:
   # branch pushes, pull requests, tags, and manual dispatch. Uses makepkg +
   # namcap in an Arch container (neither tool exists on ubuntu-latest) and builds
   # the *checked-out tree* from a local git-archive tarball, so it works for
-  # branch/PR builds and unreleased rc tags whose GitHub source archive does not
-  # exist yet. The lint fails the job on namcap error-level (E:) findings;
+  # branch/PR builds and unreleased rc tags whose release source tarball does
+  # not exist yet. The lint fails the job on namcap error-level (E:) findings;
   # warnings (W:) are advisory. This job never publishes.
   #
   # The tree it builds and lints is the tree the publish job below publishes:

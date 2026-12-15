@@ -147,6 +147,7 @@ testing/static/
 │   ├── gateway-test.sh                 # Gateway integration test
 │   ├── rekey-test.sh                   # Rekey integration test
 │   ├── admission-cap-test.sh           # Peer admission cap test
+│   ├── startup-stop-test.sh            # Stop sent during start-up test
 │   └── netem.sh                        # Network impairment
 ├── docker-mesh-topology.svg            # Mesh topology diagram
 └── docker-chain-topology.svg           # Chain topology diagram

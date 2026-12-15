@@ -733,16 +733,19 @@ check_links_round() {
 # Global negative checks — these must be zero on EVERY node regardless
 # of version pairing. A non-zero count is attributed to the node and,
 # where the count is asymmetric across versions, flagged as interop.
-# Every pattern must be live at the level generate-configs.sh sets.
+# Every pattern must be live at the level generate-configs.sh sets, and
+# testing/interop/check-log-levels.py fails when one is not. "handshake
+# failed" is an error's Display text, which callers log at more than one
+# level; that check names it with the reason.
 declare -A GLOBAL_PATTERNS=(
     ["PANIC|panicked"]="panics"
     ["ERROR"]="error-level log lines"
-    ["unknown FMP version|Unknown FMP version"]="unknown-FMP-version drops"
+    ["Unknown FMP version"]="unknown-FMP-version drops"
     ["MMP link teardown"]="MMP link teardowns (a peer removed)"
     ["Excessive decryption failures"]="decryption-failure threshold crossings"
     ["Session AEAD decryption failed"]="FSP AEAD decrypt failures"
     ["Rekey msg2 processing failed"]="rekey msg2 failures"
-    ["Handshake failed|handshake failed"]="handshake failures"
+    ["handshake failed"]="handshake failures"
 )
 
 scan_global_patterns() {

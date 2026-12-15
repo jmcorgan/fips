@@ -423,6 +423,7 @@ STEPS = {
     "ci-parity": {
         "Check local and GitHub runners cover the same work": "ci-parity",
         "Check test log matchers against the strings the crate sources emit": "log-strings",
+        "Check the interop zero checks against the levels their lines are logged at": "log-levels",
         "Check no tested function's exit status is a log call's": "trailing-log",
         "Check the chaos draws do not depend on Python's hash seed": "sim-schedule",
         "Check the chaos path assertions against planted input": "sim-assertions",
@@ -561,6 +562,8 @@ CMDS = {
         ["testing/check-ci-parity.sh"],
     ("ci-parity", "Check test log matchers against the strings the crate sources emit"):
         ["testing/check-log-strings.py"],
+    ("ci-parity", "Check the interop zero checks against the levels their lines are logged at"):
+        ["testing/interop/check-log-levels.py"],
     ("ci-parity", "Check no tested function's exit status is a log call's"):
         ["testing/check-trailing-log.py"],
     ("ci-parity", "Check the chaos draws do not depend on Python's hash seed"):

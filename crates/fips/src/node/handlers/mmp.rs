@@ -436,9 +436,8 @@ impl Node {
         let now_ms = crate::time::mono_ms();
 
         // Build one report-gating snapshot per peer, resolving every timing read
-        // shell-side into a `bool`. `send_sr`/`send_rr` are `true` on the master
-        // (IK) line — there is no profile negotiation here; the forward-merge to
-        // `-next` wires them to `peer.send_sr()`/`peer.send_rr()` (plan spot c).
+        // shell-side into a `bool`. `send_sr`/`send_rr` are always `true`, since
+        // the IK handshake has no profile negotiation.
         // The snapshots own only `NodeAddr`/`MmpMode`/`bool`, so the
         // peer-iteration borrow is released before the pure decision runs and the
         // driving loop mutates the reporting state.

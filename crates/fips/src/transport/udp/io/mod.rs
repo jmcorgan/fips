@@ -24,7 +24,7 @@
 //! intra-doc links because each one is `cfg`-gated out on some target, so
 //! no single configuration can resolve them all.
 //!
-//! Follows the pattern established by `transport/ethernet/socket.rs`.
+//! Follows the pattern established by `transport/ethernet/io.rs`.
 
 #[cfg(unix)]
 mod bind_device;

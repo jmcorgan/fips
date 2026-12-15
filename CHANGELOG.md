@@ -2876,6 +2876,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The OpenWrt documents name 25.12, the release OpenWrt currently supports,
   in place of "22.03+". Packages are still built for 22.03 to 24.10,
   best-effort, since OpenWrt no longer supports those releases.
+- The gateway how-to names the lines a running gateway logs as DNS-driven
+  allocations come and go, `Allocated virtual IP` and
+  `Reclaimed virtual IP`, in place of `MappingCreated` and `MappingRemoved`
+  lines that are never logged. The troubleshooting guide's search for
+  port-forward errors now also matches the
+  `Failed to install port-forward rules` line.
 
 #### Examples
 
@@ -2883,6 +2889,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stage lacked the D-Bus and libnftnl headers and the libclang that
   building `fips` needs, and the mixnet example's strfry stage failed
   because the strfry image runs as an unprivileged user.
+- The Kubernetes example image builds again. Its build stage
+  compiled FIPS without the D-Bus headers that the Bluetooth LE dependency
+  needs on glibc Linux.
 
 ### Security
 

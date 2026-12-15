@@ -286,7 +286,7 @@ fn drain_loop(
             }
             // Move the filled buffer out, refill the slot with a
             // fresh one. Same zero-copy pattern the wildcard listen
-            // socket uses (see `transport/udp/mod.rs::run_receive_loop`).
+            // socket uses (see `transport/udp/mod.rs::udp_receive_loop`).
             let mut data = std::mem::replace(&mut backing[i], vec![0u8; buf_len]);
             data.truncate(len);
             let packet = ReceivedPacket::new(transport_id, packet_addr.clone(), data);

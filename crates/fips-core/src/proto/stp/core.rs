@@ -111,8 +111,8 @@ impl Stp {
     /// Classify an inbound, already-validated TreeAnnounce into a [`TreeDecision`].
     ///
     /// Pure: reads the post-`update_peer` `tree` plus the shell-passed `peer_costs`
-    /// (per-peer link cost), `skip` (non-full/leaf peers excluded from parent
-    /// candidacy — empty on master, `non_full_peers()` on next), and the
+    /// (per-peer link cost), `skip` (peers excluded from parent candidacy; the
+    /// shell currently passes an empty set), and the
     /// pre-computed `switch_suppressed` veto verdict (the shell reads the clock and
     /// calls `TreeState::is_switch_suppressed`; a discretionary switch is skipped
     /// while it is true, a mandatory switch ignores it). Mirrors the inline ladder
@@ -160,7 +160,7 @@ impl Stp {
     /// Classify a periodic parent re-evaluation into a [`TreeDecision`].
     ///
     /// Pure: reads the current `tree` plus the shell-passed `peer_costs`, `skip`
-    /// (empty on master, `non_full_peers()` on next), and the pre-computed
+    /// (currently always empty), and the pre-computed
     /// `switch_suppressed` veto verdict (see `classify_announce`; a discretionary
     /// switch is skipped while true, a mandatory switch ignores it). Mirrors the
     /// periodic ladder in `node::tree::check_periodic_parent_reeval`: parent-switch,

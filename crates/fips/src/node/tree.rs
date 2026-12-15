@@ -395,8 +395,8 @@ impl Node {
             .filter(|(_, peer)| peer.has_srtt())
             .map(|(addr, peer)| (*addr, peer.link_cost()))
             .collect();
-        // No peers are excluded from parent candidacy on this branch; the
-        // non-full/leaf skip is a next-only shell refinement.
+        // No peers are currently excluded from parent candidacy, so the skip
+        // set is empty.
         let skip: BTreeSet<NodeAddr> = BTreeSet::new();
 
         // Monotonic ms for the flap-dampening / hold-down timers (distinct from
@@ -692,8 +692,8 @@ impl Node {
             .filter(|(_, peer)| peer.has_srtt())
             .map(|(addr, peer)| (*addr, peer.link_cost()))
             .collect();
-        // No peers are excluded from parent candidacy on this branch; the
-        // non-full/leaf skip is a next-only shell refinement.
+        // No peers are currently excluded from parent candidacy, so the skip
+        // set is empty.
         let skip: BTreeSet<NodeAddr> = BTreeSet::new();
         let timestamp = Self::now_ms() / 1000;
         let old_root = *self.tree_state.root();
@@ -815,8 +815,8 @@ impl Node {
             .filter(|(_, peer)| peer.has_srtt())
             .map(|(addr, peer)| (*addr, peer.link_cost()))
             .collect();
-        // No peers are excluded from parent candidacy on this branch; the
-        // non-full/leaf skip is a next-only shell refinement.
+        // No peers are currently excluded from parent candidacy, so the skip
+        // set is empty.
         let skip: BTreeSet<NodeAddr> = BTreeSet::new();
 
         // Monotonic ms for the flap-dampening / hold-down timers, read once and

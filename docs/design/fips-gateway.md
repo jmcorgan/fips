@@ -452,7 +452,9 @@ mapping's traffic.
 
 ### NAT Pipeline (Outbound)
 
-Three rule classes in `inet fips_gateway` together implement the
+In the rules below, `fips0` stands for the daemon's TUN, named by
+`tun.name` in the configuration the gateway loads (`fips0` by
+default). Three rule classes in `inet fips_gateway` together implement the
 LAN→mesh path, two more carry the gateway host's own traffic to a
 virtual IP, and two filter rules keep every other interface off it:
 

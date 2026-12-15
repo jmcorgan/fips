@@ -5,8 +5,8 @@
 //! classification paths by driving a REAL framed msg1 into `handle_msg1`
 //! (constructing a genuine Noise IK msg1 and delivering it as a
 //! `ReceivedPacket`), rather than poking rekey state directly the way the
-//! `arm_rekey` helper does. They are an oracle for a later behavior-neutral
-//! refactor: assertions capture what happens today, surprising or not.
+//! `arm_rekey` helper does. They are an oracle for any refactor of these
+//! paths: assertions capture what happens now, surprising or not.
 //!
 //! Coverage map (branch → test):
 //!   * epoch-restart              → `chartest_msg1_epoch_restart_replaces_active_peer`

@@ -89,8 +89,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1", features = ["rt", "macros", "signal", "sync", "net", "time", "process", "io-util"] }
 futures = "0.3"
 simple-dns = "0.11.2"
-# 0.20 picks up socket-pktinfo 0.4.1, the first release that builds on
-# FreeBSD (IP_RECVDSTADDR/IP_RECVIF instead of Linux-style IP_PKTINFO).
+# 0.22 for the macOS fix that keeps LAN mDNS answering after a network change
+# (in 0.22.1, which the lock file pins). The FreeBSD build needs socket-pktinfo
+# 0.4.1 (IP_RECVDSTADDR/IP_RECVIF instead of Linux-style IP_PKTINFO), which
+# mdns-sd has picked up since 0.20.
 mdns-sd = "0.22"
 # Interface addresses with their prefix lengths, on Linux, macOS, FreeBSD and
 # Windows. `link-local` keeps 169.254.0.0/16 and fe80::/10 addresses in the

@@ -77,6 +77,11 @@ The guard also reads the per-test limits in the same file. Each profile's
 `terminate-after`; without it a hung test runs until the job's timeout cancels
 the job, and no result names the test. `limit-lost.case` shows this firing.
 
+It also checks the pinned nextest version: `nextest-version.required` in the
+same file must equal the version of every `tool: nextest@<ver>` install step
+under `.github/workflows`, and an unpinned install is a finding.
+`nextest-pin-mismatch.case` and `nextest-unpinned.case` show this firing.
+
 ## The `--serial-groups` mode
 
 `check-node-test-groups.py --serial-groups` checks nothing. The mutation lane

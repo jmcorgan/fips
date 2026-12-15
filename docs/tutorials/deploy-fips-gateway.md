@@ -422,6 +422,9 @@ demo's target is on the AP itself, so the rules name no `dest`; for
 a target on another LAN host, add `dest lan` and the target's
 address as `dest_ip` to each.
 
+Put the mesh address of the peer you allow, the `ipv6_addr` its
+`fipsctl show status` reports, in place of `<allowed peer mesh address>`:
+
 ```bash
 uci add firewall rule
 uci set firewall.@rule[-1].name=FIPS-demo-allow

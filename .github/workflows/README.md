@@ -11,9 +11,9 @@ call are in `../scripts/`.
   hand (with an input to skip the integration jobs). Its header states the
   parity invariant described below and how the Rust dependency cache is
   keyed. The jobs:
-  - `ci-parity`: the repository guards (runner parity, log-string and
-    trailing-log checks, action pins, shellcheck, the fixture tests of
-    several checkers, and more), none of which need a build.
+  - `ci-parity`: the repository guards (runner parity, log-string,
+    trailing-log and interop log-level checks, action pins, shellcheck, the
+    fixture tests of several checkers, and more), none of which need a build.
   - `fmt` and `clippy`.
   - `build`: release builds on Linux x86_64 and aarch64, macOS and Windows;
     the Linux x86_64 leg also builds the integration binaries and the shared
