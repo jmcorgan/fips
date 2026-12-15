@@ -452,7 +452,9 @@ mapping's traffic.
 
 ### NAT Pipeline (Outbound)
 
-Three rule classes in `inet fips_gateway` together implement the
+In the rules below, `fips0` stands for the daemon's TUN, named by
+`tun.name` in the configuration the gateway loads (`fips0` by
+default). Three rule classes in `inet fips_gateway` together implement the
 LAN→mesh path, two more carry the gateway host's own traffic to a
 virtual IP, and two filter rules keep every other interface off it:
 
@@ -797,8 +799,8 @@ half is not in play.
   mesh. Traffic into `fips0` from any other interface (a WAN port, a
   VPN interface, a container or VM bridge on the gateway host) is
   dropped unless it is a reply, and traffic to the pool from any other
-  interface is dropped before connection tracking. The rules assume
-  the TUN interface is named `fips0`. Three forms remain open, as they
+  interface is dropped before connection tracking. The rules match
+  the TUN by its `tun.name` (`fips0` by default). Three forms remain open, as they
   were before these rules. A host on another interface that knows the
   addresses and ports of a LAN flow sent straight to a mesh address
   (with no virtual IP) can inject packets in that flow's original

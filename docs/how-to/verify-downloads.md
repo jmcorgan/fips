@@ -56,6 +56,10 @@ the project's key.
 
 ## 3. Verify the signature and the checksum
 
+Put the name of the file you downloaded in place of
+`fips_<version>_amd64.deb`, and its platform's checksums file in place of
+`checksums-linux.txt`:
+
 ```sh
 gpg --verify fips_<version>_amd64.deb.asc fips_<version>_amd64.deb
 gpg --verify checksums-linux.txt.asc checksums-linux.txt
@@ -100,13 +104,14 @@ Primary key fingerprint: XXXX XXXX XXXX XXXX XXXX  XXXX XXXX XXXX XXXX XXXX
 From v0.5.4 on, each release also carries `fips-<version>-source.tar.gz`,
 a `git archive` of the tag, signed like everything else from the v0.6
 series on. Its decompressed contents can be compared with the tag in a
-clone:
+clone. Set `VERSION` to the release you downloaded, without the `v`:
 
 ```sh
+VERSION=0.5.4
 git clone https://github.com/jmcorgan/fips.git
 cd fips
-git archive --format=tar --prefix=fips-<version>/ v<version> | sha256sum
-gunzip -c ../fips-<version>-source.tar.gz | sha256sum
+git archive --format=tar --prefix="fips-${VERSION}/" "v${VERSION}" | sha256sum
+gunzip -c "../fips-${VERSION}-source.tar.gz" | sha256sum
 ```
 
 The two hashes must be equal. The compressed bytes can differ between git

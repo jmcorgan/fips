@@ -508,9 +508,9 @@ sudo systemctl status fips-gateway
 sudo journalctl -u fips-gateway -e
 ```
 
-Expect `MappingCreated`/`MappingRemoved` debug lines as DNS-driven
-allocations come and go (run with `--log-level debug` to see them),
-and `Final pool status` on shutdown. Errors in adding NAT rules or
+Expect `Allocated virtual IP` and `Reclaimed virtual IP` lines as
+DNS-driven allocations come and go, and `Final pool status` on
+shutdown. Errors in adding NAT rules or
 proxy-NDP entries surface here.
 
 ## See also
