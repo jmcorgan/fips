@@ -313,6 +313,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is now waited out for its timeout before the next one is tried, as on
   other platforms.
 
+#### Examples
+
+- The Kubernetes, Nostr relay and Nostr mixnet relay example images no
+  longer fail to build. The first two compiled FIPS without the D-Bus
+  headers its Bluetooth LE dependency needs on glibc Linux. The mixnet
+  relay's strfry stage could not create the directory it collects strfry's
+  libraries in, since the strfry image runs as an unprivileged user; the
+  stage now runs as root.
+
 #### Peer and link state
 
 - At `max_peers`, a msg1 from a node this node is itself dialing is dropped,
@@ -712,6 +721,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The OpenWrt documents name 25.12, the release OpenWrt currently supports,
   in place of "22.03+". Packages are still built for 22.03 to 24.10,
   best-effort, since OpenWrt no longer supports those releases.
+- The gateway how-to names the lines a running gateway logs as DNS-driven
+  allocations come and go, `Allocated virtual IP` and
+  `Reclaimed virtual IP`, in place of `MappingCreated` and `MappingRemoved`
+  lines that are never logged. The troubleshooting guide's search for
+  port-forward errors now also matches the
+  `Failed to install port-forward rules` line, and the gateway documents no
+  longer present the `gateway.conntrack.*` keys as working overrides.
 
 ### Security
 

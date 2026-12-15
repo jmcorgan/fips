@@ -4,7 +4,7 @@
 
 v0.5.4 is a maintenance release on the v0.5.x line. It closes security gaps in the DNS listeners, the TUN startup, the control tools, Tor control-port authentication, bloom filter exchange, Nostr rendezvous and the native datagram API, and fixes path MTU handling on narrow paths, the gateway, the transports, the spanning tree, and the Linux, OpenWrt, FreeBSD, macOS and Windows packages. It changes three defaults, most visibly the UDP transport's MTU, which rises from 1280 to 1357 so that a default node carries every IPv6 packet up to 1280 bytes. There is no wire format change, so a mixed mesh works and nodes can be upgraded one at a time.
 
-Read "Before you upgrade", below, if you run FIPS on OpenWrt or FreeBSD, run the gateway, run the daemon's `.fips` responder on Windows or with an application-supplied TUN, run `fipsctl` or `fipstop` against a daemon under another account, use Tor's control port, or set any of `node.bloom.*`, `node.lookup.attempt_timeouts_secs`, `node.native_api.max_flows` or `transports.udp.mtu`.
+Read "Before you upgrade", below, if you run FIPS on OpenWrt or FreeBSD, run the gateway, run the daemon's `.fips` responder on Windows or with an application-supplied TUN, run `fipsctl` or `fipstop` against a daemon under another account, use Tor's control port, set `tun.name` to the name of an existing interface, have masked `fips-dns.service` on Debian or Ubuntu as the v0.5.3 notes advised, start `fips` or `fips-gateway` as root without `-c`, configure a peer with `auto_reconnect: false`, or set any of `node.bloom.*`, `node.lookup.attempt_timeouts_secs`, `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size`, `node.native_api.max_flows` or `transports.udp.mtu`.
 
 ## At a glance
 
@@ -129,6 +129,7 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 - **The package's setup now checks its save of `/etc/config/dhcp`**, made on every install and upgrade. On a full overlay `uci commit` can exit 0 after cutting the file short, which broke DHCP and DNS on the router at the next dnsmasq reload with nothing said; the setup now warns and names `/tmp/fips-dhcp.uci`, a copy that restores the file.
 - On OpenWrt 22.03 and 23.05 the control socket's directory is no longer created in flash, where it outlived a reboot: the init script mounts a tmpfs at `/run` when the release has none. `fipstop` no longer says every listener on `fips0` is exposed when fw4's `fips` zone filters it.
 - A port forward is open to every mesh peer until fw4 rules with `src fips` refuse the others; the gateway tutorial now says so.
+- The OpenWrt documents now name 25.12, the release OpenWrt currently supports, in place of "22.03+". Packages are still built for 22.03 to 24.10, best-effort, since OpenWrt no longer supports those releases.
 
 ## Linux, FreeBSD, macOS and Windows
 
@@ -140,6 +141,7 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 - **Windows**: `fips --install-service`, and so `install-service.ps1`, repoints an existing `fips` service at the installed `fips.exe`, keeping its start type and account, where a service registered from another folder kept starting that folder's binary. A Nostr NAT traversal no longer gives up within milliseconds when a punch target answers with an ICMP port-unreachable.
 - **mDNS**: the LAN advert lists only the address families the advertised UDP socket receives ([#207](https://github.com/jmcorgan/fips/pull/207)) and names a UDP transport that accepts inbound handshakes, so LAN peers no longer dial addresses or ports the node never answers.
 - **Package builds**: the macOS, FreeBSD and tarball package scripts take binaries from cargo's target directory, honoring `CARGO_TARGET_DIR`, and the AUR package's `check()` no longer fails on a kernel built with `HZ=300`, Arch's default ([#197](https://github.com/jmcorgan/fips/pull/197)).
+- **Example images**: the Kubernetes, Nostr relay and Nostr mixnet relay example images no longer fail to build. The first two now install the D-Bus headers that the Bluetooth LE dependency needs on glibc Linux, and the mixnet relay's strfry stage runs as root to collect strfry's libraries, since the strfry image runs as an unprivileged user.
 
 ## Rust package
 
@@ -206,7 +208,12 @@ Changes in what a node does with messages from an older peer:
 
 ## Dependencies
 
-**Provisional.** `Cargo.lock` is unchanged since v0.5.3 apart from the package's own version: it lists 449 packages at both. The advisory check runs at the release, and this section will list its result then.
+**Provisional.** The advisory check runs at the release, and this section will list its result then. What changed since v0.5.3:
+
+- `fips-gateway` no longer uses the `rustables` crate: the gateway encodes the same nftables netlink messages itself. The twelve packages that came in only through it leave the lockfile with it (`rustables`, `rustables-macros`, `ipnetwork`, `proc-macro2-diagnostics`, `yansi`, and the `bindgen` build chain: `bindgen`, `cexpr`, `clang-sys`, `glob`, `prettyplease`, `rustc-hash` and an older `shlex`), so building from source on Linux no longer needs `libclang`.
+- `mdns-sd` moves from 0.20 to 0.22 (0.22.1 in the lockfile), for the macOS fix that keeps LAN mDNS answering after a network change.
+- The lockfile moves `negentropy` to 0.5.3, `rustls-webpki` to 0.103.17, `webpki-roots` to 1.0.12, `serde_json` to 1.0.157, `url` to 2.5.9 (with `form_urlencoded` 1.2.3) and `ctutils` to 0.4.8, each clear of the RustSec advisories against the version it replaces, and `pin-project-lite` to 0.2.19, replacing a yanked release. These are within the version ranges the dependencies already allowed.
+- No package was added. `Cargo.lock` lists 437 packages, against 449 at v0.5.3.
 
 ## What was measured and what was not
 
