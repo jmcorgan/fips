@@ -116,137 +116,7 @@ with v0.5.x or earlier peers.
 
 ### Added
 
-- A CoreBluetooth backend for the BLE transport, so macOS can peer over BLE
-  with Linux, Android and other Macs. So far only Mac ↔ Android has been
-  verified on hardware; Mac ↔ Linux and Mac ↔ Mac are untested. It reuses the radio-bridge machinery the
-  Android backend introduced, now platform-neutral in `ble/io_radio.rs` (the
-  `io_android` names remain as aliases, so the embedder API is unchanged):
-  `MacRadio` drives CoreBluetooth from a private dispatch queue and installs a
-  fresh bridge each time Bluetooth comes up, so toggling Bluetooth needs no
-  restart, and nothing claims the main thread's run loop. macOS assigns the
-  listener PSM and cannot advertise it, so a Mac serves its PSM over GATT
-  (Apple's L2CAP PSM characteristic, specified in `ble/psm.rs`) and reads a
-  peer's there when its advert carried none — the path Mac ↔ Mac needs. Linux
-  and Android cannot dial a Mac; the Mac's own dial forms the link, so the Mac
-  needs `auto_connect: true` to peer with either. The `fips`
-  binary embeds an `Info.plist` with a Bluetooth usage description, which
-  CoreBluetooth requires; the daemon needs Bluetooth permission. Configured
-  `hci0/AA:…` peers are not dialable from a Mac, only scan-discovered ones,
-  because CoreBluetooth hides link addresses; a BLE peer address naming any
-  adapter but `ble0` is a config error there.
-  macOS never grants Bluetooth to a root launchd daemon — CoreBluetooth answers
-  `Unauthorized` whatever the privacy settings say — so the package also
-  installs a per-user LaunchAgent, `com.fips.ble-agent`, that runs
-  `fips-ble-agent --ble-agent` (a hard link to `fips`, so the two processes
-  are told apart in Activity Monitor) in the login session and lends the
-  radio to the daemon over `/var/run/fips/ble-agent.sock` (group `fips`).
-  The agent uses that path and no fallback, and serves it only if the socket's
-  peer is root. One agent lends the radio at a time: the daemon refuses a
-  second while one is connected, and the refused agent backs off. An agent
-  whose radio goes down hangs up, and says hello again when it is back. Each
-  channel's outbound bytes are credit-limited, so a peer that stops taking
-  bytes stalls only its own channel, not the agent.
-  The daemon uses CoreBluetooth directly when it is allowed to (run from a
-  terminal), and falls back to waiting for the agent when it is refused. BLE
-  works while someone in the `fips` group is logged in; each user's agent
-  logs to `~/Library/Logs/fips/ble-agent.log`, rolled like the daemon's log.
-  macOS has one radio, so more than one `ble` instance is a config error
-  there.
-
-- `transports.udp.interface` binds a UDP instance, and the per-peer
-  connected sockets under it, to one interface, so two instances bound to
-  two interfaces are two distinct routes to a peer reachable over both.
-  Linux binds both directions (`SO_BINDTODEVICE`); macOS binds egress only
-  (`IP_BOUND_IF`), so inbound on a wildcard `bind_addr` still arrives from
-  any interface there, and naming an interface elsewhere is an error at
-  start. An instance whose interface is missing at start comes up without a
-  socket, as an Ethernet transport does, and the node is Degraded until it
-  binds: it binds when the interface appears, drops its socket when the
-  interface goes away or is recreated under the same name, and binds again
-  when it returns. A node whose only transport it is still starts. The name
-  is checked when the config is loaded: an empty name, one over 15 bytes,
-  or one holding `/`, whitespace or a control character is refused, for
-  UDP as for Ethernet (an empty name would otherwise bind a Linux socket
-  to no interface).
-
-- Dynamic interface binding for the Ethernet transport. An interface-bound
-  transport is now a long-lived object that is *sometimes bound*: the interface
-  it names need not exist when the daemon starts, may appear minutes later, and
-  may vanish and return mid-operation. `start_async` returns `Ok` with the
-  transport **absent** rather than failing, and a per-transport binder task
-  binds when the interface appears, unbinds when it goes away, and rebinds when
-  it returns. Start-time absence and runtime detach are one code path.
-  Detection is event-driven where the kernel offers a source — netlink
-  `RTNLGRP_LINK` on Linux, `PF_ROUTE` on macOS and FreeBSD — with a 1 s
-  `getifaddrs` poll underneath as a backstop. Presence means
-  `IFF_UP` — the interface exists and is administratively up — and
-  deliberately not `IFF_RUNNING`. Binding needs no carrier and a socket
-  outlives a carrier flap, so a bridge with nothing plugged into it (`br-lan`
-  on a wifi-only router) is bound and healthy rather than permanently
-  `Degraded`, and starts carrying traffic the moment a port comes up. Whether
-  an interface has carrier is reported separately as `interface.carrier` in
-  `show_transports`, never acted on.
-  This closes the OpenWrt boot race (procd starts `fips` before wifi has
-  created `fips-mesh0` / `fips-ap0`; both transports were skipped for the life
-  of the process while the 802.11s peer link formed anyway, so the node looked
-  healthy and reached nothing), the intermittent-adapter case, and the
-  mid-operation `wifi reload` that destroyed and recreated an interface under a
-  live socket.
-
-- `transports.ethernet.*.optional` (bool, default `false`). Naming an interface
-  in configuration is a statement that you expect it, so the default is to
-  complain: while a required interface is missing the node reports `Degraded`
-  and logs the edge, at a severity that follows how long the absence lasts
-  (see below). `optional: true` makes absence silent (`info` on the edge, no
-  health impact) for hardware that is legitimately not always there. It describes the interface's *presence*, not the transport's
-  importance — an optional interface that is present is used exactly as hard as
-  any other — and no value of it makes a missing interface fatal at startup.
-
-- `fipsctl show transports` reports interface presence per transport under a new
-  `interface` block: `name`, `presence` (`absent` / `binding` / `present`),
-  `carrier`, `policy` (`required` / `optional`), `since_secs`, `binds` and
-  `failed_attempts`. The original boot-race bug was expensive precisely because
-  nothing an operator could see said the node was deaf.
-
-- `fipstop`'s transports view carries the same interface presence. The State
-  column shows an interface-bound transport's presence rather than its
-  lifecycle state — `up` is true from the moment the transport starts and stays
-  true while its interface is missing, which is precisely the wrong answer in
-  the one case someone is scanning that column for — and a new Policy column
-  reads `required` or `optional` beside it, with an absent required interface
-  red and an absent optional one yellow: the same split the daemon makes
-  between staying `Full` and reporting `Degraded`. The instance name and the
-  thing a transport is bound to are now separate columns, so netdev names line
-  up down the list instead of trailing ragged inside a packed label. The detail
-  pane gains an Interface block: netdev, presence and how long it has been
-  held, carrier, what the absence policy means rather than which key sets it,
-  bind count (flagged once it has rebound) and failed binds when there are any.
-  The table fits an 80-column terminal — the OpenWrt serial console and the
-  xterm and tmux default — dropping the byte counters below 100 columns and
-  stacking the detail pane below 110, rather than shrinking every column until
-  none of them can be read.
-
-- `testing/iface-binding/` integration suite (`ci-local.sh --only
-  iface-binding`, and a GitHub matrix leg): two daemons whose only transports
-  are interface-bound, run against a veth pair the harness creates, downs,
-  deletes and recreates underneath them. Asserts the boot race, the late
-  attach and peering over it, the flap in both directions,
-  destroy-and-recreate, that an `optional` interface never moves node health,
-  and that absence is logged once on the edge rather than once per retry.
-
-- The receive-path `RejectReason` classification (shipped in 0.4.0) is
-  additionally wired into the Noise XX handshake cluster
-  (msg1/msg2/msg3) and the rekey-initiator outbound sites on `next`.
-
-- The IPv6 adapter answers for its own status on a socket beside the control
-  socket, named from the control socket's file name with `-ipv6tun` before
-  its extension (`control-ipv6tun.sock` beside `control.sock`; on Windows the
-  control port plus 2, 21212 by default), bound only while
-  `node.control.enabled` is true. It answers `show_status` with `tun_state`,
-  `tun_name`, `effective_ipv6_mtu` and `host_drops` (packets toward the host
-  dropped because the host stopped reading) and `show_listening_sockets`, and
-  bounds a request at 4 KB as it reads it, as the control socket does. The
-  daemon logs one more line at start, `IPv6 adapter status socket listening`.
+#### Multipath
 
 - Multipath: a link can now hold several paths to a peer, across transports
   and addresses of one anonymity class, and move between them with no new
@@ -277,8 +147,8 @@ with v0.5.x or earlier peers.
   behaves as before. After a crossed handshake moves a link, the address the
   link left names no link, so the first anonymous beacon there from a peer
   not known to implement multipath, which is every peer with multipath off,
-  is dialled, and settles as another crossing on the one peering.
-  `node.path.*` sets the behaviour, each transport's `role` (`never`,
+  is dialed, and settles as another crossing on the one peering.
+  `node.path.*` sets the behavior, each transport's `role` (`never`,
   `backup`, `normal`, `preferred`) ranks its paths, and UDP's and TCP's `kind`
   (`local`, `internet`) overrides the kind the peer's address implies, which a
   VPN on RFC 1918 space needs.
@@ -286,6 +156,415 @@ with v0.5.x or earlier peers.
   `path_pin` and `path_unpin`) show a link's paths and pin it to a transport or
   to one path, `show_peers` lists each peer's `paths`, and fipstop shows them.
   See `docs/design/fips-multi-path-switchover.md`.
+  (reported in [#143](https://github.com/jmcorgan/fips/issues/143))
+
+- A dial to a peer that times out after the peer came up on another link
+  leaves its address as a path candidate, as does a dial that loses that
+  race, since a discovery feed that reports only changes never offers that
+  address again. A dial a transport neighbor's key claim started is left
+  out. Nothing on the wire changes.
+  ([#200](https://github.com/jmcorgan/fips/pull/200),
+  [@Origami74](https://github.com/Origami74))
+
+- Path probes and acks do not wait in a full transport send queue. BLE, TCP,
+  Tor and Nym connections queue frames for a writer and refuse a frame once
+  the queue is full (16 frames on BLE, 64 on TCP and through the Tor and Nym
+  proxy), so each such connection has a second queue of 8 frames for path
+  messages, which its writer sends first, and a probe is not refused behind
+  the node's own traffic and counted as unanswered. That queue is bounded, so
+  a connection that has stopped draining still refuses its probes and its path
+  still fails over.
+
+- A working path under bulk load is not declared failing as the load starts.
+  The probe timeout also covers three times the largest round trip in the
+  path's recent window, that term capped at 3 s, and a probe is not judged
+  missed while the peer's session datagrams have arrived on its path since it
+  was sent, up to the same 3 s. On an idle link a failure in the node's own
+  direction is found in about a second, and under load within the 3 s cap.
+  Nothing on the wire changes.
+
+- A standby path whose round trip is several times the 400 ms floor of the
+  probe timeout, such as one across a link delayed 2 s each way, now learns
+  its round trip from answers that come back after their probes have timed
+  out, so its probe timeout rises to match and, when the active path fails, it
+  usually comes back in about 4 s where it could take about 9 s. A path keeps
+  its last 32 timed-out probes rather than 4, and gives up one sent more than
+  10 s before its answer, so one stale answer cannot set a timeout of minutes.
+  The peer's `ACTIVE` flag turning off no longer asks for an early probe on a
+  path that is still being discovered: with a peer whose flag kept changing,
+  those probes spent the path's eight discovery probes before its first answer
+  could arrive, and the path was given up again and again. Nothing on the wire
+  changes.
+
+- Load on the active path does not move the link to a path that is slower at
+  its best. A path's score comes from its least round trip over about the last
+  6.4 s, and each path also keeps its least round trip over the last 60 s: a
+  change on score away from the active path waits while the active path is the
+  faster of the two over that minute, unless the other path also beats the
+  active path's score at its best by the switch margin. A move to a path
+  faster at its best is not held, nor is one made because the active path
+  failed, for a pin, for the transports' roles or for the FilterAnnounce frame
+  size.
+
+- A path across a hop narrower than its link MTU does not show Live while
+  every large frame on it is lost. Discovery probes step down from the link
+  MTU to three quarters of it, half of it and the smallest size, and the first
+  size answered is the size the path is proven to carry. A Live path proven
+  below its link MTU searches upward again, to recover a size that ordinary
+  loss stepped it down from. The peer's path MTU is the smaller of the link
+  MTU and the proven size, and follows the active path's proven size up or
+  down; sessions through the peer are lowered to it when it falls. The path
+  MTU folded into forwarded and originated datagrams and into lookup
+  responses, and whether a path carries the 1,071-byte FilterAnnounce frame,
+  use the same value. On TCP, Tor, Nym and BLE, where an oversized probe would
+  close the connection, nothing searches upward and the link MTU is kept.
+
+- The path that was carrying the link when it went silent is probed every
+  second for 30 s after it went silent, and only then do the gaps between its
+  probes double; other silent paths keep the doubling. In a test a path silent
+  for 20 s is Live again 400 ms after the outage ends. On TCP, Tor, Nym and
+  BLE these probes go at the size the path has proven, so none of them can
+  close the connection by its size. This departs from the multipath draft,
+  which has every path that has stopped answering keep the doubling.
+
+- A link moved off a failed path returns to it once it is Live again and has
+  scored better than the path the link moved to, by any amount, for the switch
+  dwell; every other change on score still needs the switch margin. In a test
+  a 2 s outage of a loaded fast path returns the link from a BLE-rate standby
+  2.24 s after the outage ends.
+
+- A link prefers a cable to Wi-Fi, and Wi-Fi to BLE, among the paths whose
+  scores are within the switch margin of the best. A cable and Wi-Fi on one
+  LAN score within the margin of each other, so on score alone the link would
+  stay on whichever path it was made on unless the cable's transport had
+  `role: preferred`. The Ethernet transport now reads its interface's medium
+  each time it binds the interface: on Linux from
+  `/sys/class/net/<interface>`, and on macOS from the interface's media word,
+  a read that has not yet been run on a Mac. A bridge, a VLAN, a veth, a
+  tunnel, the loopback interface and anything else those facts do not settle
+  stays unknown, as do UDP, TCP, Tor and Nym paths, which may leave by any
+  interface; there the score decides as before, and `role: preferred` still
+  puts a cable first. The medium ranks after a pin, the transports' role
+  tiers, the FilterAnnounce fit and `role: preferred`, a move to a faster
+  medium waits for the switch dwell, and a path outside the margin of the best
+  never keeps the link for its medium. Under sustained load either move waits
+  until the load has lasted 60 s, so the link changes path at most twice a
+  minute.
+
+#### Interface binding and presence
+
+- `transports.udp.interface` binds a UDP instance, and the per-peer connected
+  sockets under it, to one interface, so two instances bound to two interfaces
+  are two distinct routes to a peer reachable over both. Linux binds both
+  directions (`SO_BINDTODEVICE`); macOS binds egress only (`IP_BOUND_IF`), so
+  inbound on a wildcard `bind_addr` still arrives from any interface there,
+  and naming an interface elsewhere is an error at start. An instance whose
+  interface is missing at start comes up without a socket, as an Ethernet
+  transport does, and the node is Degraded until it binds: it binds when the
+  interface appears, drops its socket when the interface goes away or is
+  recreated under the same name, and binds again when it returns. A node whose
+  only transport it is still starts. The name is checked when the config is
+  loaded: an empty name, one over 15 bytes, or one holding `/`, whitespace or
+  a control character is refused, for UDP as for Ethernet (an empty name would
+  otherwise bind a Linux socket to no interface).
+  ([@Origami74](https://github.com/Origami74))
+
+- Dynamic interface binding for the Ethernet transport. An interface-bound
+  transport is now a long-lived object that is *sometimes bound*: the
+  interface it names need not exist when the daemon starts, may appear minutes
+  later, and may vanish and return mid-operation. `start_async` returns `Ok`
+  with the transport **absent** rather than failing, and a per-transport
+  binder task binds when the interface appears, unbinds when it goes away, and
+  rebinds when it returns. Start-time absence and runtime detach are one code
+  path. Detection is event-driven where the kernel offers a source (netlink
+  `RTNLGRP_LINK` on Linux, `PF_ROUTE` on macOS and FreeBSD), with a 1 s
+  `getifaddrs` poll underneath as a backstop. Presence means `IFF_UP` (the
+  interface exists and is administratively up), and deliberately not
+  `IFF_RUNNING`. Binding needs no carrier and a socket outlives a carrier
+  flap, so a bridge with nothing plugged into it (`br-lan` on a wifi-only
+  router) is bound and healthy rather than permanently `Degraded`, and starts
+  carrying traffic the moment a port comes up. Whether an interface has
+  carrier is reported separately as `interface.carrier` in `show_transports`,
+  and is not used to gate binding. This closes the OpenWrt boot race (procd
+  starts `fips` before wifi has created `fips-mesh0` / `fips-ap0`; both
+  transports were skipped for the life of the process while the 802.11s peer
+  link formed anyway, so the node looked healthy and reached nothing), the
+  intermittent-adapter case, and the mid-operation `wifi reload` that
+  destroyed and recreated an interface under a live socket.
+  ([#147](https://github.com/jmcorgan/fips/pull/147),
+  [@Origami74](https://github.com/Origami74); reported in
+  [#125](https://github.com/jmcorgan/fips/issues/125))
+
+- `transports.ethernet.*.optional` (bool, default `false`). Naming an
+  interface in configuration is a statement that you expect it, so the default
+  is to complain: while a required interface is missing the node reports
+  `Degraded` and logs the edge, at a severity that follows how long the
+  absence lasts (see below). `optional: true` makes absence silent (`info` on
+  the edge, no health impact) for hardware that is legitimately not always
+  there. It describes the interface's *presence*, not the transport's
+  importance (an optional interface that is present is used exactly as hard as
+  any other), and no value of it makes a missing interface fatal at startup.
+
+- The absence edge is not itself an error, and there is exactly one deadline
+  after it. An interface missing when the daemon starts logs at `info` (that
+  is the boot race the mechanism exists to absorb, not a fault), and a runtime
+  detach at `warn`, because a link coming and going is ordinary weather for a
+  mesh daemon. Ten seconds is the whole grace: past it, absence is no longer a
+  race against a radio or a container, so a **required** interface still
+  missing is reported once at `error`. Start-time absence and a runtime detach
+  share that one deadline rather than getting one each. An `optional`
+  interface never reaches `error`. Node health does not wait for any of it,
+  publishing `Degraded` on the first edge either way.
+
+- Rebinds that keep succeeding into a socket that dies moments later are
+  damped: consecutive bindings shorter than ten seconds back off on the 1 s →
+  30 s curve, and past three of them the binder stops announcing each bind as
+  a recovery until one lasts. Without the damping, a persistently broken
+  socket behind a healthy interface would produce a log pair and a
+  `Degraded`→`Running` health flap every second.
+
+- A bind failure that is **not** absence (no `CAP_NET_RAW`, no readable
+  `/dev/bpf*`, a buffer the kernel refused) fails the daemon's start as it
+  always has, rather than being waited out. It is a fault, not a state, and
+  will not resolve on its own; only a missing interface is retried at start. A
+  non-absence failure during a later rebind still backs off, since the node is
+  serving by then.
+
+- The binder cannot outlive its transport, and a teardown that races a bind
+  cannot leave a live receive loop on a socket nothing owns. A shared stop flag
+  is raised before teardown and checked by the binder after it stores a
+  binding, so whichever order the two interleave exactly one of them cleans up;
+  `EthernetTransport` gained a `Drop` that raises the flag, aborts the binder
+  and releases the socket, for handles dropped without `stop_async`.
+
+- Presence edges are published with `try_send` and retried on the next tick
+  rather than awaited. Awaiting a bounded channel could park the binder
+  mid-publish (a health channel able to deadlock the machine whose health it
+  carries), freezing the interface in whatever state it held.
+
+- `TransportHandle::is_bound()` joins `is_operational()`: the latter means the
+  transport was *started*, which for an interface-bound transport does not
+  imply a live socket. `Node::transport_mtu` filters on the former, so an
+  interface that has never existed does not clamp the whole node's IPv6 MTU to
+  a number derived from absent hardware.
+
+- The link-event watcher distinguishes a genuine receive error from
+  `WouldBlock`. `try_io` clears readiness only on the latter, so a persistent
+  error (`ENOBUFS` after a burst of link events overflows the socket buffer)
+  would spin a core with nothing logged; errors are counted, logged once,
+  backed off, and after five the source is abandoned for the presence poll.
+
+- Presence probes are coalesced to at most ten a second. Linux netlink is
+  filtered to `RTNLGRP_LINK`, but `PF_ROUTE` has no group filter, so the macOS
+  source delivers every routing message on the host (route churn, ARP, DHCP
+  renewals, a VPN going up and down), and each would otherwise drive a full
+  `getifaddrs` walk.
+
+- Interface presence state ignores lock poisoning. Treating a poisoned lock as
+  a failure meant reading "no socket, tasks dead", which is the destructive
+  direction: a transport reporting itself present while every send fails, or a
+  binder tearing down and rebinding every second while teardown silently
+  declined to abort anything.
+
+- `fipsctl show transports` reports interface presence per transport under a new
+  `interface` block: `name`, `presence` (`absent` / `binding` / `present`),
+  `carrier`, `policy` (`required` / `optional`), `since_secs`, `binds` and
+  `failed_attempts`. The original boot-race bug was expensive precisely because
+  nothing an operator could see said the node was deaf.
+
+- `fipstop`'s transports view carries the same interface presence. The State
+  column shows an interface-bound transport's presence rather than its
+  lifecycle state (`up` is true from the moment the transport starts and stays
+  true while its interface is missing, which is precisely the wrong answer in
+  the one case someone is scanning that column for), and an optional interface
+  is marked by "(optional)" after the instance name, with an absent required
+  interface red and an absent optional one yellow: the same split the daemon
+  makes between staying `Full` and reporting `Degraded`. The instance name and
+  the thing a transport is bound to are now separate columns, so netdev names
+  line up down the list instead of trailing ragged inside a packed label. The
+  detail pane gains an Interface block: netdev, presence and how long it has
+  been held, carrier, what the absence policy means rather than which key sets
+  it, bind count (flagged once it has rebound) and failed binds when there are
+  any. The table fits an 80-column terminal (the OpenWrt serial console and
+  the xterm and tmux default), dropping the byte counters below 100 columns
+  and stacking the detail pane below 110, rather than shrinking every column
+  until none of them can be read.
+
+#### Network change detection
+
+- Transport-medium change detection, controlled by the new `node.netmon.*`
+  block (on by default). For each peer whose transport address is a numeric IP
+  endpoint, the node asks the kernel which local address it would use to reach
+  *that peer* (a `connect(2)` on a UDP socket, which resolves the route and
+  sends nothing) and reports a change once some peer held across two
+  consecutive samples is reached from a different local address, or has
+  stopped being reachable at all. Asking the question per peer rather than
+  about the host is what keeps it quiet: a container bridge, a VPN, a `veth`
+  pair or a tunnel appearing is not the route to any peer and cannot move the
+  fingerprint, while a peer on the same LAN (reached by its subnet route, not
+  the default route) is covered, as is a more specific route moving under a
+  single peer. Peers joining and leaving are ignored on their own, being
+  ordinary node behavior rather than a statement about the medium, except that
+  a peer seen for the first time is checked against its own `connect()`-ed
+  socket, and reported if that socket is pinned to a source the routing table
+  would no longer choose, so a medium change in the window between a peer
+  authenticating and the next sample is not adopted silently while that peer
+  sits stranded on the old path. A peer addressed by MAC, by `.onion` or Nym
+  recipient, by a scoped IPv6 literal, or by a hostname it has not yet been
+  heard from on, has no route to ask about and contributes nothing; a node
+  with no peers detects nothing, having nothing bound to the old path to
+  repair. The peer table is read through the node's existing lock-free entity
+  snapshot, so the detector stays a detached task holding no node state. A
+  handover is not atomic (the route goes, briefly there is none, the new one
+  arrives), so a short debounce coalesces the burst into one event and a
+  fingerprint that settles back where it started reports nothing. Linux
+  subscribes to `NETLINK_ROUTE` multicast (the groups `ip monitor` uses) and
+  macOS and FreeBSD to a `PF_ROUTE` socket, both reacting to the kernel event
+  in milliseconds; every other platform samples on a timer at
+  `node.netmon.poll_interval_secs`, which also runs underneath the kernel
+  sources as a backstop, since a netlink socket drops messages under memory
+  pressure and the subscription can be refused in a restricted sandbox. A
+  backend only decides *when to look* (the fingerprint comparison, the
+  debounce and the settled-back suppression are shared), so the remaining
+  backends (`NotifyIpInterfaceChange` on Windows, an embedder push on iOS)
+  land behind the same seam without touching the reaction. Android takes the
+  netlink source, and falls back to the timer where policy refuses the group
+  bind. What the node does with the signal is the connected-socket rebind
+  described under Transports in Fixed. Bluetooth is not covered: an adapter's
+  state is not an IP attachment and is invisible to this detector. **Upgrade
+  note: this couples a new key to one that has already shipped.** A handover
+  is ridden out for up to eight settling rounds of `node.netmon.debounce_ms`
+  before a change is reported, and if that worst case reaches
+  `node.link_dead_timeout_secs` the reaper tears the peering down before the
+  change is ever acted on, so the node refuses to start rather than run in
+  that shape. At the shipped defaults the margin is wide (8 × 250ms = 2s
+  against 30s). A `node.link_dead_timeout_secs` below 30 now runs at 30, with
+  a warning (see Identity and config under Changed), so the check is reached
+  only when eight rounds of `node.netmon.debounce_ms` reach the timeout, which
+  at the 30 s floor takes a `debounce_ms` of 3750 or more. Such a node is
+  refused at startup, naming a `node.netmon.*` key. Lower `debounce_ms` so
+  eight rounds stay under the timeout, raise the timeout, or set
+  `node.netmon.enabled: false`. A `node.link_dead_timeout_secs` of 0 runs at
+  30 like any other value below it.
+  ([#148](https://github.com/jmcorgan/fips/pull/148),
+  [@fr34aky](https://github.com/fr34aky); reported in
+  [#145](https://github.com/jmcorgan/fips/issues/145))
+
+- `Node::netmon_trigger()` and `NetmonTrigger::poke()`, an embedder push into
+  the medium-change detector
+  ([#146](https://github.com/jmcorgan/fips/issues/146);
+  [#164](https://github.com/jmcorgan/fips/pull/164),
+  [@fr34aky](https://github.com/fr34aky)). The detector's channel was private
+  end to end, so an embedder whose platform announces a network change had
+  nowhere to put it. That is Android's position: the netlink group bind is
+  refused to an app there, which leaves detection on the poll timer, while the
+  app's `ConnectivityManager` callback knows the moment the default network
+  moved. `poke()` is a bare wake-up with no payload: the detector still
+  samples, and the fingerprint comparison, the debounce, the settled-back
+  suppression and the minimum spacing between reports apply to a pushed
+  wake-up exactly as they do to a kernel event, so a spurious callback costs
+  two samples at the default debounce rather than a socket rebind. It is
+  synchronous and callable from any thread, before or after `start()`; a poke
+  that lands while the detector is sampling is held rather than lost, and a
+  burst in that window coalesces into the one held wake-up (a burst that finds
+  the detector waiting costs two: the one that woke it and the one held). A
+  platform callback is not ordered against the routing table it reports on, so
+  a pushed wake-up whose sample shows nothing moved looks once more after
+  `node.netmon.debounce_ms` instead of leaving the change to the timer;
+  wake-ups from the kernel and the timer are unchanged. The push is selected
+  beside the platform's own source and the timer backstop, never instead of
+  them. The platform wiring (`registerNetworkCallback`, or `NWPathMonitor` on
+  iOS) stays with the embedder, since the crate has no JNI layer.
+
+#### Transports
+
+- A CoreBluetooth backend for the BLE transport, so macOS can peer over BLE
+  with Linux, Android and other Macs. So far only Mac ↔ Android has been
+  verified on hardware; Mac ↔ Linux and Mac ↔ Mac are untested. It reuses the
+  radio-bridge machinery the Android backend introduced, now platform-neutral
+  in `ble/io_radio.rs` (the `io_android` names remain as aliases, so the
+  embedder API is unchanged): `MacRadio` drives CoreBluetooth from a private
+  dispatch queue and installs a fresh bridge each time Bluetooth comes up, so
+  toggling Bluetooth needs no restart, and nothing claims the main thread's
+  run loop. macOS assigns the listener PSM and cannot advertise it, so a Mac
+  serves its PSM over GATT (Apple's L2CAP PSM characteristic, specified in
+  `ble/psm.rs`) and reads a peer's there when its advert carried none, the
+  path Mac ↔ Mac needs. Linux and Android cannot dial a Mac; the Mac's own
+  dial forms the link, so the Mac needs `auto_connect: true` to peer with
+  either. The `fips` binary embeds an `Info.plist` with a Bluetooth usage
+  description, which CoreBluetooth requires; the daemon needs Bluetooth
+  permission. Configured `hci0/AA:…` peers are not dialable from a Mac, only
+  scan-discovered ones, because CoreBluetooth hides link addresses; a BLE peer
+  address naming any adapter but `ble0` is a config error there. macOS never
+  grants Bluetooth to a root launchd daemon (CoreBluetooth answers
+  `Unauthorized` whatever the privacy settings say), so the package also
+  installs a per-user LaunchAgent, `com.fips.ble-agent`, that runs
+  `fips-ble-agent --ble-agent` (a hard link to `fips`, so the two processes
+  are told apart in Activity Monitor) in the login session and lends the radio
+  to the daemon over `/var/run/fips/ble-agent.sock` (group `fips`). The agent
+  uses that path, or the one `--ble-agent-socket` names, and no fallback, and
+  serves it only if the socket's peer is root. One agent lends the radio at a
+  time: the daemon refuses a second while one is connected, and the refused
+  agent backs off. An agent whose radio goes down hangs up, and says hello
+  again when it is back. Each channel's outbound bytes are credit-limited, so
+  a peer that stops taking bytes stalls only its own channel, not the agent.
+  The daemon uses CoreBluetooth directly when it is allowed to (run from a
+  terminal), and falls back to waiting for the agent when it is refused. BLE
+  works while someone in the `fips` group is logged in; each user's agent logs
+  to `~/Library/Logs/fips/ble-agent.log`, rolled like the daemon's log. macOS
+  has one radio, so more than one `ble` instance is a config error there.
+  ([#178](https://github.com/jmcorgan/fips/pull/178),
+  [@Origami74](https://github.com/Origami74))
+
+#### Routing and discovery
+
+- A `publish reached no relay` debug line, with the event's kind, its short
+  id and the number of relays asked, when a Nostr advert, inbox relay list or
+  traversal signal publish was accepted by the client but taken by none of
+  the relays. Such a publish is otherwise treated as sent, as before.
+
+- A `nostr event refused: signature does not verify` debug line, with the
+  event's `kind`, the key it `claimed`, its short `event` id and the `total`
+  refused so far, for each peer Nostr advert or inbox relay list whose id or
+  signature does not verify, and a `nostr events refused for a signature
+  that does not verify` warning, with the count as `forged`, each time the
+  count reaches a power of two.
+
+#### IPv6 adapter
+
+- The IPv6 adapter answers for its own status on a socket beside the control
+  socket, named from the control socket's file name with `-ipv6tun` before
+  its extension (`control-ipv6tun.sock` beside `control.sock`; on Windows the
+  control port plus 2, 21212 by default), bound only while
+  `node.control.enabled` is true. It answers `show_status` with `tun_state`,
+  `tun_name`, `effective_ipv6_mtu` and `host_drops` (packets toward the host
+  dropped because the host stopped reading) and `show_listening_sockets`, and
+  bounds a request at 4 KB as it reads it, as the control socket does. The
+  daemon logs one more line at start, `IPv6 adapter status socket listening`.
+
+#### Native datagram API
+
+- `show_routing` reports `pending_native_destinations` and
+  `pending_native_datagrams`: the native API datagrams held for destinations
+  whose session is not yet up, and how many destinations hold any, beside
+  `pending_tun_destinations` and `pending_tun_packets`. The queue is bounded
+  per destination and by the number of destinations, and nothing previously
+  showed a client filling it toward that cap. These count outbound datagrams,
+  unlike `show_native_flows`' per-flow queued count, which covers inbound
+  ones.
+
+- `node.native_api.grants` names who may use ports 256 to 1023, the feed of
+  routable keys and the learn request: each entry is one `uid` or `gid` with
+  its `ports`, `keys` and `learn`. The IPv6 adapter's grant of port 256 is
+  built in, so no list drops it. Entries are checked at startup on every
+  platform: one principal per entry, something granted, ports from 256 to
+  1023, one grantee per port, and no user grant of port 256 while
+  `tun.enabled` is true. An app-owned TUN on a node that grants port 256 to a
+  user fails `start()` with a configuration error. The native socket reads no
+  caller credentials yet, so it still refuses ports 0 to 1023 to every client
+  and an entry grants nothing over it.
+
+#### Control tools
 
 - `show_peers` gives each peer's `their_session_index` beside
   `our_session_index`: the peer's index for the current session, the one this
@@ -293,14 +572,6 @@ with v0.5.x or earlier peers.
   `our_session_index`, while no session is held. Each end of a link lists the
   other's own index as the peer's, so two nodes' listings show whether their
   two ends hold the same session.
-
-- The daemon can own and roll its log file, for supervisors that cannot rotate
-  its output. `node.log_file`, or the `--log-file` flag that overrides it,
-  sends the log to a file instead of stdout. The file is rolled by size at
-  `node.log_max_size_mb` (default 10) and keeps `node.log_max_files` rolled
-  files (default 4, at most 100) as `<name>.1` to `<name>.N`; the live file
-  keeps its name, so `tail -F` follows it. Unset, logging stays on stdout,
-  which journald and syslog already rotate.
 
 - `show_metrics` (`fipsctl stats metrics`) serves five more counter
   families. `dataplane` counts the encrypted frames dropped on the receive
@@ -320,182 +591,91 @@ with v0.5.x or earlier peers.
   `off_link` are also served, and stay at zero on the Noise XX line, which
   has no refusal of those kinds.
 
+- `show_status` reports `published_at_ms`: the Unix time, in milliseconds, at
+  which the node's main loop last published the state that the control
+  socket's read-only queries answer from. Those queries are served off the
+  main loop and keep answering if it stalls, so a stalled node used to look
+  like a running one whose counters had stopped moving. The value advances
+  about once a second while the loop runs, so a `published_at_ms` more than a
+  few seconds behind the clock means the loop has stalled or the node is
+  shutting down: it also stops advancing once a shutdown's drain ends, until
+  the process exits. `fipsctl show status` prints it with the rest of the
+  reply.
+- The receive-path `RejectReason` classification (shipped in 0.4.0) is
+  additionally wired into the Noise XX handshake cluster
+  (msg1/msg2/msg3) and the rekey-initiator outbound sites on `next`.
+
 #### Node lifecycle
 
-- Transport-medium change detection, controlled by the new `node.netmon.*`
-  block (on by default). For each peer whose transport address is a numeric IP
-  endpoint, the node asks the kernel which local address it would use to reach
-  *that peer* — a `connect(2)` on a UDP socket, which resolves the route and
-  sends nothing — and reports a change once some peer held across two
-  consecutive samples is reached from a different local address, or has stopped
-  being reachable at all. Asking the question per peer rather than about the
-  host is what keeps it quiet: a container bridge, a VPN, a `veth` pair or a
-  tunnel appearing is not the route to any peer and cannot move the
-  fingerprint, while a peer on the same LAN — reached by its subnet route, not
-  the default route — is covered, as is a more specific route moving under a
-  single peer. Peers joining and leaving are ignored on their own, being
-  ordinary node behaviour rather than a statement about the medium — except
-  that a peer seen for the first time is checked against its own
-  `connect()`-ed socket, and reported if that socket is pinned to a source the
-  routing table would no longer choose, so a medium change in the window
-  between a peer authenticating and the next sample is not adopted silently
-  while that peer sits stranded on the old path. A peer
-  addressed by MAC, by `.onion` or Nym recipient, by a scoped IPv6 literal, or
-  by a hostname it has not yet been heard from on, has no route to ask about
-  and contributes nothing; a node with no peers detects nothing, having nothing
-  bound to the old path to repair. The peer table is read through the node's
-  existing lock-free entity snapshot, so the detector stays a detached task
-  holding no node state. A handover is not atomic (the route goes, briefly
-  there is none, the new one arrives), so a short debounce coalesces the burst
-  into one event and a fingerprint that settles back where it started reports
-  nothing. Linux subscribes to `NETLINK_ROUTE`
-  multicast (the groups `ip monitor` uses) and macOS and FreeBSD to a
-  `PF_ROUTE` socket, both reacting to the kernel event in milliseconds; every
-  other platform samples on a timer at `node.netmon.poll_interval_secs`, which
-  also runs underneath the kernel sources as a backstop, since a netlink socket
-  drops messages under memory pressure and the subscription can be refused in a
-  restricted sandbox. A backend only decides *when to look* — the fingerprint
-  comparison, the debounce and the settled-back suppression are shared — so the
-  remaining backends (`NotifyIpInterfaceChange` on Windows, an embedder push on
-  iOS) land behind the same seam without touching the reaction. Android takes
-  the netlink source, and falls back to the timer where policy refuses the
-  group bind. What the node does with the signal is the connected-socket
-  rebind described under Fixed above.
-  Bluetooth is not covered: an adapter's state is not an IP attachment and is
-  invisible to this detector.
-  **Upgrade note: this couples a new key to one that has already shipped.** A
-  handover is ridden out for up to eight settling rounds of
-  `node.netmon.debounce_ms` before a change is reported, and if that worst case
-  reaches `node.link_dead_timeout_secs` the reaper tears the peering down
-  before the change is ever acted on, so the node refuses to start rather than
-  run in that shape. At the shipped defaults the margin is wide (8 × 250ms = 2s
-  against 30s), but detection is on by default, so **a node that shortened
-  `node.link_dead_timeout_secs` to 1 or 2 seconds for fast failover will be
-  refused at startup after the upgrade**, naming a `node.netmon.*` key its
-  operator never set. Raise the timeout, lower `debounce_ms` so eight rounds
-  stay under it, or set `node.netmon.enabled: false`. A
-  `node.link_dead_timeout_secs` of 0 is exempt from the check.
-
-#### Library surface and internals
-
-- `Node::netmon_trigger()` and `NetmonTrigger::poke()`, an embedder push into
-  the medium-change detector
-  ([#146](https://github.com/jmcorgan/fips/issues/146)). The detector's
-  channel was private end to end, so an embedder whose platform announces a
-  network change had nowhere to put it. That is Android's position: the
-  netlink group bind is refused to an app there, which leaves detection on the
-  poll timer, while the app's `ConnectivityManager` callback knows the moment
-  the default network moved. `poke()` is a bare wake-up with no payload — the
-  detector still samples, and the fingerprint comparison, the debounce, the
-  settled-back suppression and the minimum spacing between reports apply to a
-  pushed wake-up exactly as they do to a kernel event, so a spurious callback
-  costs two samples at the default debounce rather than a socket rebind. It
-  is synchronous and callable from any thread, before or after `start()`; a
-  poke that lands while the detector is sampling is held rather than lost,
-  and a burst in that window coalesces into the one held wake-up (a burst
-  that finds the detector waiting costs two: the one that woke it and the one
-  held). A platform callback is not ordered against the routing table it
-  reports on, so a pushed wake-up whose sample shows nothing moved looks once
-  more after `node.netmon.debounce_ms` instead of leaving the change to the
-  timer; wake-ups from the kernel and the timer are unchanged. The push is
-  selected beside the platform's own source and the timer backstop, never
-  instead of them. The platform wiring (`registerNetworkCallback`, or
-  `NWPathMonitor` on iOS) stays with the embedder, since the crate has no JNI
-  layer.
-
-- `TransportError::InterfaceUnavailable { interface }`. A missing interface and
-  a typo'd interface name were previously the same flat
-  `StartFailed(String)`; nothing downstream could branch on absence.
-
-#### Native datagram API
-
-- `show_routing` reports `pending_native_destinations` and
-  `pending_native_datagrams`: the native API datagrams held for destinations
-  whose session is not yet up, and how many destinations hold any, beside
-  `pending_tun_destinations` and `pending_tun_packets`. The queue is bounded
-  per destination and by the number of destinations, and nothing previously
-  showed a client filling it toward that cap. These count outbound datagrams,
-  unlike `show_native_flows`' per-flow queued count, which covers inbound
-  ones.
-- `node.native_api.grants` names who may use ports 256 to 1023, the feed of
-  routable keys and the learn request: each entry is one `uid` or `gid` with
-  its `ports`, `keys` and `learn`. The IPv6 adapter's grant of port 256 is
-  built in, so no list drops it. Entries are checked at startup on every
-  platform: one principal per entry, something granted, ports from 256 to
-  1023, one grantee per port, and no user grant of port 256 while
-  `tun.enabled` is true. An app-owned TUN on a node that grants port 256 to a
-  user fails `start()` with a configuration error. The native socket reads no
-  caller credentials yet, so it still refuses ports 0 to 1023 to every client
-  and an entry grants nothing over it.
-
-#### Routing and discovery
-
-- A `publish reached no relay` debug line, with the event's kind, its short
-  id and the number of relays asked, when a Nostr advert, inbox relay list or
-  traversal signal publish was accepted by the client but taken by none of
-  the relays. Such a publish is otherwise treated as sent, as before.
-- A `nostr event refused: signature does not verify` debug line, with the
-  event's `kind`, the key it `claimed`, its short `event` id and the `total`
-  refused so far, for each peer Nostr advert or inbox relay list whose id or
-  signature does not verify, and a `nostr events refused for a signature
-  that does not verify` warning, with the count as `forged`, each time the
-  count reaches a power of two.
+- The daemon can own and roll its log file, for supervisors that cannot rotate
+  its output. `node.log_file`, or the `--log-file` flag that overrides it,
+  sends the log to a file instead of stdout. The file is rolled by size at
+  `node.log_max_size_mb` (default 10) and keeps `node.log_max_files` rolled
+  files (default 4, at most 100) as `<name>.1` to `<name>.N`; the live file
+  keeps its name, so `tail -F` follows it. Unset, logging stays on stdout,
+  which journald and syslog already rotate.
+  ([#177](https://github.com/jmcorgan/fips/pull/177),
+  [@Origami74](https://github.com/Origami74))
 
 #### Packaging
 
-- An RPM package for Fedora and RHEL (`packaging/rpm/`,
-  `make -C packaging rpm`), built from the same binaries the `.deb` and the
-  systemd tarball carry and attached to each release beside them. The package
-  is named `fips-mesh`, not `fips`: Fedora's namespace already has a `fips` —
-  an unrelated OpenGL FITS image viewer at 3.4.0 — which owns `/usr/bin/fips`,
-  so a `fips` at 0.6.0 is an older release of that one to every RPM tool, and
-  an ordinary `dnf upgrade` replaces a running mesh node with an image viewer.
-  The spec declares `Conflicts: fips`, since both ship `/usr/bin/fips`.
-  `make rpm` compiles nothing on the host: it builds in the pinned image by way
-  of `build-deb-container.sh`, which has already run the glibc floor and
-  Depends checks, and packages what that produced; `rpmbuild` itself runs in
+- An RPM package for Fedora and RHEL (`packaging/rpm/`, `make -C packaging
+  rpm`), built from the same binaries the `.deb` and the systemd tarball carry
+  and attached to each release beside them. The package is named `fips-mesh`,
+  not `fips`: Fedora's namespace already has a `fips`, an unrelated OpenGL
+  FITS image viewer at 3.4.0, which owns `/usr/bin/fips`, so a `fips` at 0.6.0
+  is an older release of that one to every RPM tool, and an ordinary `dnf
+  upgrade` replaces a running mesh node with an image viewer. The spec
+  declares `Conflicts: fips`, since both ship `/usr/bin/fips`. `make rpm`
+  compiles nothing on the host: it builds in the pinned image by way of
+  `build-deb-container.sh`, which has already run the glibc floor and Depends
+  checks, and packages what that produced; `rpmbuild` itself runs in
   `FIPS_RPM_BUILD_IMAGE` (AlmaLinux 9, pinned by digest), which supplies the
   `systemd-rpm-macros` a build host may lack and writes packages every newer
   rpm can read. `make rpm-host` remains for iteration, as `deb-host` does.
   `testing/check-rpm-floor.sh` reads the glibc requirement rpm derived out of
-  the finished package — the table `dnf` enforces at install time — and fails a
-  build above the declared floor. Erase keeps `/etc/fips`: rpm has no purge, so
-  the code that removes a node's identity keys on a dpkg purge would run on an
-  ordinary erase, including the one a distribution upgrade performs.
+  the finished package (the table `dnf` enforces at install time) and fails a
+  build above the declared floor. Erase keeps `/etc/fips`: rpm has no purge,
+  so the code that removes a node's identity keys on a dpkg purge would run on
+  an ordinary erase, including the one a distribution upgrade performs.
+  ([#165](https://github.com/jmcorgan/fips/pull/165) and
+  [#168](https://github.com/jmcorgan/fips/pull/168),
+  [@glima](https://github.com/glima))
 
 - A pfSense package (`packaging/pfsense/`, `gmake pfsense`). pfSense is
-  FreeBSD underneath, but the FreeBSD package fails there in three
-  silent ways: pfSense runs only `/usr/local/etc/rc.d/*.sh` at boot and
-  re-runs them on WAN IP changes, so the suffixless rc script never
-  starts; `unbound.conf` is generated from `config.xml` with no `conf.d`,
-  so the DNS drop-in is never read; and — on a firewall where the
-  default-on "Allow IPv6" has been turned off — the responder's `::1`
-  default is unreachable when unbound is then generated with
-  `do-ip6: no`, so it binds `127.0.0.1` for robustness. The package
-  ships `fips.sh`, wires the `fips.` zone into the DNS Resolver through
-  `config.xml`, and binds the responder on `127.0.0.1`. It links
-  statically by default, since pfSense runs a FreeBSD base that cannot
-  be obtained to link against; aarch64 is refused, where static binaries
-  fault at `posix_spawn`. Mechanics shared with the FreeBSD builder live
-  in `packaging/common/pkg-lib.sh`, which both source; the FreeBSD
-  package is byte-identical before and after. The pfSense package is
-  built and checked in its own CI job, then installed in the same VM and
-  run through the boot script's start, re-entrant start, a forced
-  `newsyslog` rotation, restart, stop and `pkg delete`
-  (`testing/pfsense-install-smoke.sh`, also the first thing to run on a
-  real box), and attached to each release next to the FreeBSD package,
-  after being run on pfSense Plus 26.03.1 and 26.07 with mesh traffic
-  between them. CI produces both Intel packages from that one FreeBSD 15.1 build:
-  the CE 2.8.1 (`FreeBSD:15:amd64`) package, and the CE 2.9 / Plus 26.x
-  (`FreeBSD:16:amd64`) package as the same static binaries relabelled,
-  which is the direction FreeBSD's binary compatibility supports and has
-  been run on pfSense Plus 26.03.1 and 26.07. ARM stays
-  build-it-yourself because rustup ships no toolchain for it. See
-  `packaging/pfsense/README.md`.
+  FreeBSD underneath, but the FreeBSD package fails there in three silent
+  ways: pfSense runs only `/usr/local/etc/rc.d/*.sh` at boot and re-runs them
+  on WAN IP changes, so the suffixless rc script never starts; `unbound.conf`
+  is generated from `config.xml` with no `conf.d`, so the DNS drop-in is never
+  read; and, on a firewall where the default-on "Allow IPv6" has been turned
+  off, the responder's `::1` default is unreachable when unbound is then
+  generated with `do-ip6: no`, so it binds `127.0.0.1` for robustness. The
+  package ships `fips.sh`, wires the `fips.` zone into the DNS Resolver
+  through `config.xml`, and binds the responder on `127.0.0.1`. It links
+  statically by default, since pfSense runs a FreeBSD base that cannot be
+  obtained to link against; aarch64 is refused, where static binaries fault at
+  `posix_spawn`. Mechanics shared with the FreeBSD builder live in
+  `packaging/common/pkg-lib.sh`, which both source; the FreeBSD package is
+  byte-identical before and after. The pfSense package is built and checked in
+  its own CI job, then installed in the same VM and run through the boot
+  script's start, re-entrant start, a forced `newsyslog` rotation, restart,
+  stop and `pkg delete` (`testing/pfsense-install-smoke.sh`, also the first
+  thing to run on a real box), and attached to each release next to the
+  FreeBSD package, after being run on pfSense Plus 26.03.1 and 26.07 with mesh
+  traffic between them. CI produces both Intel packages from that one FreeBSD
+  15.1 build: the CE 2.8.1 (`FreeBSD:15:amd64`) package, and the CE 2.9 / Plus
+  26.x (`FreeBSD:16:amd64`) package as the same static binaries relabeled,
+  which is the direction FreeBSD's binary compatibility supports and has been
+  run on pfSense Plus 26.03.1 and 26.07. ARM stays build-it-yourself because
+  rustup ships no toolchain for it. See `packaging/pfsense/README.md`.
+  ([#153](https://github.com/jmcorgan/fips/pull/153),
+  [#159](https://github.com/jmcorgan/fips/pull/159),
+  [#160](https://github.com/jmcorgan/fips/pull/160),
+  [#161](https://github.com/jmcorgan/fips/pull/161) and
+  [#162](https://github.com/jmcorgan/fips/pull/162),
+  [@fr34aky](https://github.com/fr34aky);
+  [#157](https://github.com/jmcorgan/fips/issues/157))
 
-- Every release now carries `fips-<version>-source.tar.gz`, an archive of
-  the tag, and the `fips` AUR package builds from it instead of GitHub's
-  generated archive, whose compressed bytes are not promised stable.
 - Release files are signed. From this release on, its release candidates
   included, every file attached to a GitHub release, the
   `checksums-<platform>.txt` files and the source tarball included, has a
@@ -508,7 +688,182 @@ with v0.5.x or earlier peers.
   stay unsigned, as do the OpenWrt packages' Blossom copies and the
   `fips-git` AUR package.
 
+- The NixOS module takes its configuration and identity from the NixOS
+  configuration. `services.fips.settings` renders `/etc/fips/fips.yaml`,
+  merged over the module's defaults for the TUN, the DNS responder, the UDP
+  and TCP transports and peers, so only overrides need setting, and a rebuild
+  that changes it restarts `fips` and `fips-gateway`. Left unset, the default,
+  `fips.yaml` is seeded once from `services.fips.configFile` and is the
+  operator's to edit, as before; setting both is an evaluation error.
+  `services.fips.persistentIdentity` turns on `node.identity.persistent`, so
+  the node keeps one key in `/etc/fips/fips.key` across restarts and
+  rebuilds; without `settings` it changes only a freshly seeded `fips.yaml`,
+  never one already there. `services.fips.identityKeyFile` names a runtime
+  secret path (sops-nix, agenix) holding the node's `nsec` as
+  `fipsctl keygen` writes it, and implies persistence. The module installs
+  it as `/etc/fips/fips.key`, `0600 root:root`, at every start, so a rotated
+  secret takes effect; a key it replaces is kept beside it as
+  `fips.key.replaced-<time>`, with a warning in the journal. A missing secret
+  fails the start, and so, without `settings`, does a `fips.yaml` that does
+  not set `persistent: true`. `node.identity.nsec` in `settings` is an
+  evaluation error.
+  ([#226](https://github.com/jmcorgan/fips/pull/226),
+  [@jurraca](https://github.com/jurraca))
+
+- `services.fips.firewall.enable`, off by default, has the NixOS module load
+  the packaged `fips.nft` baseline as `fips-firewall.service`. It polices only
+  the `fips0` mesh interface: inbound traffic there is refused except
+  established and related traffic, ICMPv6 echo requests and the operator's
+  own rules, and outbound is unrestricted.
+  `services.fips.firewall.extraRules` adds nftables rule lines to the inbound
+  chain (`/etc/fips/fips.d/extra.nft`), and
+  `services.fips.firewall.extraForwardRules` to the forward chain that sees
+  `fips-gateway` port forwards (`/etc/fips/fips.d/forward/extra.nft`). A
+  rebuild that changes them, or the package, reloads the ruleset in place,
+  with no moment without it. The NixOS host firewall still applies: open a
+  port in both, or set `networking.firewall.trustedInterfaces = [ "fips0" ]`.
+  With `networking.nftables.enable`, the baseline loads after
+  `nftables.service` and follows its restarts and reloads, whose ruleset
+  flush would otherwise remove it.
+  ([#226](https://github.com/jmcorgan/fips/pull/226),
+  [@jurraca](https://github.com/jurraca))
+
+#### Library surface and internals
+
+- `TransportError::InterfaceUnavailable { interface }`. A missing interface and
+  a typo'd interface name were previously the same flat
+  `StartFailed(String)`; nothing downstream could branch on absence.
+
+#### Documentation
+
+- A tutorial on keeping peers while a node moves between networks
+  (`docs/tutorials/roam-between-networks.md`), and how-tos for binding
+  transports to interfaces (`docs/how-to/bind-transports-to-interfaces.md`),
+  configuring multipath (`docs/how-to/configure-multipath.md`) and diagnosing
+  path switching (`docs/how-to/diagnose-path-switching.md`).
+
+- An upgrade guide for operators moving a node from v0.5.x
+  (`docs/how-to/upgrade-a-node-to-v0.6.md`), and a migration guide for
+  embedders of the library (`docs/how-to/migrate-an-embedder-to-v0.6.md`).
+
+- A metrics reference for `show_metrics` (`docs/reference/metrics.md`), a
+  package reference giving, for each package format, how it upgrades, its
+  install and remove commands and its installed paths
+  (`docs/reference/packages.md`), and the multipath design
+  (`docs/design/fips-multi-path-switchover.md`) with the path messages in
+  the wire formats reference. The configuration, CLI, control socket,
+  native API and security references and the Bluetooth and reachability
+  how-tos cover the features of this release, and the `--log-file` flag is
+  in the `fips` CLI reference.
+
 ### Changed
+
+#### Library surface and internals
+
+- **Source-breaking for consumers of the library crate**: code written against
+  v0.5.3's library API needs changes to build against v0.6.0, and some of it
+  behaves differently. The embedder migration guide,
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md),
+  covers the library changes in v0.6.0, starting with the moved import paths,
+  with what to do for each. The changed signatures and fields of the gateway,
+  BLE pool and bloom items, shared with v0.5.4, are listed in the 0.5.4
+  section below; in v0.6.0, `BloomState` is
+  `fips_core::proto::bloom::BloomState`, outside fips-core's semver promise.
+
+- **Changed for consumers of the library crate**: the daemon builds its
+  node with `Node::with_identity` from the identity it resolved, rather than
+  writing the key into the config for `Node::new` to read back.
+  `Node::new(config)` now runs as a new identity on every start, since the
+  config holds no key, and `Node::with_identity` reads every setting from
+  the config: before, it built a node that was never leaf-only, whatever
+  `node.leaf_only` said, and ignored the lookup backoff and forward interval
+  settings. `fipsctl show status` and the control socket's `show_status`
+  now report `persistent` as configured; before, every daemon reported
+  `persistent: true`, ephemeral ones included.
+
+- **Source-breaking for consumers of the library crate**: public enums
+  gained variants, and none is `#[non_exhaustive]`, so a `match` on one
+  without a wildcard arm stops building: `fips::ConfigError`
+  (`RemovedNsec`, `EphemeralKeyPresent`, `NotRootOwned`, `Writable`),
+  `fips::NodeError` (`IdentityHeld`, `SendUnavailable`),
+  `fips::TransportError` (`InterfaceUnavailable`, `Unreachable`),
+  `fips::nostr::OverlayTransportKind` (`Unknown`), the native API's
+  `DropReason` and `DropCause` (`PeerShare`),
+  `fips::ipv6tun::tun::TunError` on Windows (`ShutDown`),
+  `fips_core::identity::IdentityError` (`NonCanonicalNpub`) and
+  `fips_core::proto::link::LinkMessageType` (`PathProbe`, `PathAck`,
+  `PathClose`). Add an arm for each new variant, or a wildcard arm.
+
+- **Source-breaking for consumers of the library crate**:
+  `fips::ipv6tun::tun::TunError::Ipv6Disabled` carries the reason as a
+  `String`; match it as `Ipv6Disabled(_)`.
+
+- **Source-breaking for consumers of the library crate**:
+  `fips::SessionFlags` no longer has the `request_ack` and `bidirectional`
+  fields, or `with_ack()` and `bidirectional()`. The SessionSetup flags byte is
+  reserved with no named bits, and nothing used them. The type now carries the
+  byte as it arrived.
+
+- **Source-breaking for consumers of the library crate**:
+  `fips::utils::onlink::OnLinkPrefixes::read_system()` is now the free
+  function `fips::utils::onlink::read_system()`. The prefix set moved to
+  `fips-core`, where nothing may read the system, and is
+  `fips_core::utils::onlink::OnLinkPrefixes`, with `read_suspect` beside it
+  and no re-export at the old path; the read stays in `fips`, and Rust
+  allows no inherent method on another crate's type. The read, its result
+  and its log lines are unchanged.
+
+- **Source-breaking for consumers of the library crate**: the Nostr
+  rendezvous handle's advert methods change. `fips::nostr::NostrRendezvous`
+  loses `update_local_advert`, `learn_public_udp_addr` and
+  `maintain_advert_cache`: the engine keeps its advert cache, learns its
+  public UDP address and prunes the cache itself. It gains `set_transports`,
+  which hands the engine the node's advertisable transports without
+  waiting, and `assemble_advert`, which waits until the advert is assembled
+  from them. `cached_endpoints` is now `async`, as is
+  `RendezvousDriver::cached_addresses`; `RendezvousDriver` gains
+  `publish_initial_advert`, and its `refresh_overlay_advert` takes
+  `&mut self`. `AdvertTransportSnapshot` derives `Debug`, `Clone`,
+  `PartialEq` and `Eq`.
+
+- **Source-breaking for consumers of the library crate**: the Nostr
+  rendezvous handle's traversal methods change. `record_traversal_failure`
+  is `async`, takes no time, and returns a `fips::nostr::FailureReply`: the
+  decision and the Unix time in milliseconds it was computed at, from which
+  the caller measures the cooldown. `note_version_mismatch` replaces
+  `record_protocol_mismatch`: it takes the datagram's transport, address
+  and versions, and logs the protocol-mismatch warning itself, with the
+  receive loop's target, text and fields. `set_capacity` replaces
+  `set_outbound_admission`; the node calls it when its capacity changes.
+  `record_traversal_success`, which nothing called, is removed: the engine
+  records a traversal's success itself when it adopts the socket.
+
+- **Source-breaking for consumers of the library crate**: `fips::HostClock`
+  and `fips::HostInstant`, the host's monotonic clock and its instant, are
+  public, and the library takes a `HostInstant` where it took Unix
+  milliseconds. `fips::CoordCache` is `CoordCache<OsEntropy, HostInstant>`
+  and its methods take a `HostInstant`; `fips_core::cache::CacheEntry` is
+  generic over the instant. `Node::pending_lookups_iter` yields entries
+  whose `initiated_ms` and `last_sent_ms` fields are renamed `initiated`
+  and `last_sent` and hold a `HostInstant`. `fips::native::registry::Registry`
+  (`connect`, `deliver`, `accept` and `expire`), its `FlowView::at`, and
+  `fips::native::link`'s `serve` and `deliver` take or hold a
+  `HostInstant`. The core crate's lookup state (`Lookup` and the lookup
+  free functions, `LookupBackoff`, `LookupForwardRateLimiter`), its
+  routing-error and per-address rate limiters (`Router`,
+  `RoutingErrorRateLimiter`, `PerAddrRateLimiter`) and its PathBroken
+  quorum (`LinkQuorum`), reached through `fips::fips_core`, are generic
+  over the instant they measure time in. Every changed item is in
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md).
+
+- `fips::ipv6tun::tun::TunTx`, which `Node::tun_tx()` returns, is now a
+  struct rather than an alias of `std::sync::mpsc::Sender<Vec<u8>>`, because
+  the queue toward the host is now bounded. `send` and `clone` keep their
+  signatures, and `send` still fails only when the reader has gone; a packet
+  that finds the queue full is dropped and counted, and `send` returns `Ok`.
+  `dropped()` reads the count. Code that names the type as an `mpsc::Sender`
+  must name `TunTx` instead. `TunDevice::create_writer` takes the queue's
+  capacity as a third argument.
 
 - The source tree is now a Cargo workspace: `fips-mesh` is in `crates/fips`
   and `fips-core` in `crates/fips-core`, under a virtual top-level
@@ -518,6 +873,91 @@ with v0.5.x or earlier peers.
   `fips = { package = "fips-mesh", path = "../fips/crates/fips" }`, and
   `cargo install --path` takes `crates/fips` rather than the top level.
   Installed packages are unchanged.
+
+- Transport address clones share immutable bytes instead of allocating a copy.
+  Socket addresses are formatted on the stack so construction still needs only
+  one allocation, including scoped IPv6 addresses.
+  ([#173](https://github.com/jmcorgan/fips/pull/173),
+  [@mmalmi](https://github.com/mmalmi))
+
+#### Identity and config
+
+- **Breaking for configurations layered across several search-path files**:
+  run without `--config`, `fips` now layers `tun.enabled`, `dns.enabled` and
+  `node.identity.persistent` across the config files on its search path like
+  every `node` key: the last file that sets one decides it, and a file that
+  does not set it leaves it as an earlier file set it. A later file could not
+  turn the TUN or a persistent identity off, and a later file that did not
+  mention `dns.enabled` turned the DNS responder back on. Check the files on
+  the search path before upgrading: a later `tun.enabled: false` now stops the
+  TUN being created; an earlier `dns.enabled: false` now keeps the responder
+  off unless a later file sets it true; and a later
+  `node.identity.persistent: false` now starts the node with an ephemeral
+  identity, or refuses to start when `fips.key` is beside the config (see
+  below) or when nothing else in the files configures the node. Services
+  started with `--config`, or on Windows with `FIPS_CONFIG` set, are not
+  affected.
+
+- **Breaking for nodes run with an ephemeral identity beside a key file**: a
+  start with `node.identity.persistent` off now refuses to start when
+  `fips.key` is beside the config, naming the key file and
+  `node.identity.persistent`, and leaves the key where it is. Before, it
+  moved the key aside to `fips.key.unused` with a warning and ran as a new
+  identity, so a node that lost `node.identity.persistent: true` from its
+  config, or was started on the wrong config, came up under a different
+  npub, node address and mesh IPv6 address while its peers still named the
+  old one. Set `node.identity.persistent: true` to use the key, or move the
+  file away to run ephemeral. A persistent start still warns about a
+  `fips.key.unused` an earlier release left, and names its npub.
+  **Upgrade note for nodes upgrading from v0.5.1 or earlier**: those
+  releases wrote `fips.key` on every ephemeral start, so a node that ran
+  ephemeral on them has a stale key file of its own, and its first start on
+  v0.6.0 is refused. Delete the stale `fips.key`, or set
+  `node.identity.persistent: true` to run as the identity it holds.
+
+- **Breaking for root nodes started without `--config`**: on Unix, `fips`
+  or `fips-gateway` running as root without `--config` now reads only root's
+  own system config, and never root's user config directory,
+  `~/.fips.yaml` or `./fips.yaml` in the directory it was started from.
+  Another account may be able to write those files, and a config there can
+  set anything, the node identity included. It names each such file it
+  finds, and does not read, in a warning that points at `--config`. It
+  refuses to start when a config file at the system path is not owned by
+  root, naming the file and its owner, or when root owns it but its group or
+  every user can write it, naming the file and its mode; remove the write
+  bit with `chmod 600` or `chmod 640`, or pass `--config`. A file named with
+  `--config` is read as given, so the packaged services, which pass it, are
+  not affected, and a start that is not root searches as before. To start a
+  root node by hand from another file, pass `--config` with the file to use.
+
+- A configuration value below a protocol floor now runs at the floor, with
+  a warning at start naming the key, the configured value and the value
+  used: `node.link_dead_timeout_secs` at least 30,
+  `node.cache.coord_ttl_secs` at least 300, and under
+  `node.rendezvous.nostr`, `signal_ttl_secs` at least 120,
+  `attempt_timeout_secs` at least 10, `max_concurrent_incoming_offers` at
+  least 16 and `max_concurrent_offers_per_npub` at least 4. Before, each
+  was used as configured, and a `max_concurrent_offers_per_npub` of 0
+  stopped the node starting. The start-up check that
+  `node.rendezvous.nostr.replay_window_secs` exceeds the signal lifetime
+  plus 60 s of clock-skew grace on each side now uses the lifetime the node
+  runs with, so a configuration that passed it only because its
+  `signal_ttl_secs` was below 120 is now refused: set `replay_window_secs`
+  above 240.
+
+- A handshake to a node this node is not configured to dial, at an address
+  an mDNS advert gave, now resends its msg1 at most 5 times, six msg1 in
+  all, whatever `node.rate_limit.handshake_max_resends` says, and a value
+  above 5 logs a warning at start. Dials to configured peers keep the
+  configured count. A link rekey attempt now ends within 30 s: above 30,
+  every link rekey timer derived from
+  `node.rate_limit.handshake_timeout_secs` runs at its 30 s value, except
+  the hold kept for a peer's pending rekey, and a warning at start says so.
+  Initial link handshakes and session handshakes still use the configured
+  timeout. Before, a node configured with more resends or a longer timeout
+  went past the limits the protocol sets for both.
+
+#### Multipath
 
 - Multipath is on by default (`node.path.enabled: true`). A node with two
   paths to a peer that also has it keeps both and moves between them. Set
@@ -555,68 +995,54 @@ with v0.5.x or earlier peers.
   it is now delivered and counted in the link's statistics, but does not move
   the link to that transport or address.
 
-- On Windows the TUN adapter's address, IPv6 MTU and `fd00::/8` route are set
-  through the IP Helper API instead of `netsh`, and a failure of any of them now
-  fails TUN setup, so the node continues without a TUN as on the other
-  platforms instead of reporting an active TUN that lacks its address, route or
-  MTU. An address or route already present is recognised by its error code,
-  whatever the system's language. Setup waits up to five seconds for a new
-  adapter to appear in the IPv6 stack instead of a fixed half second, and a
-  failed route removal at stop is logged instead of ignored.
+#### Interface binding and presence
 
-- On macOS and FreeBSD the TUN interface is configured by direct kernel calls
-  (interface ioctls, `sysctlbyname` and the routing socket) instead of by
-  running `ifconfig`, `route` and `sysctl`, so whether a step failed is decided
-  by the kernel's error code, and a failure names the step and carries the
-  system's message. A `fd00::/8` route already present through the TUN
-  interface itself is accepted on both platforms (macOS used to fail TUN setup
-  on it); one already present through a different interface now fails TUN
-  setup on both (FreeBSD used to accept it). The MTU is no longer set a second
-  time after the `tun` crate has set it.
+- `Degraded` is now a level rather than a latch. The supervisor's reason set
+  was monotonic, which was correct while no child could recover; with recovery
+  it would have meant "something broke at some point since boot" rather than
+  "something is broken now". Interface absence is tracked in its own reversible
+  set and node health is recomputed on every transition **in both directions**,
+  so plugging the WAN back in clears `Degraded` without a restart. A transport
+  whose interface is absent still counts as up, so a single-interface node that
+  boots before its wifi degrades rather than exiting on "no transports".
 
-- The debug lines for handshake msg1 and msg2 handling, link promotion and
-  cross-connection resolution at msg2 now say where a message came from and
-  which handshake it belongs to. They carry the transport and address the
-  message arrived on (`transport_id`, `remote_addr`); the duplicate-msg1
-  resend lines also name the pending link (`link_id`). "Connection promoted to
-  active peer" and "Cross-connection: swapped to outbound session" carry the
-  msg1's sender index (`msg1_sidx`) and the first four bytes of its SHA-256
-  digest (`msg1_dg`); those two and the other "Cross-connection:" line carry
-  the first four bytes of the resulting session's handshake hash (`epoch`),
-  and the promotion line logs `direction`. Both ends of a link derive the
-  same digest and hash, so their logs can be joined on these fields. Message
-  texts and levels are unchanged.
+- The Ethernet receive loop backs off and exits on a dead socket instead of
+  spinning on `Err` with a `warn!` per iteration, and the ad-hoc ENXIO
+  socket-reopen in the beacon sender is gone. Both hand recovery to the
+  presence machine: one mechanism for every cause rather than one hack per
+  symptom. Beacons pause while an interface is absent.
 
-- On the Noise XX line, each link's rekeys run on the link's rekey machine.
-  The initiator reads the peer's msg2, sends msg3 and moves to the new
-  session 2 seconds later, or after the handshake's round trip when that is
-  longer, rather than at the next tick; it keeps the msg3 and resends it at
-  1, 3, 7 and 15 seconds until it hears the peer under the new session, and
-  starts no further rekey meanwhile. The responder answers the msg1 on a
-  fresh inbound handshake, which reads the msg3 and hands a declared rekey
-  to the link's rekey machine; the machine holds the new session until the
-  initiator's first frame under it, and settles two rekeys that cross by
-  address order. A declaration naming the session the responder is still
-  draining is taken as a rekey too, so a rekey the peer starts after this
-  node moved on with its msg3 lost converges instead of splitting the link.
-  Each inbound handshake holds its session index from msg1 and gives it back
-  at every exit; an index named only by a message header is never freed. A
-  copy of a rekey msg3 that arrives after the rekey was taken is dropped
-  without counting `unknown_connection`. A rekey msg1 the transport refuses
-  is counted as lost and the rekey stays in flight, instead of ending it and
-  counting `bad_state`. A second dial to a peer whose link this node dialed
-  is resolved by address order, as every crossing dial is. No message format
-  changes.
+#### Peer and link state
 
-- On the Noise XX line, each end-to-end session's first handshake and
-  rekeys run on the session's rekey machine. The initiator of a rekey keeps
-  its current session until the peer shows it holds the new one, the
-  responder moves to the new session when it reads msg3 and prompts the
-  peer at once, a responder holds a bounded number of answered setups, and
-  a session that carried data but heard nothing back starts a rekey. The
-  negotiation payload rides the first handshake's ack and msg3 as before,
-  and no rekey's ack or msg3; a msg3 with a payload completes a rekey too.
-  No message format changes.
+- Runtime peer updates (`update_peers`) and `fipsctl connect` no longer dial a
+  new address for a peer whose link is live, matching discovery. Such a dial
+  did not move the link: the two ends resolved it as a crossing dial on the
+  link they already had. A peer quiet for longer than
+  `node.heartbeat_interval_secs` is still dialed on the new address, so
+  failover is unchanged. `fipsctl connect` to a live peer succeeds with
+  `refreshed: false` and a new `detail: "peer live, not dialled"` field.
+- On the XX FMP handshake, an over-cap inbound connection is rejected
+  solely by the late `promote_connection` check, and the resulting
+  `MaxPeersExceeded` rejection is logged at debug rather than warn so a
+  saturated node under sustained inbound pressure does not emit WARN
+  spam for these expected policy rejections. There is no early cap gate:
+  on XX the peer's identity is not known until the third handshake
+  message, by which point Msg1, Msg2, and Msg3 have all crossed the
+  wire, so an early gate would save no wire bytes and would govern
+  exactly the same net-new-peer set as the late check. The known-peer /
+  cross-connection bypass — which also covers peers the node is itself
+  dialing, e.g. configured `auto_connect` peers — is handled by that
+  late check, since those peers return earlier via the cross-connection
+  paths and are not subject to the cap.
+- A dial that names a peer now requires that peer to answer. Under Noise XX
+  the responder's static key arrives during the handshake instead of being
+  pinned before it, so a cryptographically valid msg2 proves only that
+  somebody answered, not that the peer we asked for did. The initiator holds
+  the dial-time identity in its own field and compares it against the
+  identity msg2 carried, dropping the leg on a mismatch. Two situations that
+  used to end in a connection no longer do, both of them intended.
+
+#### Sessions and rekey
 
 - `handshake_resend_interval_ms` and `handshake_resend_backoff` no longer
   shape a link rekey's msg1 resends, nor the inbound idle deadline of TCP
@@ -687,6 +1113,219 @@ with v0.5.x or earlier peers.
   age and the key-epoch bit last seen from the peer. No message format
   changes.
 
+- The anti-replay window of every link and session is 8192 frames wide, up
+  from 2048, and each window takes 768 bytes more memory. Under load a link whose
+  frames arrive on two of the receiver's UDP sockets is reordered by the
+  receiver's own queues: a path probe on the idle socket is read ahead of
+  the bulk stream queued on the other, moved the window, and the queued
+  frames were refused as replays. The new width covers a full default
+  receive buffer of the smallest frames plus the sender's encrypt queue. A
+  node configured with a larger `recv_buf_size` can still queue more than
+  the window covers. The width is the receiver's own choice, so nothing
+  changes on the wire, and a peer that keeps 2048 interoperates unchanged.
+- On the Noise XX line, each link's rekeys run on the link's rekey machine.
+  The initiator reads the peer's msg2, sends msg3 and moves to the new
+  session 2 seconds later, or after the handshake's round trip when that is
+  longer, rather than at the next tick; it keeps the msg3 and resends it at
+  1, 3, 7 and 15 seconds until it hears the peer under the new session, and
+  starts no further rekey meanwhile. The responder answers the msg1 on a
+  fresh inbound handshake, which reads the msg3 and hands a declared rekey
+  to the link's rekey machine; the machine holds the new session until the
+  initiator's first frame under it, and settles two rekeys that cross by
+  address order. A declaration naming the session the responder is still
+  draining is taken as a rekey too, so a rekey the peer starts after this
+  node moved on with its msg3 lost converges instead of splitting the link.
+  Each inbound handshake holds its session index from msg1 and gives it back
+  at every exit; an index named only by a message header is never freed. A
+  copy of a rekey msg3 that arrives after the rekey was taken is dropped
+  without counting `unknown_connection`. A rekey msg1 the transport refuses
+  is counted as lost and the rekey stays in flight, instead of ending it and
+  counting `bad_state`. A second dial to a peer whose link this node dialed
+  is resolved by address order, as every crossing dial is. No message format
+  changes.
+- On the Noise XX line, each end-to-end session's first handshake and
+  rekeys run on the session's rekey machine. The initiator of a rekey keeps
+  its current session until the peer shows it holds the new one, the
+  responder moves to the new session when it reads msg3 and prompts the
+  peer at once, a responder holds a bounded number of answered setups, and
+  a session that carried data but heard nothing back starts a rekey. The
+  negotiation payload rides the first handshake's ack and msg3 as before,
+  and no rekey's ack or msg3; a msg3 with a payload completes a rekey too.
+  No message format changes.
+- Rekey timer jitter is enabled on next's XX FMP rekey path
+  (`REKEY_JITTER_SECS = 15` at `crates/fips/src/node/mod.rs`), matching the
+  IK-line behavior on maint/master. It had been temporarily set to
+  `0` on next because variable-interval rekeys exposed three XX
+  rekey-path defects that left the two endpoints on divergent Noise
+  sessions; those defects are fixed (see `### Fixed`), so the
+  per-session signed jitter over `[-15, +15]` seconds is restored.
+  `node.rekey.after_secs` is the nominal interval rather than a floor;
+  mean is preserved.
+
+#### Routing and discovery
+
+- **Breaking for Nostr traversal configured on one side only**: under
+  `node.rendezvous.nostr.policy` `configured_only`, the default, and under
+  `disabled`, a node now answers an inbound traversal offer only from a
+  configured peer that uses Nostr traversal (`via_nostr: true`, or a `udp`
+  address of `nat`). An offer from any other npub is dropped before it
+  takes an admission slot, is answered or is punched, with a warning at
+  most once a minute naming the sender and the number held back. Before, a
+  node answered a traversal offer from any npub under every policy, sending
+  its addresses and running the hole punch for a stranger. Nostr traversal
+  now needs both nodes to configure each other, or the answering node to
+  set `policy: open`, which answers every offer as before. Peers added or
+  removed at run time take effect without a restart. The configuration
+  reference, the open discovery tutorial, the Nostr how-to and the Nostr
+  discovery design say so.
+
+- A FilterAnnounce to a newly connected peer is held until that peer sends its
+  first authenticated frame. A peer that completes a handshake and then sends
+  nothing no longer draws a filter, or its resends, on every connection; other
+  peers get theirs about one round trip later than before.
+
+- The two Nostr advert warnings about a wildcard-bound transport left out of
+  the advert (`advert: udp public=true bound to wildcard but STUN observation
+  failed …` and `advert: tcp advertise_on_nostr=true bound to wildcard …`)
+  are logged each time the advert is assembled, which is when the node's
+  transports change or a learned public address ages out, instead of every
+  second while the condition holds.
+
+- Nostr relay connections are closed when the Nostr engine shuts down,
+  rather than left for the relays to time out.
+
+- A Nostr relay subscription retried after a failed subscribe no longer
+  opens a second subscription on a relay that took the first attempt, so
+  that relay no longer delivers each matching event twice.
+
+#### IPv6 adapter and TUN
+
+- A TCP flow over `fips0` moves about 1.9 times what it did before this
+  change, and about 1.2 times what it moved on v0.5.3, measured with one flow
+  between two nodes on one host. Each frame a node receives does less work: the link
+  and session rekey state no longer derives the peer's address with a hash
+  on every frame, a frame under the current keys is delivered without
+  building the full set of rekey actions, decrypts into a buffer the node
+  keeps rather than a new one, copies no key material, and takes the
+  process-wide epoch lock only when it draws a new epoch, and the session it
+  arrives on is updated where it is stored. The IPv6 adapter reuses the
+  address of the peer it last delivered from, rebuilds a received packet in
+  the buffer it is handed, and looks a datagram's session up once on
+  receive and once on send. Nothing on the wire changes.
+
+- **Breaking for programs that read the control socket directly**: the
+  daemon's control socket no longer answers `tun_state`, `tun_name` and
+  `effective_ipv6_mtu` in `show_status`, nor the `show_listening_sockets`
+  command; the IPv6 adapter's status socket answers them (see Added).
+  `fipsctl` and `fipstop` output is unchanged. A program that reads the
+  control socket directly must ask the adapter's socket for them. Against
+  this daemon, a `fipsctl` from before this release omits `tun_state`,
+  `tun_name` and `effective_ipv6_mtu` from `show status`, and an older
+  `fipstop` shows them as `-` and hides the listening panel.
+  `fips::control::queries::show_status` returns the node's keys only. Where
+  a transport's MTU is below 110 bytes, too small for any IPv6 packet,
+  `effective_ipv6_mtu` now reads 33 rather than the transport MTU less 77.
+
+- `fipsctl` and `fipstop` also read the IPv6 adapter's status socket beside
+  the control socket they are given, for `show_status`'s TUN fields when the
+  daemon does not give them and for the listening panel; their output is
+  unchanged, and against a daemon that has no adapter socket they show what
+  the daemon gives.
+
+- The TUN boundary's TCP MSS clamp now tracks the node's egress MTU at runtime
+  instead of freezing it at startup. `transport_mtu()` is the minimum across
+  *bound* transports, so a transport that binds minutes after start can be the
+  narrow one, but the TUN reader and writer were handed a `u16` computed once
+  when they spawned, while every other consumer (`show_status`, the
+  control-socket snapshot, the session-layer fragmentation check) read it
+  live. A node could therefore report one effective IPv6 MTU and clamp to
+  another. The ceiling is now shared with those threads and recomputed
+  whenever the bound set changes, in both directions: a narrow interface
+  appearing tightens it, and its departure releases it. Adopting a
+  NAT-traversal transport, and dropping a bootstrap transport nothing uses any
+  more, count as such changes, so the clamp agrees with the Packet Too Big
+  threshold through hole punching as well. MSS is negotiated per connection,
+  so a change applies to connections opened after it; existing ones are not
+  disturbed.
+
+- A datagram to the IPv6 port that arrives marked Congestion Experienced is
+  counted in `congestion.ce_received` as it arrives, before the IPv6 adapter
+  rebuilds its packet, so one whose payload is not a compressed IPv6 packet
+  is now counted too; before, only a datagram whose packet was rebuilt was
+  counted.
+
+- On Windows the TUN adapter's address, IPv6 MTU and `fd00::/8` route are set
+  through the IP Helper API instead of `netsh`, and a failure of any of them now
+  fails TUN setup, so the node continues without a TUN as on the other
+  platforms instead of reporting an active TUN that lacks its address, route or
+  MTU. An address or route already present is recognized by its error code,
+  whatever the system's language. Setup waits up to five seconds for a new
+  adapter to appear in the IPv6 stack instead of a fixed half second, and a
+  failed route removal at stop is logged instead of ignored.
+
+- On macOS and FreeBSD the TUN interface is configured by direct kernel calls
+  (interface ioctls, `sysctlbyname` and the routing socket) instead of by
+  running `ifconfig`, `route` and `sysctl`, so whether a step failed is decided
+  by the kernel's error code, and a failure names the step and carries the
+  system's message. A `fd00::/8` route already present through the TUN
+  interface itself is accepted on both platforms (macOS used to fail TUN setup
+  on it); one already present through a different interface now fails TUN
+  setup on both (FreeBSD used to accept it). The MTU is no longer set a second
+  time after the `tun` crate has set it.
+
+#### Control tools
+
+- **Breaking for programs that write to the local sockets directly**: a
+  request to the daemon's or gateway's control socket, the IPv6 adapter's
+  status socket or the native API socket must be one JSON object with
+  `command` and `params` each named once, and its `params`, when present and
+  not `null`, a JSON object with no member named twice at any depth. A
+  top-level array, `params` that are not an object, and a repeated
+  `command`, `params` or `params` member are refused with
+  `invalid request: ...`; before, an array was read as a request and a
+  repeated member took its last value. The native API's `params` also
+  refuse a member their command does not name. `fipsctl`, `fipstop` and the
+  native client library already send only this form. Unknown top-level
+  members are still ignored.
+
+#### Logging
+
+- Tracing targets of the TUN adapter, DNS responder and ICMPv6 code move from
+  `fips::upper::*` to `fips::ipv6tun::*`, because the module they log from is
+  now `ipv6tun` (for example `fips::upper::tun` becomes `fips::ipv6tun::tun`).
+  The TCP MSS clamp's per-destination trace lines ("per_flow_max_mss: ...")
+  are the exception: they log as `fips::ipv6tun::mss`, so a filter that named
+  `fips::upper::tun` for them now needs `fips::ipv6tun::mss` as well as
+  `fips::ipv6tun::tun`.
+  The hosts-file loader and reloader log as `fips::hosts` rather than
+  `fips::upper::hosts`, since the hosts file is now a top-level module. The
+  ICMPv6 Packet Too Big debug lines ("Sending ICMP Packet Too Big", "Rate
+  limiting ICMP Packet Too Big") log as `fips::ipv6tun::icmp` rather than
+  `fips::node::handlers::session`, so a `fips::node=debug` filter no longer
+  shows them. All logging from TUN and DNS start and stop (for example "TUN
+  device active", "Shutting down TUN interface" and "DNS responder started",
+  with their failure warnings), and the error logged when a TUN thread or the
+  DNS responder panics ("Supervised child panicked; reporting its exit"), logs
+  as `fips::ipv6tun::lifecycle` rather than `fips::node::lifecycle`, so a
+  filter on `fips::node::lifecycle` or `fips::node` no longer selects it. An
+  existing `RUST_LOG` filter naming an old target still parses and simply
+  stops matching, so the symptom is missing log lines rather than an error.
+  Update `RUST_LOG` filters, journal-watch recipes and any log-scraping alert
+  accordingly.
+
+- The debug lines for handshake msg1 and msg2 handling, link promotion and
+  cross-connection resolution at msg2 now say where a message came from and
+  which handshake it belongs to. They carry the transport and address the
+  message arrived on (`transport_id`, `remote_addr`); the duplicate-msg1
+  resend lines also name the pending link (`link_id`). "Connection promoted to
+  active peer" and "Cross-connection: swapped to outbound session" carry the
+  msg1's sender index (`msg1_sidx`) and the first four bytes of its SHA-256
+  digest (`msg1_dg`); those two and the other "Cross-connection:" line carry
+  the first four bytes of the resulting session's handshake hash (`epoch`),
+  and the promotion line logs `direction`. Both ends of a link derive the
+  same digest and hash, so their logs can be joined on these fields. Message
+  texts and levels are unchanged.
+
 - A peer that keeps completing handshakes with one outcome no longer draws
   one debug line per handshake. Each such outcome at msg3 (a resend of the
   stored msg2 for a duplicate handshake, an epoch change dropped by the
@@ -748,419 +1387,25 @@ with v0.5.x or earlier peers.
   peer rows carry `tree_role` (`parent`, `child` or `none`). Message texts are
   unchanged.
 
-- A FilterAnnounce to a newly connected peer is held until that peer sends its
-  first authenticated frame. A peer that completes a handshake and then sends
-  nothing no longer draws a filter, or its resends, on every connection; other
-  peers get theirs about one round trip later than before.
+#### Gateway
 
-- The Windows service log is rolled at `node.log_max_size_mb` and keeps
-  `node.log_max_files` old files. The defaults are the 10 MiB and four files it
-  used before.
-
-- Transport address clones share immutable bytes instead of allocating a copy.
-  Socket addresses are formatted on the stack so construction still needs only
-  one allocation, including scoped IPv6 addresses.
-
-- `Degraded` is now a level rather than a latch. The supervisor's reason set
-  was monotonic, which was correct while no child could recover; with recovery
-  it would have meant "something broke at some point since boot" rather than
-  "something is broken now". Interface absence is tracked in its own reversible
-  set and node health is recomputed on every transition **in both directions**,
-  so plugging the WAN back in clears `Degraded` without a restart. A transport
-  whose interface is absent still counts as up, so a single-interface node that
-  boots before its wifi degrades rather than exiting on "no transports".
-
-- The OpenWrt package ships the `mesh0`/`mesh1` and `ap0`/`ap1` Ethernet
-  transports **enabled** with `optional: true`, instead of commented out.
-  `fips-mesh-setup` and `fips-ap-setup` no longer comment-toggle blocks in
-  `fips.yaml`, and no longer tell the operator to restart the daemon after
-  creating an interface — the daemon binds it on its own. `phy0-sta0` (`wwan`)
-  is marked `optional: true` for the same reason: it only exists while a radio
-  is in station mode.
-  **Upgrade note: an existing `/etc/fips/fips.yaml` is preserved and does not
-  gain the new key.** It is a package conffile, so on a router where
-  `fips-mesh-setup` or `fips-ap-setup` had already uncommented a block, that
-  block stays as it was, with no `optional` key — and `optional` defaults to
-  false. Such a block is therefore `required`, so an absent `fips-mesh0` keeps
-  the node `Degraded` and is reported once at `error` ten seconds in, where the
-  same block in the shipped file is silent. Add `optional: true` to the block
-  to match what the package now ships.
-
-- The Ethernet receive loop backs off and exits on a dead socket instead of
-  spinning on `Err` with a `warn!` per iteration, and the ad-hoc ENXIO
-  socket-reopen in the beacon sender is gone. Both hand recovery to the
-  presence machine: one mechanism for every cause rather than one hack per
-  symptom. Beacons pause while an interface is absent.
-
-- The absence edge is not itself an error, and there is exactly one deadline
-  after it. An interface missing when the daemon starts logs at `info` — that
-  is the boot race the mechanism exists to absorb, not a fault — and a runtime
-  detach at `warn`, because a link coming and going is ordinary weather for a
-  mesh daemon. Ten seconds is the whole grace: past it, absence is no longer a
-  race against a radio or a container, so a **required** interface still
-  missing is reported once at `error`. Start-time absence and a runtime detach
-  share that one deadline rather than getting one each. An `optional`
-  interface never reaches `error`. Node health does not wait for any of it,
-  publishing `Degraded` on the first edge either way.
-
-- The TUN boundary's TCP MSS clamp now tracks the node's egress MTU at
-  runtime instead of freezing it at startup. `transport_mtu()` is the minimum
-  across *bound* transports, so a transport that binds minutes after start can
-  be the narrow one — but the TUN reader and writer were handed a `u16`
-  computed once when they spawned, while every other consumer
-  (`show_status`, the control-socket snapshot, the session-layer fragmentation
-  check) read it live. A node could therefore report one effective IPv6 MTU
-  and clamp to another. The ceiling is now shared with those threads and
-  recomputed whenever the bound set changes, in both directions: a narrow
-  interface appearing tightens it, and its departure releases it. Adopting a
-  NAT-traversal transport, and dropping a bootstrap transport nothing uses any
-  more, count as such changes, so the clamp agrees with the Packet Too Big
-  threshold through hole punching as well. MSS is negotiated per connection,
-  so a change applies to connections opened after it; existing ones are not
-  disturbed.
-
-- Rebinds that keep succeeding into a socket that dies moments later are
-  damped: consecutive bindings shorter than ten seconds back off on the
-  1 s → 30 s curve, and past three of them the binder stops announcing each
-  bind as a recovery until one lasts. Undamped, a persistently broken socket
-  behind a healthy interface produced a log pair and a `Degraded`→`Running`
-  health flap every second.
-
-- A bind failure that is **not** absence — no `CAP_NET_RAW`, no readable
-  `/dev/bpf*`, a buffer the kernel refused — fails the daemon's start as it
-  always has, rather than being waited out. It is a fault, not a state, and
-  will not resolve on its own; only a missing interface is retried at start.
-  A non-absence failure during a later rebind still backs off, since the node
-  is serving by then.
-
-- The binder cannot outlive its transport, and a teardown that races a bind
-  cannot leave a live receive loop on a socket nothing owns. A shared stop flag
-  is raised before teardown and checked by the binder after it stores a
-  binding, so whichever order the two interleave exactly one of them cleans up;
-  `EthernetTransport` gained a `Drop` that raises the flag, aborts the binder
-  and releases the socket, for handles dropped without `stop_async`.
-
-- Presence edges are published with `try_send` and retried on the next tick
-  rather than awaited. A bounded channel could previously park the binder
-  mid-publish — a health channel able to deadlock the machine whose health it
-  carries — freezing the interface in whatever state it held.
-
-- `TransportHandle::is_bound()` joins `is_operational()`: the latter means the
-  transport was *started*, which for an interface-bound transport no longer
-  implies a live socket. `Node::transport_mtu` now filters on the former,
-  because an interface that has never existed was clamping the whole node's
-  IPv6 MTU to a number derived from absent hardware.
-
-- An interface deleted and recreated under the same name is detected as a
-  detach. Both backends bind by device rather than by name, so the old socket
-  is attached to nothing while the name still resolves — and a stale
-  `AF_PACKET` socket never becomes readable, so nothing errors and nothing
-  exits. Detection previously rested entirely on the beacon sender failing,
-  which a node with `announce: false` does not have. The bound interface index
-  is now captured at bind and compared on every poll.
-
-- The link-event watcher distinguishes a genuine receive error from
-  `WouldBlock`. `try_io` clears readiness only on the latter, so a persistent
-  error — `ENOBUFS` after a burst of link events overflows the socket buffer —
-  span a core flat with nothing logged. Errors are now counted, logged once,
-  backed off, and after five the source is abandoned for the presence poll.
-
-- Presence probes are coalesced to at most ten a second. Linux netlink is
-  filtered to `RTNLGRP_LINK`, but `PF_ROUTE` has no group filter, so the macOS
-  source delivers every routing message on the host — route churn, ARP, DHCP
-  renewals, a VPN going up and down — and each would otherwise drive a full
-  `getifaddrs` walk.
-
-- CI runs the library tests on musl (Alpine) as well as glibc. Presence is
-  built on `getifaddrs` and `ifa_flags`, musl reimplements both independently,
-  and the interfaces this feature exists for (`fips-mesh0`, `fips-ap0` on
-  OpenWrt) are unbridged with no IP address at all — the case where
-  implementations most plausibly differ. It was previously asserted on a libc
-  no test had ever run it against, on the target it was written for.
-
-- Interface presence state ignores lock poisoning. Treating a poisoned lock as
-  a failure meant reading "no socket, tasks dead", which is the destructive
-  direction: a transport reporting itself present while every send fails, or a
-  binder tearing down and rebinding every second while teardown silently
-  declined to abort anything.
-
-- Rekey timer jitter is enabled on next's XX FMP rekey path
-  (`REKEY_JITTER_SECS = 15` at `crates/fips/src/node/mod.rs`), matching the
-  IK-line behavior on maint/master. It had been temporarily set to
-  `0` on next because variable-interval rekeys exposed three XX
-  rekey-path defects that left the two endpoints on divergent Noise
-  sessions; those defects are fixed (see `### Fixed`), so the
-  per-session signed jitter over `[-15, +15]` seconds is restored.
-  `node.rekey.after_secs` is the nominal interval rather than a floor;
-  mean is preserved.
-
-- On the XX FMP handshake, an over-cap inbound connection is rejected
-  solely by the late `promote_connection` check, and the resulting
-  `MaxPeersExceeded` rejection is logged at debug rather than warn so a
-  saturated node under sustained inbound pressure does not emit WARN
-  spam for these expected policy rejections. There is no early cap gate:
-  on XX the peer's identity is not known until the third handshake
-  message, by which point Msg1, Msg2, and Msg3 have all crossed the
-  wire, so an early gate would save no wire bytes and would govern
-  exactly the same net-new-peer set as the late check. The known-peer /
-  cross-connection bypass — which also covers peers the node is itself
-  dialing, e.g. configured `auto_connect` peers — is handled by that
-  late check, since those peers return earlier via the cross-connection
-  paths and are not subject to the cap.
-
-- A dial that names a peer now requires that peer to answer. Under Noise XX
-  the responder's static key arrives during the handshake instead of being
-  pinned before it, so a cryptographically valid msg2 proves only that
-  somebody answered, not that the peer we asked for did. The initiator holds
-  the dial-time identity in its own field and compares it against the
-  identity msg2 carried, dropping the leg on a mismatch. Two situations that
-  used to end in a connection no longer do, both of them intended.
-
-- Tracing targets of the TUN adapter, DNS responder and ICMPv6 code move from
-  `fips::upper::*` to `fips::ipv6tun::*`, because the module they log from is
-  now `ipv6tun` (for example `fips::upper::tun` becomes `fips::ipv6tun::tun`).
-  The TCP MSS clamp's per-destination trace lines ("per_flow_max_mss: ...")
-  are the exception: they log as `fips::ipv6tun::mss`, so a filter that named
-  `fips::upper::tun` for them now needs `fips::ipv6tun::mss` as well as
-  `fips::ipv6tun::tun`.
-  The hosts-file loader and reloader log as `fips::hosts` rather than
-  `fips::upper::hosts`, since the hosts file is now a top-level module. The
-  ICMPv6 Packet Too Big debug lines ("Sending ICMP Packet Too Big", "Rate
-  limiting ICMP Packet Too Big") log as `fips::ipv6tun::icmp` rather than
-  `fips::node::handlers::session`, so a `fips::node=debug` filter no longer
-  shows them. All logging from TUN and DNS start and stop (for example "TUN
-  device active", "Shutting down TUN interface" and "DNS responder started",
-  with their failure warnings), and the error logged when a TUN thread or the
-  DNS responder panics ("Supervised child panicked; reporting its exit"), logs
-  as `fips::ipv6tun::lifecycle` rather than `fips::node::lifecycle`, so a
-  filter on `fips::node::lifecycle` or `fips::node` no longer selects it. An
-  existing `RUST_LOG` filter naming an old target still parses and simply
-  stops matching, so the symptom is missing log lines rather than an error.
-  Update `RUST_LOG` filters, journal-watch recipes and any log-scraping alert
-  accordingly.
-
-- Runtime peer updates (`update_peers`) and `fipsctl connect` no longer dial a
-  new address for a peer whose link is live, matching discovery. Such a dial
-  did not move the link: the two ends resolved it as a crossing dial on the
-  link they already had. A peer quiet for longer than
-  `node.heartbeat_interval_secs` is still dialled on the new address, so
-  failover is unchanged. `fipsctl connect` to a live peer succeeds with
-  `refreshed: false` and a new `detail: "peer live, not dialled"` field.
-
-- `fips::ipv6tun::tun::TunTx`, which `Node::tun_tx()` returns, is now a
-  struct rather than an alias of `std::sync::mpsc::Sender<Vec<u8>>`, because
-  the queue toward the host is now bounded. `send` and `clone` keep their
-  signatures, and `send` still fails only when the reader has gone; a packet
-  that finds the queue full is dropped and counted, and `send` returns `Ok`.
-  `dropped()` reads the count. Code that names the type as an `mpsc::Sender`
-  must name `TunTx` instead. `TunDevice::create_writer` takes the queue's
-  capacity as a third argument.
-- A datagram to the IPv6 port that arrives marked Congestion Experienced is
-  counted in `congestion.ce_received` as it arrives, before the IPv6 adapter
-  rebuilds its packet, so one whose payload is not a compressed IPv6 packet
-  is now counted too; before, only a datagram whose packet was rebuilt was
-  counted.
-- `fipsctl` and `fipstop` also read the IPv6 adapter's status socket beside
-  the control socket they are given, for `show_status`'s TUN fields when the
-  daemon does not give them and for the listening panel; their output is
-  unchanged, and against a daemon that has no adapter socket they show what
-  the daemon gives.
-- **Breaking for programs that read the control socket directly**: the
-  daemon's control socket no longer answers `tun_state`, `tun_name` and
-  `effective_ipv6_mtu` in `show_status`, nor the `show_listening_sockets`
-  command; the IPv6 adapter's status socket answers them (see Added).
-  `fipsctl` and `fipstop` output is unchanged. A program that reads the
-  control socket directly must ask the adapter's socket for them. Against
-  this daemon, a `fipsctl` from before this release omits `tun_state`,
-  `tun_name` and `effective_ipv6_mtu` from `show status`, and an older
-  `fipstop` shows them as `-` and hides the listening panel.
-  `fips::control::queries::show_status` returns the node's keys only. Where
-  a transport's MTU is below 110 bytes, too small for any IPv6 packet,
-  `effective_ipv6_mtu` now reads 33 rather than the transport MTU less 77.
-- **Breaking for programs that write to the local sockets directly**: a
-  request to the daemon's or gateway's control socket, the IPv6 adapter's
-  status socket or the native API socket must be one JSON object with
-  `command` and `params` each named once, and its `params`, when present and
-  not `null`, a JSON object with no member named twice at any depth. A
-  top-level array, `params` that are not an object, and a repeated
-  `command`, `params` or `params` member are refused with
-  `invalid request: ...`; before, an array was read as a request and a
-  repeated member took its last value. The native API's `params` also
-  refuse a member their command does not name. `fipsctl`, `fipstop` and the
-  native client library already send only this form. Unknown top-level
-  members are still ignored.
 - **Breaking for programs that read the gateway control socket directly**:
   `show_mappings` no longer carries `node_addr`. The gateway knows a node
   only by its mesh address, which holds the first 15 bytes of the node
   address, so the field was those bytes with a zero last byte and did not
   match the daemon's value for the node in 255 of 256 cases. Use
   `mesh_addr`. fipstop's gateway view no longer shows a Node Addr line.
-- **Breaking for configurations layered across several search-path files**:
-  run without `--config`, `fips` now layers `tun.enabled`, `dns.enabled` and
-  `node.identity.persistent` across the config files on its search path like
-  every `node` key: the last file that sets one decides it, and a file that
-  does not set it leaves it as an earlier file set it. A later file could not
-  turn the TUN or a persistent identity off, and a later file that did not
-  mention `dns.enabled` turned the DNS responder back on. Check the files on
-  the search path before upgrading: a later `tun.enabled: false` now stops the
-  TUN being created; an earlier `dns.enabled: false` now keeps the responder
-  off unless a later file sets it true; and a later
-  `node.identity.persistent: false` now starts the node with an ephemeral
-  identity, or refuses to start when `fips.key` is beside the config (see
-  below) or when nothing else in the files configures the node. Services
-  started with `--config`, or on Windows with `FIPS_CONFIG` set, are not
-  affected.
-- **Breaking for nodes run with an ephemeral identity beside a key file**: a
-  start with `node.identity.persistent` off now refuses to start when
-  `fips.key` is beside the config, naming the key file and
-  `node.identity.persistent`, and leaves the key where it is. Before, it
-  moved the key aside to `fips.key.unused` with a warning and ran as a new
-  identity, so a node that lost `node.identity.persistent: true` from its
-  config, or was started on the wrong config, came up under a different
-  npub, node address and mesh IPv6 address while its peers still named the
-  old one. Set `node.identity.persistent: true` to use the key, or move the
-  file away to run ephemeral. A persistent start still warns about a
-  `fips.key.unused` an earlier release left, and names its npub.
-  **Upgrade note for nodes upgrading from v0.5.1 or earlier**: those
-  releases wrote `fips.key` on every ephemeral start, so a node that ran
-  ephemeral on them has a stale key file of its own, and its first start on
-  v0.6.0 is refused. Delete the stale `fips.key`, or set
-  `node.identity.persistent: true` to run as the identity it holds.
-- **Breaking for Windows nodes with files in `\etc\fips`**: a Windows node
-  no longer reads anything under `\etc\fips` on the current drive, where any
-  local user can create files. The config search probes only
-  `C:\ProgramData\fips`, as v0.5.3 announced when it deprecated the
-  `\etc\fips\fips.yaml` probe, and the peer ACL reads `peers.allow` and
-  `peers.deny` only from `C:\ProgramData\fips`. Before, a peer list left in
-  `\etc\fips` was still enforced while the file was missing from
-  `C:\ProgramData\fips`. The start-up warning about files left in
-  `\etc\fips` now names `peers.allow` and `peers.deny` as well as
-  `fips.yaml` and `fips.key`, and says none of them is read.
-  `install-service.ps1` still stops when a peer list is in `\etc\fips` and
-  not in `C:\ProgramData\fips`, and now says its entries would stop
-  applying. Move the files the node needs into `C:\ProgramData\fips`.
-- **Breaking for root nodes started without `--config`**: on Unix, `fips`
-  or `fips-gateway` running as root without `--config` now reads only root's
-  own system config, and never root's user config directory,
-  `~/.fips.yaml` or `./fips.yaml` in the directory it was started from.
-  Another account may be able to write those files, and a config there can
-  set anything, the node identity included. It names each such file it
-  finds, and does not read, in a warning that points at `--config`. It
-  refuses to start when a config file at the system path is not owned by
-  root, naming the file and its owner, or when root owns it but its group or
-  every user can write it, naming the file and its mode; remove the write
-  bit with `chmod 600` or `chmod 640`, or pass `--config`. A file named with
-  `--config` is read as given, so the packaged services, which pass it, are
-  not affected, and a start that is not root searches as before. To start a
-  root node by hand from another file, pass `--config` with the file to use.
-- **Breaking for Nostr traversal configured on one side only**: under
-  `node.rendezvous.nostr.policy` `configured_only`, the default, and under
-  `disabled`, a node now answers an inbound traversal offer only from a
-  configured peer that uses Nostr traversal (`via_nostr: true`, or a `udp`
-  address of `nat`). An offer from any other npub is dropped before it
-  takes an admission slot, is answered or is punched, with a warning at
-  most once a minute naming the sender and the number held back. Before, a
-  node answered a traversal offer from any npub under every policy, sending
-  its addresses and running the hole punch for a stranger. Nostr traversal
-  now needs both nodes to configure each other, or the answering node to
-  set `policy: open`, which answers every offer as before. Peers added or
-  removed at run time take effect without a restart. The configuration
-  reference, the open discovery tutorial, the Nostr how-to and the Nostr
-  discovery design say so.
 
-#### Library surface and internals
+#### Package builds
 
-- **Source-breaking for consumers of the library crate**: code written
-  against v0.5.3's library API needs changes to build against v0.6.0, and
-  some of it behaves differently. The embedder migration guide,
-  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md),
-  covers every library change in v0.6.0, starting with the moved import
-  paths, with what to do for each.
-- **Changed for consumers of the library crate**: the daemon builds its
-  node with `Node::with_identity` from the identity it resolved, rather than
-  writing the key into the config for `Node::new` to read back.
-  `Node::new(config)` now runs as a new identity on every start, since the
-  config holds no key, and `Node::with_identity` reads every setting from
-  the config: before, it built a node that was never leaf-only, whatever
-  `node.leaf_only` said, and ignored the lookup backoff and forward interval
-  settings. `fipsctl show status` and the control socket's `show_status`
-  now report `persistent` as configured; before, every daemon reported
-  `persistent: true`, ephemeral ones included.
-- **Source-breaking for consumers of the library crate**: public enums
-  gained variants, and none is `#[non_exhaustive]`, so a `match` on one
-  without a wildcard arm stops building: `fips::ConfigError`
-  (`RemovedNsec`, `EphemeralKeyPresent`, `NotRootOwned`, `Writable`),
-  `fips::NodeError` (`IdentityHeld`, `SendUnavailable`),
-  `fips::TransportError` (`InterfaceUnavailable`, `Unreachable`),
-  `fips::nostr::OverlayTransportKind` (`Unknown`), the native API's
-  `DropReason` and `DropCause` (`PeerShare`),
-  `fips::ipv6tun::tun::TunError` on Windows (`ShutDown`),
-  `fips_core::identity::IdentityError` (`NonCanonicalNpub`) and
-  `fips_core::proto::link::LinkMessageType` (`PathProbe`, `PathAck`,
-  `PathClose`). Add an arm for each new variant, or a wildcard arm.
-- **Source-breaking for consumers of the library crate**:
-  `fips::ipv6tun::tun::TunError::Ipv6Disabled` carries the reason as a
-  `String`; match it as `Ipv6Disabled(_)`.
-- **Source-breaking for consumers of the library crate**: on Linux,
-  `fips::gateway::nat::NatError` no longer converts from
-  `rustables::error::BuilderError` or `rustables::error::QueryError`, since
-  the gateway no longer uses `rustables`; code that turns those errors into a
-  `NatError` with `?` or `.into()` needs its own conversion.
-- **Source-breaking for consumers of the library crate**:
-  `fips::SessionFlags` no longer has the `request_ack` and `bidirectional`
-  fields, or `with_ack()` and `bidirectional()`. The SessionSetup flags byte is
-  reserved with no named bits, and nothing used them. The type now carries the
-  byte as it arrived.
-- **Source-breaking for consumers of the library crate**:
-  `fips::utils::onlink::OnLinkPrefixes::read_system()` is now the free
-  function `fips::utils::onlink::read_system()`. The prefix set moved to
-  `fips-core`, where nothing may read the system, and is
-  `fips_core::utils::onlink::OnLinkPrefixes`, with `read_suspect` beside it
-  and no re-export at the old path; the read stays in `fips`, and Rust
-  allows no inherent method on another crate's type. The read, its result
-  and its log lines are unchanged.
-- **Source-breaking for consumers of the library crate**: the Nostr
-  rendezvous handle's advert methods change. `fips::nostr::NostrRendezvous`
-  loses `update_local_advert`, `learn_public_udp_addr` and
-  `maintain_advert_cache`: the engine keeps its advert cache, learns its
-  public UDP address and prunes the cache itself. It gains `set_transports`,
-  which hands the engine the node's advertisable transports without
-  waiting, and `assemble_advert`, which waits until the advert is assembled
-  from them. `cached_endpoints` is now `async`, as is
-  `RendezvousDriver::cached_addresses`; `RendezvousDriver` gains
-  `publish_initial_advert`, and its `refresh_overlay_advert` takes
-  `&mut self`. `AdvertTransportSnapshot` derives `Debug`, `Clone`,
-  `PartialEq` and `Eq`.
-- **Source-breaking for consumers of the library crate**: the Nostr
-  rendezvous handle's traversal methods change. `record_traversal_failure`
-  is `async`, takes no time, and returns a `fips::nostr::FailureReply`: the
-  decision and the Unix time in milliseconds it was computed at, from which
-  the caller measures the cooldown. `note_version_mismatch` replaces
-  `record_protocol_mismatch`: it takes the datagram's transport, address
-  and versions, and logs the protocol-mismatch warning itself, with the
-  receive loop's target, text and fields. `set_capacity` replaces
-  `set_outbound_admission`; the node calls it when its capacity changes.
-  `record_traversal_success`, which nothing called, is removed: the engine
-  records a traversal's success itself when it adopts the socket.
-- **Source-breaking for consumers of the library crate**: `fips::HostClock`
-  and `fips::HostInstant`, the host's monotonic clock and its instant, are
-  public, and the library takes a `HostInstant` where it took Unix
-  milliseconds. `fips::CoordCache` is `CoordCache<OsEntropy, HostInstant>`
-  and its methods take a `HostInstant`; `fips_core::cache::CacheEntry` is
-  generic over the instant. `Node::pending_lookups_iter` yields entries
-  whose `initiated_ms` and `last_sent_ms` fields are renamed `initiated`
-  and `last_sent` and hold a `HostInstant`. `fips::native::registry::Registry`
-  (`connect`, `deliver`, `accept` and `expire`), its `FlowView::at`, and
-  `fips::native::link`'s `serve` and `deliver` take or hold a
-  `HostInstant`. The core crate's lookup state (`Lookup` and the lookup
-  free functions, `LookupBackoff`, `LookupForwardRateLimiter`), its
-  routing-error and per-address rate limiters (`Router`,
-  `RoutingErrorRateLimiter`, `PerAddrRateLimiter`) and its PathBroken
-  quorum (`LinkQuorum`), reached through `fips::fips_core`, are generic
-  over the instant they measure time in. Every changed item is in
-  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+- The FreeBSD and pfSense package builders and the RPM builder also take the
+  binaries from cargo's target directory, honoring `CARGO_TARGET_DIR` and
+  `build.target-dir`. Before, they copied from `target/` under the project
+  root, so when the target directory was moved, a build packaged whatever
+  binaries an older build had left there. `build-rpm.sh --bin-dir` still
+  packages the binaries in the directory it names.
 
-#### Packaging
+#### Linux packages
 
 - The glibc floor is 2.34, one step below the 2.35 Ubuntu 22.04 sets. Both
   families ship the same binaries, so the project-wide floor is the lowest
@@ -1170,131 +1415,23 @@ with v0.5.x or earlier peers.
   reaching it means a second build image and a second floor. `FIPS_BUILD_IMAGE`
   is still the oldest Debian-family distribution, which is no longer the oldest
   distribution outright.
-- The macOS, FreeBSD and tarball package scripts take the binaries from
-  cargo's target directory, honouring `CARGO_TARGET_DIR` and
-  `build.target-dir`. Before, they copied from `target/release`, so a moved
-  target directory packaged stale binaries or failed.
-- The FreeBSD and pfSense package builders and the RPM builder also take the
-  binaries from cargo's target directory, honouring `CARGO_TARGET_DIR` and
-  `build.target-dir`. Before, they copied from `target/` under the project
-  root, so when the target directory was moved, a build packaged whatever
-  binaries an older build had left there. `build-rpm.sh --bin-dir` still
-  packages the binaries in the directory it names.
-
-#### Peer and link state
-
-- The `owd_trend` a node reports in its MMP receiver reports, and shows in
-  its link and session metrics, is now the one-way delay trend in µs per
-  second: zero for a steady path at any send rate. Before, it followed the
-  sender's frame spacing rather than the delay, and saturated when frames
-  were about two seconds apart. No node acts on the value.
-
-#### Identity and config
-
-- A configuration value below a protocol floor now runs at the floor, with
-  a warning at start naming the key, the configured value and the value
-  used: `node.link_dead_timeout_secs` at least 30,
-  `node.cache.coord_ttl_secs` at least 300, and under
-  `node.rendezvous.nostr`, `signal_ttl_secs` at least 120,
-  `attempt_timeout_secs` at least 10, `max_concurrent_incoming_offers` at
-  least 16 and `max_concurrent_offers_per_npub` at least 4. Before, each
-  was used as configured, and a `max_concurrent_offers_per_npub` of 0
-  stopped the node starting. The start-up check that
-  `node.rendezvous.nostr.replay_window_secs` exceeds the signal lifetime
-  plus 60 s of clock-skew grace on each side now uses the lifetime the node
-  runs with, so a configuration that passed it only because its
-  `signal_ttl_secs` was below 120 is now refused: set `replay_window_secs`
-  above 240.
-- A handshake to a node this node is not configured to dial, at an address
-  an mDNS advert gave, now resends its msg1 at most 5 times, six msg1 in
-  all, whatever `node.rate_limit.handshake_max_resends` says, and a value
-  above 5 logs a warning at start. Dials to configured peers keep the
-  configured count. A link rekey attempt now ends within 30 s: above 30,
-  every link rekey timer derived from
-  `node.rate_limit.handshake_timeout_secs` runs at its 30 s value, except
-  the hold kept for a peer's pending rekey, and a warning at start says so.
-  Initial link handshakes and session handshakes still use the configured
-  timeout. Before, a node configured with more resends or a longer timeout
-  went past the limits the protocol sets for both.
-- `node.bloom.update_debounce_ms` below 500 now runs as 500, and
-  `node.bloom.max_inbound_fpr` below 0.20, at or above 1.0, or NaN now runs
-  as 0.20, the default. Each replacement logs a warning at startup naming
-  the key, the configured value and the value used. Before, both were used
-  as configured: a debounce under 500 ms could send a peer two filter
-  updates closer together than the protocol allows, a cap under 0.20
-  discarded conformant peers' filters, and a cap of 1.0 or more turned the
-  filter-poisoning check off. A config that still pins the cap at `0.05` or
-  `0.10`, as earlier release notes suggested for rolling upgrades, now runs
-  at `0.20`.
-- An empty `node.lookup.attempt_timeouts_secs` now runs as the default
-  `[3, 3, 3, 6]`, and a list longer than 255 entries runs its first 255,
-  each with a warning at startup. Before, an empty list made nearly every
-  lookup time out at once, and a list over 255 entries ran only its length
-  modulo 256 attempts.
-- `node.mmp.owd_window_size` and `node.session_mmp.owd_window_size` below 2
-  now run as 2, and above 4096 as 4096, each with a warning at startup.
-  Before, 0 let the one-way delay window grow with every frame received,
-  and a very large value made the node panic at its first link or session.
-- `node.native_api.max_flows: 0` is now refused at startup. Before, the node
-  started with a native API that refused every client connect and dropped
-  every arrival.
-
-#### Routing and discovery
-
-- A node sends a peer its outgoing bloom filter whatever its false-positive
-  rate, as 0.5.3 did, and the receiver's `node.bloom.max_inbound_fpr` alone
-  decides whether the filter is kept. The node no longer logs a warning
-  when its own outgoing filter is above its cap. Earlier 0.5.4 development
-  builds held a filter above 0.20 instead, so a peer whose cap was set
-  above 0.20 stopped receiving their reachability changes; that hold is
-  removed, with the `held_over_cap` key they added under `stats` in
-  `fipsctl show bloom` and the control socket's `show_bloom` response.
-- The coordinate hint refusal reasons in the debug log are now
-  `foreign-root` and `over-hint-budget`, like every other log reason, in
-  place of `foreign root` and `over link peer's hint budget`.
-- The two Nostr advert warnings about a wildcard-bound transport left out of
-  the advert (`advert: udp public=true bound to wildcard but STUN observation
-  failed …` and `advert: tcp advertise_on_nostr=true bound to wildcard …`)
-  are logged each time the advert is assembled, which is when the node's
-  transports change or a learned public address ages out, instead of every
-  second while the condition holds.
-- Nostr relay connections are closed when the Nostr engine shuts down,
-  rather than left for the relays to time out.
-- A Nostr relay subscription retried after a failed subscribe no longer
-  opens a second subscription on a relay that took the first attempt, so
-  that relay no longer delivers each matching event twice.
-- The default `node.lookup.attempt_timeouts_secs` is now `[3, 3, 3, 6]`,
-  still four attempts in 15 s. With the old `[1, 2, 4, 8]`, attempt 2 left 1
-  to 2 s after attempt 1, inside the 2 s `forward_min_interval_secs` of
-  every transit that had forwarded attempt 1, so it was dropped there. A
-  lookup lost past the first hop then waited for attempt 3. The first retry
-  after a lost lookup now comes at 3 s instead of 1 s. A node warns at
-  startup when a configured entry other than the last is not longer than its
-  `forward_min_interval_secs`. Only the originating node needs the new
-  default.
-
-#### Transports
-
-- The UDP transport's default `mtu` is now 1357 bytes, up from 1280, the
-  smallest that carries a 1280-byte IPv6 packet. At the old default, IPv6
-  packets of 1204 to 1280 bytes other than TCP were dropped, and the
-  sending host kept resending them at the same size. A node using the
-  default now needs an underlay path that carries 1385-byte IPv4 packets,
-  or 1405-byte IPv6 packets; on a narrower path set `transports.udp.mtu`
-  to fit. The node now warns at start-up when its transports cannot carry
-  a 1280-byte IPv6 packet, naming the `mtu` needed.
-
-#### FreeBSD
-
-- A package upgrade no longer stops the daemon. The running daemon keeps the
-  replaced binary, and the package prints a message saying to run
-  `service fips restart` (and `service fips_dns restart` if it is used).
-  Before, every upgrade left the node with no daemon and without its `.fips`
-  resolver drop-in, because `pkg` ended the daemon the new package started.
-  An upgrade from 0.5.3 still runs 0.5.3's pre-deinstall, which stops the
-  daemon, so it still needs `service fips restart`.
 
 #### OpenWrt
+
+- The OpenWrt package ships the `mesh0`/`mesh1` and `ap0`/`ap1` Ethernet
+  transports **enabled** with `optional: true`, instead of commented out.
+  `fips-mesh-setup` and `fips-ap-setup` no longer comment-toggle blocks in
+  `fips.yaml`, and no longer tell the operator to restart the daemon after
+  creating an interface: the daemon binds it on its own. `phy0-sta0` (`wwan`)
+  is marked `optional: true` for the same reason: it only exists while a radio
+  is in station mode. **Upgrade note: an existing `/etc/fips/fips.yaml` is
+  preserved and does not gain the new key.** It is a package conffile, so on a
+  router where `fips-mesh-setup` or `fips-ap-setup` had already uncommented a
+  block, that block stays as it was, with no `optional` key, and `optional`
+  defaults to false. Such a block is therefore `required`, so an absent
+  `fips-mesh0` keeps the node `Degraded` and is reported once at `error` ten
+  seconds in, where the same block in the shipped file is silent. Add
+  `optional: true` to the block to match what the package now ships.
 
 - `fips-gateway` no longer gives the LAN the address `2001:2:f1b5::1/64`
   unless `gateway.global_prefix: true` is in `fips.yaml`. With upstream IPv6,
@@ -1322,18 +1459,41 @@ with v0.5.x or earlier peers.
   global IPv6 address fails at once with an unreachable error from the router.
   On an IPv4-only uplink, set the key if Android or Chrome clients use the
   gateway: they send AAAA queries only with a global-scope address.
+
 - `fips-gateway` no longer writes a `dhcp` `route6` section for its address
   pool, which odhcpd never read, and removes the one an older package left.
   LAN clients reach the pool by the advertised default route, as before.
+
 - The `fips-gateway` init script reads `gateway.enabled`,
   `gateway.global_prefix` and `gateway.pool` in `fips.yaml` the way the daemon
   does. A trailing comment, or a comment line inside the `gateway:` block, no
   longer stops the gateway from starting or breaks the pool's route. `True` and
   `TRUE` now turn a setting on, and `yes`, `on` or a quoted `"true"`, which the
   daemon refuses, leave it off.
+
 - When the gateway serves an interface other than `lan`, the address
   `2001:2:f1b5::1/64` an older package left on `network.lan` is removed, so
   the same prefix is no longer on two interfaces.
+
+#### Windows
+
+- **Breaking for Windows nodes with files in `\etc\fips`**: a Windows node
+  no longer reads anything under `\etc\fips` on the current drive, where any
+  local user can create files. The config search probes only
+  `C:\ProgramData\fips`, as v0.5.3 announced when it deprecated the
+  `\etc\fips\fips.yaml` probe, and the peer ACL reads `peers.allow` and
+  `peers.deny` only from `C:\ProgramData\fips`. Before, a peer list left in
+  `\etc\fips` was still enforced while the file was missing from
+  `C:\ProgramData\fips`. The start-up warning about files left in
+  `\etc\fips` now names `peers.allow` and `peers.deny` as well as
+  `fips.yaml` and `fips.key`, and says none of them is read.
+  `install-service.ps1` still stops when a peer list is in `\etc\fips` and
+  not in `C:\ProgramData\fips`, and now says its entries would stop
+  applying. Move the files the node needs into `C:\ProgramData\fips`.
+
+- The Windows service log is rolled at `node.log_max_size_mb` and keeps
+  `node.log_max_files` old files. The defaults are the 10 MiB and four files it
+  used before.
 
 #### NixOS
 
@@ -1343,16 +1503,48 @@ with v0.5.x or earlier peers.
   `/etc/fips/fips.d` are now created `0755 root:root` (tightened on upgrade
   from the earlier `0775 root:fips`), and `fips.yaml` is seeded `0600
   root:root`. Existing NixOS installs are not migrated automatically; the
-  service refuses to start when `/var/lib/fips/fips.key` or
-  `/var/lib/fips/fips.yaml` is still present without its `/etc/fips/`
-  counterpart. Stop `fips`, copy `fips.yaml`, `fips.key` and `fips.pub` from
-  `/var/lib/fips/` into `/etc/fips/` with `install -m 0600 -o root -g root`
-  (`-m 0644` for `fips.pub`), and start `fips` again (see
-  `docs/how-to/upgrade-a-node-to-v0.6.md`). A `/etc/fips/fips.yaml` left
-  `0664 root:fips` by the earlier seed is tightened to `0600 root:root` at
-  start.
+  service refuses to start while `/var/lib/fips/fips.key` is present without
+  `/etc/fips/fips.key`, or, when `services.fips.settings` is unset, while
+  `/var/lib/fips/fips.yaml` is present without `/etc/fips/fips.yaml`. Stop
+  `fips`, copy `fips.yaml`, `fips.key` and `fips.pub` from `/var/lib/fips/`
+  into `/etc/fips/` with `install -m 0600 -o root -g root` (`-m 0644` for
+  `fips.pub`), and start `fips` again (see
+  `docs/how-to/upgrade-a-node-to-v0.6.md`). At start, a `/etc/fips/fips.yaml`
+  left `0664 root:fips` by the earlier seed, and a `/etc/fips/fips.key` owned
+  `root:fips` with any group or other permission bit set, as a copy that kept
+  the old permissions can leave it, are both tightened to `0600 root:root`.
+  The key the daemon writes itself, `0600 root:fips`, is left alone.
+  ([#226](https://github.com/jmcorgan/fips/pull/226),
+  [@jurraca](https://github.com/jurraca))
+
+- **Breaking for NixOS hosts that relied on the module to run
+  systemd-resolved**: the module no longer turns systemd-resolved on or sets
+  `services.resolved` options in the host's configuration. With
+  `services.fips.dns.enable`, on by default, it installs a drop-in that routes
+  `.fips` to the responder on `[::1]:5354`: on systemd 258 and later a
+  `dns-delegate` drop-in, which scopes the responder to the `fips` domain and
+  leaves the global `DNS=` alone, and before that a `resolved.conf.d` drop-in.
+  When systemd-resolved is enabled, a rebuild that adds, changes or removes
+  the drop-in restarts it. Evaluation warns while `services.fips.dns.enable`
+  is on and `services.resolved.enable` is off. Set
+  `services.resolved.enable = true` if the host relied on the module to turn
+  it on, or forward the `fips` zone to `[::1]:5354` in your own resolver and
+  set `services.fips.dns.enable = false`.
+  ([#226](https://github.com/jmcorgan/fips/pull/226),
+  [@jurraca](https://github.com/jurraca))
+
+- The flake's `nixosModules.default` sets `services.fips.package` to the
+  flake's own build, so it no longer needs `overlays.default` or an explicit
+  `services.fips.package`; an explicit setting still takes precedence.
+  Importing `packaging/nixos` directly still needs one of the two. The module
+  also puts the package's binaries, `fipsctl` and `fipstop` among them, on
+  `PATH`.
+  ([#226](https://github.com/jmcorgan/fips/pull/226),
+  [@jurraca](https://github.com/jurraca))
 
 ### Removed
+
+#### Configuration
 
 - The `node.rekey.enabled` setting, deprecated in v0.5.3. No setting now
   stops a node starting rekeys of its own, on links or sessions: the
@@ -1403,6 +1595,20 @@ with v0.5.x or earlier peers.
   `fips::config::ConntrackConfig` and `GatewayConfig`'s `conntrack` field
   are gone, and `GatewayConfig` can no longer be built with a struct
   literal outside the crate; deserialize it instead.
+
+#### Logging
+
+- The `nostr notification channel lagged; advert events dropped` warning is
+  no longer logged. The Nostr client the daemon now uses skips past what it
+  missed without reporting it. The warning for the traversal signals'
+  own channel, `nostr signal channel lagged; traversal signals dropped`, is
+  kept.
+
+- The default log filter no longer names `nostr_relay_pool`, a crate the
+  Nostr client no longer uses. The `nostr` and `nostr_sdk` targets are still
+  held to `info` below the `trace` level.
+
+#### Library surface and internals
 
 - **Source-breaking for consumers of the library crate**: `ActivePeer`'s
   session-slot and rekey methods are no longer public. The methods that read
@@ -1456,7 +1662,7 @@ with v0.5.x or earlier peers.
   `fips::noise::HandshakeState` and `fips::utils::index::IndexAllocator`
   are unchanged. Every removed path
   and its replacement is in
-  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 - **Source-breaking for consumers of the library crate**: `fips-core`'s
   public surface, which the crate root re-exports as `fips::fips_core`, is
@@ -1470,16 +1676,16 @@ with v0.5.x or earlier peers.
   `fips::AuthChallenge` and gave `fips_core::identity::AuthResponse` as the
   replacement for `fips::AuthResponse`; both are gone. Some methods of
   types v0.5.3 published at the crate root are no longer public, among
-  them `CacheEntry`'s constructors and mutators. Mechanism a driver may need but whose shape
-  may still change (the rekey, settlement, lookup, MMP, probe and path
-  machines, the FMP and FSP lifecycle cores, and the spanning-tree and
-  bloom state) is hidden from its documentation, and it and the
-  `test-hooks` feature are outside its semver promise; the Stability
-  section of
-  [crates/fips-core/README.md](crates/fips-core/README.md#stability)
+  them `CacheEntry`'s constructors and mutators. Mechanism a driver may
+  need but whose shape may still change (the rekey, settlement, lookup,
+  MMP, probe and path machines, the FMP and FSP lifecycle cores, and the
+  spanning-tree and bloom state) is hidden from its documentation, and it
+  and the `test-hooks` feature are outside its semver promise; the
+  Stability section of
+  [crates/fips-core/README.md](https://github.com/jmcorgan/fips/blob/v0.6.0/crates/fips-core/README.md#stability)
   says which items that covers. The wire messages and their codecs stay public.
   Every removed path is listed in
-  [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+  [docs/how-to/migrate-an-embedder-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 - **Source-breaking for consumers of the library crate**: the names
   `FipsAddress`, at `fips::FipsAddress` and `fips::identity::FipsAddress`,
@@ -1498,17 +1704,79 @@ with v0.5.x or earlier peers.
   which always returned `false`. Call `peers` and `peer_count`, and drop
   the other two checks.
 
-- The `nostr notification channel lagged; advert events dropped` warning is
-  no longer logged. The Nostr client the daemon now uses skips past what it
-  missed without reporting it. The warning for the traversal signals'
-  own channel, `nostr signal channel lagged; traversal signals dropped`, is
-  kept.
-
-- The default log filter no longer names `nostr_relay_pool`, a crate the
-  Nostr client no longer uses. The `nostr` and `nostr_sdk` targets are still
-  held to `info` below the `trace` level.
-
 ### Fixed
+
+#### Identity and config
+
+- The hosts file (`/etc/fips/hosts` on Linux) no longer drops its names when
+  it cannot be read, for example after an edit saved a byte that is not UTF-8
+  or the file was written with a mode the daemon cannot read. The DNS
+  responder and the names in log lines keep the names last read, and the file
+  is read again at the next query or tick, so a permission fix takes effect
+  without a restart. One warning is logged when reads start failing and an
+  info line when the file reads again. Removing the file still removes its
+  names.
+
+#### Linux packages
+
+- The Linux `.deb` and the systemd tarball now install and run on Debian 12 and
+  Ubuntu 22.04. Every Linux artifact from v0.3.0 through v0.5.0 was built on the
+  newest available runner, whose C library made the standard library's `pidfd`
+  references a hard `GLIBC_2.39` version requirement instead of the weak,
+  runtime-checked ones it is meant to compile to. The loader refuses an image on
+  that entry alone, so `fips`, `fipstop` and `fips-gateway` could not start;
+  `fipsctl` was unaffected, which is why an install that was checked by running
+  it looked healthy while the daemon was dead. No source code caused this and
+  none was changed. The Linux artifacts are now built in a container pinned to
+  the oldest supported distribution, declared with the floor in
+  `packaging/build-floor.env`, and every producer on the release path runs
+  `testing/check-glibc-floor.sh` on what it made, so a package or a tarball that
+  would not load fails the build rather than reaching a user. The deprecated
+  host-build targets in `packaging/Makefile` are not on that path and are not
+  floor-checked. The declared
+  dependency is derived from the binaries instead of hand-written, so it states
+  the floor it was built against.
+
+#### Windows
+
+- Stopping the TUN no longer hangs on a quiet adapter. The reader waits in the
+  Wintun session's blocking receive, which only a packet or the session's
+  shutdown ends, and nothing shut the session down, so with no host traffic the
+  stop never returned. That froze the daemon's runtime, and the Windows service
+  never reported Stopped. The stop now shuts the session down first, and logs
+  no TUN read error for it.
+
+#### FreeBSD
+
+- `service fips restart`, the step the package prints after an upgrade, no
+  longer leaves the daemon stopped. The rc script's stop could return while
+  the daemon was still exiting, and the start that followed then found it
+  still listed, reported it as already running and started nothing. Stop now
+  waits until the daemon is gone, for at most ten seconds.
+
+#### macOS
+
+- Upgrading with the macOS package no longer leaves the daemon without UDP.
+  The preinstall's `launchctl bootout` returns while the daemon is still
+  shutting down, so the package wrote the new binary over the running one and
+  bootstrapped the new daemon before the old process had gone. The new
+  daemon's UDP bind failed with "Address already in use", and the old socket
+  stayed bound after the old process was gone, so every later start failed too
+  until a reboot or a port change. Both package scripts now wait for the old
+  daemon's process to exit, and kill it after 30 s, before going on. The BLE
+  agent, which runs the same file, is waited for the same way.
+  ([#199](https://github.com/jmcorgan/fips/pull/199),
+  [@Origami74](https://github.com/Origami74))
+
+- The macOS daemon's log, `/usr/local/var/log/fips/fips.log`, no longer grows
+  without bound (717 MB on a node at debug level). launchd appends stdout to a
+  file forever and gives the daemon no way to reopen one rotated away, so the
+  launchd plist now passes `--log-file` and the daemon rolls the log itself;
+  an upgrade needs no config edit. The existing file rolls to `fips.log.1` on
+  the first write and ages out with the rest. stderr goes to
+  `fips.stderr.log` and carries only what fails before the log opens. The
+  package makes the log directory root-owned, and the daemon refuses to open
+  the log through a symlink.
 
 #### Node lifecycle
 
@@ -1526,120 +1794,61 @@ with v0.5.x or earlier peers.
   already accepted, such as a native API client's, still last until the
   client hangs up.
 
-- A step of the system clock no longer moves the link rekey msg1 resends. The
-  resend schedule was read from the wall clock, so a forward step (an NTP
-  correction, a manual set, a resume from suspend) resent a msg1 at once, and
-  a backward step held every resend back by the size of the step, leaving the
-  rekey to stall until its handshake timed out. The schedule is now read on
-  the monotonic clock, as the other link and session rekey timers already
-  were. Nothing on the wire changes.
-
-- A step of the system clock no longer times out a link handshake started
-  just now, resends its msg1 early, or keeps a stalled inbound handshake past
-  its timeout. The handshake timers read the wall clock, so a forward step (an
-  NTP correction, a manual set, a resume from suspend) ended a fresh dial, and
-  a backward step held a stalled handshake for as long as the step. They now
-  read the monotonic clock. The start and idle times `fipsctl` shows for a
-  pending handshake are read as before. Nothing on the wire changes.
-
-- A forward step of the system clock no longer lets a restarted peer's
-  handshake replace a peering heard from just now. The restart gate measured
-  the peering's quiet time on the wall clock; it now uses the monotonic
-  clock. The last-seen time shown for a peer is unchanged. Nothing on the
-  wire changes.
-
-- A backward step of the system clock no longer holds a peer's spanning-tree
-  announces for as long as the step. The per-peer announce limit now reads
-  the monotonic clock. Nothing on the wire changes.
-
-- Losing an interface no longer leaves its peers in the routing table. The
-  peers stayed in the registry, the routes through them stayed selectable, and
-  the node kept advertising reachability it no longer had — so transit traffic
-  was dropped in silence and other nodes kept routing toward this one for those
-  destinations, until the liveness reaper noticed up to
-  `node.link_dead_timeout_secs` later. Measured on real hardware, a detached
-  dongle took the node's parent with it and no new parent was chosen for
-  twenty-seven seconds, with four alternative peers available the whole time. A
-  transport's detach edge now withdraws every peer whose active link runs over
-  it, on the same path the liveness reaper uses, so sessions, path MTU, session
-  indices, the link, the control machine, tree cleanup and re-announce, and
-  bloom withdrawal unwind exactly as they already did. It is not filtered by
-  `optional`: whether an interface's absence is normal is a statement about
-  node health, and says nothing about whether the routes over it still work.
-  The trade is that an absence shorter than the dead timeout that then recovers
-  now costs a re-peer where it previously cost nothing, accepted because
-  black-holing is silent, poisons other nodes' routing and takes the full
-  timeout to clear, where a re-peer is bounded, visible and self-healing.
-
-- A local interface flap during a handshake is no longer charged to the remote.
-  A msg2 send refused because the interface is absent or mid-rebind was treated
-  as a failed handshake: the link was removed, the reverse-address entry
-  dropped, the session index freed, the control machine torn down, and the
-  whole thing recorded under the reject reason that means "the remote sent
-  something invalid", which is what an operator reading the rejects would have
-  concluded. The initiator meanwhile resent msg1 into a link that no longer
-  existed and had to rebuild from nothing. A transport error the daemon is
-  already working to clear now leaves the half-built link exactly where it is
-  for that resend to land on; only a terminal error still tears down, and a
-  link nobody resends to is reaped at `node.rate_limit.handshake_timeout_secs`
-  like every other abandoned handshake. The rekey msg1 send site keeps its
-  teardown, which was already benign, and stops reporting a local self-clearing
-  condition at `warn`.
-
-- A peer reachable over two interfaces is no longer re-dialled on the path it
-  is not using. Beacon discovery skipped only a candidate naming the peer's
-  *current* path, which is the one case that could not churn anything, so the
-  alternate path was dialled every discovery tick; each dial that completed
-  promoted and displaced a healthy incumbent, tore down the session, and, when
-  that peer was the parent, switched parents and re-announced mesh-wide.
-  Measured on real hardware, seventeen dials to one peer in fifteen minutes,
-  alternating wifi and cable, displacing a link reporting etx 1.0 and loss 0.0.
-  Discovery now asks whether the link it already holds is answering rather than
-  which path the candidate names. Failover is unchanged: a peer that goes quiet
-  for longer than `node.heartbeat_interval_secs` is dialled again on every
-  path, alternate included. **One behaviour goes with it.** A peer held on an
-  adopted NAT-traversal transport that is *also* reachable by Ethernet or BLE
-  beacon used to drift onto the local path on the next discovery tick, and now
-  stays on the traversed path for as long as that path answers. A runtime peer
-  update or `fipsctl connect` does not move it either (see Changed), and a
-  traversed link that goes quiet still releases the peer to every path.
-
-- A peer that rotates its address no longer keeps sending from a socket
-  aimed where it used to be. The authenticated-frame path updated the
-  peer's address and discarded the flag saying it had changed, so the
-  per-peer `connect()`-ed UDP socket stayed pinned to the old 5-tuple;
-  the sibling path already cleared it.
+- A step of the system clock (an NTP correction, a manual set, a resume from
+  suspend) no longer moves the timers of links, peerings and end-to-end
+  sessions, which now read the monotonic clock. Nothing on the wire changes.
+  Link rekey msg1 resends: the resend schedule was read from the wall clock,
+  so a forward step resent a msg1 at once, and a backward step held every
+  resend back by the size of the step, leaving the rekey to stall until its
+  handshake timed out. The schedule is now read on the monotonic clock, as the
+  other link and session rekey timers already were. Link handshakes: a step no
+  longer times out a handshake started just now, resends its msg1 early, or
+  keeps a stalled inbound handshake past its timeout. The handshake timers
+  read the wall clock, so a forward step ended a fresh dial, and a backward
+  step held a stalled handshake for as long as the step. They now read the
+  monotonic clock. The start and idle times `fipsctl` shows for a pending
+  handshake are read as before. Restarts: a forward step no longer lets a
+  restarted peer's handshake replace a peering heard from just now. The
+  restart gate measured the peering's quiet time on the wall clock; it now
+  uses the monotonic clock. The last-seen time shown for a peer is unchanged.
+  Tree announces: a backward step no longer holds a peer's spanning-tree
+  announces for as long as the step. The per-peer announce limit now reads the
+  monotonic clock. End-to-end sessions: a step no longer purges, rekeys or
+  holds sessions. The session table measured its handshake, idle and rekey
+  timers on the wall clock, so a forward step past the idle timeout purged
+  every established session at the next tick and started the time-based rekey
+  of every session at once, and a backward step held the idle purge, the
+  handshake timeout, the time-based rekey and the replaced keys' drain ceiling
+  back by the size of the step. They now read the monotonic clock. The session
+  timestamp a node sends in its session messages also no longer wraps to a
+  value near 2^32 when the clock reads behind the session's start, which a
+  peer took as a round-trip sample of about 49 days. `show_sessions` still
+  reports `last_activity_ms` and `session_start_ms` as Unix milliseconds.
+  Redials: the peering retry schedule ran on the wall clock, so a backward
+  step held each retry until the wall clock caught up again (an hour's step,
+  an hour's hold) and a forward step fired them at once, ahead of their
+  backoff. It now runs on the monotonic clock, and the control socket reports
+  `retry_after_ms` as Unix milliseconds as before.
 
 - A crypto worker thread that exits now shows: the node reports `Degraded`,
   and a warning names the pool and how many of its workers are still live,
   logged again each time another one goes. A worker thread that cannot be
   started is logged and leaves the node degraded instead of stopping start-up.
   Losing workers never fails the node. Outbound packets for a lost encrypt
-  worker are sent from the main loop, as described below. Inbound packets for
-  a session held by a lost decrypt worker are still dropped, now with a
-  rate-limited warning, until the session rekeys or the link is re-established;
-  a session that would be placed on the lost worker after the loss is
-  decrypted on the main loop instead.
-
-- On every Unix platform, a packet whose encrypt worker thread has exited is
-  now encrypted and sent from the main loop. It was dropped, while the link
-  statistics counted it as sent, so every peer whose traffic went to that
-  worker was cut off until the daemon restarted. The packet keeps the counters
-  reserved for it, so the receiver sees no gap. Each such packet is counted and
-  logged at WARN, rate-limited, in place of a debug line. This includes macOS,
-  where the fix listed under macOS below dropped these packets; only packets
-  already queued to the exited worker are lost. With the macOS ordered sender,
-  a packet sent this way can arrive out of order with the rest of its flow.
-
-- The `fips` daemon's log now carries the warnings raised while its config
-  loads, such as the one naming a deprecated `node.discovery` block. The
-  daemon loads its config before it sets up its log, because the config
-  chooses the log level and file, so those warnings reached nothing and were
-  lost. They are now held and written once the log is open, after the
-  `Loaded config file` lines. `fips-gateway` sets up its log first and
-  already logged them.
-
-#### Data plane and transports
+  worker are sent from the main loop. Inbound packets for a session held by a
+  lost decrypt worker are still dropped, now with a rate-limited warning,
+  until the session rekeys or the link is re-established; a session that would
+  be placed on the lost worker after the loss is decrypted on the main loop
+  instead. On every Unix platform, a packet whose encrypt worker thread has
+  exited is now encrypted and sent from the main loop. It was dropped, while
+  the link statistics counted it as sent, so every peer whose traffic went to
+  that worker was cut off until the daemon restarted. The packet keeps the
+  counters reserved for it, so the receiver sees no gap. Each such packet is
+  counted and logged at WARN, rate-limited, in place of a debug line. This
+  includes macOS, where the 0.5.3 fix for an exited sending thread dropped
+  these packets; only packets already queued to the exited worker are lost.
+  With the macOS ordered sender, a packet sent this way can arrive out of
+  order with the rest of its flow.
 
 - A node's decrypt workers, one per CPU by default, hold about 2 MiB of
   memory each from startup, down from about 27 MiB in 0.5.3 (about 0.31 GiB
@@ -1658,6 +1867,188 @@ with v0.5.x or earlier peers.
   among them, for a whole scheduler budget, long enough for a frame on a slower
   path to fall behind the replay window and be dropped.
 
+- The `fips` daemon's log now carries the warnings raised while its config
+  loads, such as the one naming a deprecated `node.discovery` block. The
+  daemon loads its config before it sets up its log, because the config
+  chooses the log level and file, so those warnings reached nothing and were
+  lost. They are now held and written once the log is open, after the
+  `Loaded config file` lines. `fips-gateway` sets up its log first and
+  already logged them.
+
+#### Peer and link state
+
+- Losing an interface no longer leaves its peers in the routing table. The
+  peers stayed in the registry, the routes through them stayed selectable, and
+  the node kept advertising reachability it no longer had, so transit traffic
+  was dropped in silence and other nodes kept routing toward this one for
+  those destinations, until the liveness reaper noticed up to
+  `node.link_dead_timeout_secs` later. Measured on real hardware, a detached
+  dongle took the node's parent with it and no new parent was chosen for
+  twenty-seven seconds, with four alternative peers available the whole time.
+  A transport's detach edge now withdraws every peer whose active link runs
+  over it, on the same path the liveness reaper uses, so sessions, path MTU,
+  session indices, the link, the control machine, tree cleanup and
+  re-announce, and bloom withdrawal unwind exactly as they already did. It is
+  not filtered by `optional`: whether an interface's absence is normal is a
+  statement about node health, and says nothing about whether the routes over
+  it still work. The trade is that an absence shorter than the dead timeout
+  that then recovers now costs a re-peer where it previously cost nothing,
+  accepted because black-holing is silent, poisons other nodes' routing and
+  takes the full timeout to clear, where a re-peer is bounded, visible and
+  self-healing.
+
+- A local interface flap during a handshake is no longer charged to the remote.
+  A msg2 send refused because the interface is absent or mid-rebind was treated
+  as a failed handshake: the link was removed, the reverse-address entry
+  dropped, the session index freed, the control machine torn down, and the
+  whole thing recorded under the reject reason that means "the remote sent
+  something invalid", which is what an operator reading the rejects would have
+  concluded. The initiator meanwhile resent msg1 into a link that no longer
+  existed and had to rebuild from nothing. A transport error the daemon is
+  already working to clear now leaves the half-built link exactly where it is
+  for that resend to land on; only a terminal error still tears down, and a
+  link nobody resends to is reaped at `node.rate_limit.handshake_timeout_secs`
+  like every other abandoned handshake. The rekey msg1 send site keeps its
+  teardown, which was already benign, and stops reporting a local self-clearing
+  condition at `warn`.
+
+- A peer reachable over two interfaces is no longer re-dialed on the path it
+  is not using. Beacon discovery skipped only a candidate naming the peer's
+  *current* path, which is the one case that could not churn anything, so the
+  alternate path was dialed every discovery tick; each dial that completed
+  promoted and displaced a healthy incumbent, tore down the session, and, when
+  that peer was the parent, switched parents and re-announced mesh-wide.
+  Measured on real hardware, seventeen dials to one peer in fifteen minutes,
+  alternating wifi and cable, displacing a link reporting etx 1.0 and loss 0.0.
+  Discovery now asks whether the link it already holds is answering rather than
+  which path the candidate names. Failover is unchanged: a peer that goes quiet
+  for longer than `node.heartbeat_interval_secs` is dialed again on every
+  path, alternate included. **One behavior goes with it.** A peer held on an
+  adopted NAT-traversal transport that is *also* reachable by Ethernet or BLE
+  beacon used to drift onto the local path on the next discovery tick, and now
+  stays on the traversed path for as long as that path answers. A runtime peer
+  update or `fipsctl connect` does not move it either (see Changed), and a
+  traversed link that goes quiet still releases the peer to every path.
+
+- A peer's restart is recognized when this node's rekey or dial reveals it. A
+  peer restart that this node's link rekey reveals (the restarted peer answers
+  the rekey as a new link) now resets everything the node held about the
+  peer's previous run, not only the end-to-end session with it. The node used
+  to keep the peer's spanning-tree declaration and filter, so it refused the
+  restarted peer's tree and filter announces as stale until their sequence
+  numbers, which began again with the restart, passed the old ones, and it
+  sent the peer nothing of its own, leaving routing toward and through that
+  peer wrong for that time. It now forgets both, sends the peer its tree and
+  filter again under the new session, and also releases the path MTU clamp
+  entry the closed end-to-end session had tightened. The old link session is
+  retired at the cutover instead of drained, since the restarted peer can no
+  longer send under it. No message format changes. A dial that completes for a
+  node this node already holds through another link, with a startup epoch in
+  its msg2 other than the one on record, is now treated as the peer's restart
+  rather than as two crossed dials. The address tie-break used to decide it
+  whatever the epoch: when this node had the larger address it kept the
+  session of the process that had gone, so the link carried nothing until the
+  link-dead timeout removed it, and when it had the smaller address it moved
+  to the new session but kept the epoch on record, its end-to-end session with
+  the peer and the peer's previous tree and filter state. It now removes the
+  stale peer as an inbound restart does and installs the peer from its own
+  dial in either case. No message format changes.
+
+- When two nodes dial each other at once and the crossing settles where the
+  node with the smaller address reads the msg2 answering its own dial, that
+  node now holds the peer on the link it dialed and closes the inbound one.
+  Before, it ran on its own dial's session and connection but kept the
+  inbound link's record and left that link's connection open, and since the
+  record said inbound it would not redial the peer when the connection
+  dropped. Such a crossing now leaves the smaller node one link and one
+  connection, which `fipsctl show links` lists as outbound, and that node
+  redials its peer if the connection drops. Which session each end runs on is
+  unchanged, and nothing on the wire changes. A crossing the larger node
+  settles at the peer's msg3 is unchanged: it still holds the link it dialed
+  while running on the peer's dial, and two connections can stay open.
+
+- The link's MMP receiver reports and the estimates built on them stay
+  correct. A link or session MMP receiver report claiming a frame counter this
+  node has not yet sent is now refused. Before, it drove ETX to its 100 clamp
+  and became the reference for later reports. Every honest report after it was
+  then dropped as stale, so round-trip time, loss and ETX stopped updating
+  until the send counter passed the claim. A frame counter this node used for
+  a frame that never left it, because the send failed locally or an encrypt
+  worker dropped or abandoned the frame, no longer counts as path loss.
+  Before, each such counter read as a lost frame at the next receiver report,
+  raising loss, ETX and link cost, and could make an announce resend on a loss
+  that was local. An announce whose own frame never left is still resent.
+  `show_mmp` now shows these frames per peer and per session as
+  `unsent_frames`. No message format changes.
+- Every XX handshake reject arm now releases the session index and the link it
+  holds. The msg2 self-connect drop and the msg3 reject arms disposed of a leg
+  without returning what that leg had allocated, so each rejected handshake
+  leaked an index and a link entry. One arm is deliberately not fixed like the
+  others: its index comes from the receiver field of the incoming header, which
+  the peer supplies, so freeing it unconditionally would let a hostile peer
+  release an index belonging to an unrelated live session, trading a memory
+  leak for a remote session teardown. That arm frees only after a
+  transport-blind predicate establishes the index is not claimed elsewhere.
+  The outbound ACL-reject arm also regains the reschedule call its dial-gate
+  sibling makes, so a configured peer no longer drops off the dial schedule.
+- A node that answered a rekey, a crossing dial or a restart from a peer's
+  address now returns that address to the peer's link when the inbound
+  handshake is finished with. After every completed rekey in which the node
+  was the responder, the address was left naming the discarded handshake
+  link, so once the peer went away the anonymous-beacon dial never tried that
+  neighbour again from this side; other exits removed the address from a peer
+  that was still connected, so the dial could try an address that already
+  had a peer. The wire format is unchanged.
+- A peer that changes address while its node keeps running and dials again
+  over a link it had dialed itself is now settled at the redial's msg3
+  whichever node has the smaller address: the responder moves the peering
+  onto the new link and retires the old one. Before, a redialler with the
+  larger address sat on a session the responder did not pair with until the
+  responder timed out the old peering (about 40 s at the defaults). A node
+  that withdrew a peer and dials it again is settled the same way. Where the
+  responder had dialed the old link and the redialler has the larger
+  address, the redial is still refused until the old link is declared dead.
+  Nothing on the wire changes.
+- Crossed dials settled at the peer's msg3 now end on one link at both ends,
+  the one the smaller node dialed: the larger node moves onto it and closes
+  the connection of its own dial unless a live link uses it, and the smaller
+  node closes the other. Before, the larger node took the new session but
+  stayed on the link it had dialed, both ends listed their link as outbound,
+  the larger node's link record named a connection the smaller node had
+  closed, and over TCP each node could keep a second connection open with no
+  link on it.
+- A handshake refused part-way now closes the transport connection it ran
+  on, unless another live link uses it: a msg3 the ACL refuses, a msg1
+  refused for want of a session index, a peer refused at the peer cap at the
+  dialer's msg2 or the responder's msg3, and a second peer a leaf refuses at
+  its msg2 or msg3. Over TCP each such connection stayed open until the
+  initiator gave up on it or the handshake timed out, holding a pool entry
+  meanwhile. A leaf's dial refused at its msg2 also no longer leaves its
+  pending dial naming the removed link.
+- The cap on inbound handshakes in flight (`node.limits.max_pending_inbound`)
+  now counts an answered handshake until its msg3, a failure or its timeout
+  ends it. An answer waits for the initiator's msg3 after its msg2 is sent,
+  and that wait was not counted, so the handshakes that stay open longest
+  were not bounded by the cap.
+- A node that ends a later dial of its own at the msg2 without sending a
+  msg3 now resends, byte for byte, the msg3 of the dial that installed the
+  session it holds, while nothing has been heard under that session. When
+  that first msg3 was lost, the peer held no session for the dialer until
+  the link-dead timeout.
+- A node whose msg3 a peer refused during the peer's silent-session back-off
+  no longer counts the session it promoted at its msg2 toward its own
+  back-off for that peer when the link-dead timeout removes it unheard. A
+  removed session that carried no frame now counts against a peer only when
+  the peer dialed it.
+- An anonymous shared-media beacon at the address of a peer's link, or of a
+  path the link has proven, is now dialled once that peer has gone quiet past
+  its liveness, as a beacon naming the peer is. Before, a beacon at any
+  address in the node's link index was skipped, so failover through it waited
+  for the quiet peer to be removed. A beacon is now skipped only at the
+  address of a handshake in progress or of a peer whose link is live.
+
+#### Sessions and rekey
+
 - A link rekey that completes while the session it replaced last time is
   still draining no longer leaks that session's index. Both the node's own
   cutover and a peer's first frame under the new keys moved the current
@@ -1667,32 +2058,6 @@ with v0.5.x or earlier peers.
   draining session first. Reaching it takes a rekey within 10 seconds of the
   last one, which at the default settings means about 6,600 frames a second
   on the link. Nothing on the wire changes.
-
-- A peer restart that this node's link rekey reveals (the restarted peer
-  answers the rekey as a new link) now resets everything the node held
-  about the peer's previous run, not only the end-to-end session with it.
-  The node used to keep the peer's spanning-tree declaration and filter,
-  so it refused the restarted peer's tree and filter announces as stale
-  until their sequence numbers, which began again with the restart,
-  passed the old ones, and it sent the peer nothing of its own, leaving
-  routing toward and through that peer wrong for that time. It now
-  forgets both, sends the peer its tree and filter again under the new
-  session, and also releases the path MTU clamp entry the closed
-  end-to-end session had tightened. The old link session is retired at
-  the cutover instead of drained, since the restarted peer can no longer
-  send under it. No message format changes.
-
-- A dial that completes for a node this node already holds through another
-  link, with a startup epoch in its msg2 other than the one on record, is
-  now treated as the peer's restart rather than as two crossed dials. The
-  address tie-break used to decide it whatever the epoch: when this node
-  had the larger address it kept the session of the process that had gone,
-  so the link carried nothing until the link-dead timeout removed it, and
-  when it had the smaller address it moved to the new session but kept the
-  epoch on record, its end-to-end session with the peer and the peer's
-  previous tree and filter state. It now removes the stale peer as an
-  inbound restart does and installs the peer from its own dial in either
-  case. No message format changes.
 
 - An end-to-end session no longer loses a direction of traffic when the
   last handshake message of a rekey is lost. The node that started a rekey
@@ -1783,7 +2148,7 @@ with v0.5.x or earlier peers.
   rekey each time the wait doubles. No message format changes.
 
 - An end-to-end session's first handshake can no longer be held back or
-  cancelled by a setup message nobody has proven, and a lost last message
+  canceled by a setup message nobody has proven, and a lost last message
   no longer depends on the other end having data to send. A SessionSetup
   authenticates no one, so every setup a node answers is now held beside
   its own handshake and changes nothing else, and the choice between two
@@ -1830,155 +2195,32 @@ with v0.5.x or earlier peers.
   script or monitor that reads it must allow it to be absent, and can read
   `identity` to tell why. Established sessions report as before.
 
-- A peer that stops reading can no longer stall the node. TCP, Tor, Nym and
-  BLE wrote to their links directly from the caller's task, and a write
-  blocks once the peer's receive window and this node's send buffer are both
-  full — which is what a peer that has gone away, or whose path has just
-  changed medium, produces. The callers are the rx loop's tick handlers, so a
-  single unresponsive peer held every other arm of the event loop behind it:
-  other peers' liveness, forwarding, and control RPCs. Each connection now has
-  its own writer task owning the write half, and sending is an enqueue onto a
-  bounded queue, so the only code that can await the wire is a task with
-  nothing else to do. A peer that stops draining fills its queue and its sends
-  then fail immediately, which is the signal the caller's retry and liveness
-  handling already expects. Frames are written whole, and a write error takes
-  the connection down with it, so a peer never sees a partial frame it cannot
-  resynchronise from. BLE was the worst of the four: it awaited the L2CAP
-  write while holding the connection-pool mutex, so one unresponsive peer
-  froze every other BLE operation as well — connects, evictions, and each
-  receive loop's teardown. On TCP, Tor and Nym, a connection's writer and
-  receive loop act only on their own connection: one that outlives its
-  connection can no longer tear down a newer connection that has taken the
-  same address, and a receive loop that ends stops its writer rather than
-  leaving it writing to a peer that has gone. Closing one of their connections
-  on purpose, as a control-API disconnect does, now lets the writer finish the
-  frames already queued, within five seconds, instead of discarding them, so a
-  Disconnect sent just before the close reaches the peer. Stopping the
-  transport, or a connection that has failed, still discards them.
+- A node now follows a session peer that moves in the tree: the
+  coordinates the peer states for itself, in its SessionAck or in an
+  authenticated message of the session, replace the ones the node's own
+  lookup verified. Before, for up to five minutes after a lookup, datagrams
+  to a destination that had moved went toward its former position and were
+  lost. The destination of a session message also caches the message's
+  coordinates only once it authenticates, and never under its own address.
+  Before, any datagram naming a source could place coordinates for that
+  source in the destination's cache without a session or a key.
 
-- A per-peer `connect()`-ed UDP socket is no longer left pinned to an interface
-  the host has moved off. Established UDP peers get their own socket for the
-  send fast path; `open_connected_fd` binds the wildcard and then calls
-  `connect(2)`, which makes the kernel resolve the route once and auto-bind the
-  local source address to whichever interface was carrying it at that moment.
-  It never re-evaluates. So after the host changed transport medium — a laptop
-  moving between WLAN and LAN, a phone between Wi-Fi and cellular — every
-  established peer went on transmitting from an address the routing table had
-  abandoned, while the peer, which re-pins to whatever address it last heard
-  from, answered somewhere the node was no longer sending from. The peering
-  stayed marked connected and carried no traffic until the 30s liveness timeout
-  tore it down, roughly 60-90s of black-holed traffic per medium change,
-  followed by a full re-handshake and tree re-convergence. The mirror-image
-  case — the *peer* rotating its address — was already handled at the point the
-  rotation is observed; this is the local half, which had no signal to hang off
-  because a local move is invisible in the data plane. It now fires from the
-  medium-change detection added below, which is exactly that missing signal.
-  Dropping the sockets is self-healing rather than disruptive: the wildcard
-  listen socket resolves a route per packet, so sends keep working immediately,
-  and a correctly-bound connected socket is reinstalled on a later tick. The
-  reaction is scoped to the peers the change names: only their sockets are
-  dropped, and each of those on a connectionless transport is heartbeated at
-  once, so the far side re-pins to the new source address rather than waiting
-  out its own heartbeat interval. A peer on a connection-oriented transport
-  keeps the periodic heartbeat instead. That was because such a send awaited an
-  unbounded `write_all` on a stream the medium change had very likely just
-  stranded, and this reaction runs on the rx loop; the writer-task change below
-  removes that hazard, so widening the fan-out to those transports is now open
-  work rather than something the design forbids. Measured on a live
-  node, a WLAN/LAN switch in either direction now costs no reconnection at all —
-  the Noise session, tree position and routes survive it. Linux and macOS (the
-  platforms with the connected-socket fast path); elsewhere the heartbeat alone
-  carries the new address.
-- Every BLE dial now goes to the PSM the peer advertised. Only the scan
-  loop's probe used it; a node-initiated dial (a configured peer, or a
-  redial after a link drops) went to the configured PSM, which a platform
-  that assigns listener PSMs never listens on. A learned PSM is forgotten
-  only when a dial to that same PSM is refused, not when a dial times out
-  or went out at another value, so an unreachable peer keeps the PSM it
-  advertised.
-- Two BLE nodes that dial each other at the same moment no longer lose
-  both links. Each kept the channel it had dialled and closed the one the
-  other dialled, so both were left holding a closed channel and had to
-  dial again, often into the same race. A second channel to a linked
-  address is now held open until the handshake identifies the peer, and
-  both ends then keep the channel the node with the smaller address
-  dialled. The other channel finishes sending what it holds before it
-  closes. The `duplicates_held` and `duplicates_closed` counters report
-  these races. A node that answers its peer's handshake before sending its
-  own no longer closes the link while settling the crossed handshakes: that
-  close was aimed at its own handshake's connection, and on BLE it took
-  every channel at the address, the peer's link and the handshake's last
-  message with it.
-
-#### Packaging
-
-- A node no longer relays away the answer to its own lookup. A request is
-  flooded to every tree peer whose bloom filter claims the target, so a false
-  positive can send a copy out into the wider network and circulate it back to
-  the node that originated it. The only identity test on arrival was whether
-  the request named this node as the target, which a lookup this node
-  originated never satisfies, so the copy was filed in the request dedup cache
-  as ordinary transit under this node's own `request_id`. When the target
-  answered, the reply was reverse-path forwarded to the peer that looped the
-  request, the pending lookup was never satisfied, and discovery reported that
-  its requests went unanswered while the answers were in fact arriving. An
-  inbound response is now matched against this node's outstanding lookups
-  before the transit dedup record, and a returning copy of this node's own
-  request is dropped as the duplicate it is rather than recorded, so that id
-  never enters the transit cache at all. This was a race rather than a hard
-  failure: a reply that beat the looped copy found a clean cache and
-  succeeded, and the failure grew likelier as the bloom fill ratio rose.
-  Contributed by Arjen.
-
-- A lookup request of this node's own, returning to it, is no longer counted as
-  a duplicate from the peer that delivered it. The fix above drops that copy,
-  and it recorded the drop under the existing `req_duplicate` rejection, whose
-  documented meaning is that a peer resent a request. A returning copy has a
-  nonzero floor in healthy operation and rises with the bloom fill ratio, so
-  folding the two together put a permanent number on a counter an operator
-  reads as neighbour misbehaviour, and made the two events indistinguishable.
-  It now has its own rejection reason and counter, `req_own_loopback`, shown in
-  `fipstop` as "Own Loopback". `req_duplicate` returns to meaning only what it
-  says.
-
-#### Peering
-
-- A leaf-profile node no longer self-elects as tree root. A leaf holding the
-  smallest node address elected itself, but its peers refuse a non-full node as
-  a parent, so it formed an isolated second root and partitioned the mesh: a
-  multi-hop session from the leaf to a non-adjacent full node then failed,
-  because the far node could not route a handshake reply back into the leaf's
-  separate coordinate tree. A leaf now attaches under its full upstream and
-  holds that subtree's coordinate for its own routing; it never announces that
-  coordinate, reaching peers via the ones carried on its session frames, and
-  the upstream already advertises it in the upstream's bloom filter.
-  `Node::with_identity` also derives the node profile, leaf-only flag and bloom
-  state from the config as `Node::new` does, where it previously hardcoded the
-  full profile and silently dropped a configured leaf or non-routing profile.
-
-- Every XX handshake reject arm now releases the session index and the link it
-  holds. The msg2 self-connect drop and the msg3 reject arms disposed of a leg
-  without returning what that leg had allocated, so each rejected handshake
-  leaked an index and a link entry. One arm is deliberately not fixed like the
-  others: its index comes from the receiver field of the incoming header, which
-  the peer supplies, so freeing it unconditionally would let a hostile peer
-  release an index belonging to an unrelated live session, trading a memory
-  leak for a remote session teardown. That arm frees only after a
-  transport-blind predicate establishes the index is not claimed elsewhere.
-  The outbound ACL-reject arm also regains the reschedule call its dial-gate
-  sibling makes, so a configured peer no longer drops off the dial schedule.
-
-- A node that answered a rekey, a crossing dial or a restart from a peer's
-  address now returns that address to the peer's link when the inbound
-  handshake is finished with. After every completed rekey in which the node
-  was the responder, the address was left naming the discarded handshake
-  link, so once the peer went away the anonymous-beacon dial never tried that
-  neighbour again from this side; other exits removed the address from a peer
-  that was still connected, so the dial could try an address that already
-  had a peer. The wire format is unchanged.
-
-#### Link and session rekey
-
+- A session endpoint now makes the checks FRC-2501 requires of a receiver
+  (Sections 5.1, 5.2, 5.4 and 5.9), and discards what fails them without an
+  answer. A handshake message or routing signal is dropped before dispatch if
+  its `payload_len` is not the bytes after its prefix or its prefix sets a
+  reserved bit. A SessionSetup, SessionAck or SessionMsg3 with a body flag bit
+  set or a byte after its Noise message is refused: a setup opens no session
+  and draws no SessionAck, and an ack or msg3 completes nothing. A routing
+  signal with bytes after its body is refused; its reserved flags byte is
+  ignored, as FRC-2201 Section 6.3 says. An established message with a reserved
+  prefix bit, or whose `payload_len` is not its ciphertext less the tag, is
+  dropped before any key is tried. One that authenticates with any
+  `inner_flags` bit set, all of them being reserved, takes its replay slot but
+  is not delivered, and writes no coordinates.
+  Before, all of these were accepted. A transit node still reads the
+  coordinates of such messages, as FRC-2501 Section 5.1 allows. FIPS senders
+  already conform, so nothing on the wire changes.
 - A lost link rekey msg3 is now resent until the responder answers on the new
   session. Once the initiator had cut over, any frame from the responder
   stopped the resend, including one still sent on the old session, which is
@@ -2057,145 +2299,777 @@ with v0.5.x or earlier peers.
   smaller-NodeAddr resolution rule. Mirrored to the FSP rekey msg1
   path for symmetry.
 
-#### Packaging (Debian)
+#### Transports
 
-- The Linux `.deb` and the systemd tarball now install and run on Debian 12 and
-  Ubuntu 22.04. Every Linux artifact from v0.3.0 through v0.5.0 was built on the
-  newest available runner, whose C library made the standard library's `pidfd`
-  references a hard `GLIBC_2.39` version requirement instead of the weak,
-  runtime-checked ones it is meant to compile to. The loader refuses an image on
-  that entry alone, so `fips`, `fipstop` and `fips-gateway` could not start;
-  `fipsctl` was unaffected, which is why an install that was checked by running
-  it looked healthy while the daemon was dead. No source code caused this and
-  none was changed. The Linux artifacts are now built in a container pinned to
-  the oldest supported distribution, declared with the floor in
-  `packaging/build-floor.env`, and every producer on the release path runs
-  `testing/check-glibc-floor.sh` on what it made, so a package or a tarball that
-  would not load fails the build rather than reaching a user. The deprecated
-  host-build targets in `packaging/Makefile` are not on that path and are not
-  floor-checked. The declared
-  dependency is derived from the binaries instead of hand-written, so it states
-  the floor it was built against.
+- A per-peer `connect()`-ed UDP socket is no longer left pinned to an
+  interface the host has moved off. Established UDP peers get their own socket
+  for the send fast path; `open_connected_fd` binds the wildcard and then
+  calls `connect(2)`, which makes the kernel resolve the route once and
+  auto-bind the local source address to whichever interface was carrying it at
+  that moment. It never re-evaluates. So after the host changed transport
+  medium (a laptop moving between WLAN and LAN, a phone between Wi-Fi and
+  cellular), every established peer went on transmitting from an address the
+  routing table had abandoned, while the peer, which re-pins to whatever
+  address it last heard from, answered somewhere the node was no longer
+  sending from. The peering stayed marked connected and carried no traffic
+  until the 30s liveness timeout tore it down, roughly 60-90s of black-holed
+  traffic per medium change, followed by a full re-handshake and tree
+  re-convergence. The node now drops those sockets when the medium-change
+  detection (see Network change detection under Added) reports a change: a
+  local move is invisible in the data plane, and that detection is the signal
+  it lacked. Dropping the sockets is self-healing rather than disruptive: the
+  wildcard listen socket resolves a route per packet, so sends keep working
+  immediately, and a correctly-bound connected socket is reinstalled on a
+  later tick. The reaction is scoped to the peers the change names: only their
+  sockets are dropped, and each of those on a connectionless transport is
+  heartbeated at once, so the far side re-pins to the new source address
+  rather than waiting out its own heartbeat interval. A peer on a
+  connection-oriented transport keeps the periodic heartbeat instead. That was
+  because such a send awaited an unbounded `write_all` on a stream the medium
+  change had very likely just stranded, and this reaction runs on the rx loop;
+  the writer-task change (see the entry on a peer that stops reading) removes
+  that hazard, so widening the fan-out to those transports is now open work
+  rather than something the design forbids. Measured on a live node, a
+  WLAN/LAN switch in either direction now costs no reconnection at all: the
+  Noise session, tree position and routes survive it. Linux and macOS (the
+  platforms with the connected-socket fast path); elsewhere the heartbeat
+  alone carries the new address. The mirror-image case is fixed too: a peer
+  that rotates its address no longer keeps sending from a socket aimed where
+  it used to be. The authenticated-frame path updated the peer's address and
+  discarded the flag saying it had changed, so the per-peer `connect()`-ed UDP
+  socket stayed pinned to the old 5-tuple; the sibling path already cleared
+  it. ([#144](https://github.com/jmcorgan/fips/pull/144),
+  [#148](https://github.com/jmcorgan/fips/pull/148),
+  [@fr34aky](https://github.com/fr34aky); reported in
+  [#142](https://github.com/jmcorgan/fips/issues/142))
+
+- A peer that stops reading can no longer stall the node. TCP, Tor, Nym and
+  BLE wrote to their links directly from the caller's task, and a write blocks
+  once the peer's receive window and this node's send buffer are both full,
+  which is what a peer that has gone away, or whose path has just changed
+  medium, produces. The callers are the rx loop's tick handlers, so a single
+  unresponsive peer held every other arm of the event loop behind it: other
+  peers' liveness, forwarding, and control RPCs. Each connection now has its
+  own writer task owning the write half, and sending is an enqueue onto a
+  bounded queue, so the only code that can await the wire is a task with
+  nothing else to do. A peer that stops draining fills its queue and its sends
+  then fail immediately, which is the signal the caller's retry and liveness
+  handling already expects. Frames are written whole, and a write error takes
+  the connection down with it, so a peer never sees a partial frame it cannot
+  resynchronize from. BLE was the worst of the four: it awaited the L2CAP
+  write while holding the connection-pool mutex, so one unresponsive peer
+  froze every other BLE operation as well: connects, evictions, and each
+  receive loop's teardown. On TCP, Tor and Nym, a connection's writer and
+  receive loop act only on their own connection: one that outlives its
+  connection can no longer tear down a newer connection that has taken the
+  same address, and a receive loop that ends stops its writer rather than
+  leaving it writing to a peer that has gone. Closing one of their connections
+  on purpose, as a control-API disconnect does, now lets the writer finish the
+  frames already queued, within five seconds, instead of discarding them, so a
+  Disconnect sent just before the close reaches the peer. Stopping the
+  transport, or a connection that has failed, still discards them.
+  ([#150](https://github.com/jmcorgan/fips/pull/150),
+  [@fr34aky](https://github.com/fr34aky))
+
+- Every BLE dial now goes to the PSM the peer advertised. Only the scan
+  loop's probe used it; a node-initiated dial (a configured peer, or a
+  redial after a link drops) went to the configured PSM, which a platform
+  that assigns listener PSMs never listens on. A learned PSM is forgotten
+  only when a dial to that same PSM is refused, not when a dial times out
+  or went out at another value, so an unreachable peer keeps the PSM it
+  advertised.
+
+- The Ethernet packet socket and the UDP listen socket now get the buffers they
+  ask for. Plain `SO_RCVBUF` and `SO_SNDBUF` are capped at `net.core.rmem_max`
+  and `wmem_max`, 416 KB on a default host, which a cable fills in a few
+  milliseconds: under load the kernel dropped 5 to 10% of frames before the node
+  read them, path probes and acks among them. Both sockets now force the size
+  with `CAP_NET_ADMIN` and read back what they were granted, and without the
+  capability they take the capped size and warn, naming both remedies.
+
+- The Ethernet transport now reports the frames the kernel dropped at its
+  socket. It reads `PACKET_STATISTICS` into a new `kernel_drops` counter in
+  its stats, so the "Kernel recv drops first observed" warning covers a cable,
+  and a dropping Ethernet transport counts as congestion for ECN marking, as
+  UDP does. On macOS the Ethernet transport reports its kernel drops too, read
+  from the BPF descriptor with `BIOCGSTATS`. `kernel_drops` was always 0
+  there, so a BPF buffer overflowing went unseen, and neither the warning nor
+  ECN marking could react to it.
+  ([#203](https://github.com/jmcorgan/fips/pull/203),
+  [@Origami74](https://github.com/Origami74))
+
+- An Ethernet transport whose interface is deleted and recreated under the
+  same name, or on Linux moved to another network namespace and back, binds to
+  it again. Both backends bind by device rather than by name, so after a
+  recreate the old socket is attached to nothing while the name still
+  resolves, and a stale `AF_PACKET` socket never becomes readable, so nothing
+  errored and nothing exited. Detection rested entirely on the beacon sender
+  failing, which a node with `announce: false` does not have. The bound
+  interface index is now captured at bind and compared on every poll, so a
+  recreated interface is detected as a detach. An interface moved to another
+  namespace and back returns with the index it had, which the transport took
+  to mean it was still bound, but the kernel detaches the socket when the
+  interface leaves, so the node heard nothing on that interface until it was
+  restarted; that case is now detected too.
+  (reported in [#125](https://github.com/jmcorgan/fips/issues/125))
+
+- A beacon heard just before an Ethernet interface went away no longer makes the
+  node dial that neighbor on the interface it has just lost.
+- A failed BLE dial, to a peer that refuses the connect or never answers
+  it, holds off the next dial to that address, doubling from 1 s to 60 s,
+  as in 0.5.4, but a dial whose connect completes now clears it: there is
+  no BLE key exchange after the connect for it to wait on. A peer that
+  takes the connect and then closes the link, or whose link our own pool
+  refuses because it is full, is still dialed on every send, and the scan
+  loop's probes keep their own retry book.
+- Two BLE nodes that dial each other at the same moment no longer lose
+  both links. Each kept the channel it had dialled and closed the one the
+  other dialled, so both were left holding a closed channel and had to
+  dial again, often into the same race. A second channel to a linked
+  address is now held open until the handshake identifies the peer, and
+  both ends then keep the channel the node with the smaller address
+  dialled. The other channel finishes sending what it holds before it
+  closes. The `duplicates_held` and `duplicates_closed` counters report
+  these races. A node that answers its peer's handshake before sending its
+  own no longer closes the link while settling the crossed handshakes: that
+  close was aimed at its own handshake's connection, and on BLE it took
+  every channel at the address, the peer's link and the handshake's last
+  message with it.
+
+#### TUN
+
+- The queue of packets toward the host is bounded, so an embedder that stops
+  reading its app-owned TUN's inbound channel no longer lets packets pile up
+  in node memory without limit; the same holds for the system TUN's writer
+  thread. The queue holds `node.buffers.host_channel` packets, a new setting
+  that defaults to 4096 and must be at least 1. No producer waits for room: a
+  packet that finds the queue full is dropped and counted in
+  `Node::tun_tx().dropped()`, and the node logs "Host not reading; dropping
+  packets toward it" at warn, target `fips::ipv6tun::queue`, at the first drop
+  and at each doubling of the count.
+
+- The TUN's TCP MSS clamp holds connections to what their path carries. The
+  TCP MSS clamp now clamps a SYN or SYN-ACK whose TCP header follows
+  Hop-by-Hop, Routing or Destination Options headers, to the same ceiling as
+  one without them, so such connections no longer stall once segments reach
+  full size. A SYN behind an Authentication, Fragment or ESP header is still
+  left alone.
+
+- The first packet to a `.fips` name the node's DNS responder has just
+  resolved is no longer answered with ICMPv6 Destination Unreachable when the
+  node is busy. The responder hands the resolved key to the node before it
+  answers, but the node registered it only after any host packets already
+  waiting, so the host's first packet could miss it and a TCP connect could
+  fail at once. Every waiting resolution is now registered before each host
+  packet is handled.
+
+- The IPv6 adapter's ICMPv6 answers follow RFC 4443 Section 2.4. The IPv6
+  adapter no longer answers an ICMPv6 error that follows IPv6 extension
+  headers with another ICMPv6 error. Both checks looked only at the header
+  straight after the fixed one; they now walk Hop-by-Hop, Routing, Destination
+  Options, Authentication and first Fragment headers, as RFC 4443 Section 2.4
+  (e.1) requires. The IPv6 adapter no longer answers an ICMPv6 Redirect with
+  an ICMPv6 error, with or without extension headers, as RFC 4443 Section 2.4
+  (e.2) requires. ICMPv6 Destination Unreachable to the host is now rate
+  limited, as RFC 4443 Section 2.4 (f) requires, by one token bucket for the
+  adapter: a burst of 10, then 10 a second. A local flood to unreachable or
+  off-mesh destinations, or a lookup timeout over many held packets, drew one
+  answer per packet before. Packet Too Big to the host is limited by a token
+  bucket per source address, a burst of 10 and then 10 a second, as RFC 4443
+  Section 2.4 (f) recommends, instead of one answer per 100 ms. The limit is
+  per source while the host caches path MTU per destination, so a source that
+  sent oversized packets to two destinations in quick succession was told
+  about the first only, and its packets to the second were lost until it
+  retried. Back-to-back oversized packets are now each answered, and a flood
+  from one source is still held to the rate.
+
+- A packet the host sends from an address other than the node's own is no
+  longer forwarded into the mesh, where it was lost: the receiver rebuilds the
+  header with the node's address as source, and the transport checksum then
+  fails. One bound for the mesh is answered with ICMPv6 Destination
+  Unreachable code 5 (source address failed ingress/egress policy) and logged
+  at debug. This applies to an app-owned TUN too: an embedder must push
+  packets sent from the node's address.
+
+- An oversized packet to a destination outside `fd00::/8`, which only an
+  embedder that owns the TUN can send, is no longer answered with ICMPv6
+  Packet Too Big; for a multicast destination that answer carried the group as
+  its source. It is now answered as undeliverable at any size: Destination
+  Unreachable for a unicast destination, nothing for a multicast one.
+
+- Packets sent to a destination while its session is being set up are no
+  longer dropped without a word when that session ends. When the session's
+  setup times out they are answered with ICMPv6 Destination Unreachable, so a
+  connect or ping fails at once rather than waiting for its own timeout. When
+  the session ends because its peer was removed or restarted, they stay held
+  for the next session to that destination, and are answered once nothing can
+  reach it. A host packet whose send fails on an established session, as when
+  a link change loses the route to its destination, is now held while the node
+  looks the route up again and sent once the route is back, instead of being
+  dropped with no answer. The rest of a burst held behind a new session is
+  held the same way when one of its sends fails. Packets held this way are
+  answered with ICMPv6 Destination Unreachable when the lookup fails, at the
+  held-packet age bound, or at once when no lookup can run. A packet held
+  while its session was set up that is larger than the path the session knows
+  by its release, and cannot be sent as IPv6 fragments, is now answered with
+  Packet Too Big instead of being sent whole for a transit node to drop.
+
+- The warning that the transports are too small for a 1280-byte IPv6 packet is
+  now also given when an interface-bound transport binds after start and
+  leaves the node short, once each time the node falls short, rather than only
+  when the TUN comes up.
+
+- On Linux, a TUN on which the kernel refuses IPv6 is now reported as "IPv6 is
+  disabled", naming the setting to change, instead of failing later with a
+  netlink "Permission denied" (when `net.ipv6.conf.default.disable_ipv6` is 1,
+  which a new interface takes, or a reopened persistent TUN has its own
+  `disable_ipv6` set) or "Operation not supported" (when the kernel was booted
+  with `ipv6.disable=1`). The node still continues without a TUN. A TUN is no
+  longer refused because `net.ipv6.conf.all.disable_ipv6` is 1 when the
+  interface's own setting is 0, which the kernel accepts.
+
+- The `.fips` DNS responder and `fips-gateway` judge whether a name is under
+  `fips` by its labels. A single DNS label holding a dot, such as
+  `gateway.fips` sent as one label, was answered as the name `gateway.fips`,
+  and the gateway mapped a pool address for it; it now gets NXDOMAIN from the
+  responder and REFUSED from the gateway. Names that resolvers send for
+  `.fips` lookups are not affected.
+
+- On macOS and FreeBSD, a route lookup made while setting up the TUN accepts
+  only the kernel's reply to its own request. Every lookup carried the same
+  sequence number, and FreeBSD can deliver a routing reply after the request
+  has returned, to a routing socket opened since, so a lookup could take the
+  reply to an earlier lookup that found no route and report a route that was
+  present as missing. Setup then failed on an `fd00::/8` route through another
+  interface with the kernel's bare "File exists", instead of naming that
+  interface.
+
+#### Routing and discovery
+
+- With Nostr rendezvous enabled, a NAT traversal that succeeds with this
+  node as the responder now clears the peer's failure streak and cooldown,
+  and publishes the status change. Before, only a traversal this node began
+  cleared them, so a peer that had failed earlier stayed in cooldown, and
+  was shown so in the status, although a traversal between the two had
+  just worked.
+
+- A step of the system clock (an NTP correction, a manual set, a resume from
+  suspend) no longer expires, retries or holds routing state or the native
+  datagram API's pending flows, which are now measured on the monotonic clock.
+  This covers the coordinate cache, the per-destination limits on the
+  CoordsRequired, PathBroken and MtuExceeded signals a transit node sends, the
+  PathBroken quorum that demotes a verified route, lookups (their retries,
+  timeout, post-failure backoff, transit dedup and per-peer forward limit),
+  the path MTUs lookups learn, and flows announced to a native listener and
+  not yet accepted. Before, a forward step expired every cached route at once,
+  retried and timed out pending lookups early, dropping their queued packets,
+  dropped the path MTUs learned with those routes, let a PathBroken report go
+  stale before a second link confirmed it, and discarded every pending native
+  flow. A backward step kept stale routes and their verified precedence,
+  stalled pending lookups, made transit nodes refuse lookups they should
+  forward, suppressed routing errors for destinations signaled just before it,
+  and let a stuck native flow hold its backlog slot, each for as long as the
+  step. `fipsctl show cache`, `show routing` and `show native-flows`, and the
+  control socket's `show_cache`, `show_routing` and `show_native_flows`,
+  report each entry's age on the monotonic clock, so a step no longer changes
+  it; their times are still Unix milliseconds. Nothing on the wire changes. A
+  step of the system clock no longer moves the one-shot startup advert sweep
+  of Nostr open discovery. The sweep waits
+  `node.rendezvous.nostr.startup_sweep_delay_secs` after Nostr discovery
+  starts, and that delay was measured on the wall clock, so a forward step (an
+  NTP correction after boot) ran the sweep before its delay and a backward
+  step held it for as long as the step. The delay is now measured on the
+  monotonic clock. The advert-age filter the sweep applies stays on the wall
+  clock, since advert timestamps are wall time.
+- A node no longer relays away the answer to its own lookup. A request is
+  flooded to every tree peer whose bloom filter claims the target, so a false
+  positive can send a copy out into the wider network and circulate it back to
+  the node that originated it. The only identity test on arrival was whether
+  the request named this node as the target, which a lookup this node
+  originated never satisfies, so the copy was filed in the request dedup cache
+  as ordinary transit under this node's own `request_id`. When the target
+  answered, the reply was reverse-path forwarded to the peer that looped the
+  request, the pending lookup was never satisfied, and discovery reported that
+  its requests went unanswered while the answers were in fact arriving. An
+  inbound response is now matched against this node's outstanding lookups
+  before the transit dedup record, and a returning copy of this node's own
+  request is dropped as the duplicate it is rather than recorded, so that id
+  never enters the transit cache at all. This was a race rather than a hard
+  failure: a reply that beat the looped copy found a clean cache and
+  succeeded, and the failure grew likelier as the bloom fill ratio rose.
+  Contributed by Arjen.
+- A lookup request of this node's own, returning to it, is no longer counted as
+  a duplicate from the peer that delivered it. The fix above drops that copy,
+  and it recorded the drop under the existing `req_duplicate` rejection, whose
+  documented meaning is that a peer resent a request. A returning copy has a
+  nonzero floor in healthy operation and rises with the bloom fill ratio, so
+  folding the two together put a permanent number on a counter an operator
+  reads as neighbour misbehaviour, and made the two events indistinguishable.
+  It now has its own rejection reason and counter, `req_own_loopback`, shown in
+  `fipstop` as "Own Loopback". `req_duplicate` returns to meaning only what it
+  says.
+- A leaf-profile node no longer self-elects as tree root. A leaf holding the
+  smallest node address elected itself, but its peers refuse a non-full node as
+  a parent, so it formed an isolated second root and partitioned the mesh: a
+  multi-hop session from the leaf to a non-adjacent full node then failed,
+  because the far node could not route a handshake reply back into the leaf's
+  separate coordinate tree. A leaf now attaches under its full upstream and
+  holds that subtree's coordinate for its own routing; it never announces that
+  coordinate, reaching peers via the ones carried on its session frames, and
+  the upstream already advertises it in the upstream's bloom filter.
+  `Node::with_identity` also derives the node profile, leaf-only flag and bloom
+  state from the config as `Node::new` does, where it previously hardcoded the
+  full profile and silently dropped a configured leaf or non-routing profile.
+- A node whose parent goes away no longer takes a non-routing or leaf peer as
+  its parent. Choosing a parent from an announce already left such peers out,
+  since they do not forward transit, but the recovery after a parent was lost
+  considered every peer, so a node could attach under a peer that would not
+  carry its traffic and stay there until the topology changed. Recovery now
+  leaves out the same peers, and a node with no other candidate makes itself
+  root.
+
+#### Native datagram API
+
+- A native API datagram within the node's payload limit but larger than
+  the session's path can carry is now dropped by the sending node and
+  counted in `drop_oversize` once the session has learned the narrower
+  path, and so is a held datagram over the path known when its session
+  comes up. Before, every such datagram was sent and dropped at the narrow
+  transit for the life of the flow. The client is still not told of the
+  drop.
+
+#### Control tools
+
+- `fipstop` displays its tables whole and keeps its place. `fipstop` keeps its
+  selection and any open detail pane on the same entry when a refresh
+  reorders, adds or removes rows, on the Peers, Sessions, Transports, Gateway
+  and Graphs tabs. Before, the selection was a row number, so when a peer's
+  LQI changed or a new session or link appeared, the highlight, the open
+  detail pane and the peer Del offers to disconnect moved to whichever entry
+  took that row. When the selected entry leaves the list, the selection is
+  cleared and the detail pane closes. `fipstop`'s Peers and Transports tables
+  show a packet count of a million or more with three significant digits and a
+  suffix (`123M`, `4.29G`), so a large count is no longer clipped to its first
+  digits. Before, a transport past ten million packets showed `123456789` as
+  `1234567`, and a peer past a billion showed `1234567890` as `123456789`. The
+  detail panes still show the whole number. The Graphs tab's by-peer list cuts
+  a peer name longer than its column, so a long hostname or alias no longer
+  pushes the rest of its row to the right. `fipstop` fits an 80-column
+  terminal. The Peers, Sessions and Gateway tables keep the columns that fit,
+  in priority order, and drop the rest, instead of shrinking every column
+  until headers and values were cut mid-word (`establishe`, `Path M`, one-cell
+  numeric columns); a wide terminal still shows every column. The Performance
+  tab's lines drop ETX where they would run off the pane, rather than losing
+  goodput and the path MTU, and the Transports table's first column holds its
+  header and a tor transport's label. A name or address longer than its column
+  is cut with an ellipsis rather than clipped. `fipstop`'s Performance tab
+  keeps a space between each value and the next label. Before, ETX at its cap
+  of 100 read as `etx: 100.00lqi:`, and a quality index of ten thousand or
+  more ran into `gp:` and `mtu:`. `fipstop`'s Gateway tab shows the selected
+  NAT mapping's detail when Enter is pressed on it: every field the gateway
+  reports for the mapping, whole. Before, Enter opened a detail view that was
+  never drawn. The mapping table shows Last Ref as a duration, where
+  `31536000s ago` was cut to `31536000s ag`. `fipstop`'s Peers LQI and
+  Sessions SQI columns show a value of 1000 or more rounded to a whole number.
+  Before, two decimals did not fit the column and the last was lost without a
+  sign, so 2100.75 read as `2100.7`. The detail panes still show two decimals.
+
+- `show_links` reports each link's creation time in `created_at_ms`, and
+  fipstop's link detail shows its age. Before, no link was stamped, so every
+  link reported 0 and fipstop showed `-`. `show_bloom`'s `non_v1` counter
+  counts a FilterAnnounce with a size class other than v1's, including an
+  out-of-range one. Such an announce was counted as `decode_error`, so
+  `non_v1` saw only a non-v1 hash count. The `invalid` counter stays and is
+  always 0: no announce can reach the check it counted.
+
+#### Documentation
+
+- The `dns.bind_addr` entry of the configuration reference now says where a
+  DNS reply that a router routes back to the node ends up: it stops at the
+  node's TUN unless, on Linux with the wildcard bind, the kernel gave it the
+  node's mesh address as its source.
+
+- The design documents now cite each RFC, NIP and paper for what it says,
+  credit Yggdrasil and Ironwood for what FIPS inherits from them, and list what
+  FIPS changes with the precedent for each. A few internals they misdescribed
+  are corrected too.
+
+### Security
+
+#### Links and transports
+
+- Inbound TCP connections are now also limited per source, so one host can no
+  longer take every inbound slot. By default a single IPv4 address, or a
+  single IPv6 /64, may hold 8 at once (`transports.tcp.max_inbound_per_source`;
+  a value at or above the transport's inbound cap turns the limit off). A
+  refused connection is closed at once and counted in `connections_rejected`
+  and in the new `source_rejected` statistic. A node that receives inbound TCP
+  through a local proxy (sslh, stunnel, a userland port forwarder) sees every
+  peer arrive from the proxy's address and should raise the limit.
+
+- A peer that completes a handshake and then never sends an authenticated
+  frame can no longer make the node set up a new link for it on every
+  handshake. Each such link cost a tree announce and a stale peer entry until
+  the link-dead timeout removed it. After three links in a row from one
+  identity end without an authenticated frame, at one startup epoch, the node
+  stops promoting that identity's inbound handshakes at that epoch for 30
+  seconds, doubling with each further silent link up to 10 minutes: its msg3s
+  are dropped unanswered (its msg1s are still answered, since the identity is
+  not known before msg3). Any authenticated frame from the identity clears the
+  record. A handshake at a new epoch (a restart) is never refused, handshakes
+  on a link the node already holds are handled as before, and the node's own
+  dials to the peer are unaffected. Refused msg3s are counted as a new
+  `silent_backoff` handshake reject, apart from `bad_state`, and
+  `HandshakeStats` and `HandshakeStatsSnapshot` gain a public `silent_backoff`
+  field.
+- The security reference and the mesh layer design no longer say, as in
+  0.5.4, that the peer allowlist is consulted once msg1 is decrypted.
+  With the XX handshake the initiator's identity arrives in msg3, so the
+  node applies `peers.allow` and `peers.deny` to an inbound initiator only
+  after it has rate-limited and processed msg1, given the link a session
+  index, sent msg2 and read msg3, and before it promotes the link. A
+  refused initiator is sent an encrypted Disconnect, and the msg1 rate
+  limit bounds how many handshakes it can open, not the msg3s it sends on
+  each.
+- A forged msg2 that does not authenticate still costs a dialing node one
+  Diffie-Hellman operation, as in 0.5.4, on a first dial and at each link
+  rekey, because its encrypted static key fails to decrypt before the
+  second. Because the XX msg1 carries no static key, a forger can also
+  answer with a msg2 that authenticates under its own key. Reading one of
+  those costs two operations, as a genuine msg2 does, and a rekey or a
+  dial that names its peer refuses it because the key is not that peer's.
+  The number of forged msg2s a node reads during one handshake is still
+  not limited.
+- The peer static key is verified on both FMP handshake paths, not only at
+  rekey. Under Noise XX the static is learned during the handshake rather than
+  pinned in advance, and neither path that learns one checked it against what
+  we already knew, so an attacker able to observe and inject on path could
+  substitute their own identity on a fresh dial and on an established link. On
+  a fresh dial we recorded who we meant to reach and then overwrote it with
+  whoever answered without comparing the two, so an attacker who raced the real
+  peer to msg2 became the peer — promotion, the ACL check and the peer registry
+  all ran on the answering identity — and the intended node was never reached.
+  On an established link a rekey msg2 was matched to its peer only by the
+  session index we had put in the cleartext msg1 header, so anyone who saw that
+  header could answer with their own static and take the link over at cutover.
+  Both are now compared before anything is committed, with the dial-time
+  expectation held in a field that has no setter so the handshake cannot
+  overwrite it. Anonymous dials still promote whoever answers, which is what
+  shared-media discovery means.
+
+#### Sessions and rekey
+
+- A forged setup message naming an established end-to-end session's peer
+  can no longer hold back the session's key rotation. Such a message
+  carries no authenticator, yet it took the session's one rekey slot: it
+  stopped the node starting a rekey of its own and refused the peer's own
+  setups until it expired 30 seconds later, and at the larger address it
+  made the node give up a rekey already in flight, so one forged setup
+  every 30 seconds kept a session from ever rotating its keys. A session
+  now holds up to four setups it has answered (two from any one link
+  peer), each for 40 seconds or until its last handshake message arrives,
+  and none of them changes anything else: the node's own rekeys start on
+  schedule and are never given up for a setup, and a full set refuses the
+  next setup rather than evicting one. Only an authenticated last
+  handshake message completes a setup, and when it meets a rekey of the
+  node's own, one tie-break that both ends evaluate alike decides which
+  survives. A copy of a setup already answered draws the same answer
+  again. At the smaller address a setup is still refused while the node's
+  own completed rekey waits for the peer. Session rekeys are now started by
+  the session's own rekey machine: at the configured thresholds, never
+  while a rekey of its own is in flight or waiting for the peer, and not
+  within 10 seconds of a cutover or 30 seconds of completing a rekey the
+  peer started; a rekey with no answer within the handshake timeout is
+  given up, and the next waits one tick, doubled for each rekey given up
+  in a row (at most 120 seconds at the defaults), plus up to 15 seconds.
+  For sessions, a
+  threshold above the largest the rekey timers take is taken as that
+  largest value, which never falls due. The session counters keep their
+  names: `rekey_armed` counts setups answered, `rekey_held` setups
+  refused because the set is full,
+  `rekey_pending` setups refused beside a waiting rekey, `rekey_expired`
+  answered setups whose last message never came, `rekey_tiebreak` last
+  handshake messages dropped because a completed rekey of the node's own
+  waiting for the peer kept precedence, `rekey_yielded` those that made
+  the node give up a rekey still in flight, and `pending_replaced` those
+  that displaced a completed rekey of its own still waiting for the peer.
+  No message format changes.
+- A session rekey now checks that its SessionAck came from the session's peer
+  before answering it. Under Noise XX the responder's static key arrives in
+  msg2, and the rekey path wrote and sent msg3 and installed the new keys as
+  pending without comparing that key to the peer the session was opened with,
+  although the first-contact path did. Anyone on the path who saw the rekey
+  msg1 could answer it under their own key, receive msg3, and have the
+  initiator adopt that session at cutover. The key is now compared, x-only,
+  before msg3 is written; a mismatch rolls the handshake back, keeps the rekey
+  for the peer's own ack, and is counted as `rekey_key_mismatch`. The wire
+  format is unchanged.
+
+#### Routing and discovery
+
+- A tree child's bloom filter that returns most of a filter this node recently
+  sent it is now rejected, and the child's previous filter kept. A child's
+  filter is merged into every filter the node sends, including the one to its
+  parent, so a child announcing back what it was sent made the node's upward
+  filter claim the whole mesh, which the false-positive cap cannot tell apart
+  from an honest whole-mesh view. The check compares each announce from a tree
+  child with each of the last four distinct filters sent to it, so a child
+  whose view lags cannot pass by returning an earlier one, and leaves room for
+  a subtree already present in what was sent. An echo of a filter older than
+  those four still passes. It applies only when the filter sent has at least
+  128 set bits and the child already has a stored filter, so a false rejection
+  never drops a child's subtree outright; parents and non-tree peers are not
+  checked. Rejections are counted as `child_role_rejected` in `show_bloom`;
+  the first from a peer in each five minutes is logged at WARN and the rest at
+  DEBUG. The threshold is `node.bloom.child_echo_threshold` (default 0.8; 1.0
+  or above turns the check off).
+
+- A node under `node.rendezvous.nostr.policy` `configured_only` or
+  `disabled` no longer answers a Nostr traversal offer from an npub it has
+  not configured for traversal; see the entry on Nostr traversal configured
+  on one side only under Changed.
+
+- With Nostr rendezvous enabled, the node checks the event id and
+  signature of every peer advert, and of every inbox relay list it looks
+  up for a traversal, itself, rather than relying on the Nostr client
+  library to have done so. An event that fails is dropped as if no relay
+  had sent it, so a forged newer advert cannot displace a genuine one in a
+  lookup, hold back a stale-advert refresh, or redirect a traversal's
+  offer.
+
+- With Nostr rendezvous enabled, a peer advert endpoint that names an
+  excluded address in another spelling, or a form no FIPS node publishes,
+  is now refused:
+  - an IPv4-mapped IPv6 address of an excluded range
+    (`[::ffff:10.0.0.1]:2121`);
+  - an IPv4-compatible (`[::10.0.0.1]`) or IPv4-translated
+    (`[::ffff:0:10.0.0.1]`) IPv6 address, and a NAT64 address
+    (`[64:ff9b::10.0.0.1]`) of an excluded IPv4 address;
+  - a host whose last label is a number (`127.1`, `2130706433`,
+    `0x7f000001`, `010.0.0.1`), which the system resolver reads as an IPv4
+    address;
+  - an IPv6 address with a zone index, `%0` included, or without brackets;
+  - a host with white space, brackets that do not hold an IPv6 address,
+    or `%`;
+  - `localhost` or a name under it;
+  - a host that is not ASCII letters, digits, `-` and `_` in labels of up
+    to 63 bytes, 253 in all;
+  - an address in `0.0.0.0/8`, `240.0.0.0/4` or `2001:db8::/32`;
+  - a Tor endpoint that is not a version 3 onion with a port.
+
+  Single-label names are still accepted. An advert left with no usable
+  endpoint is refused, as before. The same rule now trims the node's own
+  advert before it is published; no FIPS release publishes an endpoint in
+  these forms.
+
+- Under `policy: open`, a UDP or TCP host name in the advert of a node this
+  node is not configured to dial is resolved before it is dialed, and
+  dialed only at a resolved address the advert endpoint rule accepts for an
+  IP address; a name that resolves only to loopback, private, link-local or
+  another refused address is not dialed. This covers the fallback dial
+  after a failed NAT traversal too. A configured peer's addresses and
+  `fipsctl connect` are dialed as given.
+
+#### Mesh firewall
+
+- The packaged mesh firewall (`fips.nft`) has a `forward` chain that sees
+  fips-gateway's port forwards, which its `input` chain never did. Port
+  forwards stay open to the mesh by default; a forward can be restricted to
+  chosen mesh addresses with rules in `/etc/fips/fips.d/forward/*.nft`,
+  matching its target address and port. A host that kept an edited
+  `fips.nft` on upgrade gets the chain only after merging in the packaged
+  file.
+
+#### Identity and config
+
+- On Unix, `fips` or `fips-gateway` running as root without `--config` no
+  longer reads a config file another account may be able to write; see the
+  entry on root nodes started without `--config` under Changed.
+
+#### Examples
+
+- The Nostr relay examples' strfry listens on 127.0.0.1 only, behind the
+  nginx that mesh peers reach on port 80, where before it listened on
+  every interface. Its database is
+  capped at 1 GiB, down from 10 GiB. Both examples' READMEs now say that
+  the relay accepts writes from any mesh peer, with no allowlist or write
+  policy, and that the cap bounds the disk those writes can fill.
+
+- The Nostr relay examples build from pinned inputs. Every base image is
+  pinned by digest, including the strfry image `Dockerfile.app` uses by
+  default; nak is installed at 0.16.2 and checked against a pinned SHA-256,
+  where the images took whatever release was latest; and the Nym client is
+  checked against the SHA-256 its release publishes. nak is installed for
+  amd64 and arm64 only, so the images no longer build for armhf.
+
+#### Dependencies
+
+- The Nostr client moves to `nostr-sdk` 0.45.7 and `nostr` 0.45.10, from 0.44.
+  This clears three advisories against crates only the 0.44 client pulled
+  in: RUSTSEC-2026-0243 (`nostr-relay-pool` is unmaintained; 0.45 folds it
+  into `nostr-sdk`), RUSTSEC-2024-0384 (`instant` is unmaintained) and
+  RUSTSEC-2026-0253 (a use-after-free in `lru` 0.16's `LruCache::pop`). It
+  brings in `heapless` 0.8.0, against which `cargo audit` reports nine
+  unsoundness advisories; its only user, `faster-hex`, uses it only when
+  built without `alloc`, and `nostr` builds it with `alloc`.
+
+## [0.5.4] - 2026-12-16
+
+### Added
+
+#### Packaging and Deployment
+
+- Every release now carries `fips-<version>-source.tar.gz`, an archive of
+  the tag, and the `fips` AUR package builds from it instead of GitHub's
+  generated archive, whose compressed bytes are not promised stable.
+- Release files will be signed from the v0.6 series on, v0.6.0's release
+  candidates included. Every file attached to a GitHub release from then,
+  the `checksums-<platform>.txt` files and the source tarball included,
+  will have a detached OpenPGP signature beside it, named `<file>.asc`,
+  made with the FIPS release signing key, and the `fips` AUR package will
+  have `makepkg` refuse a source tarball the release key did not sign.
+  [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md)
+  says how to check a download. This release and every earlier one are
+  published without signatures, as are the OpenWrt packages' Blossom copies
+  and the `fips-git` AUR package.
+
+### Changed
+
+#### Identity and config
+
+- `node.bloom.update_debounce_ms` below 500 now runs as 500, and
+  `node.bloom.max_inbound_fpr` below 0.20, at or above 1.0, or NaN now runs
+  as 0.20, the default. Each replacement logs a warning at startup naming
+  the key, the configured value and the value used. Before, both were used
+  as configured: a debounce under 500 ms could send a peer two filter
+  updates closer together than the protocol allows, a cap under 0.20
+  discarded conformant peers' filters, and a cap of 1.0 or more turned the
+  filter-poisoning check off. A config that still pins the cap at `0.10`,
+  as the v0.4.1 release notes suggested during a rolling upgrade, or at
+  `0.05`, the default before v0.4.0, now runs at `0.20`.
+- An empty `node.lookup.attempt_timeouts_secs` now runs as the default
+  `[3, 3, 3, 6]`, and a list longer than 255 entries runs its first 255,
+  each with a warning at startup. Before, an empty list made nearly every
+  lookup time out at once, and a list over 255 entries ran only its length
+  modulo 256 attempts.
+- `node.mmp.owd_window_size` and `node.session_mmp.owd_window_size` below 2
+  now run as 2, and above 4096 as 4096, each with a warning at startup.
+  Before, 0 let the one-way delay window grow with every frame received,
+  and a very large value made the node panic at its first link or session.
+- `node.native_api.max_flows: 0` is now refused at startup. Before, the node
+  started with a native API that refused every client connect and dropped
+  every arrival.
 
 #### FreeBSD
 
-- `service fips restart`, the step the package prints after an upgrade, no
-  longer leaves the daemon stopped. The rc script's stop could return while
-  the daemon was still exiting, and the start that followed then found it
-  still listed, reported it as already running and started nothing. Stop now
-  waits until the daemon is gone, for at most ten seconds.
+- A package upgrade no longer stops the daemon. The running daemon keeps the
+  replaced binary, and the package prints a message saying to run
+  `service fips restart` (and `service fips_dns restart` if it is used).
+  Before, every upgrade left the node with no daemon and without its `.fips`
+  resolver drop-in, because `pkg` ended the daemon the new package started.
+  An upgrade from 0.5.3 still runs 0.5.3's pre-deinstall, which stops the
+  daemon, so it still needs `service fips restart`.
 
-#### macOS
+#### Transports
 
-- Upgrading with the macOS package no longer leaves the daemon without UDP.
-  The preinstall's `launchctl bootout` returns while the daemon is still
-  shutting down, so the package wrote the new binary over the running one and
-  bootstrapped the new daemon before the old process had gone. The new
-  daemon's UDP bind failed with "Address already in use", and the old socket
-  stayed bound after the old process was gone, so every later start failed too
-  until a reboot or a port change. Both package scripts now wait for the old
-  daemon's process to exit, and kill it after 30 s, before going on. The BLE
-  agent, which runs the same file, is waited for the same way.
+- The UDP transport's default `mtu` is now 1357 bytes, up from 1280, the
+  smallest that carries a 1280-byte IPv6 packet. At the old default, IPv6
+  packets of 1204 to 1280 bytes other than TCP were dropped, and the
+  sending host kept resending them at the same size. A node using the
+  default now needs an underlay path that carries 1385-byte IPv4 packets,
+  or 1405-byte IPv6 packets; on a narrower path set `transports.udp.mtu`
+  to fit. The node now warns at start-up when its transports cannot carry
+  a 1280-byte IPv6 packet, naming the `mtu` needed. On a path narrower
+  than that, IPv6 packets of up to 1280 bytes are now split into IPv6
+  fragments rather than dropped (see TUN under Fixed).
 
-- The macOS daemon's log, `/usr/local/var/log/fips/fips.log`, no longer grows
-  without bound (717 MB on a node at debug level). launchd appends stdout to a
-  file forever and gives the daemon no way to reopen one rotated away, so the
-  launchd plist now passes `--log-file` and the daemon rolls the log itself;
-  an upgrade needs no config edit. The existing file rolls to `fips.log.1` on
-  the first write and ages out with the rest. stderr goes to
-  `fips.stderr.log` and carries only what fails before the log opens. The
-  package makes the log directory root-owned, and the daemon refuses to open
-  the log through a symlink.
+#### Peer and link state
 
-#### Linux packages
+- The `owd_trend` a node reports in its MMP receiver reports, and shows in
+  its link and session metrics, is now the one-way delay trend in µs per
+  second: zero for a steady path at any send rate. Before, it followed the
+  sender's frame spacing rather than the delay, and saturated when frames
+  were about two seconds apart. No node acts on the value.
 
-- `fips-dns-setup` no longer waits for `fips0`, so on a host whose TUN has
-  another name it no longer times out, and upgrading such a host no longer
-  leaves the package half-configured with apt exiting 100. Its per-link
-  `resolvectl` backend is removed: it could be reached only if
-  systemd-resolved started during the script's run, and then pointed
-  resolved at an address the daemon does not listen on.
-- An upgrade or reinstall no longer re-enables a `fips-dns.service` the
-  operator disabled. `fips-dns` is enabled on first install, and on an
-  install after a remove only if it was enabled when it was removed.
+#### Routing and discovery
 
-#### Windows
+- A node no longer logs a warning when the bloom filter it sends a peer is
+  above its own `node.bloom.max_inbound_fpr`. The receiver's cap alone
+  decides whether a filter is kept, as before.
+- The coordinate hint refusal reasons in the debug log are now
+  `foreign-root` and `over-hint-budget`, like every other log reason, in
+  place of `foreign root` and `over link peer's hint budget`.
+- The default `node.lookup.attempt_timeouts_secs` is now `[3, 3, 3, 6]`,
+  still four attempts in 15 s. With the old `[1, 2, 4, 8]`, attempt 2 left 1
+  to 2 s after attempt 1, inside the 2 s `forward_min_interval_secs` of
+  every transit that had forwarded attempt 1, so it was dropped there. A
+  lookup lost past the first hop then waited for attempt 3. The first retry
+  after a lost lookup now comes at 3 s instead of 1 s. A node warns at
+  startup when a configured entry other than the last is not longer than its
+  `forward_min_interval_secs`. Only the originating node needs the new
+  default.
 
-- `fips --install-service`, and so `install-service.ps1`, now repoints an
-  existing `fips` service registration at the installed `fips.exe` with
-  `--service`, keeping its start type and account, and says "updated".
-  Before, a service registered from another folder kept starting that
-  folder's `fips.exe` after an install. The service commands it, the script
-  and the ZIP README print are now `sc.exe`: in PowerShell a bare `sc` is the
-  Set-Content alias.
-- A Nostr NAT traversal no longer gives up within milliseconds when one of
-  its punch targets answers with an ICMP port-unreachable. The punch attempt
-  keeps listening through a failed receive until it adopts an address or
-  its timeout passes, and the traversal socket no longer reports a
-  port-unreachable as a failed receive. A STUN server whose port is closed
-  is now waited out for its timeout before the next one is tried, as on
-  other platforms.
-- Stopping the TUN no longer hangs on a quiet adapter. The reader waits in the
-  Wintun session's blocking receive, which only a packet or the session's
-  shutdown ends, and nothing shut the session down, so with no host traffic the
-  stop never returned. That froze the daemon's runtime, and the Windows service
-  never reported Stopped. The stop now shuts the session down first, and logs
-  no TUN read error for it.
+#### Library
 
-#### OpenWrt
+- Some public items of the `fips-mesh` library changed in ways that stop a
+  crate using them from building, though Cargo treats 0.5.3 to 0.5.4 as a
+  compatible update. `IdentityError` gains `NonCanonicalNpub`, returned by
+  `decode_npub` for an npub that is not in its NIP-19 form.
+  `DropReason` and `DropCause` in `fips::native` gain `PeerShare`, and
+  `OverlayTransportKind` in `fips::nostr` gains `Unknown`; none of these
+  enums is `#[non_exhaustive]`, so an exhaustive match needs a new arm.
+  `BloomState::next_sequence` now takes the peer's `NodeAddr` and a floor.
+  On Linux, `fips::gateway::nat::NatManager::new` takes the daemon's TUN
+  interface name between the LAN interface and the pool, and
+  `fips::gateway::dns::run_dns_resolver` and `fips::gateway::dns::serve`
+  take it as a new last parameter, `mesh_if: String`.
+  `fips::gateway::nat::NatError` no longer converts from
+  `rustables::error::BuilderError` or `rustables::error::QueryError`, since
+  the gateway no longer uses `rustables`; code that turns those errors into a
+  `NatError` with `?` or `.into()` needs its own conversion.
+  `EthernetStats` and `EthernetStatsSnapshot` gain the public field
+  `group_drops`, `BleConnection` gains `held_from` and `proven`, and on
+  Linux the `MappingCreated` variant of `fips::gateway::pool::PoolEvent`
+  gains `ready`, so code that builds one of these with a literal, or
+  destructures it without `..`, needs the new fields.
 
-- `.apk` packages are now uploaded to Blossom and announced on Nostr relays
-  on a release, as `.ipk` packages already were. Every upload had been
-  refused for its content type, without failing the release run. A failed
-  upload now raises a warning in the run.
-- `fips-gateway` waits up to 30 seconds for the daemon's TUN before it
-  starts, so its first start after a package upgrade no longer fails and
-  leaves the gateway down until procd restarts it.
-- Starting `fips-gateway` no longer replaces an IPv6 address set on the LAN
-  (`network.lan.ip6addr`); the gateway's prefix is added only to a LAN with
-  none. Stopping it puts back the LAN's `ra_default` as it was, instead of
-  deleting it. The pool route and its router advertisement follow
-  `gateway.lan_interface`, including a VLAN device such as `br-lan.3`,
-  instead of always using `br-lan` and `lan`.
-- An opkg upgrade from this release no longer fails when
-  `/tmp/fips-prerm-upgrade` cannot be written. The package's pre-removal
-  script kept its upgrade marker there, where any local account could occupy
-  the name, and when the write failed the script exited before stopping the
-  services, so opkg refused the upgrade. The marker now lives in `/var/run`,
-  and a failed write no longer ends the script. For the `.apk` package the
-  fix covers upgrades to this release and later, because apk runs the
-  incoming package's pre-upgrade script. An opkg upgrade from 0.5.2 or 0.5.3
-  still runs the old script: if it fails with
-  `prerm script for package "fips" failed`, run
-  `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root
-  and try again. A downgrade from this release to 0.5.3 or earlier
-  re-enables the gateway service.
-- Turning `fips-gateway` off with `stop` and then `disable` straight after
-  it, as on one command line, now deletes the gateway's LAN address
-  (`network.lan.ip6addr`), and so does removing the package. Before,
-  `disable` found the gateway still exiting, kept the address, and no later
-  stop came to delete it. On OpenWrt 23.05 and 24.10 the address usually
-  stayed. A `disable` straight after a `stop` now waits up to 10 seconds for
-  the gateway to exit. A router an older package left the address on still
-  needs it deleted by hand.
-- The package's setup now checks its save of `/etc/config/dhcp`, made on
-  every install and upgrade to register the `.fips` forwarding with
-  dnsmasq, the way it checks its firewall save. On a full overlay
-  `uci commit` can exit 0 after cutting the file short, which broke DHCP
-  and DNS on the router at the next dnsmasq reload with nothing said. The
-  setup now warns and names `/tmp/fips-dhcp.uci`, a copy that restores the
-  file, or says the forwarding was not registered when the save failed
-  with the changes still staged.
-- On OpenWrt 22.03 and 23.05, which have no `/run` on a booted router, the
-  init script created `/run/fips` in flash, where it outlived a reboot. The
-  init script now mounts a tmpfs at `/run` when `/run` is neither a link nor
-  a mount point, so the control socket's directory is in memory on every
-  release.
-- `fipstop` on an OpenWrt router no longer says every listener on `fips0`
-  is exposed. The package filters `fips0` with fw4's `fips` zone rather
-  than an `inet fips` table, and the listener panel read only that table.
-  A TUN handed to the zone now counts as an active firewall; its listeners
-  read `unknown`, since the zone's own rules are not read.
+### Deprecated
+
+#### Gateway
+
+- `gateway.conntrack.*` is deprecated and is removed in 0.6.0. The settings
+  never had an effect: the gateway does not change the host's conntrack
+  timeouts. A config that sets them still loads, and the gateway warns at
+  start naming each key set. The library type `ConntrackConfig` is marked
+  deprecated.
+
+### Fixed
+
+#### Identity and config
+
+- A start that changes the node's identity now says so in its log, naming
+  the old npub as `previous_npub` and the new one as `npub`. An ephemeral
+  start that moves `fips.key` aside to `fips.key.unused` warns "Node identity
+  changed" and names the npub that key holds. A persistent start that finds
+  no key file and generates one while `fips.key.unused` is present warns the
+  same way, names that key's npub and says how to return to it, including
+  when the new key cannot be saved and the node falls back to an ephemeral
+  identity. When only `fips.pub` names another npub, the start logs it at
+  info instead, since every ephemeral start writes `fips.pub` and switching
+  an ephemeral node to persistent always finds one. Before, the only sign was
+  a new npub turning up at the node's peers, where ACL rejections and hosts
+  entries that no longer resolved read as an attack or a network fault.
+  Anything in `fips.pub` that is not an npub is logged as "unreadable", so
+  an nsec put there by mistake does not reach the log. (#187,
+  [@Origami74](https://github.com/Origami74))
+- A node now takes a peer's npub in any letter case, and only in its NIP-19
+  form. A `.fips` name whose npub is in mixed case, as a resolver that
+  randomizes query-name case sends it, now resolves instead of getting
+  NXDOMAIN. A peer configured by its npub in upper case is now reached
+  through Nostr rendezvous, and open discovery recognizes it as configured
+  instead of queueing it as an unknown peer. An npub with a bech32m checksum
+  or non-zero padding bits used to name the same key; it is now refused
+  everywhere a node or `fipsctl` reads an npub.
 
 #### Gateway
 
@@ -2220,9 +3094,6 @@ with v0.5.x or earlier peers.
   only an answer to its own query from the configured upstream. A stray
   datagram reaching it while the resolver was down let the gateway start
   instead of exiting to be restarted.
-- On a non-loopback `gateway.dns.listen`, the gateway no longer sends the
-  reply to a LAN query with a forged mesh (`fd00::/8`) source into the mesh.
-  LAN clients with ULA addresses are still answered.
 - `fips-gateway` warns at start, naming the forward, when a
   `gateway.port_forwards[]` target is routed out of the daemon's TUN rather
   than a LAN interface. Such a forward loaded and was logged as applied, but
@@ -2269,292 +3140,304 @@ with v0.5.x or earlier peers.
   installs all of them in its mesh-source set. Before, the set was cut
   short or left empty.
 
+#### Linux packages
+
+- `fips-dns-setup` no longer waits for `fips0`, so on a host whose TUN has
+  another name it no longer times out, and upgrading such a host no longer
+  leaves the package half-configured with apt exiting 100. Its per-link
+  `resolvectl` backend is removed: it could be reached only if
+  systemd-resolved started during the script's run, and then pointed
+  resolved at an address the daemon does not listen on.
+- An upgrade or reinstall no longer re-enables a `fips-dns.service` the
+  operator disabled. `fips-dns` is enabled on first install, and on an
+  install after a remove only if it was enabled when it was removed.
+
+#### Package builds
+
+- The macOS, FreeBSD and tarball package scripts take the binaries from
+  cargo's target directory, honoring `CARGO_TARGET_DIR` and
+  `build.target-dir`. Before, they copied from `target/release`, so a moved
+  target directory packaged stale binaries or failed.
+- Building the AUR package no longer fails in `check()` on a kernel built
+  with `HZ=300`, Arch's default. A native API unit test expected a 1.5 s
+  socket timeout to read back exactly, and such a kernel rounds it to
+  1.503 s. (#197, [@Origami74](https://github.com/Origami74))
+
+#### OpenWrt
+
+- `.apk` packages are now uploaded to Blossom and announced on Nostr relays
+  on a release, as `.ipk` packages already were. Every upload had been
+  refused for its content type, without failing the release run.
+- `fips-gateway` waits up to 30 seconds for the daemon's TUN before it
+  starts, so its first start after a package upgrade no longer fails and
+  leaves the gateway down until procd restarts it.
+- Starting `fips-gateway` no longer replaces an IPv6 address set on the LAN
+  (`network.lan.ip6addr`); the gateway's prefix is added only to a LAN with
+  none. Stopping it puts back the LAN's `ra_default` as it was, instead of
+  deleting it. The pool route and its router advertisement follow
+  `gateway.lan_interface`, including a VLAN device such as `br-lan.3`,
+  instead of always using `br-lan` and `lan`.
+- Turning `fips-gateway` off with `stop` and then `disable` straight after
+  it, as on one command line, now deletes the gateway's LAN address
+  (`network.lan.ip6addr`), and so does removing the package. Before,
+  `disable` found the gateway still exiting, kept the address, and no later
+  stop came to delete it. On OpenWrt 23.05 and 24.10 the address usually
+  stayed. A `disable` straight after a `stop` now waits up to 10 seconds for
+  the gateway to exit. A router an older package left the address on still
+  needs it deleted by hand.
+- The package's setup now checks its save of `/etc/config/dhcp`, made on
+  every install and upgrade to register the `.fips` forwarding with
+  dnsmasq, the way it checks its firewall save. On a full overlay
+  `uci commit` can exit 0 after cutting the file short, which broke DHCP
+  and DNS on the router at the next dnsmasq reload with nothing said. The
+  setup now warns and names `/tmp/fips-dhcp.uci`, a copy that restores the
+  file, or says the forwarding was not registered when the save failed
+  with the changes still staged.
+- On OpenWrt 22.03 and 23.05, which have no `/run` on a booted router, the
+  init script created `/run/fips` in flash, where it outlived a reboot. The
+  init script now mounts a tmpfs at `/run` when `/run` is neither a link nor
+  a mount point, so the control socket's directory is in memory on every
+  release.
+- `fipstop` on an OpenWrt router no longer says every listener on `fips0`
+  is exposed. The package filters `fips0` with fw4's `fips` zone rather
+  than an `inet fips` table, and the listener panel read only that table.
+  A TUN handed to the zone now counts as an active firewall; its listeners
+  read `unknown`, since the zone's own rules are not read.
+
+#### Windows
+
+- `fips --install-service`, and so `install-service.ps1`, now repoints an
+  existing `fips` service registration at the installed `fips.exe` with
+  `--service`, keeping its start type and account, and says "updated".
+  Before, a service registered from another folder kept starting that
+  folder's `fips.exe` after an install. The service commands it, the script
+  and the ZIP README print are now `sc.exe`: in PowerShell a bare `sc` is the
+  Set-Content alias.
+- A Nostr NAT traversal no longer gives up within milliseconds when one of
+  its punch targets answers with an ICMP port-unreachable. The punch attempt
+  keeps listening through a failed receive until it adopts an address or
+  its timeout passes, and the traversal socket no longer reports a
+  port-unreachable as a failed receive. A STUN server whose port is closed
+  is now waited out for its timeout before the next one is tried, as on
+  other platforms.
+
+#### Examples
+
+- The Kubernetes, Nostr relay and Nostr mixnet relay example images no
+  longer fail to build. The first two compiled FIPS without the D-Bus
+  headers its Bluetooth LE dependency needs on glibc Linux. The mixnet
+  relay's strfry stage could not create the directory it collects strfry's
+  libraries in, since the strfry image runs as an unprivileged user; the
+  stage now runs as root.
+
 #### Peer and link state
 
-- A peer that changes address while its node keeps running and dials again
-  over a link it had dialed itself is now settled at the redial's msg3
-  whichever node has the smaller address: the responder moves the peering
-  onto the new link and retires the old one. Before, a redialler with the
-  larger address sat on a session the responder did not pair with until the
-  responder timed out the old peering (about 40 s at the defaults). A node
-  that withdrew a peer and dials it again is settled the same way. Where the
-  responder had dialed the old link and the redialler has the larger
-  address, the redial is still refused until the old link is declared dead.
-  Nothing on the wire changes.
-
-- Crossed dials settled at the peer's msg3 now end on one link at both ends,
-  the one the smaller node dialed: the larger node moves onto it and closes
-  the connection of its own dial unless a live link uses it, and the smaller
-  node closes the other. Before, the larger node took the new session but
-  stayed on the link it had dialed, both ends listed their link as outbound,
-  the larger node's link record named a connection the smaller node had
-  closed, and over TCP each node could keep a second connection open with no
-  link on it.
-
-- A handshake refused part-way now closes the transport connection it ran
-  on, unless another live link uses it: a msg3 the ACL refuses, a msg1
-  refused for want of a session index, a peer refused at the peer cap at the
-  dialer's msg2 or the responder's msg3, and a second peer a leaf refuses at
-  its msg2 or msg3. Over TCP each such connection stayed open until the
-  initiator gave up on it or the handshake timed out, holding a pool entry
-  meanwhile. A leaf's dial refused at its msg2 also no longer leaves its
-  pending dial naming the removed link.
-
-- The cap on inbound handshakes in flight (`node.limits.max_pending_inbound`)
-  now counts an answered handshake until its msg3, a failure or its timeout
-  ends it. An answer waits for the initiator's msg3 after its msg2 is sent,
-  and that wait was not counted, so the handshakes that stay open longest
-  were not bounded by the cap.
-
-- A node that ends a later dial of its own at the msg2 without sending a
-  msg3 now resends, byte for byte, the msg3 of the dial that installed the
-  session it holds, while nothing has been heard under that session. When
-  that first msg3 was lost, the peer held no session for the dialer until
-  the link-dead timeout.
-
-- A node whose msg3 a peer refused during the peer's silent-session back-off
-  no longer counts the session it promoted at its msg2 toward its own
-  back-off for that peer when the link-dead timeout removes it unheard. A
-  removed session that carried no frame now counts against a peer only when
-  the peer dialed it.
-
-- With multipath enabled, a dial to a peer that times out after the peer came
-  up on another link now leaves its address as a path candidate, where before
-  the address was dropped with the dial. A dial that loses that race was the
-  only thing holding the address, and a discovery feed that reports only
-  changes never offers it again, so the link never gained that path. Seen with
-  an Android node whose LAN dial to a desktop raced a USB and a BLE dial after
-  a restart: the LAN path stayed missing until the desktop left the LAN and
-  came back. A dial a transport neighbour's key claim started is left out.
-  Nothing on the wire changes.
-
-- With multipath on, path probes and acks no longer wait in a full transport
-  send queue. BLE, TCP, Tor and Nym connections queue frames for a writer and
-  refuse a frame once the queue is full (16 frames on BLE, 64 on TCP and
-  through the Tor and Nym proxy), and a probe refused behind the node's own
-  traffic counted as unanswered, so a loaded path read as failing while it
-  still carried data: a link pinned to BLE under load changed path about once
-  a second. Each such connection now has a second queue of 8 frames for path
-  messages, which its writer sends first. That queue is bounded, so a
-  connection that has stopped draining still refuses its probes and its path
-  still fails over.
-
-- With multipath on, a working path under bulk load is no longer declared
-  failing as the load starts. Its probes waited behind the data, three
-  answers arriving after the probe timeout made it Suspect, and the link
-  moved to a slower path for a few seconds at every onset, although the
-  peer's traffic was arriving on the path the whole time. The probe timeout
-  now also covers three times the largest round trip in the path's recent
-  window, that term capped at 3 s, and a probe is not judged missed while the
-  peer's session datagrams have arrived on its path since it was sent, up to
-  the same 3 s. On an idle link a failure in the node's own direction is
-  still found in about a second, and under load within the 3 s cap. Nothing
-  on the wire changes.
-
-- With multipath on, load on the active path no longer moves the link to a
-  path that is slower at its best. A path's score comes from its least round
-  trip over about the last 6.4 s, so load raised the active path's score past
-  an idle standby's, the link moved, the load followed it, and the link moved
-  back: in a test a loaded fast path handed the link to a BLE-rate standby for
-  26 of 60 s, and every change reorders the frames in flight. Each path now
-  also keeps its least round trip over the last 60 s, and a change on score
-  away from the active path waits while the active path is the faster of the
-  two over that minute, unless the other path also beats the active path's
-  score at its best by the switch margin. A move to a path faster at its
-  best is not held, nor is one made because the active path failed, for a
-  pin, for the transports' roles or for the FilterAnnounce frame size.
-
-- With multipath on, a path across a hop narrower than its link MTU no longer
-  shows Live while every large frame on it is lost. A padded probe that went
-  unanswered was followed by the smallest probe, which proves no size, and
-  the peer's path MTU came from the link MTU, so large frames were admitted
-  and then dropped at the hop while small traffic passed. Discovery probes
-  now step down from the link MTU to three quarters of it, half of it and the
-  smallest size, and the first size answered is the size the path is proven
-  to carry. A Live path proven below its link MTU searches upward again, to
-  recover a size that ordinary loss stepped it down from. The peer's path MTU
-  is now the smaller of the link MTU and the proven size, and follows the
-  active path's proven size up or down; sessions through the peer are lowered
-  to it when it falls. The path MTU folded into forwarded and originated
-  datagrams and into lookup responses, and whether a path carries the
-  1,071-byte FilterAnnounce frame, use the same value. On TCP, Tor, Nym and
-  BLE, where an oversized probe would close the connection, nothing searches
-  upward and the link MTU is kept.
-
-- With multipath on, the path that was carrying the link when it went silent
-  is probed every second for 30 s after it went silent, and only then do the
-  gaps between its probes double. Before, its gaps doubled from 1 s toward
-  30 s at once, so after an outage of about 20 s the path came back only at
-  the next doubled slot, seconds after it was reachable again, and the link
-  stayed on the worse path meanwhile; in a test a path silent for 20 s is now
-  Live again 400 ms after the outage ends, against 5.4 s before. Other silent
-  paths keep the doubling. On TCP, Tor, Nym and BLE these probes go at the
-  size the path has proven, so none of them can close the connection by its
-  size. This departs from the multipath draft, which has every path that has
-  stopped answering keep the doubling.
-
-- With multipath on, a link moved off a failed path returns to it once it is
-  Live again and has scored better than the path the link moved to, by any
-  amount, for the switch dwell. Before, the return needed the switch margin,
-  and the slower path's score still came from round trips it measured while
-  idle, so the return waited for its window of about 6.4 s to fill with
-  loaded samples: in a test a 2 s outage of a loaded fast path left the link
-  on a BLE-rate standby for 7.45 s after the outage ended, where it now
-  returns in 2.24 s, and a path within the margin of the one taken was never
-  returned to at all. Every other change on score still needs the margin.
-
-- With multipath on, a link prefers a cable to Wi-Fi, and Wi-Fi to BLE, among
-  the paths whose scores are within the switch margin of the best. A cable
-  and Wi-Fi on one LAN score within the margin of each other, so the link
-  stayed on whichever path it was made on unless the cable's transport had
-  `role: preferred`. The Ethernet transport now reads its interface's medium
-  each time it binds the interface: on Linux from `/sys/class/net/<interface>`,
-  and on macOS from the interface's media word, a read that has not yet been
-  run on a Mac. A bridge, a VLAN, a veth, a tunnel, the loopback interface and
-  anything else those facts do not settle stays unknown, as do UDP, TCP, Tor
-  and Nym paths, which may leave by any interface; there the score decides as
-  before, and `role: preferred` still puts a cable first. The medium ranks
-  after a pin, the transports' role tiers, the FilterAnnounce fit and
-  `role: preferred`, a move to a faster medium waits for the switch dwell,
-  and a path outside the margin of the best never keeps the link for its
-  medium. Under sustained
-  load the link no longer swaps between a cable and Wi-Fi every few seconds:
-  either move waits until the load has lasted 60 s, so the link changes path
-  at most twice a minute.
-
+- At `max_peers`, a msg1 from a node this node is itself dialing is dropped,
+  as from any other node it does not hold. Before, the node answered it with
+  a msg2 and then refused the peer, and the dialer's link went unanswered
+  until its link-dead timeout. When the msg1 came from the address being
+  dialed, the dial also lost its address mapping.
 - When crossed dials move a link onto the other session, the link's MMP
   receive state starts again with the new session, as at a rekey. Before,
   until the new session's frame counter passed the old one, receiver
   reports sent to the peer carried the replaced session's highest counter
-  and counted every new frame as reordered, and the peer's receiver reports
-  on the new session were dropped as stale, so the link's round-trip, loss
-  and ETX estimates stopped updating.
+  and counted every new frame as reordered.
 - The MMP receiver reports' cumulative reorder count now stops at its
   32-bit maximum. Before, it wrapped to a small number, and the peer
   dropped that report and every later one as stale.
 - The smoothed ETX and its trend move once per receiver report, as their
   smoothing factors intend. Before, each report moved them twice. Routing
   uses the unsmoothed ETX and is unaffected.
-- When two nodes dial each other at once and the crossing settles where the
-  node with the smaller address reads the msg2 answering its own dial, that
-  node now holds the peer on the link it dialed and closes the inbound one.
-  Before, it ran on its own dial's session and connection but kept the
-  inbound link's record and left that link's connection open, and since the
-  record said inbound it would not redial the peer when the connection
-  dropped. Such a crossing now leaves the smaller node one link and one
-  connection, which `fipsctl show links` lists as outbound, and that node
-  redials its peer if the connection drops. Which session each end runs on is
-  unchanged, and nothing on the wire changes. A crossing the larger node
-  settles at the peer's msg3 is unchanged: it still holds the link it dialed
-  while running on the peer's dial, and two connections can stay open.
-- An anonymous shared-media beacon at the address of a peer's link, or of a
-  path the link has proven, is now dialled once that peer has gone quiet past
-  its liveness, as a beacon naming the peer is. Before, a beacon at any
-  address in the node's link index was skipped, so failover through it waited
-  for the quiet peer to be removed. A beacon is now skipped only at the
-  address of a handshake in progress or of a peer whose link is live.
-- A link or session MMP receiver report claiming a frame counter this node
-  has not yet sent is now refused. Before, it drove ETX to its 100 clamp
-  and became the reference for later reports. Every honest report after it
-  was then dropped as stale, so round-trip time, loss and ETX stopped
-  updating until the send counter passed the claim.
-- A frame counter this node used for a frame that never left it, because
-  the send failed locally or an encrypt worker dropped or abandoned the
-  frame, no longer counts as path loss. Before, each such counter read as
-  a lost frame at the next receiver report, raising loss, ETX and link
-  cost, and could make an announce resend on a loss that was local. An
-  announce whose own frame never left is still resent. `show_mmp` now shows
-  these frames per peer and per session as `unsent_frames`.
+- A configured peer with `auto_reconnect: false` that never connects is now
+  given up after `node.retry.max_retries` retry rounds. Before, it was
+  redialed every `node.retry.max_backoff_secs` for as long as the node ran,
+  because `max_retries` never applied to a configured peer. Retries and
+  their backoff now advance once per dial round, however many addresses the
+  peer has, so a peer with several addresses backs off at the same pace as
+  one with a single address. A peer-list update that changes a peer's
+  `auto_reconnect` while a retry is pending applies to that retry. A peer
+  with `auto_reconnect: true`, the default, is still retried without limit.
+  With `max_retries: 0` a failed dial schedules no retry for any peer, while
+  a peer with `auto_reconnect: true` removed as link-dead is still redialed,
+  without backoff. (#212, reported by
+  [@btcforplebs](https://github.com/btcforplebs))
+
+#### Transports
+
+- A UDP peer configured by hostname is now dialed at the first address the
+  resolver returns in the transport socket's own address family, and at the
+  resolver's first answer only when none is in that family. Before, the
+  transport always took the first answer. On a DNS64/NAT64 network, such as
+  an IPv6-only mobile carrier, a name with only an A record resolves with a
+  synthesized AAAA first, so a transport bound to `0.0.0.0` failed every
+  send to that peer with "Address family not supported by protocol" and
+  never linked. The IPv4 address is then reached through the platform's
+  464XLAT (CLAT on Android), which is how the fix was confirmed on such a
+  carrier. On an IPv6-only network without one an IPv4 socket still cannot
+  reach the peer, and the transport has to be bound to `[::]` to link. A send
+  from an IPv4 socket to an IPv6 address is now refused with an error that
+  names both families and the bind address. (#204,
+  [@fr34aky](https://github.com/fr34aky))
+- On Linux, macOS and FreeBSD, a frame to a UDP next hop larger than the UDP
+  MTU is refused on the encrypt-worker send path as on the inline one. A
+  transit node forwarding onto a smaller UDP link now signals `MtuExceeded`
+  to the source instead of sending the frame oversize and counting it as
+  forwarded. The node's own link messages are held to the UDP `mtu` the
+  same way. A frame slightly over it used to get through, so on a UDP
+  transport with `mtu` below 1,071 bytes bloom filters (`FilterAnnounce`)
+  no longer reach UDP peers; keep `transports.udp.mtu` at 1,071 or above.
+- With `transports.udp.mtu` set above 1600 on both ends, frames over 1600
+  bytes from a peer now arrive whole once its per-peer connected socket is
+  in use. Before, that socket read at most 1600 bytes whatever the MTU, so
+  larger frames failed authentication and were lost while the link stayed
+  up. On every receive path, a datagram longer than the receive buffer is
+  now dropped and counted in the UDP transport's new `recv_truncated`
+  counter (`fipsctl show transports`), not passed on cut short and counted
+  as a receive. The buffer is the local MTU plus 100 bytes, and at least
+  1600 on a connected socket. Peers whose MTUs differ by more than that see
+  this counter rise.
+- TCP, Tor and Nym links no longer reset or drop on frames they should
+  carry. On Linux, a frame above the local MSS but within the configured
+  `mtu` used to reset a TCP link, as over WireGuard, Tailscale or an
+  MSS-clamping middlebox. Between two peers configured with different `mtu`
+  values, every frame between the two values from the larger end used to
+  reset a TCP link, and the first such frame was refused and dropped a Tor
+  or Nym connection, including a Tor or Nym end that dials a TCP peer. A
+  TCP, Tor or Nym receiver now accepts frames up to 65535 bytes whatever its
+  own `mtu`, so a peer that upgrades receives frames up to its peer's value.
+  The largest frame a peer can make the receiver allocate for rises from
+  the local `mtu` (1400 bytes by default) to 64 KiB.
+- On Linux, an Ethernet transport whose interface is deleted and recreated,
+  as an OpenWrt network or wifi reload does, rebinds to the new interface
+  within about five seconds. Before, the node kept beaconing but formed no links
+  until it was restarted, and with `announce` off nothing recovered.
+- An Ethernet transport now drops frames whose source MAC is a multicast
+  or broadcast address, counting them in a new `group_drops` counter, and
+  refuses to send to such an address. Before, a forged beacon from one could
+  make a node with `auto_connect` send its handshake to the group address.
+- On macOS, an Ethernet transport receives through a 512 KiB BPF buffer, the
+  kernel's default maximum (`debug.bpf_maxbufsize`), instead of the 4 KiB a
+  new BPF descriptor gets. The 4 KiB buffer held two or three full frames, so
+  the kernel dropped most of any burst before the transport read it: a peer
+  sending to a Mac over Wi-Fi got about 10 Mbit/s through with half of it
+  lost, and TCP fell to 3-5 Mbit/s, on a link that carried 69 Mbit/s of plain
+  IP. The same link now carries 50 Mbit/s with no loss. Each Ethernet
+  transport on macOS takes about 1 MiB more kernel memory and 1.5 MiB more
+  process memory. (#202, [@Origami74](https://github.com/Origami74))
+- On macOS, an Ethernet transport no longer reads back the frames it sends.
+  Each sent frame was parsed, dispatched and counted as received, so on a
+  busy link the receive counters showed about the sum of both directions. A
+  kernel that refuses the setting gets a warning naming the interface, and
+  the transport keeps working.
+- On Linux, starting the BLE transport no longer unpairs the host's
+  Bluetooth devices. Scan start removed every device BlueZ had cached on
+  the adapter, which deletes pairing keys, trust and block settings and
+  drops a live connection, so starting a node unpaired keyboards, headsets
+  and other devices. It now removes only devices that are not paired,
+  trusted, blocked or connected.
+- On Linux, a BLE dial uses the address type BlueZ reports for the peer, so
+  a peer advertising from a random address (a BlueZ host with privacy
+  enabled, or Android) can be dialed. Before, every dial used the LE
+  public address type. A peer BlueZ has no record of is still dialed as
+  public.
+- A BLE peer that refuses the connect, never answers it, or fails or
+  stalls the key exchange is no longer dialed on every send to it. Every
+  send to an address with no connection started a dial, so a node
+  retrying a handshake dialed such a peer about once a second for as
+  long as it kept trying; on an Android tablet a run of these ended with
+  the Bluetooth controller timing out and Android restarting the
+  Bluetooth process. A failed dial now holds off the next one to that
+  address, doubling from 1 s to 60 s, and a dial whose key exchange
+  completes clears it. An inbound link or a scan probe that reaches the
+  address does not clear it, so the next dial there can wait up to 60 s. A
+  peer that completes the key exchange and then closes the link, or whose
+  link our own pool declines, is still dialed on every send, as before.
+  The scan loop's probes keep their own retry book. A send during the key
+  exchange no longer starts a second dial to the same address. (#210,
+  [@Origami74](https://github.com/Origami74))
+- A BLE address whose dial fails at once (an adapter that is off, or a
+  Bluetooth stack restarting) is no longer left reading as connecting.
+  Before, such an address could be left that way and was then never dialed
+  again until the transport restarted.
+- A BLE channel whose key exchange completed but that never carries a
+  handshake is now closed once the handshake timeout
+  (`node.rate_limit.handshake_timeout_secs`, 30 s by default) has passed
+  since it was admitted, or since the node last had a handshake or link on
+  it. Before, it kept its pool slot and adapter connection until the radio
+  link dropped or a newcomer evicted it, so with
+  `transports.ble.max_connections` above what the adapter can hold, devices
+  in range that never handshake could keep honest peers off BLE. A link on
+  which a handshake has completed is kept, as before.
+- A BLE link's MTU is now reported as the link's own while a send to that
+  peer is waiting on a slow L2CAP write. Before, it was reported as the
+  configured `transports.ble.mtu` (2048 by default) for as long as the
+  write waited, and the node could advertise a path MTU larger than the BLE
+  hop carries, so peers sent frames that were dropped.
+
+#### TUN
+
+- On Linux, the `fd00::/8` IPv6 policy rule is removed when the node stops,
+  and is added with `suppress_prefixlength 0`, so a rule left by a crash no
+  longer sends other ULA traffic, such as Tailscale's `fd7a:115c:a1e0::/48`,
+  out the default route. Startup replaces a rule left by an earlier
+  version.
+- The first TCP connection to a new destination across a link narrower
+  than 1280 bytes no longer stalls. The node clamped the connection's SYN
+  for a 1280-byte path before discovery had learned the narrower one, so
+  the far end sent segments the narrow link could not carry. A SYN or
+  SYN-ACK held until its session is established is now clamped again when
+  it is sent, with the path MTU discovery returned, on an app-owned TUN as
+  well as a system one.
+- IPv6 packets of up to 1280 bytes on a path that cannot carry 1280
+  bytes are no longer answered with a Packet Too Big below 1280, which
+  hosts ignore, so they are no longer lost for good, including on TCP
+  connections a server accepted with SYN cookies. The node that reads
+  such a packet from its TUN now splits it into IPv6 fragments that the
+  destination host reassembles. When the narrow link is beyond the
+  node's own transport, oversized packets sent before the narrow link's
+  `MtuExceeded` (or the destination's `PathMtuNotification`) arrives are
+  still lost there, as before, and the ones after it are fragmented. No
+  other node needs upgrading. A packet over 1280 bytes on such a path
+  is now answered with a Packet Too Big reporting 1280.
 
 #### Sessions and rekey
 
-- A node now follows a session peer that moves in the tree: the
-  coordinates the peer states for itself, in its SessionAck or in an
-  authenticated message of the session, replace the ones the node's own
-  lookup verified. Before, for up to five minutes after a lookup, datagrams
-  to a destination that had moved went toward its former position and were
-  lost. The destination of a session message also caches the message's
-  coordinates only once it authenticates, and never under its own address.
-  Before, any datagram naming a source could place coordinates for that
-  source in the destination's cache without a session or a key.
-- After a path MTU decrease, a destination's later report of the value it
-  had been raising towards is accepted again after the usual three reports.
-  Before, the estimate stayed at the lowered value.
-- A path MTU estimate lowered to a new first hop's smaller link MTU after an
-  accepted increase rises again when the destination reports the higher
-  value. Before, it stayed at the lowered value until the session was
-  rebuilt.
+- A lowered path MTU estimate recovers. After a path MTU decrease, a
+  destination's later report of the value it had been raising towards is
+  accepted again after the usual three reports; before, the estimate stayed
+  at the lowered value. An estimate lowered to a new first hop's smaller
+  link MTU after an accepted increase rises again when the destination
+  reports the higher value; before, it stayed at the lowered value until the
+  session was rebuilt.
+- The spin-bit round-trip time keeps working after a rekey, on links and
+  sessions. Before, it went silent until the new session's frame counter
+  passed the old session's highest.
 - A destination whose observed path MTU falls below the value it last
   reported now notifies the source at once. Before, it compared against its
   own estimate for the reverse direction, so on an asymmetric path a real
   decrease could wait a full notification interval, and an increase could
   be sent as urgent.
+- The TCP MSS clamp for a destination is released when a session a probe
+  opened ends and when a peer restart replaces the session. Before, the
+  clamp stayed at the lowered path MTU until some later event released it.
 - The node a `fipsctl probe` reached can still reach this node over the
   session the probe opened. Before, the probe removed its own end of the
   session when it finished while the other node kept its end, so
   everything that node sent on it was dropped here, its pings were lost
   and its own probes of this node ended `rtt no_report`, until a new
-  session replaced it. A session the probe opened is now left for the
-  session idle timeout to close on both nodes: until then
-  `fipsctl show sessions` lists it, a second probe of the same node finds
-  it already up, and the report's `cleanup.left_intact_reason` is the new
-  value `idle_timeout`, with `cleanup.session_created_and_torn_down`
-  false. A probe whose handshake did not complete still removes its
-  session, unless the other node was opening a session to this node at
-  the same moment; that session is now kept and completes, where before
-  it was dropped here, and the report gives `left_intact_reason`
-  `replaced`.
+  session replaced it, up to about two minutes later. A session the probe
+  opened is now left for the session idle timeout to close on both nodes:
+  until then `fipsctl show sessions` lists it, a second probe of the same
+  node finds it already up, and the report's `cleanup.left_intact_reason`
+  is the new value `idle_timeout`, with
+  `cleanup.session_created_and_torn_down` false. A probe whose handshake
+  did not complete still removes its session, unless the other node was
+  opening a session to this node at the same moment; that session is now
+  kept and completes, where before it was dropped here, and the report
+  gives `left_intact_reason` `replaced`.
 - On the pending-session path, a decrypted frame too short for its inner
   header is dropped, as it already was on the main path. Before, it was
   counted in the link statistics and could move the peer's address.
-- A session endpoint now makes the checks FRC-2501 requires of a receiver
-  (Sections 5.1, 5.2, 5.4 and 5.9), and discards what fails them without an
-  answer. A handshake message or routing signal is dropped before dispatch if
-  its `payload_len` is not the bytes after its prefix or its prefix sets a
-  reserved bit. A SessionSetup, SessionAck or SessionMsg3 with a body flag bit
-  set or a byte after its Noise message is refused: a setup opens no session
-  and draws no SessionAck, and an ack or msg3 completes nothing. A routing
-  signal with bytes after its body is refused; its reserved flags byte is
-  ignored, as FRC-2201 Section 6.3 says. An established message with a reserved
-  prefix bit, or whose `payload_len` is not its ciphertext less the tag, is
-  dropped before any key is tried. One that authenticates with any
-  `inner_flags` bit set, all of them being reserved, takes its replay slot but
-  is not delivered, and writes no coordinates.
-  Before, all of these were accepted. A transit node still reads the
-  coordinates of such messages, as FRC-2501 Section 5.1 allows. FIPS senders
-  already conform, so nothing on the wire changes.
-
-#### Identity and config
-
-- A start that changes the node's identity now says so in its log, naming
-  the old npub as `previous_npub` and the new one as `npub`. A persistent
-  start that finds no key file and generates one while `fips.key.unused`,
-  set aside by an earlier release, is present warns "Node identity
-  changed", names that key's npub and says how to return to it, including
-  when the new key cannot be saved and the node falls back to an ephemeral
-  identity. When only `fips.pub` names another npub, the start logs it at
-  info instead, since every ephemeral start writes `fips.pub` and switching
-  an ephemeral node to persistent always finds one. Before, the only sign was
-  a new npub turning up at the node's peers, where ACL rejections and hosts
-  entries that no longer resolved read as an attack or a network fault.
-  Anything in `fips.pub` that is not an npub is logged as "unreadable", so
-  an nsec put there by mistake does not reach the log.
-- A node now takes a peer's npub in any letter case, and only in its NIP-19
-  form. A `.fips` name whose npub is in mixed case, as a resolver that
-  randomizes query-name case sends it, now resolves instead of getting
-  NXDOMAIN. A peer configured by its npub in upper case is now reached
-  through Nostr rendezvous, and open discovery recognises it as configured
-  instead of queueing it as an unknown peer. An npub with a bech32m checksum
-  or non-zero padding bits used to name the same key; it is now refused
-  everywhere a node or `fipsctl` reads an npub.
-- The hosts file (`/etc/fips/hosts` on Linux) no longer drops its names when
-  it cannot be read, for example after an edit saved a byte that is not UTF-8
-  or the file was written with a mode the daemon cannot read. The DNS
-  responder and the names in log lines keep the names last read, and the file
-  is read again at the next query or tick, so a permission fix takes effect
-  without a restart. One warning is logged when reads start failing and an
-  info line when the file reads again. Removing the file still removes its
-  names.
 
 #### Routing and discovery
 
@@ -2573,7 +3456,21 @@ with v0.5.x or earlier peers.
   address the node never answers on and rotate through them before
   resolving again. `LanRendezvous::start` is unchanged; the new
   `LanRendezvous::start_with_families` and `AdvertFamilies::of_socket`
-  take the families.
+  take the families (#207, [@Origami74](https://github.com/Origami74)).
+  The advert also now names a UDP transport that accepts inbound
+  handshakes. Before, the lowest-id UDP transport was advertised even when
+  it was `outbound_only` or had `accept_connections: false`, so LAN peers'
+  first dials were refused. A node whose UDP transports all refuse inbound
+  handshakes now advertises nothing and still browses for LAN peers and
+  dials them. `LanRendezvous::start` and `start_with_families` are
+  unchanged; the new `LanRendezvous::browse_only` and
+  `LanRendezvous::advertised_port` serve this.
+- On macOS with a VPN up, the node no longer warns that interface prefixes
+  are unreadable and that private traversal candidates and mDNS targets
+  will be refused. A VPN `utun` interface's netmask reads as prefix length
+  0 and is discarded, while the other interfaces read correctly and nothing
+  was refused. The warning now appears only when the read failed or left no
+  usable prefix, and a discarded prefix is logged at debug level.
 - When no peer with a round-trip measurement reaches the smallest visible
   root, a node now adopts that root through an unmeasured peer, and on
   losing its parent it takes such a peer rather than making itself root.
@@ -2585,13 +3482,6 @@ with v0.5.x or earlier peers.
   read as empty and peers' inbox lists never took part in signal relay
   selection. The list is now published again every 24 hours, so a node up
   longer than 30 days stays inside its peers' lookup window.
-- A node whose parent goes away no longer takes a non-routing or leaf peer as
-  its parent. Choosing a parent from an announce already left such peers out,
-  since they do not forward transit, but the recovery after a parent was lost
-  considered every peer, so a node could attach under a peer that would not
-  carry its traffic and stay there until the topology changed. Recovery now
-  leaves out the same peers, and a node with no other candidate makes itself
-  root.
 - When a node's parent announces a path to the root that runs back
   through the node, the node now takes a loop-free parent on the same root
   if it has one, instead of making itself root. Before, a parent-switch
@@ -2603,13 +3493,6 @@ with v0.5.x or earlier peers.
 - A loop drop that leaves the node root now refreshes the bloom filters it
   sends its peers. Before, its peers kept filters built for the old tree
   until some other change refreshed them.
-- With Nostr rendezvous enabled, a full seen-sessions memory now refuses a
-  new traversal offer instead of forgetting the session ids nearest expiry.
-  A forgotten id could be replayed until its offer stopped being fresh. The
-  default `node.rendezvous.nostr.seen_sessions_max_entries` rises from 2048
-  to 4096, more than the inbound signal rate limit admits in a 300 s replay
-  window, so the refusal is not reached at the defaults. A configured value
-  is kept as it is.
 - A stale or reordered tree announce no longer changes the tree position
   shown for its sender. A parent update that changes only its sequence no
   longer drops the cached coordinates of this node's descendants or clears
@@ -2621,12 +3504,10 @@ with v0.5.x or earlier peers.
   probe wait, and a very large `fipsctl probe --timeout` no longer
   overflows either. Before, a debug build panicked and a release build
   gave up at once.
-- A FilterAnnounce the link refuses as too large for its MTU is now
-  reported once per peering as a warning naming the link MTU and the frame
-  size. Before, it was reported only at debug level on every retry.
-- A TreeAnnounce the link refuses as too large for its MTU is now reported
-  once per peering as a warning naming the link MTU and the frame size.
-  Before, it was reported only at debug level on every retry.
+- A FilterAnnounce or TreeAnnounce the link refuses as too large for its
+  MTU is now reported once per peering as a warning naming the link MTU and
+  the frame size. Before, it was reported only at debug level on every
+  retry.
 - With Nostr rendezvous enabled, out-of-range timestamps from a responder no
   longer overflow the clock-skew estimate, which panicked the traversal
   task in a debug build. An advert endpoint of a transport kind the node
@@ -2649,42 +3530,6 @@ with v0.5.x or earlier peers.
   is removed. A node with no other candidate keeps its parent, and a peer
   kept out is still taken when no other candidate reaches the smallest
   root the node sees, so no node becomes root because of it.
-- With Nostr rendezvous enabled, a NAT traversal that succeeds with this
-  node as the responder now clears the peer's failure streak and cooldown,
-  and publishes the status change. Before, only a traversal this node began
-  cleared them, so a peer that had failed earlier stayed in cooldown, and
-  was shown so in the status, although a traversal between the two had
-  just worked.
-- A step of the system clock (an NTP correction, a manual set, a resume
-  from suspend) no longer expires, retries or holds routing state or the
-  native datagram API's pending flows, which are now measured on the
-  monotonic clock. This covers the coordinate cache, the per-destination
-  limits on the CoordsRequired, PathBroken and MtuExceeded signals a transit
-  node sends, the PathBroken quorum that demotes a verified route, lookups
-  (their retries, timeout, post-failure backoff, transit dedup and per-peer
-  forward limit), the path MTUs lookups learn, and flows announced to a
-  native listener and not yet accepted. Before, a forward step expired
-  every cached route at once, retried and timed out pending lookups early,
-  dropping their queued packets, dropped the path MTUs learned with those
-  routes, let a PathBroken report go stale before a second link confirmed
-  it, and discarded every pending native flow. A backward step kept stale
-  routes and their verified precedence, stalled pending lookups, made
-  transit nodes refuse lookups they should forward, suppressed routing
-  errors for destinations signalled just before it, and let a stuck native
-  flow hold its backlog slot, each for as long as the step.
-  `fipsctl show cache`, `show routing` and `show native-flows`, and the
-  control socket's `show_cache`, `show_routing` and `show_native_flows`,
-  report each entry's age on the monotonic clock, so a step no longer
-  changes it; their times are still Unix milliseconds. Nothing on the wire
-  changes.
-- A step of the system clock no longer moves the one-shot startup advert
-  sweep of Nostr open discovery. The sweep waits
-  `node.rendezvous.nostr.startup_sweep_delay_secs` after Nostr discovery
-  starts, and that delay was measured on the wall clock, so a forward step
-  (an NTP correction after boot) ran the sweep before its delay and a
-  backward step held it for as long as the step. The delay is now measured
-  on the monotonic clock. The advert-age filter the sweep applies stays on
-  the wall clock, since advert timestamps are wall time.
 - A transit no longer answers an undeliverable routing signal with another
   routing signal. A CoordsRequired, PathBroken or MtuExceeded it cannot
   route, or cannot fit on the next link, is dropped and counted in the new
@@ -2692,279 +3537,6 @@ with v0.5.x or earlier peers.
   routing`, the control socket's `show_routing` response and fipstop.
   Before, the transit sent a signal about it to the node that emitted the
   first one, which normally dropped it as unbound.
-- The LAN mDNS advert now names a UDP transport that accepts inbound
-  handshakes. Before, the lowest-id UDP transport was advertised even when
-  it was `outbound_only` or had `accept_connections: false`, so LAN peers'
-  first dials were refused. A node whose UDP transports all refuse inbound
-  handshakes now advertises nothing and still browses for LAN peers and
-  dials them. `LanRendezvous::start` and `start_with_families` are
-  unchanged; the new `LanRendezvous::browse_only` and
-  `LanRendezvous::advertised_port` serve this.
-
-#### Transports
-
-- The Ethernet packet socket and the UDP listen socket now get the buffers they
-  ask for. Plain `SO_RCVBUF` and `SO_SNDBUF` are capped at `net.core.rmem_max`
-  and `wmem_max`, 416 KB on a default host, which a cable fills in a few
-  milliseconds: under load the kernel dropped 5 to 10% of frames before the node
-  read them, path probes and acks among them. Both sockets now force the size
-  with `CAP_NET_ADMIN` and read back what they were granted, and without the
-  capability they take the capped size and warn, naming both remedies.
-
-- The Ethernet transport now reports the frames the kernel dropped at its
-  socket. It reads `PACKET_STATISTICS` into a new `kernel_drops` counter in its
-  stats, so the "Kernel recv drops first observed" warning covers a cable, and a
-  dropping Ethernet transport counts as congestion for ECN marking, as UDP does.
-
-- On macOS the Ethernet transport reports its kernel drops too, read from the
-  BPF descriptor with `BIOCGSTATS`. `kernel_drops` was always 0 there, so a
-  BPF buffer overflowing went unseen, and neither the warning nor ECN marking
-  could react to it.
-
-- On macOS, an Ethernet transport receives through a 512 KiB BPF buffer, the
-  kernel's default maximum (`debug.bpf_maxbufsize`), instead of the 4 KiB a
-  new BPF descriptor gets. The 4 KiB buffer held two or three full frames, so
-  the kernel dropped most of any burst before the transport read it: a peer
-  sending to a Mac over Wi-Fi got about 10 Mbit/s through with half of it
-  lost, and TCP fell to 3-5 Mbit/s, on a link that carried 69 Mbit/s of plain
-  IP. The same link now carries 50 Mbit/s with no loss. Each Ethernet
-  transport on macOS takes about 1 MiB more kernel memory and 1.5 MiB more
-  process memory.
-
-- A beacon heard just before an Ethernet interface went away no longer makes the
-  node dial that neighbour on the interface it has just lost.
-
-- On Linux, an Ethernet transport whose interface is moved to another network
-  namespace and back now binds to it again. The interface comes back with the
-  index it had, which the transport took to mean it was still bound, but the
-  kernel detaches the socket when the interface leaves, so the node heard
-  nothing on that interface until it was restarted.
-
-- A BLE peer that refuses the connect or never answers it is no longer
-  dialled on every send to it. Every send to an address with no
-  connection started a dial, so a node retrying a handshake dialled such
-  a peer about once a second for as long as it kept trying; on an Android
-  tablet a run of these ended with the Bluetooth controller timing out
-  and Android restarting the Bluetooth process. A failed dial now holds
-  off the next one to that address, doubling from 1 s to 60 s, and a dial
-  whose connect completes clears it. A peer that takes the connect and
-  then closes the link, or whose link our own pool refuses because it is
-  full, is still dialled on every send, as before. The scan loop's probes
-  keep their own retry book.
-
-- A BLE address whose dial failed at once (an adapter that is off, or a
-  Bluetooth stack restarting) could be left reading as connecting, and
-  was then never dialled again until the transport restarted.
-
-- A UDP peer configured by hostname is now dialed at the first address the
-  resolver returns in the transport socket's own address family, and at the
-  resolver's first answer only when none is in that family. Before, the
-  transport always took the first answer. On a DNS64/NAT64 network, such as
-  an IPv6-only mobile carrier, a name with only an A record resolves with a
-  synthesized AAAA first, so a transport bound to `0.0.0.0` failed every
-  send to that peer with "Address family not supported by protocol" and
-  never linked. The IPv4 address is then reached through the platform's
-  464XLAT (CLAT on Android), which is how the fix was confirmed on such a
-  carrier. On an IPv6-only network without one an IPv4 socket still cannot
-  reach the peer, and the transport has to be bound to `[::]` to link. A send
-  from an IPv4 socket to an IPv6 address is now refused with an error that
-  names both families and the bind address.
-
-- A TCP link no longer resets on frames it should carry. On Linux, a frame
-  above the local MSS but within the configured `mtu` used to reset it, as
-  over WireGuard, Tailscale or an MSS-clamping middlebox. Between two peers
-  configured with different `transports.tcp.mtu` values, every frame between
-  the two values from the larger end used to reset it. A TCP receiver now
-  accepts frames up to 65535 bytes whatever its own `mtu`, so a peer that
-  upgrades receives frames up to its peer's value. The largest frame a peer
-  can make the receiver allocate for rises from the local `mtu` (1400 bytes
-  by default) to 64 KiB.
-- On Linux, macOS and FreeBSD, a frame to a UDP next hop larger than the UDP
-  MTU is refused on the encrypt-worker send path as on the inline one. A
-  transit node forwarding onto a smaller UDP link now signals `MtuExceeded`
-  to the source instead of sending the frame oversize and counting it as
-  forwarded. The node's own link messages are held to the UDP `mtu` the
-  same way. A frame slightly over it used to get through, so on a UDP
-  transport with `mtu` below 1,071 bytes bloom filters (`FilterAnnounce`)
-  no longer reach UDP peers; keep `transports.udp.mtu` at 1,071 or above.
-- A Tor or Nym link no longer drops on frames its peer may send. Between two
-  peers configured with different `mtu` values, including a Tor or Nym end
-  that dials a TCP peer, the first frame between the two values from the
-  larger end was refused and the connection dropped. A Tor or Nym receiver
-  now accepts frames up to 65535 bytes whatever its own `mtu`, as a TCP
-  receiver already does, so the largest frame a peer can make it allocate
-  for rises from the local `mtu` (1400 bytes by default) to 64 KiB.
-- An Ethernet transport now drops frames whose source MAC is a multicast
-  or broadcast address, counting them in a new `group_drops` counter, and
-  refuses to send to such an address. Before, a forged beacon from one could
-  make a node with `auto_connect` send its handshake to the group address.
-- A BLE link's MTU is now reported as the link's own while a send to that
-  peer is waiting on a slow L2CAP write. Before, it was reported as the
-  configured `transports.ble.mtu` (2048 by default) for as long as the
-  write waited, and the node could advertise a path MTU larger than the BLE
-  hop carries, so peers sent frames that were dropped.
-- On Linux, starting the BLE transport no longer unpairs the host's
-  Bluetooth devices. Scan start removed every device BlueZ had cached on
-  the adapter, which deletes pairing keys, trust and block settings and
-  drops a live connection, so starting a node unpaired keyboards, headsets
-  and other devices. It now removes only devices that are not paired,
-  trusted, blocked or connected.
-- On Linux, a BLE dial uses the address type BlueZ reports for the peer, so
-  a peer advertising from a random address (a BlueZ host with privacy
-  enabled, or Android) can be dialled. Before, every dial used the LE
-  public address type. A peer BlueZ has no record of is still dialled as
-  public.
-- With `transports.udp.mtu` set above 1600 on both ends, frames over 1600
-  bytes from a peer now arrive whole once its per-peer connected socket is
-  in use. Before, that socket read at most 1600 bytes whatever the MTU, so
-  larger frames failed authentication and were lost while the link stayed
-  up. On every receive path, a datagram longer than the receive buffer is
-  now dropped and counted in the UDP transport's new `recv_truncated`
-  counter (`fipsctl show transports`), not passed on cut short and counted
-  as a receive. The buffer is the local MTU plus 100 bytes, and at least
-  1600 on a connected socket. Peers whose MTUs differ by more than that see
-  this counter rise.
-
-#### TUN
-
-- The queue of packets toward the host is bounded, so an embedder that stops
-  reading its app-owned TUN's inbound channel no longer lets packets pile up
-  in node memory without limit; the same holds for the system TUN's writer
-  thread. The queue holds `node.buffers.host_channel` packets, a new setting
-  that defaults to 4096 and must be at least 1. No producer waits for room: a
-  packet that finds the queue full is dropped and counted in
-  `Node::tun_tx().dropped()`, and the node logs "Host not reading; dropping
-  packets toward it" at warn, target `fips::ipv6tun::queue`, at the first drop
-  and at each doubling of the count.
-
-- On Linux, the `fd00::/8` IPv6 policy rule is removed when the node stops,
-  and is added with `suppress_prefixlength 0`, so a rule left by a crash no
-  longer sends other ULA traffic, such as Tailscale's `fd7a:115c:a1e0::/48`,
-  out the default route. Startup replaces a rule left by an earlier
-  version.
-- The first TCP connection to a new destination across a link narrower
-  than 1357 bytes no longer stalls. The node clamped the connection's SYN
-  before discovery had learned the path, so the far end sent segments the
-  narrow link could not carry. A SYN or SYN-ACK held until its session
-  is established is now clamped again when it is sent, with the path
-  MTU discovery returned, on an app-owned TUN as well as a system one.
-- IPv6 packets of up to 1280 bytes on a path that cannot carry 1280
-  bytes are no longer answered with a Packet Too Big below 1280, which
-  hosts ignore, so they are no longer lost for good, including on TCP
-  connections a server accepted with SYN cookies. The node that reads
-  such a packet from its TUN now splits it into IPv6 fragments that the
-  destination host reassembles. When the narrow link is beyond the
-  node's own transport, oversized packets sent before the narrow link's
-  `MtuExceeded` (or the destination's `PathMtuNotification`) arrives are
-  still lost there, as before, and the ones after it are fragmented. No
-  other node needs upgrading. A packet over 1280 bytes on such a path
-  is now answered with a Packet Too Big reporting 1280.
-
-- The first packet to a `.fips` name the node's DNS responder has just
-  resolved is no longer answered with ICMPv6 Destination Unreachable when the
-  node is busy. The responder hands the resolved key to the node before it
-  answers, but the node registered it only after any host packets already
-  waiting, so the host's first packet could miss it and a TCP connect could
-  fail at once. Every waiting resolution is now registered before each host
-  packet is handled.
-
-- The IPv6 adapter no longer answers an ICMPv6 error that follows IPv6
-  extension headers with another ICMPv6 error. Both checks looked only at the
-  header straight after the fixed one; they now walk Hop-by-Hop, Routing,
-  Destination Options, Authentication and first Fragment headers, as RFC 4443
-  Section 2.4 (e.1) requires.
-
-- The IPv6 adapter no longer answers an ICMPv6 Redirect with an ICMPv6 error,
-  with or without extension headers, as RFC 4443 Section 2.4 (e.2) requires.
-
-- ICMPv6 Destination Unreachable to the host is now rate limited, as RFC 4443
-  Section 2.4 (f) requires, by one token bucket for the adapter: a burst of
-  10, then 10 a second. A local flood to unreachable or off-mesh destinations,
-  or a lookup timeout over many held packets, drew one answer per packet
-  before.
-
-- A packet the host sends from an address other than the node's own is no
-  longer forwarded into the mesh, where it was lost: the receiver rebuilds the
-  header with the node's address as source, and the transport checksum then
-  fails. One bound for the mesh is answered with ICMPv6 Destination
-  Unreachable code 5 (source address failed ingress/egress policy) and logged
-  at debug. This applies to an app-owned TUN too: an embedder must push
-  packets sent from the node's address.
-
-- An oversized packet to a destination outside `fd00::/8`, which only an
-  embedder that owns the TUN can send, is no longer answered with ICMPv6
-  Packet Too Big; for a multicast destination that answer carried the group as
-  its source. It is now answered as undeliverable at any size: Destination
-  Unreachable for a unicast destination, nothing for a multicast one.
-
-- The TCP MSS clamp now clamps a SYN or SYN-ACK whose TCP header follows
-  Hop-by-Hop, Routing or Destination Options headers, to the same ceiling as
-  one without them, so such connections no longer stall once segments reach
-  full size. A SYN behind an Authentication, Fragment or ESP header is still
-  left alone.
-
-- A session a probe opened no longer leaves a tighter path MTU learned
-  during the probe clamping the TCP MSS of new connections to that
-  destination once the session ends.
-
-- Packets sent to a destination while its session is being set up are no
-  longer dropped without a word when that session ends. When the session's
-  setup times out they are answered with ICMPv6 Destination Unreachable, so a
-  connect or ping fails at once rather than waiting for its own timeout. When
-  the session ends because its peer was removed or restarted, they stay held
-  for the next session to that destination, and are answered once nothing can
-  reach it.
-
-- The warning that the transports are too small for a 1280-byte IPv6 packet is
-  now also given when an interface-bound transport binds after start and
-  leaves the node short, once each time the node falls short, rather than only
-  when the TUN comes up.
-
-- On Linux, a TUN on which the kernel refuses IPv6 is now reported as "IPv6 is
-  disabled", naming the setting to change, instead of failing later with a
-  netlink "Permission denied" (when `net.ipv6.conf.default.disable_ipv6` is 1,
-  which a new interface takes, or a reopened persistent TUN has its own
-  `disable_ipv6` set) or "Operation not supported" (when the kernel was booted
-  with `ipv6.disable=1`). The node still continues without a TUN. A TUN is no
-  longer refused because `net.ipv6.conf.all.disable_ipv6` is 1 when the
-  interface's own setting is 0, which the kernel accepts.
-
-- The `.fips` DNS responder and `fips-gateway` judge whether a name is under
-  `fips` by its labels. A single DNS label holding a dot, such as
-  `gateway.fips` sent as one label, was answered as the name `gateway.fips`,
-  and the gateway mapped a pool address for it; it now gets NXDOMAIN from the
-  responder and REFUSED from the gateway. Names that resolvers send for
-  `.fips` lookups are not affected.
-
-- Packet Too Big to the host is limited by a token bucket per source address,
-  a burst of 10 and then 10 a second, as RFC 4443 Section 2.4 (f) recommends,
-  instead of one answer per 100 ms. The limit is per source while the host
-  caches path MTU per destination, so a source that sent oversized packets to
-  two destinations in quick succession was told about the first only, and its
-  packets to the second were lost until it retried. Back-to-back oversized
-  packets are now each answered, and a flood from one source is still held to
-  the rate.
-
-- On macOS and FreeBSD, a route lookup made while setting up the TUN accepts
-  only the kernel's reply to its own request. Every lookup carried the same
-  sequence number, and FreeBSD can deliver a routing reply after the request
-  has returned, to a routing socket opened since, so a lookup could take the
-  reply to an earlier lookup that found no route and report a route that was
-  present as missing. Setup then failed on an `fd00::/8` route through another
-  interface with the kernel's bare "File exists", instead of naming that
-  interface.
-
-- A host packet whose send fails on an established session, as when a link
-  change loses the route to its destination, is now held while the node
-  looks the route up again and sent once the route is back, instead of
-  being dropped with no answer. The rest of a burst held behind a new
-  session is held the same way when one of its sends fails. Packets held
-  this way are answered with ICMPv6 Destination Unreachable when the lookup
-  fails, at the held-packet age bound, or at once when no lookup can run. A
-  packet held while its session was set up that is larger than the path
-  the session knows by its release, and cannot be sent as IPv6 fragments,
-  is now answered with Packet Too Big instead of being sent whole for a
-  transit node to drop.
 
 #### Native datagram API
 
@@ -2981,13 +3553,6 @@ with v0.5.x or earlier peers.
   extra entries timed out. A datagram refused this way is dropped and
   counted in the new `native` counter `drop_not_admitted`. The session
   counters `table_full` and `half_open_full` say which limit refused.
-- A native API datagram within the node's payload limit but larger than
-  the session's path can carry is now dropped by the sending node and
-  counted in `drop_oversize` once the session has learned the narrower
-  path, and so is a held datagram over the path known when its session
-  comes up. Before, every such datagram was sent and dropped at the narrow
-  transit for the life of the flow. The client is still not told of the
-  drop.
 
 #### Control tools
 
@@ -2999,47 +3564,6 @@ with v0.5.x or earlier peers.
   connection.
 - `fipstop` no longer panics when it shortens a hex field whose cut falls
   on a non-ASCII character.
-- `fipstop`'s Bloom tab keeps its peer filter columns aligned now that each
-  peer's filter sequence starts from a random offset. Before, a row with an
-  18 or 19 digit sequence pushed its fill and estimate columns nine or ten
-  places to the right of rows with short sequences.
-- `fipstop` keeps its selection and any open detail pane on the same entry
-  when a refresh reorders, adds or removes rows, on the Peers, Sessions,
-  Transports, Gateway and Graphs tabs. Before, the selection was a row
-  number, so when a peer's LQI changed or a new session or link appeared,
-  the highlight, the open detail pane and the peer Del offers to
-  disconnect moved to whichever entry took that row. When the selected
-  entry leaves the list, the selection is cleared and the detail pane
-  closes.
-- `fipstop`'s Peers and Transports tables show a packet count of a million
-  or more with three significant digits and a suffix (`123M`, `4.29G`), so
-  a large count is no longer clipped to its first digits. Before, a
-  transport past ten million packets showed `123456789` as `1234567`, and
-  a peer past a billion showed `1234567890` as `123456789`. The detail
-  panes still show the whole number. The Graphs tab's by-peer list cuts a
-  peer name longer than its column, so a long hostname or alias no longer
-  pushes the rest of its row to the right.
-- `fipstop` fits an 80-column terminal. The Peers, Sessions and Gateway
-  tables keep the columns that fit, in priority order, and drop the rest,
-  instead of shrinking every column until headers and values were cut
-  mid-word (`establishe`, `Path M`, one-cell numeric columns); a wide
-  terminal still shows every column. The Performance tab's lines drop ETX
-  where they would run off the pane, rather than losing goodput and the
-  path MTU, and the Transports table's first column holds its header and a
-  tor transport's label. A name or address longer than its column is cut
-  with an ellipsis rather than clipped.
-- `fipstop`'s Performance tab keeps a space between each value and the next
-  label. Before, ETX at its cap of 100 read as `etx: 100.00lqi:`, and a
-  quality index of ten thousand or more ran into `gp:` and `mtu:`.
-- `fipstop`'s Gateway tab shows the selected NAT mapping's detail when Enter
-  is pressed on it: every field the gateway reports for the mapping, whole.
-  Before, Enter opened a detail view that was never drawn. The mapping
-  table shows Last Ref as a duration, where `31536000s ago` was cut to
-  `31536000s ag`.
-- `fipstop`'s Peers LQI and Sessions SQI columns show a value of 1000 or
-  more rounded to a whole number. Before, two decimals did not fit the
-  column and the last was lost without a sign, so 2100.75 read as `2100.7`.
-  The detail panes still show two decimals.
 - `fipsctl probe` reports `sub_millisecond`, not `bad_timestamp_echo`, for a
   path under 1 ms such as loopback, a same-host mesh or a fast LAN. Each end
   truncates its timestamps to whole milliseconds, so such a path can give a
@@ -3057,16 +3581,8 @@ with v0.5.x or earlier peers.
   fails its session stage with "session not admitted (table full or
   half-open share used up)" when session admission refuses. Before, it
   opened the session anyway, past `node.limits.max_sessions`.
-- `show_links` reports each link's creation time in `created_at_ms`, and
-  fipstop's link detail shows its age. Before, no link was stamped, so
-  every link reported 0 and fipstop showed `-`.
-- `show_bloom`'s `non_v1` counter counts a FilterAnnounce with a size
-  class other than v1's, including an out-of-range one. Such an announce
-  was counted as `decode_error`, so `non_v1` saw only a non-v1 hash count.
-  The `invalid` counter stays and is always 0: no announce can reach the
-  check it counted.
 
-#### Library surface and internals
+#### Library
 
 - `ReplayWindow::accept` no longer panics on a counter `REPLAY_WINDOW_SIZE`
   or more below the highest it has seen; it leaves the window unchanged, as
@@ -3075,37 +3591,41 @@ with v0.5.x or earlier peers.
   refuse a ciphertext larger than `MAX_MESSAGE_SIZE` with `MessageTooLarge`,
   as the encrypt side does. The node itself never reached either; only a
   program using the `fips-mesh` library directly could.
+- On musl builds, binding the control, native API or gateway control socket
+  no longer uses `getgrnam`, whose unlocked static buffer could be freed
+  twice when two binds ran on different threads at once, corrupting the
+  heap. A program running several nodes in one process could crash; glibc
+  builds were unaffected.
 
 #### Documentation
 
 - Reference and design documents that disagreed with the code are
   corrected: wire sizes, traversal signaling, advert withdrawal, the
   spanning tree, bloom filters, forwarding, path MTU, FSP restart handling
-  and how link rekey messages are sent. Three corrections change what an
+  and how link rekey messages are sent. Four corrections change what an
   operator should expect: a declared UDP instance listens on
   `0.0.0.0:2121` by default unless `outbound_only` is set, the debug
-  `inject` command can write into any flow on the node, and Tor
-  `control_port` mode runs no inbound onion service.
-- The Nostr relay examples no longer advise `FIPS_UDP_MTU=1280`, which loses
-  IPv6 packets of 1204 to 1280 bytes; they name 1357. Also corrected: the
-  address in `fips-dns-setup`'s header, the `dns.ttl` advice, the hostname
-  case rule for host aliases, and the FreeBSD README, which said the TUN
-  interface is destroyed when the daemon exits (the daemon takes it down,
-  and the next start reuses it).
+  `inject` command can write into any flow on the node, Tor `control_port`
+  mode runs no inbound onion service, and `fipsctl` exits 2, not 1, for a
+  usage error its argument parser catches (an unknown command or option, a
+  missing or malformed argument).
+- The OpenWrt gateway documents and init script comments no longer say the
+  gateway advertises its pool through a `route6` entry. LAN clients reach
+  the pool by the default route odhcpd advertises, with `ra_default` set to
+  2, and the gateway adds a kernel route for the pool on the LAN device.
+- The Nostr relay examples no longer suggest `FIPS_UDP_MTU=1280`, at which
+  IPv6 packets of 1204 to 1280 bytes have to be split into IPv6 fragments;
+  they now say to keep it at 1357 or more, and still default to 1472. Also
+  corrected: the address in `fips-dns-setup`'s header, the `dns.ttl`
+  advice, the hostname case rule for host aliases, and the FreeBSD README,
+  which said the TUN interface is destroyed when the daemon exits (the
+  daemon takes it down, and the next start reuses it).
 - The native API reference and the guide to writing a client in another
   language now say that pipelining `connect` or `listen` commands on one
   setup connection is not safe on macOS: any reply but the last can lose
   its descriptor before the client reads it. A client sends one setup
   command per connection, as the shipped Rust client does, or reads each
   reply before sending the next command.
-- The design documents now cite each RFC, NIP and paper for what it says,
-  credit Yggdrasil and Ironwood for what FIPS inherits from them, and list what
-  FIPS changes with the precedent for each. A few internals they misdescribed
-  are corrected too.
-- The OpenWrt docs no longer say `stop` and `disable` delete the gateway's LAN
-  address in either order, or that removing the package does. On OpenWrt
-  23.05.6, `disable` straight after `stop` left the address, and so did package
-  removal. Run `disable` first, and see the package README for the rest.
 - The OpenWrt documents name 25.12, the release OpenWrt currently supports,
   in place of "22.03+". Packages are still built for 22.03 to 24.10,
   best-effort, since OpenWrt no longer supports those releases.
@@ -3114,305 +3634,18 @@ with v0.5.x or earlier peers.
   `Reclaimed virtual IP`, in place of `MappingCreated` and `MappingRemoved`
   lines that are never logged. The troubleshooting guide's search for
   port-forward errors now also matches the
-  `Failed to install port-forward rules` line.
-
-#### Examples
-
-- Both Nostr relay example images build again. The relay example's build
-  stage lacked the D-Bus and libnftnl headers and the libclang that
-  building `fips` needs, and the mixnet example's strfry stage failed
-  because the strfry image runs as an unprivileged user.
-- The Kubernetes example image builds again. Its build stage
-  compiled FIPS without the D-Bus headers that the Bluetooth LE dependency
-  needs on glibc Linux.
+  `Failed to install port-forward rules` line, and the gateway documents no
+  longer present the `gateway.conntrack.*` keys as working overrides.
 
 ### Security
 
-- The peer static key is verified on both FMP handshake paths, not only at
-  rekey. Under Noise XX the static is learned during the handshake rather than
-  pinned in advance, and neither path that learns one checked it against what
-  we already knew, so an attacker able to observe and inject on path could
-  substitute their own identity on a fresh dial and on an established link. On
-  a fresh dial we recorded who we meant to reach and then overwrote it with
-  whoever answered without comparing the two, so an attacker who raced the real
-  peer to msg2 became the peer — promotion, the ACL check and the peer registry
-  all ran on the answering identity — and the intended node was never reached.
-  On an established link a rekey msg2 was matched to its peer only by the
-  session index we had put in the cleartext msg1 header, so anyone who saw that
-  header could answer with their own static and take the link over at cutover.
-  Both are now compared before anything is committed, with the dial-time
-  expectation held in a field that has no setter so the handshake cannot
-  overwrite it. Anonymous dials still promote whoever answers, which is what
-  shared-media discovery means.
-
-- A session rekey now checks that its SessionAck came from the session's peer
-  before answering it. Under Noise XX the responder's static key arrives in
-  msg2, and the rekey path wrote and sent msg3 and installed the new keys as
-  pending without comparing that key to the peer the session was opened with,
-  although the first-contact path did. Anyone on the path who saw the rekey
-  msg1 could answer it under their own key, receive msg3, and have the
-  initiator adopt that session at cutover. The key is now compared, x-only,
-  before msg3 is written; a mismatch rolls the handshake back, keeps the rekey
-  for the peer's own ack, and is counted as `rekey_key_mismatch`. The wire
-  format is unchanged.
-
-#### Links and transports
-
-- Inbound TCP connections are now also limited per source, so one host can no
-  longer take every inbound slot. By default a single IPv4 address, or a
-  single IPv6 /64, may hold 8 at once (`transports.tcp.max_inbound_per_source`;
-  a value at or above the transport's inbound cap turns the limit off). A
-  refused connection is closed at once and counted in `connections_rejected`
-  and in the new `source_rejected` statistic. A node that receives inbound TCP
-  through a local proxy (sslh, stunnel, a userland port forwarder) sees every
-  peer arrive from the proxy's address and should raise the limit.
-- A peer that completes a handshake and then never sends an authenticated
-  frame can no longer make the node set up a new link for it on every
-  handshake. Each such link cost a tree announce and a stale peer entry until
-  the link-dead timeout removed it. After three links in a row from one
-  identity end without an authenticated frame, at one startup epoch, the node
-  stops promoting that identity's inbound handshakes at that epoch for 30
-  seconds, doubling with each further silent link up to 10 minutes: its msg3s
-  are dropped unanswered (its msg1s are still answered, since the identity is
-  not known before msg3). Any authenticated frame from the identity clears the
-  record. A handshake at a new epoch (a restart) is never refused, handshakes
-  on a link the node already holds are handled as before, and the node's own
-  dials to the peer are unaffected. Refused msg3s are counted as a new
-  `silent_backoff` handshake reject, apart from `bad_state`, and
-  `HandshakeStats` and `HandshakeStatsSnapshot` gain a public `silent_backoff`
-  field.
-- The security reference and the mesh layer design no longer say the peer
-  allowlist is consulted before the handshake, or once msg1 is decrypted.
-  With the XX handshake the initiator's identity arrives in msg3, so the
-  node applies `peers.allow` and `peers.deny` to an inbound initiator only
-  after it has rate-limited and processed msg1, given the link a session
-  index, sent msg2 and read msg3, and before it promotes the link. A
-  refused initiator is sent an encrypted Disconnect, and the msg1 rate
-  limit bounds how many handshakes it can open, not the msg3s it sends on
-  each.
-  Both now also say that `peers.allow` alone refuses no one: only the listed
-  peers are admitted when `peers.deny` holds `ALL`.
-- A forged msg2 that does not authenticate costs a dialling node one
-  Diffie-Hellman operation, on a first dial and at each link rekey, because
-  its encrypted static key fails to decrypt before the second. Anyone who
-  sees the node's msg1 can send msg2s naming its handshake, and the node
-  reads every one, because dropping the attempt on a refused msg2 would let
-  a forger end the genuine handshake. Because the XX msg1 carries no static
-  key, a forger can also answer with a msg2 that authenticates under its own
-  key. Reading one of those costs two operations, as a genuine msg2 does,
-  and a rekey or a dial that names its peer refuses it because the key is
-  not that peer's. The number of forged msg2s a node reads during one
-  handshake is still not limited.
-- With Tor cookie authentication, the daemon no longer sends the cookie to
-  the control port. It runs Tor's SAFECOOKIE exchange and sends its own
-  hash only after the port has shown that it holds the cookie. A port that
-  refuses the exchange or answers with the wrong hash fails
-  authentication; there is no fallback to sending the cookie. Before,
-  whatever answered on `control_addr`, Tor or a process standing in for
-  it, received the cookie, as did anyone watching a TCP control
-  connection. An active on-path attacker on a TCP control connection that
-  crosses a network can still relay the exchange and use the session,
-  which the control protocol does not encrypt, so keep the control port on
-  the Unix socket or on loopback.
-- A `control_auth` password containing a CR or LF is refused at start.
-  Before, the line break ended the AUTHENTICATE command and the rest of
-  the password ran as a second control command. A password sent over TCP
-  to an address that is not loopback now draws a warning, at start and
-  whenever the daemon authenticates again, that it crosses the network in
-  clear; the config is still accepted. The error for an unrecognised
-  `control_auth` value no longer quotes it, since it could hold a
-  mistyped password.
-- The Tor control client reads replies as bytes, accepts a reply line of
-  at most 8 KiB and a reply of at most 64 KiB, and gives up on a connect or
-  a reply after 30 s. Before, a reply line with a multi-byte character
-  where the status code or separator belongs panicked the daemon, and a
-  control port that stopped answering blocked node start for good. In
-  `control_port` mode such a port now fails the Tor transport, and the
-  node starts DEGRADED without it, as it already did when authentication
-  was refused. A monitoring connection that fails part-way through a reply
-  is dropped, and the next monitoring round connects and authenticates
-  again.
-
-#### Sessions
-
-- A forged setup message naming an established end-to-end session's peer
-  can no longer hold back the session's key rotation. Such a message
-  carries no authenticator, yet it took the session's one rekey slot: it
-  stopped the node starting a rekey of its own and refused the peer's own
-  setups until it expired 30 seconds later, and at the larger address it
-  made the node give up a rekey already in flight, so one forged setup
-  every 30 seconds kept a session from ever rotating its keys. A session
-  now holds up to four setups it has answered (two from any one link
-  peer), each for 40 seconds or until its last handshake message arrives,
-  and none of them changes anything else: the node's own rekeys start on
-  schedule and are never given up for a setup, and a full set refuses the
-  next setup rather than evicting one. Only an authenticated last
-  handshake message completes a setup, and when it meets a rekey of the
-  node's own, one tie-break that both ends evaluate alike decides which
-  survives. A copy of a setup already answered draws the same answer
-  again. At the smaller address a setup is still refused while the node's
-  own completed rekey waits for the peer. Session rekeys are now started by
-  the session's own rekey machine: at the configured thresholds, never
-  while a rekey of its own is in flight or waiting for the peer, and not
-  within 10 seconds of a cutover or 30 seconds of completing a rekey the
-  peer started; a rekey with no answer within the handshake timeout is
-  given up, and the next waits one tick, doubled for each rekey given up
-  in a row (at most 120 seconds at the defaults), plus up to 15 seconds.
-  For sessions, a
-  threshold above the largest the rekey timers take is taken as that
-  largest value, which never falls due. The session counters keep their
-  names: `rekey_armed` counts setups answered, `rekey_held` setups
-  refused because the set is full,
-  `rekey_pending` setups refused beside a waiting rekey, `rekey_expired`
-  answered setups whose last message never came, `rekey_tiebreak` last
-  handshake messages dropped because a completed rekey of the node's own
-  waiting for the peer kept precedence, `rekey_yielded` those that made
-  the node give up a rekey still in flight, and `pending_replaced` those
-  that displaced a completed rekey of its own still waiting for the peer.
-  No message format changes.
-- An `MtuExceeded` from a transit node can only lower the path MTU estimate.
-  Reports from anywhere on the mesh could complete or reset a path MTU
-  increase, and spent the evidence an honest decrease needed.
-- A host can keep sending to an established session peer after the peer's
-  key leaves the bounded identity store. Any mesh node could open sessions
-  under fresh keys to push the entry out, after which the TUN answered
-  traffic to that peer with Destination Unreachable while the peer's own
-  traffic still arrived. Registering into a full store also no longer evicts
-  the entry just added.
-
-#### Routing and discovery
-
-- A tree child's bloom filter that returns most of a filter this node recently
-  sent it is now rejected, and the child's previous filter kept. A child's
-  filter is merged into every filter the node sends, including the one to its
-  parent, so a child announcing back what it was sent made the node's upward
-  filter claim the whole mesh, which the false-positive cap cannot tell apart
-  from an honest whole-mesh view. The check compares each announce from a tree
-  child with each of the last four distinct filters sent to it, so a child
-  whose view lags cannot pass by returning an earlier one, and leaves room for
-  a subtree already present in what was sent. An echo of a filter older than
-  those four still passes. It applies only when the filter sent has at least
-  128 set bits and the child already has a stored filter, so a false rejection
-  never drops a child's subtree outright; parents and non-tree peers are not
-  checked. Rejections are counted as `child_role_rejected` in `show_bloom`;
-  the first from a peer in each five minutes is logged at WARN and the rest at
-  DEBUG. The threshold is `node.bloom.child_echo_threshold` (default 0.8; 1.0
-  or above turns the check off).
-- A `FilterAnnounce` whose hash count is not 5 is rejected as non-v1. A peer
-  could announce a nearly full filter with a large hash count, pass the
-  false-positive cap, and have its bits merged into every filter the node
-  sends.
-- Each peer gets its own `FilterAnnounce` sequence, starting from a random
-  offset. A node-wide counter let any direct peer watch the node's announces
-  to its other peers and estimate its uptime.
-- Accepted filters are merged into the outgoing filters once per tick, not on
-  every inbound announce, so one peer can no longer force a full recompute
-  per frame.
-- The 0.5.3 entry saying one peer repeating lookups for a target no longer
-  stops other peers' lookups for it being forwarded is true per link, but the
-  forward limiter never sees a lookup's origin, so it separates origins only
-  where their lookups arrive over different links. Lookups for one target from
-  different origins that arrive over the same link share one limiter entry, at
-  any node, the first transit node included when the neighbour there also
-  relays others' lookups. So one origin's lookup for a target can still stop
-  other origins' lookups for it being forwarded there for the forward
-  interval, and repeating it at the interval keeps them mostly stopped. The
-  lookup design document now says so. Closing this needs an authenticated
-  origin, which changes the wire format.
-- A node under `node.rendezvous.nostr.policy` `configured_only` or
-  `disabled` no longer answers a Nostr traversal offer from an npub it has
-  not configured for traversal; see the entry on Nostr traversal configured
-  on one side only under Changed.
-- With Nostr rendezvous enabled, inbound traversal offers and answers have
-  a notification channel of their own. Anyone may publish adverts to the
-  advert relays, and a burst of about 2,048 arriving faster than the node
-  read them pushed a queued offer or answer out unread, so its traversal
-  waited out its timeout.
-- With Nostr rendezvous enabled, a traversal offer whose session id or
-  nonce is over 128 bytes is refused with a warning, before it is recorded
-  or answered. An advert whose content is over 8 KiB, or any of whose
-  `endpoints`, `signalRelays` and `stunServers` lists has more than 32
-  entries, is refused whole before it is cached. Before, the seen-sessions
-  memory kept a peer's session id at any length, the answer copied its
-  nonce at any length, and the advert cache kept lists of any length: one
-  advert of 1000 Tor endpoints held about 4 MB. A node now publishes at
-  most the first 32 entries of each of its own lists, in configured order,
-  with a warning when it cuts one, and warns if its advert is still over
-  8 KiB. The default configuration's advert is far inside both bounds.
-- With Nostr rendezvous enabled, the node checks the event id and
-  signature of every peer advert, and of every inbox relay list it looks
-  up for a traversal, itself, rather than relying on the Nostr client
-  library to have done so. An event that fails is dropped as if no relay
-  had sent it, so a forged newer advert cannot displace a genuine one in a
-  lookup, hold back a stale-advert refresh, or redirect a traversal's
-  offer.
-- With Nostr rendezvous enabled, a peer advert endpoint that names an
-  excluded address in another spelling, or a form no FIPS node publishes,
-  is now refused:
-  - an IPv4-mapped IPv6 address of an excluded range
-    (`[::ffff:10.0.0.1]:2121`);
-  - an IPv4-compatible (`[::10.0.0.1]`) or IPv4-translated
-    (`[::ffff:0:10.0.0.1]`) IPv6 address, and a NAT64 address
-    (`[64:ff9b::10.0.0.1]`) of an excluded IPv4 address;
-  - a host whose last label is a number (`127.1`, `2130706433`,
-    `0x7f000001`, `010.0.0.1`), which the system resolver reads as an IPv4
-    address;
-  - an IPv6 address with a zone index, `%0` included, or without brackets;
-  - a host with white space, brackets that do not hold an IPv6 address,
-    or `%`;
-  - `localhost` or a name under it;
-  - a host that is not ASCII letters, digits, `-` and `_` in labels of up
-    to 63 bytes, 253 in all;
-  - an address in `0.0.0.0/8`, `240.0.0.0/4` or `2001:db8::/32`;
-  - a Tor endpoint that is not a version 3 onion with a port.
-
-  Single-label names are still accepted. An advert left with no usable
-  endpoint is refused, as before. The same rule now trims the node's own
-  advert before it is published; no FIPS release publishes an endpoint in
-  these forms.
-- Under `policy: open`, a UDP or TCP host name in the advert of a node this
-  node is not configured to dial is resolved before it is dialed, and
-  dialed only at a resolved address the advert endpoint rule accepts for an
-  IP address; a name that resolves only to loopback, private, link-local or
-  another refused address is not dialed. This covers the fallback dial
-  after a failed NAT traversal too. A configured peer's addresses and
-  `fipsctl connect` are dialed as given.
-
-#### OpenWrt
-
-- The OpenWrt gateway tutorial no longer says the mesh firewall restricts
-  who reaches a port forward. On OpenWrt a port forward is open to every
-  mesh peer until fw4 rules with `src fips` refuse the others.
-
-#### Native datagram API
-
-- Ephemeral ports start from a random port in the range instead of counting
-  up from 49152, so a peer can no longer tell from two flows' ports how many
-  flows local programs opened in between.
-- One peer's inbound flows are limited to a quarter of
-  `node.native_api.max_flows` (64 at the default). One peer could fill the
-  flow table, after which every native connect failed with EMFILE and every
-  other peer's arrivals were dropped. Arrivals over the share are dropped as
-  `peer flow limit reached` and counted in `drop_peer_share`.
-- One local client of the native API, which is experimental and off by
-  default, can no longer use up the daemon's file descriptors. Listeners
-  now count against `node.native_api.max_flows` with the flows, and a bind
-  or connect past it is refused with EMFILE; an arriving flow is still
-  checked against the flows alone. The setup socket serves at most 64
-  connections at once, a later one waiting in the socket's backlog, and
-  closes a connection that sends no complete command for 30 s. Before, a
-  client could bind listeners and open setup connections without limit,
-  and the node then could not open sockets or files. The native API's and
-  the daemon control socket's accept loops also wait a second after an
-  accept error that is not the connection's own, rather than retrying at
-  once and spinning while out of descriptors.
-
 #### DNS
 
-- The gateway's DNS listener drops queries that arrive on `fips0`, including
-  a local resolver forwarding to the `fips0` address. With
-  `listen: "[::]:53"` and no mesh firewall, any mesh node with a session
-  could fill the virtual-IP pool and probe host-map aliases.
+- The gateway's DNS listener drops queries that arrive on the daemon's TUN
+  (`tun.name`, `fips0` by default), including a local resolver forwarding to
+  the TUN's address. With `listen: "[::]:53"` and no mesh firewall, any
+  mesh node with a session could fill the virtual-IP pool and probe
+  host-map aliases.
 - The daemon's DNS responder now filters mesh queries with an
   application-supplied TUN and on Windows, where it did not know the mesh
   interface. Under a non-loopback `dns.bind_addr`, a query addressed to the
@@ -3424,6 +3657,9 @@ with v0.5.x or earlier peers.
   address can no longer have the responder's reply sent into the mesh. In
   that setup a ULA client reached through a LAN router is no longer
   answered.
+- On a non-loopback `gateway.dns.listen`, the gateway no longer sends the
+  reply to a LAN query with a forged mesh (`fd00::/8`) source into the mesh.
+  LAN clients with ULA addresses are still answered.
 
 #### TUN
 
@@ -3434,16 +3670,6 @@ with v0.5.x or earlier peers.
   On Linux an existing TUN that no process holds is reused, with the
   previous run's mesh address and route removed first; anything else is
   refused with an error naming it, and the node runs without a TUN.
-
-#### Mesh firewall
-
-- The packaged mesh firewall (`fips.nft`) has a `forward` chain that sees
-  fips-gateway's port forwards, which its `input` chain never did. Port
-  forwards stay open to the mesh by default; a forward can be restricted to
-  chosen mesh addresses with rules in `/etc/fips/fips.d/forward/*.nft`,
-  matching its target address and port. A host that kept an edited
-  `fips.nft` on upgrade gets the chain only after merging in the packaged
-  file.
 
 #### Control tools
 
@@ -3470,9 +3696,34 @@ with v0.5.x or earlier peers.
 
 #### Identity and config
 
-- On Unix, `fips` or `fips-gateway` running as root without `--config` no
-  longer reads a config file another account may be able to write; see the
-  entry on root nodes started without `--config` under Changed.
+- On Unix, `fips` or `fips-gateway` running as root without `-c` now logs
+  a warning for each config file it reads from root's user config
+  directory, `~/.fips.yaml` or `./fips.yaml`, naming the file and
+  `--config`. Another account may be able to write those files, and a
+  config there can set anything, the node identity included. The warning
+  is logged at ERROR, so a `node.log_level` set in one of those files
+  cannot hide it. The search itself is unchanged, and starts that pass
+  `-c`, as the packaged services do, see no warning. To start a root node
+  by hand, pass `-c` with the config file to use.
+
+#### OpenWrt
+
+- The OpenWrt gateway tutorial no longer says the mesh firewall restricts
+  who reaches a port forward. On OpenWrt a port forward is open to every
+  mesh peer until fw4 rules with `src fips` refuse the others.
+- An opkg upgrade from this release no longer fails when
+  `/tmp/fips-prerm-upgrade` cannot be written. The package's pre-removal
+  script kept its upgrade marker there, where any local account could occupy
+  the name, and when the write failed the script exited before stopping the
+  services, so opkg refused the upgrade. The marker now lives in `/var/run`,
+  and a failed write no longer ends the script. For the `.apk` package the
+  fix covers upgrades to this release and later, because apk runs the
+  incoming package's pre-upgrade script. An opkg upgrade from 0.5.2 or 0.5.3
+  still runs the old script: if it fails with
+  `prerm script for package "fips" failed`, run
+  `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root
+  and try again. A downgrade from this release to 0.5.3 or earlier
+  re-enables the gateway service.
 
 #### NixOS
 
@@ -3499,29 +3750,161 @@ with v0.5.x or earlier peers.
   longer gives root an empty password, and its ssh server accepts keys
   only. The Nostr relay example images no longer install an ssh server or
   clear root's password.
-- The Nostr relay examples' strfry listens on 127.0.0.1 only, behind the
-  nginx that mesh peers reach on port 80, where before it listened on
-  every interface. Its database is
-  capped at 1 GiB, down from 10 GiB. Both examples' READMEs now say that
-  the relay accepts writes from any mesh peer, with no allowlist or write
-  policy, and that the cap bounds the disk those writes can fill.
-- The Nostr relay examples build from pinned inputs. Every base image is
-  pinned by digest, including the strfry image `Dockerfile.app` uses by
-  default; nak is installed at 0.16.2 and checked against a pinned SHA-256,
-  where the images took whatever release was latest; and the Nym client is
-  checked against the SHA-256 its release publishes. nak is installed for
-  amd64 and arm64 only, so the images no longer build for armhf.
+
+#### Links and transports
+
+- The security reference and the mesh layer design no longer say the peer
+  allowlist is consulted before the handshake. The node rate-limits an
+  inbound msg1, does its Diffie-Hellman operations to learn who sent it and
+  builds msg2 before it applies `peers.allow` and `peers.deny`, still before
+  it registers the link, gives it a session index or sends msg2, so a refused
+  initiator costs the responder's handshake computation, msg2 built but not
+  sent, within the msg1 rate limit.
+  Both now also say that `peers.allow` alone refuses no one: only the listed
+  peers are admitted when `peers.deny` holds `ALL`.
+- A forged msg2 now costs a dialing node one Diffie-Hellman operation
+  instead of two. Anyone who sees the node's msg1 can send msg2s naming its
+  handshake, on a first dial and at each link rekey, and the node reads every
+  one, because dropping the attempt on a refused msg2 would let a forger end
+  the genuine handshake. The wire format and the session keys are unchanged.
+  The number of forged msg2s a node reads during one handshake is still not
+  limited.
+- With Tor cookie authentication, the daemon no longer sends the cookie to
+  the control port. It runs Tor's SAFECOOKIE exchange and sends its own
+  hash only after the port has shown that it holds the cookie. A port that
+  refuses the exchange or answers with the wrong hash fails
+  authentication; there is no fallback to sending the cookie. Before,
+  whatever answered on `control_addr`, Tor or a process standing in for
+  it, received the cookie, as did anyone watching a TCP control
+  connection. An active on-path attacker on a TCP control connection that
+  crosses a network can still relay the exchange and use the session,
+  which the control protocol does not encrypt, so keep the control port on
+  the Unix socket or on loopback.
+- A `control_auth` password containing a CR or LF is refused at start.
+  Before, the line break ended the AUTHENTICATE command and the rest of
+  the password ran as a second control command. A password sent over TCP
+  to an address that is not loopback now draws a warning, at start and
+  whenever the daemon authenticates again, that it crosses the network in
+  clear; the config is still accepted. The error for an unrecognized
+  `control_auth` value no longer quotes it, since it could hold a
+  mistyped password.
+- The Tor control client reads replies as bytes, accepts a reply line of
+  at most 8 KiB and a reply of at most 64 KiB, and gives up on a connect or
+  a reply after 30 s. Before, a reply line with a multi-byte character
+  where the status code or separator belongs panicked the daemon, and a
+  control port that stopped answering blocked node start for good. In
+  `control_port` mode such a port now fails the Tor transport, and the
+  node starts DEGRADED without it, as it already did when authentication
+  was refused. A monitoring connection that fails part-way through a reply
+  is dropped, and the next monitoring round connects and authenticates
+  again.
+- A captured msg1 from a peer's earlier run no longer ends the live peering
+  when it is replayed during a short silence. A handshake from a restarted
+  peer now replaces a peering that is still heard from only once the peer
+  has been silent for `node.link_dead_timeout_secs` (30 s by default), and
+  never less than 15 s. Before, once the peer had been silent for 15 s, as
+  when one or two heartbeats are lost, anyone holding such a msg1 could
+  replay it from any address: the node tore the peering down and moved it
+  to the replayer's address, and the genuine peer was cut off until the two
+  re-peered. A peer that really restarted is now re-peered after the
+  link-dead timeout, about 30 to 40 s by default, instead of about 15 s.
+
+#### Sessions and rekey
+
+- An `MtuExceeded` from a transit node can only lower the path MTU estimate.
+  Reports from anywhere on the mesh could complete or reset a path MTU
+  increase, and spent the evidence an honest decrease needed.
+- A host can keep sending to an established session peer after the peer's
+  key leaves the bounded identity store. Any mesh node could open sessions
+  under fresh keys to push the entry out, after which the TUN answered
+  traffic to that peer with Destination Unreachable while the peer's own
+  traffic still arrived. Registering into a full store also no longer evicts
+  the entry just added.
+
+#### Routing and discovery
+
+- A `FilterAnnounce` whose hash count is not 5 is rejected as non-v1. A peer
+  could announce a nearly full filter with a large hash count, pass the
+  false-positive cap, and have its bits merged into every filter the node
+  sends.
+- Each peer gets its own `FilterAnnounce` sequence, starting from a random
+  offset. A node-wide counter let any direct peer watch the node's announces
+  to its other peers and estimate its uptime.
+- Accepted filters are merged into the outgoing filters once per tick, not on
+  every inbound announce, so one peer can no longer force a full recompute
+  per frame.
+- The 0.5.3 entry saying one peer repeating lookups for a target no longer
+  stops other peers' lookups for it being forwarded is true per link, but the
+  forward limiter never sees a lookup's origin, so it separates origins only
+  where their lookups arrive over different links. Lookups for one target from
+  different origins that arrive over the same link share one limiter entry, at
+  any node, the first transit node included when the neighbor there also
+  relays others' lookups. So one origin's lookup for a target can still stop
+  other origins' lookups for it being forwarded there for the forward
+  interval, and repeating it at the interval keeps them mostly stopped. The
+  lookup design document now says so. Closing this needs an authenticated
+  origin, which changes the wire format.
+- The configuration reference, the open discovery tutorial and the Nostr
+  discovery design now say that, with Nostr enabled and the node below
+  `max_peers`, the node answers a traversal offer from any npub under every
+  `policy`, `configured_only` included, and dials the offerer when the hole
+  punch succeeds. `accept_connections: false` does not stop that link; only
+  the peer ACL does, and the offer is still answered and punched.
+- A node sends a newly accepted peer its first `FilterAnnounce` only after
+  that peer has sent an authenticated frame. A msg1 under a forged UDP
+  source address, replayed or made under a fresh key, made the node send a
+  1 KB filter, and possibly a resend of it, to that address, several times
+  the size of the msg1. A working peer's filter now waits about one round
+  trip.
+- With Nostr rendezvous enabled, inbound traversal offers and answers have
+  a notification channel of their own. Anyone may publish adverts to the
+  advert relays, and a burst of about 2,048 arriving faster than the node
+  read them pushed a queued offer or answer out unread, so its traversal
+  waited out its timeout.
+- With Nostr rendezvous enabled, a traversal offer whose session id or
+  nonce is over 128 bytes is refused with a warning, before it is recorded
+  or answered. An advert whose content is over 8 KiB, or any of whose
+  `endpoints`, `signalRelays` and `stunServers` lists has more than 32
+  entries, is refused whole before it is cached. Before, the seen-sessions
+  memory kept a peer's session id at any length, the answer copied its
+  nonce at any length, and the advert cache kept lists of any length: one
+  advert of 1000 Tor endpoints held about 4 MB. A node now publishes at
+  most the first 32 entries of each of its own lists, in configured order,
+  with a warning when it cuts one, and warns if its advert is still over
+  8 KiB. The default configuration's advert is far inside both bounds.
+- With Nostr rendezvous enabled, a full seen-sessions memory now refuses a
+  new traversal offer instead of forgetting the session ids nearest expiry.
+  A forgotten id could be replayed until its offer stopped being fresh. The
+  default `node.rendezvous.nostr.seen_sessions_max_entries` rises from 2048
+  to 4096, more than the inbound signal rate limit admits in a 300 s replay
+  window, so the refusal is not reached at the defaults. A configured value
+  is kept as it is.
+
+#### Native datagram API
+
+- Ephemeral ports start from a random port in the range instead of counting
+  up from 49152, so a peer can no longer tell from two flows' ports how many
+  flows local programs opened in between.
+- One peer's inbound flows are limited to a quarter of
+  `node.native_api.max_flows` (64 at the default). One peer could fill the
+  flow table, after which every native connect failed with EMFILE and every
+  other peer's arrivals were dropped. Arrivals over the share are dropped as
+  `peer flow limit reached` and counted in `drop_peer_share`.
+- One local client of the native API, which is experimental and off by
+  default, can no longer use up the daemon's file descriptors. Listeners
+  now count against `node.native_api.max_flows` with the flows, and a bind
+  or connect past it is refused with EMFILE; an arriving flow is still
+  checked against the flows alone. The setup socket serves at most 64
+  connections at once, a later one waiting in the socket's backlog, and
+  closes a connection that sends no complete command for 30 s. Before, a
+  client could bind listeners and open setup connections without limit,
+  and the node then could not open sockets or files. The native API's and
+  the daemon control socket's accept loops also wait a second after an
+  accept error that is not the connection's own, rather than retrying at
+  once and spinning while out of descriptors.
 
 #### Dependencies
 
-- The Nostr client moves to `nostr-sdk` 0.45.7 and `nostr` 0.45.10, from 0.44.
-  This clears three advisories against crates only the 0.44 client pulled
-  in: RUSTSEC-2026-0243 (`nostr-relay-pool` is unmaintained; 0.45 folds it
-  into `nostr-sdk`), RUSTSEC-2024-0384 (`instant` is unmaintained) and
-  RUSTSEC-2026-0253 (a use-after-free in `lru` 0.16's `LruCache::pop`). It
-  brings in `heapless` 0.8.0, against which `cargo audit` reports nine
-  unsoundness advisories; its only user, `faster-hex`, uses it only when
-  built without `alloc`, and `nostr` builds it with `alloc`.
 - The lockfile moves `negentropy` to 0.5.3, `rustls-webpki` to 0.103.17,
   `webpki-roots` to 1.0.12, `serde_json` to 1.0.157, `url` to 2.5.9 (with
   `form_urlencoded` 1.2.3) and `ctutils` to 0.4.8, each clear of the

@@ -1,10 +1,10 @@
 # FIPS v0.5.4
 
-**Released**: 2026-12-06 (provisional; the date is set at the release)
+**Released**: 2026-12-16
 
 v0.5.4 is a maintenance release on the v0.5.x line. It closes security gaps in the DNS listeners, the TUN startup, the control tools, Tor control-port authentication, bloom filter exchange, Nostr rendezvous and the native datagram API, and fixes path MTU handling on narrow paths, the gateway, the transports, the spanning tree, and the Linux, OpenWrt, FreeBSD, macOS and Windows packages. It changes three defaults, most visibly the UDP transport's MTU, which rises from 1280 to 1357 so that a default node carries every IPv6 packet up to 1280 bytes. There is no wire format change, so a mixed mesh works and nodes can be upgraded one at a time.
 
-Read "Before you upgrade", below, if you run FIPS on OpenWrt or FreeBSD, run the gateway, run the daemon's `.fips` responder on Windows or with an application-supplied TUN, run `fipsctl` or `fipstop` against a daemon under another account, use Tor's control port, set `tun.name` to the name of an existing interface, have masked `fips-dns.service` on Debian or Ubuntu as the v0.5.3 notes advised, start `fips` or `fips-gateway` as root without `-c`, configure a peer with `auto_reconnect: false`, or set any of `node.bloom.*`, `node.lookup.attempt_timeouts_secs`, `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size`, `node.native_api.max_flows` or `transports.udp.mtu`.
+Read "Before you upgrade", below, if you are upgrading from 0.5.2 or earlier, run FIPS on OpenWrt or FreeBSD, run the gateway, run the daemon's `.fips` responder on Windows or with an application-supplied TUN, run `fipsctl` or `fipstop` against a daemon under another account, use Tor's control port, set `tun.name` to the name of an existing interface, have masked `fips-dns.service` on Debian or Ubuntu as the v0.5.3 notes advised, start `fips` or `fips-gateway` as root without `-c`, configure a peer with `auto_reconnect: false`, or set any of `node.bloom.*`, `node.lookup.attempt_timeouts_secs`, `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size`, `node.native_api.max_flows`, `node.rendezvous.nostr.seen_sessions_max_entries` or `transports.udp.mtu`.
 
 ## At a glance
 
@@ -20,7 +20,8 @@ Read "Before you upgrade", below, if you run FIPS on OpenWrt or FreeBSD, run the
 
 ### Before you upgrade
 
-- **Three defaults changed.** `transports.udp.mtu` goes from 1280 to 1357; `node.lookup.attempt_timeouts_secs` from `[1, 2, 4, 8]` to `[3, 3, 3, 6]`; and `node.rendezvous.nostr.seen_sessions_max_entries` from 2048 to 4096. A value you set yourself is kept. No configuration key was added or removed.
+- **From 0.5.2 or earlier: the v0.5.3 steps still apply.** Read [Before you upgrade in the v0.5.3 notes](https://github.com/jmcorgan/fips/blob/v0.5.3/docs/releases/release-notes-v0.5.3.md#before-you-upgrade) as well. On OpenWrt the upgrade moves `fips0` into its own `fips` zone, which rejects input, so if you manage the router over FIPS, add a `src fips` rule for SSH, and for LuCI if you use it, before upgrading; and it sets the 802.11s mesh's basic rates, so upgrade the routers you reach over the mesh one at a time, farthest first. See [Upgrading from 0.5.2 or earlier: the firewall](https://github.com/jmcorgan/fips/blob/v0.5.4/packaging/openwrt-ipk/README.md#upgrading-from-052-or-earlier-the-firewall) in the package README. On Debian and Ubuntu, dpkg asks whether to keep an edited `/etc/fips/fips.nft`, and an upgrade run without a terminal stops at that prompt unless you pass `--force-confold` or `--force-confnew`.
+- **Three defaults changed.** `transports.udp.mtu` goes from 1280 to 1357; `node.lookup.attempt_timeouts_secs` from `[1, 2, 4, 8]` to `[3, 3, 3, 6]`; and `node.rendezvous.nostr.seen_sessions_max_entries` from 2048 to 4096. A value you set yourself is kept. A `node.lookup.attempt_timeouts_secs` whose entries before the last are not longer than `node.lookup.forward_min_interval_secs`, such as the old default, logs a warning at start. A `seen_sessions_max_entries` set below 4096 can now fill during a flood of traversal offers, and while it is full new offers are refused, where v0.5.3 forgot the oldest session ids. No configuration key was added or removed.
 - **UDP MTU: a node on the default now needs an underlay path that carries 1385-byte IPv4 packets, or 1405-byte IPv6 packets.** On a narrower path, set `transports.udp.mtu` to fit. The node warns at start when its transports cannot carry a 1280-byte IPv6 packet, naming the `mtu` needed. Keep `transports.udp.mtu` at 1,071 or above: below that, bloom filters no longer reach UDP peers. UDP peers should use MTUs within 100 bytes of each other; a v0.5.3 peer at the old default receives the new default's datagrams.
 - **Some settings now run at their bounds, and one stops the node at start.** `node.bloom.max_inbound_fpr` below 0.20, at or above 1.0, or NaN runs as 0.20, so **a config that pins it at `0.10`, as the v0.4.1 notes suggested during a rolling upgrade, or at `0.05`, the default before v0.4.0, now runs at 0.20**. `node.bloom.update_debounce_ms` below 500 runs as 500. An empty `node.lookup.attempt_timeouts_secs` runs as the default, and a list longer than 255 entries runs its first 255. `node.mmp.owd_window_size` and `node.session_mmp.owd_window_size` run between 2 and 4096. Each replacement logs a warning at start. **`node.native_api.max_flows: 0` is now refused at start**; remove it or set it to at least 1 before upgrading.
 - **`fipsctl` and `fipstop` talk only to a control socket served by root, by their own user, or by the `fips` account.** Membership of group `fips` is not enough. A daemon you run under some other account is refused, as is a daemon seen from a user namespace that does not map its uid, such as a rootless container reaching the host's socket through a bind mount; run the client outside the namespace. Run as root, the daemon and both clients always use `/run/fips/control.sock` (or `/var/run/fips/control.sock` on macOS and FreeBSD when `/run/fips` is absent) and never the `$XDG_RUNTIME_DIR` or `/tmp` fallbacks.
@@ -30,7 +31,7 @@ Read "Before you upgrade", below, if you run FIPS on OpenWrt or FreeBSD, run the
 - **Gateway: the DNS listener drops queries that arrive on the daemon's TUN**, including from a local resolver that forwards to the TUN's own address. Point such a resolver at a loopback or LAN address of the listener.
 - **Daemon DNS responder: where the node does not know its mesh interface's index, some queries v0.5.3 answered are now dropped.** That is on Windows, with an application-supplied TUN, or where the TUN's index cannot be read, and only while a TUN is up. On Windows, a query from any `fd00::/8` address other than the node's own mesh address is dropped, so under a non-loopback `dns.bind_addr` LAN clients querying from ULA addresses get no answer; a client querying from another address is still answered. Elsewhere, a query sent to the node's mesh address from any other address is dropped. With an application-supplied TUN that carries no IPv6 address, a ULA client reached through a LAN router also gets no reply (on Linux, only when `dns.bind_addr` is a specific address rather than `::` or `0.0.0.0`).
 - **TUN: an existing interface named `tun.name` is no longer deleted or taken over.** On Linux an existing TUN that no process holds is reused; anything else is refused with an error naming it, and the node runs without a TUN. If your `tun.name` collides with another interface, rename one of them.
-- **OpenWrt: an opkg upgrade from 0.5.2 or 0.5.3 can fail with `prerm script for package "fips" failed`** when `/tmp/fips-prerm-upgrade` cannot be written. If it does, run `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root and try again. The fixed script ships in this release, so later upgrades do not need this.
+- **OpenWrt: an opkg upgrade from 0.5.2 or 0.5.3 can fail with `prerm script for package "fips" failed`, or stop responding at that script,** when `/tmp/fips-prerm-upgrade` cannot be written. If it does, run `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root and try again. The fixed script ships in this release, so later upgrades do not need this.
 - **FreeBSD: after upgrading from 0.5.3, run `service fips restart`**, and `service fips_dns restart` if you use it. From this release on, an upgrade leaves the running daemon on its replaced binary and prints the same instruction.
 - **Debian and Ubuntu with a renamed TUN: if you masked `fips-dns.service` as the v0.5.3 notes advised, unmask it after the upgrade** (`systemctl unmask fips-dns.service`, then `systemctl enable --now fips-dns.service`).
 - **Run as root without `-c`, `fips` and `fips-gateway` warn at ERROR level for each config file they read from root's user config directory, `~/.fips.yaml` or `./fips.yaml`.** The packaged services pass `-c` and see no warning. To start a root node by hand, pass `-c`.
@@ -117,6 +118,7 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 - The DNS resolver answers queries side by side, with up to 64 `.fips` queries waiting on the daemon at once. A new `.fips` name gets its pool address only once its NAT rules and proxy NDP entry are in place, or `SERVFAIL` after 2 s.
 - The gateway warns at start when `proxy_ndp` is off, and when a `gateway.port_forwards[]` target is routed back into the mesh, where its traffic is dropped.
 - A gateway with more than about 2340 distinct mapped mesh addresses now installs all of them in its mesh-source set. Before, the set was cut short or left empty, so the forged-source drop and the local masquerade did not cover the addresses left out. The gateway encodes its nftables rules itself instead of through the `rustables` crate, so building from source on Linux no longer needs `libclang`.
+- The gateway how-to now names the lines a running gateway logs as DNS-driven allocations come and go, `Allocated virtual IP` and `Reclaimed virtual IP`. The `MappingCreated` and `MappingRemoved` lines it named before are never logged.
 - `gateway.conntrack.*` is deprecated; see Deprecated.
 
 ## OpenWrt
@@ -160,7 +162,7 @@ The [security reference](https://github.com/jmcorgan/fips/blob/v0.5.4/docs/refer
 
 ## Compatibility
 
-v0.5.4 is wire-compatible with v0.5.3 for every encoding defined in the files that define FIPS's frames and messages: the seven `src/proto/*/wire.rs` files and their tests, `src/proto/codec.rs`, `src/identity/encoding.rs`, `src/native/client/codec.rs`, `src/noise/`, and the wire-format reference. The diff over them since v0.5.3 changes no encoding: npub decoding is stricter about the text it accepts (any case, only the NIP-19 form), a `FilterAnnounce` with a hash count other than 5 is refused, msg2 is read with one Diffie-Hellman operation fewer and the same keys, two decrypt paths refuse oversized input, and the rest is comments and tests. That diff does not cover encoders and parsers elsewhere, such as the FMP and FSP state machines, transport framing, mDNS records and Nostr event content. Behavioral compatibility with older nodes rests on the mixed-version interop run, which had not been run when this was written.
+v0.5.4 is wire-compatible with v0.5.3 for every encoding defined in the files that define FIPS's frames and messages: the seven `src/proto/*/wire.rs` files and their tests, `src/proto/codec.rs`, `src/identity/encoding.rs`, `src/native/client/codec.rs`, `src/noise/`, and the wire-format reference. The diff over them since v0.5.3 changes no encoding: npub decoding accepts any letter case and refuses text not in the NIP-19 form, a `FilterAnnounce` with a hash count other than 5 is refused, msg2 is read with one Diffie-Hellman operation fewer and the same keys, two decrypt paths refuse oversized input, the replay window ignores a counter older than the window instead of panicking, and the rest is comments, the wire-format reference and tests. That diff does not cover encoders and parsers elsewhere, such as the FMP and FSP state machines, transport framing, mDNS records and Nostr event content. Behavioral compatibility with older nodes rests on the mixed-version interop run described under "What was measured and what was not".
 
 Changes in what a node does with messages from an older peer:
 
@@ -186,7 +188,7 @@ Changes in what a node does with messages from an older peer:
 
 ## Upgrade notes
 
-**OpenWrt.** Copy the package to `/tmp` on the router. On OpenWrt 25 and later run `apk add --allow-untrusted /tmp/fips_<new-version>_<arch>.apk`; on 24.10 and earlier run `opkg install /tmp/fips_<new-version>_<arch>.ipk`, with the file name you downloaded in place of the placeholders. If opkg fails with `prerm script for package "fips" failed`, run `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root and run `opkg install` again. If a gateway you turned off with `stop` and `disable` left its address on the LAN, delete `network.lan.ip6addr` by hand. An opkg downgrade from this release to 0.5.3 or earlier re-enables a gateway you had disabled. An edited `/etc/fips/fips.yaml` is kept. See [Upgrading](https://github.com/jmcorgan/fips/blob/v0.5.4/packaging/openwrt-ipk/README.md#upgrading) in the package README.
+**OpenWrt.** From 0.5.2 or earlier, first add the SSH rule and plan the order of an 802.11s mesh's routers as described under "Before you upgrade". Copy the package to `/tmp` on the router. On OpenWrt 25 and later run `apk add --allow-untrusted /tmp/fips_<new-version>_<arch>.apk`; on 24.10 and earlier run `opkg install /tmp/fips_<new-version>_<arch>.ipk`, with the file name you downloaded in place of the placeholders. If opkg fails with `prerm script for package "fips" failed`, or stops responding at that script, interrupt it, run `rm -rf /tmp/fips-prerm-upgrade && touch /tmp/fips-prerm-upgrade` as root and run `opkg install` again. If a gateway you turned off with `stop` and `disable` left its address on the LAN, delete `network.lan.ip6addr` by hand. An opkg downgrade from this release to 0.5.3 or earlier re-enables a gateway you had disabled. An edited `/etc/fips/fips.yaml` is kept. See [Upgrading](https://github.com/jmcorgan/fips/blob/v0.5.4/packaging/openwrt-ipk/README.md#upgrading) in the package README.
 
 **Debian and Ubuntu.** `apt install ./fips_0.5.4_<arch>.deb`, with `amd64` or `arm64` in place of `<arch>`. The upgrade restarts the services as v0.5.3's did. On a host that renamed the TUN, the upgrade now completes; if you masked `fips-dns.service` for the v0.5.3 upgrade, run `systemctl unmask fips-dns.service` and `systemctl enable --now fips-dns.service` afterwards.
 
@@ -204,11 +206,22 @@ Changes in what a node does with messages from an older peer:
 
 **Gateway.** Remove any `gateway.conntrack` settings. A resolver on the gateway host that forwards `.fips` to the listener through the TUN's address must use a loopback or LAN address instead.
 
-**Rolling upgrade.** No coordination is needed. Upgrade nodes in any order.
+**Rolling upgrade.** No coordination is needed beyond the OpenWrt mesh order for routers still on 0.5.2 or earlier. Otherwise upgrade nodes in any order.
 
 ## Dependencies
 
-**Provisional.** The advisory check runs at the release, and this section will list its result then. What changed since v0.5.3:
+`cargo audit` reports no vulnerability in the release's lockfile. It allows seven advisories, each accepted for this release, and three yanked crates:
+
+- RUSTSEC-2024-0384, `instant` (unmaintained), through `nostr`.
+- RUSTSEC-2026-0243, `nostr-relay-pool` (unmaintained), through `nostr-sdk`.
+- RUSTSEC-2024-0436, `paste` (unmaintained), through `netlink-packet-core` on Linux.
+- RUSTSEC-2024-0449, `unsafe-libyaml` (unmaintained), through `serde_yaml`, the config file parser. Replacing the parser changes how every `fips.yaml` is parsed, so it is left for a later release, as it was for v0.5.3.
+- RUSTSEC-2026-0253, `lru` 0.16.4 (unsound), through `nostr-database` and `nostr-relay-pool`.
+- RUSTSEC-2026-0486, `rustix` 1.1.4 (unsound), through `procfs` and `crossterm`. New to the advisory database since v0.5.3, not to the lockfile.
+- RUSTSEC-2026-0386, `tokio` 1.53.1 (unsound). Not reported at v0.5.3, though the version is the same.
+- `serde`, `serde_core` and `serde_derive` 1.0.229 (yanked). They have no advisory. The version is unchanged since v0.5.3.
+
+What changed since v0.5.3:
 
 - `fips-gateway` no longer uses the `rustables` crate: the gateway encodes the same nftables netlink messages itself. The twelve packages that came in only through it leave the lockfile with it (`rustables`, `rustables-macros`, `ipnetwork`, `proc-macro2-diagnostics`, `yansi`, and the `bindgen` build chain: `bindgen`, `cexpr`, `clang-sys`, `glob`, `prettyplease`, `rustc-hash` and an older `shlex`), so building from source on Linux no longer needs `libclang`.
 - `mdns-sd` moves from 0.20 to 0.22 (0.22.1 in the lockfile), for the macOS fix that keeps LAN mDNS answering after a network change.
@@ -217,14 +230,30 @@ Changes in what a node does with messages from an older peer:
 
 ## What was measured and what was not
 
-**Provisional.** This section is completed at the release from the release's own test runs. Recorded so far:
+**Measured, at the release's source content** (the same source as the tag, with the version string at `0.5.4-dev`):
 
-- The macOS Ethernet throughput figures above were measured on one Wi-Fi link to a Mac.
-- The UDP address-family fix was confirmed on an IPv6-only mobile carrier through Android's 464XLAT (CLAT).
-- The NixOS seed fix was checked by running the module's start script, not on a NixOS system.
-- The new UDP MTU default and the lookup retry default are covered by tests (a three-node chain at the default MTU delivering 1280-byte IPv6 packets end to end; the retry ladder against the shipped forward interval). Neither has been measured on live nodes.
+- The full test run, all 57 of its suites and checks, including the chaos scenarios and the `.deb` install suite on five distributions.
+- GitHub CI and the Linux, macOS, Windows, FreeBSD and OpenWrt package workflows, and the check that the crate would publish: all succeeded. The FreeBSD package workflow succeeded on its second attempt; on the first, one Tor transport unit test timed out waiting for a monitoring snapshot, a failure seen once before and not yet explained.
+- `cargo audit`: no vulnerability, with the seven allowed advisories and three yanked crates listed above.
+- The 100-node discovery test.
+- The mixed-version interop run, two v0.5.4 nodes with a v0.5.3 and a v0.5.2 node in one mesh: one run without impairment, then four runs of about six minutes with 10 ms of delay (5 ms of jitter) and 2% loss and link and session rekeys every 35 seconds, beside four runs of four v0.5.4 nodes under the same conditions. Every run passed. No link was lost and no decryption failure was logged. Summed over the two v0.5.4 nodes, their links to each older node rekeyed at least seven times per run with v0.5.4 as initiator and at least seven times with it as responder, and session rekeys completed in both roles too. The v0.5.2 node resent its stored msg2 for duplicate msg1s, which its peers logged as `No pending outbound handshake for index`; no link was lost to it.
+- The Debian package built through the release's container script, with all four binaries needing glibc 2.34 or older, within the declared floor of 2.35, installed on Debian 12 and 13 and Ubuntu 22.04, 24.04 and 26.04, with the upgrade scenarios (a renamed TUN and a reinstall after removal among them) run on Debian 12 between two builds of the same package.
+- The OpenWrt `.ipk` cross-compiled for aarch64 and x86_64, and its contents and dependencies read back. The `.apk` cannot be built on the build host used here and is built by the release workflow.
+- The release tarball, built twice on one machine: byte-identical.
+- The wire format, by the diff described under Compatibility.
+- The macOS Ethernet throughput figures above, on one Wi-Fi link to a Mac.
+- The UDP address-family fix, on an IPv6-only mobile carrier through Android's 464XLAT (CLAT).
+- The NixOS seed fix, by running the module's start script, not on a NixOS system.
+- The new UDP MTU default and the lookup retry default, by tests: a three-node chain at the default MTU delivering 1280-byte IPv6 packets end to end, and the retry ladder against the shipped forward interval.
 
-**Not measured when this was written:** whether the OpenWrt packages still need `kmod-br-netfilter` was not checked on a router; the dependency ships as in v0.5.3. No mixed-version interop run, field soak or release-artifact test had been run.
+**Not measured when this was written:**
+
+- No published v0.5.4 artifact existed, and the release candidate's packages had not been tested. Upgrades from the published v0.5.3 packages, on Debian, FreeBSD, Windows, OpenWrt or Arch, had not been run.
+- No field soak of the release's source was run. Development builds carrying its changes ran on live nodes during development. Not exercised: an in-place upgrade of a running node in a mixed mesh, an older peer restarting and the time it takes to re-peer, recovery from a key desynchronisation against an older peer, larger or multi-hop meshes under mixed versions, and a mixed-version mesh on real hosts rather than containers: NAT traversal, the TUN and DNS, the gateway, and transports other than UDP. The new UDP MTU default and the lookup retry default have not been measured on live nodes.
+- Whether the OpenWrt packages still need `kmod-br-netfilter` was not checked on a router; the dependency ships as in v0.5.3.
+- LAN mDNS on macOS after a network change, which has no automated test, BLE, which is tested with mock I/O only, and Android, which was not run on hardware.
+- Library test coverage.
+- Reproducibility across machines, which has never been tested.
 
 ## Getting v0.5.4
 
@@ -243,7 +272,7 @@ There is no Android daemon artifact. Android is supported as an embedded crate.
 
 This release's files are published without signatures, as are those of every earlier release. Release files will be signed from the v0.6 series on, v0.6.0's release candidates included, each with a detached OpenPGP signature beside it made with the FIPS release signing key.
 
-The full changelog lives in [`CHANGELOG.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/CHANGELOG.md). The release has 135 commits since v0.5.3 at the time of writing (`git rev-list --count --no-merges v0.5.3..v0.5.4`; provisional, recounted at the release). Issues and discussion at [github.com/jmcorgan/fips](https://github.com/jmcorgan/fips). Security reports have a private channel; see [`SECURITY.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/SECURITY.md).
+The full changelog lives in [`CHANGELOG.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/CHANGELOG.md). The release has 168 commits since v0.5.3 (`git rev-list --count --no-merges v0.5.3..v0.5.4`): 166 made before these notes were finished, one that finishes them, and the change to version 0.5.4. Issues and discussion at [github.com/jmcorgan/fips](https://github.com/jmcorgan/fips). Security reports have a private channel; see [`SECURITY.md`](https://github.com/jmcorgan/fips/blob/v0.5.4/SECURITY.md).
 
 ## Contributors
 
