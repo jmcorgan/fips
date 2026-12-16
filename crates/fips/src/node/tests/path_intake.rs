@@ -55,6 +55,31 @@ fn report(l: &mut Listings, who: NodeAddr, feed: Feed, n: u32, now: u64) -> Vec<
     l.report(who, feed, transport, addr, now)
 }
 
+/// A pair whose link closed is dropped from every feed's listing for the
+/// peer, with no input (the core forgets it with `Gone`), so the next
+/// report of it is a `Candidate` again and not a repeat. Other pairs and
+/// other peers keep their listings.
+/// Mutation: drop the pair from the beacon feed only.
+#[test]
+fn a_dropped_pair_is_a_candidate_when_reported_again() {
+    let mut l = Listings::default();
+    report(&mut l, peer(1), Feed::Beacon, 1, 0);
+    report(&mut l, peer(1), Feed::Heard, 1, 0);
+    report(&mut l, peer(1), Feed::Beacon, 2, 0);
+    report(&mut l, peer(2), Feed::Beacon, 1, 0);
+
+    let (transport, addr) = pair(1);
+    l.drop_pair(&peer(1), transport, &addr);
+
+    assert_eq!(l.listed(&peer(1), Feed::Beacon), [pair(2)]);
+    assert!(l.listed(&peer(1), Feed::Heard).is_empty());
+    assert_eq!(l.listed(&peer(2), Feed::Beacon), [pair(1)]);
+    assert_eq!(
+        report(&mut l, peer(1), Feed::Beacon, 1, 1000),
+        [candidate(1, Source::Discovery)]
+    );
+}
+
 /// A pair a feed already lists gives nothing when reported again: the
 /// core would take it as a repeat. Mutation: every report gives a
 /// `Candidate`.
