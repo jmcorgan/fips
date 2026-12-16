@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-16
+
 ### Added
 
 #### Packaging and Deployment
@@ -705,13 +707,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gateway advertises its pool through a `route6` entry. LAN clients reach
   the pool by the default route odhcpd advertises, with `ra_default` set to
   2, and the gateway adds a kernel route for the pool on the LAN device.
-- The Nostr relay examples now name `FIPS_UDP_MTU=1357` instead of 1280, at
-  which IPv6 packets of 1204 to 1280 bytes have to be split into IPv6
-  fragments. Also corrected: the
-  address in `fips-dns-setup`'s header, the `dns.ttl` advice, the hostname
-  case rule for host aliases, and the FreeBSD README, which said the TUN
-  interface is destroyed when the daemon exits (the daemon takes it down,
-  and the next start reuses it).
+- The Nostr relay examples no longer suggest `FIPS_UDP_MTU=1280`, at which
+  IPv6 packets of 1204 to 1280 bytes have to be split into IPv6 fragments;
+  they now say to keep it at 1357 or more, and still default to 1472. Also
+  corrected: the address in `fips-dns-setup`'s header, the `dns.ttl`
+  advice, the hostname case rule for host aliases, and the FreeBSD README,
+  which said the TUN interface is destroyed when the daemon exits (the
+  daemon takes it down, and the next start reuses it).
 - The native API reference and the guide to writing a client in another
   language now say that pipelining `connect` or `listen` commands on one
   setup connection is not safe on macOS: any reply but the last can lose

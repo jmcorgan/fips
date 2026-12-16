@@ -47,8 +47,8 @@ longer supports them.
 | `kmod-nf-conntrack` | Connection tracking for `fips-gateway` |
 | `ip-full` | The full `ip` tool |
 
-All five are listed as package dependencies (`DEPENDS`) and will be installed
-automatically by `opkg`.
+All five are listed as package dependencies (`DEPENDS`) and are installed
+automatically by `opkg`, or by `apk` for the `.apk` package.
 
 ## Target architectures
 

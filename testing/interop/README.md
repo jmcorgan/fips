@@ -133,8 +133,9 @@ back to the image labels.)
 
 ### Build the images (once per ref set)
 
+From the root of a FIPS checkout:
+
 ```bash
-cd /dpool/src/clabs/nostr/fips
 bash testing/interop/build-images.sh <ref-a> <ref-b> <ref-c>
 ```
 
