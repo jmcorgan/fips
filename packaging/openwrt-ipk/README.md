@@ -61,8 +61,8 @@ SDK (`Makefile`), and without the SDK by `build-ipk.sh`, which is what
 | `ip-full` | Package dependency |
 
 All five are listed as package dependencies (`DEPENDS` in the Makefile,
-`Depends` in the control file `build-ipk.sh` writes) and will be installed
-automatically by `opkg`.
+`Depends` in the control file `build-ipk.sh` writes) and are installed
+automatically by `opkg`, or by `apk` for the `.apk` package.
 
 ## Target architectures
 
