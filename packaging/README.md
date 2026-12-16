@@ -477,9 +477,10 @@ nix flake check           # build + validate the flake
 
 The flake also exposes:
 
-- `overlays.default` — adds `pkgs.fips` to nixpkgs
+- `overlays.default` — optional convenience that adds `pkgs.fips` to nixpkgs
 - `nixosModules.default` — a NixOS module (`packaging/nixos/`) that provides
-  `services.fips.enable` and runs the daemon as a systemd service
+  `services.fips.enable` (with its package defaulted to the flake's build)
+  and runs the daemon as a systemd service
 
 **As a package only** (no service management):
 
@@ -512,8 +513,9 @@ environment.systemPackages = [ fips.packages.${system}.default ];
 ```
 
 See [`packaging/nixos/README.md`](nixos/README.md) for the full option
-reference (`services.fips.enable`, `.package`, `.configFile`,
-`.openFirewall`).
+reference (`services.fips.enable`, `.package`, `.settings`,
+`.configFile`, `.persistentIdentity`, `.identityKeyFile`,
+`.openFirewall`, `.firewall.*`, `.dns.enable`, `.gateway.enable`).
 
 ## Shared Assets
 

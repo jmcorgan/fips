@@ -340,6 +340,39 @@ uci commit network
 The package README's gateway section has the details:
 `packaging/openwrt-ipk/README.md` in the source tree.
 
+## NixOS: state moved from `/var/lib/fips` to `/etc/fips`
+
+The NixOS module now reads `/etc/fips/fips.yaml` and keeps `fips.key` and
+`fips.pub` beside it in `/etc/fips/`, matching the other Linux packages and
+`fipsctl`. Earlier revisions stored `fips.yaml`, `fips.key` and `fips.pub`
+in `/var/lib/fips/`. There is no automatic migration; `fips.service`
+refuses to start if `/var/lib/fips/fips.key` (or `/var/lib/fips/fips.yaml`
+in seed-once mode) is present without its `/etc/fips/` counterpart.
+
+Before or immediately after switching to v0.6.0, copy your state across:
+
+```sh
+sudo systemctl stop fips
+sudo install -m 0600 -o root -g root /var/lib/fips/fips.yaml /etc/fips/fips.yaml
+[ -e /var/lib/fips/fips.key ] &&
+  sudo install -m 0600 -o root -g root /var/lib/fips/fips.key /etc/fips/fips.key
+[ -e /var/lib/fips/fips.pub ] &&
+  sudo install -m 0644 -o root -g root /var/lib/fips/fips.pub /etc/fips/fips.pub
+sudo systemctl start fips
+```
+
+`install` sets the owner and mode as it copies. Earlier revisions wrote
+`fips.yaml` as `0664 root:fips`, writable by the `fips` group, and a copy
+that keeps the old mode would carry that into `/etc/fips`; the service
+also tightens a `fips.yaml` it finds in that state to `0600 root:root` at
+start. The `fips.key` and `fips.pub` lines do nothing on a node that ran
+without `persistent: true`, which has no key to move.
+
+If you switch to declarative `services.fips.settings` at the same time,
+copy `fips.key` and `fips.pub` only (do not copy `fips.yaml`, which is
+managed by `environment.etc`). Remove `/var/lib/fips` once the node is
+running with its original npub.
+
 ## Upgrade the package
 
 With the checks above made, upgrade with your platform's package

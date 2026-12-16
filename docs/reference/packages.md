@@ -63,7 +63,7 @@ file name, `<version>-<release>` is the RPM version that
 | RPM | `fips-mesh-<version>-<release>.<arch>.rpm` | `x86_64`, `aarch64` | `fips-mesh`, because Fedora's `fips` is an unrelated image viewer that owns `/usr/bin/fips`. The package conflicts with it |
 | Linux tarball | `fips-<version>-linux-<arch>.tar.gz` | `x86_64`, `aarch64` | None |
 | Arch (AUR) | No release file: the AUR builds from source | `x86_64` | `fips` (release tags) and `fips-git` (the default branch), which conflict with each other |
-| NixOS | No release file: the flake at the repository root builds from source | `x86_64-linux`, `aarch64-linux` | `fips` (the overlay's `pkgs.fips`) |
+| NixOS | No release file: the flake at the repository root builds from source | `x86_64-linux`, `aarch64-linux` | `fips` (set by `nixosModules.default`, or `pkgs.fips` via `overlays.default`) |
 | FreeBSD | `fips-<version>-freebsd-amd64.pkg` | `amd64` | `fips` |
 | pfSense | `fips-<version>-pfsense-ce2.8-amd64.pkg` for CE 2.8.1, and `fips-<version>-pfsense-ce2.9-plus26-amd64.pkg` for CE 2.9.0 and Plus 26.x on Intel | `amd64` | `fips` |
 | macOS | `fips-<version>-macos-<arch>.pkg` | `arm64`, `x86_64` | Installer package identifier `com.fips.pkg` |
@@ -86,7 +86,7 @@ is published for ARM appliances, and no FreeBSD package for `aarch64`.
 | RPM | `sudo dnf install ./fips-mesh-<version>-<release>.<arch>.rpm` | `sudo dnf remove fips-mesh` | `sudo dnf remove fips-mesh`, then delete `/etc/fips` yourself: RPM has no purge |
 | Linux tarball | `tar -xzf fips-<version>-linux-<arch>.tar.gz`, then `sudo ./fips-<version>-linux-<arch>/install.sh` | `sudo ./fips-<version>-linux-<arch>/uninstall.sh` | `sudo ./fips-<version>-linux-<arch>/uninstall.sh --purge` |
 | Arch (AUR) | `yay -S fips`, or `yay -S fips-git` | `sudo systemctl disable --now fips.service` and each other `fips` unit you enabled, then `sudo pacman -R fips` (or `fips-git`) | As for keeping it, then delete `/etc/fips` |
-| NixOS | `services.fips.enable = true;` with the module from the flake, then `sudo nixos-rebuild switch` | `services.fips.enable = false;`, then `sudo nixos-rebuild switch` | As for keeping it, then delete `/var/lib/fips` and `/etc/fips` |
+| NixOS | `services.fips.enable = true;` with the module from the flake, then `sudo nixos-rebuild switch` | `services.fips.enable = false;`, then `sudo nixos-rebuild switch` | As for keeping it, then delete `/etc/fips` |
 | FreeBSD | `pkg add ./fips-<version>-freebsd-amd64.pkg`, then `sysrc fips_enable=YES fips_dns_enable=YES`, `service fips start` and `service fips_dns start` | `pkg delete fips` | As for keeping it, then delete `/usr/local/etc/fips` |
 | pfSense | `pkg add ./<file>.pkg`, then `/usr/local/etc/rc.d/fips.sh start`, and `/usr/local/libexec/fips/fips-dns-setup` for `.fips` names | `pkg delete fips` | As for keeping it, then delete `/usr/local/etc/fips` |
 | macOS | `sudo installer -pkg fips-<version>-macos-<arch>.pkg -target /` | `sudo packaging/macos/uninstall.sh`, from a copy of the source tree: the package does not install it | As for keeping it, then delete `/usr/local/etc/fips` and `/usr/local/var/log/fips` |
@@ -108,7 +108,7 @@ daemon running; stop it first, as the table shows.
 | RPM | The binaries and units, after stopping and disabling them, `/run/fips`, and any resolver file `fips-dns-setup` wrote, restarting that resolver | `/etc/fips` with `fips.yaml`, `fips.key` and `fips.pub`, which are not package files, and the `fips` group. An edited `hosts` or `fips.nft` is kept as `hosts.rpmsave` or `fips.nft.rpmsave` |
 | Linux tarball | The binaries, units, DNS helpers and tmpfiles entry, after stopping and disabling the units, and any resolver file `fips-dns-setup` wrote, restarting that resolver | `/etc/fips` and the `fips` group. `--purge` deletes both |
 | Arch (AUR) | The package's files, including an unedited `fips.yaml`, `hosts` and `fips.nft` | An edited `fips.yaml`, `hosts` or `fips.nft`, as `<name>.pacsave`; `fips.key` and `fips.pub`; the `fips` group |
-| NixOS | The units and the systemd-resolved settings | `/var/lib/fips` (`fips.yaml`, `fips.key`, `fips.pub`) and `/etc/fips` (`hosts`, `peers.allow`, `peers.deny`, `fips.d/`) |
+| NixOS | The units and the systemd-resolved settings | `/etc/fips` (`fips.yaml`, `fips.key`, `fips.pub`, `hosts`, `peers.allow`, `peers.deny`, `fips.d/`) |
 | FreeBSD | The package's files, after stopping `fips_dns` and `fips` and removing the `fips.` resolver drop-in. `fips.yaml` and `hosts` only while they are still identical to the shipped samples | An edited `fips.yaml` or `hosts`, `fips.key`, `fips.pub`, `/var/log/fips.log` and its rotations, the `fips` group, and the `rc.conf` settings |
 | pfSense | The package's files, after stopping the daemon and taking the `.fips` block out of the DNS Resolver's custom options. `fips.yaml`, `hosts` and `fips.conf` only while they are still identical to the shipped samples | An edited `fips.yaml`, `hosts` or `fips.conf`, `fips.key`, `fips.pub`, `/var/log/fips.log`, the `fips` group, and the log rotation entry under `/var/etc` |
 | macOS | The binaries, the launchd daemon and BLE agent, after stopping them, and `/etc/resolver/fips` | `/usr/local/etc/fips` (`fips.yaml`, `fips.key`, `fips.pub`, `hosts`), `/usr/local/var/log/fips`, the `fips` group, and each user's `~/Library/Logs/fips` |
@@ -133,7 +133,7 @@ file the daemon reads.
 | `.deb`, RPM | `fips`, `fipsctl`, `fipstop`, `fips-gateway` in `/usr/bin` | `/etc/fips/fips.yaml`, seeded from `/usr/share/fips/fips.yaml.example` only when absent; `fips.key`, `fips.pub`, `hosts`, `fips.nft` and `fips.d/` beside it | The journal: `journalctl -u fips` |
 | Linux tarball | The same four in `/usr/local/bin` | `/etc/fips/fips.yaml` and the rest as for the `.deb`. An existing `fips.yaml` or `fips.nft` is kept and the new one written beside it as `fips.yaml.template` or `fips.nft.template` | The journal |
 | Arch (AUR) | The same four in `/usr/bin` | `/etc/fips/fips.yaml`, a package file. An upgrade keeps an edited one and writes a changed packaged one beside it as `fips.yaml.pacnew`; `hosts` and `fips.nft` are handled the same way. `fips.key` and `fips.pub` beside it | The journal |
-| NixOS | The same four, run from the package's Nix store path; the module does not add them to the system path | `/var/lib/fips/fips.yaml`, seeded from `services.fips.configFile` only when absent, with `fips.key` and `fips.pub` beside it. `hosts`, `peers.allow`, `peers.deny` and `fips.d/` are in `/etc/fips` | The journal |
+| NixOS | The same four on the system `PATH` via `environment.systemPackages` | `/etc/fips/fips.yaml`, either rendered declaratively from `services.fips.settings` or seeded from `services.fips.configFile` only when absent, with `fips.key`, `fips.pub`, `hosts`, `peers.allow`, `peers.deny` and `fips.d/` beside it | The journal |
 | FreeBSD | `fips`, `fipsctl`, `fipstop` in `/usr/local/bin` | `/usr/local/etc/fips/fips.yaml`, seeded from `fips.yaml.sample` only when absent; `fips.key`, `fips.pub` and `hosts` beside it. Service settings in `/etc/rc.conf` | `/var/log/fips.log` (`fips_logfile`) |
 | pfSense | As for FreeBSD | As for FreeBSD. Service settings in `/usr/local/etc/fips/fips.conf`, which a firmware upgrade keeps | `/var/log/fips.log` |
 | macOS | `fips`, `fipsctl`, `fipstop` in `/usr/local/bin`, and `fips-ble-agent`, a hard link to `fips` | `/usr/local/etc/fips/fips.yaml`, seeded from `fips.yaml.default` only when absent; `fips.key`, `fips.pub` and `hosts` beside it | `/usr/local/var/log/fips/fips.log`. `fips.stderr.log` beside it holds only what the daemon writes before it opens `fips.log`, chiefly a failure to open it. The BLE agent logs to `~/Library/Logs/fips/ble-agent.log` for each user, and the installer to `/var/log/fips-install.log` |
@@ -156,7 +156,7 @@ FreeBSD and pfSense packages install them in `/usr/local/libexec/fips`.
 | RPM | As for the `.deb` | `fips` and `fips-dns`, on a first install only | None |
 | Linux tarball | As for the `.deb` | `fips` and `fips-dns`, on every run of `install.sh` | None |
 | Arch (AUR) | As for the `.deb` | None; the package prints the `systemctl enable --now` commands | None |
-| NixOS | `fips.service`, and `fips-gateway.service` with `services.fips.gateway.enable` | `fips` | `fips`, when the switch activates the configuration |
+| NixOS | `fips.service`, `fips-gateway.service` with `services.fips.gateway.enable`, and `fips-firewall.service` with `services.fips.firewall.enable` | `fips` | `fips`, when the switch activates the configuration |
 | FreeBSD | `fips` and `fips_dns` rc.d services | None: set `fips_enable` and `fips_dns_enable` with `sysrc` | None |
 | pfSense | `/usr/local/etc/rc.d/fips.sh` | `fips`, through `fips_enable="YES"` in `fips.conf` | None |
 | macOS | launchd daemon `com.fips.daemon`, and launchd agent `com.fips.ble-agent` in each logged-in user's session | Both, at every boot or login | Both |
@@ -199,7 +199,7 @@ requires `fips.service`. Whether it is enabled differs:
 | RPM | Enabled on a first install only. An upgrade keeps your choice |
 | Linux tarball | Enabled by every run of `install.sh`, including an upgrade. Disable it again afterwards if you had turned it off |
 | Arch (AUR) | Never enabled by the package |
-| NixOS | No `fips-dns` service. `services.fips.dns.enable`, on by default, configures systemd-resolved to send `.fips` queries to `[::1]:5354` |
+| NixOS | No `fips-dns` service. `services.fips.dns.enable`, on by default, installs a systemd-resolved drop-in (`/etc/systemd/dns-delegate.d/fips.dns-delegate` on systemd ≥ 258, or `/etc/systemd/resolved.conf.d/fips.conf` on older releases) to send `.fips` queries to `[::1]:5354` without forcing `systemd-resolved` on |
 | FreeBSD | The `fips_dns` rc.d service, off until `fips_dns_enable=YES`. It configures base `local_unbound`, `unbound` or `dnsmasq`, in that order |
 | pfSense | No service. Run `/usr/local/libexec/fips/fips-dns-setup` once, by hand: it adds a block to the DNS Resolver's custom options in `config.xml`. `pkg delete` takes the block out |
 | macOS | No service. The package installs `/etc/resolver/fips`, which sends `.fips` queries to `::1` port 5354 |

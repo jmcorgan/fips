@@ -1335,6 +1335,23 @@ with v0.5.x or earlier peers.
   `2001:2:f1b5::1/64` an older package left on `network.lan` is removed, so
   the same prefix is no longer on two interfaces.
 
+#### NixOS
+
+- The NixOS module now stores `fips.yaml`, `fips.key` and `fips.pub` in
+  `/etc/fips/` instead of `/var/lib/fips/`, matching the Debian, RPM, AUR and
+  tarball layout and `fipsctl`'s default directory. `/etc/fips` and
+  `/etc/fips/fips.d` are now created `0755 root:root` (tightened on upgrade
+  from the earlier `0775 root:fips`), and `fips.yaml` is seeded `0600
+  root:root`. Existing NixOS installs are not migrated automatically; the
+  service refuses to start when `/var/lib/fips/fips.key` or
+  `/var/lib/fips/fips.yaml` is still present without its `/etc/fips/`
+  counterpart. Stop `fips`, copy `fips.yaml`, `fips.key` and `fips.pub` from
+  `/var/lib/fips/` into `/etc/fips/` with `install -m 0600 -o root -g root`
+  (`-m 0644` for `fips.pub`), and start `fips` again (see
+  `docs/how-to/upgrade-a-node-to-v0.6.md`). A `/etc/fips/fips.yaml` left
+  `0664 root:fips` by the earlier seed is tightened to `0600 root:root` at
+  start.
+
 ### Removed
 
 - The `node.rekey.enabled` setting, deprecated in v0.5.3. No setting now

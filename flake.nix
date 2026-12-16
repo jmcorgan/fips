@@ -69,7 +69,8 @@
           # Ship the default config, hosts file, and nftables baseline so
           # the NixOS module can reference them via $out/share/fips/ without
           # needing the source tree. DNS routing is handled declaratively
-          # via services.resolved on NixOS (no setup/teardown scripts needed).
+          # via a systemd-resolved drop-in on NixOS (no setup/teardown
+          # scripts needed).
           postInstall = ''
             install -Dm 0644 ${./packaging/common/fips.yaml} $out/share/fips/fips.yaml
             install -Dm 0644 ${./packaging/common/hosts}     $out/share/fips/hosts
@@ -118,9 +119,18 @@
           fipstop = mkApp "fipstop";
         };
 
-        # `nix flake check` builds the package (and thus validates the flake on
-        # the current system).
-        checks.fips = fips;
+        # `nix flake check` builds the package on every platform and runs the
+        # NixOS VM integration test on Linux.
+        checks = {
+          fips = fips;
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          nixos-module = import ./packaging/nixos/test.nix {
+            inherit pkgs;
+            fipsModule = self.nixosModules.default;
+            fipsPackage = fips;
+          };
+        };
 
         devShells.default = pkgs.mkShell {
           inherit buildInputs;
@@ -139,10 +149,19 @@
       # System-independent outputs — outside eachDefaultSystem.
       # Overlay so consumers get pkgs.fips automatically.
       overlays.default = final: prev: {
-        fips = self.packages.${final.system}.default;
+        fips = self.packages.${final.stdenv.hostPlatform.system}.default;
       };
 
-      # NixOS module — consumers import this and set services.fips.enable = true.
-      nixosModules.default = import ./packaging/nixos;
+      # NixOS module — consumers import this and set services.fips.enable
+      # = true. A thin wrapper around the raw module that injects the
+      # flake's own package as the option default, so consumers need
+      # neither the overlay nor an explicit services.fips.package.
+      # mkDefault keeps an explicit user setting authoritative.
+      nixosModules.default =
+        { lib, pkgs, ... }:
+        {
+          imports = [ ./packaging/nixos ];
+          services.fips.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.fips;
+        };
     };
 }
