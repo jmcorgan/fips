@@ -1,7 +1,7 @@
 # docs/releases
 
-The release notes of each stable release, one file per tag, from v0.2.1 to
-v0.5.3. Each describes its release for the people who run FIPS: what
+The release notes of the stable releases, one file per release, from
+v0.2.1 on. Each describes its release for the people who run FIPS: what
 changed, what to do before and after upgrading, compatibility with older
 nodes, and where to get the release. The section layout has varied between
 releases; most files open with an "At a glance" section, which from v0.5.1
@@ -10,7 +10,8 @@ changed".
 
 `CHANGELOG.md` at the repository root is the complete record of changes;
 these notes are the version written for operators. `RELEASE-NOTES.md` at the
-root carries the newest release's notes, the same text as its file here.
+root carries the notes of the newest release, or of the release being
+prepared, the same text as its file here.
 
 ## How the files are used
 
