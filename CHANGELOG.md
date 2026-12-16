@@ -1214,8 +1214,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   service refuses to start when `/var/lib/fips/fips.key` or
   `/var/lib/fips/fips.yaml` is still present without its `/etc/fips/`
   counterpart. Stop `fips`, copy `fips.yaml`, `fips.key` and `fips.pub` from
-  `/var/lib/fips/` into `/etc/fips/` with `cp -a`, and start `fips` again
-  (see `docs/how-to/upgrade-a-node-to-v0.6.md`).
+  `/var/lib/fips/` into `/etc/fips/` with `install -m 0600 -o root -g root`
+  (`-m 0644` for `fips.pub`), and start `fips` again (see
+  `docs/how-to/upgrade-a-node-to-v0.6.md`). A `/etc/fips/fips.yaml` left
+  `0664 root:fips` by the earlier seed is tightened to `0600 root:root` at
+  start.
 
 ### Removed
 

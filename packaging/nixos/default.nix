@@ -426,6 +426,33 @@ in
             fi
           done
 
+          # Earlier revisions seeded fips.yaml as 0664 root:fips, and a
+          # migration with `cp -a` keeps that, leaving the config writable
+          # by the control-socket group while the root daemon reads it.
+          # Tighten only that exact legacy state, and only on a regular
+          # file: in declarative mode fips.yaml is a store symlink.
+          if [ -f /etc/fips/fips.yaml ] && [ ! -L /etc/fips/fips.yaml ]; then
+            meta=$(stat -c '%U:%G %a' /etc/fips/fips.yaml)
+            if [ "$meta" = "root:fips 664" ]; then
+              chown root:root /etc/fips/fips.yaml
+              chmod 0600 /etc/fips/fips.yaml
+              echo "services.fips: tightened legacy /etc/fips/fips.yaml ($meta -> root:root 600)" >&2
+            fi
+          fi
+
+          # The daemon writes fips.key 0600, with group fips because it runs
+          # with Group=fips, so root:fips 600 is its own state and is left
+          # alone. A root:fips key with any group or other permission bit
+          # was copied in loosely; tighten it the same way.
+          if [ -f /etc/fips/fips.key ] && [ ! -L /etc/fips/fips.key ]; then
+            meta=$(stat -c '%U:%G %a' /etc/fips/fips.key)
+            if [ "''${meta% *}" = "root:fips" ] && [ $(( 0''${meta#* } & 077 )) -ne 0 ]; then
+              chown root:root /etc/fips/fips.key
+              chmod 0600 /etc/fips/fips.key
+              echo "services.fips: tightened legacy /etc/fips/fips.key ($meta -> root:root 600)" >&2
+            fi
+          fi
+
           # Earlier revisions kept fips.yaml and identity keys in
           # /var/lib/fips/. Check for a stranded legacy key in BOTH
           # declarative and seed-once modes so switching to `settings`

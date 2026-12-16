@@ -166,14 +166,23 @@ across:
 
 ```sh
 sudo systemctl stop fips
-sudo cp -a /var/lib/fips/fips.yaml /etc/fips/
-sudo cp -a /var/lib/fips/fips.key /var/lib/fips/fips.pub /etc/fips/ 2>/dev/null || true
+sudo install -m 0600 -o root -g root /var/lib/fips/fips.yaml /etc/fips/fips.yaml
+[ -e /var/lib/fips/fips.key ] &&
+  sudo install -m 0600 -o root -g root /var/lib/fips/fips.key /etc/fips/fips.key
+[ -e /var/lib/fips/fips.pub ] &&
+  sudo install -m 0644 -o root -g root /var/lib/fips/fips.pub /etc/fips/fips.pub
 sudo systemctl start fips
 ```
 
 (`fips.key`/`fips.pub` only exist if the node ran with
-`persistent: true`.) Remove the leftover `/var/lib/fips` once the node
-is healthy.
+`persistent: true`; otherwise those two lines do nothing.) `install`
+sets the owner and mode as it copies: earlier revisions seeded
+`fips.yaml` as `0664 root:fips`, and a copy that keeps the old mode
+would leave the config writable by the `fips` group. `fips.service`
+also tightens a `/etc/fips/fips.yaml` it finds as `root:fips 664`, and a
+`root:fips` `fips.key` with any group or other permission, to
+`0600 root:root` at start, and logs each change. Remove the leftover
+`/var/lib/fips` once the node is healthy.
 
 ### 3. systemd-resolved is presupposed, not forced
 

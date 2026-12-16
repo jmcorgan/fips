@@ -127,6 +127,15 @@ pkgs.testers.runNixOSTest {
     assert seed.succeed("stat -c '%U:%G %a' /etc/fips").strip() == "root:root 750"
     seed.succeed("chmod 0755 /etc/fips")
 
+    # Legacy config tightening: a fips.yaml left `0664 root:fips` by an earlier
+    # seed (and kept by a `cp -a` migration) is tightened and logged.
+    seed.succeed("systemctl stop fips.service")
+    seed.succeed("chown root:fips /etc/fips/fips.yaml && chmod 0664 /etc/fips/fips.yaml")
+    seed.succeed("systemctl start fips.service")
+    seed.wait_until_succeeds("fipsctl show status")
+    assert seed.succeed("stat -c '%U:%G %a' /etc/fips/fips.yaml").strip() == "root:root 600"
+    seed.succeed("journalctl -u fips.service | grep -qF 'tightened legacy /etc/fips/fips.yaml (root:fips 664 -> root:root 600)'")
+
     # Legacy /var/lib/fips/fips.key guard refuses to start when no /etc/fips/fips.key exists.
     seed.succeed("systemctl stop fips.service")
     seed.succeed("mkdir -p /var/lib/fips && fipsctl keygen --dir /var/lib/fips")
