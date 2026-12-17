@@ -68,7 +68,7 @@ that the rest of the transcription stands.
 | `node/lifecycle/mod.rs`, `active_peer_link_is_live`, its capable clause | `:3448` | `feeds::dials` |
 | `node/handlers/mmp.rs`, `check_link_heartbeats` | `:517` | the timer in `wake`, `party::deadline` |
 | `node/handlers/timeout.rs`, a reaped leg's connection | `:146` | `reap` |
-| `crates/fips-core/src/proto/rekey/mod.rs`, `impl From<Carry> for SetupFacts` | | `Machines::moved` |
+| `core/src/proto/rekey/mod.rs`, `impl From<Carry> for SetupFacts` | `:430` | `Machines::moved` |
 
 Read at `750b58b3` and not modelled, each because the world has no way to
 reach it: the operator's pin and its `Unpin` at a swap or a restart
