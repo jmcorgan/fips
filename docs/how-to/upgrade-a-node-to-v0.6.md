@@ -340,6 +340,27 @@ uci commit network
 The package README's gateway section has the details:
 `packaging/openwrt-ipk/README.md` in the source tree.
 
+### File owners from an earlier `.ipk`
+
+Earlier `.ipk` packages recorded their files as owned by the account
+that built them, uid 1001 for the released packages, and opkg applied
+that owner to every file and directory in the package, including
+`/etc`, `/etc/init.d`, `/usr`, `/usr/bin` and `/lib`. No account on a
+stock OpenWrt install has uid 1001, but one later given it could take
+root. Installing or upgrading to v0.6.0 sets back to root every one of
+them that v0.6.0 also installs. It leaves alone the directories that
+only an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
+(v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) keep
+uid 1001. Everything on a router from which the package was removed,
+and not reinstalled, keeps it too. After installing v0.6.0, list what
+is left with:
+
+```sh
+find / -xdev -user 1001
+```
+
+and give each back to root with `chown root:root`.
+
 ## NixOS: state moved from `/var/lib/fips` to `/etc/fips`
 
 The NixOS module now reads `/etc/fips/fips.yaml` and keeps `fips.key` and

@@ -2715,6 +2715,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer reads a config file another account may be able to write; see the
   entry on root nodes started without `--config` under Changed.
 
+#### Packaging
+
+- The OpenWrt `.ipk` now records every file and directory it installs as
+  owned by root. Before, each carried the user and group of the account
+  that built the package, uid 1001 for the released packages, and opkg
+  applies an archive's owners when it extracts, to directories that already
+  exist as well. In an OpenWrt 24.10 container, installing the v0.5.4 `.ipk`
+  left `/etc`, `/etc/init.d`, `/usr`, `/usr/bin` and `/lib`, and every file
+  the package installs, owned by uid 1001, which no account holds on a
+  stock install; an account later given that uid could have taken root.
+  Installing or upgrading to a root-owned package set all of them back to
+  root in the same test. An upgrade leaves alone the directories that only
+  an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
+  (v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) stayed
+  owned by uid 1001 after an upgrade from v0.5.1. Everything on a router
+  from which an earlier `.ipk` was removed, and not reinstalled, keeps
+  that owner too. `find / -xdev -user 1001` lists what is left, and
+  `chown root:root` corrects each. The `.apk` was not affected.
+
 #### Examples
 
 - The Nostr relay examples' strfry listens on 127.0.0.1 only, behind the

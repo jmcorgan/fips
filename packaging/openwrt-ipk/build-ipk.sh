@@ -260,21 +260,25 @@ echo "2.0" > "$IPK_WORK/debian-binary"
 # Detect a tar that supports --format=gnu.
 # On macOS, Homebrew's GNU tar is installed as 'gtar'; the system tar is BSD.
 # Our filenames are short so BSD tar (ustar) works too, but gnu is preferred
-# to match ipkg-build exactly and to embed numeric UID/GID.
+# to match ipkg-build exactly and to embed numeric UID/GID. Every member is
+# recorded as owned by root (0:0), whoever runs the build: opkg applies an
+# archive's owners when it extracts, to directories that already exist such
+# as /etc and /usr/bin as well, so the build account's uid would otherwise
+# own them on the router.
 # COPYFILE_DISABLE=1 suppresses macOS resource-fork (._*) files; no-op on Linux.
 if command -v gtar &>/dev/null; then
     # Homebrew GNU tar on macOS
     TAR_CMD="gtar"
-    TAR_EXTRA_FLAGS="--format=gnu --numeric-owner"
+    TAR_EXTRA_FLAGS="--format=gnu --numeric-owner --owner=0 --group=0"
 elif tar --version 2>/dev/null | grep -q 'GNU tar'; then
     # System tar is GNU tar (Linux)
     TAR_CMD="tar"
-    TAR_EXTRA_FLAGS="--format=gnu --numeric-owner"
+    TAR_EXTRA_FLAGS="--format=gnu --numeric-owner --owner=0 --group=0"
 else
     # macOS BSD tar (libarchive). Its default format is PAX (typeflag 0x78),
     # which OpenWrt's busybox tar cannot handle. Force ustar explicitly.
     TAR_CMD="tar"
-    TAR_EXTRA_FLAGS="--format=ustar"
+    TAR_EXTRA_FLAGS="--format=ustar --uid 0 --gid 0 --uname root --gname root"
 fi
 
 ipk_tar() {

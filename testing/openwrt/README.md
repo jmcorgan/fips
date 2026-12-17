@@ -50,7 +50,8 @@ worst exit code is returned.
   `apk mkpkg` was asked to package, and the real
   `packaging/openwrt-ipk/build-ipk.sh`, which needs only tar. It checks which
   lifecycle scripts the `.apk` registers and how its upgrade pair wraps the
-  shared bodies, the `.ipk` control version, which firewall files both
+  shared bodies, the `.ipk` control version, that every member of the `.ipk`
+  and its two inner archives is owned by root, which firewall files both
   packages carry, and that the SDK feed Makefile ships the same scripts and
   files. It needs no docker. Each run uses a unique package version and
   removes only what it wrote to `dist/`. Whether the real `apk mkpkg`
