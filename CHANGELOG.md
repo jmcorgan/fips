@@ -2527,6 +2527,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `non_v1` saw only a non-v1 hash count. The `invalid` counter stays and is
   always 0: no announce can reach the check it counted.
 
+#### Examples
+
+- The k8s sidecar and Nostr relay examples use a `fips.yaml` mounted at
+  `/etc/fips/fips.yaml` as it is. Before, their startup scripts always wrote
+  that file, so the custom-config recipe both READMEs give made the
+  container exit on a read-only mount and replaced the mounted file on a
+  writable one.
+
 #### Documentation
 
 - The `dns.bind_addr` entry of the configuration reference now says where a

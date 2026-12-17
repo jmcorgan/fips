@@ -151,6 +151,10 @@ TCP_YAML="$(build_tcp_yaml)"
 # only; the umask is set in a subshell so it reaches nothing started later.
 ( umask 077 && printf '%s\n' "$FIPS_NSEC" > /etc/fips/fips.key )
 
+# A fips.yaml mounted at this path is used as it is, never overwritten.
+if [ -e /etc/fips/fips.yaml ]; then
+    echo "[fips-sidecar] Using the mounted /etc/fips/fips.yaml"
+else
 cat > /etc/fips/fips.yaml <<EOF
 node:
   identity:
@@ -176,8 +180,8 @@ ${TCP_YAML}
 peers:
 ${PEERS_YAML}
 EOF
-
 echo "[fips-sidecar] Generated /etc/fips/fips.yaml"
+fi
 
 # ---------------------------------------------------------------------------
 # Rewrite /etc/resolv.conf to route .fips DNS through dnsmasq

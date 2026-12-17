@@ -29,6 +29,10 @@ fi
 # only; the umask is set in a subshell so it reaches nothing started later.
 ( umask 077 && printf '%s\n' "$FIPS_NSEC" > /etc/fips/fips.key )
 
+# A fips.yaml mounted at this path is used as it is, never overwritten.
+if [ -e /etc/fips/fips.yaml ]; then
+    echo "Using the mounted /etc/fips/fips.yaml"
+else
 cat > /etc/fips/fips.yaml <<EOF
 node:
   identity:
@@ -57,8 +61,8 @@ transports:
 peers:
 ${PEERS_SECTION:-  []}
 EOF
-
 echo "Generated /etc/fips/fips.yaml"
+fi
 
 # --- Apply iptables rules for strict network isolation ---
 #

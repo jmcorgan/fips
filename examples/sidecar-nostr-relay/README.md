@@ -291,7 +291,8 @@ deploy:
 ```
 
 **Multiple peers**: The entrypoint supports a single peer via environment
-variables. For multiple peers, mount a custom `fips.yaml` directly. Set
+variables. For multiple peers, mount a custom `fips.yaml` directly; the
+entrypoint then uses it as it is rather than generating one. Set
 `node.identity.persistent: true` in it: the entrypoint still writes
 `FIPS_NSEC` to `/etc/fips/fips.key`, and the daemon reads the key from there
 only when the config is persistent.
