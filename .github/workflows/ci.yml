@@ -360,6 +360,13 @@ jobs:
       # workspace build.
       - name: Check each workspace member builds on its own
         run: testing/check-members.sh
+      # The release profile turns debug assertions off, so code reached only
+      # from a debug-assertions or test build is dead there and warns, which
+      # the dev-profile lints above cannot see. Every package is a release
+      # build of fips-mesh. Mirrored in testing/ci-local.sh;
+      # check-ci-parity.sh holds each such step to its counterpart.
+      - name: Clippy the release build
+        run: cargo clippy --release -p fips-mesh --lib --bins -- -D warnings
       - name: Build with the tick-body profiler enabled
         run: cargo build --workspace --features profiling
 

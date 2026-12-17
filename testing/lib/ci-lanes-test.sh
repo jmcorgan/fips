@@ -567,6 +567,7 @@ case "$*" in
     "clippy -p fips-core --all-targets --features slow-tests -- -D warnings") exec "$STUB_CI/step" core-fence-slow core-fence ;;
     "doc -p fips-core --no-deps") exec "$STUB_CI/step" core-doc - ;;
     "build --workspace --features profiling") exec "$STUB_CI/step" build-profiling - ;;
+    "clippy --release -p fips-mesh --lib --bins -- -D warnings") exec "$STUB_CI/step" release-lint - ;;
 esac
 echo "stand-in cargo: not a build stage command: $*"
 exit 99
@@ -892,7 +893,7 @@ done
 
 # ── (r) ci-local.sh's build stage over the stand-ins ───────────────────────
 
-R_ALL="nft-syntax clippy clippy-default-features nostr-ban core-fence-lib core-fence core-fence-slow core-doc member-check build-profiling"
+R_ALL="nft-syntax clippy clippy-default-features nostr-ban core-fence-lib core-fence core-fence-slow core-doc member-check release-lint build-profiling"
 # partner_of <step>: the step run beside it.
 partner_of() {
     case "$1" in
