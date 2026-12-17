@@ -120,8 +120,9 @@ it holds the node to. In outline:
   redials).
 - **Link rekey:** `rekey_answer.rs`, `rekey_attempt_ceiling.rs`,
   `rekey_clock.rs`, `rekey_cutover_ceiling.rs`, `rekey_cutover_index.rs`,
-  `rekey_parity.rs`, `rekey_leg.rs` (the inbound
-  legs, and a rekey's hand-over from a leg to the peer's machine) and
+  `rekey_parity.rs`, `rekey_leg.rs` (the inbound legs, a rekey's
+  hand-over from a leg to the peer's machine, and the tie-break line logged
+  for every peer rekey it releases) and
   `link_session_diag.rs`.
 - **Receive path and liveness:** `decrypt_failure.rs`,
   `decrypt_forged.rs`, `decrypt_replay.rs`, `short_plaintext.rs`,

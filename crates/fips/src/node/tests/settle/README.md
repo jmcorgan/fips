@@ -58,7 +58,8 @@ named for off. The other files run off, which is what they test.
   handshake timers against forward and backward steps, an inbound leg
   holding its msg2 reaped at its timeout, the shown start and idle times of
   a pending handshake left on the wall clock, the restart gate on the peer
-  clock and what a real frame refreshes, and the TreeAnnounce rate limit
+  clock and what a real frame refreshes, the promotion time `show_peers`
+  reports left on the wall clock, and the TreeAnnounce rate limit
   against a backward step and at the monotonic clock's first instants. They
   step the wall clock with the thread-local
   `crate::time::step_wall` and advance the monotonic one with

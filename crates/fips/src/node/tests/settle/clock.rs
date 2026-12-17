@@ -8,7 +8,8 @@
 //! peering's quiet time on the peer clock, so a forward wall step does not let
 //! a restart replace a peering heard just now, a quiet peering is replaced
 //! whatever the wall clock read when it was last touched, and a real frame
-//! refreshes the instant the gate measures from. The tests step the wall clock
+//! refreshes the instant the gate measures from; the promotion time shown for
+//! a peer stays on the wall clock. The tests step the wall clock
 //! with the thread-local test hook `crate::time::step_wall` and advance the
 //! monotonic one with `crate::time::advance`, so they are safe beside other
 //! tests.
@@ -398,5 +399,30 @@ async fn a_frame_after_a_quiet_spell_keeps_the_peering_from_being_replaced_by_a_
     assert_eq!(
         after, before,
         "defect: a restart replaced a peering heard just now after a quiet spell"
+    );
+}
+
+/// The promotion time `show_peers` reports is a wall-clock reading: a peer
+/// promoted after a forward step of the wall clock is shown at the stepped
+/// wall clock, an hour away from the host's own.
+#[tokio::test]
+async fn a_shown_authenticated_at_follows_a_wall_step() {
+    step_wall(3_600_000);
+    let mut nodes = linked_pair(Config::new(), Config::new()).await;
+    let wall = crate::time::wall_ms();
+    let npub = nodes[0].node.npub();
+    let shown = crate::control::queries::show_peers(&nodes[1].node)["peers"]
+        .as_array()
+        .and_then(|peers| {
+            peers
+                .iter()
+                .find(|p| p["npub"].as_str() == Some(npub.as_str()))
+                .and_then(|p| p["authenticated_at_ms"].as_u64())
+        });
+    cleanup_nodes(&mut nodes).await;
+    let shown = shown.expect("precondition: node 1 shows node 0 with a promotion time");
+    assert!(
+        wall.abs_diff(shown) < 60_000,
+        "defect: the shown promotion time {shown} is not the stepped wall clock {wall}"
     );
 }

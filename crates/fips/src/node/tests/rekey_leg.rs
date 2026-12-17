@@ -9,7 +9,8 @@
 //! previous, is handed to that machine, lease and all; every other exit of a
 //! leg releases the lease. These tests drive the legs over loopback, most of
 //! them with a hand-run initiator whose msg3 the test writes, and check the
-//! node's allocator against the leases held after every exit.
+//! node's allocator against the leases held after every exit, and that a
+//! peer's rekey released by this node's tie-break win is logged every time.
 
 use super::link_index_audit::audit;
 use super::link_setup_diag::session_tag;
@@ -25,6 +26,7 @@ use crate::proto::fmp::wire::{
     CommonPrefix, Msg2Header, NegotiationPayload, PHASE_MSG1, PHASE_MSG2, PHASE_MSG3, TLV_REKEY_OF,
     build_msg1, build_msg3,
 };
+use crate::testutil::capture_logs_scoped;
 
 /// Rekey interval for the pairs below.
 const REKEY_AFTER_SECS: u64 = 60;
@@ -1102,4 +1104,66 @@ async fn a_rekey_crossing_a_lost_final_after_the_delayed_cutover_converges_on_on
         }
         cleanup_nodes(&mut nodes).await;
     }
+}
+
+/// The line a node logs when it wins a dual rekey initiation's tie-break.
+const DUAL_WON: &str =
+    "Dual rekey initiation: we win (smaller addr), keeping ours and releasing the peer's";
+
+/// The notice that replaces the first suppressed repeated handshake line.
+const NOTICE: &str = "Suppressing repeated handshake lines for this peer";
+
+/// The smaller node holds its own completed rekey when six of the larger
+/// node's rekeys complete at it: the tie-break releases each, and each logs
+/// the tie-break line, past the three lines a repeated handshake outcome
+/// gets before it is suppressed. The rekey integration test
+/// (`testing/static/scripts/rekey-test.sh`) counts that line to detect a
+/// dual-initiation loop, so it is never suppressed.
+#[tokio::test]
+async fn every_rekey_msg3_released_by_winning_a_dual_rekey_initiation_is_logged() {
+    let mut nodes = linked_pair(
+        rekey_config(REKEY_AFTER_SECS),
+        rekey_config(REKEY_AFTER_SECS),
+    )
+    .await;
+    let (l, s) = order(&nodes, false);
+    let l_id = nodes[l].node.identity().clone();
+    let l_epoch = nodes[l].node.startup_epoch();
+    let l_addr = *nodes[l].node.node_addr();
+    age_link(&mut nodes, s, l, trigger_age());
+    nodes[s].node.poll_link_rekeys().await;
+    // The larger node's leg answers the smaller's msg1, and the smaller
+    // completes its own rekey on the msg2.
+    deliver(&mut nodes[l]).await;
+    deliver(&mut nodes[s]).await;
+    assert!(
+        nodes[s]
+            .node
+            .get_peer(&l_addr)
+            .unwrap()
+            .pending_new_session()
+            .is_some(),
+        "precondition: the smaller node holds its own rekey's pending session"
+    );
+    let rekey_of = declared(&nodes, l, s);
+
+    let (logs, guard) = capture_logs_scoped();
+    for i in 0..6 {
+        let dial = HandDial::open(&mut nodes, l, s, &l_id, l_epoch, 0x1E00_0001 + i).await;
+        dial.finish(&mut nodes, l, s, &payload(Some(rekey_of)))
+            .await;
+    }
+    drop(guard);
+    cleanup_nodes(&mut nodes).await;
+    assert_eq!(
+        logs.lines_with(DUAL_WON).len(),
+        6,
+        "defect: a released rekey completion was not logged: {:#?}",
+        logs.lines()
+    );
+    assert!(
+        logs.line(NOTICE).is_none(),
+        "defect: the tie-break line was suppressed: {:#?}",
+        logs.lines()
+    );
 }

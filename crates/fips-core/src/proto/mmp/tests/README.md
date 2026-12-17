@@ -25,3 +25,8 @@ Unit tests for the metrics protocol, declared from `mmp/mod.rs` as
 - `etx_trend.rs`: the smoothed ETX moves once per accepted receiver report,
   not again when the reverse delivery ratio is refreshed after it, and not
   on a stale report.
+- `rekey_reset.rs`: what a rekey reset leaves in a link's and a session's
+  MMP state, compared with a fresh state of the same form by what the
+  receiver reports and how the metrics judge the new session's reports; and
+  what the reset keeps. The jitter grace the reset sets is tested in
+  `state.rs`.

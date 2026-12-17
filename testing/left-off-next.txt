@@ -781,21 +781,10 @@ test          replaced   a_startup_epoch_changed_through_replace_context_reaches
 # minimum msg2 and msg3) rather than master's two exact IK sizes from the FMP wire module.
 test          next-rule  stream_reader_constants_are_sourced_from_the_fmp_wire_module  crates/fips/src/transport/framing.rs
 
-# Not classed: next has the site (reset_for_rekey on the link and session MMP state, the
-# metrics and the receiver), and whether its reset leaves them as a fresh state does is not
-# established. Master's file builds on the spin bit, so it does not build on next as it is.
-test          open       a_link_rekey_reset_leaves_the_metrics_judging_the_new_sessions_reports_as_fresh_metrics_do  crates/fips-core/src/proto/mmp/tests/rekey_reset.rs
-test          open       a_link_rekey_reset_leaves_the_receiver_reporting_the_new_session_as_a_fresh_receiver_does  crates/fips-core/src/proto/mmp/tests/rekey_reset.rs
-test          open       a_session_rekey_reset_leaves_the_metrics_judging_the_new_sessions_reports_as_fresh_metrics_do  crates/fips-core/src/proto/mmp/tests/rekey_reset.rs
-test          open       a_session_rekey_reset_leaves_the_receiver_reporting_the_new_session_as_a_fresh_receiver_does  crates/fips-core/src/proto/mmp/tests/rekey_reset.rs
-
-# Not classed: the site and its rule are on next, next holds no test of its own there, and
-# master's test does not run on next as it is, since it drives a promotion at the msg1 or a
-# driver next lacks. Each wants a test written for next, or a ruling that it needs none.
-# The dual rekey tie-break's line, logged at next's rekey msg3, is never suppressed.
-test          open       every_msg1_dropped_by_winning_a_dual_rekey_initiation_is_logged  crates/fips/src/node/tests/handshake_lines.rs
-# show_peers reports the promotion time as a wall-clock reading.
-test          open       a_shown_authenticated_at_follows_a_wall_step  crates/fips/src/node/tests/settle/clock.rs
+# The dual rekey tie-break's line, never suppressed since the rekey integration test counts it.
+# Master's winner logs it for each peer msg1 it drops; next's tie-break runs at the peer's msg3,
+# so next's test completes six peer rekeys at a node holding its own and counts six lines.
+test          replaced   every_msg1_dropped_by_winning_a_dual_rekey_initiation_is_logged  crates/fips/src/node/tests/handshake_lines.rs  every_rekey_msg3_released_by_winning_a_dual_rekey_initiation_is_logged
 
 # Switches of master's msg1 handling: the restart gates a link machine asks for. Its site is
 # not on next.
