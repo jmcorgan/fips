@@ -548,7 +548,8 @@ stability, with no depth or cost term. In September 2024 it added a latency
 cost, scoring a candidate by its distance to the root times the peer's
 latency. FIPS differs in the cost it uses: MMP's ETX and SRTT, added to depth.
 
-**Algorithm** (`TreeState::evaluate_parent()` in `tree/state.rs`):
+**Algorithm** (`TreeState::evaluate_parent()` in `fips-core`'s
+`proto/stp/state.rs`):
 
 1. **Find the smallest reachable root.** The function examines all peers that
    have advertised coordinates and identifies the numerically smallest root

@@ -326,9 +326,9 @@ Stop both daemons with Ctrl-C, then:
 rm -rf ~/napi-lab
 ```
 
-The identities were only ever in those config files, so removing the directory
-removes them. Nothing was written outside it and nothing was published to any
-relay.
+The identities were only ever in the `fips.key` files in that directory, so
+removing it removes them. Nothing was written outside it and nothing was
+published to any relay.
 
 ## Where to go next
 

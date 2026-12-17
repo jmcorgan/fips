@@ -66,7 +66,8 @@ fi
 
 # --- Apply iptables rules for strict network isolation ---
 #
-# Goal: only FIPS UDP transport (port 2121) may use eth0.
+# Goal: only FIPS transport traffic (UDP 2121, outbound TCP 443 to any
+# host, and the local TCP listener) may use eth0.
 # All other eth0 traffic is dropped. fips0 and loopback are unrestricted.
 # This ensures the app container (sharing this network namespace) can only
 # communicate over the FIPS mesh.

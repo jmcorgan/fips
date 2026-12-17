@@ -137,7 +137,8 @@ USB-Ethernet dongle, plug it in first so the kernel names it.
 ip link show
 ```
 
-Pick out the interface name. Common forms:
+Pick out the interface name; the commands below write it as
+`<interface>`. Common forms:
 
 - `enp3s0`, `eno1` — built-in NICs under predictable naming.
 - `eth0` — older or container-style naming.

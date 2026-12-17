@@ -156,11 +156,11 @@ without `std`. It needs those two Rust targets, `clang` and `llvm-ar`; the
 script names what is missing, and `crates/fips-core/README.md` has the
 details. GitHub CI runs it on every push;
 the full local CI run includes it only when asked for, with
-`testing/ci-local.sh --baremetal` or `FIPS_CI_BAREMETAL=1`, and a
-missing prerequisite then fails the run. A landing or merge-up on a
-trunk path runs it explicitly. The Nix dev shell does not provide the
-targets or `llvm-ar`, so under `nix develop` the script stops at that
-check.
+`testing/ci-local.sh --baremetal`, `FIPS_CI_BAREMETAL=1` or any
+`--tier`, and a missing prerequisite then fails the run. A landing or
+merge-up on a trunk path runs it explicitly. The Nix dev shell does not
+provide the targets or `llvm-ar`, so under `nix develop` the script
+stops at that check.
 
 `fmt` and `clippy -D warnings` are CI gates — PRs with formatting
 drift or new clippy warnings will fail CI and be sent back.

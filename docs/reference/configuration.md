@@ -1650,6 +1650,10 @@ node:
   heartbeat_interval_secs: 10
   link_dead_timeout_secs: 30
   # drain_timeout_secs: 2            # bounded Draining phase; absent = 2s
+  log_level: "info"                  # trace, debug, info, warn or error
+  # log_file: "/var/log/fips/fips.log"  # unset = log to stdout
+  # log_max_size_mb: 10              # roll an owned log file at this size
+  # log_max_files: 4                 # rolled files kept, 1 to 100
   limits:
     max_connections: 256
     max_peers: 128

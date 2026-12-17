@@ -156,9 +156,9 @@ fi
 # %%{_docdir}/fips/fips-security.md.
 #
 # On first install only, which is narrower than the Debian postinst: that one
-# enables on every configure, so it re-enables a unit an operator has disabled.
-# Here a later `systemctl disable fips` survives an upgrade, which is the
-# behaviour an operator who disabled it would expect.
+# enables fips.service on every configure, so it re-enables a daemon an
+# operator has disabled. Here a later `systemctl disable fips` survives an
+# upgrade, which is the behaviour an operator who disabled it would expect.
 #
 # Enabled, not started. The Debian postinst starts units only under
 # `[ -n "$2" ]`, which holds on an upgrade and never on a fresh install, so a
@@ -178,7 +178,7 @@ if [ $1 -eq 1 ] && [ -d /run/systemd/system ]; then
 fi
 
 # On upgrade, reapply the firewall ruleset in place, before the daemon is
-# restarted by %%systemd_postun_with_restart below -- %%post of the new package
+# restarted by the try-restart in %%postun below -- %%post of the new package
 # runs ahead of %%postun of the old one, which is the ordering the Debian
 # postinst has. "try" leaves an inactive unit alone, so this never opts a host
 # in, and it must be a reload rather than a restart: that unit's ExecStop

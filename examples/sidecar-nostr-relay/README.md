@@ -182,7 +182,7 @@ docker exec sidecar-nostr-relay-app-1 ping6 -c3 npub1xxxx.fips
 
 # Fetch a web page from some other mesh node over FIPS
 # (:8000 is a stand-in for that node's own service; this relay serves :80):
-docker exec sidecar-nostr-relay-app-1 curl -6 "http://npub1xxxx.fips:8000/"
+docker exec sidecar-nostr-relay-app-1 wget -qO- "http://npub1xxxx.fips:8000/"
 
 # Docker bridge is blocked — this should fail:
 docker exec sidecar-nostr-relay-app-1 ping -c1 -W2 172.20.1.1

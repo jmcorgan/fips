@@ -110,7 +110,7 @@ User=fips
 Group=fips
 AmbientCapabilities=CAP_NET_ADMIN
 NoNewPrivileges=no
-ExecStartPre=/sbin/setcap cap_net_admin+ep /usr/bin/fips
+ExecStartPre=+/sbin/setcap cap_net_admin+ep /usr/bin/fips
 ```
 
 `User=` / `Group=` set the service identity.
@@ -120,7 +120,9 @@ Step 2 actually carries into the daemon's process tree.
 to work — systemd defaults this to `yes` for hardened units,
 which would block the `setcap` from taking effect.
 `ExecStartPre=` re-applies the capability before each start,
-which makes the package-upgrade path self-heal.
+which makes the package-upgrade path self-heal. The `+` runs it as
+root; without it the line runs as `User=fips`, `setcap` fails, and the
+service does not start.
 
 The unit's `RuntimeDirectory=fips` directive already arranges
 for `/run/fips/` to be created with the right ownership at

@@ -396,8 +396,8 @@ packet boundaries:
 - **Unknown phase**: close connection (protocol error)
 
 This provides zero framing overhead and built-in phase validation. The
-stream reader is implemented in a separate module (`stream.rs`) for reuse
-by the Tor transport.
+stream reader is implemented in a separate module
+(`transport/framing.rs`) for reuse by the Tor transport.
 
 ### Connection Establishment
 
@@ -472,7 +472,7 @@ The Tor transport is a separate `TorTransport` implementation, not a TCP
 variant, because it manages SOCKS5 proxy negotiation, has different
 address semantics (.onion vs IP:port), and has significantly different
 latency characteristics. It reuses the FMP header-based stream reader
-(`tcp/stream.rs`) for packet framing on the underlying TCP connection.
+(`transport/framing.rs`) for packet framing on the underlying TCP connection.
 
 The transport maintains two pools (same pattern as TCP): a
 `ConnectingPool` for background SOCKS5 connection attempts, and an
@@ -665,7 +665,7 @@ naturally deprioritizes the high-latency Nym links.
 ### Architecture
 
 The Nym transport is a separate `NymTransport` implementation. It reuses
-the FMP header-based stream reader (`tcp/stream.rs`) for packet framing
+the FMP header-based stream reader (`transport/framing.rs`) for packet framing
 on the underlying byte stream, and follows the same connection-pool
 pattern as the TCP and Tor transports.
 
@@ -1436,13 +1436,13 @@ MTU from hardware that is not present.
 
 A transport can bind long after start and unbind at any time, so the minimum
 moves at runtime, and everything that depends on it reads the current value
-when it acts: `show_status` (`effective_ipv6_mtu`), the control-socket
-snapshot, the session layer's size check, and the IPv6 adapter's TCP MSS
-clamp. Every bind and unbind recomputes it and hands any new limit to the
-IPv6 adapter, whose TUN reader and writer clamp each TCP SYN by the latest
-limit and by what is known of the destination's path MTU. When the MSS
-ceiling changes, the node logs `Node egress MTU changed; TCP MSS ceiling
-updated for new connections` with the old and new ceilings.
+when it acts: the IPv6 adapter's `show_status` (`effective_ipv6_mtu`), the
+control-socket snapshot, the session layer's size check, and the IPv6
+adapter's TCP MSS clamp. Every bind and unbind recomputes it and hands any
+new limit to the IPv6 adapter, whose TUN reader and writer clamp each TCP
+SYN by the latest limit and by what is known of the destination's path
+MTU. When the MSS ceiling changes, the node logs `Node egress MTU changed;
+TCP MSS ceiling updated for new connections` with the old and new ceilings.
 
 The minimum moves in both directions, for the same reason `Degraded` is a
 level rather than a latch: a narrow interface that binds tightens the clamp,

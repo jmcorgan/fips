@@ -271,7 +271,8 @@ untested.
 
 2. A member of the `fips` group logged in to the desktop. BLE works
    only while one is: the agent runs in a desktop login session and
-   stops when that user logs out. To add another user:
+   stops when that user logs out. To add another user, with their
+   short user name in place of `<user>`:
 
    ```sh
    sudo dscl . -append /Groups/fips GroupMembership <user>

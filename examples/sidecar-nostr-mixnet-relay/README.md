@@ -145,9 +145,12 @@ all** and FIPS connects directly — useful as a baseline comparison.
 
 ## Troubleshooting
 
-- **`could not auto-discover a Nym service provider`** — the harbourmaster
-  API was unreachable or returned no providers; pick one manually from
-  <https://harbourmaster.nymtech.net/> and set `NYM_SERVICE_PROVIDER`.
+- **`WARNING: harbourmaster auto-discovery failed`**: the harbourmaster API
+  was unreachable or returned no suitable provider, so the entrypoint fell
+  back to the provider built into it, which may be stale. Pick a current one
+  from <https://harbourmaster.nymtech.net/>, set `NYM_SERVICE_PROVIDER`, and
+  remove the `nym-data` volume (`docker compose down -v`): the provider is
+  fixed when the client is first initialized.
 - **Slow or failing mixnet bootstrap** — service providers and gateways
   vary in quality. Delete the client state and retry with another provider:
   `docker compose down -v && NYM_SERVICE_PROVIDER=<other> docker compose up`.
