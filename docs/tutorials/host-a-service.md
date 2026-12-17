@@ -53,10 +53,13 @@ several interfaces with very different exposure profiles.
 > **Bind interface = exposure surface.** A typical FIPS host
 > has at least two distinct audiences:
 >
-> - `fips0` (`fd97:…`, reachable as `<your-npub>.fips`) —
->   reachable only from FIPS peers that have a working link to
->   your node. Bound by Noise authentication and (optionally)
->   the peer ACL.
+> - `fips0` (`fd97:…`, reachable as `<your-npub>.fips`)
+>   — reachable from any FIPS node that can route to yours: your
+>   direct peers and every node beyond them in the mesh. Every
+>   packet's source address is rebuilt from the sender's
+>   authenticated key, so it cannot be forged. The peer ACL
+>   decides only which nodes may link to you directly, not who
+>   reaches `fips0`.
 > - `eth0` / `wlan0` (your LAN address) — reachable from anyone
 >   on your local network segment, with no FIPS auth in the
 >   way.
@@ -71,7 +74,7 @@ several interfaces with very different exposure profiles.
 > a new audience to every service on this host that was already
 > bound to `0.0.0.0` or `[::]`. SSH, your web server, a database
 > — if any of them was listening on all interfaces before you
-> joined the mesh, they are now reachable from mesh peers too.
+> joined the mesh, they are now reachable from mesh nodes too.
 > A quick `ss -tulnp` will show you everything currently
 > listening and on which addresses. The mesh firewall (Step 5
 > below) is one way to bring those exposures back under explicit
@@ -80,7 +83,7 @@ several interfaces with very different exposure profiles.
 
 There is nothing FIPS-specific about this rule; it applies to
 SSH, web servers, databases, anything. FIPS just gives you the
-option of "mesh peers only" as a distinct audience, which most
+option of "mesh nodes only" as a distinct audience, which most
 hosts otherwise don't have.
 
 ## Step 1: Find your node's mesh address

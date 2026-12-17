@@ -125,14 +125,24 @@ three are deterministically derived from the same keypair.
 
 The pubkey is the node's cryptographic identity, used in Noise
 handshakes for both link encryption (IK) and session encryption (XK).
-It is never exposed beyond the endpoints of an encrypted channel. The node_addr, a one-way
-SHA-256 hash truncated to 16 bytes, serves as the routing identifier
-in packet headers and bloom filters. Intermediate routers see only
-node_addrs — they can forward traffic without learning the Nostr
-identities of the endpoints. An observer can verify "does this
-node_addr belong to pubkey X?" if they already know the pubkey, but
-cannot enumerate communicating identities by inspecting traffic. The
-IPv6 address prepends `fd` to the first 15 bytes of the node_addr,
+Direct peers learn each other's pubkey in the link handshake, and the
+two ends of a session learn each other's in the session handshake. A
+node also announces its pubkey in the clear wherever it advertises
+itself: Ethernet beacons carry the raw key, the mDNS advert carries the
+npub, BLE peers exchange keys after connecting and before the
+handshake, and Nostr adverts, when enabled, are published under it.
+
+The node_addr, a one-way SHA-256 hash truncated to 16 bytes, serves as
+the routing identifier in packet headers and bloom filters. Transit
+nodes see the node_addrs of both ends of every session they forward,
+and both ends' tree coordinates in session setup and whenever a data
+packet carries coordinates to refresh the path. The hash does not hide
+the identity: npubs are often public, so anyone holding a candidate
+npub can hash it and match it against a node_addr seen in traffic.
+What a transit node cannot read is the content. FIPS is not an
+anonymity network.
+
+The IPv6 address prepends `fd` to the first 15 bytes of the node_addr,
 providing a ULA overlay address for unmodified IP applications via the
 TUN interface.
 

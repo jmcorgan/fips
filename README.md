@@ -30,7 +30,10 @@ There are two equally-supported deployment modes.
 **As an overlay** on top of existing IP networks, FIPS lets your node reach
 any other FIPS node wherever it sits: behind a NAT, on a different ISP, on a
 phone over cellular, on a laptop with only Bluetooth in range, or behind a
-Tor onion.
+Tor onion. Both nodes need a link into the same connected mesh. A node
+behind NAT gets one by dialling out to a peer it can reach; a direct link
+between two nodes that are both behind NAT uses Nostr rendezvous, which is
+off unless you enable it.
 
 **Ground up** over raw Ethernet, WiFi, or Bluetooth, FIPS provides a
 complete permissionless network without any pre-existing IP infrastructure,

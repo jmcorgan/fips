@@ -618,15 +618,17 @@ canonical Packet Type Summary table lives there.
 ## Privacy Considerations
 
 Source and destination node_addrs are visible to every transit node (required
-for forwarding decisions and error signal routing). FIPS prioritizes
-low-latency greedy routing with explicit error signaling over metadata
-privacy.
+for forwarding decisions and error signal routing), and so are both ends'
+tree coordinates in session setup and whenever a data packet carries them.
+FIPS prioritizes low-latency greedy routing with explicit error signaling
+over metadata privacy. It is not an anonymity network.
 
-The node_addr is `SHA-256(pubkey)` truncated to 128 bits — a one-way hash.
-Transit nodes learn which node_addr pairs are communicating but cannot
-determine the actual Nostr identities (npubs) of the endpoints. An observer
-can verify "does this node_addr belong to pubkey X?" but cannot enumerate
-communicating identities from traffic alone.
+The node_addr is `SHA-256(pubkey)` truncated to 128 bits, a one-way hash,
+but it does not hide which node is talking. Npubs are often public: Nostr
+adverts publish them, LAN discovery announces them, and a public mesh's
+roster lists them. Anyone holding a candidate npub can hash it and match it
+against the node_addrs seen in traffic. What a transit node cannot read is
+the content of a session.
 
 Onion routing was considered and rejected because it requires the sender to
 know the full path upfront (incompatible with self-organizing routing) and

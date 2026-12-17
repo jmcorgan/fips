@@ -41,9 +41,10 @@ each hop and decides where a packet goes next.
 **Self-sovereign identity**: FIPS nodes generate their own addresses,
 node IDs, and security credentials without coordination with any
 central authority. These identities can be long-term fixed or may be
-ephemeral, changed at any time. These identities are not visible to
-the FIPS network itself — they are used only at the application layer
-and for end-to-end session encryption.
+ephemeral, changed at any time. Direct peers learn each other's
+identity when they link, and transit nodes see the node addresses
+derived from it. Because npubs are often public, a node address can be
+matched to the npub it came from.
 
 **Infrastructure independence**: The internet depends on centralized
 infrastructure — ISPs, backbone providers, DNS, certificate
@@ -56,9 +57,10 @@ untrusted, the mesh still works.
 **Privacy by design**: FIPS provides secure, authenticated, and
 encrypted communication between any two nodes in the mesh, independent
 of the mix of transports used along the routed path between them.
-Furthermore, the mesh itself is designed to minimize metadata exposure
-— intermediate nodes route packets without learning the identities of
-the endpoints.
+Intermediate nodes forward sessions they cannot read. They do see
+which node addresses are talking, so FIPS limits metadata exposure
+without hiding who communicates with whom; it is not an anonymity
+network.
 
 **Zero configuration**: Nodes discover each other and build routing
 automatically. Connect to one peer and you can reach the entire mesh.
