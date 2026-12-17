@@ -70,10 +70,13 @@ peer reliably indicates which subtree contains the destination, and
 tree-coordinate distance ranks competing matches.
 
 FilterAnnounce updates are event-driven (peer changes, tree
-restructuring) and rate-limited to prevent storms. False positives at
-large scale never cause loops — the self-distance check at each hop
-guarantees forward progress, and
-mismatched bloom matches fall through to greedy tree routing.
+restructuring) and rate-limited to prevent storms. A false positive
+cannot pull a packet backwards: each hop forwards only to a peer
+strictly closer to the destination by its own cached coordinates, and a
+bloom match that offers no such peer falls through to greedy tree
+routing. Because hops can hold different coordinates for the same
+destination, this does not guarantee loop freedom; the TTL bounds any
+loop.
 
 For the filter computation, split-horizon merge rules, FPR analysis,
 size classes, and folding, see
@@ -98,8 +101,10 @@ priority chain. This is the core routing algorithm.
    consulted — and the source receives a CoordsRequired error signal.
 
 4. **Bloom-guided routing** — One or more peers' bloom filters contain the
-   destination. Select the best peer by composite key:
-   `(link_cost, tree_distance, node_addr)`.
+   destination. Of those, only peers strictly closer to the destination
+   than this node qualify; select the best by composite key:
+   `(link_cost, tree_distance, node_addr)`. With none, fall through to
+   step 5.
 
 5. **Greedy tree routing** — Fall-through when bloom yields no candidate.
    Forward to the peer that minimizes tree distance. If the tree has no
@@ -199,11 +204,12 @@ typically only one tree peer matches — producing a single directed path
 through the spanning tree toward the target's subtree. This reduces
 discovery traffic by roughly 90% compared to flooding.
 
-If no tree peer's bloom filter matches the target, the request falls back
-to **non-tree peers** whose bloom filter contains the target. This recovers
-from dead ends caused by stale bloom filters, tree restructuring, or transit
-node failures. If no peer at all has a bloom match, the request is dropped
-at that node.
+If no tree peer's bloom filter matches the target, a relaying node falls
+back to **non-tree peers** whose bloom filter contains the target. The
+originator does not: it sends only to matching tree peers. The fallback
+recovers from dead ends caused by stale bloom filters, tree restructuring,
+or transit node failures. If no peer at all has a bloom match, the request
+is dropped at that node.
 
 **Loop prevention**: The spanning tree is inherently loop-free, so tree-only
 forwarding cannot loop. The `request_id` dedup cache (default 10s window)
@@ -312,7 +318,7 @@ follows the same path as the request. A transit node whose reverse-path entry
 has expired drops the response.
 
 **Originator check**: on the response path, a node tests its own outstanding
-lookups before consulting `recent_requests`. A request is flooded to every
+lookups before consulting `recent_requests`. A request is forwarded to every
 bloom-matching tree peer, and a bloom false positive can send a copy out into
 the wider network and back to the originator, which would otherwise file its
 own `request_id` as an ordinary transit entry and relay its own answer away.
