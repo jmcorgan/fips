@@ -38,7 +38,7 @@ nsec, press Enter and then Ctrl-D, and edit `/etc/fips/fips.yaml`.
 
 A start with `node.identity.persistent` off now refuses to start when
 `fips.key` is beside the config, and leaves the key where it is. v0.5.2
-and v0.5.3 moved such a key aside to `fips.key.unused` and ran as a new
+to v0.5.4 moved such a key aside to `fips.key.unused` and ran as a new
 identity, so a node that had lost `persistent: true` from its config
 came up under a different npub and mesh address.
 
@@ -95,6 +95,9 @@ rather than ignored; see [above](#nodeidentitynsec).
 
 ## Values that now run differently
 
+Both changes below shipped in v0.5.4, so they matter only to a node
+upgraded from v0.5.3 or earlier.
+
 ### A pinned bloom filter cap
 
 `node.bloom.max_inbound_fpr` below 0.20, at or above 1.0, or not a
@@ -137,14 +140,14 @@ restart. See [enable-nostr-discovery.md](enable-nostr-discovery.md).
 A configured peer with `auto_reconnect: false` is now given up after
 `node.retry.max_retries` retry rounds (5 by default), including before
 its first connection, and is not redialled after a link-dead removal.
-On v0.5.x such a peer that never connected was retried for as long as
-the node ran. Set `auto_reconnect: true`, the default, for a peer that
+Before v0.5.4, such a peer that never connected was retried for as long
+as the node ran. Set `auto_reconnect: true`, the default, for a peer that
 should be retried without limit. As before, `node.retry.max_retries: 0`
 turns off the retry of a failed dial round for every peer.
 
-Retries and backoff are now counted per dial round rather than per
-address. A round dials up to four of the peer's addresses at once and
-counts as one failure once every dial in it has failed, so a peer with
+Since v0.5.4, retries and backoff are counted per dial round rather
+than per address. A round dials up to four of the peer's addresses at
+once and counts as one failure once every dial in it has failed, so a peer with
 several addresses backs off at the same pace as a peer with one. See
 [Retry / Backoff](../reference/configuration.md#retry--backoff-noderetry).
 
@@ -310,10 +313,10 @@ the block from the shipped file, with `optional: true`.
 `fips.yaml` has `gateway.global_prefix: true`. With upstream IPv6, LAN
 clients chose that unrouted address as a source and their connections
 failed. A router upgraded without the key loses the address: from
-v0.5.3 at the gateway's first start, from v0.5.0 to v0.5.2 during the
-upgrade. On a router with no upstream IPv6, Android and Chrome clients
-send AAAA queries only with a global-scope address, so they stop
-looking up `.fips` names until you set the key.
+v0.5.3 or v0.5.4 at the gateway's first start, from v0.5.0 to v0.5.2
+during the upgrade. On a router with no upstream IPv6, Android and
+Chrome clients send AAAA queries only with a global-scope address, so
+they stop looking up `.fips` names until you set the key.
 
 ### The old prefix's routes
 
@@ -339,6 +342,27 @@ uci commit network
 
 The package README's gateway section has the details:
 `packaging/openwrt-ipk/README.md` in the source tree.
+
+### File owners from an earlier `.ipk`
+
+Earlier `.ipk` packages recorded their files as owned by the account
+that built them, uid 1001 for the released packages, and opkg applied
+that owner to every file and directory in the package, including
+`/etc`, `/etc/init.d`, `/usr`, `/usr/bin` and `/lib`. No account on a
+stock OpenWrt install has uid 1001, but one later given it could take
+root. Installing or upgrading to v0.6.0 sets back to root every one of
+them that v0.6.0 also installs. It leaves alone the directories that
+only an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
+(v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) keep
+uid 1001. Everything on a router from which the package was removed,
+and not reinstalled, keeps it too. After installing v0.6.0, list what
+is left with:
+
+```sh
+find / -xdev -user 1001
+```
+
+and give each back to root with `chown root:root`.
 
 ## NixOS: state moved from `/var/lib/fips` to `/etc/fips`
 

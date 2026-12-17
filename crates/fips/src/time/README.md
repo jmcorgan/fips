@@ -17,6 +17,7 @@ traits, is `fips_core::time` (`crates/fips-core/src/time/`).
     process's first read, for the cores that still take milliseconds.
     `mono_ms_at(instant)` reads a `HostInstant` on that scale, so a time
     held as an instant compares exactly with one held as milliseconds.
+    `mono_at(ms)` is its inverse, the instant that reads as `ms`.
   - `mono_now()`: now on `HostClock`, as a `std::time::Instant`, for
     code that stores std instants and measures intervals from them (the
     routing hold, the restart dampener, the per-peer budgets). Outside

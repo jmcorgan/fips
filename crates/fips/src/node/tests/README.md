@@ -11,7 +11,7 @@ library tests (`cargo test --lib`, or nextest), named
 Unit tests of a single node module live beside that module instead (for
 example `../settle/tests/`, `../peering/tests/`, `../dataplane/tests/`,
 `../netmon/tests.rs` and
-`../session/tests.rs`). Two files here are not node-level tests but unit
+`../session/tests.rs`). Three files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
 `../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`)
@@ -133,7 +133,10 @@ it holds the node to. In outline:
   the peer's reports, and what it leaves out of loss), `mmp_chartests.rs`
   and `traffic_diag.rs`.
 - **Tree, filters, routing and lookups:** `spanning_tree.rs`,
-  `tree_gate.rs`, `tree_send_failure.rs`, `bloom.rs`, `bloom_echo.rs`,
+  `tree_gate.rs`, `tree_send_failure.rs`, `tree_mtu.rs` (TreeAnnounce
+  sends the link refuses as too large), `tree_distance_json.rs`
+  (`show_tree`'s distances readable by an `i64` JSON reader), `bloom.rs`,
+  `bloom_echo.rs`,
   `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
   `bloom_send.rs`, `routing.rs`, `forwarding.rs`, `coord_forgery.rs`,
   `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs` and
@@ -141,7 +144,9 @@ it holds the node to. In outline:
   steps of the wall clock, and the Unix-millisecond times the control
   socket shows for them).
 - **End-to-end sessions:** `session.rs` (the largest file),
-  `session_peer_coords.rs`, `fsp_envelope.rs`, `held_tun.rs` (host
+  `session_peer_coords.rs`, `session_admission.rs` (native API and probe
+  sessions held to the session table cap), `nested_signal.rs` (no routing
+  signal answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host
   packets held behind a lost route or a session in setup, and their
   release) and `native_mtu.rs` (the native API's payload bound against a
   session's path MTU).

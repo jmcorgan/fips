@@ -1,7 +1,7 @@
 # crates/fips/src/nostr/fixtures/v044
 
 Four events as the deployed nostr 0.44 code emits them, captured together on
-2026-11-12 from commit `fe43c61d` (the event builders factored out of the
+2026-11-12 from commit `828ba801` (the event builders factored out of the
 publish paths) by a generator then in `crates/fips/src/nostr/tests/fixtures.rs`. The
 files are frozen: the code now builds its events on nostr 0.45, so nothing
 here can capture them again. The keys

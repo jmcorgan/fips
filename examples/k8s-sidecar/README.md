@@ -36,8 +36,9 @@ fips sidecar:
 2. Rewrites `/etc/resolv.conf` to route `.fips` DNS through dnsmasq (which
    forwards `.fips` names to the FIPS daemon's built-in DNS resolver and
    everything else to the original cluster DNS).
-3. Applies `iptables` isolation rules so that the pod's physical interface
-   (`eth0`) only carries FIPS transport traffic.
+3. With `FIPS_ISOLATE=true` (off by default), applies `iptables` isolation
+   rules so that the pod's physical interface (`eth0`) only carries FIPS
+   transport traffic.
 4. Starts dnsmasq and then `exec`s the FIPS daemon.
 
 The app container starts concurrently and immediately sees `lo`, `eth0`, and
@@ -123,10 +124,10 @@ Each object supports the keys: `npub` (required), `addr` (required),
 `alias`, `transport`, `priority`.
 
 Alternatively, mount a hand-crafted `fips.yaml` that sets
-`node.identity.persistent: true` (the mount takes precedence because the
-entrypoint writes to `/etc/fips/fips.yaml` which is then overridden by the
-volume). The entrypoint still writes `FIPS_NSEC` to `/etc/fips/fips.key`,
-which is where the daemon reads the key from:
+`node.identity.persistent: true`. The entrypoint generates
+`/etc/fips/fips.yaml` only when nothing is mounted there, and uses a mounted
+file as it is. It still writes `FIPS_NSEC` to `/etc/fips/fips.key`, which is
+where the daemon reads the key from:
 
 ```yaml
 volumes:

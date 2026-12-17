@@ -44,3 +44,4 @@ items.
 
 `sockbind.rs` in the parent directory also keeps an older inline `tests`
 module for its directory and permission policy; it has not been moved here.
+`logfile.rs` and `sockperm.rs` keep older inline `tests` modules too.

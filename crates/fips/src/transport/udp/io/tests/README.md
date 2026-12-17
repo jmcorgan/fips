@@ -30,7 +30,8 @@ child module of its source file and can reach that file's private items.
   `recv_batch` through the real `recvmsg_x`, whose `msghdr_x.msg_flags`
   never carries `MSG_TRUNC`.
 
-`mod.rs`, `unix.rs` and the files under `connected/` still carry inline
-`mod tests` blocks. Those blocks predate the rule that unit tests live in
-this directory, and this directory's tests do not move them; a test written
-for one of those files once its block has moved belongs here.
+`mod.rs`, `unix.rs`, `macos_sockopts.rs` and the files under `connected/`
+still carry inline `mod tests` blocks. Those blocks predate the rule that
+unit tests live in this directory, and this directory's tests do not move
+them; a test written for one of those files once its block has moved
+belongs here.

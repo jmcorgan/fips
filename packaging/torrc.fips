@@ -12,6 +12,9 @@
 ###   transports:
 ###     tor:
 ###       mode: "directory"
+###       # Read only with advertise_on_nostr: true. It must equal the
+###       # HiddenServicePort virtual port below; the default is 443.
+###       advertised_port: 8443
 ###       directory_service:
 ###         hostname_file: "/var/lib/tor/fips_onion_service/hostname"
 ###         bind_addr: "127.0.0.1:8443"

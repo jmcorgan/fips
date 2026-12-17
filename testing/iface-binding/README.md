@@ -2,7 +2,8 @@
 
 Two FIPS daemons whose **only** transports are bound to network interfaces,
 exercised against a veth pair the harness creates, downs, deletes and recreates
-underneath them while they run.
+underneath them while they run. A third daemon, `node-c`, starts with its
+interface already present, the ordering the other two cannot produce.
 
 ```
 node-a                                     node-b
@@ -22,11 +23,22 @@ all, on any host, ever — it is the negative control for `optional: true`.
 | (c) | The interface goes down and comes back; presence and health follow it in **both** directions, and the rebind is counted |
 | (d) | The interface is deleted outright and recreated; both daemons rebind and re-peer — the case the old ENXIO beacon-socket reopen half-covered |
 | (e) | An `optional` interface that never appears logs at `info` and never moves node health |
+| (f) | An interface present before the daemon starts is bound at start, and its first detach degrades the node and its return clears it |
+| (g) | Detection runs on netlink link events, not the 1 s poll fallback |
+| (h) | A flapping interface engages churn damping, the per-cycle recovery announcements are suppressed, and the interface is announced again once it settles |
 | | Absence is logged **once on the edge**, not once per retry |
 
 Health is asserted through `fipsctl show status` (`state`), presence through
 `fipsctl show transports` (the per-transport `interface` block: `presence`,
 `policy`, `binds`, `since_secs`).
+
+## Files
+
+- `test.sh`: the suite, cases (a) to (h).
+- `generate-configs.sh`: writes each node's `fips.yaml` and key under
+  `generated-configs<suffix>/`, which the compose file mounts.
+- `docker-compose.yml`: the three nodes on a management bridge; `node-c`
+  waits on a gate file until the harness has moved its interface in.
 
 ## Running
 

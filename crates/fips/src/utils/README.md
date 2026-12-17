@@ -16,6 +16,11 @@ operating system: entropy, `getifaddrs`, logging or a socket.
 - `mod.rs`: declares the submodules. `sockpeer` and `sockperm` are
   compiled on Unix only; `sockbind` compiles everywhere, but every item
   in it is `cfg(unix)`.
+- `accept.rs`: `next`, which the control socket's and the native API's
+  accept loops call: an error that belongs to the one connection being
+  accepted is retried at once, any other after `ACCEPT_PAUSE` (1 s), so a
+  descriptor shortage costs one warning a second rather than a busy loop.
+  Crate-private.
 - `index.rs`: defines `IndexAllocator` as the core allocator drawing
   from `crate::identity::OsEntropy`. `SessionIndex` and `IndexError` are
   named by their `fips_core::utils::index` paths.
@@ -58,8 +63,8 @@ operating system: entropy, `getifaddrs`, logging or a socket.
   socket inode is never world-accessible, and `make_parent`, which
   creates a socket directory and its ancestors at 0750. Only `sockbind`
   calls `bind`; `make_parent` has no caller outside this file's tests.
-- `tests/`: unit tests for `onlink.rs`, `sockbind.rs` and `sockpeer.rs`;
-  its README describes each.
+- `tests/`: unit tests for `accept.rs`, `onlink.rs`, `sockbind.rs` and
+  `sockpeer.rs`; its README describes each.
 
 ## Rules for this level
 

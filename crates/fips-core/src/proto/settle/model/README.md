@@ -48,8 +48,8 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
   the link kept does not. The FRC does not say which acceptances count.
 - `AgedLink`: this node's own dial, sent on the peer's established link
   once that link was old enough to rekey, completes while the peer is
-  held. The peer will have read that msg1 as a rekey. The operator has
-  left this undecided, so the model sets `Step::open` and changes nothing;
+  held. The peer will have read that msg1 as a rekey. This case is
+  left undecided, so the model sets `Step::open` and changes nothing;
   no test asserts an outcome for it.
 - `BetweenFloors`: between the gates' floors and their ceiling the FRC
   lets a node refuse or accept; the model refuses there only while the

@@ -283,20 +283,23 @@ Nix / NixOS section of [packaging/README.md](packaging/README.md).
 - **[Tutorials](docs/tutorials/)** — hand-held walk-throughs from
   a fresh install through to a participating mesh node, plus
   advanced deployments (gateway on OpenWrt, hosting services,
-  ground-up two-device mesh).
+  ground-up two-device mesh, roaming between networks).
 - **[How-to guides](docs/how-to/)** — operator recipes for
   specific tasks: firewall activation, Nostr discovery, Tor onion
   service, Bluetooth peering, 802.11s mesh backhaul and the open
   access SSID on OpenWrt, LAN gateway deployment and
-  troubleshooting, MTU diagnostics, reachability diagnosis, host
-  aliases, persistent identity, unprivileged-user setup, UDP buffer
-  and file-descriptor tuning, using the native datagram API (and
-  serving many peers from one thread, or writing a client in another
-  language), and migrating an embedder to v0.6.
+  troubleshooting, MTU diagnostics, reachability diagnosis, multipath
+  configuration and path-switching diagnosis, binding transports to
+  interfaces, host aliases, persistent identity, unprivileged-user
+  setup, UDP buffer and file-descriptor tuning, verifying downloads,
+  using the native datagram API (and serving many peers from one
+  thread, or writing a client in another language), upgrading a node
+  to v0.6, and migrating an embedder to v0.6.
 - **[Reference](docs/reference/)** — `fips.yaml` configuration,
   wire formats, control-socket protocol, CLI references for each
   binary, security posture matrix, Nostr events catalog, transport
-  statistics inventory, native datagram API.
+  statistics inventory, metrics counters, package formats, native
+  datagram API.
 - **[Design](docs/design/)** — protocol-level architecture and
   layer specifications. Start with
   [fips-concepts.md](docs/design/fips-concepts.md) for the framing,

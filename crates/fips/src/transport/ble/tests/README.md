@@ -60,7 +60,8 @@ items.
   one-file-per-module rule, because `io_linux.rs` keeps its older inline
   `mod tests` block.
 
-`pool.rs`, `mod.rs` and `io_linux.rs` still carry inline `mod tests`
+`addr.rs`, `io.rs`, `io_linux.rs`, `io_radio.rs`, `mod.rs`, `neighbor.rs`,
+`pool.rs`, `psm.rs` and `stream_read.rs` still carry inline `mod tests`
 blocks. Those blocks predate the rule that unit tests live in this
 directory, and are due to move here; a test written for any of these files
 once its block has moved belongs here.

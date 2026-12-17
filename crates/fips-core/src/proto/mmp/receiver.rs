@@ -21,7 +21,7 @@ use super::{
 const REKEY_JITTER_GRACE_SECS: u64 = 15;
 
 /// Receive time after which the one-way delay reference restarts, in ms
-/// (about 12.4 days, reached only with rekey off).
+/// (about 12.4 days, reached only by a session that long without a rekey).
 ///
 /// A sample measures sender time from the reference as a wrapping `u32`
 /// difference read as `i32`, which changes sign at 2^31 ms. Restarting at

@@ -244,6 +244,32 @@ tar -xzf "$IPK" -O ./data.tar.gz | tar -tzf - > "$TMP/ipk-data" \
 tar -xzf "$IPK" -O ./control.tar.gz | tar -tzf - > "$TMP/ipk-control" \
     || harness_fail "cannot list control.tar.gz in $IPK"
 
+# ── O1. Every member of the .ipk is owned by root ───────────────────────────
+# opkg applies an archive's owners when it extracts, to directories that
+# already exist as well, so a member recorded with the build account's uid
+# gives that uid the file, or a directory such as /etc, on the router. The
+# outer archive and the control and data archives inside it are each listed
+# with numeric owners. GNU tar's listing gives uid/gid as its second field
+# and the name as its sixth; bsdtar's gives the uid and gid as its third and
+# fourth and the name as its ninth. Run as root, the build's own uid is 0,
+# so this check cannot then tell a build-ipk.sh that sets the owner from one
+# that does not.
+OWNERS="$TMP/ipk-owners"
+{ tar --numeric-owner -tvzf "$IPK" \
+    && tar -xzf "$IPK" -O ./control.tar.gz | tar --numeric-owner -tvzf - \
+    && tar -xzf "$IPK" -O ./data.tar.gz | tar --numeric-owner -tvzf -; } > "$OWNERS" \
+    || harness_fail "cannot list the owners of the members of $IPK"
+[[ -s "$OWNERS" ]] || harness_fail "listing the members of $IPK gave nothing"
+not_root="$(awk '
+    $2 ~ /\// { o = $2; f = $6 }
+    $2 !~ /\// { o = $3 "/" $4; f = $9 }
+    o != "0/0" && n++ < 5 { printf "%s %s; ", o, f }' "$OWNERS")"
+if [[ -z "$not_root" ]]; then
+    ok "O1 all $(wc -l < "$OWNERS") members of the .ipk and its two inner archives are owned by 0/0"
+else
+    bad "O1 members of the .ipk not owned by 0/0 (uid/gid path): $not_root"
+fi
+
 # Print the Version field of an .ipk's control file.
 ipk_version() {
     tar -xzf "$1" -O ./control.tar.gz | tar -xzOf - ./control \

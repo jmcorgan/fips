@@ -76,6 +76,22 @@ impl SlowFirstReplyPort {
     }
 }
 
+/// How long, in real time, the test holds the paused clock still before
+/// each step.
+const SETTLE: Duration = Duration::from_millis(20);
+
+/// Hold the paused clock still for `SETTLE` of real time while the other
+/// tasks run over the real sockets. Tokio does not auto-advance a paused
+/// clock while a blocking task is running. Left to auto-advance, an idle
+/// runtime moves the clock to the next timer whenever a reply has not yet
+/// reached the socket, so on a slow host a reply that took a millisecond
+/// misses its 30 s deadline.
+async fn settle() {
+    tokio::task::spawn_blocking(|| std::thread::sleep(SETTLE))
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn monitoring_reconnects_after_a_reply_misses_the_deadline_and_reports_true_values() {
     let port = SlowFirstReplyPort::start().await;
@@ -91,12 +107,15 @@ async fn monitoring_reconnects_after_a_reply_misses_the_deadline_and_reports_tru
     transport.start_async().await.unwrap();
 
     // The deadline and the monitoring interval run on tokio's paused clock,
-    // so the test does not wait in real time.
+    // so the test does not wait 30 s in real time. The test moves the clock
+    // itself, one second per settle, so a reply has 30 settles to arrive
+    // before its deadline.
     tokio::time::pause();
     let start = tokio::time::Instant::now();
     let mut last = None;
     while start.elapsed() < Duration::from_secs(120) {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        settle().await;
+        tokio::time::advance(Duration::from_secs(1)).await;
         last = transport.cached_monitoring();
         if last
             .as_ref()

@@ -61,6 +61,11 @@ What each target gets, read from the files:
   `SO_NET_SERVICE_TYPE` on a connected peer socket. The full
   `NET_SERVICE_TYPE_*` table is kept for reference although one value is
   used.
+- `spill.rs` (macOS, and every Unix test build): `spill_iovecs` and
+  `split_received`. Darwin's `recvmsg_x` reports no `MSG_TRUNC` per
+  datagram, so `macos.rs` follows each receive buffer with a one-byte
+  spill iovec, and a datagram that reached it was cut to fit. Its tests
+  come from `tests/`.
 - `unix_other.rs`: the `sys` for other Unix targets: a 64-byte control
   buffer, no drop counter, and nothing else. The batched receive and the
   connected fast path are compiled out there.
@@ -78,7 +83,8 @@ What each target gets, read from the files:
   construction, owning handle, drain thread), Linux and macOS only. Its
   README describes it.
 - `tests/`: the unit tests kept out of the source files, today
-  `bind_device.rs`'s. Its README names each file.
+  `bind_device.rs`'s, `spill.rs`'s and `unix.rs`'s truncation tests. Its
+  README names each file.
 
 ## Rules for this level
 

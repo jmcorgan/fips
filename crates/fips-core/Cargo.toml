@@ -3,8 +3,8 @@
 # are released together from one tag, and fips-mesh requires exactly its own
 # version of this crate (the fips-core entry in the top-level Cargo.toml's
 # [workspace.dependencies]). Release version bumps edit the top-level
-# Cargo.toml only. Versions of `fips-core` below 0.6.0 on crates.io are a
-# different library from another code base.
+# Cargo.toml only. Versions of `fips-core` below 0.6.0 on crates.io were
+# published from a separate code base and are not compatible with this crate.
 name = "fips-core"
 version.workspace = true
 edition.workspace = true

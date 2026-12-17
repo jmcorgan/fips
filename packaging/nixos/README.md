@@ -191,7 +191,7 @@ also tightens a `/etc/fips/fips.yaml` it finds as `root:fips 664`, and a
 `services.fips.dns.enable = true` (the default) installs an additive
 systemd-resolved drop-in (`/etc/systemd/dns-delegate.d/fips.dns-delegate`
 on systemd ≥ 258, falling back to `/etc/systemd/resolved.conf.d/fips.conf`
-on older releases) and registers a `restartTrigger` on
+on older releases) and adds a `restartTriggers` entry to
 `systemd-resolved.service` — but it does **not** enable
 systemd-resolved, so an operator's own resolver choice is left
 undisturbed. Consequences:

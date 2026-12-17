@@ -24,7 +24,7 @@
 //! FreeBSD, the platforms the client was built for when this program was
 //! written; it has not been run on macOS, and the end-to-end suite runs it on
 //! Linux only. The gate is deliberate rather than the file being Linux-only by
-//! accident: `cargo clippy --all-targets` and `cargo nextest run` both compile
+//! accident: `cargo build --examples` and `cargo nextest run` both compile
 //! example targets on every platform in the build matrix, so an ungated file
 //! would break those runs on Windows instead of this program refusing to start.
 

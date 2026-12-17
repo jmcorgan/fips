@@ -1799,7 +1799,8 @@ with v0.5.x or earlier peers.
   where they used to answer until the process exited; `fipsctl` during that
   last moment of a shutdown finds no socket. Connections a socket had
   already accepted, such as a native API client's, still last until the
-  client hangs up.
+  client hangs up. ([#211](https://github.com/jmcorgan/fips/pull/211),
+  [@Origami74](https://github.com/Origami74))
 
 - A step of the system clock (an NTP correction, a manual set, a resume from
   suspend) no longer moves the timers of links, peerings and end-to-end
@@ -2689,6 +2690,14 @@ with v0.5.x or earlier peers.
   `non_v1` saw only a non-v1 hash count. The `invalid` counter stays and is
   always 0: no announce can reach the check it counted.
 
+#### Examples
+
+- The k8s sidecar and Nostr relay examples use a `fips.yaml` mounted at
+  `/etc/fips/fips.yaml` as it is. Before, their startup scripts always wrote
+  that file, so the custom-config recipe both READMEs give made the
+  container exit on a read-only mount and replaced the mounted file on a
+  writable one.
+
 #### Documentation
 
 - The `dns.bind_addr` entry of the configuration reference now says where a
@@ -2700,6 +2709,23 @@ with v0.5.x or earlier peers.
   credit Yggdrasil and Ironwood for what FIPS inherits from them, and list what
   FIPS changes with the precedent for each. A few internals they misdescribed
   are corrected too.
+
+- Documents that overstated what FIPS does are corrected. Three corrections
+  change what an operator should expect: `fips0` is reachable from any node
+  that can route to this one, not only from direct peers, and the peer ACL
+  decides only which nodes may link directly; direct peers learn a node's
+  npub, transit nodes see both ends' node addresses, and mDNS and Nostr
+  adverts expose its npub, so FIPS is not an anonymity network; and a native
+  API flow on a held port is accepted from any node with a session, and
+  native datagrams never pass through the TUN, so the `fips0` nftables
+  firewall neither filters nor counts them. The design and
+  reference documents no longer list radio, serial or dialup transports as
+  available (they are planned), the README says the Ethernet transport runs
+  on Wi-Fi in infrastructure mode on Linux and macOS and that BLE is
+  experimental, the mesh-operation document no longer says bloom false
+  positives cannot cause loops, and the tutorials no longer write every mesh
+  address as `fd97:`. `SECURITY.md` now gives <security@fips.network> as the
+  address for vulnerability reports.
 
 ### Security
 
@@ -2893,6 +2919,25 @@ with v0.5.x or earlier peers.
   longer reads a config file another account may be able to write; see the
   entry on root nodes started without `--config` under Changed.
 
+#### Packaging
+
+- The OpenWrt `.ipk` now records every file and directory it installs as
+  owned by root. Before, each carried the user and group of the account
+  that built the package, uid 1001 for the released packages, and opkg
+  applies an archive's owners when it extracts, to directories that already
+  exist as well. In an OpenWrt 24.10 container, installing the v0.5.4 `.ipk`
+  left `/etc`, `/etc/init.d`, `/usr`, `/usr/bin` and `/lib`, and every file
+  the package installs, owned by uid 1001, which no account holds on a
+  stock install; an account later given that uid could have taken root.
+  Installing or upgrading to a root-owned package set all of them back to
+  root in the same test. An upgrade leaves alone the directories that only
+  an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
+  (v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) stayed
+  owned by uid 1001 after an upgrade from v0.5.1. Everything on a router
+  from which an earlier `.ipk` was removed, and not reinstalled, keeps
+  that owner too. `find / -xdev -user 1001` lists what is left, and
+  `chown root:root` corrects each. The `.apk` was not affected.
+
 #### Examples
 
 - The Nostr relay examples' strfry listens on 127.0.0.1 only, behind the
@@ -2919,6 +2964,9 @@ with v0.5.x or earlier peers.
   brings in `heapless` 0.8.0, against which `cargo audit` reports nine
   unsoundness advisories; its only user, `faster-hex`, uses it only when
   built without `alloc`, and `nostr` builds it with `alloc`.
+
+- `serde`, `serde_core` and `serde_derive` move to 1.0.230, off 1.0.229,
+  which crates.io has yanked.
 
 ## [0.5.4] - 2026-12-16
 

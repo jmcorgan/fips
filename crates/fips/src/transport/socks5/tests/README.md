@@ -17,6 +17,6 @@ of that file.
   and fills the data queue until the writer waits in `write_all`. Frames go
   through the transport handle's lane send, as the node's do.
 
-`pool.rs` still carries an inline `mod tests` block. That block predates the
-rule that unit tests live in this directory; a new test for the shared code
-belongs here.
+`pool.rs` and `dialer.rs` still carry inline `mod tests` blocks. Those
+blocks predate the rule that unit tests live in this directory; a new test
+for the shared code belongs here.

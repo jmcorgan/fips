@@ -55,7 +55,8 @@ same version, and `fips-mesh` requires exactly its own version of
 `fips-core`.
 
 The first version of this crate is 0.6.0. Versions of `fips-core` below
-0.6.0 on crates.io are an unrelated library from another code base.
+0.6.0 on crates.io were published from a separate code base and are not
+compatible with this crate.
 
 ## License
 

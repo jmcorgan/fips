@@ -141,12 +141,15 @@
 #   chaos-ethernet-mesh, chaos-ethernet-churn, chaos-tcp-mesh,
 #   chaos-dual-path-flap, chaos-dual-path-carrier, chaos-forward-only,
 #   chaos-loaded-standby, chaos-two-bound-udp, chaos-steady-dual-path,
-#   native-api, mdns, dns-resolver, deb-install, rpm-install,
-#   medium-change
+#   iface-binding, native-api, mdns, dns-resolver, deb-install,
+#   rpm-install, medium-change
 #
 # Nightly only (tier 3's chaos batch; known to --only and --rerun):
 #   chaos-dual-udp-flap, chaos-two-bound-udp-bulk, chaos-churn-mixed-10,
 #   chaos-congestion-stress
+#
+# Nightly only, long (tier 3 runs each once after its batch; NIGHTLY_LONG):
+#   dead-grace-long (780 s), maelstrom and maelstrom-sparse (600 s each)
 #
 # Opt-in (require --with-tor; depend on live Tor network):
 #   tor-socks5, tor-directory
@@ -247,13 +250,9 @@
 #                    lost. The yaml stays: veth-host-test.sh runs the chaos
 #                    runner on it. Still runnable by hand:
 #                    bash testing/chaos/scripts/chaos.sh ethernet-only
-#   ecn-ab-on, ecn-ab-off, maelstrom, maelstrom-sparse, dead-grace-long
-#                    Chaos scenarios excluded from CHAOS_SUITES. The two
-#                    ecn-ab ones are halves of the manual comparison above.
-#                    The two maelstrom ones are 600 s stress runs kept for
-#                    manual investigation. dead-grace-long holds a path down
-#                    past its 600 s grace (780 s) and is run by hand for the
-#                    figures over a whole grace. All five still load-check
+#   ecn-ab-on, ecn-ab-off
+#                    Chaos scenarios excluded from CHAOS_SUITES: the halves
+#                    of the manual comparison above. Both still load-check
 #                    and carry the default max_errors ceiling if run by hand.
 #
 # Exit codes:

@@ -21,7 +21,8 @@ configuration is the `gateway` section, `../config/gateway.rs`.
 
 ## Files
 
-- `mod.rs`: declares the submodules, all `pub` for the binary.
+- `mod.rs`: declares the submodules, all `pub` for the binary except
+  `nft`.
 - `dns.rs`: the resolver. `bind_listener` binds the LAN listener with
   arrival-interface reporting on; `probe_upstream` checks the daemon's
   resolver at start; `serve` and `run_dns_resolver` answer queries. Only
@@ -62,6 +63,11 @@ configuration is the `gateway` section, `../config/gateway.rs`.
   the pool tick publishes. It uses the daemon control socket's protocol
   and `serve` (`../control/`) and binds through `../utils/sockbind.rs`.
   `fipstop`'s gateway tab reads it.
+- `events.rs`: `apply`, which turns one pool event into a command for the
+  NAT worker and a proxy NDP change and queues both without waiting, so
+  the main loop drains the event channel as fast as events arrive.
+- `nft/`: the nftables netlink encoder `nat.rs` builds its batches with,
+  private to this module. Its own README describes it.
 - `shutdown.rs`: `stop_tasks`, which stops the resolver, tick and control
   tasks in an order that lets each end, and abandons any that does not end
   within `STOP_TIMEOUT`, so the route, proxy NDP and NAT cleanup after it

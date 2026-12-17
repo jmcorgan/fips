@@ -124,8 +124,8 @@ the XX pattern, hashes only the x coordinate of each DH result, sets no
 prologue and uses empty handshake associated data; BOLT 8 hashes the compressed
 point, mixes the prologue `lightning` into `h`, and uses `h` as the handshake
 AEAD's associated data. Their first handshake messages also differ in size, 50
-bytes against 33, and past that check the AEAD tag fails, so a BOLT 8 peer is
-not confused with a FIPS peer.
+bytes for BOLT 8 against 33 for FIPS, and past that check the AEAD tag fails,
+so a BOLT 8 peer is not confused with a FIPS peer.
 
 That argument is about domain separation, and on those grounds it holds. It
 does not cover transcript binding, which is the property actually absent.

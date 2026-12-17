@@ -20,9 +20,11 @@ live with that crate in `crates/fips/examples/`.
 ## Rules for changing it
 
 - These directories are not cargo targets: no crate's directory holds them.
-  The two sidecar images that build FIPS copy the workspace manifest, the
-  lock file and `crates/` into their build stage, so a file a build needs
-  outside `crates/` must be copied there too.
+  The two Nostr relay images copy the workspace manifest, the lock file and
+  `crates/` into their build stage, so a file a build needs outside
+  `crates/` must be copied there too, and let through by the
+  `Dockerfile.dockerignore` beside it. The k8s sidecar image copies the
+  whole repository, filtered by the root `.dockerignore`.
 - Every base image in `sidecar-nostr-relay/` and
   `sidecar-nostr-mixnet-relay/`, an `ARG` default a `FROM` takes included, is
   pinned by digest, and `testing/check-base-pins.sh` fails one that is not;

@@ -38,11 +38,23 @@
 #                    one, an entry for a scenario NIGHTLY_CHAOS does not
 #                    list, one also in CHAOS_SUITES or on a GitHub leg, and
 #                    one tier 3's chaos part does not batch each fail.
+#   dead-grace-long, maelstrom, maelstrom-sparse: the long chaos scenarios
+#                    (780 s and 600 s), which tier 3 runs once each after its
+#                    batch (ci-local.sh's NIGHTLY_LONG) and no push-started
+#                    run takes. They are not in NIGHTLY_ONLY, and this check
+#                    does not hold them to a reason.
 #
 # Deliberate GitHub-only (NOT in the local run), with reason:
 #   deb-install ubuntu22 on arm64 — the local host is x86_64 and cannot run an
 #                    arm64 package. The GitHub leg installs the arm64 package
 #                    and starts the daemon on an arm runner.
+#
+# GitHub-only, and outside this comparison altogether:
+#   testing/check-pfsense-pkg.sh and testing/pfsense-install-smoke.sh: run
+#                    by package-freebsd.yml, on trunk pushes, tags and pull
+#                    requests, inside a FreeBSD VM that builds the pfSense
+#                    packages. The local host has no FreeBSD VM and builds no
+#                    pfSense package, and the step comparison covers ci.yml.
 #
 # Deliberately local-only, and outside this comparison altogether:
 #   cross-check    — with --cross-check, ci-local.sh's build stage compiles

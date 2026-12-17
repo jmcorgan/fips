@@ -1,14 +1,14 @@
 # crates/fips/src/identity
 
 The fips-mesh crate's face of the identity types. The types themselves (the
-node identity and keypair, `NodeAddr`, `Ipv6Address`, `PeerIdentity`,
-the authentication challenge and response, and the npub and nsec
-encodings) live in `fips-core` (`crates/fips-core/src/identity/`, whose README
-explains how the identifiers derive from one key), and the rest of this
+node identity and keypair, `NodeAddr`, `Ipv6Address`, `PeerIdentity`
+and the npub and nsec encodings) live in `fips-core`
+(`crates/fips-core/src/identity/`, whose README explains how the
+identifiers derive from one key), and the rest of this
 crate and library users name them there, as `fips_core::identity::...`.
 This level binds the core's randomized types to the host's random source.
-The module is declared `pub` in `../lib.rs`, which re-exports its two
-aliases at the crate root.
+The module is declared `pub` in `../lib.rs`, which re-exports its alias
+`Identity` at the crate root.
 
 ## Files
 

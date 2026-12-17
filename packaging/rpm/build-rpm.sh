@@ -39,11 +39,6 @@ Options:
                       from a default build of the same commit.
   --output-dir <dir>  Where to put the finished .rpm. Defaults to deploy/ under
                       the project root.
-
-Environment:
-  HOST_UID, HOST_GID  Give the finished package to this owner. Set by a
-                      container build, whose root would otherwise leave a file
-                      on the mounted tree that its owner cannot remove.
   --name-file <path>  Also write the finished package's file name (basename
                       only) to <path>.
   --bin-dir <dir>     Package the binaries in <dir> rather than the ones in
@@ -51,6 +46,11 @@ Environment:
                       how the container build packages binaries compiled
                       somewhere else.
   -h, --help          Show this help
+
+Environment:
+  HOST_UID, HOST_GID  Give the finished package to this owner. Set by a
+                      container build, whose root would otherwise leave a file
+                      on the mounted tree that its owner cannot remove.
 EOF
 }
 

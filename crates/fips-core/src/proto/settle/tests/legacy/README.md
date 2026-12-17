@@ -8,7 +8,7 @@ properties can be checked on it.
 
 - `mod.rs`: declares the files below.
 - `master.rs`: `MasterParty`, the current node's settlement transcribed
-  from `master` at `db946033` by reading the code, with the crossed-dial
+  from `master` at `750b58b3` by reading the code, with the crossed-dial
   fix the node takes beside it (below). Its rekey is a real
   rekey machine and its paths a real bundle, one per held peer as the node
   holds them (`../joint/machines.rs`, `../joint/route.rs`), so its messages
@@ -34,7 +34,7 @@ properties can be checked on it.
 
 ## What `master.rs` transcribes
 
-At `db946033`, each site with its line, read at that ref. The machines and
+At `750b58b3`, each site with its line, read at that ref. The machines and
 the shell keep the same split the node does: what is a machine's decision
 is the real machine's here, and each row is the shell around it. This table
 is a reviewer's checklist. A change at one of these lines reds no test of
@@ -57,7 +57,7 @@ that the rest of the transcription stands.
 | `handshake.rs`, `msg2_to_link` | `:1846` | `reply` |
 | `handshake.rs`, `handle_msg2`; `fmp/core.rs`, `cross_connection_winner`, `establish_outbound` | `:1934`, `:40`, `:538` | `msg2` |
 | `handshake.rs`, the swap: `move_session`, `run_renewed`, `paths_renewed` | `:2289`, `:2300` | `msg2`'s move arm, with the fix below: the dial's link held, the renewal's released paths given to the link left, and that link retired |
-| `peer/active.rs`, `move_session`, `current_addr`, `path_match`, `touch` | `:739`, `:803`, `:951`, `:1385` | `Machines::moved`, `to`, `Machines::matched`, the heard fields in `frame` |
+| `peer/active.rs`, `move_session`, `current_addr`, `path_match`, `touch` | `:739`, `:803`, `:947`, `:1381` | `Machines::moved`, `to`, `Machines::matched`, the heard fields in `frame` |
 | `node/mod.rs`, `close_handshake_link_connection`, `addr_carries_other_peer`, `remove_link` | `:3229`, `:3251`, `:3279` | `close_leg`, `carried` as the fix's close rule below, `unlink` |
 | `node/mod.rs`, `addr_to_link`, `add_link`, `find_link_by_addr` | `:621`, `:3181`, `:3208` | `indexed`, derived as the fix below derives it |
 | `node/dataplane/dispatch.rs`, `remove_active_peer` | `:176` | `close` |
@@ -70,7 +70,7 @@ that the rest of the transcription stands.
 | `node/handlers/timeout.rs`, a reaped leg's connection | `:146` | `reap` |
 | `crates/fips-core/src/proto/rekey/mod.rs`, `impl From<Carry> for SetupFacts` | | `Machines::moved` |
 
-Read at `db946033` and not modelled, each because the world has no way to
+Read at `750b58b3` and not modelled, each because the world has no way to
 reach it: the operator's pin and its `Unpin` at a swap or a restart
 (`handshake.rs:2333`, no start pins a path); the silent-session back-off and
 the inbound cap; `is_established_link_msg1` and `msg1_waiver`, which price a
@@ -83,9 +83,9 @@ world grew one, so this model does too.
 ### The crossed-dial fix
 
 The node changes these rules in the same work, and this model with them, so
-they are not `db946033`'s:
+they are not `750b58b3`'s:
 
-| Rule | At `db946033` | Here |
+| Rule | At `750b58b3` | Here |
 | --- | --- | --- |
 | A move's link (FRC-1201 Section 5.6) | the peer keeps the link it was held on; the dial's link is closed and removed | the peer holds the link its dial set up, outbound, at the address dialed; the renewal's released paths are that left link's, and the left link is closed by the close rule and removed. `MoveKeepsInboundLink` puts back the old arm alone |
 | The close rule, `carried` | a peer on another link sends or is proven there | a live link other than the one closed uses the pair: a link a peer holds at each pair its bundle holds proven, a link no peer holds, a handshake's, at the address it was set up at |
@@ -98,7 +98,7 @@ they are not `db946033`'s:
 The deployed node, at the tag `v0.5.3` (`f4a5b4a8`), with the line ranges
 read there:
 
-- `crates/fips/src/node/handlers/handshake.rs`: the replay memory (`:100-200`,
+- `src/node/handlers/handshake.rs`: the replay memory (`:100-200`,
   `MAX_REPLAYED_MSG1S` at `:91`), `establish_snapshot` and
   `outbound_snapshot` (`:220-284`), `answer_msg1` and `link_reachable`
   (`:488-582`), `handle_msg1` (`:584-1541`): the duplicate short circuit
@@ -112,20 +112,20 @@ read there:
   (`:163-255`), `REKEY_MIN_LINK_AGE_SECS` (`:630`), `poll_rekey` (`:741`),
   `poll_rekey_resends` (`:787`), `establish_inbound` (`:830-948`),
   `establish_outbound` (`:950-959`).
-- `crates/fips/src/peer/active.rs`: `replace_session` (`:617-630`), `is_heard`
+- `src/peer/active.rs`: `replace_session` (`:617-630`), `is_heard`
   (`:840`), the rekey slots: `answered_before`, `is_setup`, `note_setup`,
   `set_pending_session`, `answer_rekey`, `release_pending`,
   `cutover_to_new_session`, `handle_peer_kbit_flip`, `adopt_pending`,
   `retire_pending`, `abandon_rekey` (`:1150-1622`).
-- `crates/fips/src/node/handlers/rekey.rs`: `DRAIN_WINDOW_SECS` (`:27`),
+- `src/node/handlers/rekey.rs`: `DRAIN_WINDOW_SECS` (`:27`),
   `pending_hold` (`:120-137`), `check_rekey` (`:148-345`), the rekey
   resends (`:511-540`).
-- `crates/fips/src/node/dataplane/encrypted.rs`: `handle_encrypted_frame`
+- `src/node/dataplane/encrypted.rs`: `handle_encrypted_frame`
   (`:47-370`), the pending trial (`:100-200`) and the first-heard forget
   (`:351`).
 - `src/node/dataplane/peer_actions.rs`: the `SendHandshake` arm's failed
-  msg2 send (`:170-215`). `crates/fips/src/node/dataplane/dispatch.rs`:
-  `remove_active_peer` (`:114`). `crates/fips/src/node/mod.rs`:
+  msg2 send (`:170-215`). `src/node/dataplane/dispatch.rs`:
+  `remove_active_peer` (`:114`). `src/node/mod.rs`:
   `close_handshake_link_connection`, `addr_carries_other_peer` and
   `remove_link` (`:2836-2888`).
 
@@ -142,7 +142,7 @@ Where it differs from `master.rs`, each read at both refs:
 - An own rekey is abandoned after its resends, with no deadline of its
   own; a rekey answer that cannot be sent arms no pending.
 - The gates read the wall clock; the node has them on the peer clock
-  since `f7db531c`.
+  since `7ede6cbc`.
 - The peer's address is its own field, with no bundle, no link-dead timer
   and no feed.
 
@@ -151,13 +151,14 @@ It keeps its own rekey transcription, so a change to the machine reaches
 now agree, and neither is a difference any more: the rekey msg2 puts the
 peer's new epoch on record at once (the machine does too, at the msg2 that
 reveals it), and a frame under the previous session marks the peering heard
-(a frame of any slot does, at `db946033`), the replay memory being forgotten
+(a frame of any slot does, at `750b58b3`), the replay memory being forgotten
 at the first frame.
 
 ### Why the tag
 
-No tag newer than `v0.5.3` exists, and this model was first transcribed from
-`9fc10516`, 65 commits after it, so pinning it to the tag is a step back.
+When this model was pinned, no tag newer than `v0.5.3` existed, and it was
+first transcribed from `9fc10516`, 65 commits after it, so pinning it to the
+tag was a step back. `v0.5.4`, tagged since, is not modelled here.
 `git diff v0.5.3 9fc10516` over the transcribed files touches four of them.
 Each hunk, by the line at `v0.5.3`, and what it decides here:
 
@@ -179,7 +180,7 @@ Each hunk, by the line at `v0.5.3`, and what it decides here:
 | `node/mod.rs` | `:3986`, `:3995-3996` | the send path's MTU check before a counter is reserved | none: the world's frames all fit |
 
 So no hunk decides a modelled rule, and the model's code is what it was: only
-its line references moved. `crates/fips/src/node/handlers/rekey.rs`, `encrypted.rs`,
+its line references moved. `src/node/handlers/rekey.rs`, `encrypted.rs`,
 `peer_actions.rs`, `dispatch.rs` and `fsp/limits.rs` have no difference
 between the two refs (`git diff --stat`). `v0.5.0` to `v0.5.2` differ by over
 two thousand lines in those files (`git diff --stat <tag> 9fc10516`); whether

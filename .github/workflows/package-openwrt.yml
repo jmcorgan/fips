@@ -488,6 +488,21 @@ jobs:
           fi
           echo "    PASS debian-binary content: 2.0"
 
+          # Every member must be owned by root, since opkg keeps an
+          # archive's owners when it extracts. testing/openwrt/package-test.sh
+          # checks the same (O1) in the openwrt-scripts suite.
+          for archive in "$IPK" "$WORK/control.tar.gz" "$WORK/data.tar.gz"; do
+            not_root=$(tar --numeric-owner -tvzf "$archive" | awk '$2 != "0/0" { print $2, $6 }')
+            if [ -n "$not_root" ]; then
+              echo "FAIL: members of $(basename "$archive") not owned by 0/0:"
+              echo "$not_root"
+              fail=1
+            else
+              echo "    PASS owners: every member of $(basename "$archive") is 0/0"
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+
           # Inspect data.tar.gz contents.
           DATA_LIST="$WORK/data.list"
           tar -tzf "$WORK/data.tar.gz" > "$DATA_LIST"

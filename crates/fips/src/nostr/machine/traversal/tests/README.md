@@ -16,8 +16,8 @@ child module and reaches its private items.
 - `failures.rs`, of `failures.rs`: the per-npub failure streaks, the warning
   window, cooldowns, protocol-mismatch cooldowns, observed skew and the size
   cap.
-- `rules.rs`, of `rules.rs`: FRC-1601 Appendix C.5 (the offer and answer
-  bodies, the answer's checks, the freshness table, the node-address
+- `rules.rs`, of `rules.rs`: the specification's worked example (the offer
+  and answer bodies, the answer's checks, the freshness table, the node-address
   ordering of a dual initiation and the replayed copy), and the text and
   warning class of each offer refusal.
 - `gate.rs`, of `gate.rs`: the inbound signal rate limit, its refill, and the

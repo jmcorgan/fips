@@ -29,6 +29,10 @@ fi
 # only; the umask is set in a subshell so it reaches nothing started later.
 ( umask 077 && printf '%s\n' "$FIPS_NSEC" > /etc/fips/fips.key )
 
+# A fips.yaml mounted at this path is used as it is, never overwritten.
+if [ -e /etc/fips/fips.yaml ]; then
+    echo "Using the mounted /etc/fips/fips.yaml"
+else
 cat > /etc/fips/fips.yaml <<EOF
 node:
   identity:
@@ -57,12 +61,13 @@ transports:
 peers:
 ${PEERS_SECTION:-  []}
 EOF
-
 echo "Generated /etc/fips/fips.yaml"
+fi
 
 # --- Apply iptables rules for strict network isolation ---
 #
-# Goal: only FIPS UDP transport (port 2121) may use eth0.
+# Goal: only FIPS transport traffic (UDP 2121, outbound TCP 443 to any
+# host, and the local TCP listener) may use eth0.
 # All other eth0 traffic is dropped. fips0 and loopback are unrestricted.
 # This ensures the app container (sharing this network namespace) can only
 # communicate over the FIPS mesh.
