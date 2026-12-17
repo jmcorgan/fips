@@ -808,20 +808,56 @@ adapter's status socket reports them.
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entry on the
 control socket no longer answering the TUN fields.
 
-## `NatManager::new` takes the TUN's name
+## Gateway functions take the TUN's name
 
 **What changed.** On Linux, `fips::gateway::nat::NatManager::new` takes
 the daemon's TUN interface name as a second argument,
 `new(lan_interface, tun_interface, pool)`, where it took
 `new(lan_interface, pool)` and assumed `fips0`. Its NAT and firewall
-rules match that interface.
+rules match that interface. `fips::gateway::dns::run_dns_resolver` and
+`fips::gateway::dns::serve` take the same name as a new last parameter,
+`mesh_if: String`, and drop unanswered any query that arrives on that
+interface.
 
 **What to do.** Pass the name of the node's TUN, the `tun.name` it was
-configured with.
+configured with, to all three.
 
-**Recorded in** the CHANGELOG's v0.6.0 Fixed section: the Gateway entry
-on `fips-gateway` using the daemon's `tun.name`. The signature change
-has no entry.
+**Recorded in** the CHANGELOG's 0.5.4 Changed section: the Library
+entry, whose changes v0.6.0 shares. The 0.5.4 Fixed section's Gateway
+entry on `fips-gateway` using the daemon's `tun.name` records the
+behaviour.
+
+## `NatError` no longer converts from `rustables` errors
+
+**What changed.** On Linux, `fips::gateway::nat::NatError` no longer
+implements `From<rustables::error::BuilderError>` or
+`From<rustables::error::QueryError>`, because the gateway now builds its
+own nftables batches and no longer uses `rustables`. Its variants are
+unchanged.
+
+**What to do.** Code that turned one of those errors into a `NatError`
+with `?` or `.into()` converts it itself, as the removed impls did:
+`.map_err(|e| NatError::Nftables(e.to_string()))`.
+
+**Recorded in** the CHANGELOG's 0.5.4 Changed section: the Library
+entry, whose changes v0.6.0 shares.
+
+## `BloomState::next_sequence` takes the peer and a floor
+
+**What changed.** `next_sequence` on `BloomState`, now
+`fips_core::proto::bloom::BloomState`, takes the peer's `NodeAddr` and a
+floor, `next_sequence(&peer, floor)`, where it took no arguments. It
+returns a sequence per peer: `floor` for a peer it has no entry for, and
+one more than the last value sent to that peer after that.
+
+**What to do.** Pass the peer the announce is for and a floor that grows
+faster than any one peer's sequence can, so that a peer removed and
+re-established is reseeded above every value it was sent before. The
+type is outside fips-core's semver promise, as the section on that
+above says.
+
+**Recorded in** the CHANGELOG's 0.5.4 Changed section: the Library
+entry, whose changes v0.6.0 shares.
 
 ## The BLE tie-breaker counters are gone
 
@@ -982,6 +1018,32 @@ now, as their sections above say. Code that starts from
 **Recorded in** the CHANGELOG's v0.6.0 entries on each setting, in its
 Added, Fixed and Security sections. `CacheConfig::test_ttl`, the
 test-only `node.cache.test_coord_ttl_secs`, has no entry.
+
+## Transport statistics and pool types gained fields
+
+**What changed.** These public types have fields they did not have in
+v0.5.3:
+
+| Type | New fields |
+| ---- | ---------- |
+| `fips::transport::ethernet::stats::EthernetStats` and `EthernetStatsSnapshot` | `kernel_drops`, `group_drops` |
+| `fips::transport::ble::pool::BleConnection` | `send_tx`, `path_tx`, `send_task`, `outbound`, `id`, `proven`, `held_from` |
+| `fips::gateway::pool::PoolEvent::MappingCreated` (Linux) | `ready` |
+
+`ready` is a `watch::Sender<bool>`: the DNS resolver answers with the
+mapping's virtual address only once it reads `true`, and dropping it
+unset tells the resolver the mapping's rules will not come.
+
+**What to do.** Code that builds one of these with a struct literal adds
+the new fields, and code that destructures one without `..` names them
+or adds `..`. A consumer of `PoolEvent::MappingCreated` that installs
+the mapping's rules sends `true` on `ready` once they are in place.
+
+**Recorded in** the CHANGELOG's 0.5.4 Changed section, the Library
+entry, for `group_drops`, `proven`, `held_from` and `ready`; and the
+v0.6.0 Fixed section's Transports entry on the Ethernet transport
+reporting kernel drops, for `kernel_drops`. The other `BleConnection`
+fields have no entry.
 
 ## Settings and behaviour from the node upgrade guide
 
