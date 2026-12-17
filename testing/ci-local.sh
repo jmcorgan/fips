@@ -636,6 +636,7 @@ GUARDS=(
     "run_fwtable fw-table"
     "run_release_signing release-signing"
     "run_release_key release-key"
+    "run_docker_mirror docker-mirror"
     "run_fmt fmt"
     "run_node_context node-context-guard"
 )
@@ -3820,6 +3821,18 @@ run_release_signing() {
     info "[release-signing] Checking the release signing scripts with a throwaway key"
     bash "$PROJECT_ROOT/packaging/signing/test-release-signing.sh" || rc=$?
     record "release-signing" "$rc"
+    return 0
+}
+
+# The helper GitHub-hosted runners use to pull Docker Hub images through
+# mirror.gcr.io, against stub sudo, systemctl and docker: it never touches this
+# host's daemon. Hermetic, a second or two. Mirrored in ci.yml's ci-parity job
+# by hand.
+run_docker_mirror() {
+    local rc=0
+    info "[docker-mirror] Checking the Docker Hub mirror helper"
+    bash "$PROJECT_ROOT/.github/scripts/test-docker-mirror.sh" || rc=$?
+    record "docker-mirror" "$rc"
     return 0
 }
 

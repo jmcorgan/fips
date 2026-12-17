@@ -105,9 +105,39 @@ run `install-nak.sh` in their image builds (see its entry below).
   and network access to the archive and the registry, and exits 2 when it
   cannot run. `ci.yml`'s `ci-parity` job runs it last.
 
+- `docker-hub-mirror.sh`: on a GitHub-hosted Linux runner, adds Google's
+  Docker Hub mirror, `https://mirror.gcr.io`, to the docker daemon's
+  `registry-mirrors` in `/etc/docker/daemon.json` and reloads docker, so
+  `docker pull`, `docker run`, `docker build` and `docker compose build` ask
+  the mirror before Docker Hub, whose anonymous pull limit the runners' shared
+  addresses exhaust. It merges with jq, keeping every other key and any mirror
+  already listed, and does nothing on any other host, so local CI and the
+  image references in the source are untouched; a digest-pinned reference
+  resolves the same through either. When the mirror refuses or fails a pull,
+  dockerd goes on to Docker Hub itself. dockerd reports a mirror with a
+  trailing slash, so mirrors are compared without one. If the reload does not
+  take, it restarts docker; if that fails, it restores the original file and
+  warns. It exits 1 only when docker does not answer at the end. Every job
+  that pulls or builds Docker Hub images on a hosted runner runs it right
+  after checkout (its header lists them); a new such job should too. Jobs
+  whose image comes from a job-level `container:` (`aur-publish.yml`'s
+  `aur-build`, `aur-publish-git.yml`'s `aur-lint-fips-git`) are pulled by the
+  runner before any step, so they still pull `archlinux:base-devel` from
+  Docker Hub directly. Naming the mirror in `container:` would lose the
+  fallback to Docker Hub.
+- `test-docker-mirror.sh`: tests `docker-hub-mirror.sh` with stub `sudo`,
+  `systemctl` and `docker` and a temporary `daemon.json`: the runner image's
+  keys kept, a missing file created, another mirror kept, no write when the
+  mirror is listed or live, invalid JSON left alone, a restart when a reload
+  does not take, the original restored when the restart fails, exit 1 when
+  docker is down, and nothing on a self-hosted runner. The stub `docker info`
+  reports mirrors with the trailing slash dockerd prints. It needs jq.
+  `ci.yml`'s `ci-parity` job and `testing/ci-local.sh` (`docker-mirror`) run
+  it.
+
 ## Rules for changing it
 
-- All eight are linted with shellcheck as bash by `testing/check-shellcheck.sh`,
+- All ten are linted with shellcheck as bash by `testing/check-shellcheck.sh`,
   which lists them by name. A new script here goes on that list.
 - Each script's header states which workflow and job calls it, and names
   any caller outside the workflows. Keep that true when a call moves.

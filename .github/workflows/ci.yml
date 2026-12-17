@@ -102,6 +102,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
       - name: Install Python deps
         run: pip3 install --quiet pyyaml jinja2
       - name: Check local and GitHub runners cover the same work
@@ -175,6 +177,12 @@ jobs:
       # run_release_key by hand.
       - name: Check the release key and its published fingerprint
         run: bash testing/check-release-key.sh
+      # The helper that points the docker daemon of GitHub-hosted runners at
+      # Google's Docker Hub mirror, against stub sudo, systemctl and docker.
+      # Hermetic, a second or two. Kept in step with ci-local.sh's
+      # run_docker_mirror by hand.
+      - name: Check the Docker Hub mirror helper
+        run: bash .github/scripts/test-docker-mirror.sh
       # Hermetic: synthetic ping functions on a fake clock, no containers, a
       # few seconds. Lives beside the other two so both runners gate on it
       # identically — putting it in only one would create exactly the drift
@@ -451,6 +459,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Use Google's Docker Hub mirror
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/docker-hub-mirror.sh
 
       - name: Set SOURCE_DATE_EPOCH from git (Unix)
         if: runner.os != 'Windows'
@@ -1427,6 +1439,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
+
       - name: Run the OpenWrt maintainer-script scenarios
         timeout-minutes: 5
         run: bash testing/openwrt/maintainer-scripts-test.sh
@@ -1456,6 +1471,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
 
       - name: Run the systemd tarball upgrade scenarios
         timeout-minutes: 10
@@ -1569,6 +1587,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
 
       # Fetch the pre-built Linux binary from job 1
       - name: Download Linux binary
@@ -1878,6 +1899,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
+
       # The builder image travels between runners through the Actions cache,
       # keyed on the image tag the script computes, so any change that would
       # rebuild the image locally (base image, toolchain, Dockerfile.build)
@@ -2056,6 +2080,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
+
       - name: Download the .deb
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -2143,6 +2170,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
+
       - name: Download the .deb
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -2202,6 +2232,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Use Google's Docker Hub mirror
+        run: bash .github/scripts/docker-hub-mirror.sh
 
       - name: Download the .deb
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
