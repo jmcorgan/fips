@@ -89,9 +89,9 @@ whose types are not the ones `fips` uses, so code that passes one of
 them to `fips` does not build. Add it with no features: `fips` turns on
 the `ring` feature it needs, and `test-hooks` and `slow-tests` are for
 the project's own tests and carry no stability promise. Versions of
-`fips-core` below 0.6.0 on crates.io are an unrelated library from
-another code base, so a `fips-core = "0.4"` requirement never selects
-this one.
+`fips-core` below 0.6.0 on crates.io were published from a separate code
+base and are not compatible with this crate, and a `fips-core = "0.4"`
+requirement never selects this one.
 
 The aliases above keep their paths, and all but `CoordCache` keep their
 types, so code that names `fips::Identity` needs no change; the section

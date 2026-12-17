@@ -416,8 +416,8 @@ version change therefore edits two lines of the top-level `Cargo.toml`,
 the workspace version and that pin; cargo refuses to resolve the
 workspace when they differ. Each trunk carries its own dev version in
 both. The first published version is 0.6.0; versions of `fips-core`
-below 0.6.0 on crates.io are an unrelated library from another code
-base.
+below 0.6.0 on crates.io were published from a separate code base and
+are not compatible with this crate.
 
 `testing/check-crate.sh` checks both crates before publication: their
 metadata, the exact pin, that `test-hooks` is not reachable from

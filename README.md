@@ -331,8 +331,8 @@ released together, from one tag, at the same version, and `fips-mesh`
 requires exactly its own version of `fips-core`. The `fips` library
 re-exports the core as `fips::fips_core`, so code that uses `fips-mesh`
 needs no second dependency. Versions of `fips-core` below 0.6.0 on
-crates.io are an unrelated library from another code base. Code written
-against v0.5.x should follow
+crates.io were published from a separate code base and are not compatible
+with this crate. Code written against v0.5.x should follow
 [docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 `cargo install fips-mesh` installs the four binaries, and so does
