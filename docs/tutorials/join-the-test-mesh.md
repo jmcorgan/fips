@@ -145,7 +145,7 @@ sudo fipsctl show transports
 
 `test-us01`'s mesh address derives from its npub. Address it as
 `<npub>.fips` and your daemon's local DNS responder will translate
-that to its `fd97:...` mesh address.
+that to its `fd...` mesh address.
 
 First see the resolved address:
 
@@ -153,7 +153,7 @@ First see the resolved address:
 dig npub1qmc3cvfz0yu2hx96nq3gp55zdan2qclealn7xshgr448d3nh6lks7zel98.fips AAAA +short
 ```
 
-You should see one `fd97:...` line.
+You should see one `fd...` line.
 
 Now ping it:
 
@@ -214,7 +214,7 @@ to. You have seen:
   free, through the mesh. The same shape extends to every other
   node `test-us01` can reach.
 - **Naming.** The local `.fips` resolver translated npub-form
-  hostnames into their `fd97:...` mesh addresses with no external
+  hostnames into their `fd...` mesh addresses with no external
   DNS traffic.
 - **End-to-end.** ICMPv6 traffic over the FIPS data plane reached
   both destinations and came back, end-to-end encrypted along
