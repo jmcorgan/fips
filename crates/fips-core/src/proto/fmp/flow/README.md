@@ -16,8 +16,8 @@ carries out this flow's decisions instead). Next's code is the spec here,
 except where the port's fixes changed next's rules: the msg3 crossing and
 both halves of the same-side rule follow FRC-2201 Section 5.7, the
 admission cap's count of an answer until its msg3 follows FRC-2201, and
-the silent count of only the sessions the peer dialed follows the
-operator's decision. The
+the silent count of only the sessions the peer dialed follows a local
+rule. The
 module comment of `mod.rs` lists where the flow differs from the IK flow.
 
 ## Files

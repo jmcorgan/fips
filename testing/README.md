@@ -774,7 +774,7 @@ is printed on every run, and is settled by the next merge. The check cannot
 say that a reason is true; a merge's review does.
 
 The merged commit is the second parent of the newest merge on `HEAD`'s
-first-parent line, never a branch name: the internal builder's checkout and
+first-parent line, never a branch name: the self-hosted CI runner's checkout and
 a development checkout with unpushed trunks both have a `master` behind the
 merge. The check prints that commit and the merge's subject. Only test
 files a build reaches are read: it starts at the targets of each package's

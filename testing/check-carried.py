@@ -36,8 +36,8 @@ item the merge has not yet classed, held to be settled by the next merge.
 
 The merged commit comes from HEAD's own history, never from a branch name: it
 is the second parent of the newest merge on HEAD's first-parent line, which a
-merge of master into next guarantees is there. The internal builder runs this
-in a detached worktree whose local `master` and `origin/master` lag the
+merge of master into next guarantees is there. The self-hosted CI runner runs
+this in a detached worktree whose local `master` and `origin/master` lag the
 merge, and a development checkout's `origin/master` lags while the trunks are
 unpushed, so a branch name would read the wrong commit. The check prints the
 commit it used and the merge's subject, so a merge of something other than

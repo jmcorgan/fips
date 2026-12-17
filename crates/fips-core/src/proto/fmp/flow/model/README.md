@@ -79,7 +79,7 @@ frames on the established link only, since a move changes the link.
 
 ## Rules for changing it
 
-- Change the judge only from FRC-2201 or an operator decision, never from
+- Change the judge only from FRC-2201 or a deliberate local rule, never from
   the code. A new local rule gets a `LocalRule` variant, a line above, and
   a test of its value.
 - It names nothing outside itself: no `crate::` path, and no module of the

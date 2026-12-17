@@ -1679,7 +1679,7 @@ async fn established_predicate_is_independent_of_should_admit_msg1() {
         node.transports
             .insert(transport_id, TransportHandle::Udp(udp));
 
-        let hostname_addr = TransportAddr::from_string("core-vm.example:2121");
+        let hostname_addr = TransportAddr::from_string("node-b.example.net:2121");
         let link_id = node.allocate_link_id();
         node.links
             .raw_index()
