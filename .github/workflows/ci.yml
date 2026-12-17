@@ -138,6 +138,8 @@ jobs:
         run: bash testing/check-base-pins.sh
       - name: Check every source comment resolves in-repo
         run: bash testing/check-comment-refs.sh
+      - name: Check committed text names no internal infrastructure
+        run: bash testing/check-internal-refs.sh
       - name: Check every ignored test against its inventory
         run: python3 testing/check-ignored-tests.py
       - name: Check no non-test code uses std 64-bit atomics

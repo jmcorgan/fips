@@ -432,6 +432,7 @@ STEPS = {
         "Check every action is pinned to a commit SHA": "action-pins",
         "Check every CI base image is pinned by digest": "base-pins",
         "Check every source comment resolves in-repo": "comment-refs",
+        "Check committed text names no internal infrastructure": "internal-refs",
         "Check every ignored test against its inventory": "ignored-tests",
         "Check no non-test code uses std 64-bit atomics": "portable-atomics",
         "Check the Nostr machine guard against its fixtures": "nostr-machine",
@@ -583,6 +584,8 @@ CMDS = {
         ["testing/check-base-pins.sh"],
     ("ci-parity", "Check every source comment resolves in-repo"):
         ["testing/check-comment-refs.sh"],
+    ("ci-parity", "Check committed text names no internal infrastructure"):
+        ["testing/check-internal-refs.sh"],
     ("ci-parity", "Check every ignored test against its inventory"):
         ["testing/check-ignored-tests.py"],
     ("ci-parity", "Check no non-test code uses std 64-bit atomics"):

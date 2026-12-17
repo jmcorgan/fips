@@ -336,6 +336,7 @@ what it cannot see.
 | --- | --- | --- |
 | `check-action-pins.sh` | Every third-party action a workflow uses is pinned to a 40-character commit SHA with its tag in a trailing comment. | `action-pins` |
 | `check-comment-refs.sh` | No committed comment or document names a private planning identifier or plan vocabulary, and no comment in any `crates/*/src/` cites a `*.md` path missing from the tree. | `comment-refs` |
+| `check-internal-refs.sh` | No committed text names a private host, domain, filesystem path or CI system of the maintainers, or attributes a rule to a person by date. The generic patterns are in the script, and its attribution and named-builder phrases are also matched when wrapped across a comment line; `FIPS_INTERNAL_NAMES_FILE`, when set, names a file of further private names (one regex per line), which GitHub CI does not set. | `internal-refs` |
 | `check-portable-atomics.py` | Non-test code in any `crates/*/src/` uses no std `AtomicU64` or `AtomicI64`, which 32-bit MIPS lacks (`portable_atomic` instead). | `portable-atomics` |
 | `check-mount-tmpdir.py` | No bare `mktemp` result becomes a `docker run` bind-mount source; `shared_tmpdir` in `lib/image-build.sh` is the way to make one. | `mount-tmpdir` |
 | `check-ci-labels.py` | Every container, network, volume and image a CI script creates carries the run label beside the generic CI label. | `ci-labels` |

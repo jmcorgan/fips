@@ -613,6 +613,7 @@ GUARDS=(
     "run_action_pins action-pins"
     "run_base_pins base-pins"
     "run_comment_refs comment-refs"
+    "run_internal_refs internal-refs"
     "run_ignored_tests ignored-tests"
     "run_portable_atomics portable-atomics"
     "run_nostr_machine nostr-machine"
@@ -3409,6 +3410,17 @@ run_comment_refs() {
     info "[comment-refs] Checking that every source comment resolves in-repo"
     "$SCRIPT_DIR/check-comment-refs.sh" || rc=$?
     record "comment-refs" "$rc"
+}
+
+# Committed text names no private host, domain, path or CI system, and
+# attributes no rule to a person by date: the tree is public. The generic
+# patterns are in the script; FIPS_INTERNAL_NAMES_FILE, when the caller sets
+# it, adds private names that must not be committed even as a denylist.
+run_internal_refs() {
+    local rc=0
+    info "[internal-refs] Checking that committed text names no internal infrastructure"
+    "$SCRIPT_DIR/check-internal-refs.sh" || rc=$?
+    record "internal-refs" "$rc"
 }
 
 # Every ignored test must carry a reason and an entry in
