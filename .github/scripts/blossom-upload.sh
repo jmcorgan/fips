@@ -19,17 +19,18 @@
 # from a copy with no extension, which nak sends as application/octet-stream,
 # the type the accepted .ipk uploads carry. The Blossom address is the
 # content's hash, so the name uploaded is not visible anywhere; the NIP-94
-# event carries the real filename.
+# event carries the real filename. That server refuses the .apk packages even
+# then, so they are not uploaded at all: github-asset.sh gives their events
+# the GitHub release asset instead.
 #
 # A failed upload is not fatal to the release, which already carries the
 # package, but it is made visible: a ::warning:: annotation and a line in the
 # run summary ($GITHUB_STEP_SUMMARY), since the NIP-94 event for the file is
 # then not published.
 #
-# Called from .github/workflows/package-openwrt.yml by both the .ipk (`build`)
-# and .apk (`build-apk`) jobs' "Upload to Blossom" steps, which run on release
-# tags only. .github/scripts/test-blossom-upload.sh tests it against a stub
-# server.
+# Called from .github/workflows/package-openwrt.yml by the .ipk (`build`) job's
+# "Upload to Blossom" step, which runs on release tags only.
+# .github/scripts/test-blossom-upload.sh tests it against a stub server.
 #
 # BLOSSOM_RETRY_DELAY scales the pause between attempts (attempt N waits N
 # times this many seconds); the default is 10. The test sets it to 0.

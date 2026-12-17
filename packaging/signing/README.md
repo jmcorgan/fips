@@ -88,7 +88,7 @@ it could not run.
   unsigned and the release stays red until it is deleted or rebuilt.
 - **What is not covered:** crates.io (it has its own mechanism), the
   `fips-git` AUR package (built from git), and the OpenWrt packages' Blossom
-  and NIP-94 copies.
+  copies and NIP-94 events.
 
 ### The signature policy
 
@@ -201,9 +201,9 @@ The maintainer's decisions on release signing:
 - the AUR package builds from the `fips-<version>-source.tar.gz` release
   asset, not GitHub's generated archive, and from the v0.6 series on
   makepkg checks that asset's signature;
-- the OpenWrt package copies uploaded to Blossom and announced over NIP-94,
-  and the `fips-git` AUR package, are not signed; the same OpenWrt files are
-  signed as GitHub release assets;
+- the OpenWrt package copies uploaded to Blossom (the `.ipk`), the NIP-94
+  events announcing the `.ipk` and `.apk`, and the `fips-git` AUR package are
+  not signed; the same OpenWrt files are signed as GitHub release assets;
 - if both offline copies are lost with no sign of compromise, the key is
   replaced without being revoked (see the signature policy above).
 

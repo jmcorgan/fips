@@ -676,16 +676,18 @@ versioned `<branch>.<height>.<hash>` as an `.ipk` and `0.0.0_git<height>-r0`
 as an `.apk`; between such a build and a release opkg may need the
 `--force-downgrade` described above.
 
-### Release packages on Blossom
+### Release packages on Blossom and Nostr
 
-The `.ipk` and `.apk` built for a release tag are also uploaded to the Blossom
-server `https://blossom.primal.net`, and each upload is announced in a NIP-94
+The `.ipk` and `.apk` built for a release tag are each announced in a NIP-94
 file metadata event (kind 1063) on `wss://relay.damus.io`, `wss://nos.lol`,
 `wss://nostr.mom` and `wss://offchain.pub`. The event carries the file's URL,
 its SHA-256 in the `x` tag, its file name, the OpenWrt architecture in the `A`
-tag and the version in the `v` tag. Development and pull-request builds are
-not uploaded. An upload that fails does not fail the release, so a release can
-be on GitHub without a copy on Blossom.
+tag and the version in the `v` tag. The `.ipk` is uploaded to the Blossom
+server `https://blossom.primal.net` and its event's URL is that copy. That
+server refuses the `.apk`, so the `.apk` is not uploaded there, and its
+event's URL is the GitHub release asset. Development and pull-request builds
+are not announced. A failed upload or announcement does not fail the release,
+so a release can be on GitHub without a copy on Blossom or an event.
 
 ### Upgrading from 0.5.x: transport blocks without `optional: true`
 

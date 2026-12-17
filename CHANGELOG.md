@@ -572,8 +572,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md) says
   how to check a download. The `fips` AUR package has `makepkg` refuse a
   source tarball the release key did not sign. Releases before this one stay
-  unsigned, as do the OpenWrt packages' Blossom copies and the `fips-git` AUR
-  package.
+  unsigned, as do the OpenWrt packages' Blossom copies and NIP-94 events and
+  the `fips-git` AUR package.
 
 - The NixOS module takes its configuration and identity from the NixOS
   configuration. `services.fips.settings` renders `/etc/fips/fips.yaml`,
@@ -1355,6 +1355,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the gateway serves an interface other than `lan`, the address
   `2001:2:f1b5::1/64` an older package left on `network.lan` is removed, so
   the same prefix is no longer on two interfaces.
+
+- OpenWrt `.apk` packages are announced on Nostr relays on a release, as the
+  `.ipk` packages already were, in a NIP-94 event whose URL is the `.apk` on
+  the GitHub release page and whose hash is that of the file GitHub serves.
+  The Blossom server the release uploads to refuses `.apk` files, so no
+  `.apk` was announced before; the `.ipk` keeps its Blossom copy.
 
 #### Windows
 

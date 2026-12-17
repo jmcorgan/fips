@@ -153,8 +153,9 @@ from GitHub's generated archive of the tag.
   trusted publishing, not signed with this key.
 - **`fips-git`.** The development AUR package builds from git `master` and
   has no release tarball to sign.
-- **Blossom and NIP-94 copies** of the OpenWrt packages. Check those
-  against the signed `checksums-openwrt.txt` from the GitHub release.
+- **Blossom copies and NIP-94 events** of the OpenWrt packages. Check a
+  file fetched through them against the signed `checksums-openwrt.txt` from
+  the GitHub release.
 
 ## Earlier release keys
 

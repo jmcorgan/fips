@@ -101,7 +101,7 @@ Finding and reaching peers through Nostr works as in v0.5, and is safer by defau
 - **More dependable.** A traversal no longer gives up within milliseconds when a punch target answers with ICMP port-unreachable on Windows (also in v0.5.4), a peer's traversal cooldown is cleared when its traversal to this node succeeds, nodes now read each other's inbox relay lists (also in v0.5.4), a retried relay subscription no longer delivers each event twice, relay connections close cleanly at shutdown, and the signal lifetime, punch timeout and offer limits have floors.
 - **Easier to see.** Debug lines report a publish no relay took and each refused forged event, with a warning as the count grows.
 
-The Nostr client moves to `nostr-sdk` 0.45, which clears three dependency advisories (see Dependencies). OpenWrt `.apk` packages are published to Blossom and announced on Nostr relays on a release, as `.ipk` packages already were (also in v0.5.4). See [enable-nostr-discovery.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/enable-nostr-discovery.md).
+The Nostr client moves to `nostr-sdk` 0.45, which clears three dependency advisories (see Dependencies). OpenWrt `.apk` packages are now announced on Nostr relays on a release, as `.ipk` packages already were, in a NIP-94 event that points at the `.apk` on the GitHub release page; the Blossom server refuses `.apk` files, so only the `.ipk` has a Blossom copy. See [enable-nostr-discovery.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/enable-nostr-discovery.md).
 
 ## Reliability
 

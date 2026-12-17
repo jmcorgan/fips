@@ -75,7 +75,8 @@ file name, `<version>-<release>` is the RPM version that
 
 <!-- markdownlint-enable MD013 -->
 
-The `.ipk` and `.apk` are also uploaded to Blossom; see
+The `.ipk` and `.apk` are also announced over Nostr in NIP-94 events,
+and the `.ipk` is uploaded to Blossom; see
 `packaging/openwrt-ipk/README.md` in the source tree. No pfSense package
 is published for ARM appliances, and no FreeBSD package for `aarch64`.
 
