@@ -127,12 +127,10 @@ can rebuild any state by replaying the path that reached it.
   the named differences and their resyncs (the late second dial's
   fallback, the replay memory, the silent-session back-off, an ephemeral
   the rekey machine recorded when it refused it (switch
-  `RecordedCompared`), the rekey machine's cutover at the peer's frame
-  (`FrameCutoverMissed`), the larger node's yielded rekey, an own rekey
-  ended with its peering, a frame under a drained session counted as
-  heard, and a msg1 from a pair the party's bundle holds proven, which the
-  model reads as off the link and is compared as arriving at the setup
-  pair (`ProvenCompared`)).
+  `RecordedCompared`), an own rekey ended with its peering, a frame
+  under a drained session counted as heard, and a msg1 from a pair the
+  party's bundle holds proven, which the model reads as off the link and
+  is compared as arriving at the setup pair (`ProvenCompared`)).
   `resync_close` gives the close a node with no fallback makes at a late
   second dial's move. Its tests show the late dial's close and the
   proven-path comparison on planted logs.
@@ -141,7 +139,9 @@ can rebuild any state by replaying the path that reached it.
   `master` converging on the same schedule, which stay on those models,
   since the shape is the model's; the previous-life shape, which the
   model's restart held as a leg no longer reaches, is asserted absent on
-  the two schedules that showed it; a control that each start's own script
+  the two schedules that showed it; the restarted node installed from the
+  peer's rekey is still shown, with no split now that the peer cuts over
+  at the restarted node's first frame; a control that each start's own script
   shows only the shape it carries by design, with the model and with joint
   nodes (none, except the late second dial answered in the other order and
   the dial on the peer's aged link); and a test that those two show their shapes with the
@@ -354,10 +354,8 @@ can rebuild any state by replaying the path that reached it.
 - A node running the dialer's late-dial rule opens its log with
   `Entry::Fallback`, and its comparison keeps the model's fallback at a
   late second dial instead of clearing it.
-- The comparison resyncs three more differences between the rekey
-  machine and the model, each named: the larger node's own rekey ends
-  when it answers the smaller node's at a simultaneous rekey, which the
-  model leaves open (`YieldKept`); an own rekey ends with the peering it
+- The comparison resyncs two more differences between the rekey
+  machine and the model, each named: an own rekey ends with the peering it
   rekeyed, which the model keeps across a removal or replacement
   (`RekeyOutlivesPeer`); and a frame under the session a rekey cut over
   from, still held for its drain, counts as heard, as the node touches

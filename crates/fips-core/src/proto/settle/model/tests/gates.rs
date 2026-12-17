@@ -238,3 +238,32 @@ fn the_restart_gates_apply_at_the_msg1_and_a_frame_on_the_held_peering_does_not_
     assert_eq!(j.settled(), Some((Hs(11), LinkId(2), at(8))));
     assert_eq!(j.peering.as_ref().map(|p| p.epoch), Some(E2));
 }
+
+#[test]
+fn a_frame_under_a_pending_session_whose_msg2_revealed_a_restart_cuts_over_and_reports_the_restart()
+{
+    // FRC-1201 Section 5.5: the restarted peer sends under the new session
+    // at once, so its frame can cut the initiator over before its check
+    // (Section 7.4). The cutover records the new epoch, keeps the link,
+    // restarts its age and reports the restart; the dampener is not
+    // stamped.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(30_000),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E2,
+        },
+        wait(200),
+    ]);
+    let s = j.step(frame(20, at(9)));
+    assert_eq!(s.change, Some(Transition::Restarted));
+    assert_eq!(j.stamp, None);
+    let p = j.peering.as_ref().expect("the peer is kept");
+    assert_eq!(
+        (p.hs, p.link, p.epoch, p.linkborn),
+        (Hs(20), LinkId(1), E2, 30_200)
+    );
+    assert_eq!(j.step(Event::RekeyCutover).change, None);
+}

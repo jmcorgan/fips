@@ -35,9 +35,6 @@
 //!   where it answers (a copy of the larger node's rekey msg1 that the
 //!   smaller node discarded, taken as a replacement once its own rekey has
 //!   cut over) the comparison of that peer is pruned.
-//! - **A cutover at the peer's frame**: the rekey machine cuts its own
-//!   answered rekey over at the peer's first frame under it, where the
-//!   model waits for its check. The shadow cuts over at that frame.
 //! - **A msg1 on a proven path**: the core and the node take a msg1 from
 //!   any pair the link's bundle holds Live or acked as on the link, where
 //!   the model, which has no paths, holds only the peer's current and
@@ -155,11 +152,6 @@ pub enum Named {
     /// The rekey side named a silent msg1 a copy or recorded, since it
     /// recorded the ephemeral when it refused it.
     RecordedRefusal,
-    /// The rekey side cut its own rekey over at the peer's frame.
-    FrameCutover,
-    /// The larger node's own rekey ended when it answered the smaller
-    /// node's at a simultaneous rekey, which the model leaves open.
-    Yielded,
     /// This node's own rekey ended with the peering it rekeyed, at its
     /// removal or replacement, where the model keeps it for the next.
     RekeyWithPeering,
@@ -245,11 +237,6 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     let gap = at - j.now;
                     j.step(Event::Advance(gap));
                 }
-                let pending = j
-                    .peering
-                    .as_ref()
-                    .and_then(|p| p.pending)
-                    .filter(|pd| pd.initiator);
                 let previous = match ev {
                     Event::Frame { hs, .. } => j.peering.as_ref().is_some_and(|p| {
                         p.hs != hs
@@ -329,21 +316,6 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     p.last = Some(j.now);
                     found.named.push((peer, Named::HeardByPrevious));
                 }
-                if let Event::Frame { hs, .. } = ev
-                    && matches!(
-                        rec.change,
-                        Some(Transition::RekeyCutover | Transition::Restarted)
-                    )
-                    && s.change.is_none()
-                    && pending.is_some_and(|pd| pd.hs == hs)
-                    && !fault!(FrameCutoverMissed)
-                {
-                    // Cut over, then take the frame under the session it
-                    // is now on, as the node does.
-                    s = j.step(Event::RekeyCutover);
-                    j.step(ev);
-                    found.named.push((peer, Named::FrameCutover));
-                }
                 if matches!(s.change, Some(Transition::Remove | Transition::Replace))
                     && rec.change == s.change
                     && j.rekey.is_some()
@@ -353,19 +325,6 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     // with it; the model's own rekey is the judge's.
                     j.rekey = None;
                     found.named.push((peer, Named::RekeyWithPeering));
-                }
-                if matches!(ev, Event::Msg1 { .. })
-                    && s.class == Some(Class::Simultaneous)
-                    && rec.class == s.class
-                    && me > peer
-                    && j.rekey.is_some()
-                    && !fault!(YieldKept)
-                {
-                    // The rekey machine yields the larger node's own
-                    // attempt when it answers the smaller node's; the
-                    // model leaves whether it goes on open.
-                    j.rekey = None;
-                    found.named.push((peer, Named::Yielded));
                 }
                 if matches!(ev, Event::Msg1 { .. })
                     && matches!(rec.class, Some(Class::Copy | Class::Recorded))

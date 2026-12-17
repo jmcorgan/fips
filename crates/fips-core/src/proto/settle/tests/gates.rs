@@ -535,6 +535,21 @@ impl Beside {
                             .gate(peer(), msg2(Source::RekeyMsg2, held), now, &p),
                     )
                 }
+                Event::Frame { .. } if step.change == Some(m::Transition::Restarted) => {
+                    // A frame under this node's own pending session whose
+                    // msg2 revealed a restart cuts it over, as the check
+                    // would, and hears the peering.
+                    let held = self.held.expect("a rekey keeps its peering");
+                    let r = self
+                        .gates
+                        .gate(peer(), msg2(Source::RekeyMsg2, held), now, &p);
+                    if let Some(h) = self.held.as_mut() {
+                        h.heard = true;
+                        h.last = Some(now);
+                    }
+                    self.gates.heard(&peer());
+                    Some(r)
+                }
                 Event::Frame { .. } if step.rule == Some(m::LocalRule::DampenerStamp) => {
                     // A restart leg's first frame replaces the peering.
                     let heard_before = self.held.is_some_and(|h| h.heard);
@@ -760,6 +775,20 @@ fn the_gates_agree_with_the_model_on_every_gate_history() {
                     epoch: MEpoch(2)
                 },
                 Event::RekeyCutover,
+            ],
+        ),
+        (
+            "rekey msg2 restart, cut over at the peer's frame",
+            alloc::vec![
+                first,
+                frame(10),
+                wait(30_000),
+                Event::RekeyStart { hs: Hs(20) },
+                Event::RekeyMsg2 {
+                    hs: Hs(20),
+                    epoch: MEpoch(2)
+                },
+                frame(20),
             ],
         ),
     ];

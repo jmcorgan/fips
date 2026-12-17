@@ -252,7 +252,62 @@ fn rule_4_4_a_rekey_msg1_during_this_nodes_own_rekey_is_discarded_by_the_smaller
         );
         assert_eq!(s.class, Some(Class::Simultaneous));
         assert_eq!(s.reply, Some(answer));
+        assert!(!s.open, "Section 7.3 decides both ends");
     }
+}
+
+#[test]
+fn rule_4_4_the_larger_node_abandons_its_own_rekey_and_its_msg2_later_changes_nothing() {
+    // FRC-1201 Section 7.3: the larger node abandons its own cycle,
+    // discarding its handshake state, and answers the peer's msg1 as
+    // responder, so a msg2 of the abandoned cycle completes nothing.
+    let mut j = responder(LARGE, SMALL);
+    j.run(&[
+        wait(AGED),
+        Event::RekeyStart { hs: Hs(20) },
+        msg1(11, 110, E1, 1, at(9), Binding::Connectionless),
+    ]);
+    assert_eq!(j.rekey, None, "the larger node's own cycle is abandoned");
+    let late = j.step(Event::RekeyMsg2 {
+        hs: Hs(20),
+        epoch: E1,
+    });
+    assert_eq!(late, Step::default());
+    let cut = j.step(Event::RekeyCutover);
+    assert_eq!(cut.change, None, "no pending of its own to cut over to");
+    let pending = j.peering.as_ref().and_then(|p| p.pending);
+    assert_eq!(
+        pending.map(|pd| (pd.hs, pd.initiator)),
+        Some((Hs(11), false))
+    );
+    let s = j.step(frame(11, at(9)));
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}
+
+#[test]
+fn rule_4_4_the_smaller_node_records_the_msg1_it_discards_so_a_later_copy_is_discarded() {
+    // FRC-1201 Section 7.3: "A smaller node that keeps the record of
+    // Section 5.7 records the msg1 it discards", so a copy of it that
+    // arrives after the smaller node's own rekey has cut over is
+    // discarded under rule 4.3, not answered as a fresh rekey.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(AGED), Event::RekeyStart { hs: Hs(20) }]);
+    let s = j.step(msg1(12, 120, E1, 1, at(9), Binding::Connectionless));
+    assert_eq!(s.class, Some(Class::Simultaneous));
+    assert_eq!(s.reply, Some(Reply::Silent));
+    j.run(&[
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+        Event::RekeyCutover,
+        wait(10_000),
+    ]);
+    let copy = j.step(msg1(12, 121, E1, 1, at(9), Binding::Connectionless));
+    assert_eq!(copy.class, Some(Class::Recorded));
+    assert_eq!(copy.reply, Some(Reply::Silent));
+    assert_eq!(j.settled(), Some((Hs(20), LinkId(1), at(9))));
 }
 
 #[test]
@@ -276,4 +331,36 @@ fn rule_4_5_an_eligible_msg1_on_the_link_is_the_peers_rekey() {
     let cut = j.step(frame(11, at(9)));
     assert_eq!(cut.change, Some(Transition::RekeyCutover));
     assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_frame_under_this_nodes_own_pending_session_cuts_it_over_before_the_check() {
+    // FRC-1201 Section 7.4: a node that holds a pending session, in either
+    // role, cuts over when a frame from the peer authenticates under it,
+    // an initiator before its check; the frame hears the peering and, from
+    // a new address on the link's transport, moves it (Section 6.4).
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(AGED),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+        wait(200),
+    ]);
+    let s = j.step(frame(20, at(7)));
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(20), LinkId(1), at(7))));
+    let p = j.peering.as_ref().expect("held");
+    assert_eq!(
+        (p.pending, p.sessionborn, p.last),
+        (None, AGED + 200, Some(AGED + 200))
+    );
+    assert_eq!(p.linkborn, 0, "a rekey keeps the link's age");
+    let check = j.step(Event::RekeyCutover);
+    assert_eq!(
+        check.change, None,
+        "the check finds nothing left to cut over"
+    );
 }

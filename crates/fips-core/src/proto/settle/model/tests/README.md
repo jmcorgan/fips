@@ -9,11 +9,14 @@ value it asserts.
 - `mod.rs`: the module list and the history builders the tests share
   (`dial`, `msg1`, `msg2`, `frame`, `wait`, `last`, `responder`).
 - `classify.rs`: Section 5.7, one test per rule, 1 to 4.5, in order, with
-  rule 4.2's displacement of a responder pending by a fresh msg1.
+  rule 4.2's displacement of a responder pending by a fresh msg1, rule
+  4.4 resolved at both ends by Section 7.3, and Section 7.4's cutover of
+  this node's own pending session at the peer's frame.
 - `gates.rs`: Section 5.5: each gate edge (the unheard floor, the heard
   interval, the dampener's ceiling), the definition of heard from, the
-  dampener stamping values, a restart candidate no frame proves, and the
-  gates asked at the restart's msg1 alone.
+  dampener stamping values, a restart candidate no frame proves, the
+  gates asked at the restart's msg1 alone, and a restart revealed in a
+  rekey msg2 cut over at the peer's frame.
 - `crossing.rs`: Section 5.6: the tie-break in both address orders, the
   own-dial rule, a msg1 after the peer is held, a msg2 with a changed
   epoch, a restart that crosses an own dial at each node and a candidate
@@ -47,7 +50,7 @@ value it asserts.
   bundle's follow of the path the peer is at, and a frame's roam of the
   link's one path, which several paths, another transport or a path
   message leave unmoved and which a node with no bundle makes from any
-  source.
+  source, and the same move at a frame that cuts a rekey over.
 
 ## Rules for changing it
 

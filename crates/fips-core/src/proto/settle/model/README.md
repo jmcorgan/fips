@@ -115,8 +115,11 @@ Section 5.3):
 
 - A frame roams the link's one path from a new address on that path's
   transport, and not for a path message on a link that runs multipath.
-  This is the one move that is a transition, `Roam`. With several paths,
-  or from another transport, a frame moves nothing by itself.
+  This is the one move that is a transition, `Roam`. Any authenticated
+  frame moves the address so, the one that cuts a rekey over included,
+  and is reported as a roam only when it changes nothing else. With
+  several paths, or from another transport, a frame moves nothing by
+  itself.
 - Once the link holds more than its original path, a path message
   attributed to a path from a new address on its transport moves that
   path there (`Event::Follow`). The peer moves with it if it was there.
@@ -138,12 +141,6 @@ is told a count, so a lone path that is not the original roams in the
 model and not in the bundle. No start reaches that: the only rebound in
 the world is connectionless, and every start that leaves a lone path that
 is not the original does so on TCP.
-
-One more outcome is marked `Step::open`, because it lies outside the
-model's sources: rule 4.4's simultaneous rekey is resolved only as far as
-FRC-1201 Section 5.8 states Section 7.3's outcome (the smaller node
-discards the peer's rekey msg1; the larger answers it), and what then
-becomes of the larger node's own rekey is left open.
 
 ## Rules for changing it
 

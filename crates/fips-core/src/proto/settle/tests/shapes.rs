@@ -27,9 +27,13 @@
 //!   beside the peering until a frame under it, which a previous life never
 //!   sends, so the two schedules that showed it show neither the shape nor
 //!   a split: those two tests assert its absence.
-//! - [`Shape::RekeyInstall`]: an observation against FRC-1201, a restarted
-//!   node installed from the peer's rekey msg1 and then parted from it by
-//!   the peer's late crossing dial.
+//! - [`Shape::RekeyInstall`]: a restarted node installed from the peer's
+//!   rekey msg1, which FRC-1201 Section 5.5 has the peer complete as a
+//!   restart revealed in its rekey msg2. The schedule that found it once
+//!   showed the pair parted by the restarted node's late crossing dial,
+//!   while the peer waited for its check to cut over; the peer now cuts
+//!   over at the restarted node's first frame under the new session
+//!   (Section 7.4), so the schedule shows the shape and no split.
 //! - [`Shape::LaterDialFirst`] and [`Shape::DialAsRekey`]: the late second
 //!   dial answered in the other order and the dial on the peer's aged
 //!   link, two accepted behaviours (a split the link-dead timer and the
@@ -144,14 +148,31 @@ fn a_replayed_msg1_from_the_peers_previous_life_is_held_as_a_leg_and_parts_nothi
 }
 
 #[test]
-fn observed_a_restarted_node_installed_from_the_peers_rekey_is_parted_by_its_late_crossing_dial() {
+fn observed_a_restarted_node_installed_from_the_peers_rekey_and_its_late_crossing_dial_keep_one_session()
+ {
     let path = [
         Act::Deliver(15),
         Act::Deliver(16),
         Act::Restart(0),
         Act::Rekey(1, 0),
     ];
-    observe(9, "drain", &path, false, Shape::RekeyInstall);
+    let w = after(9, "drain", model, &path, false);
+    assert_eq!(
+        w.kinds(),
+        [Shape::RekeyInstall],
+        "start 9 drain: the model shows the shape"
+    );
+    assert!(
+        splits(&w).is_empty(),
+        "start 9 drain: the model, cut over at the restarted node's frame, converges: {:?}",
+        splits(&w)
+    );
+    let w = after(9, "drain", master, &path, false);
+    assert!(
+        splits(&w).is_empty(),
+        "start 9 drain: the model of master converges: {:?}",
+        splits(&w)
+    );
 }
 
 /// The shapes start `st`'s own script shows, healed, with nodes made by

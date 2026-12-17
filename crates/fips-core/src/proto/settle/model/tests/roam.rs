@@ -159,3 +159,54 @@ fn a_frame_at_a_node_with_no_bundle_roams_the_peer_from_any_transport() {
     );
     assert_eq!(j.settled().map(|(_, _, current)| current), Some(other));
 }
+
+/// The peer's rekey answered on the link at 30 s, then its first frame
+/// under the new session, from `from`, on a link whose bundle held `paths`
+/// paths.
+fn cut_from(from: Addr, paths: u8) -> (Judge, Step) {
+    let mut j = responder(LARGE, SMALL);
+    j.run(&[
+        wait(30_000),
+        msg1(11, 110, E1, 1, at(9), Binding::Connectionless),
+    ]);
+    let s = j.step(Event::Frame {
+        hs: Hs(11),
+        from,
+        paths,
+        message: false,
+    });
+    (j, s)
+}
+
+#[test]
+fn a_frame_that_cuts_a_rekey_over_from_a_new_address_on_the_links_transport_moves_the_peer() {
+    // FRC-1201 Section 6.4: the most recent authenticated frame on the
+    // transport of the peer's link sets its address, under any of its
+    // sessions, the one that cuts a rekey over included. The step reports
+    // the cutover.
+    let (j, s) = cut_from(at(7), 1);
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(7))));
+}
+
+#[test]
+fn a_frame_that_cuts_a_rekey_over_from_another_transport_leaves_the_address() {
+    // FRC-1201 Section 6.4: a frame that arrived on another transport
+    // moves no address.
+    let other = Addr {
+        transport: 2,
+        at: 7,
+    };
+    let (j, s) = cut_from(other, 1);
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_frame_that_cuts_a_rekey_over_on_a_link_of_several_paths_leaves_the_address() {
+    // With more than one path no frame moves an address (multipath v1
+    // draft, Section 5.3).
+    let (j, s) = cut_from(at(7), 2);
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}

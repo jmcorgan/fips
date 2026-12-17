@@ -292,6 +292,45 @@ fn histories() -> Vec<History> {
             ),
         ),
         (
+            "rule 4.4, the larger node, then the abandoned cycle's msg2",
+            LARGE,
+            SMALL,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    frame(11, at(9)),
+                ],
+            ),
+        ),
+        (
+            "rule 4.4, the smaller node, then a copy after its cutover",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    msg1(12, 120, E1, 1, at(9), CL),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    wait(10_000),
+                    msg1(12, 121, E1, 1, at(9), CL),
+                ],
+            ),
+        ),
+        (
             "rule 4.5 and its frame",
             SMALL,
             LARGE,
@@ -611,6 +650,59 @@ fn histories() -> Vec<History> {
                     frame(10, at(7)),
                     wait(AGED),
                     msg1(11, 110, E1, 1, at(7), CL)
+                ],
+            ),
+        ),
+        (
+            "a cutover frame from a new address, then a rekey msg1 from there",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    frame(11, at(7)),
+                    wait(AGED),
+                    msg1(12, 120, E1, 1, at(7), CL),
+                ],
+            ),
+        ),
+        (
+            "an own rekey cut over at the peer's frame",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    wait(200),
+                    frame(20, at(9)),
+                    Event::RekeyCutover,
+                ],
+            ),
+        ),
+        (
+            "a restart revealed in a rekey msg2, cut over at the peer's frame",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E2
+                    },
+                    wait(200),
+                    frame(20, at(9)),
+                    Event::RekeyCutover,
                 ],
             ),
         ),

@@ -231,6 +231,7 @@ pub const ROWS: &[Row] = &[
             ),
             SIM_DATAGRAM,
             SIM_BLE,
+            SIM_MIXED,
             JOINT_CROSSING,
             SCRIPTED_OFF,
             SCRIPTED_ON,
@@ -1612,7 +1613,7 @@ pub const ROWS: &[Row] = &[
             ),
             (
                 SHAPES,
-                "observed_a_restarted_node_installed_from_the_peers_rekey_is_parted_by_its_late_crossing_dial",
+                "observed_a_restarted_node_installed_from_the_peers_rekey_and_its_late_crossing_dial_keep_one_session",
             ),
             (
                 SHAPES,
@@ -1694,7 +1695,6 @@ pub const ROWS: &[Row] = &[
             "a_msg1_from_the_address_of_a_sent_answer_is_read_unless_it_is_the_msg1_answered",
         )],
     ),
-    (Fault::YieldKept, &[SIM_REACHED, SIM_DATAGRAM]),
     (Fault::RekeyOutlivesPeer, &[SIM_REACHED, SIM_STREAM]),
     (
         Fault::PreviousUnheard,
@@ -1708,8 +1708,13 @@ pub const ROWS: &[Row] = &[
         Fault::NoShrink,
         &[(SIM, "a_planted_failing_run_shrinks_to_its_cause")],
     ),
-    (Fault::RecordedCompared, &[SIM_DATAGRAM, SIM_BLE]),
-    (Fault::FrameCutoverMissed, &[SIM_DATAGRAM, SIM_MIXED]),
+    (
+        Fault::RecordedCompared,
+        &[(
+            JOINT_PARTY,
+            "an_on_link_replacement_in_a_rekeys_drain_is_held_by_the_heard_floor_off_with_off_and_on_with_on",
+        )],
+    ),
     (
         Fault::CandidateHoldsNothing,
         &[(

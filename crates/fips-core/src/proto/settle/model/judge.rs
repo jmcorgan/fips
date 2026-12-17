@@ -666,14 +666,19 @@ impl Judge {
             return reply(Some(Class::Recorded), Reply::Silent); // rule 4.3
         }
         if self.rekey.is_some() {
-            // Rule 4.4, as Section 5.8 states Section 7.3's outcome: the
-            // smaller node discards the peer's rekey msg1.
+            // Rule 4.4, resolved by Section 7.3: the smaller node keeps its
+            // own rekey and discards the peer's msg1, recording it ("A
+            // smaller node that keeps the record ... records the msg1 it
+            // discards"); the larger abandons its own cycle and answers.
             if self.me < self.peer {
+                if let Some(p) = self.peering.as_mut() {
+                    p.record.push(leg.hs);
+                }
                 return reply(Some(Class::Simultaneous), Reply::Silent);
             }
+            self.rekey = None; // Section 7.3: the larger node abandons its own cycle
             let mut step = self.arm(leg);
             step.class = Some(Class::Simultaneous);
-            step.open = true; // whether the larger node's own rekey goes on is Section 7.3's
             return step;
         }
         let mut step = self.arm(leg);
@@ -1194,25 +1199,25 @@ impl Judge {
             p.sessionborn = now;
             p.pending = None;
             step.change = Some(Transition::RekeyCutover);
+        } else if let Some(pd) = p.pending.filter(|pd| pd.initiator && pd.hs == hs) {
+            // Section 7.4: a frame under this node's own pending session
+            // cuts it over before the check would (Section 5.5 for one
+            // whose msg2 revealed a restart).
+            step = cut(p, pd, now);
         } else {
             return step;
         }
         let p = self.peering.as_mut().expect("held above");
         p.heard = true;
         p.last = Some(now);
-        // Where the peer is follows the bundle (README): a frame roams its
-        // one path inside that path's transport, a path message on a link
-        // that runs multipath roams nothing, and with several paths no frame
-        // moves an address by itself (the bundle's own move is a `Follow`).
-        // A node with no bundle follows every frame's source.
-        let roams = match paths {
-            0 => true,
-            1 => !message && from.transport == p.current.transport,
-            _ => false,
-        };
-        if p.current != from && step.change.is_none() && roams {
+        // Section 6.4: every authenticated frame on the link's transport
+        // moves the peer's address, the one that cuts a rekey over too; it
+        // is reported as a roam only when the frame changes nothing else.
+        if p.current != from && roams(p.current, from, paths, message) {
             p.current = from;
-            step.change = Some(Transition::Roam);
+            if step.change.is_none() {
+                step.change = Some(Transition::Roam);
+            }
         }
         step
     }
@@ -1258,7 +1263,8 @@ impl Judge {
         Step::default()
     }
 
-    /// This node cuts over to its own rekey's pending session.
+    /// This node cuts over to its own rekey's pending session at its check
+    /// (FRC-1201 Section 7.4).
     fn cutover(&mut self) -> Step {
         let now = self.now;
         let Some(p) = self.peering.as_mut() else {
@@ -1267,19 +1273,7 @@ impl Judge {
         let Some(pd) = p.pending.filter(|pd| pd.initiator) else {
             return Step::default();
         };
-        p.pending = None;
-        p.hs = pd.hs;
-        p.sessionborn = now;
-        let Some(epoch) = pd.restarted else {
-            return change(Transition::RekeyCutover);
-        };
-        // Section 5.5: record the new epoch, keep the link, restart its
-        // age, report at the cutover; no dampener stamp.
-        p.epoch = epoch;
-        p.linkborn = now;
-        let mut step = change(Transition::Restarted);
-        step.rule = Some(LocalRule::DampenerStamp);
-        step
+        cut(p, pd, now)
     }
 
     /// Rule 3's condition: the link and its session are old enough to rekey
@@ -1314,6 +1308,41 @@ impl Judge {
         } else {
             Vec::new()
         }
+    }
+}
+
+/// The peering cuts over to this node's own pending session `pd` at `now`,
+/// at its check or at the peer's first frame under it (FRC-1201 Section
+/// 7.4).
+fn cut(p: &mut Peering, pd: Pending, now: Ms) -> Step {
+    p.pending = None;
+    p.hs = pd.hs;
+    p.sessionborn = now;
+    let Some(epoch) = pd.restarted else {
+        return change(Transition::RekeyCutover);
+    };
+    // Section 5.5: record the new epoch, keep the link, restart its age,
+    // report at the cutover; no dampener stamp.
+    p.epoch = epoch;
+    p.linkborn = now;
+    let mut step = change(Transition::Restarted);
+    step.rule = Some(LocalRule::DampenerStamp);
+    step
+}
+
+/// Whether an authenticated frame from `from` moves the peer's address off
+/// `current`, on a link whose bundle held `paths` paths, a path message if
+/// `message`: FRC-1201 Section 6.4 as the bundle holds it (README, "Where
+/// the peer is"). A frame roams a link's one path inside that path's
+/// transport, a path message on a link that runs multipath roams nothing,
+/// and with several paths no frame moves an address by itself (the
+/// bundle's own move is a `Follow`). A node with no bundle follows every
+/// frame's source.
+fn roams(current: Addr, from: Addr, paths: u8, message: bool) -> bool {
+    match paths {
+        0 => true,
+        1 => !message && from.transport == current.transport,
+        _ => false,
     }
 }
 
