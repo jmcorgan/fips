@@ -7,7 +7,7 @@
 //! interval showed A's session traffic over its own link unreadable. The
 //! alternating-transport trigger bars at the sixth swap in a row that moved
 //! A onto a transport its link was not on, whatever its session traffic
-//! showed (the operator's decision of 2026-12-08), so a working peer that
+//! showed (a local rule), so a working peer that
 //! fails over between transports more than five times within ten minutes is
 //! barred too, and the tests of working peers that are never barred make
 //! fewer alternating swaps or stay on one transport.
@@ -816,7 +816,7 @@ async fn a_master_peer_failing_over_five_times_every_twenty_seconds_with_its_own
 /// A master peer failing over between B's transports a sixth time within
 /// ten minutes is barred at that sixth swap even though its own traffic is
 /// read after each: the alternating trigger reads no session traffic (the
-/// operator's decision of 2026-12-08 accepts barring a link that really
+/// rule deliberately accepts barring a link that really
 /// flaps this fast).
 #[tokio::test]
 async fn a_master_peer_failing_over_between_transports_a_sixth_time_within_ten_minutes_is_barred_even_with_its_own_traffic()

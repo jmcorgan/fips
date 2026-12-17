@@ -27,7 +27,7 @@
 #                    chaos scenarios ci-local.sh runs only in tier 3's chaos
 #                    batch (its NIGHTLY_CHAOS list), the nightly run of each
 #                    trunk tip. GitHub CI has no nightly run, so they run on
-#                    the internal builder alone. The table NIGHTLY_ONLY below
+#                    the self-hosted CI runner alone. The table NIGHTLY_ONLY below
 #                    holds each one's reason; a NIGHTLY_CHAOS entry without
 #                    one, an entry for a scenario NIGHTLY_CHAOS does not
 #                    list, one also in CHAOS_SUITES or on a GitHub leg, and
@@ -80,7 +80,7 @@
 # on a push or a pull request must be a stage of `ci-local.sh --tier 2`, and
 # every stage of that tier a step here, by the table STEPS below, which maps
 # each GitHub job and step to the result ci-local.sh records for it. Tier 2
-# is the tier GitHub mirrors: tier 1 runs only on the internal builder, for
+# is the tier GitHub mirrors: tier 1 runs only on the self-hosted CI runner, for
 # branch pushes GitHub never sees, and tier 3 is its nightly run. A job this
 # check does not know, a step in a known job that is neither mapped nor
 # setup, a mapped step that is gone, a tier 2 stage no step maps to, and a
@@ -93,7 +93,7 @@
 #                    steps on those platforms, and deb-package's arm64 leg
 #                    builds the arm64 package.
 #   GitHub-only steps — the test job's retry-flake report: nextest's ci
-#                    profile retries a failing test, and the internal builder
+#                    profile retries a failing test, and the self-hosted CI runner
 #                    has no nextest until its host installs it; local CI runs
 #                    nextest's default profile, which does not retry.
 #                    The build job's Build, the native release build of its
@@ -110,8 +110,8 @@
 #                    and FreeBSD targets, which GitHub builds on their own
 #                    runners. root-explorers and mutations-explorers:
 #                    fips-mesh's real-node walks and the mutation lane's
-#                    explorer lines, which run at incus tier 2 only
-#                    (operator, 2026-11-24), never in a workflow (below).
+#                    explorer lines, which run at the self-hosted CI
+#                    runner's tier 2 only, never in a workflow (below).
 #
 # ── What each step runs ──
 # A name says nothing about a command, so each mapped step must also contain
@@ -137,7 +137,7 @@
 # FIPS_MUTATION_EXPLORERS. That covers ci.yml and the package workflows; a
 # step's matrix values are put in place before the match, so a feature
 # supplied from a matrix is caught too. The fips-mesh crate's real-node walks
-# and the mutation lane's explorer lines run at the internal builder's tier
+# and the mutation lane's explorer lines run at the self-hosted CI runner's tier
 # 2 only (ci-local.sh --tier 2).
 #
 # Matching by fragment has limits this check does not close: a command can
@@ -536,7 +536,7 @@ GITHUB_ONLY_JOBS = {
 }
 GITHUB_ONLY_STEPS = {
     ("test", "Report tests that passed only on retry"):
-        "nextest's ci profile retries; the internal builder has no nextest yet",
+        "nextest's ci profile retries; the self-hosted CI runner has no nextest yet",
     ("build", "Build"):
         "native release builds on the arm64, macOS and Windows legs; on "
         "ubuntu-latest the .deb build (deb-build) is the release build",
@@ -546,8 +546,8 @@ GITHUB_ONLY_STEPS = {
 }
 LOCAL_ONLY = {
     "cross-check-*": "zig compiles of targets GitHub builds natively",
-    "root-explorers": "the real-node walks run at incus tier 2 only (operator, 2026-11-24)",
-    "mutations-explorers": "the real-node walks run at incus tier 2 only (operator, 2026-11-24)",
+    "root-explorers": "the real-node walks run on the self-hosted CI runner at tier 2 only",
+    "mutations-explorers": "the real-node walks run on the self-hosted CI runner at tier 2 only",
 }
 
 # Per job and step, as keyed in STEPS, what the step's command must contain:
@@ -744,7 +744,7 @@ SUITE_CMDS = {
 }
 # What no step may run, in any job of any workflow a push or a pull request
 # starts, mapped or not: fips-mesh's real-node walks run at the
-# internal builder's tier 2 only (ci-local.sh --tier 2), never on GitHub.
+# self-hosted CI runner's tier 2 only (ci-local.sh --tier 2), never on GitHub.
 # Matched against the step's env, run lines and action inputs, with each
 # matrix leg's values put in place.
 FORBIDDEN = [

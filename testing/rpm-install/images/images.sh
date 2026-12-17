@@ -62,7 +62,7 @@
 # it. It is honoured only with FIPS_RPM_CANDIDATE=1, and then prints a
 # "CANDIDATE RUN: not a CI verdict" banner. It is refused, and the caller's
 # setup goes red, without FIPS_RPM_CANDIDATE=1, whenever FIPS_CI_RUN_ID is set
-# (local CI and the internal builder), and on GitHub Actions in any workflow
+# (local CI and the self-hosted CI runner), and on GitHub Actions in any workflow
 # but .github/workflows/rpm-images.yml. No CI gate can stand on an unpinned
 # image.
 #

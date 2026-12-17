@@ -59,7 +59,7 @@
 # `crossed_tcp_dials_leave_the_smaller_node_on_the_link_it_dialed_*` tests
 # hold it of a real node. The trace holds no `core` line.
 #
-# Added with the deferred redial (the operator's decision, 2026-11-17): a
+# Added with the deferred redial (a local rule): a
 # second dial on another transport, which reaches the responder from an
 # address its link does not hold, in both address orders and at both
 # settings. Its lines were written from the model's `DeferredRedial` rule

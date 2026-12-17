@@ -29,7 +29,7 @@
 //!   restart out.
 //!
 //! A redial (a fresh same-epoch msg1 off the established link of a held
-//! peering that has been heard from, operator decision 2026-11-17) is
+//! peering that has been heard from, a local rule) is
 //! judged by the silent-session refusal, its own memory of the ephemerals
 //! that armed a redial of the peer within [`Params::interval`] (at most
 //! [`Params::replays`] of them) and the dampener, and not by the heard
@@ -65,7 +65,7 @@
 //! or until the operator clears it ([`Gates::unbar`]). The silent-session
 //! record and the bar share one escalating refusal (`Lockout`).
 //!
-//! A second chain trips the same bar (operator decision 2026-12-08): a
+//! A second chain trips the same bar (a local rule): a
 //! redial swap that alternates, moving the peer onto a transport the link it
 //! replaces is not on, whatever its session traffic showed, extends the
 //! identity's alternating chain at one epoch when the last swap is within
@@ -109,7 +109,7 @@ pub enum Source {
     Replacement,
     /// A fresh same-epoch msg1 off the held peer's established link, to be
     /// answered into a redial that replaces the peering only at the peer's
-    /// first frame under it (operator decision, 2026-11-17).
+    /// first frame under it (a local rule).
     Redial,
     /// A new epoch in the msg2 of this node's own dial.
     OwnMsg2,

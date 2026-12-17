@@ -195,7 +195,7 @@ its member ports** (on DSA boards `lan1`..`lanN`; on others whichever `ethN` the
 bridge holds; `bridge link` lists them). A socket on a bridge member port sends
 frames but never forms a link, because the bridge takes the frames that arrive
 on its members; loading `br_netfilter` does not change that.
-A lab test with a two-member Linux bridge found this with `br_netfilter`
+A test with a two-member Linux bridge found this with `br_netfilter`
 unloaded, loaded with its call hooks off, and loaded with them on, while a
 socket on `br-lan` worked both with `br_netfilter` unloaded and with it loaded
 as shipped. Ports outside any bridge bind by their own name. The shipped
@@ -203,7 +203,7 @@ default WAN port is `eth0` (OpenWrt 24); on OpenWrt 25 (DSA) boards the WAN
 port is named `wan`, and the `.apk` package ships that default. Run
 `ip link show` to confirm the names on your board.
 
-The lab used software bridges only. A DSA switch with hardware bridge offload
+That test used software bridges only. A DSA switch with hardware bridge offload
 has not been checked, so confirm the LAN entry forms links on such a router.
 `kmod-br-netfilter`, `fips-bridge.conf` and the module load in `90-fips-setup`
 are kept until their removal has been checked on a router.

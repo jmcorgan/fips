@@ -13,7 +13,7 @@ one explicitly, so a fresh install takes effect without a reboot.
   `kmod-br-netfilter` and `../uci-defaults/90-fips-setup` loads the module
   and applies this file. The module does not make a bridge member port
   usable for the Ethernet transport (the shipped config binds `br-lan`
-  instead); the file's comment records the lab test behind that, and why
+  instead); the file's comment records the test behind that, and why
   the module and this file are kept until their removal is checked on a
   router.
 - `fips-gateway.conf`: `net.ipv6.conf.all.proxy_ndp=1` and

@@ -287,9 +287,9 @@ explicit "always-admit" set. The strict variant requires `ALL`
 in `peers.deny`.
 
 Aliases are resolved through `/etc/fips/hosts` at file-load
-time. If `peers.allow` lists `core-vm` and `/etc/fips/hosts`
-maps `core-vm` to a specific npub, that npub is admitted. If
-`core-vm` is later remapped to a different npub, the ACL
+time. If `peers.allow` lists `peer-host` and `/etc/fips/hosts`
+maps `peer-host` to a specific npub, that npub is admitted. If
+`peer-host` is later remapped to a different npub, the ACL
 re-resolves on the next mtime change. Operators should be aware
 that ACL semantics follow the `hosts`-file aliasing, not just
 the literal npubs visible in the file.

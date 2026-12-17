@@ -49,5 +49,5 @@ name it), so the examples build only from a checkout.
 - `native-echo` and `native-surface` are copied into the test image by
   name (`testing/docker/Dockerfile`), so renaming either means changing the
   build scripts, the Dockerfile and `testing/native-api/` together. The
-  internal builder also looks the image's non-package binaries up by these
+  self-hosted CI runner also looks the image's non-package binaries up by these
   names among the example sources.

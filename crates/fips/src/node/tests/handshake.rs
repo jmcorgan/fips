@@ -1164,11 +1164,11 @@ async fn test_should_admit_msg1_admits_rekey_when_udp_accept_off() {
 /// production 2026-04-30 (parallel to the rekey/restart admission case
 /// above).
 ///
-/// Production scenario: nomad runs `udp.outbound_only=true` with peer
-/// core-vm configured by hostname (`core-vm.tail65015.ts.net:2121`).
+/// Production scenario: node A runs `udp.outbound_only=true` with peer
+/// B configured by hostname (`node-b.example.net:2121`).
 /// `initiate_connection` populates `addr_to_link` with the literal
-/// hostname-form `TransportAddr`. core-vm's later rekey msg1 arrives at
-/// nomad with a numeric source addr (the kernel always reports
+/// hostname-form `TransportAddr`. B's later rekey msg1 arrives at
+/// A with a numeric source addr (the kernel always reports
 /// `SocketAddr` in numeric form via `recvfrom`), so the `addr_to_link`
 /// lookup misses, the gate falls through to `accept_connections()`
 /// (false in outbound_only mode), and rejects. Result: dual-init
@@ -1201,7 +1201,7 @@ async fn test_should_admit_msg1_admits_rekey_when_addr_form_differs() {
     // Simulate initiate_connection's effect when peer config carries a
     // hostname: addr_to_link is populated with hostname-form, not
     // numeric-form.
-    let hostname_addr = TransportAddr::from_string("core-vm.example:2121");
+    let hostname_addr = TransportAddr::from_string("node-b.example.net:2121");
     let link_id = node.allocate_link_id();
     node.links
         .raw_index()

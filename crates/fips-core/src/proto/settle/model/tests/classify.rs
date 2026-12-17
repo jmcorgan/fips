@@ -193,7 +193,7 @@ fn rule_4_2_while_a_pending_session_is_held_only_its_arming_msg1_is_answered() {
 
 #[test]
 fn a_fresh_msg1_under_a_responder_pending_displaces_it_as_the_peers_rekey() {
-    // `LocalRule::FreshDisplaces` (the operator's decision, 2026-11-25): the
+    // `LocalRule::FreshDisplaces`: the
     // fresh msg1 is answered as rule 4.5's rekey, its pending replaces the
     // one held, and the displaced pending's msg1 stays in the record, so
     // its resend is no longer answered.

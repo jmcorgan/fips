@@ -142,7 +142,7 @@ pub struct Params {
     /// The redial swaps in a row that alternate, at which the next would be
     /// the last, whatever the peer's end-to-end traffic shows: the proof
     /// that would make a chain this long is refused and the identity barred
-    /// (6, the operator's decision of 2026-12-08). A swap alternates when
+    /// (6, a local rule). A swap alternates when
     /// the pair its proof came from is on a transport the link it replaces
     /// is not on: the transport of any path of that link's bundle that
     /// counts as in use, its setup transport when it has none, and the

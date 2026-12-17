@@ -702,7 +702,7 @@ jobs:
       # Each unprivileged test step below runs under the open-file soft limit
       # testing/unit-fd-limit.sh prints, which testing/ci-local.sh
       # (UNIT_FD_LIMIT) reads too: 512 on any runner of up to 48 test
-      # threads, so a leak reds here as it would on the internal builder.
+      # threads, so a leak reds here as it would on the self-hosted CI runner.
       # ci-local.sh gives the reason in full.
       - name: Run unit tests
         run: |
@@ -777,7 +777,7 @@ jobs:
       # skip them. Mirrored in testing/ci-local.sh, where they run with
       # --slow-tests. The fips-mesh crate's real-node walks (its `explorers`
       # feature) run in no job here: testing/ci-local.sh runs them at the
-      # internal builder's tier 2 only (--tier 2, which GitHub mirrors in all
+      # self-hosted CI runner's tier 2 only (--tier 2, which GitHub mirrors in all
       # else), and with --explorers. The --all-features clippy step lints
       # them.
       - name: Run the no_std core's tests on their own, with its slow suites

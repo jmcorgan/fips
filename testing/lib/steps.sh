@@ -44,7 +44,7 @@
 #
 # Teardown: each step leads a process group of its own, with a watchdog
 # beside it, as each job of the mutation pool (../mutations/pool.sh) does.
-# The internal builder stops a run with TERM to the run's process group, then
+# The self-hosted CI runner stops a run with TERM to the run's process group, then
 # KILL. A GNU timeout inside a step moves into a group of its own, which that
 # TERM does not reach; a step in the run's group would die of it at once and
 # leave the timeout, reparented, below nothing the trap's teardown walks, so

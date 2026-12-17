@@ -455,7 +455,7 @@ mod tests {
     fn test_valid_hostnames() {
         let valid = [
             "gateway",
-            "core-vm",
+            "peer-host",
             "a",
             "node1",
             "my-peer-2",
@@ -599,7 +599,7 @@ mod tests {
              gateway   {}\n\
              \n\
              # Another comment\n\
-             core-vm   {}\n",
+             peer-host {}\n",
             id1.npub(),
             id2.npub()
         );
@@ -611,7 +611,7 @@ mod tests {
         let map = HostMap::load_hosts_file(&path);
         assert_eq!(map.len(), 2);
         assert_eq!(map.lookup_npub("gateway"), Some(id1.npub().as_str()));
-        assert_eq!(map.lookup_npub("core-vm"), Some(id2.npub().as_str()));
+        assert_eq!(map.lookup_npub("peer-host"), Some(id2.npub().as_str()));
     }
 
     #[test]

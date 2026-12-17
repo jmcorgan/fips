@@ -6,7 +6,7 @@
 # node, auto-connected to c. **Crucially**, node-b's peer-c address is
 # also rewritten from the numeric docker IP to the docker hostname
 # (`node-c:2121`), reproducing the production scenario where peer
-# configs carry hostnames (e.g., `core-vm.tail65015.ts.net:2121`) and
+# configs carry hostnames (e.g., `node-b.example.net:2121`) and
 # the literal hostname-form `TransportAddr` ends up as the
 # `addr_to_link` key while inbound packets arrive with numeric source
 # addresses. With the old `should_admit_msg1` carve-out, the

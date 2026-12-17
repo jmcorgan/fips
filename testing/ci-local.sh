@@ -5,7 +5,7 @@
 # Usage: ./ci-local.sh [options]
 #
 # Options:
-#   --tier <1|2|3>       Run one CI tier, as the internal builder does. Each
+#   --tier <1|2|3>       Run one CI tier, as the self-hosted CI runner does. Each
 #                        tier is a fixed set of stages; --plan prints it.
 #                          1  every branch push: the guards, the build stage
 #                             (no release build of its own: the .deb is
@@ -98,7 +98,7 @@
 #   --root-tests         Also run the root-only namespace tests
 #                        (testing/root-tests.sh) in the unit-test stage, under
 #                        sudo -n, recorded as root-tests. Off by default: the
-#                        internal builder runs this script without sudo and is
+#                        self-hosted CI runner runs this script without sudo and is
 #                        to run root-tests.sh itself in a container, and
 #                        GitHub's Linux job runs it on every push. When asked
 #                        for, a run that cannot sudo, or cannot find the test
@@ -811,7 +811,7 @@ apply_part() {
 # ── Parse arguments ────────────────────────────────────────────────────────
 
 # The environment switch is for runners that cannot pass --baremetal, such as
-# the internal builder, which runs this script unchanged on every trunk.
+# the self-hosted CI runner, which runs this script unchanged on every trunk.
 if [[ "${FIPS_CI_BAREMETAL:-}" == 1 ]]; then
     BAREMETAL=true
 fi
@@ -1022,7 +1022,7 @@ ci_project() { printf '%s_%s' "$CI_PROJECT_PREFIX" "$1"; }
 # ── Host load samples ─────────────────────────────────────────────────────
 #
 # Stall percent at or above which a failed suite is labelled LOAD-DEGRADED.
-# Measured 2026-09-19 on core-vm (12 CPUs): green chaos sets with no foreign
+# Measured 2026-09-19 on a 12-CPU Linux host: green chaos sets with no foreign
 # load ran at 4-11% CPU stall, and the one reproduced load-sensitive red
 # (churn-mixed-10 answering 9 of 10) ran at 63%, under 24 CPU hogs plus I/O.
 CI_LOAD_THRESHOLD=15
@@ -1205,13 +1205,14 @@ trap 'on_signal TERM' TERM
 trap 'on_signal INT'  INT
 trap 'on_exit'        EXIT
 
-# Announce this run to the internal builder on this host. The builder's image
-# prune and orphan sweep cannot see a hand-started run between two suites, when
-# it has no container up, and would delete its images. They spare any run id
-# with a marker in $CI_LIVE_DIR whose first token is a live pid. Written after
-# the traps so teardown always removes it; skipped on a host without the
-# directory.
-CI_LIVE_DIR="/run/fips-ci"
+# Announce this run to a self-hosted CI runner on this host, if one runs here.
+# The runner's image prune and orphan sweep cannot see a hand-started run
+# between two suites, when it has no container up, and would delete its images.
+# They spare any run id with a marker in $CI_LIVE_DIR (FIPS_CI_LIVE_DIR, default
+# /run/fips-ci, the directory ci-cleanup.sh reads) whose first token is a live
+# pid. Written after the traps so teardown always removes it; skipped on a host
+# without the directory.
+CI_LIVE_DIR="${FIPS_CI_LIVE_DIR:-/run/fips-ci}"
 CI_LIVE_MARKER=""
 if [[ -d "$CI_LIVE_DIR" && -w "$CI_LIVE_DIR" ]]; then
     CI_LIVE_MARKER="$CI_LIVE_DIR/${CI_RUN_ID}.live"
@@ -1578,7 +1579,7 @@ run_tests() {
     # test whose result depends on a feature only fips-mesh enables runs
     # at least once without it. Mirrored in .github/workflows/ci.yml, which
     # always runs the slow suites here; locally they need --slow-tests (or
-    # FIPS_CI_SLOW_TESTS=1, which the internal builder sets); with them they
+    # FIPS_CI_SLOW_TESTS=1, which the self-hosted CI runner sets); with them they
     # include the rekey explorers.
     local core_test=(cargo test -p fips-core)
     if [[ "$SLOW_TESTS" == true ]]; then
@@ -1871,7 +1872,7 @@ run_lane_explorers() {
 # the container gives without sudo. The binary is built and located
 # as the runner user. Under a tier the script runs as uid 0 in a container
 # (root_container), so the run needs docker but no privilege of its own: the
-# internal builder runs every pushed branch, and passwordless sudo there would
+# self-hosted CI runner runs every pushed branch, and passwordless sudo there would
 # make every branch push root on the host. With --root-tests alone it runs
 # under sudo -n, as on GitHub, so a run that cannot sudo without a password
 # fails with sudo's own message instead of waiting for one. Off by default,
@@ -2224,8 +2225,8 @@ run_firewall() {
 # earlier stays rejected: it makes a collision unlikely rather than
 # impossible, and a collision is the failure being removed.
 #
-# 10.41.0.0/16 is unclaimed in-tree, sits below this host's docker pool
-# (10.128.0.0/9, per /etc/docker/daemon.json), and is also outside docker's
+# 10.41.0.0/16 is unclaimed in-tree, sits below the 10.128.0.0/9
+# default-address-pool a CI host may configure, and is also outside docker's
 # stock 172.17-31 / 192.168 default, so the choice holds either way.
 #
 # The wan network stands in for the public internet, so it is claimed from
@@ -2734,7 +2735,7 @@ run_deb_install() {
 # the first that fails, so a stall costs that bound once however many
 # scenarios share the image.
 # RPM_INSTALL_TIMEOUT sits above a healthy run (about 100 s for all four
-# scenarios on core-vm with the images present, 2026-12-03) plus that 600 s,
+# scenarios on a Linux host with the images present, 2026-12-03) plus that 600 s,
 # with room for the pulls themselves and a loaded host, so a stalled pull is
 # reported by the harness rather than killed here with no verdict.
 RPM_INSTALL_TIMEOUT=${RPM_INSTALL_TIMEOUT:-1200}
@@ -2849,7 +2850,7 @@ run_chaos_set() {
 
 # ── A commit's kept artifacts (FIPS_CI_ARTIFACT_DIR) ──────────────────────
 #
-# With FIPS_CI_ARTIFACT_DIR=<dir>, which the internal builder sets, a run of a
+# With FIPS_CI_ARTIFACT_DIR=<dir>, which the self-hosted CI runner sets, a run of a
 # clean tree keeps what its integration stage built under its commit, and a
 # later run of the same commit (a re-run, a red retry, --rerun, or a nightly
 # chaos part after the commit's tier 2) reuses it instead of building it

@@ -31,7 +31,7 @@
 //! its filter again, since what was sent under the session it discarded is
 //! lost.
 //!
-//! Only a heard peering is redialed (operator decision, 2026-11-17): the
+//! Only a heard peering is redialed (a local rule): the
 //! link machine asks for a redial only when the held peering has been heard
 //! from. A fresh msg1 off the link of an unheard peering, such as one a
 //! replayed msg1 promoted or the first of a dial over two paths, keeps the

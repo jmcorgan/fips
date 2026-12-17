@@ -13,7 +13,7 @@
 //! dial and the dial on the aged link, show in the models of the current
 //! and the deployed node.
 //!
-//! - [`Shape::StaleFrame`]: a counterexample to the operator's late-dial
+//! - [`Shape::StaleFrame`]: a counterexample to the late-dial local
 //!   rule, as the model encodes it. The responder replaces the first
 //!   session at the second msg1 after sending a frame under the first; the
 //!   dialer moves to its later dial and keeps the first as its fallback;

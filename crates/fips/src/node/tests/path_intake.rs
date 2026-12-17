@@ -536,7 +536,7 @@ fn refused_lines(logs: &crate::testutil::LogCapture) -> usize {
 /// A capable peer's configured candidate, refused while the ACL denied the
 /// peer, is admitted within one discovery tick of the ACL allowing it, with
 /// no fresh report of it, and its refusal is logged once, not at every
-/// tick (multipath v1 draft, Section 5.5; the operator's choice that a
+/// tick (multipath v1 draft, Section 5.5; the reading chosen there, that a
 /// change in the facts takes effect at the next poll). Mutations: no
 /// re-offer on a poll (no admission); a re-offer reports its refusal every
 /// time (a refusal at every tick).

@@ -9,8 +9,8 @@ real sockets.
 
 The walks, `oracle.rs`, `parity.rs` and the reach and walk-bound tests of
 `explore.rs`, are compiled only with fips-mesh's `explorers` feature
-(`Cargo.toml`). No GitHub workflow and no tier 1 run of the internal
-builder runs them; `testing/ci-local.sh` does at tiers 2 and 3, the
+(`Cargo.toml`). No GitHub workflow and no tier 1 run of the self-hosted CI
+runner runs them; `testing/ci-local.sh` does at tiers 2 and 3, the
 builder's trunk-tip, landing and nightly runs (recorded as
 `root-explorers`, with the mutation lane's explorer lines as
 `mutations-explorers`), and with `--explorers`. The world's own tests run
@@ -329,7 +329,7 @@ today, so the finder walks nothing until one is.
 Nothing here holds the node against the settlement core's reference model
 (`fips-core`, `proto::settle::model`): the test that held each peer change
 of a start's scripted path against the model's transition was retired on
-2026-11-24 by the operator's decision, since the model is a second,
+2026-11-24, since the model is a second,
 hand-written account of the node's behaviour.
 
 ## Parity with the core's world

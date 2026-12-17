@@ -1992,8 +1992,8 @@ async fn until_at(tn: &mut TestNode, done: impl Fn(&TestNode) -> bool) {
 /// flight when the larger node's msg1 arrives, so the smaller node installs
 /// the peer as responder and the larger as initiator. The smaller node's
 /// msg1 then reaches the larger node on its own connection, off the link
-/// the larger node holds, and is answered into a redial (the operator's
-/// decision, 2026-11-17), while the smaller node moves onto its own dial at
+/// the larger node holds, and is answered into a redial (a local
+/// rule), while the smaller node moves onto its own dial at
 /// its msg2 by the tie-break. The smaller node's first frame on that
 /// session replaces the larger node's peering, so both ends end on the
 /// smaller node's dial, where FRC-1201 Section 5.6's last paragraph keeps

@@ -89,7 +89,7 @@ digest, so no pin can name it. `FIPS_RPM_IMAGE_<ID>` (`EL9`, `EL9_BARE`,
 `FEDORA44`, `TOOLS`) names one instead. It is honoured only with
 `FIPS_RPM_CANDIDATE=1`, and then prints `CANDIDATE RUN: not a CI verdict`.
 It is refused, and the run's setup goes red, without `FIPS_RPM_CANDIDATE=1`,
-whenever `FIPS_CI_RUN_ID` is set (local CI and the internal builder), and on
+whenever `FIPS_CI_RUN_ID` is set (local CI and the self-hosted CI runner), and on
 GitHub in any workflow but the refresh workflow. `images.sh --check` tests
 those rules as planted cases each time it runs. For a hand run:
 

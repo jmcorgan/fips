@@ -7,8 +7,8 @@ msg1's class (FRC-1201 Section 5.7), whether a restart gate refused it
 closes (Section 5.6's close clause), and which `(transport, address)` each
 live link still needs. The settlement core's tests are compared with it.
 
-It is written from FRC-1201 Sections 5.5 to 5.8 and the operator's
-decisions only, by an author who had not read the handshake code, so the
+It is written from FRC-1201 Sections 5.5 to 5.8 and the local
+rules only, by an author who had not read the handshake code, so the
 code's choices do not leak into it. When the code and the model disagree,
 ask in order: does the model misread the FRC, does the code break it, or
 does a local rule below decide it.
@@ -33,7 +33,7 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
 - `LateSecondDial`: a node whose own later dial is answered while it holds
   the peer on a link it dialed moves onto the new session, but keeps the
   session it moved off until the peer's first authenticated frame shows
-  which one to keep (the operator's decision). The FRC moves the peer and
+  which one to keep (a local rule). The FRC moves the peer and
   is silent on the old session.
 - `StoredLate`: a responder leg whose stored msg2 is sent after the peer
   is already held through another link resends that msg2 and installs
@@ -60,7 +60,7 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
   starts a new record.
 - `SessionAge`: `REKEY_MIN_SESSION_AGE`, which a node chooses between 10 s
   and 30 s, is 10 s by default (`Params::sessionage`).
-- `DeferredRedial` (the operator's decision, 2026-11-17): a fresh
+- `DeferredRedial`: a fresh
   same-epoch msg1 off the established link of a held peering heard from,
   which rule 4.1 discards on an eligible reachable link and rule 3.3
   replaces on a young one, is answered into a redial beside the peering,
@@ -78,14 +78,14 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
   peering not heard from is never redialed and keeps rules 3.3 and 4.1.
   A redial's msg1 joins the record when it is answered, not when it is
   refused, and a redial no frame proves is dropped at its timeout.
-- `FreshDisplaces` (the operator's decision, 2026-11-25): a fresh
+- `FreshDisplaces`: a fresh
   eligible msg1 on the link, which no record holds, while this node holds
   a responder pending the peer has not adopted, is answered as the peer's
   rekey (rule 4.5), and its pending displaces the one held, whose msg1
   stays in the record. Rule 4.2 discards any msg1 but the arming one's
   resend while a pending is held; it still does so for copies, and for
   every msg1 under this node's own completed rekey.
-- `RedialLoop` (the operator's decision, 2026-12-07): a redial swap whose
+- `RedialLoop`: a redial swap whose
   interval since the peering's install showed a split session (no session
   frame of the peer readable, `Event::Session`, and one over its own link
   unreadable more than 5 s after the install) extends the identity's chain
@@ -94,8 +94,8 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
   make the chain four long is refused: the peer is removed with a
   `Disconnect`, its links closed by the close rule, this node's dials to it
   given up, and the identity barred for 30 minutes, its msg1s, dials and
-  their msg2s refused. A second trigger (the operator's decision,
-  2026-12-08): six redial swaps at one epoch, each proven from another
+  their msg2s refused. A second trigger, in the same
+  rule: six redial swaps at one epoch, each proven from another
   transport than the one the peer is held on and each within 10 minutes of
   the last, trip the same bar whatever the session frames show; a swap from
   the held transport, an adoption or a bar starts that count again, and a
@@ -108,7 +108,7 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
 
 FRC-1201 Sections 5.5 to 5.8 do not say where a held peer is. The model
 holds it where the path bundle of its link sends to it, as the node does
-(the operator's decision, 2026-11-14). The bundle moves it three ways, and
+(a local rule). The bundle moves it three ways, and
 the model follows each (multipath v1 draft, Section 5.3):
 
 - A frame roams the link's one path from a new address on that path's
@@ -143,7 +143,7 @@ becomes of the larger node's own rekey is left open.
 
 ## Rules for changing it
 
-- Change the model only from the FRC or an operator decision, never from
+- Change the model only from the FRC or a deliberate local rule, never from
   the code. A new local rule gets a `LocalRule` variant, a line above, and
   a test of its value.
 - Every item is `pub`. The model is compiled only under `cfg(test)`, where

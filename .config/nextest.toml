@@ -8,7 +8,7 @@ nextest-version = { required = "0.9.143" }
 # A test that never returns is ended after 300 s and fails as a TIMEOUT that
 # names it, instead of holding the run until the job's timeout-minutes ends it
 # with no name. The known-slow tests at the end of this file get 480 s. Of the
-# rest, the slowest took 23 s on core-vm (12 and 3 CPUs, under side load), so
+# rest, the slowest took 23 s on Linux hosts of 12 and 3 CPUs under side load, so
 # 300 s leaves room for a runner many times slower.
 #
 # Under [profile.ci] a timed-out test is retried like a failed one, so a hang
@@ -19,7 +19,7 @@ nextest-version = { required = "0.9.143" }
 # [profile.default], as the test groups below are. Only nextest applies it:
 # `cargo test` has no per-test limit, so a `cargo test` run (local CI on a host
 # without nextest, or a workflow's `cargo test` step) is held only by its run or
-# job bound. The internal builder runs nextest (`cargo nextest run --all`), so
+# job bound. The self-hosted CI runner runs nextest (`cargo nextest run --all`), so
 # the limit holds there.
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -126,11 +126,11 @@ test-group = 'node-settle'
 # node-large group; test_discovery_100_nodes is ignored by default and takes
 # about two minutes), the routing map bound, and in fips-core the rekey
 # interleaving explorer and the rekey guard-switch meta-test. The meta-test
-# reruns the rekey explorers in its children and took 94 s on core-vm. The
+# reruns the rekey explorers in its children and took 94 s on a 12-CPU host. The
 # two compile with fips-core's slow-tests feature (crates/fips-core/Cargo.toml), which no
 # nextest run in CI builds; they stay listed for a hand run with it. The
 # restart test that crosses two dials in 32 orders was here while draining
-# its pairs slept in real time (92 s alone on core-vm); a drain on loopback
+# its pairs slept in real time (92 s alone on that host); a drain on loopback
 # nodes now steps the test clock, and it runs in a few seconds.
 # Add a test here when it needs more than 300 s on a slow runner.
 #

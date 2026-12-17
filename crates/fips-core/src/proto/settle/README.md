@@ -46,9 +46,9 @@ or are compiled for the unit tests alone.
 - `gates.rs`: the restart and replacement gates, one function
   (`Gates::gate`) that every restart source asks: a msg1 from an identity
   not held, a msg1 at a new epoch, a same-epoch replacement, a redial (a
-  fresh same-epoch msg1 off the link of a held peering heard from, the
-  operator's 2026-11-17 decision), and a new epoch found at this node's
-  own msg2 or a rekey msg2. It holds the memory per identity the gates
+  fresh same-epoch msg1 off the link of a held peering heard from, a
+  local rule), and a new epoch found at this node's own msg2 or a rekey
+  msg2. It holds the memory per identity the gates
   read (the dampener's stamp, the replay memory, the ephemerals that armed
   a redial and the silent-session record), and judges as the current node
   does. A msg1 at a new epoch from a held peer is held beside the peering
@@ -70,8 +70,8 @@ or are compiled for the unit tests alone.
   adoption ends it. The proof that would make it `Params::loops` long is
   refused and the identity barred, every msg1, msg2 and dial of it refused
   for `Params::barbase`, doubling within `Params::barhorizon` up to
-  `Params::barcap`. A second chain trips the same bar (operator decision
-  2026-12-08; `flips`, `flipped`, `unflip`, `flipping`): a redial swap that
+  `Params::barcap`. A second chain trips the same bar (a local
+  rule; `flips`, `flipped`, `unflip`, `flipping`): a redial swap that
   alternates, moving the peer onto a transport the link it replaces is not
   on, extends the identity's alternating chain at one epoch within
   `Params::loopwindow` whatever its session traffic showed; a swap that
@@ -267,7 +267,7 @@ or are compiled for the unit tests alone.
   timers share. The node maps its configuration onto these in
   `crates/fips/src/node/settle/params.rs`.
 - `model/`: the reference model, written from FRC-1201 Sections 5.5 to
-  5.8 and the operator's decisions, without reference to the code. See its
+  5.8 and the local rules, without reference to the code. See its
   README.
 - `parity.rs`: the schedules a real node and the joint world both run
   (`SCRIPTS`), each step by node index and packet kind, never by an index

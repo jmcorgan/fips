@@ -127,20 +127,20 @@ expect_red "the cross-check exception removed" \
     "tier 2 stage cross-check-x86_64-apple-darwin has no GitHub step mapped to it"
 
 fresh && plant testing/check-ci-parity.sh \
-    '    "root-explorers": "the real-node walks run at incus tier 2 only (operator, 2026-11-24)",' \
+    '    "root-explorers": "the real-node walks run on the self-hosted CI runner at tier 2 only",' \
     ''
 expect_red "the root walks' exception removed" \
     "tier 2 stage root-explorers has no GitHub step mapped to it"
 
 fresh && plant testing/check-ci-parity.sh \
-    '    "mutations-explorers": "the real-node walks run at incus tier 2 only (operator, 2026-11-24)",' \
+    '    "mutations-explorers": "the real-node walks run on the self-hosted CI runner at tier 2 only",' \
     ''
 expect_red "the explorer mutation lines' exception removed" \
     "tier 2 stage mutations-explorers has no GitHub step mapped to it"
 
 fresh && plant testing/check-ci-parity.sh \
     '    ("test", "Report tests that passed only on retry"):
-        "nextest'"'"'s ci profile retries; the internal builder has no nextest yet",' \
+        "nextest'"'"'s ci profile retries; the self-hosted CI runner has no nextest yet",' \
     ''
 expect_red "the retry-flake report exception removed" \
     "test: step 'Report tests that passed only on retry' maps to no ci-local.sh result"

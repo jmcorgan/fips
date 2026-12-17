@@ -23,7 +23,7 @@ fn facts(
     }
 }
 
-/// The interfaces of a Linux VM host (core-vm, 2026-11-12), read from its
+/// The interfaces of a Linux VM host (captured 2026-11-12), read from its
 /// `/sys/class/net`: a virtio network card, two bridges, a veth, the
 /// loopback interface, a TUN device and a WireGuard-style tunnel.
 fn captured_vm() -> Vec<(&'static str, Sysfs)> {

@@ -1572,7 +1572,7 @@ impl Node {
         // is a proven path, for the answer's route below; the link step
         // does not change the peer's paths.
         let (on_link, proven) = self.link_arrival(peer, packet);
-        // Only a heard peering is redialed (operator decision, 2026-11-17):
+        // Only a heard peering is redialed (a local rule):
         // a fresh msg1 off the link of an unheard one keeps the replacement
         // at the msg1 and its floors.
         let arrival = Arrival {

@@ -140,7 +140,7 @@ built. Local CI runs its plain lane at 4 (`MUTATION_JOBS` in
   CI runs the lane in the background (`run_bg`) and waits, so a TERM to
   `ci-local.sh` runs its teardown at once, and the teardown stops the
   lane's whole tree.
-- **A kill no trap sees stops every test too.** The internal builder stops
+- **A kill no trap sees stops every test too.** The self-hosted CI runner stops
   a run with TERM to its process group and KILL to it milliseconds later,
   so no trap finishes. Each job therefore leads a process group of its own,
   which that KILL does not reach, with a watchdog beside it in another
@@ -191,8 +191,8 @@ in an `EXPLORER_ONLY` module fails with exit 1 before anything is built, so
 a renamed module cannot turn the stage into a run of nothing. Local CI runs
 this mode as its own stage, `mutations-explorers`, wherever the root
 explorers run: `testing/ci-local.sh --explorers` and `--tier 2` and `3`,
-the internal builder's trunk-tip, landing and nightly runs, and nowhere on
-GitHub (operator, 2026-11-24). The plain lane (`mutations`) skips those
+the self-hosted CI runner's trunk-tip, landing and nightly runs, and nowhere on
+GitHub. The plain lane (`mutations`) skips those
 lines, so the two stages together run every line once.
 
 ## Running it

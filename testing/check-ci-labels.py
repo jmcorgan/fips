@@ -7,8 +7,8 @@ Every container, network, volume and image a local CI run creates carries
 shared by every run on the host, so ci-local.sh's teardown reaps by the run
 label alone (ci-cleanup.sh --run-id): a resource carrying only the generic
 label is never reaped by its own run. If the suite that made it is killed
-before its own cleanup runs, the resource outlives the run, and the internal
-builder, whose orphan sweep is skipped while any generic-labelled container is
+before its own cleanup runs, the resource outlives the run, and the self-hosted CI
+runner, whose orphan sweep is skipped while any generic-labelled container is
 up, stops sweeping for every run after it. A dns-resolver container left that
 way stopped the sweep for three days in October 2026. A container with no
 label at all is worse off still: ci-cleanup.sh selects by label or compose
