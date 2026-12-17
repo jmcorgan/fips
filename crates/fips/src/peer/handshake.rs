@@ -546,6 +546,7 @@ impl Handshake {
     }
 
     /// Whether the peer opened this connection.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub(crate) fn conn_is_inbound(&self) -> bool {
         self.conn.is_inbound()
     }

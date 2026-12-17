@@ -1378,6 +1378,7 @@ impl ActivePeer {
     }
 
     /// When this peer was promoted, on the peer clock.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub(crate) fn promoted_at(&self) -> PeerInstant {
         self.data.promoted_at
     }
@@ -1418,6 +1419,7 @@ impl ActivePeer {
 
     /// When an authenticated frame from this peer last arrived, on the peer
     /// clock; the promotion instant before the first.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub(crate) fn heard_at(&self) -> PeerInstant {
         self.data.heard_at
     }

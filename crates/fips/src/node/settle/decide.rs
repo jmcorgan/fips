@@ -21,6 +21,7 @@ use fips_core::transport::{TransportAddr, TransportId};
 
 /// The pair `peer` is at, as its link's transport and current address give
 /// it, or an empty address on transport 0 for a peer that has neither.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(in crate::node) fn current(peer: &ActivePeer) -> Pair {
     Pair {
         transport: peer.transport_id().unwrap_or_else(|| TransportId::new(0)),
@@ -57,6 +58,7 @@ pub(in crate::node) fn held(peer: &ActivePeer, link: LinkNo) -> Held<PeerInstant
 /// The instant of `peer`'s last frame, as the core holds it: the instant
 /// it was last heard at, once a frame came or, on a heard peering, once it
 /// differs from its promotion.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(in crate::node) fn last(peer: &ActivePeer) -> Option<PeerInstant> {
     let framed = peer.heard() || (peer.is_heard() && peer.heard_at() != peer.promoted_at());
     framed.then_some(peer.heard_at())
