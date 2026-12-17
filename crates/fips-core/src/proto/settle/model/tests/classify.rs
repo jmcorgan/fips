@@ -1,7 +1,7 @@
 //! FRC-1201 Section 5.7: one test per classification rule, in order.
 
 use super::*;
-use crate::proto::settle::model::judge::{Class, LocalRule, Reply, Transition};
+use crate::proto::settle::model::judge::{Class, Reply, Transition};
 
 /// Long enough for the link and its session to be eligible as a rekey.
 const AGED: Ms = 30_000;
@@ -25,8 +25,9 @@ fn rule_1_a_msg1_from_an_identity_not_held_installs_the_peer() {
 
 #[test]
 fn rule_2_a_changed_epoch_is_a_restart() {
-    // FRC-1201 Section 5.7, rule 2, and Section 5.5: answered into a leg
-    // beside the peering, which the peer's first frame under it replaces.
+    // FRC-1201 Section 5.7, rule 2, and Section 5.5: answered into a
+    // restart candidate beside the peering, which the peer's first frame
+    // under it installs.
     let mut j = responder(SMALL, LARGE);
     let s = last(
         &mut j,
@@ -37,7 +38,7 @@ fn rule_2_a_changed_epoch_is_a_restart() {
     );
     assert_eq!(s.class, Some(Class::Restart));
     assert_eq!(s.reply, Some(Reply::Msg2));
-    assert_eq!(s.change, None, "the restart is held as a leg");
+    assert_eq!(s.change, None, "the restart is held as a candidate");
     assert_eq!(j.settled(), Some((Hs(10), LinkId(1), at(9))));
     assert_eq!(j.peering.as_ref().map(|p| p.epoch), Some(E1));
     let s = j.step(frame(11, at(8)));
@@ -85,8 +86,8 @@ fn rule_3_2_a_copy_with_a_rewritten_header_is_discarded() {
 fn rule_3_3_any_other_msg1_on_a_young_link_replaces_the_peer() {
     // FRC-1201 Section 5.7, rule 3.3: a fresh dial on the link from a peer
     // that lost its side, past the gates: the frame was 15 s ago and the
-    // link is still too young. Off the link it is a redial
-    // (`LocalRule::DeferredRedial`).
+    // link is still too young. Off the link it is a redial (Section 5.7,
+    // "A redial"), which the model answers as one.
     let mut j = responder(SMALL, LARGE);
     let s = last(
         &mut j,
@@ -131,7 +132,8 @@ fn rule_3_3_a_refused_replacement_is_recorded_so_its_resends_are_copies() {
 fn rule_4_1_an_eligible_copy_off_a_reachable_link_is_discarded() {
     // FRC-1201 Section 5.7, rule 4.1: a second path, not a rekey of this
     // link. A copy of the setup msg1 with a rewritten header; a fresh msg1
-    // there is a redial (`LocalRule::DeferredRedial`).
+    // there is a redial (Section 5.7, "A redial"), which the model answers
+    // as one.
     let mut j = responder(SMALL, LARGE);
     let s = last(
         &mut j,
@@ -166,10 +168,10 @@ fn rule_4_1_an_eligible_msg1_off_an_unreachable_link_goes_on_to_the_next_rule() 
 #[test]
 fn rule_4_2_while_a_pending_session_is_held_only_its_arming_msg1_is_answered() {
     // FRC-1201 Section 5.7, rule 4.2: the arming msg1's resend draws its
-    // msg2; any other is discarded: a copy of it under another header, and,
-    // under this node's own completed rekey, any msg1. A fresh msg1 under a
-    // responder pending is the peer's rekey instead
-    // (`LocalRule::FreshDisplaces`).
+    // msg2; a copy of it under another header is discarded, and so, under
+    // this node's own completed rekey, is any msg1. A fresh msg1 under a
+    // responder pending is answered as the peer's rekey instead (the next
+    // test).
     let mut j = responder(SMALL, LARGE);
     j.run(&[
         wait(AGED),
@@ -197,10 +199,10 @@ fn rule_4_2_while_a_pending_session_is_held_only_its_arming_msg1_is_answered() {
 
 #[test]
 fn a_fresh_msg1_under_a_responder_pending_displaces_it_as_the_peers_rekey() {
-    // `LocalRule::FreshDisplaces`: the
-    // fresh msg1 is answered as rule 4.5's rekey, its pending replaces the
-    // one held, and the displaced pending's msg1 stays in the record, so
-    // its resend is no longer answered.
+    // FRC-1201 Section 5.7, rule 4.2: the fresh msg1 is answered as rule
+    // 4.5's rekey, its pending displaces the one held, and the displaced
+    // pending's msg1 stays in the record, so its resend is no longer
+    // answered.
     let mut j = responder(SMALL, LARGE);
     j.run(&[
         wait(AGED),
@@ -209,7 +211,7 @@ fn a_fresh_msg1_under_a_responder_pending_displaces_it_as_the_peers_rekey() {
     let s = j.step(msg1(12, 120, E1, 1, at(9), Binding::Connectionless));
     assert_eq!(s.class, Some(Class::Rekey));
     assert_eq!(s.reply, Some(Reply::Msg2));
-    assert_eq!(s.rule, Some(LocalRule::FreshDisplaces));
+    assert_eq!(s.rule, None, "an FRC rule, not a local one");
     let p = j.peering.as_ref().expect("the peer is kept");
     assert_eq!(p.pending.map(|pd| pd.hs), Some(Hs(12)));
     let resend = j.step(msg1(11, 110, E1, 1, at(9), Binding::Connectionless));
@@ -235,9 +237,9 @@ fn rule_4_3_an_eligible_copy_the_record_holds_is_discarded() {
 
 #[test]
 fn rule_4_4_a_rekey_msg1_during_this_nodes_own_rekey_is_discarded_by_the_smaller_node() {
-    // FRC-1201 Section 5.7, rule 4.4, resolved as Section 5.8 states: the
-    // smaller node discards the peer's rekey msg1 while its own attempt
-    // runs, and the larger answers it.
+    // FRC-1201 Section 5.7, rule 4.4, resolved by Section 7.3: the smaller
+    // node discards the peer's rekey msg1 while its own attempt runs, and
+    // the larger answers it.
     for (me, peer, answer) in [(SMALL, LARGE, Reply::Silent), (LARGE, SMALL, Reply::Msg2)] {
         let mut j = responder(me, peer);
         let s = last(

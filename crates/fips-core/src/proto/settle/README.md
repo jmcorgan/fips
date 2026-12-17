@@ -46,8 +46,8 @@ or are compiled for the unit tests alone.
 - `gates.rs`: the restart and replacement gates, one function
   (`Gates::gate`) that every restart source asks: a msg1 from an identity
   not held, a msg1 at a new epoch, a same-epoch replacement, a redial (a
-  fresh same-epoch msg1 off the link of a held peering heard from, a
-  local rule), and a new epoch found at this node's own msg2 or a rekey
+  fresh same-epoch msg1 off the link of a held peering heard from,
+  FRC-1201 Section 5.7), and a new epoch found at this node's own msg2 or a rekey
   msg2. It holds the memory per identity the gates
   read (the dampener's stamp, the replay memory, the ephemerals that armed
   a redial and the silent-session record), and judges as the current node
@@ -267,8 +267,8 @@ or are compiled for the unit tests alone.
   timers share. The node maps its configuration onto these in
   `crates/fips/src/node/settle/params.rs`.
 - `model/`: the reference model, written from FRC-1201 Sections 5.5 to
-  5.8 and the local rules, without reference to the code. See its
-  README.
+  5.8, with Sections 3.3, 5.3, 6.4, 7.3, 7.4 and 7.5, and the local
+  rules, without reference to the code. See its README.
 - `parity.rs`: the schedules a real node and the joint world both run
   (`SCRIPTS`), each step by node index and packet kind, never by an index
   or address value; what an end holds after a step (`Mark`: held, whose

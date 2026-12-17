@@ -172,7 +172,8 @@ can rebuild any state by replaying the path that reached it.
   link, with joint nodes at both ends, multipath off, each with a control
   that passes. A late second dial
   whose msg2s are read in the other order, both dialers, splits the pair,
-  an accepted behaviour: its tests show that within one heal one end's
+  an accepted behaviour (FRC-1201 Section 5.6, "Late orderings that leave
+  two sessions", ordering 1): its tests show that within one heal one end's
   link-dead timer removes the peer and the redial settles both ends on a
   handshake of its own (`TimerNever`, the timer that never fires, reds
   them); its control is the same dials answered in order. The larger

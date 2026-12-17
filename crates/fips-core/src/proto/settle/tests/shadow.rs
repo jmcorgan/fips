@@ -52,7 +52,8 @@
 //!   and the comparison goes on.
 //! - **A redial**: a node whose log opens with [`Entry::NoRedial`] (a
 //!   deployed release) refuses or replaces a fresh msg1 off the link where
-//!   the model answers it into a redial ([`LocalRule::DeferredRedial`]).
+//!   the model answers it into a redial (FRC-1201 Section 5.7, which lets a
+//!   node answer one).
 //!   The comparison of that peer is pruned there. A node that answers
 //!   redials is compared step by step, and a msg1 on a proven pair that
 //!   the model answers as a redial is stepped again from the setup pair,

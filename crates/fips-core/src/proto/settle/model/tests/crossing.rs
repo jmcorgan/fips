@@ -124,10 +124,11 @@ fn a_msg1_that_arrives_on_the_link_after_the_peer_is_held_is_a_replacement_the_h
 
 #[test]
 fn a_msg1_that_arrives_off_the_link_after_the_peer_is_held_is_a_redial_its_first_frame_settles() {
-    // `LocalRule::DeferredRedial`, where FRC-1201 Section 5.6 keeps the
-    // first handshake to complete: the crossing msg1 from another address
-    // is answered beside the held link, which its dialer's first frame
-    // under it replaces, so both ends end on the handshake the dialer uses.
+    // FRC-1201 Section 5.6, "A msg1 that arrives after the peer is held",
+    // second paragraph, with Section 5.7: the crossing msg1 from another
+    // address is answered as a redial into a candidate beside the held
+    // link, which its dialer's first frame under it installs, so both ends
+    // end on the handshake the dialer uses.
     let mut j = judge(LARGE, SMALL);
     let s = last(
         &mut j,

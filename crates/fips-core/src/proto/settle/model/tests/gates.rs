@@ -6,8 +6,8 @@ use crate::proto::settle::model::judge::{Gate, LocalRule, Transition};
 
 /// A replacement msg1 on the link, from its setup address, on a link
 /// still too young to rekey. From a new address, the msg1 of a peering
-/// heard from would be a redial (`LocalRule::DeferredRedial`); that of a
-/// peering not heard from is still a replacement, which `redial.rs`
+/// heard from would be a redial (FRC-1201 Section 5.7, "A redial"); that
+/// of a peering not heard from is still a replacement, which `redial.rs`
 /// covers.
 fn replacement(hs: u32) -> Event {
     msg1(hs, hs * 10, E1, hs, at(9), Binding::Connectionless)
@@ -82,8 +82,8 @@ fn heard_from_starts_at_the_first_frame_for_a_peering_installed_from_a_msg1() {
 fn the_dampener_refuses_until_fifteen_seconds_after_the_last_accepted_restart() {
     // FRC-1201 Section 5.5: the ceiling counts from both the peering's last
     // frame and the last accepted restart or replacement. A restart is
-    // accepted when the first frame under its leg replaces the peering,
-    // which stamps the dampener; its msg1 alone stamps nothing.
+    // accepted when the first frame under its candidate installs it, which
+    // stamps the dampener; its msg1 alone stamps nothing.
     let mut j = unheard();
     let first = last(
         &mut j,
@@ -94,12 +94,12 @@ fn the_dampener_refuses_until_fifteen_seconds_after_the_last_accepted_restart() 
         ],
     );
     assert_eq!(first.refused, None);
-    assert_eq!(first.change, None, "the restart is held as a leg");
+    assert_eq!(first.change, None, "the restart is held as a candidate");
     assert_eq!(j.stamp, None, "the restart's msg1 stamps nothing");
     let proven = last(&mut j, &[wait(1_000), frame(11, at(8))]);
     assert_eq!(proven.change, Some(Transition::Replace));
-    assert_eq!(j.stamp, Some(16_000), "the leg's first frame stamps");
-    // The leg's frame also heard the new peering, so its heard floor ends
+    assert_eq!(j.stamp, Some(16_000), "the candidate's first frame stamps");
+    // The candidate's frame also heard the new peering, so its heard floor ends
     // with the dampener's ceiling: a restart is refused until both have
     // passed, fifteen seconds after the accepted restart.
     let early = last(
@@ -118,7 +118,7 @@ fn the_dampener_refuses_until_fifteen_seconds_after_the_last_accepted_restart() 
         ],
     );
     assert_eq!(late.refused, None);
-    assert_eq!(late.change, None, "the restart is held as a leg");
+    assert_eq!(late.change, None, "the restart is held as a candidate");
     let proven = j.step(frame(12, at(7)));
     assert_eq!(proven.change, Some(Transition::Replace));
     assert_eq!(j.stamp, Some(31_000));

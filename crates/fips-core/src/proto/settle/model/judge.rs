@@ -1,6 +1,6 @@
 //! The model's judgements: what one node does with each event of a
-//! [`history`](super::history), by FRC-1201 Sections 5.5 to 5.8 and the
-//! local rules.
+//! [`history`](super::history), by FRC-1201 Sections 5.5 to 5.8, with
+//! Sections 3.3, 5.3, 6.4, 7.3, 7.4 and 7.5, and the local rules.
 //!
 //! [`Judge`] holds one node's view of one peer identity. [`Judge::step`]
 //! takes one event and returns a [`Step`]: the msg1's class, a restart gate
@@ -87,11 +87,11 @@ pub enum Class {
     Simultaneous,
     /// Rule 4.5: eligible, the peer's rekey.
     Rekey,
-    /// A fresh msg1 off the established link: off it while it is reachable
-    /// when eligible (where rule 4.1 discards it), or off it while it is
-    /// too young to rekey (where rule 3.3 replaces). It is answered into a
-    /// redial that replaces the peering only at the peer's first frame
-    /// under it ([`LocalRule::DeferredRedial`]).
+    /// A redial (FRC-1201 Section 5.7, "A redial"): a fresh msg1 for a
+    /// peering heard from, off the established link of a link too young to
+    /// rekey (rule 3.3) or of one that is reachable (rule 4.1), answered
+    /// as one into a candidate peering, which replaces the peering only at
+    /// the peer's first frame under the candidate's session.
     Redial,
 }
 
@@ -108,8 +108,10 @@ pub enum Gate {
     /// The ceiling not yet reached: a restart or replacement of the
     /// identity was accepted within [`Params::interval`].
     Dampened,
-    /// Another redial of the identity is pending and younger than
-    /// [`Params::unheard`] ([`LocalRule::DeferredRedial`]).
+    /// Another candidate of the identity is held and younger than
+    /// [`Params::unheard`]: a decline of a redial or a restart (FRC-1201
+    /// Section 5.7, "A node MAY decline a redial or a restart"). The 1 s
+    /// figure is a local choice ([`LocalRule::DeferredRedial`]).
     Slot,
     /// The redial's proof would make [`Params::loops`] split swaps or
     /// [`Params::flips`] alternating swaps in a row: the identity is barred
@@ -138,8 +140,12 @@ pub enum Reply {
 pub enum Transition {
     /// A peer installed for an identity not held.
     Promote,
-    /// The held peer torn down and a new one installed (a restart or a
-    /// replacement at a msg1, or a restart at this node's msg2).
+    /// The held peer torn down and a new one installed: a replacement at a
+    /// msg1 (FRC-1201 Section 5.7, rule 3.3); a restart or redial candidate
+    /// installed at its first frame (Sections 5.5 and 5.7), a redial's
+    /// install reported as crossed dials resolved (Section 3.3); or a
+    /// restart at this node's own msg2, the larger node's install of a
+    /// crossing restart candidate there included (Section 5.6).
     Replace,
     /// The peer moved onto this node's outbound handshake (the smaller
     /// node of a crossing, or a node whose own later dial was answered).
@@ -165,20 +171,26 @@ pub enum LocalRule {
     /// A node whose own later dial is answered while it holds the peer on a
     /// link it dialed moves onto the new session but keeps the session it
     /// moved off until the peer's first authenticated frame shows which
-    /// one the peer holds. The FRC moves the
-    /// peer and says nothing of the old session.
+    /// one the peer holds. FRC-1201 Section 5.6 ("A held link this node
+    /// dialed") moves the peer as the node that keeps its outbound
+    /// handshake does, discarding the session it moved off; the model
+    /// departs from this by keeping a fallback.
     LateSecondDial,
     /// A responder leg whose stored msg2 is sent after the peer is already
     /// held through another link resends that msg2 and installs nothing.
     /// The FRC says to install once a send succeeds, and is silent on a
     /// peer already held by then.
     StoredLate,
-    /// The restart dampener's stamp (the last accepted restart or
-    /// replacement, which the gates' ceiling counts from): a restart or
-    /// replacement found at a msg1 stamps it if the old peering was heard;
-    /// a restart found at this node's own msg2 does not; a restart revealed
-    /// in a rekey msg2 with the link kept does not. The FRC does not say
-    /// which acceptances count.
+    /// The restart dampener's stamp, which the gates' ceiling counts from.
+    /// FRC-1201 Sections 5.5, 5.6 and 5.7 count each of these as accepted
+    /// for the ceiling: a restart candidate's install, a replacement, a
+    /// redial's replacement, an adoption, and the larger node's install of
+    /// a crossing restart candidate at its msg2. The model stamps every
+    /// adoption, which keeps a heard peering, and each of the others only
+    /// where it ends a heard peering, a local choice of when to refuse
+    /// between the floors and the ceiling (Section 5.5). The FRC is silent
+    /// on a restart found at this node's own msg2 or in a rekey msg2, and
+    /// the model stamps neither.
     DampenerStamp,
     /// This node's own dial, sent on the peer's established link once that
     /// link was old enough to rekey, completes while the peer is held: the
@@ -195,32 +207,15 @@ pub enum LocalRule {
     RecordScope,
     /// `REKEY_MIN_SESSION_AGE` is 10 s by default ([`Params::sessionage`]).
     SessionAge,
-    /// A fresh same-epoch msg1 off the established link of a held peering
-    /// heard from is answered into a redial beside the peering, which is left as it is (a local
-    /// rule). The first frame under the redial's session replaces the
-    /// peering, keeping the link's connection, and stamps the dampener; a
-    /// first frame that arrives on another transport than the redial's, at
-    /// an address of the held link, instead moves the held link onto the
-    /// redial's session and retires the redial's link, stamping the
-    /// dampener as a replacement does (FRC-1201 Section 5.7 makes the
-    /// candidate's link the peer's at any proof). One
-    /// redial is pending at a time: a later one replaces it once it is as
-    /// old as [`Params::unheard`] and is refused before. A redial is held by
-    /// the dampener, not by the heard floor; its msg1 joins the record
-    /// ([`LocalRule::RecordScope`]) when it is answered, not when it is
-    /// refused. A redial no frame proves is dropped at its timeout. A
-    /// peering not heard from keeps rules 3.3 and 4.1. FRC-1201 Section
-    /// 5.7 discards (rule 4.1) or replaces (rule 3.3) such a msg1.
+    /// The choices FRC-1201 Section 5.7 leaves to the node for a redial and
+    /// a candidate peering: a redial or a restart is declined while another
+    /// candidate of the identity younger than [`Params::unheard`] is held
+    /// (the `Slot` refusal, one form of Section 5.7's decline); a redial is
+    /// declined while the dampener holds (Section 5.5, "A redial is not
+    /// held by the floors"); an answered redial's msg1 joins the record
+    /// ([`LocalRule::RecordScope`]) and a declined one's does not; and a
+    /// candidate no frame proves is dropped at its timeout.
     DeferredRedial,
-    /// A fresh eligible msg1 on the link, which no record holds, while this
-    /// node holds a responder pending the peer has not adopted, is answered
-    /// as the peer's rekey (rule 4.5): the new pending displaces the old,
-    /// whose msg1 stays in the record (a local rule).
-    /// The peer that sends it has given up the cycle the
-    /// pending holds, or never started it. FRC-1201 Section 5.7 rule 4.2
-    /// discards any msg1 but the arming one's resend while a pending is
-    /// held; it still does so under this node's own completed rekey.
-    FreshDisplaces,
     /// A redial swap whose interval since the peering's install showed a
     /// split session (no session frame of the peer readable, and one over
     /// its own link unreadable later than [`Params::splitgrace`] after the
@@ -242,8 +237,11 @@ pub enum LocalRule {
     /// it [`Params::flips`] long is refused as the split one is, and
     /// either chain's trip is the one bar (a local rule).
     /// The model holds one path per link, so the transport the
-    /// peer is held on is its current address's. The FRC does not cover a
-    /// peer whose redials keep replacing its peering.
+    /// peer is held on is its current address's. FRC-1201 Section 5.7 lets
+    /// a node decline redials to bound how often one identity's peering
+    /// moves (with Section 5.5's last paragraph), and Section 5.2 lets it
+    /// end a link whose peer it no longer accepts; the counts, the window
+    /// and the bar are the model's.
     RedialLoop,
 }
 
@@ -369,21 +367,23 @@ pub struct Leg {
     pub binding: Binding,
 }
 
-/// A redial answered beside the held peering
-/// ([`LocalRule::DeferredRedial`]).
+/// A candidate peering held beside the held peering (FRC-1201 Section
+/// 5.7): a redial's, or a restart candidate (Section 5.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Redial {
     /// The msg1 it answered, as a responder leg.
     pub leg: Leg,
     /// When it was answered.
     pub at: Ms,
-    /// Its msg2 was sent: from then on only its own msg1 draws it again.
+    /// Its msg2 was sent: from then on only its own msg1, byte for byte,
+    /// draws it again.
     pub sent: bool,
-    /// It answers a restart (rule 2), held beside the peering until the
-    /// peer's first frame under it ([`LocalRule::DampenerStamp`]).
+    /// It is a restart candidate (rule 2), held until the peer's first
+    /// frame under it (Section 5.5).
     pub restart: bool,
-    /// A restart leg this node's own dial crossed and won the tie-break
-    /// over at its msg2: its first frame retires it and changes nothing.
+    /// A restart candidate this node's own dial crossed and won the
+    /// tie-break over at its msg2 (Section 5.6): its first frame retires it
+    /// and changes nothing.
     pub yields: bool,
 }
 
@@ -404,8 +404,7 @@ pub struct Judge {
     pub attempts: Vec<Attempt>,
     /// Responder legs with a stored msg2.
     pub legs: Vec<Leg>,
-    /// The pending redial, if any, and when it was answered
-    /// ([`LocalRule::DeferredRedial`]).
+    /// The candidate peering held, if any (FRC-1201 Section 5.7).
     pub redial: Option<Redial>,
     /// This node's own rekey in flight.
     pub rekey: Option<Hs>,
@@ -615,9 +614,10 @@ impl Judge {
         if self.legs.iter().any(|l| l.from == leg.from) {
             return reply(None, Reply::Stored);
         }
-        // So does any msg1 from the source of the pending redial while its
-        // msg2 is unsent, and after only the msg1 that armed it; any other
-        // msg1 from there is classified.
+        // So does any msg1 from a held candidate's address while its msg2
+        // is unsent (Section 5.8); once sent, only a resend, byte for byte,
+        // of the msg1 that set it up draws it again (Section 5.7). Any
+        // other msg1 from there is classified.
         if self
             .redial
             .is_some_and(|r| r.leg.from == leg.from && (!r.sent || r.leg.bytes == leg.bytes))
@@ -641,22 +641,22 @@ impl Judge {
                 return reply(Some(Class::Copy), Reply::Silent); // rule 3.2
             }
             if p.heard && !self.onlink(p, leg.from) {
-                return self.redialed(leg, sent); // DeferredRedial, for rule 3.3
+                return self.redialed(leg, sent); // a redial (Section 5.7), answered as one (MAY)
             }
             return self.replace(Class::Replacement, leg, sent); // rule 3.3
         }
         if !self.onlink(p, leg.from) && self.reachable(p) {
             if p.heard && !p.record.contains(&leg.hs) {
-                return self.redialed(leg, sent); // DeferredRedial, for rule 4.1
+                return self.redialed(leg, sent); // a redial (Section 5.7), answered as one (MAY)
             }
             return reply(Some(Class::OffLink), Reply::Silent); // rule 4.1
         }
         if let Some(pd) = p.pending {
             let resend = !pd.initiator && pd.armed == Some(leg.bytes);
             if !pd.initiator && !resend && !p.record.contains(&leg.hs) {
-                let mut step = self.arm(leg); // FreshDisplaces, for rule 4.2
+                // rule 4.2: a fresh msg1 displaces a responder pending, answered as rule 4.5
+                let mut step = self.arm(leg);
                 step.class = Some(Class::Rekey);
-                step.rule = Some(LocalRule::FreshDisplaces);
                 return step;
             }
             let answer = if resend { Reply::Stored } else { Reply::Silent };
@@ -681,11 +681,11 @@ impl Judge {
         step
     }
 
-    /// A fresh msg1 off the established link of a peering heard from, under
-    /// [`LocalRule::DeferredRedial`]: refused while another redial younger
-    /// than the unheard floor is pending, or by the dampener; otherwise
-    /// answered into a redial that replaces any older one, with its msg1
-    /// joining the record.
+    /// A redial (FRC-1201 Section 5.7): declined while another candidate
+    /// younger than the unheard floor is held, or by the dampener
+    /// ([`LocalRule::DeferredRedial`]); otherwise answered into a candidate
+    /// peering that replaces any older candidate, with its msg1 joining the
+    /// record.
     fn redialed(&mut self, leg: Leg, sent: bool) -> Step {
         let p = self.peering.as_mut().expect("a redial meets a held peer");
         let slot = self
@@ -714,7 +714,6 @@ impl Judge {
         let mut step = Step {
             class: Some(Class::Redial),
             reply: Some(if sent { Reply::Msg2 } else { Reply::Deferred }),
-            rule: Some(LocalRule::DeferredRedial),
             ..Step::default()
         };
         if let Some(old) = self.redial.take() {
@@ -731,10 +730,10 @@ impl Judge {
     }
 
     /// A restart (rule 2) of a held peering, through the gates and the
-    /// slot rule, none of which stamps: answered into a leg beside the
-    /// peering, which the peer's first frame under it replaces, stamping
-    /// the dampener then ([`LocalRule::DampenerStamp`]). It replaces any
-    /// older pending redial as a redial does.
+    /// slot decline, none of which stamps: answered into a restart
+    /// candidate beside the peering (FRC-1201 Section 5.5), which the
+    /// peer's first frame under it installs. It replaces any older
+    /// candidate (Section 5.7).
     fn restarted(&mut self, leg: Leg, sent: bool) -> Step {
         let p = self.peering.as_ref().expect("a restart meets a held peer");
         let slot = self
@@ -756,7 +755,6 @@ impl Judge {
         let mut step = Step {
             class: Some(Class::Restart),
             reply: Some(if sent { Reply::Msg2 } else { Reply::Deferred }),
-            rule: Some(LocalRule::DampenerStamp),
             ..Step::default()
         };
         if let Some(old) = self.redial.take() {
@@ -772,11 +770,12 @@ impl Judge {
         step
     }
 
-    /// The pending redial's session is proven by the peer's frame from
-    /// `from`: it replaces the peering, or installs the peer if none is
-    /// held by now ([`LocalRule::DeferredRedial`]). A frame from another
-    /// transport than the redial's, at an address of the held link, moves
-    /// the held link onto the redial's session instead ([`Judge::adopted`]).
+    /// The held candidate's session is proven by the peer's frame from
+    /// `from` (FRC-1201 Sections 5.5 and 5.7): the candidate replaces the
+    /// peering, or installs the peer if none is held by now. A frame on the
+    /// established link from another transport than the candidate's moves
+    /// the held peering onto a redial's session instead
+    /// ([`Judge::adopted`]).
     fn swapped(&mut self, from: Addr) -> Step {
         let Some(Redial {
             leg,
@@ -845,21 +844,18 @@ impl Judge {
         } else {
             Transition::Promote
         });
-        step.rule = Some(if restart {
-            LocalRule::DampenerStamp
-        } else {
-            LocalRule::DeferredRedial
-        });
+        step.rule = restart.then_some(LocalRule::DampenerStamp);
         step
     }
 
-    /// The peer proved the redial `leg` on the held link: it moved onto the
-    /// redial's session without moving address. The peering keeps its
-    /// link, the link's addresses and its age, and takes the redial's
-    /// session and epoch, keeping the session's start as a move does
-    /// (FRC-1201 Section 5.6); the frame hears it. The redial's link is
-    /// retired by the close rule, and the dampener stamped, as at a
-    /// replacement ([`LocalRule::DeferredRedial`]).
+    /// The peer proved the redial's candidate `leg` on the held link
+    /// (FRC-1201 Section 5.7, "A redial proven at the held link"): it moved
+    /// onto the candidate's session without moving address. The peering
+    /// keeps its link, the link's addresses and its age, and takes the
+    /// candidate's session and epoch, keeping the session's start as a
+    /// move does (Section 5.6); the frame hears it. The candidate's link is
+    /// discarded by the close rule, and the adoption counts for the
+    /// ceiling as an accepted replacement.
     fn adopted(&mut self, leg: Leg) -> Step {
         let now = self.now;
         self.chain = (Vec::new(), None); // RedialLoop: an adoption ends both chains
@@ -876,7 +872,6 @@ impl Judge {
         self.stamp = Some(now);
         let mut step = change(Transition::Move);
         step.closes = self.close(leg.link, leg.from, leg.binding);
-        step.rule = Some(LocalRule::DeferredRedial);
         step
     }
 
@@ -924,7 +919,7 @@ impl Judge {
         }
     }
 
-    /// A restart (rule 2) or replacement (rule 3.3), through the gates.
+    /// A replacement (rule 3.3), through the gates.
     fn replace(&mut self, class: Class, leg: Leg, sent: bool) -> Step {
         let p = self
             .peering
@@ -932,9 +927,7 @@ impl Judge {
             .expect("replace runs only for a held peer");
         let gate = gated(p, self.stamp, self.now, &self.params);
         if let Some(gate) = gate {
-            if class == Class::Replacement {
-                p.record.push(leg.hs); // so its resends are copies (rule 3.3)
-            }
+            p.record.push(leg.hs); // so its resends are copies (rule 3.3)
             return Step {
                 class: Some(class),
                 refused: Some(gate),
@@ -997,16 +990,13 @@ impl Judge {
     /// A stored msg2's send succeeded.
     fn sent(&mut self, hs: Hs) -> Step {
         if let Some(r) = self.redial.as_mut().filter(|r| r.leg.hs == hs) {
-            // A redial's answer installs nothing while the peer is held;
-            // once it is gone, it installs as any answer does.
+            // A candidate's answer installs nothing while the peer is held
+            // (Section 5.7); once it is gone, it installs as any answer
+            // does.
             r.sent = true;
             let leg = r.leg;
             if self.peering.is_some() {
-                return Step {
-                    reply: Some(Reply::Stored),
-                    rule: Some(LocalRule::DeferredRedial),
-                    ..Step::default()
-                };
+                return reply(None, Reply::Stored);
             }
             self.redial = None;
             self.peering = Some(self.answered(leg));

@@ -1625,13 +1625,14 @@ impl JointParty {
         if fx.change.is_none() && fx.removed.is_some() {
             fx.change = Some(M::Remove);
         }
-        // The world's adapter choice, as the model party makes it where
-        // FRC-1201 is silent: a replacement or restart over another
-        // connection closes the replaced link's connections when no link
-        // uses them. The model's link has one address; a joint link's
-        // traffic goes to its bundle's path, which a move or a roam may
-        // have taken off the setup address, so its paths' connections
-        // close too, as a dead link's do.
+        // The world's adapter choice, as the model party makes it, a choice
+        // FRC-1201 Section 5.7 ("The connection of a replaced link") leaves
+        // to the node: a replacement or restart over another connection
+        // closes the replaced link's connections when no link uses them.
+        // The model's link has one address; a joint link's traffic goes to
+        // its bundle's path, which a move or a roam may have taken off the
+        // setup address, so its paths' connections close too, as a dead
+        // link's do.
         if !fault!(ReplacedConnKept) && matches!(fx.removed, Some(Why::Restart | Why::Replacement))
         {
             for old in stale {

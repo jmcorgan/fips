@@ -163,7 +163,8 @@ async fn lone_drop(on: bool) {
 /// redials it, so the larger node's link turns from its dial to the
 /// smaller's; then the larger node dials the smaller again. That later
 /// dial is no longer its own dial on a link it dialed (FRC-1201 Section
-/// 5.6), so the node address ordering keeps the smaller node's dial: the
+/// 5.6, "A held link this node dialed", second paragraph),
+/// so the node address ordering keeps the smaller node's dial: the
 /// pair stays on one session, the smaller node holding the link
 /// `Outbound` and the larger `Inbound`. Moving onto the larger node's new
 /// dial, as it would if its record still said it dialed the link, would

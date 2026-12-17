@@ -1,7 +1,7 @@
-//! Where the peer is: the peer's current address follows the path bundle of
-//! its link, as the node holds it (a local rule,
-//! which the README's "Where the peer is" states). FRC-1201 Sections 5.5 to
-//! 5.8 say nothing of a peer's address.
+//! Where the peer is: FRC-1201 Section 6.4 ("The peer's address"), which
+//! the multipath v1 draft extends: the peer's current address follows the
+//! path bundle of its link, as the node holds it (the README's "Where the
+//! peer is"). A node with no bundle models the v0.5.3 release.
 
 use super::*;
 use crate::proto::settle::model::judge::Transition;

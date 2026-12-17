@@ -1,10 +1,12 @@
-//! `LocalRule::DeferredRedial`: a
-//! fresh same-epoch msg1 off the established link of a held peering that
-//! has been heard from is answered into a redial beside the peering, which
-//! only the peer's first frame under the redial's session replaces. A
-//! peering not yet heard from keeps the replacement at the msg1. A first
-//! frame from another transport than the redial's, at the held link's
-//! address, moves the held link onto the redial's session instead.
+//! FRC-1201 Section 5.7, "A redial": a fresh same-epoch msg1 off the
+//! established link of a held peering that has been heard from is answered
+//! into a candidate peering beside the peering, which only the peer's first
+//! frame under the candidate's session replaces. A peering not yet heard
+//! from keeps the replacement at the msg1. A first frame on the held link
+//! from another transport than the candidate's moves the held peering onto
+//! the candidate's session instead ("A redial proven at the held link").
+//! The slot and the dampener that decline a redial, and the timeout that
+//! drops a candidate, are `LocalRule::DeferredRedial`.
 
 use super::*;
 use crate::proto::settle::model::judge::{Class, Gate, LocalRule, Reply, Transition};
@@ -25,11 +27,11 @@ fn a_fresh_msg1_off_an_eligible_reachable_link_is_answered_and_leaves_the_peerin
     assert_eq!(s.class, Some(Class::Redial));
     assert_eq!(s.reply, Some(Reply::Msg2));
     assert_eq!(s.change, None);
-    assert_eq!(s.rule, Some(LocalRule::DeferredRedial));
+    assert_eq!(s.rule, None);
     assert_eq!(j.settled(), Some((Hs(10), LinkId(1), at(9))));
     let swap = j.step(frame(11, at(8)));
     assert_eq!(swap.change, Some(Transition::Replace));
-    assert_eq!(swap.rule, Some(LocalRule::DeferredRedial));
+    assert_eq!(swap.rule, None);
     assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(8))));
     assert!(j.peering.as_ref().is_some_and(|p| p.heard));
 }
@@ -149,7 +151,7 @@ fn a_redial_proven_at_the_held_address_from_another_transport_moves_the_held_lin
     j.run(&[wait(AGED), redial_second(11)]);
     let s = j.step(frame(11, at(9)));
     assert_eq!(s.change, Some(Transition::Move));
-    assert_eq!(s.rule, Some(LocalRule::DeferredRedial));
+    assert_eq!(s.rule, None);
     assert_eq!(s.closes, alloc::vec![second(8)], "the redial's connection");
     assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
     assert!(j.redial.is_none());

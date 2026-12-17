@@ -12,23 +12,27 @@
 //! - **A msg1** from an address whose answer could not be sent draws that
 //!   stored answer, whatever its bytes (FRC-1201 Section 5.8); once sent,
 //!   only the msg1 it answered, byte for byte, draws it again. Otherwise,
-//!   from an identity not held (rule 1) or at an epoch other than the one
-//!   on record (rule 2), it asks the gate and, if accepted, tears down any
-//!   held peer and only then asks the shell for its answer. The answer the
-//!   shell gives opens a responder leg, which is installed once it is
-//!   sent; the shell may refuse instead, and the link the msg1 opened is
-//!   retired. A same-epoch msg1 from a held identity goes to the peer's
-//!   rekey machine with where it arrived: on the link when it comes from
-//!   one of the link's paths that is Live or acknowledged, or, from a pair
-//!   the link holds no path at, when the peer is not capable and the index
-//!   names the link there. A replacement the machine asks for (rule 3.3)
-//!   comes back and asks the gate the same way.
-//! - **A redial** (a local rule): a fresh same-epoch msg1
+//!   from an identity not held (rule 1), it asks the gate and, if
+//!   accepted, asks the shell for its answer. At an epoch other than the
+//!   one on record (rule 2), a msg1 from a held peer asks the gate and
+//!   the slot rule and, if accepted, is asked for its answer and held as
+//!   a leg beside the peering until its first frame (FRC-1201 Section
+//!   5.5). The answer the shell gives opens a responder leg, which is
+//!   installed once it is sent; the shell may refuse instead, and the
+//!   link the msg1 opened is retired. A same-epoch msg1 from a held
+//!   identity goes to the peer's rekey machine with where it arrived: on
+//!   the link when it comes from one of the link's paths that is Live or
+//!   acknowledged, or, from a pair the link holds no path at, when the
+//!   peer is not capable and the index names the link there. A
+//!   replacement the machine asks for (rule 3.3) comes back and asks the
+//!   gate the same way.
+//! - **A redial** (FRC-1201 Section 5.7): a fresh same-epoch msg1
 //!   off the established link, which the machine asks to have answered as
 //!   one, asks the gate as a redial and is answered by a responder leg on
 //!   its own link beside the held peer, which it leaves as it is. At most
 //!   one is pending per identity: a later one replaces it once it is as old
-//!   as the unheard floor, and is refused before. Like any admitted msg1 it
+//!   as the unheard floor, and is refused before, a decline Section 5.7
+//!   allows. Like any admitted msg1 it
 //!   is asked for its answer first, and its memory is noted and an older
 //!   pending redial abandoned only when the answer comes. Its answer, once sent,
 //!   installs nothing while the peer is held. The first frame that
@@ -51,11 +55,12 @@
 //!   comes back and its link is retired. A held identity is judged as
 //!   below whatever the count.
 //! - **A msg2** of this node's own dial installs the peer if none is held,
-//!   and replaces it if its epoch changed, which the gate accepts without a
-//!   stamp. Otherwise this node holds the peer already: if the held link is
-//!   one this node dialed, it moves onto the new dial (Section 5.6's
-//!   own-dial rule); if not, the smaller node moves and the larger keeps
-//!   its inbound handshake (the tie-break). The link a move leaves, and the
+//!   and replaces it if its epoch changed (FRC-1201 Section 5.5), which the
+//!   gate accepts without a stamp. Otherwise this node holds the peer
+//!   already: if the held link is one this node dialed, it moves onto the
+//!   new dial (Section 5.6, "A held link this node dialed"); if not, the
+//!   smaller node moves and the larger keeps its inbound handshake (the
+//!   tie-break). The link a move leaves, and the
 //!   dial the larger node gives up, are retired by the close rule.
 //! - **A teardown** for a restart or replacement, a rekey teardown, a dead
 //!   link or a `Disconnect` keeps the old link's connection, as the
@@ -1424,10 +1429,11 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     /// held link's record now says the peer set it up: a peer that dropped
     /// the peering and dialed afresh, which this end cannot tell from one
     /// that dialed again to rekey, holds it as the link it dialed.
-    /// FRC-1201 does not say whose dial a link is after such an answer. The
-    /// record's setup pair is left as it is, and a later dial of this node
-    /// for the peer is no longer its own dial on a link it dialed (Section
-    /// 5.6), so the node address ordering decides it.
+    /// FRC-1201 Section 5.6 ("A held link this node dialed") says the held
+    /// link stops counting as one this node dialed after such a cutover.
+    /// The record's setup pair is left as it is, and a later dial of this
+    /// node for the peer is no longer its own dial on a link it dialed, so
+    /// the node address ordering decides it.
     fn adopted(&mut self, peer: NodeAddr, out: &mut Vec<Outs<I, F>>) {
         let Some(link) = self.held.get(&peer).map(|h| h.link) else {
             return;

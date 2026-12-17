@@ -8,8 +8,8 @@ value it asserts.
 
 - `mod.rs`: the module list and the history builders the tests share
   (`dial`, `msg1`, `msg2`, `frame`, `wait`, `last`, `responder`).
-- `classify.rs`: Section 5.7, one test per rule, 1 to 4.5, in order, and
-  the `FreshDisplaces` local rule's value beside rule 4.2.
+- `classify.rs`: Section 5.7, one test per rule, 1 to 4.5, in order, with
+  rule 4.2's displacement of a responder pending by a fresh msg1.
 - `gates.rs`: Section 5.5: each gate edge (the unheard floor, the heard
   interval, the dampener's ceiling), the definition of heard from, and
   the dampener stamping values.
@@ -18,16 +18,17 @@ value it asserts.
   epoch, and the late-second-dial, late-stored-msg2 and aged-link values.
 - `close.rs`: Section 5.6's close clause and the addresses each live link
   still needs.
-- `redial.rs`: the `DeferredRedial` local rule's values: a fresh msg1 off
-  the link answered and left pending until the peer's frame, young or
-  eligible; the floors and the slot that refuse one; the timeout that
-  drops one; the dampener stamped at the swap of a heard peering; copies
-  and resends of an armed redial; a redial whose peering is lost
-  first; and a redial on a second transport proven at the held link's
-  address, which moves the held link onto its session, against one proven
-  at its own address or from a third transport, which replaces the
-  peering, with the adopted msg1's resend and a redial within the
-  dampener of the adoption refused.
+- `redial.rs`: Section 5.7's redial: a fresh msg1 off the link answered
+  into a candidate peering and left until the peer's frame, young or
+  eligible; a peering not heard from, which is never redialed; the slot
+  and the dampener that refuse one, and the timeout that drops one (the
+  `DeferredRedial` local rule's values); the dampener stamped at the
+  swap of a heard peering; copies and resends of an armed redial; a
+  redial whose peering is lost first; and a redial on a second transport
+  proven at the held link's address, which moves the held link onto its
+  session, against one proven at its own address or from a third
+  transport, which replaces the peering, with the adopted msg1's resend
+  and a redial within the dampener of the adoption refused.
 - `loops.rs`: `RedialLoop`: three split redial swaps run and the fourth
   proof is refused and the peer barred; a readable frame, unreadable frames
   inside the grace or none at all, swaps more than ten minutes apart and an
@@ -37,8 +38,9 @@ value it asserts.
   and the sixth proof is refused and the peer barred, whatever its session
   frames; a swap on the held transport, an adoption, and swaps more than
   ten minutes apart each start that count again.
-- `roam.rs`: where the peer is, which follows the path bundle of its link
-  (the README's "Where the peer is"): a switch of the active path, the
+- `roam.rs`: where the peer is, Section 6.4 as the multipath v1 draft
+  extends it, which follows the path bundle of its link (the README's
+  "Where the peer is"): a switch of the active path, the
   bundle's follow of the path the peer is at, and a frame's roam of the
   link's one path, which several paths, another transport or a path
   message leave unmoved and which a node with no bundle makes from any

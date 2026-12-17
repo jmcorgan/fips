@@ -10,14 +10,19 @@
 //!
 //! So the msg1 is answered by a leg on its own inbound link beside the held
 //! peering, which nothing touches: [`Node::arm_redial`]. The leg's msg2 goes
-//! to the address the msg1 came from. When the first frame naming the leg's
-//! index authenticates under the leg's session, the peering is replaced by
-//! the leg: [`Node::redial_frame`], then [`Node::settle_redial`]. The swap
-//! replaces the link-level state (link, paths, indices, link session) and
-//! keeps the identity's tree declaration and filter, which the same process
-//! at the same epoch still holds, and opens the end-to-end session again
-//! when it closed a heard one. A leg no frame proves is reaped at the
-//! handshake timeout like any inbound leg, changing nothing.
+//! to the transport and address the msg1 came from. When the first frame
+//! naming the leg's index authenticates under the leg's session, the
+//! peering is replaced by the leg: [`Node::redial_frame`], then
+//! [`Node::settle_redial`]. FRC-1201 Section 5.7 states the redial, the
+//! candidate peering the leg holds and its install. The swap replaces the
+//! link-level state (link, paths, indices, link session) and keeps the
+//! identity's tree declaration and filter, which the same process at the
+//! same epoch still holds, and opens the end-to-end session again when it
+//! closed a heard one. FRC-1201 Section 3.3 keeps the peer established
+//! through the swap, so the protocols it carries keep what they hold for
+//! it; this node departs from that where the swap closes the end-to-end
+//! session. A leg no frame proves is reaped at the handshake timeout like
+//! any inbound leg, changing nothing.
 //!
 //! A proving frame that arrived on another transport than the leg's, at a
 //! pair of the held link, comes from a peer that moved onto the leg's
@@ -31,7 +36,7 @@
 //! its filter again, since what was sent under the session it discarded is
 //! lost.
 //!
-//! Only a heard peering is redialed (a local rule): the
+//! Only a heard peering is redialed (FRC-1201 Section 5.7, "A redial"): the
 //! link machine asks for a redial only when the held peering has been heard
 //! from. A fresh msg1 off the link of an unheard peering, such as one a
 //! replayed msg1 promoted or the first of a dial over two paths, keeps the
