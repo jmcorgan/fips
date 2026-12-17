@@ -39,14 +39,15 @@ run `install-nak.sh` in their image builds (see its entry below).
   images, so renaming or moving it, or making it depend on something only a
   runner has, breaks the examples silently.
 - `blossom-upload.sh <server> <file>`: uploads one package to a Blossom server
-  with `nak blossom upload`, signing with the nsec in `NSEC`, in up to three
-  attempts, and writes `url=` and `hash=` to `GITHUB_OUTPUT` for the NIP-94
-  event step that follows. It uploads from a copy with no extension, because
-  nak takes the Content-Type from the extension, which maps `.apk` to
-  Android's package type, and `blossom.primal.net` refuses that with HTTP 415.
-  A failure warns and adds a run-summary line but does not fail the release,
-  which already carries the package. Both OpenWrt package jobs call it on
-  release tags. `BLOSSOM_RETRY_DELAY` scales the pause between attempts.
+  with `nak blossom upload`, signing with the nsec in the file named by
+  `NOSTR_KEY_FILE`, in up to three attempts, and writes `url=` and `hash=` to
+  `GITHUB_OUTPUT` for the NIP-94 event step that follows. It uploads from a
+  copy with no extension, because nak takes the Content-Type from the
+  extension, which maps `.apk` to Android's package type, and
+  `blossom.primal.net` refuses that with HTTP 415. A failure warns and adds a
+  run-summary line but does not fail the release, which already carries the
+  package. Both OpenWrt package jobs call it on release tags.
+  `BLOSSOM_RETRY_DELAY` scales the pause between attempts.
 - `test-blossom-upload.sh`: tests `blossom-upload.sh` against a stub Blossom
   server on `127.0.0.1` that records each upload's Content-Type and refuses
   Android's type, as the real server does. It first checks that nak on the
