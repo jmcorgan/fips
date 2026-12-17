@@ -296,8 +296,11 @@ impl UdpRawSocket {
 
     /// Wrap this socket in a tokio `AsyncFd` for async I/O.
     pub fn into_async(self) -> Result<AsyncUdpSocket, TransportError> {
-        let async_fd = AsyncFd::new(self)
-            .map_err(|e| TransportError::StartFailed(format!("AsyncFd::new failed: {}", e)))?;
+        // SAFETY: the `socket2::Socket` inside owns its descriptor and closes
+        // it only on drop, and `AsyncUdpSocket` never reaches it mutably, so
+        // the descriptor stays open and unchanged for the life of the `AsyncFd`.
+        let async_fd = unsafe { AsyncFd::register(self) }
+            .map_err(|e| TransportError::StartFailed(format!("AsyncFd::register failed: {}", e)))?;
         Ok(AsyncUdpSocket {
             inner: Arc::new(async_fd),
         })

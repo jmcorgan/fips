@@ -207,9 +207,10 @@ impl Seqpacket {
     /// return at once.
     pub fn new(fd: OwnedFd) -> io::Result<Self> {
         set_nonblocking(fd.as_raw_fd(), true)?;
-        Ok(Self {
-            inner: AsyncFd::new(fd)?,
-        })
+        // SAFETY: the `OwnedFd` moves into the `AsyncFd`, which keeps it open
+        // until it is dropped, and nothing here reaches it mutably to swap it.
+        let inner = unsafe { AsyncFd::register(fd) }?;
+        Ok(Self { inner })
     }
 
     /// The raw descriptor, for a caller that must perform its own syscall.

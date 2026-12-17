@@ -86,7 +86,9 @@ hex = { workspace = true, default-features = true }
 clap = { version = "4.6", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tokio = { version = "1", features = ["rt", "macros", "signal", "sync", "net", "time", "process", "io-util"] }
+# 1.53.3 for `AsyncFd::register`, which replaces the constructors deprecated
+# as unsound by RUSTSEC-2026-0386.
+tokio = { version = "1.53.3", features = ["rt", "macros", "signal", "sync", "net", "time", "process", "io-util"] }
 futures = "0.3"
 simple-dns = "0.11.2"
 # 0.22 for the macOS fix that keeps LAN mDNS answering after a network change
