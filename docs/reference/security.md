@@ -396,6 +396,15 @@ API enabled, treat membership of the `fips` group exactly as you would treat
 the node and to no others, and review it before enabling the API on a shared
 machine.
 
+**Any node that can reach this one can open a flow to a held port.**
+Nothing on the remote side is checked either: an arriving flow is accepted
+from any node with a session to this one, limited only by the listener's
+backlog, `max_flows` and one peer's quarter share of it. The `fips0` firewall
+does not apply: native datagrams never pass through the TUN, in either
+direction, so the `inet fips` nftables table neither filters nor counts them.
+A program that serves only some nodes must check each flow's `peer_addr()` and
+drop the rest.
+
 **The file descriptor carries the grant, not the connection.** A setup call
 hands the client a socket descriptor and the connection it was made on is then
 closed; the flow or the held port lives until that descriptor is closed and

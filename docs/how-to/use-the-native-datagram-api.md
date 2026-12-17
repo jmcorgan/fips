@@ -148,12 +148,12 @@ transport MTU less the FIPS encapsulation and the four-byte port header.
 `FipsStream::send` refuses anything larger locally rather than letting it
 be dropped further along.
 
-`connect` uses the packaged socket path, `/run/fips/api.sock`, and an
-ephemeral local port from the 49152-65535 range, the search starting at a
-random port. Use `connect_from(port, addr)`
-when the local port matters, such as when the far end has been told it in
-advance, and `connect_at(path, port, addr)` when the daemon's socket is
-somewhere else.
+`connect` uses the packaged socket path (`/run/fips/api.sock` on Linux,
+`/var/run/fips/api.sock` on macOS and FreeBSD) and an ephemeral local
+port from the 49152-65535 range, the search starting at a random port.
+Use `connect_from(port, addr)` when the local port matters, such as when
+the far end has been told it in advance, and `connect_at(path, port,
+addr)` when the daemon's socket is somewhere else.
 
 **Bounding a wait.** `set_read_timeout` and `set_write_timeout` bound one
 `recv` or one `send`, as their `TcpStream` counterparts do, and
@@ -169,6 +169,8 @@ arrives on it. `incoming()` is the same thing as an iterator, as it is on
 `TcpListener`:
 
 ```rust
+use std::io::ErrorKind;
+
 use fips::native::client::FipsListener;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -176,7 +178,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("holding {}", listener.local_addr());
 
     for arrival in listener.incoming() {
-        let flow = arrival?;
+        let flow = match arrival {
+            Ok(flow) => flow,
+            // The daemon closed its half: every later accept fails the same way.
+            Err(e) if e.kind() == ErrorKind::BrokenPipe => return Err(e.into()),
+            // One failed arrival, not the end of the listener.
+            Err(e) => {
+                eprintln!("accept: {e}");
+                continue;
+            }
+        };
         std::thread::spawn(move || {
             let mut buf = vec![0u8; flow.max_payload()];
             if let Ok(len) = flow.recv(&mut buf) {
@@ -187,6 +198,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+`incoming()` never ends, and a failed accept is an item rather than the
+end of the loop, so the sample matches on each one. `EPIPE` means the
+daemon closed its half, and every later accept would fail the same way,
+so the loop ends there. It is one of the codes `kind()` can name
+(`BrokenPipe`), so the sample needs no `libc`; match the others on
+`raw_os_error()`, as the [reference](../reference/native-api.md#errors)
+explains. Anything else is logged and the loop goes on. Writing
+`let flow = arrival?;` instead would stop the server at the first
+transient error.
 
 `bind(0)` asks the daemon to pick the port, and `local_addr()` reports
 the one it actually held: `getsockname` after `bind(2)` with port 0. Use
@@ -201,6 +222,17 @@ because the key is the address and it is the one that peer's session
 authenticated. The 16-byte node address that travels on the wire is a
 truncated hash of that key; it does not invert, and it appears nowhere on
 this surface.
+
+**Any node that can reach yours can open a flow to a port you hold.**
+Nothing in front of the listener checks who is calling; the only limits
+are counts (the backlog, `max_flows`, and a quarter of `max_flows` per
+peer). The `fips0` firewall does not see these flows either: native
+datagrams never pass through the TUN, so the `inet fips` table neither
+filters nor counts them. A server meant for some nodes only checks
+`peer_addr()` on every flow it accepts and drops the rest. A dropped
+flow that was never sent on holds its slot until the listener closes, as
+the [reference](../reference/native-api.md#fipslistener) explains, so
+enough unwanted callers can use up `max_flows` until then.
 
 Both types implement `AsFd` and `AsRawFd`, which is the point of the
 listener being a descriptor: it is readable exactly when `accept` would

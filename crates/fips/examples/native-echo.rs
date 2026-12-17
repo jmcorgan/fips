@@ -19,12 +19,14 @@
 //! `libc`, or any knowledge of the line protocol here would mean the client
 //! module had failed to hide something, and the fix would belong there.
 //!
-//! **Platform.** The client module is built on Linux and FreeBSD only, because
-//! macOS has no `AF_UNIX` `SOCK_SEQPACKET` and Windows no `SCM_RIGHTS`. `main`
-//! is gated to match rather than the file being Linux-only by accident:
-//! `cargo clippy --all-targets` and `cargo nextest run` both compile example
-//! targets, and both run on macOS, so an ungated file would break those runs
-//! there instead of this program refusing to start.
+//! **Platform.** The client module is built on Linux, FreeBSD and macOS, and
+//! not on Windows, which has no `SCM_RIGHTS`. `main` is gated to Linux and
+//! FreeBSD, the platforms the client was built for when this program was
+//! written; it has not been run on macOS, and the end-to-end suite runs it on
+//! Linux only. The gate is deliberate rather than the file being Linux-only by
+//! accident: `cargo clippy --all-targets` and `cargo nextest run` both compile
+//! example targets on every platform in the build matrix, so an ungated file
+//! would break those runs on Windows instead of this program refusing to start.
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod echo {
@@ -115,12 +117,9 @@ fn main() -> std::process::ExitCode {
     echo::run()
 }
 
-/// Refuse cleanly where the native API client is not built.
+/// Refuse cleanly on every platform but Linux and FreeBSD.
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 fn main() -> std::process::ExitCode {
-    eprintln!(
-        "native-echo needs the native datagram API client, which is built on \
-         Linux and FreeBSD only"
-    );
+    eprintln!("native-echo runs on Linux and FreeBSD only");
     std::process::ExitCode::FAILURE
 }

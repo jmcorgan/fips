@@ -27,11 +27,14 @@
 //! it against what it expected catches a block that stopped running as well as
 //! a block that failed.
 //!
-//! **Platform.** The client module is built on Linux and FreeBSD only, so
-//! `main` is gated to match, for the reason `native-echo` gives: example
-//! targets are compiled by `cargo clippy --all-targets` on every platform in
-//! the build matrix, and an ungated file would break those runs rather than
-//! this program refusing to start.
+//! **Platform.** The client module is built on Linux, FreeBSD and macOS.
+//! `main` is gated to Linux and FreeBSD, the platforms the client was built for
+//! when this program was written; it has not been run on macOS, and the
+//! end-to-end suite runs it on Linux only. The gate exists for the reason
+//! `native-echo` gives: example targets are compiled by
+//! `cargo clippy --all-targets` on every platform in the build matrix, and an
+//! ungated file would break those runs rather than this program refusing to
+//! start.
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod surface {
@@ -649,12 +652,9 @@ fn main() -> std::process::ExitCode {
     surface::run()
 }
 
-/// Refuse cleanly where the native API client is not built.
+/// Refuse cleanly on every platform but Linux and FreeBSD.
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 fn main() -> std::process::ExitCode {
-    eprintln!(
-        "native-surface needs the native datagram API client, which is built on \
-         Linux and FreeBSD only"
-    );
+    eprintln!("native-surface runs on Linux and FreeBSD only");
     std::process::ExitCode::FAILURE
 }

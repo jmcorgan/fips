@@ -126,6 +126,18 @@ process handed one over `SCM_RIGHTS` can send as this node on that flow without
 ever opening the socket. See
 [../reference/security.md](../reference/security.md#native-datagram-api).
 
+The remote side has no boundary either. A flow arriving on a held port is
+accepted from any node that has a session with this one, and nothing checks
+who is calling: the only limits on arrivals are counts, namely the listener's
+backlog, `max_flows`, and the quarter of `max_flows` one peer may hold as
+inbound flows. A program that serves only some nodes checks each flow's
+`peer_addr()` itself, and refusing a flow by dropping it holds the flow's slot
+until the listener closes (see
+[../reference/native-api.md](../reference/native-api.md#fipslistener)). The
+`fips0` firewall does not help here: native datagrams never pass through the
+TUN, in either direction, so the `inet fips` nftables table neither filters
+nor counts them.
+
 **Not multi-tenant.** `max_flows` is node-wide with no per-program share, so one
 program can exhaust it, and every other program then sees `EMFILE` on `connect`
 and silent drops on its listeners.

@@ -8,6 +8,11 @@ model and the rationale behind keeping activation explicit. This guide
 covers the operator steps to load the baseline, extend it with per-host
 allowances, and inspect drops.
 
+The baseline covers only traffic through `fips0`. Flows on the native
+datagram API never pass through the TUN, so the table neither filters nor
+counts them; a program serving them checks its callers itself (see
+[use-the-native-datagram-api.md](use-the-native-datagram-api.md)).
+
 ## Activate the baseline
 
 The package ships `fips-firewall.service`, a systemd oneshot that runs
