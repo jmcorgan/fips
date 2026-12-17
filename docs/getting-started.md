@@ -77,8 +77,9 @@ per-platform installer:
 - Windows: `.zip` with service-install scripts
 - Generic systemd Linux: `.tar.gz` with an `install.sh` script
 
-The RPM and pfSense packages are new in v0.6.0. Each file's name, its
-architectures and the checksum files beside them are listed under
+The RPM and pfSense packages start with v0.6.0; the v0.5.x releases
+do not carry them. Each file's name, its architectures and the checksum
+files beside them are listed under
 [Release files](reference/packages.md#release-files) in the packages
 reference.
 

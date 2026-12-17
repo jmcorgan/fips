@@ -368,7 +368,7 @@ config, the `fips` group and the DNS setup that the packages provide.
   then [fips-architecture.md](docs/design/fips-architecture.md) for
   the protocol stack.
 - **[Release notes](docs/releases/)** — per-version notes, including
-  [v0.5.3](docs/releases/release-notes-v0.5.3.md).
+  [v0.5.4](docs/releases/release-notes-v0.5.4.md).
 
 If you want to contribute, see [CONTRIBUTING.md](CONTRIBUTING.md)
 and [testing/README.md](testing/README.md).
