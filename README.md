@@ -142,10 +142,15 @@ emulation.
 **Start from a released package.** Every packaged platform in the table
 below gets an installer built and published per release, with checksums,
 on the [releases page](https://github.com/jmcorgan/fips/releases/latest).
-From the v0.6 series on, each release file is signed with the project's release key;
+From the v0.6 series on, v0.6.0's release candidates included, each release
+file is signed with the project's release key;
 [docs/how-to/verify-downloads.md](docs/how-to/verify-downloads.md) shows
-how to check one.
-The release signing key is not yet published. <!-- release-key-fingerprint -->
+how to check one. The key is published in the repository as
+[packaging/signing/fips-release-key.asc](packaging/signing/fips-release-key.asc)
+and on the keys.openpgp.org and keyserver.ubuntu.com keyservers.
+
+Release signing key: `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C` <!-- release-key-fingerprint -->
+
 Building from source produces the same artifacts and the same
 post-install state, so it is the path to take when you want to modify
 FIPS rather than run it.

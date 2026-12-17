@@ -5,8 +5,7 @@ asset of a FIPS GitHub release carries a detached, ASCII-armored OpenPGP
 signature beside it: `<asset>.asc`. v0.5.x and earlier releases, their
 release candidates included, are published without signatures.
 This directory holds the scripts that make and check those signatures,
-their tests, and (once the key is published) the public key and its
-fingerprint.
+their tests, and the public key and its fingerprint.
 [docs/how-to/verify-downloads.md](../../docs/how-to/verify-downloads.md)
 tells users how to check a download.
 
@@ -45,13 +44,14 @@ tells users how to check a download.
   `testing/check-release-key.sh`, with throwaway keys. `ci.yml` and
   `testing/ci-local.sh` run it.
 - `fips-release-key.asc`: the public key, holding the primary and every
-  signing subkey, past and current. Added at the key ceremony.
+  signing subkey, past and current. Its user ID is
+  `The FIPS Project <fips@fips.network>`. It is also published on the
+  keys.openpgp.org and keyserver.ubuntu.com keyservers.
 - `fips-release-key.fingerprint`: the primary key's fingerprint, one line
-  of 40 upper-case hex digits. Every script pins to it. Added at the key
-  ceremony.
+  of 40 upper-case hex digits. Every script pins to it.
 
-Until the key file and the fingerprint file are added, signing a tag of
-the v0.6 series or later fails red, and `testing/check-release-key.sh` reports the
+Without the key file and the fingerprint file, signing a tag of the v0.6
+series or later fails red, and `testing/check-release-key.sh` reports the
 key as not yet published.
 
 Every script exits 0 when clean, 1 on a finding or a refusal, and 2 when
@@ -72,11 +72,10 @@ it could not run.
 - **The `release-signing` environment** requires the maintainer's approval
   and admits `v*` tags only, as the `crates-io` environment does for
   `crate.yml`. Administrator bypass is off, so no administrator can skip
-  the approval (`crates-io` has it on); the maintainer sets it at the key
-  ceremony. It must exist before the first signed tag: GitHub
-  creates a missing environment, with no protection and no secrets, the
-  first time a job names it, and the sign job then fails for want of the
-  secret.
+  the approval (`crates-io` has it on). The environment must exist for a
+  tag to be signed: GitHub creates a missing environment, with no
+  protection and no secrets, the first time a job names it, and the sign
+  job then fails for want of the secret.
 - **What a signature says:** these exact bytes were built by this
   repository's CI, and the maintainer approved the signing run. A detached
   signature covers the bytes only, not the file's name or version; the
@@ -207,8 +206,7 @@ The maintainer's decisions on release signing:
 - if both offline copies are lost with no sign of compromise, the key is
   replaced without being revoked (see the signature policy above).
 
-The user ID's email address (the key carries the name "FIPS Release
-Signing Key") is chosen before the key ceremony.
+The key's user ID is `The FIPS Project <fips@fips.network>`.
 
 ## Renewing the signing subkey
 
@@ -228,7 +226,7 @@ Then, on a networked machine:
    lacks the new subkey.
 2. Then replace `RELEASE_SIGNING_KEY` and `RELEASE_SIGNING_PASSPHRASE` in the
    `release-signing` environment.
-3. Publish the updated key to the keyserver.
+3. Publish the updated key to keys.openpgp.org and keyserver.ubuntu.com.
 
 The old subkey is not revoked: its signatures on earlier releases stay
 valid after it expires.

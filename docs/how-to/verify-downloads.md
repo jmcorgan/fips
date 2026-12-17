@@ -10,12 +10,15 @@ still has a good signature. What ties a file to its release is the
 release's checksums file, which is signed too and lists every file by its
 versioned name. This guide checks a download against both.
 
-The release signing key is not yet published, so no release carries
-signatures yet. <!-- release-key-fingerprint -->
+Release signing key: `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C` <!-- release-key-fingerprint -->
 
-Signing starts with the v0.6 series, v0.6.0's release candidates
-included. v0.5.x and earlier releases, their release candidates
-included, are published without signatures.
+The key's user ID is `The FIPS Project <fips@fips.network>`. It is
+published in the repository as `packaging/signing/fips-release-key.asc`,
+and on the keys.openpgp.org and keyserver.ubuntu.com keyservers.
+
+Signing starts with v0.6.0, its release candidates included. v0.5.x and
+earlier releases, their release candidates included, are published
+without signatures.
 
 ## What you need
 
@@ -34,11 +37,13 @@ curl -fsSLO https://raw.githubusercontent.com/jmcorgan/fips/master/packaging/sig
 gpg --import fips-release-key.asc
 ```
 
-or from the keyserver, by its full fingerprint:
+or from a keyserver, by its full fingerprint:
 
 ```sh
-gpg --keyserver hkps://keys.openpgp.org --recv-keys <fingerprint>
+gpg --keyserver hkps://keys.openpgp.org --recv-keys 323C23DB0C9D46DE5DB83B895A91C2E6B7F7914C
 ```
+
+`hkps://keyserver.ubuntu.com` serves the same key.
 
 ## 2. Check the fingerprint
 
@@ -46,7 +51,7 @@ Ask gpg for the key by its full fingerprint, as given above, rather than by
 name:
 
 ```sh
-gpg --fingerprint <fingerprint>
+gpg --fingerprint 323C23DB0C9D46DE5DB83B895A91C2E6B7F7914C
 ```
 
 The fingerprint gpg prints must match the one above, the one in the
@@ -79,10 +84,14 @@ to this release. If it prints `no file was verified` and exits with status
 A good result looks like this:
 
 ```text
-gpg: Good signature from "FIPS Release Signing Key <...>" [unknown]
-Primary key fingerprint: XXXX XXXX XXXX XXXX XXXX  XXXX XXXX XXXX XXXX XXXX
-     Subkey fingerprint: YYYY YYYY YYYY YYYY YYYY  YYYY YYYY YYYY YYYY YYYY
+gpg: Good signature from "The FIPS Project <fips@fips.network>" [unknown]
+Primary key fingerprint: 323C 23DB 0C9D 46DE 5DB8  3B89 5A91 C2E6 B7F7 914C
+     Subkey fingerprint: 61AE 37B9 20A7 B68D B14F  5F55 1D76 044D 9E0A 6811
 ```
+
+The subkey fingerprint is that of the signing subkey that made the
+signature. The one shown is the first, which expires on 2028-12-16; a
+release signed after it is renewed shows its successor's.
 
 - **`Good signature`** with the primary key fingerprint you checked in step
   2 means the file is intact and was signed by the project's key. Together
