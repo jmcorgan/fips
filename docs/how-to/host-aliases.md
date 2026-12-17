@@ -97,7 +97,7 @@ Verify:
 dig my-laptop.fips AAAA +short
 ```
 
-Expect one `fd97:...` AAAA record.
+Expect one `fd...` AAAA record.
 
 `/etc/fips/hosts` is shipped as a dpkg conffile (and the AUR
 equivalent), so package upgrades preserve your edits. The

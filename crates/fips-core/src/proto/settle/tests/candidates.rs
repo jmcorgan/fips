@@ -11,7 +11,7 @@
 //! - **Dialer settle**, for the late second dial: the dialer keeps the
 //!   session it moved off decryptable, and the peer's first frame under
 //!   either session settles the one it keeps, as the model encodes the
-//!   operator's rule. The comparison with the model keeps the model's
+//!   local rule. The comparison with the model keeps the model's
 //!   fallback here, so the late second dial is no named difference.
 //! - **Responder hold**, for the late second dial: a responder that
 //!   replaced an unheard peering keeps the replaced session for 15 s, and

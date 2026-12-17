@@ -22,7 +22,7 @@ off.
 ## The path we're tracing
 
 ```text
-shell  ──ssh──>  libc resolver  ──.fips──>  fips DNS  ──AAAA──>  fd97:...:test-us01
+shell  ──ssh──>  libc resolver  ──.fips──>  fips DNS  ──AAAA──>  fd00:dc7a:... (test-us01)
                                                                     │
                                                                     ▼
                                                           kernel IPv6 stack
@@ -63,11 +63,12 @@ mesh address:
 dig npub1qmc3cvfz0yu2hx96nq3gp55zdan2qclealn7xshgr448d3nh6lks7zel98.fips AAAA +short
 ```
 
-You should see one AAAA record returning an address such as
-`fd97:...`. The prefix is the FIPS ULA range (`fd00::/8`): only
-the leading `fd` byte is fixed, and everything after it is hash
-output derived from the npub, so the digits beyond `fd` vary per
-node.
+You should see one AAAA record, `test-us01`'s mesh address
+`fd00:dc7a:5def:9255:b47f:79a7:199:3d8e`. The prefix is the FIPS
+ULA range (`fd00::/8`): only the leading `fd` byte is fixed, and
+everything after it is hash output derived from the npub, so the
+digits beyond `fd` vary per node. (The `00` that follows `fd`
+here is hash output too, not part of the prefix.)
 
 The query went through `systemd-resolved` (or your platform
 equivalent), which routed `.fips` queries to the daemon's local

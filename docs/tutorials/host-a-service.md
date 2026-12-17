@@ -53,10 +53,13 @@ several interfaces with very different exposure profiles.
 > **Bind interface = exposure surface.** A typical FIPS host
 > has at least two distinct audiences:
 >
-> - `fips0` (`fd97:…`, reachable as `<your-npub>.fips`) —
->   reachable only from FIPS peers that have a working link to
->   your node. Bound by Noise authentication and (optionally)
->   the peer ACL.
+> - `fips0` (an `fd…` address, reachable as `<your-npub>.fips`)
+>   — reachable from any FIPS node that can route to yours: your
+>   direct peers and every node beyond them in the mesh. Every
+>   packet's source address is rebuilt from the sender's
+>   authenticated key, so it cannot be forged. The peer ACL
+>   decides only which nodes may link to you directly, not who
+>   reaches `fips0`.
 > - `eth0` / `wlan0` (your LAN address) — reachable from anyone
 >   on your local network segment, with no FIPS auth in the
 >   way.
@@ -71,7 +74,7 @@ several interfaces with very different exposure profiles.
 > a new audience to every service on this host that was already
 > bound to `0.0.0.0` or `[::]`. SSH, your web server, a database
 > — if any of them was listening on all interfaces before you
-> joined the mesh, they are now reachable from mesh peers too.
+> joined the mesh, they are now reachable from mesh nodes too.
 > A quick `ss -tulnp` will show you everything currently
 > listening and on which addresses. The mesh firewall (Step 5
 > below) is one way to bring those exposures back under explicit
@@ -80,12 +83,12 @@ several interfaces with very different exposure profiles.
 
 There is nothing FIPS-specific about this rule; it applies to
 SSH, web servers, databases, anything. FIPS just gives you the
-option of "mesh peers only" as a distinct audience, which most
+option of "mesh nodes only" as a distinct audience, which most
 hosts otherwise don't have.
 
 ## Step 1: Find your node's mesh address
 
-You need the `fd97:...` address assigned to your `fips0`
+You need the `fd...` address assigned to your `fips0`
 adapter. Two equivalent ways to get it:
 
 ```sh
@@ -106,7 +109,7 @@ sudo fipsctl show status
 The JSON has an `ipv6_addr` field — that is your address.
 
 For the rest of this tutorial we will write the address as
-`<your-fips0-addr>`. Substitute the actual `fd97:...` value
+`<your-fips0-addr>`. Substitute the actual `fd...` value
 when you run the commands. Save it to a shell variable for
 convenience:
 
@@ -146,12 +149,12 @@ python3 -m http.server --bind "$FIPS0_ADDR" 8080
 Leave the server running. The terminal will show:
 
 ```text
-Serving HTTP on fd97:... port 8080 (http://[fd97:...]:8080/) ...
+Serving HTTP on fd... port 8080 (http://[fd...]:8080/) ...
 ```
 
 Two things to notice:
 
-- The "Serving HTTP on …" line names your `fd97:...` address
+- The "Serving HTTP on …" line names your `fd...` address
   explicitly. Python is binding only to that one address.
 - The default would have been `0.0.0.0` — which is **not**
   what you want here. Without `--bind`, the server would be
@@ -179,7 +182,7 @@ curl -6 "http://${NPUB}.fips:8080/"
 ```
 
 The daemon's local DNS responder turned the npub-form name into
-the `fd97:...` address, and the request landed at your HTTP
+the `fd...` address, and the request landed at your HTTP
 server.
 
 > **What just happened.** The kernel routed your local request
@@ -205,7 +208,7 @@ signals will flip in the next two steps.
 Any mesh node — a direct peer, or a node several hops away —
 reaches your service the same way you reached `test-us01` in
 [reach-mesh-services](reach-mesh-services.md): it looks up
-`<your-npub>.fips`, gets back your `fd97:...` address, opens
+`<your-npub>.fips`, gets back your `fd...` address, opens
 a TCP connection to it, and the FIPS data plane carries the
 packets across the mesh to you. From the remote host the curl
 looks identical to yours:
@@ -290,9 +293,9 @@ inbound on `fips0` hits the final `counter ... drop`.
 
 > **What this changed.** Your HTTP server is still running and
 > still reachable *from this same host* (same-host traffic to
-> `fd97:...` goes via the loopback path, which has
+> your `fd...` address goes via the loopback path, which has
 > `iifname != "fips0"` and short-circuits at the first rule).
-> But any mesh node trying to reach `fd97:...:8080` now has its
+> But any mesh node trying to reach port 8080 there now has its
 > TCP SYN dropped before it can reach your server. From the
 > remote end the connection times out.
 
@@ -424,12 +427,12 @@ sudo systemctl disable --now fips-firewall.service
   opts in to one audience; binding to wildcard
   (`0.0.0.0` / `[::]`) opts in to *all* of them, including
   ones you forgot you had. For mesh-only exposure, bind to
-  your `fd97:...` address. The fipstop **Listening on fips0**
+  your `fd...` address. The fipstop **Listening on fips0**
   panel marks wildcard binds with a trailing `*` after the
   process name as a reminder that the bind is not
   fips0-specific.
 - **Same-host loopback is misleading.** A local curl to your
-  own `fd97:...` address goes via the loopback path, not
+  own `fd...` address goes via the loopback path, not
   through `fips0` ingress. To actually verify mesh-side
   reachability you need a second machine, or to read what
   the firewall is doing in `nft list table inet fips`.
@@ -471,7 +474,7 @@ its own port — same `--bind` rule, same drop-in shape.
 - **Local curl fails after binding to fips0.** Double-check
   that your `FIPS0_ADDR` matches the address shown in
   `ip -6 addr show fips0`. The Python server message also
-  echoes the bound address — confirm it starts with `fd97:`,
+  echoes the bound address — confirm it starts with `fd`,
   not `127.0.0.1` or `::`.
 - **`Address already in use` from Python.** Another process
   holds port 8080. Pick a different port (`8081`, `9000`, …)

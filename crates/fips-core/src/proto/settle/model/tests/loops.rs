@@ -1,5 +1,5 @@
-//! `LocalRule::RedialLoop` (the operator's decisions, 2026-12-07 and
-//! 2026-12-08): redial swaps of a held peer whose session frames, over its
+//! `LocalRule::RedialLoop`, both of its triggers:
+//! redial swaps of a held peer whose session frames, over its
 //! own link, could not be read since the last swap make a chain, and the
 //! proof that would make four in a row is refused and the identity barred;
 //! redial swaps that each move the peer onto the other transport make a

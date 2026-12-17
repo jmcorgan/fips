@@ -1,5 +1,5 @@
 //! A reference model of peer settlement, written from FRC-1201 Sections 5.5
-//! to 5.8 and the operator's decisions, without reference to the code that
+//! to 5.8 and the local rules, without reference to the code that
 //! implements them.
 //!
 //! From an abstract [`history`] of what one node saw of one peer identity,

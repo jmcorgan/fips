@@ -4939,7 +4939,7 @@ node:
         assert!(!is_loopback_addr_str("0.0.0.0:2121"));
         assert!(!is_loopback_addr_str("192.168.1.1:2121"));
         assert!(!is_loopback_addr_str("[fd00::1]:2121"));
-        assert!(!is_loopback_addr_str("core-vm.tail65015.ts.net:2121"));
+        assert!(!is_loopback_addr_str("node-a.example.net:2121"));
         assert!(!is_loopback_addr_str("example.com:443"));
     }
 
@@ -5061,7 +5061,7 @@ node:
         });
         config.peers = vec![PeerConfig {
             npub: "npub1peer".to_string(),
-            addresses: vec![PeerAddress::new("udp", "core-vm.tail65015.ts.net:2121")],
+            addresses: vec![PeerAddress::new("udp", "node-a.example.net:2121")],
             ..Default::default()
         }];
 
@@ -5103,7 +5103,7 @@ node:
         });
         config.peers = vec![PeerConfig {
             npub: "npub1peer".to_string(),
-            addresses: vec![PeerAddress::new("udp", "core-vm.tail65015.ts.net:2121")],
+            addresses: vec![PeerAddress::new("udp", "node-a.example.net:2121")],
             ..Default::default()
         }];
 

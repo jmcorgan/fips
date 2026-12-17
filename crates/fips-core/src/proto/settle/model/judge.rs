@@ -1,6 +1,6 @@
 //! The model's judgements: what one node does with each event of a
 //! [`history`](super::history), by FRC-1201 Sections 5.5 to 5.8 and the
-//! operator's decisions.
+//! local rules.
 //!
 //! [`Judge`] holds one node's view of one peer identity. [`Judge::step`]
 //! takes one event and returns a [`Step`]: the msg1's class, a restart gate
@@ -165,7 +165,7 @@ pub enum LocalRule {
     /// A node whose own later dial is answered while it holds the peer on a
     /// link it dialed moves onto the new session but keeps the session it
     /// moved off until the peer's first authenticated frame shows which
-    /// one the peer holds (the operator's option (c)). The FRC moves the
+    /// one the peer holds. The FRC moves the
     /// peer and says nothing of the old session.
     LateSecondDial,
     /// A responder leg whose stored msg2 is sent after the peer is already
@@ -196,8 +196,8 @@ pub enum LocalRule {
     /// `REKEY_MIN_SESSION_AGE` is 10 s by default ([`Params::sessionage`]).
     SessionAge,
     /// A fresh same-epoch msg1 off the established link of a held peering
-    /// heard from is answered into a redial beside the peering, which is left as it is (the operator's decision,
-    /// 2026-11-17). The first frame under the redial's session replaces the
+    /// heard from is answered into a redial beside the peering, which is left as it is (a local
+    /// rule). The first frame under the redial's session replaces the
     /// peering, keeping the link's connection, and stamps the dampener; a
     /// first frame that arrives on another transport than the redial's, at
     /// an address of the held link, instead moves the held link onto the
@@ -215,8 +215,8 @@ pub enum LocalRule {
     /// A fresh eligible msg1 on the link, which no record holds, while this
     /// node holds a responder pending the peer has not adopted, is answered
     /// as the peer's rekey (rule 4.5): the new pending displaces the old,
-    /// whose msg1 stays in the record (the operator's decision,
-    /// 2026-11-25). The peer that sends it has given up the cycle the
+    /// whose msg1 stays in the record (a local rule).
+    /// The peer that sends it has given up the cycle the
     /// pending holds, or never started it. FRC-1201 Section 5.7 rule 4.2
     /// discards any msg1 but the arming one's resend while a pending is
     /// held; it still does so under this node's own completed rekey.
@@ -230,8 +230,7 @@ pub enum LocalRule {
     /// The proof that would make the chain [`Params::loops`] long is
     /// refused: the peer is removed, its link closed, a `Disconnect` sent,
     /// and the identity barred for [`Params::barbase`]: its msg1s, this
-    /// node's dials to it and their msg2s are refused (the operator's
-    /// decision, 2026-12-07).
+    /// node's dials to it and their msg2s are refused.
     ///
     /// A second chain counts the redial swaps that alternate: each proven
     /// from another transport than the one the peer is held on, whatever
@@ -241,8 +240,8 @@ pub enum LocalRule {
     /// the transport the peer is held on, an adoption or a bar ends it, and
     /// neither a frame, a move nor a removal does. The proof that would make
     /// it [`Params::flips`] long is refused as the split one is, and
-    /// either chain's trip is the one bar (the operator's decision,
-    /// 2026-12-08). The model holds one path per link, so the transport the
+    /// either chain's trip is the one bar (a local rule).
+    /// The model holds one path per link, so the transport the
     /// peer is held on is its current address's. The FRC does not cover a
     /// peer whose redials keep replacing its peering.
     RedialLoop,

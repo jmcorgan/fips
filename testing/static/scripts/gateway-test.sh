@@ -2041,7 +2041,7 @@ echo "Phase 8: TTL expiration and pool reclamation"
 # than ttl since it was last referenced, and is freed at the first tick more
 # than the grace period after that, which is the next one. A DNS answer for a
 # name references its mapping, so a mapping answered within ttl of the next
-# tick drains a tick later. Measured on core-vm on 2026-10-21: Phase 6e's
+# tick drains a tick later. Measured on a Linux host on 2026-10-21: Phase 6e's
 # query for NPUB_B came 0.5s before the flush, and in 8 of 22 runs that
 # mapping was freed a tick after the other.
 #
@@ -2058,7 +2058,7 @@ echo "Phase 8: TTL expiration and pool reclamation"
 # under load, then never counts against the gateway, and reads begin every
 # 0.2s plus that length. The limit is the 25s bound plus 0.5s for the tick
 # to publish what it freed, which took under 0.05s in the runs measured on
-# core-vm. Timed in whole seconds with a 1s poll, the wait passed a gateway
+# that host. Timed in whole seconds with a 1s poll, the wait passed a gateway
 # that freed a mapping a tick late in one of three runs.
 #
 # Two things are polled. The gateway's mapping count is what this phase

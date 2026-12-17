@@ -32,7 +32,10 @@
 #
 # Needs nak, jq and python3 on PATH, and generates a throwaway key, which it
 # hands to nak in NOSTR_SECRET_KEY and to the helper in a 0600 file. Run by the
-# OpenWrt Package workflow's build-apk job. Exit 0 only if every case passes.
+# OpenWrt Package workflow's build (.ipk) job, which calls the helper. The .apk
+# packages are no longer uploaded (see github-asset.sh), but the cases keep the
+# .apk file because it is the one whose type nak gets wrong. Exit 0 only if
+# every case passes.
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
 

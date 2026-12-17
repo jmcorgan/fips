@@ -33,11 +33,11 @@ most consequential row today. No acknowledgement, no retransmission, no ordering
 and no flow control: a program that needs any of them builds it into its own
 payload.
 
-That row is marked **ROD — Reliable Object Delivery**, which is where the
-capability is expected to land. ROD is a v2 capability and is not in v1; it may
-be pulled forward. Until it is, treat the row as empty and design around it,
-because a program written against a reliability layer that is not there yet
-fails in the ways this document's "not a reliability layer" section describes.
+The row stays empty, and nothing on this surface is waiting to fill it. A
+program that needs reliability runs TCP over `fips0`, as the next paragraphs
+explain; that is the intended answer, not a stopgap. A program written as if a
+reliability layer were underneath fails in the ways this document's "not a
+reliability layer" section describes.
 
 **The two paths are not alternatives at the bottom.** They converge. An
 unmodified IPv6 program does not stop at a wire: its packets reach `fips0`, and
@@ -99,12 +99,16 @@ is off by default.
 **Not a stable interface.** It is an experiment on the v1 wire. Names, fields,
 reply shapes and the command set may change without a deprecation cycle.
 
-**Not the v2 process API.** The v2 external process API is a separate and later
-design, which retires ports entirely in favour of a listener, connection and
-stream model. Nothing here governs it and nothing there governs this. The one
-thing this interface takes from that work is the FSP port tiers, because port
-256 already carries the IPv6 shim on the deployed wire and a new service must not
-collide with it.
+v1 and v2 are generations of the FIPS protocol itself, the wire format nodes
+exchange. They are not versions of this API, and they are separate from release
+numbers. The deployed mesh speaks v1; v2 is a redesign that is still being
+specified.
+
+**Not the application interface of v2.** An application interface for the v2
+protocol is planned and is not yet designed. Nothing here governs it. The one
+thing this interface takes from the v2 design work is the FSP port tiers,
+because port 256 already carries the IPv6 shim on the deployed wire and a new
+service must not collide with it.
 
 **Not a reliability layer.** There is no acknowledgement, no retransmission, no
 ordering guarantee and no flow control between the two ends. A datagram is
@@ -113,10 +117,13 @@ reported to a program for real traffic. A program that needs delivery guarantees
 builds them itself, on top, in the payload — or runs over `fips0` and lets TCP
 provide them.
 
-Reliable Object Delivery (ROD) is the v2 capability intended to fill this gap,
-and it may be pulled forward into v1. **Nothing here anticipates it**: no field,
-reply shape or command on this surface is reserved for it, and a program written
-today should assume it does not exist.
+Reliable Object Delivery (ROD), part of the v2 design, does not fill this gap
+either. It is internal to the protocol: it carries one bounded object, such as
+a routing snapshot too large for one packet, across a single link between
+neighbouring nodes. It is not a stream transport for programs. **Nothing here
+waits for a reliability layer**: no field, reply shape or command on this
+surface is reserved for one, and a program written today should assume there is
+none.
 
 **Not an authorization boundary.** The socket's group ownership is the whole of
 the access control. Any process that can open it can send as this node's identity
@@ -125,6 +132,18 @@ separation beyond the port registry. Because the descriptor carries the flow, a
 process handed one over `SCM_RIGHTS` can send as this node on that flow without
 ever opening the socket. See
 [../reference/security.md](../reference/security.md#native-datagram-api).
+
+The remote side has no boundary either. A flow arriving on a held port is
+accepted from any node that has a session with this one, and nothing checks
+who is calling: the only limits on arrivals are counts, namely the listener's
+backlog, `max_flows`, and the quarter of `max_flows` one peer may hold as
+inbound flows. A program that serves only some nodes checks each flow's
+`peer_addr()` itself, and refusing a flow by dropping it holds the flow's slot
+until the listener closes (see
+[../reference/native-api.md](../reference/native-api.md#fipslistener)). The
+`fips0` firewall does not help here: native datagrams never pass through the
+TUN, in either direction, so the `inet fips` nftables table neither filters
+nor counts them.
 
 **Not multi-tenant.** `max_flows` is node-wide with no per-program share, so one
 program can exhaust it, and every other program then sees `EMFILE` on `connect`

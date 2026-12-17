@@ -2,8 +2,9 @@
 //!
 //! Provides raw Ethernet transport for FIPS peer communication. On Linux,
 //! uses AF_PACKET/SOCK_DGRAM sockets; on macOS, uses BPF devices (`/dev/bpf*`).
-//! Works on wired Ethernet and WiFi interfaces (kernel mac80211 abstracts
-//! 802.11 transparently on Linux).
+//! Works on wired Ethernet and WiFi interfaces: on Linux the kernel's
+//! mac80211 translates 802.11 to 802.3, and on macOS BPF hands the WiFi
+//! interface's frames over with Ethernet framing.
 //!
 //! ## Dynamic interface binding
 //!

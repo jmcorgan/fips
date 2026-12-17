@@ -39,7 +39,7 @@
 set -u
 
 # The switches ci-local.sh reads from the environment change what a parse
-# rejects first, and the internal builder exports both for its runs. Clear
+# rejects first, and the self-hosted CI runner exports both for its runs. Clear
 # them so every case sees only what it sets itself.
 unset FIPS_CI_BAREMETAL FIPS_CI_SLOW_TESTS FIPS_CI_ROOT_TESTS FIPS_CI_TIER
 

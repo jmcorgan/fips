@@ -60,7 +60,7 @@
 #   q  the same race for real: 400 jobs that end at once, at width 1, in 6
 #      rounds, every one emitted in order and no abort. Statistical, like m:
 #      before the second sweep, one round in three to one in two aborted on
-#      core-vm
+#      a 12-CPU Linux host
 #
 # The overlap cases read each job's start and end times, so they show what
 # ran at once rather than inferring it.

@@ -52,12 +52,11 @@
 //!   and the comparison goes on.
 //! - **A redial**: a node whose log opens with [`Entry::NoRedial`] (a
 //!   deployed release) refuses or replaces a fresh msg1 off the link where
-//!   the model answers it into a redial ([`LocalRule::DeferredRedial`],
-//!   the operator's 2026-11-17 decision). The comparison of that peer is
-//!   pruned there. A node that answers redials is compared step by step,
-//!   and a msg1 on a proven pair that the model answers as a redial is
-//!   stepped again from the setup pair, on the judge as it was before the
-//!   redial wrote anything.
+//!   the model answers it into a redial ([`LocalRule::DeferredRedial`]).
+//!   The comparison of that peer is pruned there. A node that answers
+//!   redials is compared step by step, and a msg1 on a proven pair that
+//!   the model answers as a redial is stepped again from the setup pair,
+//!   on the judge as it was before the redial wrote anything.
 //! - **A connection opened again**: the model counts an address whose
 //!   connection closed as closed for good, where the node reads its link
 //!   reachable while any connection to the peer's address is open, as one

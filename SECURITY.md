@@ -7,7 +7,7 @@ hear about them privately first.
 
 ## Reporting a vulnerability
 
-**Email <johnathan@corganlabs.com>.** Please do not open a public issue
+**Email <security@fips.network>.** Please do not open a public issue
 for a suspected vulnerability, and please do not post one to a Nostr
 relay or a chat channel before we have had a chance to respond.
 

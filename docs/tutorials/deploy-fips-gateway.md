@@ -103,7 +103,7 @@ fipsctl show peers
 You should see:
 
 - `service fips status` reports `running`.
-- `fips0` exists and has one `inet6 fd97:...` address. That is the
+- `fips0` exists and has one `inet6 fd...` address. That is the
   AP's mesh-side identity.
 - `fipsctl show peers` lists at least one peer whose `connectivity`
   reads `connected`.
@@ -258,9 +258,10 @@ curl -6 http://test-us01.fips/
 
 Expectations:
 
-- `dig` returns an AAAA in `fd01::...`, **not** `fd97:...`. The
-  `fd01:` address is the gateway's virtual-IP allocation; the LAN
-  client never sees the raw mesh address.
+- `dig` returns an AAAA from the gateway's pool, `fd01::/112`, not
+  `test-us01`'s mesh address. The pool address is the gateway's
+  virtual-IP allocation; the LAN client never sees the raw mesh
+  address.
 - `ping6` succeeds. ICMPv6 echo travels through the NAT pipeline and
   back.
 - `curl` fetches the page (whatever the test mesh is currently
@@ -270,7 +271,7 @@ Expectations:
 > `test-us01.fips`. Dnsmasq forwarded the query to the gateway's
 > loopback listener on port 5365. The gateway forwarded the query on
 > to the daemon's resolver on port 5354. The daemon answered with
-> `test-us01`'s mesh address (`fd97:...`). The gateway allocated a
+> `test-us01`'s mesh address (`fd00:dc7a:...`). The gateway allocated a
 > virtual IP from `fd01::/112`, installed nftables DNAT/SNAT/
 > masquerade rules pinning that virtual IP to the mesh address,
 > installed a proxy-NDP entry on `br-lan` so the client could resolve
@@ -526,7 +527,7 @@ groups the common failures by symptom:
 
 | Symptom | Where to look |
 | ------- | ------------- |
-| LAN client gets `fd97:...`, not `fd01:...` | DNS path: dnsmasq still pointing at port 5354. See "DNS queries fail". |
+| LAN client gets the target's mesh address rather than an address from the gateway's pool | DNS path: dnsmasq still pointing at port 5354. See "DNS queries fail". |
 | `dig` succeeds with a pool address but `ping6` times out | Pool route or proxy NDP. See "Virtual IP unreachable from client". |
 | `ping6` works but TCP times out | NAT pipeline or mesh-side firewall. See "Ping works but TCP does not". |
 | Gateway service won't start | "No gateway section in configuration" recipe. |

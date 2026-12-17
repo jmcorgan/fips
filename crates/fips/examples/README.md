@@ -22,10 +22,13 @@ files) are in the top-level `examples/` directory.
 ## How they are built and used
 
 Cargo finds the two `.rs` files by itself; they have no `[[example]]` entries
-in `crates/fips/Cargo.toml`. They run only on Linux and FreeBSD, where the
-native API client is built: `main` is gated to match, so the files still
-compile on macOS and Windows, where `cargo clippy --all-targets` and
-`cargo nextest run` build example targets too.
+in `crates/fips/Cargo.toml`. The native API client is built on Linux,
+FreeBSD and macOS. Each program's `main` is gated to Linux and FreeBSD, the
+platforms the client was built for when the programs were written; neither
+has been run on macOS, and the end-to-end suite runs them on Linux only. The
+gate keeps the files compiling on macOS and Windows, where
+`cargo clippy --all-targets` and `cargo nextest run` build example targets
+too.
 
 `testing/scripts/build.sh`, GitHub CI's build job and local CI build them
 with `--examples` in the integration build, and the shared test image carries
@@ -46,5 +49,5 @@ name it), so the examples build only from a checkout.
 - `native-echo` and `native-surface` are copied into the test image by
   name (`testing/docker/Dockerfile`), so renaming either means changing the
   build scripts, the Dockerfile and `testing/native-api/` together. The
-  internal builder also looks the image's non-package binaries up by these
+  self-hosted CI runner also looks the image's non-package binaries up by these
   names among the example sources.

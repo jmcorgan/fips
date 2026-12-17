@@ -150,8 +150,8 @@ fn before_wake(n: &Node) -> bool {
 }
 
 /// A candidate a rule refused is offered again at the next poll after the
-/// facts change, and admitted then with no fresh report of it (operator's
-/// choice on the draft's Section 5.5: a change in the facts takes effect
+/// facts change, and admitted then with no fresh report of it (the reading
+/// chosen for the draft's Section 5.5: a change in the facts takes effect
 /// at the next poll). Mutation: no re-offer on a poll.
 #[test]
 fn a_poll_after_the_facts_change_admits_a_candidate_a_rule_refused() {

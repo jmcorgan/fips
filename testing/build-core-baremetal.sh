@@ -20,7 +20,7 @@
 # The targets are deliberately not listed in rust-toolchain.toml, so not every
 # rustup user fetches them; the cost is that they are per toolchain, so when
 # rust-toolchain.toml moves to a new release every machine that runs this
-# (developers, the internal builder) must add them again, or this exits 2.
+# (developers, the self-hosted CI runner) must add them again, or this exits 2.
 # They are found in the active toolchain's sysroot, which works for rustup and
 # for toolchains it does not manage (the Nix dev shell provides neither target).
 #

@@ -288,9 +288,9 @@ explicit "always-admit" set. The strict variant requires `ALL`
 in `peers.deny`.
 
 Aliases are resolved through `/etc/fips/hosts` at file-load
-time. If `peers.allow` lists `core-vm` and `/etc/fips/hosts`
-maps `core-vm` to a specific npub, that npub is admitted. If
-`core-vm` is later remapped to a different npub, the ACL
+time. If `peers.allow` lists `peer-host` and `/etc/fips/hosts`
+maps `peer-host` to a specific npub, that npub is admitted. If
+`peer-host` is later remapped to a different npub, the ACL
 re-resolves on the next mtime change. Operators should be aware
 that ACL semantics follow the `hosts`-file aliasing, not just
 the literal npubs visible in the file.
@@ -379,7 +379,8 @@ replaces control characters in the reply.
 
 **Experimental. Disabled by default** (`node.native_api.enabled`, default
 `false`), and built on Linux, FreeBSD and macOS only. It is not a stable API
-surface, not a reliability layer, and not the v2 external process API. No
+surface and not a reliability layer. Nor is it the application interface
+planned for the next protocol version (v2), which is not yet designed. No
 compatibility promise is made about it.
 
 **Any user in the `fips` group can impersonate the node on the mesh.** The
@@ -399,6 +400,15 @@ API enabled, treat membership of the `fips` group exactly as you would treat
 `/etc/fips/fips.key`.** Grant it to the accounts that are trusted to speak as
 the node and to no others, and review it before enabling the API on a shared
 machine.
+
+**Any node that can reach this one can open a flow to a held port.**
+Nothing on the remote side is checked either: an arriving flow is accepted
+from any node with a session to this one, limited only by the listener's
+backlog, `max_flows` and one peer's quarter share of it. The `fips0` firewall
+does not apply: native datagrams never pass through the TUN, in either
+direction, so the `inet fips` nftables table neither filters nor counts them.
+A program that serves only some nodes must check each flow's `peer_addr()` and
+drop the rest.
 
 **The file descriptor carries the grant, not the connection.** A setup call
 hands the client a socket descriptor and the connection it was made on is then

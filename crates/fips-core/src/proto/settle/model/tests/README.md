@@ -2,7 +2,7 @@
 
 Table tests for the reference model. Each cites the FRC-1201 line it reads
 (`frc-1201:<line>`, at fips-frcs `7c41380`), or names the local rule or the
-operator's decision whose value it asserts.
+design choice whose value it asserts.
 
 ## Files
 

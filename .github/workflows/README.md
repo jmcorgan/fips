@@ -39,9 +39,12 @@ call are in `../scripts/`.
   on pushes to `maint`, `master` and `next`, on `v*` tags, on pull requests
   and by hand. Each starts with a `determine-versioning` job and ends with a
   `release` job that runs on tags only: it waits for the tag's GitHub Release
-  object to exist, then uploads the assets and their checksums. The OpenWrt
-  jobs also upload each package to Blossom and publish a NIP-94 event on
-  tags, using `../scripts/install-nak.sh` and `../scripts/blossom-upload.sh`.
+  object to exist, then uploads the assets and their checksums. On tags the
+  OpenWrt workflow also announces each package in a NIP-94 event, using
+  `../scripts/install-nak.sh`: the `.ipk` job uploads its package to Blossom
+  first (`../scripts/blossom-upload.sh`), and an `announce-apk` job after
+  `release` points each `.apk` event at the GitHub release asset
+  (`../scripts/github-asset.sh`), since Blossom refuses the `.apk`.
   A re-run or a manual run of a `release` job replaces assets whose
   signatures were made from the earlier bytes, so it ends by asking the
   Release Signing workflow to run again
@@ -63,9 +66,11 @@ call are in `../scripts/`.
   already exists. A stable tag's body is `docs/releases/release-notes-<tag>.md`
   (empty, with a warning, when that file is missing; never generated notes).
   A tag with a `-` in it is marked a pre-release with a fixed note. A second
-  job attaches `fips-<version>-source.tar.gz`, a `git archive` of the tag, once
-  and never replaces it, so its signature stays valid; a tag cut before
-  release signing gets none.
+  job attaches `fips-<version>-source.tar.gz`, a `git archive` of the tag, and
+  `checksums-source.txt`, its SHA-256, through
+  `packaging/signing/attach-source-tarball.sh`. The tarball is attached once
+  and never replaced, so its signature stays valid; a tag cut before release
+  signing gets neither.
 - `release-signing.yml` (Release Signing): on every `v*` tag, and on a
   dispatch from a package workflow's re-run, signs each asset of the tag's
   Release with the release signing subkey as a detached `<asset>.asc`. Its

@@ -6,7 +6,8 @@
 # Exercises two VMs:
 #   - `seed`: default seed-once mode, CLI on PATH, fips group socket access,
 #     systemd-resolved dns-delegate forwarding for .fips, conditional legacy
-#     /etc/fips permission tightening, and the /var/lib/fips/fips.key guard.
+#     /etc/fips directory and fips.yaml permission tightening, and the
+#     /var/lib/fips/fips.key guard.
 #   - `declarative`: services.fips.settings mode, identityKeyFile provisioning
 #     and rotation with backup, fips-firewall inbound + forward rules, gapless
 #     `systemctl reload fips-firewall`, and survival across `nftables.service`

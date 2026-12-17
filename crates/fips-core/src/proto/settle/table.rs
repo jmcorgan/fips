@@ -23,7 +23,7 @@
 //!   the link holds no path at, when the peer is not capable and the index
 //!   names the link there. A replacement the machine asks for (rule 3.3)
 //!   comes back and asks the gate the same way.
-//! - **A redial** (operator decision, 2026-11-17): a fresh same-epoch msg1
+//! - **A redial** (a local rule): a fresh same-epoch msg1
 //!   off the established link, which the machine asks to have answered as
 //!   one, asks the gate as a redial and is answered by a responder leg on
 //!   its own link beside the held peer, which it leaves as it is. At most

@@ -5067,7 +5067,7 @@ fn moved_onto_own_dial(table: &mut Table<TestInstant>, n: u32, to: Pair, at: u64
 /// changes the link the next redial swap replaces, so a peer whose every
 /// redial comes from the first transport alternates at each swap: the
 /// peering moves between transports at every swap (a reading of the
-/// operator's decision of 2026-12-08).
+/// alternating-transport rule).
 #[test]
 fn an_own_dial_move_between_redial_swaps_from_one_transport_makes_each_swap_alternate_and_the_sixth_bars()
  {

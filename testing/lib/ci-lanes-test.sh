@@ -41,8 +41,8 @@
 #       the stage 3 line, with a "runs ?" sample counted unknown, not 0
 #   (f2) ci-local.sh's foreign_runs, read out of it: ? when docker ps fails,
 #       the count of other runs when it lists them
-#   (g) the parent killed by process group with no trap, as the internal
-#       builder stops a run: the lanes' watchdogs stop the lane and the GNU
+#   (g) the parent killed by process group with no trap, as the self-hosted CI
+#       runner stops a run: the lanes' watchdogs stop the lane and the GNU
 #       timeout under it; a daemon the lane started, which left its tree and
 #       group, outlives that, and ci-cleanup.sh --processes refuses while the
 #       run's live marker names a live PID, then kills it in one pass. The
@@ -85,7 +85,7 @@
 #       wrote its status is red; and a lint that rewrites Cargo.lock while
 #       the package builds reds deb-build
 #   (s3) TERM to the parent's PID, INT to it, and (s3-gterm) TERM to its
-#       process group, as the internal builder stops a run, while it waits on
+#       process group, as the self-hosted CI runner stops a run, while it waits on
 #       two steps, each with a grandchild under a direct timeout and one under
 #       a timeout in a nested subshell: no descendant left, no marker written,
 #       each step's output printed once as stopped by the teardown; and (s3g)
@@ -494,7 +494,7 @@ tagged() {
 
 # start_parent <case> [env...]: start a stand-in parent in its own process
 # group with job control, so it can trap INT; sets PARENTS[<case>] and W.
-# INT is reset to its default first: the internal builder starts each run as
+# INT is reset to its default first: the self-hosted CI runner starts each run as
 # an asynchronous command of a non-interactive shell, so the whole run
 # inherits INT ignored, and bash cannot trap a signal ignored on entry.
 declare -A PARENTS=()

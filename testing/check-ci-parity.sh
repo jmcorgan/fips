@@ -33,7 +33,7 @@
 #                    chaos scenarios ci-local.sh runs only in tier 3's chaos
 #                    batch (its NIGHTLY_CHAOS list), the nightly run of each
 #                    trunk tip. GitHub CI has no nightly run, so they run on
-#                    the internal builder alone. The table NIGHTLY_ONLY below
+#                    the self-hosted CI runner alone. The table NIGHTLY_ONLY below
 #                    holds each one's reason; a NIGHTLY_CHAOS entry without
 #                    one, an entry for a scenario NIGHTLY_CHAOS does not
 #                    list, one also in CHAOS_SUITES or on a GitHub leg, and
@@ -96,7 +96,7 @@
 # on a push or a pull request must be a stage of `ci-local.sh --tier 2`, and
 # every stage of that tier a step here, by the table STEPS below, which maps
 # each GitHub job and step to the result ci-local.sh records for it. Tier 2
-# is the tier GitHub mirrors: tier 1 runs only on the internal builder, for
+# is the tier GitHub mirrors: tier 1 runs only on the self-hosted CI runner, for
 # branch pushes GitHub never sees, and tier 3 is its nightly run. A job this
 # check does not know, a step in a known job that is neither mapped nor
 # setup, a mapped step that is gone, a tier 2 stage no step maps to, and a
@@ -109,7 +109,7 @@
 #                    steps on those platforms, and deb-package's arm64 leg
 #                    builds the arm64 package.
 #   GitHub-only steps — the test job's retry-flake report: nextest's ci
-#                    profile retries a failing test, and the internal builder
+#                    profile retries a failing test, and the self-hosted CI runner
 #                    has no nextest until its host installs it; local CI runs
 #                    nextest's default profile, which does not retry.
 #                    The build job's Build, the native release build of its
@@ -128,7 +128,8 @@
 #                    the full history GitHub's checkout lacks (above). Next
 #                    builds no real-node walks, so its tier 2 has neither
 #                    root-explorers nor mutations-explorers, which master
-#                    lists here as run at incus tier 2 only.
+#                    lists here as run at the self-hosted CI runner's tier 2
+#                    only.
 #
 # ── What each step runs ──
 # A name says nothing about a command, so each mapped step must also contain
@@ -154,7 +155,7 @@
 # FIPS_MUTATION_EXPLORERS. That covers ci.yml and the package workflows; a
 # step's matrix values are put in place before the match, so a feature
 # supplied from a matrix is caught too. The fips-mesh crate's real-node walks
-# and the mutation lane's explorer lines run at the internal builder's tier
+# and the mutation lane's explorer lines run at the self-hosted CI runner's tier
 # 2 only (ci-local.sh --tier 2).
 #
 # Matching by fragment has limits this check does not close: a command can
@@ -449,6 +450,7 @@ STEPS = {
         "Check every action is pinned to a commit SHA": "action-pins",
         "Check every CI base image is pinned by digest": "base-pins",
         "Check every source comment resolves in-repo": "comment-refs",
+        "Check committed text names no internal infrastructure": "internal-refs",
         "Check every ignored test against its inventory": "ignored-tests",
         "Check no non-test code uses std 64-bit atomics": "portable-atomics",
         "Check the Nostr machine guard against its fixtures": "nostr-machine",
@@ -459,6 +461,7 @@ STEPS = {
         "Check the OpenWrt package's shell scripts with shellcheck": "shellcheck",
         "Check the release signing scripts with a throwaway key": "release-signing",
         "Check the release key and its published fingerprint": "release-key",
+        "Check the Docker Hub mirror helper": "docker-mirror",
         "Run convergence-gate unit tests": "wait-converge",
         "Run NAT lab relay start and guard unit tests": "relay-verdict",
         "Run container start retry unit tests": "docker-run",
@@ -539,6 +542,7 @@ SETUP = {
     "Save the integration test images", "Upload the integration test images",
     "Restore the .deb build's dependency cache", "Make the .deb dependency cache readable",
     "Drop the workspace crates from the .deb dependency cache", "Save the .deb build's dependency cache",
+    "Use Google's Docker Hub mirror",
 }
 # Jobs compared by suite above, and jobs only GitHub can run, with why.
 SUITE_JOBS = {"openwrt-scripts", "tarball-install", "integration",
@@ -551,7 +555,7 @@ GITHUB_ONLY_JOBS = {
 }
 GITHUB_ONLY_STEPS = {
     ("test", "Report tests that passed only on retry"):
-        "nextest's ci profile retries; the internal builder has no nextest yet",
+        "nextest's ci profile retries; the self-hosted CI runner has no nextest yet",
     ("build", "Build"):
         "native release builds on the arm64, macOS and Windows legs; on "
         "ubuntu-latest the .deb build (deb-build) is the release build",
@@ -597,6 +601,8 @@ CMDS = {
         ["testing/check-base-pins.sh"],
     ("ci-parity", "Check every source comment resolves in-repo"):
         ["testing/check-comment-refs.sh"],
+    ("ci-parity", "Check committed text names no internal infrastructure"):
+        ["testing/check-internal-refs.sh"],
     ("ci-parity", "Check every ignored test against its inventory"):
         ["testing/check-ignored-tests.py"],
     ("ci-parity", "Check no non-test code uses std 64-bit atomics"):
@@ -617,6 +623,8 @@ CMDS = {
         ["packaging/signing/test-release-signing.sh"],
     ("ci-parity", "Check the release key and its published fingerprint"):
         ["testing/check-release-key.sh"],
+    ("ci-parity", "Check the Docker Hub mirror helper"):
+        [".github/scripts/test-docker-mirror.sh"],
     ("ci-parity", "Run convergence-gate unit tests"): ["testing/lib/wait-converge-test.sh"],
     ("ci-parity", "Run NAT lab relay start and guard unit tests"):
         ["testing/lib/relay-verdict-test.sh"],
@@ -756,7 +764,7 @@ SUITE_CMDS = {
 }
 # What no step may run, in any job of any workflow a push or a pull request
 # starts, mapped or not: fips-mesh's real-node walks run at the
-# internal builder's tier 2 only (ci-local.sh --tier 2) on a tree that
+# self-hosted CI runner's tier 2 only (ci-local.sh --tier 2) on a tree that
 # builds them, which next does not, never on GitHub. Matched against the
 # step's env, run lines and action inputs, with each matrix leg's values put
 # in place.

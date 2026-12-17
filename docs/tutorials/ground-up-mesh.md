@@ -68,7 +68,7 @@ supplies the rest:
   in the overlay tutorials). Nothing in the ground-up case
   depends on a network identity from a router; the npub is the
   identity.
-- **Addressing**: the `fips0` adapter takes an `fd97:...` ULA
+- **Addressing**: the `fips0` adapter takes an `fd...` ULA
   derived from the npub. No DHCP. No SLAAC. The address is
   cryptographically tied to the identity.
 - **Neighbor detection**: each daemon broadcasts a small beacon on the
@@ -339,7 +339,7 @@ ping6 npub1bbb…long-string….fips
 Expect ICMPv6 echo replies. The path is:
 
 1. The local `.fips` resolver translates the npub-form name
-   into an `fd97:...` mesh address (cryptographically derived
+   into an `fd...` mesh address (cryptographically derived
    from the npub on both ends — the resolver does the
    computation locally, with no network round trip).
 2. The kernel routes the packet via `fips0`.

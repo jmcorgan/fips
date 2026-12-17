@@ -796,8 +796,9 @@ a flow's, which the client sends and receives datagrams on, or a listener's,
 which arriving flows are delivered on. There is no IPv6 emulation and no TUN
 device on this path.
 
-The surface is not stable, is not a reliability layer, and is not the v2
-external process API. No compatibility promise is made about it: the keys
+The surface is not stable and is not a reliability layer. Nor is it the
+application interface planned for the next protocol version (v2), which is
+not yet designed. No compatibility promise is made about it: the keys
 below, the line protocol behind them, and the Rust client that hides it may
 change or be withdrawn in any release.
 

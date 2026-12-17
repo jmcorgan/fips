@@ -1007,7 +1007,7 @@ async fn a_one_way_failure_under_a_queue_past_a_third_of_the_cap_is_left_within_
     );
 }
 
-/// Lane `b` of the lab's oscillation: as slow as lane `a`, 1 Mbit/s, with a
+/// Lane `b` of the oscillation seen in testing: as slow as lane `a`, 1 Mbit/s, with a
 /// 50 ms base delay, so idle it scores about twice `a`'s.
 const LANE_FAR: Spec = Spec {
     name: "b",
@@ -1048,14 +1048,14 @@ async fn warmed(specs: &[Spec], reverse: Reverse) -> (Rig, Duration, Tally, Vec<
     (rig, start, tally, timeline)
 }
 
-/// Unpinned, with two lanes in the lab's shape (`a` with a 5 ms base delay,
+/// Unpinned, with two lanes in that test's shape (`a` with a 5 ms base delay,
 /// `b` with 50 ms) and load above both their rates keeping a 1 s queue on
 /// whichever lane carries the link, with reverse traffic: over 300 s the
 /// link changes active path no more often than the longer-horizon rule
 /// allows. Load on the active path raises its least round trip over the
 /// sample window within seconds; moving on that alone hands the link to the
 /// idle lane, whose own least round trip then rises under the load that
-/// follows it, and back, every few seconds (the lab's 17 bursts in 280 s).
+/// follows it, and back, every few seconds (17 bursts in 280 s in that test).
 #[tokio::test]
 async fn an_unpinned_link_loaded_past_both_lanes_rates_does_not_oscillate_between_them() {
     let (mut rig, start, _, mut timeline) = warmed(&[LANE_A, LANE_FAR], Reverse::Acks).await;

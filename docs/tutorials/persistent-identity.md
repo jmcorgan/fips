@@ -64,10 +64,10 @@ identity; the migration recipe is in the
 
 ## Why a stable identity matters
 
-In FIPS your Nostr keypair *is* your node's identity in the most
-literal sense. Several things derive from it:
+In FIPS the node's keypair, a Nostr-format keypair, *is* its
+identity in the most literal sense. Several things derive from it:
 
-- Your `fd97:...` mesh address — derived from the public key.
+- Your `fd...` mesh address — derived from the public key.
 - Your `<npub>.fips` DNS name — the npub itself with `.fips`
   appended.
 - Every authenticated connection — Noise XX at the mesh layer,

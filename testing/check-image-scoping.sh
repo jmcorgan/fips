@@ -25,7 +25,7 @@
 # the run's package or binaries into an image it builds itself, and a tag that
 # is not scoped to the run is rebuilt by a concurrent run between this run's
 # build and its boot, so this run tests the other run's artifact. That
-# happened on the internal builder on 2026-10-07. Those tags carry the run's
+# happened on the self-hosted CI runner on 2026-10-07. Those tags carry the run's
 # suffix, as the container names do.
 #
 # What counts as a violation:

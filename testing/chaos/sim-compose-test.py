@@ -51,7 +51,7 @@ SCENARIOS = HERE / "scenarios"
 WORKER_VARS = ("FIPS_ENCRYPT_WORKERS", "FIPS_DECRYPT_WORKERS")
 
 # The most decrypt workers a chaos node may be given. Each holds about 51 MiB
-# from startup (measured on core-vm: 1.03 GiB at 20 decrypt workers, 0.12 GiB
+# from startup (measured on a Linux host: 1.03 GiB at 20 decrypt workers, 0.12 GiB
 # at 2), so 4 keeps a node near 0.23 GiB, and the nightly chaos part's
 # long-scenario tail (72 nodes) near 17 GiB rather than 76 GiB.
 MAX_DECRYPT = 4

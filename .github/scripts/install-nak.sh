@@ -7,9 +7,9 @@
 # still read NOSTR_SECRET_KEY for `nak event` and `nak blossom` (check
 # `nak event --help`): run with no key, nak signs with a fixed default key.
 #
-# Called from .github/workflows/package-openwrt.yml by both the .ipk (`build`)
-# and .apk (`build-apk`) jobs, which is why it lives here rather than under
-# packaging/openwrt-ipk/ — that directory is the .ipk payload tree.
+# Called from .github/workflows/package-openwrt.yml by the .ipk (`build`) and
+# .apk announcement (`announce-apk`) jobs, which is why it lives here rather
+# than under packaging/openwrt-ipk/ — that directory is the .ipk payload tree.
 #
 # Also run outside GitHub Actions: the Dockerfiles of
 # examples/sidecar-nostr-relay/ and examples/sidecar-nostr-mixnet-relay/ copy

@@ -101,7 +101,7 @@ Finding and reaching peers through Nostr works as in v0.5, and is safer by defau
 - **More dependable.** A traversal no longer gives up within milliseconds when a punch target answers with ICMP port-unreachable on Windows (also in v0.5.4), a peer's traversal cooldown is cleared when its traversal to this node succeeds, nodes now read each other's inbox relay lists (also in v0.5.4), a retried relay subscription no longer delivers each event twice, relay connections close cleanly at shutdown, and the signal lifetime, punch timeout and offer limits have floors.
 - **Easier to see.** Debug lines report a publish no relay took and each refused forged event, with a warning as the count grows.
 
-The Nostr client moves to `nostr-sdk` 0.45, which clears three dependency advisories (see Dependencies). OpenWrt `.apk` packages are published to Blossom and announced on Nostr relays on a release, as `.ipk` packages already were (also in v0.5.4). See [enable-nostr-discovery.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/enable-nostr-discovery.md).
+The Nostr client moves to `nostr-sdk` 0.45, which clears three dependency advisories (see Dependencies). OpenWrt `.apk` packages are now announced on Nostr relays on a release, as `.ipk` packages already were, in a NIP-94 event that points at the `.apk` on the GitHub release page; the Blossom server refuses `.apk` files, so only the `.ipk` has a Blossom copy. See [enable-nostr-discovery.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/enable-nostr-discovery.md).
 
 ## Reliability
 
@@ -334,7 +334,7 @@ The checks under "Before you upgrade" come first; a configuration v0.6.0 refuses
 
 There is no Android daemon artifact. Android is supported as an embedded crate.
 
-v0.6.0 is the first FIPS release whose files are signed, its release candidates included; v0.5.x and earlier releases are unsigned. Every file on the release page, the checksums file and the source tarball `fips-0.6.0-source.tar.gz` included, has a detached OpenPGP signature (`.asc`) made with the FIPS release key. [`docs/how-to/verify-downloads.md`](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/verify-downloads.md) shows how to check one, and the AUR package checks the source tarball's signature when it builds.
+v0.6.0 is the first FIPS release whose files are signed, its release candidates included; v0.5.x and earlier releases are unsigned. Every file on the release page, the checksums files and the source tarball `fips-0.6.0-source.tar.gz` with its own checksums file `checksums-source.txt` included, has a detached OpenPGP signature (`.asc`) made with the FIPS release key. [`docs/how-to/verify-downloads.md`](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/verify-downloads.md) shows how to check one, and the AUR package checks the source tarball's signature when it builds.
 
 The full changelog lives in [`CHANGELOG.md`](https://github.com/jmcorgan/fips/blob/v0.6.0/CHANGELOG.md). The release line had 663 commits since v0.5.3 when this was written, not counting these notes (`git rev-list --count --no-merges v0.5.3..master`; provisional, recounted at the release, when the count includes the notes and version commits). Issues and discussion at [github.com/jmcorgan/fips](https://github.com/jmcorgan/fips). Security reports have a private channel; see [`SECURITY.md`](https://github.com/jmcorgan/fips/blob/v0.6.0/SECURITY.md).
 

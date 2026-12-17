@@ -195,7 +195,7 @@ its member ports** (on DSA boards `lan1`..`lanN`; on others whichever `ethN` the
 bridge holds; `bridge link` lists them). A socket on a bridge member port sends
 frames but never forms a link, because the bridge takes the frames that arrive
 on its members; loading `br_netfilter` does not change that.
-A lab test with a two-member Linux bridge found this with `br_netfilter`
+A test with a two-member Linux bridge found this with `br_netfilter`
 unloaded, loaded with its call hooks off, and loaded with them on, while a
 socket on `br-lan` worked both with `br_netfilter` unloaded and with it loaded
 as shipped. Ports outside any bridge bind by their own name. The shipped
@@ -203,7 +203,7 @@ default WAN port is `eth0` (OpenWrt 24); on OpenWrt 25 (DSA) boards the WAN
 port is named `wan`, and the `.apk` package ships that default. Run
 `ip link show` to confirm the names on your board.
 
-The lab used software bridges only. A DSA switch with hardware bridge offload
+That test used software bridges only. A DSA switch with hardware bridge offload
 has not been checked, so confirm the LAN entry forms links on such a router.
 `kmod-br-netfilter`, `fips-bridge.conf` and the module load in `90-fips-setup`
 are kept until their removal has been checked on a router.
@@ -676,16 +676,18 @@ versioned `<branch>.<height>.<hash>` as an `.ipk` and `0.0.0_git<height>-r0`
 as an `.apk`; between such a build and a release opkg may need the
 `--force-downgrade` described above.
 
-### Release packages on Blossom
+### Release packages on Blossom and Nostr
 
-The `.ipk` and `.apk` built for a release tag are also uploaded to the Blossom
-server `https://blossom.primal.net`, and each upload is announced in a NIP-94
+The `.ipk` and `.apk` built for a release tag are each announced in a NIP-94
 file metadata event (kind 1063) on `wss://relay.damus.io`, `wss://nos.lol`,
 `wss://nostr.mom` and `wss://offchain.pub`. The event carries the file's URL,
 its SHA-256 in the `x` tag, its file name, the OpenWrt architecture in the `A`
-tag and the version in the `v` tag. Development and pull-request builds are
-not uploaded. An upload that fails does not fail the release, so a release can
-be on GitHub without a copy on Blossom.
+tag and the version in the `v` tag. The `.ipk` is uploaded to the Blossom
+server `https://blossom.primal.net` and its event's URL is that copy. That
+server refuses the `.apk`, so the `.apk` is not uploaded there, and its
+event's URL is the GitHub release asset. Development and pull-request builds
+are not announced. A failed upload or announcement does not fail the release,
+so a release can be on GitHub without a copy on Blossom or an event.
 
 ### Upgrading from 0.5.x: transport blocks without `optional: true`
 

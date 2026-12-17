@@ -2,11 +2,14 @@
 # ── OpenWrt shell-script lint guard ─────────────────────────────────────────
 # Runs shellcheck over the shell scripts the OpenWrt packages ship, over
 # .github/scripts/install-nak.sh, which the OpenWrt Package workflow runs to
-# fetch its publishing tool, over that workflow's Blossom upload helper and
-# its test (.github/scripts/blossom-upload.sh, test-blossom-upload.sh), over
+# fetch its publishing tool, over that workflow's Blossom upload and release
+# asset helpers and their tests (.github/scripts/blossom-upload.sh,
+# test-blossom-upload.sh, github-asset.sh, test-github-asset.sh), over
 # testing/build-core-baremetal.sh, which both CI runners run, over the
 # Ubuntu archive helper every host apt step runs, with its test
 # (ensure-ubuntu-archive.sh, test-ensure-ubuntu-archive.sh, beside it), over
+# the Docker Hub mirror helper of the GitHub jobs that pull images, with its
+# test (docker-hub-mirror.sh, test-docker-mirror.sh, beside it), over
 # the cross-target compile check that ci-local.sh runs (testing/cross-check/),
 # over the crate publication check that crate.yml runs
 # (testing/check-crate.sh), over the FreeBSD package's upgrade test
@@ -56,8 +59,10 @@
 #     So are testing/root-tests/privileged.sh and addrless-iface.sh, which
 #     run under the container's dash.
 #   * install-nak.sh, blossom-upload.sh, test-blossom-upload.sh,
+#     github-asset.sh, test-github-asset.sh,
 #     keep-pinned-toolchain.sh, build-core-baremetal.sh,
-#     ensure-ubuntu-archive.sh, test-ensure-ubuntu-archive.sh, the three
+#     ensure-ubuntu-archive.sh, test-ensure-ubuntu-archive.sh,
+#     docker-hub-mirror.sh, test-docker-mirror.sh, the three
 #     testing/cross-check/ scripts, testing/check-crate.sh,
 #     testing/root-tests.sh, testing/check-node-context.sh,
 #     testing/check-members.sh,
@@ -125,10 +130,14 @@ BASH_TARGETS=(
     ".github/scripts/install-nak.sh"
     ".github/scripts/blossom-upload.sh"
     ".github/scripts/test-blossom-upload.sh"
+    ".github/scripts/github-asset.sh"
+    ".github/scripts/test-github-asset.sh"
     ".github/scripts/keep-pinned-toolchain.sh"
     "testing/build-core-baremetal.sh"
     ".github/scripts/ensure-ubuntu-archive.sh"
     ".github/scripts/test-ensure-ubuntu-archive.sh"
+    ".github/scripts/docker-hub-mirror.sh"
+    ".github/scripts/test-docker-mirror.sh"
     "testing/cross-check/check.sh"
     "testing/check-crate.sh"
     "testing/root-tests.sh"
@@ -159,6 +168,7 @@ BASH_TARGETS=(
     "packaging/signing/check-provenance.sh"
     "packaging/signing/await-signature.sh"
     "packaging/signing/request-signing.sh"
+    "packaging/signing/attach-source-tarball.sh"
     "packaging/signing/tag-signed.sh"
     "packaging/signing/test-release-signing.sh"
     "testing/check-release-key.sh"

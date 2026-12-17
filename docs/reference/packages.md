@@ -46,7 +46,9 @@ setup, the 802.11s mesh's basic rates, transport blocks without
 Each release attaches these files to its GitHub release, with one
 checksum file per platform (`checksums-linux.txt`,
 `checksums-freebsd.txt`, `checksums-macos.txt`, `checksums-openwrt.txt`
-and `checksums-windows.txt`) giving each file's SHA-256. `<version>` is
+and `checksums-windows.txt`) giving each file's SHA-256. The source
+tarball, `fips-<version>-source.tar.gz`, has its own,
+`checksums-source.txt`, from v0.6.0 on. `<version>` is
 the release tag without its leading `v`, such as `0.6.0` or
 `0.6.0-rc1`; the OpenWrt file names put the `v` back, as in
 `fips_v0.6.0_x86_64.ipk`, and the FreeBSD and pfSense file names turn
@@ -73,7 +75,8 @@ file name, `<version>-<release>` is the RPM version that
 
 <!-- markdownlint-enable MD013 -->
 
-The `.ipk` and `.apk` are also uploaded to Blossom; see
+The `.ipk` and `.apk` are also announced over Nostr in NIP-94 events,
+and the `.ipk` is uploaded to Blossom; see
 `packaging/openwrt-ipk/README.md` in the source tree. No pfSense package
 is published for ARM appliances, and no FreeBSD package for `aarch64`.
 

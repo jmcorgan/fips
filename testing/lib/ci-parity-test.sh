@@ -134,7 +134,7 @@ expect_red "the carried guard's exception removed" \
 
 fresh && plant testing/check-ci-parity.sh \
     '    ("test", "Report tests that passed only on retry"):
-        "nextest'"'"'s ci profile retries; the internal builder has no nextest yet",' \
+        "nextest'"'"'s ci profile retries; the self-hosted CI runner has no nextest yet",' \
     ''
 expect_red "the retry-flake report exception removed" \
     "test: step 'Report tests that passed only on retry' maps to no ci-local.sh result"

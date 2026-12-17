@@ -3,8 +3,8 @@
 FIPS (Free Internetworking Peering System) is a self-organizing
 encrypted mesh network built on Nostr identities, capable of
 operating over arbitrary transports — local networks, the public
-internet, Tor, Bluetooth, or point-to-point links — without central
-infrastructure.
+internet, Tor or Bluetooth, with serial and radio links planned —
+without central infrastructure.
 
 With FIPS, your machine becomes a node in the mesh with a
 self-generated cryptographic identity. There are two ways to

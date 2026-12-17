@@ -293,9 +293,9 @@ constant-false `if:` or a `continue-on-error:` fails the check. No step in
 any workflow a push or a pull request starts may run the real-node walks
 (fips-mesh's `explorers` feature, a test run with every feature, or
 `FIPS_MUTATION_EXPLORERS`), counting values a matrix supplies: the
-real-node walks run at the internal builder's tier 2 only, so on a tree
-that builds them the check lists their two stages, `root-explorers` and
-`mutations-explorers`, as local-only; next builds none, so it lists
+real-node walks run at the self-hosted CI runner's tier 2 only, so on a
+tree that builds them the check lists their two stages, `root-explorers`
+and `mutations-explorers`, as local-only; next builds none, so it lists
 neither. Matching by
 fragment does not parse the shell, so review still has to read a CI change.
 The only exceptions are what one
@@ -338,6 +338,7 @@ what it cannot see.
 | --- | --- | --- |
 | `check-action-pins.sh` | Every third-party action a workflow uses is pinned to a 40-character commit SHA with its tag in a trailing comment. | `action-pins` |
 | `check-comment-refs.sh` | No committed comment or document names a private planning identifier or plan vocabulary, and no comment in any `crates/*/src/` cites a `*.md` path missing from the tree. | `comment-refs` |
+| `check-internal-refs.sh` | No committed text names a private host, domain, filesystem path or CI system of the maintainers, or attributes a rule to a person by date. The generic patterns are in the script, and its attribution and named-builder phrases are also matched when wrapped across a comment line; `FIPS_INTERNAL_NAMES_FILE`, when set, names a file of further private names (one regex per line), which GitHub CI does not set. | `internal-refs` |
 | `check-portable-atomics.py` | Non-test code in any `crates/*/src/` uses no std `AtomicU64` or `AtomicI64`, which 32-bit MIPS lacks (`portable_atomic` instead). | `portable-atomics` |
 | `check-mount-tmpdir.py` | No bare `mktemp` result becomes a `docker run` bind-mount source; `shared_tmpdir` in `lib/image-build.sh` is the way to make one. | `mount-tmpdir` |
 | `check-ci-labels.py` | Every container, network, volume and image a CI script creates carries the run label beside the generic CI label. | `ci-labels` |
@@ -377,7 +378,7 @@ The rest are run by the package builds, by other workflows, or by hand:
 ### Tiers (`--tier`, `--plan`)
 
 `--tier 1|2|3` (or `FIPS_CI_TIER`) runs one fixed set of stages, the set the
-internal builder runs for each kind of commit:
+self-hosted CI runner runs for each kind of commit:
 
 - **Tier 1, every branch push:** the guards, the build stage with the
   bare-metal build and the cross-target check, the unit tests with the core
@@ -394,7 +395,7 @@ internal builder runs for each kind of commit:
   nightly-only chaos scenarios, with the chaos runner's veth host-command
   test run just before the chaos suites. This is the set GitHub's `ci.yml`
   runs too, but for the walks and their mutation lines, which run on the
-  internal builder only (operator, 2026-11-24), and it runs that test among
+  self-hosted CI runner only, and it runs that test among
   its guards.
 - **Tier 3, the nightly run of each trunk tip:** tier 2 and the nightly
   extras: a
@@ -468,15 +469,15 @@ beside each other: the two workspace clippy passes (`clippy`, with
 `--all-features`, and `clippy-default-features`), and the core's
 `core-fence` and `core-fence-slow`. Two cargo runs in one target directory
 wait on its lock, so one of each pair has a target directory of its own,
-nested in the run's (`${CARGO_TARGET_DIR:-target}`), where the internal
-builder keeps it warm between runs: `clippy-all-features/` (a few GB) and
+nested in the run's (`${CARGO_TARGET_DIR:-target}`), where the self-hosted CI
+runner keeps it warm between runs: `clippy-all-features/` (a few GB) and
 `core-fence-slow/` (about 200 MB). Each step's output goes to a file and is
 printed whole, between `=== step <name> ===` markers, when the stage
 collects it, in the order the steps started. `ci-local.sh` itself records
 each result, so a red in either step reds the run as a sequential step
 would, and the steps after a red pair do not run. However the stage ends,
 it collects every step it started before the next stage begins. A TERM or
-INT to the run's PID, or the internal builder's TERM to its process group,
+INT to the run's PID, or the self-hosted CI runner's TERM to its process group,
 stops the steps with the rest of the run, and a step's watchdog stops it when
 the run is killed outright (Preemption-safety and exit codes, below).
 [`lib/ci-lanes-test.sh`](lib/ci-lanes-test.sh) runs the stage itself over a
@@ -576,7 +577,7 @@ has no build stage, so there the first package suite builds the package.
 
 ### A commit's kept artifacts (`FIPS_CI_ARTIFACT_DIR`)
 
-With `FIPS_CI_ARTIFACT_DIR=<dir>`, which the internal builder sets, a run of
+With `FIPS_CI_ARTIFACT_DIR=<dir>`, which the self-hosted CI runner sets, a run of
 a clean tree keeps what it built for the integration stage under its commit:
 the two test images, tagged `fips-test:commit-<sha>` and
 `fips-test-app:commit-<sha>` and labelled `com.corganlabs.fips-ci.commit`,
@@ -658,13 +659,13 @@ Every other platform's test run skips them.
 
 The real-node walks, the tests fips-mesh's `explorers` feature
 gates, run in no GitHub workflow and no tier 1 run. They run at tier 2 with
-their mutation lines, on the internal builder only (operator, 2026-11-24),
+their mutation lines, on the self-hosted CI runner only,
 and in a run with `--explorers` (or `--explorers=root`; any other value
 exits 2). `--explorers` runs, after the unit tests, exactly the tests the
 feature adds to fips-mesh's library, recorded as `root-explorers`.
 The names come from the two builds' own test lists, and an empty
 difference fails the stage rather than passing on no tests. fips-core's
-settlement explorers, which took hours (on the incus builder the core's
+settlement explorers, which took hours (on the self-hosted CI runner the core's
 whole test run with them took 123 minutes with the host shared,
 2026-11-15), were retired, and no test explores a settlement start
 exhaustively; whether one returns is an open decision. Its rekey
@@ -672,12 +673,12 @@ explorers run with the slow suites. With the walks, the mutation lane
 runs again as a stage of its own, `mutations-explorers`: built with
 fips-mesh's `explorers` feature, it runs only its lines whose test is a
 root explorer (`FIPS_MUTATION_EXPLORERS=only`), which the plain lane
-skips. Measured on core-vm on 2026-11-24, at a one-minute load of 10 to
+skips. Measured on a Linux host on 2026-11-24, at a one-minute load of 10 to
 16 on 12 cores, the walks' module took 47 to 49 s
 of tests and the explorer mutation lines 282 s, 20 lines over 7 switches,
-each test run healthy and then on its switch. The one incus figure before
+each test run healthy and then on its switch. The one self-hosted runner figure before
 they moved, the nightly part that ran both, was 562 s on 2026-11-17,
-builds included; the tier 2 stage times on incus come from its next full
+builds included; the tier 2 stage times on that runner come from its next full
 run.
 
 Next builds no real-node explorer: its handshake is XX and the explorer is
@@ -894,7 +895,7 @@ open files". The walks are now held to 16 at once per process (`WALKS_AT_ONCE`),
 so the explorer holds at most 16 walks' worth on any host (93 descriptors at
 most in one test alone, and about 180 if all 16 were TCP walks), and the
 rest of the peak is a few descriptors per test thread from the other tests.
-Measured 2026-11-15 on core-vm (12 CPUs, under side load),
+Measured 2026-11-15 on a 12-CPU Linux host under side load,
 `cargo test -p fips-mesh --lib --features profiling,test-overrides` at each
 `RUST_TEST_THREADS`, read from the `fd-peak:` report:
 
@@ -938,7 +939,7 @@ as the runner user and runs the script under `sudo`. `ci-local.sh --tier`
 runs it as uid 0 in a container of the image in
 [`root-tests/`](root-tests/), with the permissions below and no network,
 recorded as `root-tests`; the run needs docker and no `sudo`, because the
-internal builder runs every pushed branch and will not give pushed code
+self-hosted CI runner runs every pushed branch and will not give pushed code
 passwordless `sudo`. `ci-local.sh --root-tests` (or `FIPS_CI_ROOT_TESTS=1`)
 without a tier runs it under `sudo -n` instead, for a run by hand; it is off
 by default.
@@ -1169,10 +1170,10 @@ For those the backstop is
 environment carries `FIPS_CI_RUN_ID=<id>`, other than its caller and the
 caller's ancestors; `ci-local.sh` starts again once with the variable in its
 environment if it was not there, so a forked lane carries it too. It refuses
-while the run's live marker in `/run/fips-ci` names a live process, and does
-no docker work. A builder can run it after killing a run. It belongs before
-that run's docker reap, the order `ci-local.sh`'s own teardown keeps, so
-nothing still running recreates what the reap removed. It kills by
+while the run's live marker in `${FIPS_CI_LIVE_DIR:-/run/fips-ci}` names a
+live process, and does no docker work. A builder can run it after killing a
+run. It belongs before that run's docker reap, the order `ci-local.sh`'s
+own teardown keeps, so nothing still running recreates what the reap removed. It kills by
 environment alone, so whatever calls it must not let a process it wants kept,
 such as the one writing the run's log, carry the run's id.
 

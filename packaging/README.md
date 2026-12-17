@@ -31,8 +31,8 @@ against that floor before handing it back. The floor itself is lower than that
 image's glibc: RHEL 9 is the lowest supported distribution project-wide, and
 both families ship these same binaries. Its only host prerequisite is
 docker: the toolchain and the build dependencies live in the image. This
-is the path the release workflow, the integration suite and the internal
-builder all take, so a package that passes locally is built the way the
+is the path the release workflow, the integration suite and the self-hosted CI
+runner all take, so a package that passes locally is built the way the
 shipped one is.
 
 `make deb-host` is the old path. It builds on the host, at whatever glibc

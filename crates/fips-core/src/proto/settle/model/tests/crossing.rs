@@ -148,7 +148,7 @@ fn a_msg1_that_arrives_off_the_link_after_the_peer_is_held_is_a_redial_its_first
 
 #[test]
 fn after_a_late_second_dial_the_peers_first_frame_under_the_old_session_moves_back() {
-    // The model's late-second-dial rule (the operator's option (c)).
+    // The model's late-second-dial local rule.
     let mut j = judge(LARGE, SMALL);
     let moved = last(
         &mut j,
@@ -172,7 +172,7 @@ fn after_a_late_second_dial_the_peers_first_frame_under_the_old_session_moves_ba
 
 #[test]
 fn after_a_late_second_dial_the_peers_first_frame_under_the_new_session_drops_the_old() {
-    // The model's late-second-dial rule (the operator's option (c)).
+    // The model's late-second-dial local rule.
     let mut j = judge(LARGE, SMALL);
     j.run(&[
         dial(1, 1, at(SMALL_AT), Binding::Connected),

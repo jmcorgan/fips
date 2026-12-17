@@ -1415,8 +1415,8 @@ fi
 
 # Remove the scenario container in use, and this run's e2e image, however the
 # script ends. ci-local.sh's teardown reaps by run label too, but it runs only
-# after this script has exited, and not at all after a SIGKILL; the internal
-# builder sends TERM and then KILL 30 s later. A container left running holds
+# after this script has exited, and not at all after a SIGKILL; the self-hosted CI
+# runner sends TERM and then KILL 30 s later. A container left running holds
 # off the builder's orphan sweep for every run after it.
 cleanup_current() {
     [ -n "$CURRENT_CONTAINER" ] && cleanup_container "$CURRENT_CONTAINER"

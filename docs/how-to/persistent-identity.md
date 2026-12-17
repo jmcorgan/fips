@@ -175,6 +175,22 @@ intended steady-state setup.
 To migrate an existing Nostr identity into a FIPS node — for example,
 re-using a personal npub for a node you operate.
 
+> **Reusing a personal Nostr key ties the node to that account.**
+> Before you do it, consider what it exposes:
+>
+> - The account's secret key is stored on the node's disk, and anyone
+>   who obtains the node's key file can sign as the account.
+> - Every direct peer learns the account's npub when it links to the
+>   node.
+> - If Nostr rendezvous is enabled, the node's adverts are published
+>   under the account's key and list the node's transport endpoints.
+> - The node's mesh address is derived from the key, so anyone can
+>   match traffic to or from it to the account.
+> - If the native datagram API is enabled, every member of the `fips`
+>   group can send on the mesh as that identity.
+>
+> A key made for the node alone (Option A or B) avoids all of this.
+
 1. Obtain the bech32 `nsec` for the identity.
 2. Write it to the config-adjacent key file:
 

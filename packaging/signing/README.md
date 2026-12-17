@@ -24,6 +24,11 @@ tells users how to check a download.
 - `check-provenance.sh`: checks every release asset is a file the tag's
   own package workflow runs built, the source tarball, or a checksums file
   over those.
+- `attach-source-tarball.sh`: attaches `fips-<version>-source.tar.gz`, a
+  `git archive` of the tag, and `checksums-source.txt`, its SHA-256, to the
+  tag's release. `release.yml` runs it. It never replaces the tarball;
+  when the tarball is attached but the checksums file is not, it checksums
+  the published bytes rather than a fresh archive.
 - `await-signature.sh`: waits until one release asset has a valid
   signature. The AUR publish job runs it for the source tarball.
 - `request-signing.sh`: dispatches the Release Signing workflow on a tag.
@@ -83,7 +88,7 @@ it could not run.
   unsigned and the release stays red until it is deleted or rebuilt.
 - **What is not covered:** crates.io (it has its own mechanism), the
   `fips-git` AUR package (built from git), and the OpenWrt packages' Blossom
-  and NIP-94 copies.
+  copies and NIP-94 events.
 
 ### The signature policy
 
@@ -138,8 +143,8 @@ only when that list is not empty, in the `release-signing` environment, so
 the maintainer is asked to approve only when there is something to sign.
 Its `verify` job then checks the whole release with `verify-release.sh`,
 expecting a `checksums-<platform>.txt` for every `package-<platform>.yml`
-and the source tarball `fips-<version>-source.tar.gz`, which `release.yml`
-attaches.
+and the source tarball `fips-<version>-source.tar.gz` with its
+`checksums-source.txt`, which `release.yml` attaches.
 
 A valid signature is never replaced, so its bytes stay stable across
 reruns. A re-run or a manual run of a package workflow on a tag replaces
@@ -196,9 +201,9 @@ The maintainer's decisions on release signing:
 - the AUR package builds from the `fips-<version>-source.tar.gz` release
   asset, not GitHub's generated archive, and from the v0.6 series on
   makepkg checks that asset's signature;
-- the OpenWrt package copies uploaded to Blossom and announced over NIP-94,
-  and the `fips-git` AUR package, are not signed; the same OpenWrt files are
-  signed as GitHub release assets;
+- the OpenWrt package copies uploaded to Blossom (the `.ipk`), the NIP-94
+  events announcing the `.ipk` and `.apk`, and the `fips-git` AUR package are
+  not signed; the same OpenWrt files are signed as GitHub release assets;
 - if both offline copies are lost with no sign of compromise, the key is
   replaced without being revoked (see the signature policy above).
 

@@ -30,7 +30,10 @@ There are two equally-supported deployment modes.
 **As an overlay** on top of existing IP networks, FIPS lets your node reach
 any other FIPS node wherever it sits: behind a NAT, on a different ISP, on a
 phone over cellular, on a laptop with only Bluetooth in range, or behind a
-Tor onion.
+Tor onion. Both nodes need a link into the same connected mesh. A node
+behind NAT gets one by dialling out to a peer it can reach; a direct link
+between two nodes that are both behind NAT uses Nostr rendezvous, which is
+off unless you enable it.
 
 **Ground up** over raw Ethernet, WiFi, or Bluetooth, FIPS provides a
 complete permissionless network without any pre-existing IP infrastructure,
@@ -198,7 +201,10 @@ host-app guide. Transport and feature availability varies by platform.
 | Package format |    `.deb`     | AUR  | flake | `.pkg` | `.ipk` / `.apk` | `.pkg`  |   ❌    |   ZIP   |
 
 A column records what builds and runs in a packaged daemon, FreeBSD on
-x86_64 only. **Native API** is the native datagram API, which is off by
+x86_64 only. **Ethernet** includes Wi-Fi: the Ethernet transport runs
+on a Wi-Fi interface in infrastructure mode, on Linux and macOS alike.
+**BLE** is experimental on every platform it builds for.
+**Native API** is the native datagram API, which is off by
 default; Windows cannot carry it, because it has no `SCM_RIGHTS` with
 which to pass a descriptor. **Package format** names the artifact you install,
 and a ❌ there means the platform ships none. Windows is the odd one:
@@ -297,7 +303,7 @@ Nix / NixOS section of [packaging/README.md](packaging/README.md).
   then [fips-architecture.md](docs/design/fips-architecture.md) for
   the protocol stack.
 - **[Release notes](docs/releases/)** — per-version notes, including
-  [v0.5.3](docs/releases/release-notes-v0.5.3.md).
+  [v0.5.4](docs/releases/release-notes-v0.5.4.md).
 
 If you want to contribute, see [CONTRIBUTING.md](CONTRIBUTING.md)
 and [testing/README.md](testing/README.md).
@@ -357,8 +363,9 @@ testing/            Docker-based integration test harnesses + chaos
 ## Status & roadmap
 
 FIPS is at **v1.0.0-dev** on the `next` branch.
-[v0.5.3](https://github.com/jmcorgan/fips/releases/tag/v0.5.3) is the
-current release, from the `maint` line, and
+[v0.5.4](https://github.com/jmcorgan/fips/releases/tag/v0.5.4), released
+2026-12-16, is the current release and the last of the 0.5.x series, from
+the `maint` line, and
 [v0.5.0](https://github.com/jmcorgan/fips/releases/tag/v0.5.0) was the last
 feature release from `master`; this development line carries
 wire-format-breaking work for v1.0.0 — unified Noise XX handshake

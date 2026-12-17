@@ -1,5 +1,5 @@
 //! Where the peer is: the peer's current address follows the path bundle of
-//! its link, as the node holds it (the operator's decision of 2026-11-14,
+//! its link, as the node holds it (a local rule,
 //! which the README's "Where the peer is" states). FRC-1201 Sections 5.5 to
 //! 5.8 say nothing of a peer's address.
 

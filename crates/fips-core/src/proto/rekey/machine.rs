@@ -984,7 +984,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     /// Whether a fresh msg1 that arrived as `arrival` says is answered into
     /// a pending redial rather than refused or sent to the restart gates:
     /// it arrived off the established link of a peering heard from
-    /// (operator decision, 2026-11-17). Off the link of an unheard peering,
+    /// (a local rule). Off the link of an unheard peering,
     /// such as one a replayed msg1 promoted or the first of a dial over two
     /// paths, rules 3.3 and 4.1 hold as before.
     fn redials(arrival: Arrival) -> bool {
@@ -1084,7 +1084,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 None => Change::Reject(Reason::AnsweredBefore),
             },
             // A fresh msg1 under a responder pending the peer never adopted
-            // displaces it (operator decision, 2026-11-25): a peer that
+            // displaces it (a local rule): a peer that
             // starts a new rekey has given up the cycle the pending holds,
             // or never started it, as when the pending was armed by a
             // stray msg1 the peer meant as a dial.

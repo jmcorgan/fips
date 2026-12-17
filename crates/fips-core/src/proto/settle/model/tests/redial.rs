@@ -1,4 +1,4 @@
-//! `LocalRule::DeferredRedial` (the operator's decision, 2026-11-17): a
+//! `LocalRule::DeferredRedial`: a
 //! fresh same-epoch msg1 off the established link of a held peering that
 //! has been heard from is answered into a redial beside the peering, which
 //! only the peer's first frame under the redial's session replaces. A

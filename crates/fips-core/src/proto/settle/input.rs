@@ -147,7 +147,7 @@ pub enum Input<X = Infallible> {
     Replace(Read),
     /// The rekey machine asked for this fresh same-epoch msg1, which arrived
     /// off the held peer's established link, to be answered into a redial
-    /// (operator decision, 2026-11-17). The held peer is left as it is. An
+    /// (a local rule). The held peer is left as it is. An
     /// admitted redial is asked for its answer as any msg1 is; when the
     /// [`Input::Hello`] that follows draws a fresh
     /// [`Output::Answer`](super::output::Output::Answer), the shell records

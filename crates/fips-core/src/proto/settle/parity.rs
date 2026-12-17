@@ -367,7 +367,7 @@ const LATE_REORDERED: &[Step] = &[
 /// minute, so node 1 has heard node 0 on the link; then node 0 dials node 1
 /// again on TCP, from an address node 1's link does not hold, and both
 /// handshakes complete: node 1 answers the second msg1 as a redial of the
-/// heard peering (the operator's decision, 2026-11-17), and the peering
+/// heard peering (a local rule), and the peering
 /// ends on the dial node 0 settles on, at the heal.
 const REDIAL_TRANSPORT: &[Step] = &[
     dial(0, 1, Transport::Udp),

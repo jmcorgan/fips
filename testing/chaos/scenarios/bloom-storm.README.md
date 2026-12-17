@@ -106,7 +106,7 @@ If `link_swap.interval_secs` or the netem delta is changed,
 recalibrate. The threshold is calibrated against the values in
 `scenarios/bloom-storm.yaml` as committed and the `seed: 31` pin.
 
-### Lab-data ceiling re-tune (2026-05-24)
+### Measured ceiling re-tune (2026-05-24)
 
 The ceiling was bumped from 30 to 40 after a 59-rep characterization run
 under the `github-runner-equivalent` pressure profile with per-container
@@ -123,15 +123,15 @@ node — flap target at depth 2):
 | P99    | 29    |
 | max    | 30    |
 
-The lab's structural ceiling at 30 corresponds to the bloom-advertise
+The measured structural ceiling at 30 corresponds to the bloom-advertise
 rate-limit token bucket's steady-state cap of ~1 send per second over the
 trailing 30 s assertion window. GHA fires at n04=34 represent transient
 release of queued bloom-sends during flap-recovery windows and do not
-reproduce on this lab host even with CPU-pinning sidecar (`cpuset=0,1`)
+reproduce on the local test host even with CPU-pinning sidecar (`cpuset=0,1`)
 applied to every chaos-spawned container.
 
-Rationale for ceiling = 40: lab max 30 + ~2σ headroom (≈ 39.4) rounds to
-40, giving 33 % margin over the observed lab maximum while still firing
+Rationale for ceiling = 40: local max 30 + ~2σ headroom (≈ 39.4) rounds to
+40, giving 33 % margin over the observed local maximum while still firing
 loud on a regression-class storm (the original regression
 scaled mesh-wide bloom traffic ~480× above steady state, far above any
 plausible jitter band).

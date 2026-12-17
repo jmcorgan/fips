@@ -103,7 +103,7 @@ context of the CI pipeline.
   through the caller's `record()`, in the caller's shell, since a record in
   the step's subshell would be lost. Each step leads a process group of its
   own with `proc-tree.sh`'s `tree_watchdog` beside it, as each job of the
-  mutation pool does: the internal builder's TERM to the run's process group
+  mutation pool does: the self-hosted CI runner's TERM to the run's process group
   does not reach it, so its tree, GNU `timeout`s included, stays whole for
   `lanes_teardown` to stop, and when the run is killed with no trap the
   watchdog stops it. `steps_teardown` then prints the output of each step the

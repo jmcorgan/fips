@@ -23,8 +23,8 @@ name: Release Signing
 #            nothing to sign never asks for approval.
 #   verify   no secret. Downloads the release again and fails unless every
 #            asset has a valid signature, every signature has an asset, each
-#            package workflow's checksums file and the source tarball are
-#            there, and every checksums file verifies.
+#            package workflow's checksums file, the source tarball and its
+#            checksums file are there, and every checksums file verifies.
 #
 # A re-run or a manual run of a package workflow on a tag replaces assets, and
 # ends by dispatching this workflow again (packaging/signing/request-signing.sh),
@@ -257,8 +257,8 @@ jobs:
         run: |
           set -euo pipefail
           # Every package workflow uploads checksums-<platform>.txt, and
-          # release.yml uploads the source tarball.
-          expect=(--expect "fips-${TAG#v}-source.tar.gz")
+          # release.yml uploads the source tarball and checksums-source.txt.
+          expect=(--expect "fips-${TAG#v}-source.tar.gz" --expect checksums-source.txt)
           while IFS= read -r wf; do
             name=${wf#package-}
             expect+=(--expect "checksums-${name%.yml}.txt")

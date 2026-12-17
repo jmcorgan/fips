@@ -137,7 +137,8 @@ The crate module is `fips::native::client`. It is gated to Unix targets.
 use fips::native::client::{FipsAddr, FipsListener, FipsStream, ToFipsAddr};
 ```
 
-`SOCKET` is a `&str` constant holding `/run/fips/api.sock`, the packaged path.
+`SOCKET` is a `&str` constant holding the packaged path: `/run/fips/api.sock`
+on Linux, `/var/run/fips/api.sock` on macOS and FreeBSD.
 `XOnlyPublicKey` is re-exported from `secp256k1` so a caller needs no direct
 dependency on that crate.
 
@@ -364,6 +365,15 @@ Failures: `EPIPE` when the message carried no descriptor, meaning the daemon
 closed its half; `InvalidData` for an arrival that is not JSON or is missing a
 field; and `io::Error::other` if the control buffer overflowed and a descriptor
 was lost.
+
+**Any node that can reach this one can open a flow to a held port.** An
+arrival needs only a session with this node and room under the limits: the
+listener's `backlog`, `max_flows`, and one peer's quarter share of it. There is
+no allow-list, so a program that serves only some nodes checks
+`peer_addr()` on each flow it accepts and refuses the rest. The `fips0`
+firewall does not see these flows: native datagrams never pass through the
+TUN, in either direction, so the `inet fips` nftables table neither filters
+nor counts them.
 
 Whatever the peer sent before `accept` returned is already queued on the
 returned stream. **Refusing a flow is dropping the stream**, because there is

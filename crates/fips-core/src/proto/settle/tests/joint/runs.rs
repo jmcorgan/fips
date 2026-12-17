@@ -129,8 +129,8 @@ fn simultaneous_rekeys_settle_on_one_session() {
 }
 
 /// Node 0's rekey msg1 reaches node 1 first from a pair node 1's link holds
-/// no path at, which is answered as a redial (the operator's decision,
-/// 2026-11-17); the same msg1 then on the link is a copy, refused and left
+/// no path at, which is answered as a redial (a local
+/// rule); the same msg1 then on the link is a copy, refused and left
 /// unanswered.
 #[test]
 fn a_rekey_msg1_answered_as_a_redial_off_the_link_is_refused_as_a_copy_when_it_comes_on_the_link() {

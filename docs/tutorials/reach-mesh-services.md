@@ -210,7 +210,7 @@ If a tool reports "Network is unreachable" or hangs:
   connectivity. If the link to your direct peer is down, nothing
   past it is reachable.
 - **Confirm `fips0` is up.** `ip -6 addr show fips0` should show
-  one `fd97:...` address. If `fips0` is missing, the daemon did
+  one `fd...` address. If `fips0` is missing, the daemon did
   not bring up the TUN — verify the daemon is running with the
   privileges it needs. The default is to run as root; if you
   dropped privileges per

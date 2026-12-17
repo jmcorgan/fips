@@ -6,7 +6,7 @@
 #   source "$SCRIPT_DIR/../lib/build-proxy.sh"
 #   docker build "${CI_BUILD_PROXY[@]}" -t "$tag" "$context"
 #
-# FIPS_CI_APT_PROXY=http://<host>:<port>, set by the internal builder, becomes
+# FIPS_CI_APT_PROXY=http://<host>:<port>, set by the self-hosted CI runner, becomes
 # the http_proxy build argument, and nothing else: Docker predefines
 # http_proxy as a build argument, so no Dockerfile declares it, RUN steps see
 # it (apt fetches its plain-http mirrors through it), and it is not written

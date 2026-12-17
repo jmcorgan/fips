@@ -322,6 +322,22 @@ jobs:
             bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y jq
           fi
 
+      # The Blossom upload helper against a stub server on this runner, with
+      # the pinned nak: a file must go up with a type the server accepts, and
+      # a refused upload must warn. Runs on every run of this job, not only on
+      # tags, so a regression shows before a release.
+      - name: Test the Blossom upload helper
+        shell: bash
+        run: bash .github/scripts/test-blossom-upload.sh
+
+      # The release-asset helper the announce-apk job uses, against a stub gh,
+      # and that job's wiring in this file. Every run, like the test above.
+      - name: Test the release asset helper
+        shell: bash
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip3 install --quiet pyyaml
+          bash .github/scripts/test-github-asset.sh
+
       # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral.
       # The key is written to a file only this user can read (mktemp creates it
       # 0600) under $RUNNER_TEMP, never to a step output, and the signing steps
@@ -869,159 +885,11 @@ jobs:
           path: dist/${{ env.PACKAGE_FILENAME }}
           retention-days: 30
 
-      # nak signs with the publishing key further down, so the download is
-      # staged and checked against a pinned SHA-256 before it is installed.
-      - name: Install nak
-        shell: bash
-        run: |
-          bash .github/scripts/install-nak.sh
-          nak --version
-
-      - name: Install jq
-        run: |
-          if ! command -v jq &>/dev/null; then
-            bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y jq
-          fi
-
-      # The Blossom upload helper against a stub server on this runner, with
-      # the pinned nak: a .apk must go up with a type the server accepts, and
-      # a refused upload must warn. Runs on every run of this job, not only on
-      # tags, so a regression shows before a release.
-      - name: Test the Blossom upload helper
-        shell: bash
-        run: bash .github/scripts/test-blossom-upload.sh
-
-      # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral.
-      # The key is written to a file only this user can read (mktemp creates it
-      # 0600) under $RUNNER_TEMP, never to a step output, and the signing steps
-      # hand it to nak in NOSTR_SECRET_KEY, which nak reads, so it is never on a
-      # command line. Only the file's path and the public key are outputs.
-      - name: Resolve signing key
-        id: keys
-        shell: bash
-        env:
-          SECRET_NSEC: ${{ secrets.HIVE_CI_NSEC }}
-        run: |
-          : ${GITHUB_OUTPUT:=/tmp/github_output}
-          if [ -n "${HIVE_CI_NSEC:-}" ]; then
-            echo "Using HIVE_CI_NSEC from loom job environment"
-            NSEC="$HIVE_CI_NSEC"
-          elif [ -n "$SECRET_NSEC" ]; then
-            echo "Using HIVE_CI_NSEC from repository secrets"
-            NSEC="$SECRET_NSEC"
-          else
-            echo "No nsec provided -- generating ephemeral keypair"
-            NSEC=$(nak key generate)
-          fi
-
-          echo "::add-mask::$NSEC"
-          # nak key public reads only the hex form: given an nsec1 key it
-          # prints nothing and still exits 0. Decode one first, and refuse
-          # a key that yields no public key.
-          case "$NSEC" in
-            nsec1*)
-              NSEC=$(nak decode "$NSEC")
-              echo "::add-mask::$NSEC"
-              ;;
-          esac
-          PUBKEY=$(echo "$NSEC" | nak key public)
-          if [ -z "$PUBKEY" ]; then
-            echo "::error::No public key could be derived from the signing key"
-            exit 1
-          fi
-          KEY_FILE=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nostr-key.XXXXXX")
-          printf '%s\n' "$NSEC" > "$KEY_FILE"
-          echo "key_file=$KEY_FILE" >> "$GITHUB_OUTPUT"
-          echo "pubkey=$PUBKEY" >> "$GITHUB_OUTPUT"
-          echo "Publisher pubkey (hex): $PUBKEY"
-
-      - name: Upload to Blossom
-        id: blossom_upload
-        if: startsWith(github.ref, 'refs/tags/')
-        continue-on-error: true
-        shell: bash
-        env:
-          BLOSSOM_SERVER: "https://blossom.primal.net"
-          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
-        # A failure warns and adds a run-summary line, and the step's failure
-        # skips the NIP-94 event; continue-on-error keeps the tag run green,
-        # since the package is already on the GitHub release.
-        run: bash .github/scripts/blossom-upload.sh "$BLOSSOM_SERVER" "dist/${{ env.PACKAGE_FILENAME }}"
-
-      - name: Publish NIP-94 release event
-        id: publish
-        if: startsWith(github.ref, 'refs/tags/') && steps.blossom_upload.outcome == 'success'
-        shell: bash
-        env:
-          RELAYS: "wss://relay.damus.io wss://nos.lol wss://nostr.mom wss://offchain.pub"
-          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
-          PUBKEY: ${{ steps.keys.outputs.pubkey }}
-        run: |
-          : ${GITHUB_OUTPUT:=/tmp/github_output}
-          set -e
-
-          VERSION="${{ needs.determine-versioning.outputs.package_version }}"
-          CHANNEL="${{ needs.determine-versioning.outputs.release_channel }}"
-
-          # The key reaches nak in its environment, for this command only.
-          NOSTR_SECRET_KEY="$(cat "$NOSTR_KEY_FILE")" nak event -k 1063 \
-            -c "FIPS Package: ${{ env.PACKAGE_NAME }} for ${{ matrix.openwrt_arch }} (apk)" \
-            --tag url="${{ steps.blossom_upload.outputs.url }}" \
-            --tag m="application/octet-stream" \
-            --tag x="${{ steps.blossom_upload.outputs.hash }}" \
-            --tag ox="${{ steps.blossom_upload.outputs.hash }}" \
-            --tag filename="${{ env.PACKAGE_FILENAME }}" \
-            --tag A="${{ matrix.openwrt_arch }}" \
-            --tag v="$VERSION" \
-            --tag n="${{ env.PACKAGE_NAME }}" \
-            --tag format="apk" \
-            --tag compression="none" \
-            > event.json 2> event.err
-
-          if [ ! -s event.json ]; then
-            echo "Failed to create event"
-            cat event.err 2>/dev/null || true
-            exit 1
-          fi
-
-          echo "=== Event JSON ==="
-          cat event.json
-          echo "=================="
-
-          EVENT_ID=$(jq -r '.id' event.json)
-          if [ -z "$EVENT_ID" ] || [ "$EVENT_ID" = "null" ]; then
-            echo "Failed to extract event ID"
-            exit 1
-          fi
-
-          # With no key in its environment nak signs with a fixed default key
-          # rather than failing, so the signer is checked before publishing.
-          SIGNER=$(jq -r '.pubkey' event.json)
-          if [ "$SIGNER" != "$PUBKEY" ]; then
-            echo "Event is signed by $SIGNER, not the publisher key $PUBKEY"
-            exit 1
-          fi
-
-          # Publish to relays
-          cat event.json | nak event $RELAYS 2>&1
-
-          echo "eventId=$EVENT_ID" >> "$GITHUB_OUTPUT"
-          echo "Published NIP-94 event: $EVENT_ID"
-
-      - name: Remove the signing key file
-        if: always() && steps.keys.outputs.key_file != ''
-        shell: bash
-        env:
-          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
-        run: rm -f "$NOSTR_KEY_FILE"
-
       - name: Build Summary
         run: |
           echo "Build Summary for ${{ matrix.openwrt_arch }} (apk):"
           echo "  Package: ${{ env.PACKAGE_FILENAME }}"
           echo "  apk version: ${{ needs.determine-versioning.outputs.apk_version }}"
-          echo "  Release EventId: ${{ steps.publish.outputs.eventId }}"
-          echo "  Blossom URL: ${{ steps.blossom_upload.outputs.url }}"
 
   release:
     name: Publish GitHub Release (github only)
@@ -1098,3 +966,203 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: bash signing-src/packaging/signing/request-signing.sh
+
+  # The .apk packages are announced over NIP-94 with the GitHub release asset
+  # as the event's url, because blossom.primal.net refuses the .apk bytes (see
+  # .github/scripts/github-asset.sh), so there is no Blossom copy to point at.
+  # It runs after `release` has uploaded the assets, so the url resolves, and on
+  # release tags only. The whole job is continue-on-error: the packages are
+  # already on the release, and a failed announcement must not fail the tag
+  # run. A failed tag run holds Release Signing and AUR Publish, which wait for
+  # it to succeed, and re-running only this job would not run `release` again,
+  # whose last step asks for the release to be signed again.
+  announce-apk:
+    name: Announce .apk (${{ matrix.openwrt_arch }})
+    runs-on: ubuntu-latest
+    needs: [determine-versioning, release]
+    if: startsWith(github.ref, 'refs/tags/')
+    continue-on-error: true
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The arches build-apk packages.
+        openwrt_arch: [aarch64_cortex-a53, x86_64]
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Initialize
+        run: |
+          PACKAGE_FILENAME=${{ env.PACKAGE_NAME }}_${{ needs.determine-versioning.outputs.package_version }}_${{ matrix.openwrt_arch }}.apk
+          echo "PACKAGE_FILENAME=$PACKAGE_FILENAME" >> $GITHUB_ENV
+
+      # nak signs with the publishing key further down, so the download is
+      # staged and checked against a pinned SHA-256 before it is installed.
+      - name: Install nak
+        shell: bash
+        run: |
+          bash .github/scripts/install-nak.sh
+          nak --version
+
+      - name: Install jq
+        run: |
+          if ! command -v jq &>/dev/null; then
+            bash .github/scripts/ensure-ubuntu-archive.sh && sudo apt-get update && sudo apt-get install -y jq
+          fi
+
+      # Priority: HIVE_CI_NSEC from env (loom job) > repo secret > generate ephemeral.
+      # The key is written to a file only this user can read (mktemp creates it
+      # 0600) under $RUNNER_TEMP, never to a step output, and the signing steps
+      # hand it to nak in NOSTR_SECRET_KEY, which nak reads, so it is never on a
+      # command line. Only the file's path and the public key are outputs.
+      - name: Resolve signing key
+        id: keys
+        shell: bash
+        env:
+          SECRET_NSEC: ${{ secrets.HIVE_CI_NSEC }}
+        run: |
+          : ${GITHUB_OUTPUT:=/tmp/github_output}
+          if [ -n "${HIVE_CI_NSEC:-}" ]; then
+            echo "Using HIVE_CI_NSEC from loom job environment"
+            NSEC="$HIVE_CI_NSEC"
+          elif [ -n "$SECRET_NSEC" ]; then
+            echo "Using HIVE_CI_NSEC from repository secrets"
+            NSEC="$SECRET_NSEC"
+          else
+            echo "No nsec provided -- generating ephemeral keypair"
+            NSEC=$(nak key generate)
+          fi
+
+          echo "::add-mask::$NSEC"
+          # nak key public reads only the hex form: given an nsec1 key it
+          # prints nothing and still exits 0. Decode one first, and refuse
+          # a key that yields no public key.
+          case "$NSEC" in
+            nsec1*)
+              NSEC=$(nak decode "$NSEC")
+              echo "::add-mask::$NSEC"
+              ;;
+          esac
+          PUBKEY=$(echo "$NSEC" | nak key public)
+          if [ -z "$PUBKEY" ]; then
+            echo "::error::No public key could be derived from the signing key"
+            exit 1
+          fi
+          KEY_FILE=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nostr-key.XXXXXX")
+          printf '%s\n' "$NSEC" > "$KEY_FILE"
+          echo "key_file=$KEY_FILE" >> "$GITHUB_OUTPUT"
+          echo "pubkey=$PUBKEY" >> "$GITHUB_OUTPUT"
+          echo "Publisher pubkey (hex): $PUBKEY"
+
+      # A failure warns and adds a run-summary line, and the step's failure skips
+      # the NIP-94 event.
+      - name: Locate the release asset
+        id: asset
+        if: startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/github-asset.sh "$GITHUB_REF_NAME" "${{ env.PACKAGE_FILENAME }}"
+
+      - name: Publish NIP-94 release event
+        id: publish
+        if: startsWith(github.ref, 'refs/tags/') && steps.asset.outcome == 'success'
+        shell: bash
+        env:
+          RELAYS: "wss://relay.damus.io wss://nos.lol wss://nostr.mom wss://offchain.pub"
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
+          PUBKEY: ${{ steps.keys.outputs.pubkey }}
+        run: |
+          : ${GITHUB_OUTPUT:=/tmp/github_output}
+          set -e
+
+          VERSION="${{ needs.determine-versioning.outputs.package_version }}"
+          CHANNEL="${{ needs.determine-versioning.outputs.release_channel }}"
+
+          # The key reaches nak in its environment, for this command only.
+          NOSTR_SECRET_KEY="$(cat "$NOSTR_KEY_FILE")" nak event -k 1063 \
+            -c "FIPS Package: ${{ env.PACKAGE_NAME }} for ${{ matrix.openwrt_arch }} (apk)" \
+            --tag url="${{ steps.asset.outputs.url }}" \
+            --tag m="application/octet-stream" \
+            --tag x="${{ steps.asset.outputs.hash }}" \
+            --tag ox="${{ steps.asset.outputs.hash }}" \
+            --tag filename="${{ env.PACKAGE_FILENAME }}" \
+            --tag A="${{ matrix.openwrt_arch }}" \
+            --tag v="$VERSION" \
+            --tag n="${{ env.PACKAGE_NAME }}" \
+            --tag format="apk" \
+            --tag compression="none" \
+            > event.json 2> event.err
+
+          if [ ! -s event.json ]; then
+            echo "Failed to create event"
+            cat event.err 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "=== Event JSON ==="
+          cat event.json
+          echo "=================="
+
+          EVENT_ID=$(jq -r '.id' event.json)
+          if [ -z "$EVENT_ID" ] || [ "$EVENT_ID" = "null" ]; then
+            echo "Failed to extract event ID"
+            exit 1
+          fi
+
+          # With no key in its environment nak signs with a fixed default key
+          # rather than failing, so the signer is checked before publishing.
+          SIGNER=$(jq -r '.pubkey' event.json)
+          if [ "$SIGNER" != "$PUBKEY" ]; then
+            echo "Event is signed by $SIGNER, not the publisher key $PUBKEY"
+            exit 1
+          fi
+
+          # Publish to relays
+          cat event.json | nak event $RELAYS 2>&1
+
+          echo "eventId=$EVENT_ID" >> "$GITHUB_OUTPUT"
+          echo "Published NIP-94 event: $EVENT_ID"
+
+      - name: Remove the signing key file
+        if: always() && steps.keys.outputs.key_file != ''
+        shell: bash
+        env:
+          NOSTR_KEY_FILE: ${{ steps.keys.outputs.key_file }}
+        run: rm -f "$NOSTR_KEY_FILE"
+
+      - name: Verify NIP-94 event on relays
+        if: ${{ startsWith(github.ref, 'refs/tags/') && steps.publish.outputs.eventId != '' }}
+        env:
+          EVENT_ID: ${{ steps.publish.outputs.eventId }}
+          RELAYS: "wss://relay.damus.io wss://nos.lol wss://nostr.mom wss://offchain.pub"
+        run: |
+          echo "Verifying event $EVENT_ID on relays..."
+          FOUND=0
+          for relay in $RELAYS; do
+            echo "Checking $relay..."
+            RESULT=$(nak req -i "$EVENT_ID" "$relay" 2>/dev/null || echo "")
+            if [ -n "$RESULT" ]; then
+              echo "Found on $relay"
+              FOUND=1
+            else
+              echo "Not found on $relay"
+            fi
+          done
+
+          if [ $FOUND -eq 0 ]; then
+            echo "Warning: Event not found on any relay yet (may still be propagating)"
+          else
+            echo "Event verified on at least one relay"
+          fi
+
+      - name: Announcement Summary
+        run: |
+          echo "Announcement Summary for ${{ matrix.openwrt_arch }} (apk):"
+          echo "  Package: ${{ env.PACKAGE_FILENAME }}"
+          echo "  Release EventId: ${{ steps.publish.outputs.eventId }}"
+          echo "  Release asset URL: ${{ steps.asset.outputs.url }}"

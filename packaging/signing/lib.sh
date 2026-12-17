@@ -202,7 +202,7 @@ sig_import_keys() {
 #
 # Valid means: exactly one signature, made by a key that chains to the pinned
 # primary (VALIDSIG's last field), reported GOODSIG, or EXPKEYSIG for a
-# signature made before its subkey expired; and no BADSIG, ERRSIG or
+# signature made before its subkey expired; and no BADSIG, ERRSIG, EXPSIG or
 # REVKEYSIG. REVKEYSIG is refused whatever the revocation's reason, so a
 # published revocation of the primary makes every earlier signature fail.
 # Literal data in the signature file (an inline signed message rather than a
