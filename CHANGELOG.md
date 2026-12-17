@@ -1664,7 +1664,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where they used to answer until the process exited; `fipsctl` during that
   last moment of a shutdown finds no socket. Connections a socket had
   already accepted, such as a native API client's, still last until the
-  client hangs up.
+  client hangs up. ([#211](https://github.com/jmcorgan/fips/pull/211),
+  [@Origami74](https://github.com/Origami74))
 
 - A step of the system clock (an NTP correction, a manual set, a resume from
   suspend) no longer moves the timers of links, peerings and end-to-end
@@ -2546,6 +2547,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credit Yggdrasil and Ironwood for what FIPS inherits from them, and list what
   FIPS changes with the precedent for each. A few internals they misdescribed
   are corrected too.
+
+- Documents that overstated what FIPS does are corrected. Four corrections
+  change what an operator should expect: `fips0` is reachable from any node
+  that can route to this one, not only from direct peers, and the peer ACL
+  decides only which nodes may link directly; direct peers learn a node's
+  npub, transit nodes see both ends' node addresses, and Ethernet beacons,
+  mDNS, BLE and Nostr adverts expose its key or npub, so FIPS is not an
+  anonymity network; a native API flow on a held port is accepted from any
+  node with a session, and native datagrams never pass through the TUN, so
+  the `fips0` nftables firewall neither filters nor counts them; and
+  `node.leaf_only` only marks the node leaf-only in its status and bloom
+  reports, leaving forwarding and routing unchanged. The design and
+  reference documents no longer list radio, serial or dialup transports as
+  available (they are planned), the README says the Ethernet transport runs
+  on Wi-Fi in infrastructure mode on Linux and macOS and that BLE is
+  experimental, the mesh-operation document no longer says bloom false
+  positives cannot cause loops, and the tutorials no longer write every mesh
+  address as `fd97:`. `SECURITY.md` now gives <security@fips.network> as the
+  address for vulnerability reports.
 
 ### Security
 
