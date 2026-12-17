@@ -66,10 +66,13 @@ env:
 # Cargo cache
 #
 # Every job that compiles Rust caches its dependencies with Swatinem/rust-cache,
-# configured identically in each. The entry holds the registry, git checkouts
-# and the dependency artifacts under target/; the action deletes the workspace
-# crates' artifacts and every loose file (binaries, nextest reports) before it
-# saves, so the workspace always compiles from source.
+# configured identically in each, except three with entries of their own:
+# core-baremetal and test-musl use actions/cache, which saves on any ref whose
+# key it did not hit, and deb-package saves only on a push to a trunk. The
+# rust-cache entry holds the registry, git checkouts and the dependency
+# artifacts under target/; the action deletes the workspace crates' artifacts
+# and every loose file (binaries, nextest reports) before it saves, so the
+# workspace always compiles from source.
 #
 # The key is the job id, the runner's OS and CPU architecture, a hash of the
 # installed rustc versions (only the pinned one: each job first removes the
@@ -81,11 +84,11 @@ env:
 # recompiled every dependency on an exact hit. A Windows unit-test run
 # compiled 285 crates against the release build's entry.
 #
-# Only a push to master saves. Every other branch, pull request and trunk
-# restores master's entry, by exact key or, when its own lock differs, by the
-# key without the lock hash, and compiles the dependencies that differ. One
-# writer keeps the repository's cache within its size limit, which per-ref
-# entries from every branch had pushed it past.
+# Only a push to master saves a rust-cache entry. Every other branch, pull
+# request and trunk restores master's entry, by exact key or, when its own
+# lock differs, by the key without the lock hash, and compiles the
+# dependencies that differ. One writer keeps the repository's cache within
+# its size limit, which per-ref entries from every branch had pushed it past.
 #
 # cache-bin is off: the tools installed into ~/.cargo/bin (cargo-nextest,
 # cargo-ndk) come from their own install steps, not from a cache.
@@ -94,7 +97,7 @@ env:
 # ─────────────────────────────────────────────────────────────────────────────
 # Job 1 – Build matrix
 #
-# Builds on Linux x86_64, Linux aarch64, and macOS.
+# Builds on Linux x86_64, Linux aarch64, macOS and Windows.
 # ─────────────────────────────────────────────────────────────────────────────
 jobs:
   ci-parity:

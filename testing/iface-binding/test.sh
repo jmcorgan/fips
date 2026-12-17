@@ -1,7 +1,7 @@
 #!/bin/bash
 # Integration test for dynamic interface binding.
 #
-# Asserts the five behaviors the presence machine exists to provide, against
+# Asserts the behaviors the presence machine exists to provide, against
 # real daemons and a real veth pair:
 #
 #   (a) boot race        — a daemon whose interface does not exist yet starts,
@@ -15,6 +15,11 @@
 #                          half-covered)
 #   (e) optional         — an interface that never appears logs at info and
 #                          never moves node health
+#   (f) present at start - an interface there before the daemon starts is
+#                          bound at start, and its first detach degrades
+#   (g) link events      - detection runs on netlink events, not the poll
+#                          fallback
+#   (h) churn            - a flapping interface engages churn damping
 #
 # plus the log-hygiene property the design is explicit about: absence is logged
 # once on the edge, never once per retry.

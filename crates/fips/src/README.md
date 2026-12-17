@@ -4,7 +4,8 @@ The source of fips-mesh, published as `fips-mesh`: the `fips`
 library (`lib.rs`) and the four binaries built on it (`bin/`). The
 library is the host side of FIPS. It owns the sockets, the TUN device,
 the clocks, the threads and the logging, and drives the sans-IO protocol
-cores of the `fips-core` crate (`core/`, whose README states its rules)
+cores of the `fips-core` crate (`crates/fips-core/`, whose README states
+its rules)
 with what arrives and the current time, carrying out the actions they
 return.
 

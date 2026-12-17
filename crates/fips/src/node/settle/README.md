@@ -107,8 +107,9 @@ field, at once.
   index and the tests. `Node::stepped` rebuilds it from the core after
   every step; nothing else writes it. The memory of the msg1 ephemerals
   that armed a redial is the core's restart gates'. The `redial-leg` clause
-  holds each entry to a leg still at `Handshaking{ReceivedMsg1}` for that
-  identity and index, an index no peer is bound to, on an open link.
+  holds each entry to an answer leg for that identity and index, an index
+  no peer is bound to, on an open link whose handshake entry still holds
+  its crypto for the msg1 this node answered.
 - `params.rs`: `settle_params`, the settlement core's parameters for a
   node's configuration: the core's defaults with the handshake timeout,
   the msg1 resend interval, multiplier and count, the cap on answers in

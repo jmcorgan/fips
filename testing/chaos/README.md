@@ -146,7 +146,7 @@ Explicit topologies exercising non-UDP transports.
 | two-bound-udp | 2     | UDP lanes      | Pair  | 120s     | yes   | --         | Two bound UDP instances per end on one subnet; acks cross |
 | two-bound-udp-bulk | 2 | UDP lanes     | Pair  | 120s     | yes   | --         | The same under uncapped traffic; no frame refused as a replay |
 | steady-dual-path | 2  | Ethernet + UDP | Pair  | 300s     | yes   | --         | Two healthy near-equal paths; no churn (calibration) |
-| dead-grace-long | 2   | Ethernet + UDP | Pair  | 780s     | yes   | scheduled  | By hand: the cable down past the 600 s grace |
+| dead-grace-long | 2   | Ethernet + UDP | Pair  | 780s     | yes   | scheduled  | Nightly only: the cable down past the 600 s grace |
 
 - **ethernet-only**: 4-node ring on raw Ethernet (AF_PACKET). Peers discovered
   via beacons, not static config. Minimal netem (1-5ms delay). Run by hand,
@@ -243,7 +243,7 @@ Explicit topologies exercising non-UDP transports.
   most twice (each end onto the cable), never dials its live peer, and
   holds the cable as a second path. `ethernet-churn` stays in local CI as
   the interface-binding regression it was added for.
-- **dead-grace-long**: run by hand, in neither runner. dual-path-carrier's
+- **dead-grace-long**: run only by the nightly run (tier 3). dual-path-carrier's
   pair with the cable down at n01 for 660 s, past the far end's 600 s
   `PATH_DEAD_GRACE`: the probes and bytes to the downed address over a
   whole grace, all held to the floor after the re-check of the path that
@@ -698,7 +698,7 @@ holds each direction of each both-dial edge at a delay of `CROSS_HOLD_MS`
 the two ends of an edge start well inside that delay; each end's first msg1
 is then still in flight when the other end dials, each answers the other
 while its own dial is open, both handshakes complete, and the crossing
-resolves by the node address ordering (FRC-1201 Section 5.6). TCP crosses
+resolves by the node address ordering. TCP crosses
 the same way, its connect taking twice the delay against a 5 s connect
 timeout. The delay ends at the end of the warmup, when each held direction
 gets its sampled netem; a mutation drawn meanwhile waits for that, and a

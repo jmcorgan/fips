@@ -7,7 +7,7 @@
 //!
 //! Creating a TUN needs root, so the test runs in a network namespace of its
 //! own and is ignored by default, like the namespace tests in
-//! `src/upper/tests/tun.rs`. `testing/root-tests.sh` runs it with
+//! `crates/fips/src/ipv6tun/tests/tun.rs`. `testing/root-tests.sh` runs it with
 //! `--ignored`, as root; GitHub's `test-root` job runs that script under
 //! `sudo`, local CI at every tier in a container, and it can be run under
 //! `sudo` by hand.

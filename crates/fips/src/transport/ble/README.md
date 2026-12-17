@@ -66,9 +66,9 @@ that adds its backend and its arm in the cascade.
     sets no timer of its own.
   - `send_loop` and `receive_loop`: the per-connection writer and the
     framed reader.
-  - It declares `close_tests`, `lane_tests`, `admission_tests` and
-    `retry_tests` from `tests/`, and still carries an inline `mod tests`
-    block.
+  - It declares `close_tests`, `lane_tests`, `admission_tests`,
+    `retry_tests`, `dial_backoff_tests` and `mtu_tests` from `tests/`, and
+    still carries an inline `mod tests` block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),
   `BleStream`, `BleAcceptor`, `BleScanner` and `ScanAdvert`, and the

@@ -1,6 +1,6 @@
 # One peer, two paths: the cable held down past the Dead path's grace
 #
-# Run by hand, not in CI (780 s): the figures over a whole PATH_DEAD_GRACE
+# Run only by the nightly run (780 s): the figures over a whole PATH_DEAD_GRACE
 # (600 s) that the draft's question 4 asks for. dual-path-carrier's pair,
 # with the cable taken down administratively at n01 for 660 s.
 #

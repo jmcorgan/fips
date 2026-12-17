@@ -11,7 +11,7 @@ The walks, `oracle.rs`, `parity.rs` and the reach and walk-bound tests of
 `explore.rs`, are compiled only with fips-mesh's `explorers` feature
 (`Cargo.toml`). No GitHub workflow and no tier 1 run of the self-hosted CI
 runner runs them; `testing/ci-local.sh` does at tiers 2 and 3, the
-builder's trunk-tip, landing and nightly runs (recorded as
+runner's trunk-tip, landing and nightly runs (recorded as
 `root-explorers`, with the mutation lane's explorer lines as
 `mutations-explorers`), and with `--explorers`. The world's own tests run
 in every build, and the map of pinned defects in every build in the

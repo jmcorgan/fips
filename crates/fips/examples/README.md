@@ -27,7 +27,7 @@ FreeBSD and macOS. Each program's `main` is gated to Linux and FreeBSD, the
 platforms the client was built for when the programs were written; neither
 has been run on macOS, and the end-to-end suite runs them on Linux only. The
 gate keeps the files compiling on macOS and Windows, where
-`cargo clippy --all-targets` and `cargo nextest run` build example targets
+`cargo build --examples` and `cargo nextest run` build example targets
 too.
 
 `testing/scripts/build.sh`, GitHub CI's build job and local CI build them

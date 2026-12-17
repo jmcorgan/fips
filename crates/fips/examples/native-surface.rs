@@ -32,7 +32,7 @@
 //! when this program was written; it has not been run on macOS, and the
 //! end-to-end suite runs it on Linux only. The gate exists for the reason
 //! `native-echo` gives: example targets are compiled by
-//! `cargo clippy --all-targets` on every platform in the build matrix, and an
+//! `cargo build --examples` on every platform in the build matrix, and an
 //! ungated file would break those runs rather than this program refusing to
 //! start.
 

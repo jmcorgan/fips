@@ -182,8 +182,8 @@ pub enum LocalRule {
     DampenerStamp,
     /// This node's own dial, sent on the peer's established link once that
     /// link was old enough to rekey, completes while the peer is held: the
-    /// peer will have read the msg1 as a rekey, not a dial. Undecided by
-    /// the operator; the model answers [`Step::open`].
+    /// peer will have read the msg1 as a rekey, not a dial. Left
+    /// undecided; the model answers [`Step::open`].
     AgedLink,
     /// Between the gates' floors and their ceiling the FRC lets a node
     /// refuse or accept; the model refuses there only while dampened.

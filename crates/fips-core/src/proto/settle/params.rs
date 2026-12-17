@@ -85,17 +85,17 @@ pub struct Params {
     /// replaced before its first frame, its next). No measured basis.
     pub replays: usize,
     /// Silent sessions in a row at one epoch before the peer's msg1s at
-    /// that epoch are refused (3; `crates/fips-core/src/proto/fmp/silent.rs:24`).
+    /// that epoch are refused (3).
     pub silent: u32,
-    /// The first silent-session refusal's length (30 s; `silent.rs:30`).
+    /// The first silent-session refusal's length (30 s).
     pub silentbase: Duration,
-    /// The longest silent-session refusal (600 s; `silent.rs:33`).
+    /// The longest silent-session refusal (600 s).
     pub silentcap: Duration,
     /// How long a silent-session record outlives its refusal, or its last
-    /// session when it started none (600 s; `silent.rs:38`).
+    /// session when it started none (600 s).
     pub horizon: Duration,
     /// Setup ephemerals a silent-session record remembers, so a replayed
-    /// msg1's session is counted once (8; `silent.rs:44`).
+    /// msg1's session is counted once (8).
     pub counted: usize,
     /// How long a handshake leg may take before it is reaped (30 s;
     /// `crates/fips/src/config/node.rs:147`).
@@ -119,7 +119,7 @@ pub struct Params {
     /// caps an mDNS-directed dial.
     pub resends: u32,
     /// The node's timer cadence, one tick (1 s; `TICK`,
-    /// `crates/fips/src/node/mod.rs:64`). A dial resend whose send failed is tried
+    /// `crates/fips/src/node/mod.rs:66`). A dial resend whose send failed is tried
     /// again at the next poll, as the node re-arms one for its next tick,
     /// and this is how far on the wake the core reports for it lies.
     pub retry: Duration,
@@ -155,8 +155,8 @@ pub struct Params {
     /// alternate. Five swaps run and the sixth is refused. A redial swap
     /// that does not alternate or an adoption starts the count again; a
     /// frame, a move or the peer's removal does not. A peer whose link
-    /// really flaps between two transports this fast is barred too, which
-    /// the operator accepted.
+    /// really flaps between two transports this fast is barred too, by
+    /// design.
     pub flips: u32,
     /// The longest gap between two swaps that still joins them in one
     /// chain, split or alternating (600 s), measured from each swap to the

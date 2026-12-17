@@ -13,7 +13,9 @@ docker compose -f testing/boringtun/docker-compose.yml down
 ```
 
 The generated WireGuard key material is written under
-`testing/boringtun/generated/` and is ignored by git.
+`testing/boringtun/generated/` and is ignored by git. `entrypoint.sh`, the
+image's entrypoint, brings up the tunnel for its `ROLE` (`alice` or `bob`) and
+then sleeps, so the scripts drive it with `docker exec`.
 
 The image builds `boringtun-cli` from a pinned Cloudflare commit,
 `BORINGTUN_COMMIT` in the `Dockerfile`, so repeated runs measure the same code.

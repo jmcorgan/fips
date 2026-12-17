@@ -65,7 +65,9 @@ and the DNS responder.
   reconciler's inputs and carries out its `PeeringAction`s; the input
   builders (`build_peering_policy`, `observe_peering`,
   `build_peering_budget`) and the limit constants they use;
-  `update_peers`; `api_connect` and `api_disconnect`; and
+  `update_peers`; `api_connect`, `api_disconnect` and `api_unbar` (clear a
+  peer's redial-loop bar); `admin_removal`, the removal an operator
+  disconnect and a redial-loop bar share; and
   `adopt_established_traversal`, the hand-over of a hole-punched UDP path
   (`../handoff.rs`).
 - `supervisor.rs`: `SupervisorFsm` with its `Child`, `Event`, `Action`,

@@ -1,5 +1,5 @@
 //! A model of the current node's settlement, transcribed from `master` at
-//! `db946033` (the line ranges are in this directory's README), running a
+//! `750b58b3` (the line ranges are in this directory's README), running a
 //! real rekey machine and a real path bundle per held peer.
 //!
 //! [`MasterParty`] decides as the node does: the duplicate-msg1 short

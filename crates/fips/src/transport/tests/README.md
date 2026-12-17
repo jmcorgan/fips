@@ -46,8 +46,9 @@ private items.
   and fails instead when `FIPS_TEST_PRIVILEGED` is set; run it by hand
   under `sudo` with that variable set.
 
-`mod.rs` still carries an older inline `mod tests` block. New tests go
-here rather than into that block; the inline block is not converted in
-passing. The transports' own tests live beside each transport, in its
+`mod.rs`, `framing.rs`, `presence.rs`, `stream.rs` and `watcher.rs` still
+carry older inline `mod tests` blocks. New tests go here rather than into
+those blocks; the inline blocks are not converted in passing. The
+transports' own tests live beside each transport, in its
 directory; a rule every connection-oriented transport must keep goes in
 `conformance/` instead, so it is written once.

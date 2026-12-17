@@ -145,5 +145,6 @@ workflows and `release.yml` before it signs anything.
 - **The nextest pin.** The `nextest@<version>` that the install steps in
   `ci.yml` pin must equal `nextest-version` in `.config/nextest.toml`;
   `testing/check-node-test-groups.py` fails when they differ.
-- **Trunk caches.** Only a push to `master` saves the Rust dependency cache;
-  every other ref restores master's entry. `ci.yml`'s header says why.
+- **Trunk caches.** Only a push to `master` saves the shared Rust dependency
+  cache; every other ref restores master's entry. `ci.yml`'s header says why,
+  and names the three jobs that keep entries of their own.

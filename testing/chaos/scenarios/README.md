@@ -38,8 +38,6 @@ up) and the chaos legs of the integration matrix in
 `.github/workflows/ci.yml`. The nightly batch (`NIGHTLY_CHAOS`) and the long
 scenarios (`NIGHTLY_LONG`) are tier 3 only, and GitHub CI has no nightly
 run. `ci-local.sh`'s header gives the reason each of the rest is out of CI.
-`dead-grace-long`'s own header still says it is not run in CI; it was
-written before tier 3 took it.
 
 - `bloom-storm.README.md`: the bloom-storm scenario's topology, the bug
   class it was written for, how its thresholds were derived, and why its
