@@ -628,28 +628,28 @@ impl Judge {
             return Self::bar_refusal(Some(Class::NotHeld)); // RedialLoop
         }
         let Some(p) = self.peering.as_ref() else {
-            return self.install(Class::NotHeld, leg, sent); // rule 1 (frc-1201:1107)
+            return self.install(Class::NotHeld, leg, sent); // rule 1 (FRC-1201 Section 5.7)
         };
         if leg.epoch != p.epoch {
-            return self.restarted(leg, sent); // rule 2 (:1111)
+            return self.restarted(leg, sent); // rule 2
         }
         if !self.eligible(p) {
             if p.msg1 == Some(leg.bytes) {
-                return reply(Some(Class::Resend), Reply::Stored); // rule 3.1 (:1120)
+                return reply(Some(Class::Resend), Reply::Stored); // rule 3.1
             }
             if p.record.contains(&leg.hs) {
-                return reply(Some(Class::Copy), Reply::Silent); // rule 3.2 (:1123)
+                return reply(Some(Class::Copy), Reply::Silent); // rule 3.2
             }
             if p.heard && !self.onlink(p, leg.from) {
                 return self.redialed(leg, sent); // DeferredRedial, for rule 3.3
             }
-            return self.replace(Class::Replacement, leg, sent); // rule 3.3 (:1125)
+            return self.replace(Class::Replacement, leg, sent); // rule 3.3
         }
         if !self.onlink(p, leg.from) && self.reachable(p) {
             if p.heard && !p.record.contains(&leg.hs) {
                 return self.redialed(leg, sent); // DeferredRedial, for rule 4.1
             }
-            return reply(Some(Class::OffLink), Reply::Silent); // rule 4.1 (:1134)
+            return reply(Some(Class::OffLink), Reply::Silent); // rule 4.1
         }
         if let Some(pd) = p.pending {
             let resend = !pd.initiator && pd.armed == Some(leg.bytes);
@@ -660,14 +660,14 @@ impl Judge {
                 return step;
             }
             let answer = if resend { Reply::Stored } else { Reply::Silent };
-            return reply(Some(Class::Pending), answer); // rule 4.2 (:1144)
+            return reply(Some(Class::Pending), answer); // rule 4.2
         }
         if p.record.contains(&leg.hs) {
-            return reply(Some(Class::Recorded), Reply::Silent); // rule 4.3 (:1147)
+            return reply(Some(Class::Recorded), Reply::Silent); // rule 4.3
         }
         if self.rekey.is_some() {
-            // Rule 4.4 (:1149), as Section 5.8 states Section 7.3's
-            // outcome: the smaller node discards the peer's rekey msg1.
+            // Rule 4.4, as Section 5.8 states Section 7.3's outcome: the
+            // smaller node discards the peer's rekey msg1.
             if self.me < self.peer {
                 return reply(Some(Class::Simultaneous), Reply::Silent);
             }
@@ -677,7 +677,7 @@ impl Judge {
             return step;
         }
         let mut step = self.arm(leg);
-        step.class = Some(Class::Rekey); // rule 4.5 (:1151)
+        step.class = Some(Class::Rekey); // rule 4.5
         step
     }
 
@@ -1055,9 +1055,9 @@ impl Judge {
         };
         if epoch != p.epoch {
             // A restart leg of the peer's at this epoch crossed the dial:
-            // the tie-break (:1048) decides between them. The peer's leg
-            // wins against a larger node: the dial is given up and the leg
-            // replaces the peering now, stamping as at its first frame.
+            // the tie-break (Section 5.6) decides between them. The peer's
+            // leg wins against a larger node: the dial is given up and the
+            // leg replaces the peering now, stamping as at its first frame.
             let crossing = self
                 .redial
                 .filter(|r| r.restart && r.sent && r.leg.epoch == epoch);
@@ -1076,8 +1076,8 @@ impl Judge {
             if let Some(r) = self.redial.as_mut().filter(|_| crossing.is_some()) {
                 r.yields = true;
             }
-            // A restart at this node's own msg2: no tie-break (:979), and
-            // no dampener stamp.
+            // A restart at this node's own msg2: no tie-break
+            // (Section 5.5), and no dampener stamp.
             self.peering = Some(dialed);
             let mut step = change(Transition::Replace);
             step.rule = Some(LocalRule::DampenerStamp);
@@ -1091,7 +1091,7 @@ impl Judge {
             };
         }
         if p.dialed {
-            // A held link this node dialed (:1070): move whatever the
+            // A held link this node dialed (Section 5.6): move whatever the
             // ordering, and keep the session moved off.
             p.fallback = Some(Fallback {
                 hs: p.hs,
@@ -1106,8 +1106,8 @@ impl Judge {
             return step;
         }
         if self.me < self.peer {
-            // The tie-break (:1048): the smaller node keeps its outbound
-            // handshake and tears down the inbound link.
+            // The tie-break (Section 5.6): the smaller node keeps its
+            // outbound handshake and tears down the inbound link.
             let (link, setup, binding) = (p.link, p.setup, p.binding);
             moveto(p, a, from);
             let mut step = change(Transition::Move);
@@ -1292,8 +1292,8 @@ impl Judge {
         step
     }
 
-    /// Rule 3's condition: the link and its session are old enough to
-    /// rekey (frc-1201:1112-1118).
+    /// Rule 3's condition: the link and its session are old enough to rekey
+    /// (FRC-1201 Section 5.7).
     fn eligible(&self, p: &Peering) -> bool {
         self.now - p.linkborn >= self.params.linkage
             && self.now - p.sessionborn >= self.params.sessionage
@@ -1311,9 +1311,9 @@ impl Judge {
         p.binding == Binding::Connectionless || !self.closed.contains(&p.current)
     }
 
-    /// The close rule (FRC-1201 Section 5.6, :1063-1065): tearing down a
-    /// link closes its connection if the binding is connection-oriented
-    /// and no remaining link needs that address.
+    /// The close rule (FRC-1201 Section 5.6): tearing down a link closes
+    /// its connection if the binding is connection-oriented and no
+    /// remaining link needs that address.
     fn close(&self, link: LinkId, setup: Addr, binding: Binding) -> Vec<Addr> {
         let used = self
             .needs()
@@ -1327,16 +1327,16 @@ impl Judge {
     }
 }
 
-/// The restart gates (FRC-1201 Section 5.5, :990-1022) over a held peering.
+/// The restart gates (FRC-1201 Section 5.5) over a held peering.
 fn gated(p: &Peering, stamp: Option<Ms>, now: Ms, params: &Params) -> Option<Gate> {
     if !p.heard && now - p.installed < params.unheard {
-        return Some(Gate::Unheard); // first floor (:995)
+        return Some(Gate::Unheard); // first floor
     }
     if p.heard && now - p.last.unwrap_or(p.installed) < params.interval {
-        return Some(Gate::Heard); // second floor (:998)
+        return Some(Gate::Heard); // second floor
     }
     if stamp.is_some_and(|s| now - s < params.interval) {
-        return Some(Gate::Dampened); // until the ceiling (:1002)
+        return Some(Gate::Dampened); // until the ceiling
     }
     None
 }

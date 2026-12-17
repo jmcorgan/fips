@@ -1,8 +1,8 @@
 # crates/fips-core/src/proto/settle/model/tests
 
-Table tests for the reference model. Each cites the FRC-1201 line it reads
-(`frc-1201:<line>`, at fips-frcs `7c41380`), or names the local rule or the
-design choice whose value it asserts.
+Table tests for the reference model. Each cites the FRC-1201 section
+and rule it reads, or names the local rule or the design choice whose
+value it asserts.
 
 ## Files
 
@@ -46,8 +46,9 @@ design choice whose value it asserts.
 
 ## Rules for changing it
 
-- A test asserts what the FRC line it cites says, or a local rule's value.
-  If the FRC line moves, re-read it and update the citation.
+- A test asserts what the FRC section it cites says, or a local rule's
+  value. If that section's text changes, re-read it and update the test or
+  the citation.
 - Each rule's outcome lives on one line of `judge.rs`; flipping that line
   must red the test that cites the rule.
 - A test whose doc line says it records current behaviour is listed in

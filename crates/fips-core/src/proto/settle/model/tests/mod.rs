@@ -1,7 +1,7 @@
 //! Table tests for the reference model: one per FRC-1201 Section 5.7 rule,
 //! one per Section 5.5 gate edge, the Section 5.6 tie-break, own-dial rule
 //! and close clause, and one per local rule value. Each test cites the FRC
-//! line it reads (`frc-1201:<line>`, at fips-frcs `7c41380`).
+//! section and rule it reads.
 
 mod classify;
 mod close;

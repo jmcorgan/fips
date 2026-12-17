@@ -20,8 +20,8 @@ does a local rule below decide it.
   handshake is named by its msg1's ephemeral (`Hs`), which both ends know;
   a msg1's exact bytes are named separately (`Bytes`).
 - `judge.rs`: `Judge`, one node's view of one peer, and `Step`, what one
-  event did. Each FRC rule's outcome is one line with the rule and its FRC
-  line beside it.
+  event did. Each FRC rule's outcome is one line with the rule's number
+  beside it.
 - `tests/`: table tests, one per FRC rule and local rule value. See its
   README.
 

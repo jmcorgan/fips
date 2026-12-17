@@ -34,13 +34,13 @@ fn crossing(me: Node, peer: Node, binding: Binding) -> (Judge, Step) {
 
 #[test]
 fn the_tie_break_moves_the_smaller_node_onto_its_own_dial() {
-    // frc-1201:1048-1058.
+    // FRC-1201 Section 5.6, the tie-break.
     let (j, s) = crossing(SMALL, LARGE, Binding::Connectionless);
     assert_eq!(s.change, Some(Transition::Move));
     assert_eq!(j.settled(), Some((Hs(1), LinkId(1), at(LARGE_AT))));
     let p = j.peering.as_ref().expect("held");
     // The moved node holds the link as one it dialed, keeps its setup msg1,
-    // and keeps the link's age (:1058-1063).
+    // and keeps the link's age (Section 5.6).
     assert!(p.dialed);
     assert_eq!(p.setup, at(LARGE_AT));
     assert_eq!(p.msg1, Some(Bytes(200)));
@@ -49,7 +49,7 @@ fn the_tie_break_moves_the_smaller_node_onto_its_own_dial() {
 
 #[test]
 fn the_tie_break_keeps_the_larger_nodes_inbound_handshake() {
-    // frc-1201:1051-1057.
+    // FRC-1201 Section 5.6, the tie-break.
     let (j, s) = crossing(LARGE, SMALL, Binding::Connectionless);
     assert_eq!(s.change, Some(Transition::Keep));
     assert_eq!(j.settled(), Some((Hs(1), LinkId(2), at(SMALL_SRC))));
@@ -57,7 +57,7 @@ fn the_tie_break_keeps_the_larger_nodes_inbound_handshake() {
 
 #[test]
 fn both_ends_of_a_crossing_settle_on_the_handshake_the_smaller_node_dialed() {
-    // frc-1201:1057-1058: the outcomes are complements, whichever node
+    // FRC-1201 Section 5.6: the outcomes are complements, whichever node
     // address is the smaller.
     for (a, b) in [(Node(1), Node(2)), (Node(9), Node(3))] {
         let (ja, _) = crossing(a, b, Binding::Connectionless);
@@ -71,7 +71,7 @@ fn both_ends_of_a_crossing_settle_on_the_handshake_the_smaller_node_dialed() {
 
 #[test]
 fn a_held_link_this_node_dialed_moves_onto_its_later_dial_whatever_the_ordering() {
-    // frc-1201:1070-1075, for the larger node, which the tie-break alone
+    // FRC-1201 Section 5.6, for the larger node, which the tie-break alone
     // would keep where it is.
     let mut j = judge(LARGE, SMALL);
     let s = last(
@@ -90,7 +90,7 @@ fn a_held_link_this_node_dialed_moves_onto_its_later_dial_whatever_the_ordering(
 
 #[test]
 fn a_msg2_with_a_changed_epoch_is_not_a_cross_connection() {
-    // frc-1201:1067-1068 and :979-984.
+    // FRC-1201 Sections 5.6 and 5.5.
     let mut j = judge(LARGE, SMALL);
     let s = last(
         &mut j,
@@ -107,7 +107,7 @@ fn a_msg2_with_a_changed_epoch_is_not_a_cross_connection() {
 #[test]
 fn a_msg1_that_arrives_on_the_link_after_the_peer_is_held_is_a_replacement_the_heard_floor_refuses()
 {
-    // frc-1201:1085-1092: the first handshake to complete is kept.
+    // FRC-1201 Section 5.6: the first handshake to complete is kept.
     let mut j = judge(LARGE, SMALL);
     let s = last(
         &mut j,
@@ -124,10 +124,10 @@ fn a_msg1_that_arrives_on_the_link_after_the_peer_is_held_is_a_replacement_the_h
 
 #[test]
 fn a_msg1_that_arrives_off_the_link_after_the_peer_is_held_is_a_redial_its_first_frame_settles() {
-    // `LocalRule::DeferredRedial`, where frc-1201:1085-1092 keeps the first
-    // handshake to complete: the crossing msg1 from another address is
-    // answered beside the held link, which its dialer's first frame under
-    // it replaces, so both ends end on the handshake the dialer uses.
+    // `LocalRule::DeferredRedial`, where FRC-1201 Section 5.6 keeps the
+    // first handshake to complete: the crossing msg1 from another address
+    // is answered beside the held link, which its dialer's first frame
+    // under it replaces, so both ends end on the handshake the dialer uses.
     let mut j = judge(LARGE, SMALL);
     let s = last(
         &mut j,
@@ -221,7 +221,8 @@ fn a_stored_msg2_sent_after_the_peer_is_held_elsewhere_installs_nothing() {
 
 #[test]
 fn a_stored_msg2_sent_with_no_peer_held_installs_the_peer() {
-    // frc-1201:1199: install once a send of the stored msg2 succeeds.
+    // FRC-1201 Section 5.8: install once a send of the stored msg2
+    // succeeds.
     let mut j = judge(SMALL, LARGE);
     let s = last(
         &mut j,

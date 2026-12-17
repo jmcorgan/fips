@@ -22,7 +22,7 @@ fn unheard() -> Judge {
 
 #[test]
 fn the_unheard_floor_refuses_a_replacement_until_the_peering_is_one_second_old() {
-    // frc-1201:995-997.
+    // FRC-1201 Section 5.5, the first floor.
     let mut j = unheard();
     let early = last(&mut j, &[wait(999), replacement(11)]);
     assert_eq!(early.refused, Some(Gate::Unheard));
@@ -35,7 +35,8 @@ fn the_unheard_floor_refuses_a_replacement_until_the_peering_is_one_second_old()
 
 #[test]
 fn the_heard_floor_refuses_a_replacement_within_fifteen_seconds_of_the_last_frame() {
-    // frc-1201:998-1001: counted from the last authenticated frame.
+    // FRC-1201 Section 5.5, the second floor: counted from the last
+    // authenticated frame.
     let mut j = unheard();
     j.run(&[wait(5_000), frame(10, at(9))]);
     let early = last(&mut j, &[wait(14_999), replacement(11)]);
@@ -47,8 +48,8 @@ fn the_heard_floor_refuses_a_replacement_within_fifteen_seconds_of_the_last_fram
 
 #[test]
 fn the_heard_floor_counts_from_installation_when_no_frame_has_arrived() {
-    // frc-1201:1000-1001: a peering this node set up by its own handshake
-    // is heard from at once, with no frame yet.
+    // FRC-1201 Section 5.5, the second floor: a peering this node set up by
+    // its own handshake is heard from at once, with no frame yet.
     let mut j = judge(SMALL, LARGE);
     j.run(&[
         dial(1, 1, at(9), Binding::Connectionless),
@@ -63,8 +64,9 @@ fn the_heard_floor_counts_from_installation_when_no_frame_has_arrived() {
 
 #[test]
 fn heard_from_starts_at_the_first_frame_for_a_peering_installed_from_a_msg1() {
-    // frc-1201:986-988: unheard until a frame authenticates, so only the
-    // one-second floor holds before it; heard from at the frame.
+    // FRC-1201 Section 5.5, "Heard from": unheard until a frame
+    // authenticates, so only the one-second floor holds before it; heard
+    // from at the frame.
     let mut j = unheard();
     let before = last(&mut j, &[wait(1_500), replacement(11)]);
     assert_eq!(before.refused, None);
@@ -78,7 +80,7 @@ fn heard_from_starts_at_the_first_frame_for_a_peering_installed_from_a_msg1() {
 
 #[test]
 fn the_dampener_refuses_until_fifteen_seconds_after_the_last_accepted_restart() {
-    // frc-1201:1002-1005: the ceiling counts from both the peering's last
+    // FRC-1201 Section 5.5: the ceiling counts from both the peering's last
     // frame and the last accepted restart or replacement. A restart is
     // accepted when the first frame under its leg replaces the peering,
     // which stamps the dampener; its msg1 alone stamps nothing.
@@ -124,7 +126,7 @@ fn the_dampener_refuses_until_fifteen_seconds_after_the_last_accepted_restart() 
 
 #[test]
 fn between_the_floors_and_the_ceiling_the_model_refuses_only_while_dampened() {
-    // frc-1201:1021-1022 leaves it to the node: an unheard peering two
+    // FRC-1201 Section 5.5 leaves it to the node: an unheard peering two
     // seconds old, never dampened, is replaced.
     let mut j = unheard();
     let s = last(&mut j, &[wait(2_000), replacement(11)]);
@@ -147,8 +149,8 @@ fn a_replacement_at_a_msg1_stamps_the_dampener_only_if_the_old_peering_was_heard
 
 #[test]
 fn a_restart_found_at_this_nodes_own_msg2_does_not_stamp_the_dampener() {
-    // The model's stamping rule, with frc-1201:979-984: a changed epoch in
-    // an initial msg2 tears down and installs, without the tie-break.
+    // The model's stamping rule, with FRC-1201 Section 5.5: a changed epoch
+    // in an initial msg2 tears down and installs, without the tie-break.
     let mut j = judge(SMALL, LARGE);
     let s = last(
         &mut j,
@@ -168,8 +170,8 @@ fn a_restart_found_at_this_nodes_own_msg2_does_not_stamp_the_dampener() {
 
 #[test]
 fn a_restart_revealed_in_a_rekey_msg2_keeps_the_link_and_does_not_stamp_the_dampener() {
-    // The model's stamping rule, with frc-1201:967-978: the link is kept,
-    // the report waits for the cutover, and the link's age restarts.
+    // The model's stamping rule, with FRC-1201 Section 5.5: the link is
+    // kept, the report waits for the cutover, and the link's age restarts.
     let mut j = responder(SMALL, LARGE);
     let pending = last(
         &mut j,
