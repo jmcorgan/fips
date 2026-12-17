@@ -267,3 +267,73 @@ fn a_frame_under_a_pending_session_whose_msg2_revealed_a_restart_cuts_over_and_r
     );
     assert_eq!(j.step(Event::RekeyCutover).change, None);
 }
+
+#[test]
+fn frames_under_the_previous_session_keep_the_peering_heard_within_the_second_floor() {
+    // FRC-1201 Section 5.5's second floor counts from a frame under a
+    // session of the peering, and Section 6.4 counts a frame under the
+    // previous session for liveness while the drain holds it (Section
+    // 7.5): after this node's own cutover the peer keeps sending under the
+    // previous session, so a restart msg1 5 s after its last frame is
+    // refused.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(31_000),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+        Event::RekeyCutover,
+    ]);
+    for _ in 0..3 {
+        let f = last(&mut j, &[wait(5_000), frame(10, at(9))]);
+        assert_eq!(f.change, None, "no cutover, no move");
+    }
+    assert_eq!(j.settled(), Some((Hs(20), LinkId(1), at(9))));
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), Some(Hs(10)));
+    let s = last(
+        &mut j,
+        &[
+            wait(5_000),
+            msg1(40, 400, E2, 3, at(8), Binding::Connectionless),
+        ],
+    );
+    assert_eq!(s.refused, Some(Gate::Heard));
+}
+
+#[test]
+fn a_rekey_cutover_that_reveals_a_restart_discards_the_previous_session() {
+    // FRC-1201 Section 7.5: a node may discard the previous session at the
+    // cutover of a rekey whose msg2 revealed a restart, since the restarted
+    // peer holds no session it could send under. The model does, as the
+    // node does, so a late frame under the old run's session is not heard
+    // and does not move the peer.
+    let mut j = responder(SMALL, LARGE);
+    let cut = last(
+        &mut j,
+        &[
+            wait(31_000),
+            Event::RekeyStart { hs: Hs(20) },
+            Event::RekeyMsg2 {
+                hs: Hs(20),
+                epoch: E2,
+            },
+            Event::RekeyCutover,
+        ],
+    );
+    assert_eq!(cut.change, Some(Transition::Restarted));
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), None);
+    let late = j.step(frame(10, at(7)));
+    assert_eq!(
+        late,
+        Step::default(),
+        "a frame of the old run changes nothing"
+    );
+    assert_eq!(j.settled(), Some((Hs(20), LinkId(1), at(9))));
+    assert_eq!(
+        j.peering.as_ref().and_then(|p| p.last),
+        Some(0),
+        "not heard"
+    );
+}

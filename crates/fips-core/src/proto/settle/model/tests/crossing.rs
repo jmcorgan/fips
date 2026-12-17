@@ -338,3 +338,51 @@ fn a_restart_candidate_at_another_epoch_or_unsent_takes_no_part_at_the_msg2() {
         );
     }
 }
+
+/// The smaller node holds the larger from its msg1 at `at(12)` and hears
+/// it; 31 s on, past the rekey floors, `then` runs, and the smaller node's
+/// own dial to `at(2)` completes: the tie-break moves it there.
+fn moved_after(then: &[Event]) -> (Judge, Step) {
+    let mut j = judge(SMALL, LARGE);
+    j.run(&[
+        msg1(10, 100, E1, 1, at(12), Binding::Connectionless),
+        frame(10, at(12)),
+        wait(31_000),
+    ]);
+    j.run(then);
+    j.step(dial(1, 2, at(2), Binding::Connectionless));
+    let s = j.step(msg2(1, E1, at(2)));
+    (j, s)
+}
+
+#[test]
+fn a_move_discards_the_pending_session_the_peers_rekey_armed_on_the_left_link() {
+    // FRC-1201 Section 5.6: the node that moves discards the inbound
+    // session with any pending session it holds for that link (Section
+    // 7.2), so a frame under that pending session changes nothing.
+    let (mut j, s) = moved_after(&[msg1(11, 110, E1, 1, at(12), Binding::Connectionless)]);
+    assert_eq!(s.change, Some(Transition::Move));
+    assert_eq!(s.rule, None, "an FRC rule");
+    assert_eq!(j.peering.as_ref().and_then(|p| p.pending), None);
+    let f = j.step(frame(11, at(12)));
+    assert_eq!(f.change, None);
+    assert_eq!(j.settled(), Some((Hs(1), LinkId(2), at(2))));
+}
+
+#[test]
+fn a_move_drops_this_nodes_own_rekey_attempt_so_its_msg2_later_cuts_nothing_over() {
+    // FRC-1201 Section 7.2: an attempt that still awaits its msg2 is
+    // discarded with the session it was made on, as when the node moves
+    // the peer in a cross-connection (Section 5.6).
+    let (mut j, s) = moved_after(&[Event::RekeyStart { hs: Hs(20) }]);
+    assert_eq!(s.change, Some(Transition::Move));
+    assert_eq!(s.rule, None, "an FRC rule");
+    assert_eq!(j.rekey, None);
+    let late = j.step(Event::RekeyMsg2 {
+        hs: Hs(20),
+        epoch: E1,
+    });
+    assert_eq!(late, Step::default());
+    assert_eq!(j.step(Event::RekeyCutover).change, None);
+    assert_eq!(j.settled(), Some((Hs(1), LinkId(2), at(2))));
+}

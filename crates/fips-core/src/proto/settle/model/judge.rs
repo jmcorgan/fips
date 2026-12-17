@@ -328,6 +328,11 @@ pub struct Peering {
     pub last: Option<Ms>,
     /// The pending session, if any.
     pub pending: Option<Pending>,
+    /// The previous session a cutover demoted, held for the drain
+    /// (FRC-1201 Section 7.5): until the next cutover, a move, an adoption
+    /// or the peering's end. The cutover of a rekey whose msg2 revealed a
+    /// restart holds none (Section 7.5 allows its discard there).
+    pub previous: Option<Hs>,
     /// The session kept under [`LocalRule::LateSecondDial`].
     pub fallback: Option<Fallback>,
     /// The msg1 record, by ephemeral ([`LocalRule::RecordScope`]).
@@ -531,6 +536,9 @@ impl Judge {
                 Step::default()
             }
             Event::Lost => {
+                // Section 6.4: removing the peer discards its handshake
+                // state, this node's own rekey of it included.
+                self.rekey = None;
                 let change = self.peering.take().map(|_| Transition::Remove);
                 Step {
                     change,
@@ -839,6 +847,11 @@ impl Judge {
         if held == Some(true) {
             self.stamp = Some(self.now);
         }
+        // A restart candidate's install tears the stale peer down with its
+        // handshake state (Section 5.5); a redial candidate's discards this
+        // node's own rekey attempt with the session it was made on (Section
+        // 7.2).
+        self.rekey = None;
         let mut p = self.answered(leg);
         p.heard = true;
         p.last = Some(self.now);
@@ -871,10 +884,14 @@ impl Judge {
             .expect("an adoption keeps a held peer");
         p.hs = leg.hs;
         p.epoch = leg.epoch;
-        p.pending = None;
+        p.pending = None; // Sections 7.2 and 7.5, as at a move (Section 5.7)
+        p.previous = None;
         p.heard = true;
         p.last = Some(now);
         self.stamp = Some(now);
+        // Section 7.2: this node's own rekey attempt still awaiting its
+        // msg2 is discarded with the session it was made on, as at a move.
+        self.rekey = None;
         let mut step = change(Transition::Move);
         step.closes = self.close(leg.link, leg.from, leg.binding);
         step
@@ -887,6 +904,7 @@ impl Judge {
     /// ([`LocalRule::RedialLoop`]).
     fn bar(&mut self, leg: Leg) -> Step {
         let p = self.peering.take().expect("a bar removes a held peer");
+        self.rekey = None; // removed with the peer (Section 6.4)
         let mut closes = self.close(p.link, p.setup, p.binding);
         closes.extend(self.close(leg.link, leg.from, leg.binding));
         for a in core::mem::take(&mut self.attempts) {
@@ -944,6 +962,7 @@ impl Judge {
             self.stamp = Some(self.now); // stamped: the old peering was heard
         }
         self.peering = None;
+        self.rekey = None; // rule 3.3: torn down "as on a restart" (Section 5.5)
         let mut step = self.install(class, leg, sent);
         step.rule = Some(LocalRule::DampenerStamp);
         if step.change == Some(Transition::Promote) {
@@ -987,6 +1006,7 @@ impl Judge {
             heard: false,
             last: None,
             pending: None,
+            previous: None,
             fallback: None,
             record: alloc::vec![leg.hs],
         }
@@ -1062,6 +1082,7 @@ impl Judge {
                 if heard {
                     self.stamp = Some(self.now);
                 }
+                self.rekey = None; // installed as Section 5.5 states, at the msg2
                 let mut step = change(Transition::Replace);
                 step.closes = self.close(dialed.link, dialed.setup, dialed.binding);
                 self.peering = Some(self.answered(r.leg));
@@ -1071,8 +1092,10 @@ impl Judge {
             if let Some(r) = self.redial.as_mut().filter(|_| crossing.is_some()) {
                 r.yields = true;
             }
-            // A restart at this node's own msg2: no tie-break
-            // (Section 5.5), and no dampener stamp.
+            // A restart at this node's own msg2: no tie-break, the stale
+            // peer torn down "as on a restart" (Section 5.5), and no
+            // dampener stamp.
+            self.rekey = None;
             self.peering = Some(dialed);
             let mut step = change(Transition::Replace);
             step.rule = Some(LocalRule::DampenerStamp);
@@ -1096,6 +1119,7 @@ impl Judge {
                 current: p.current,
             });
             moveto(p, a, from);
+            self.rekey = None; // Section 7.2, as at any move; the fallback keeps none
             let mut step = change(Transition::Move);
             step.rule = Some(LocalRule::LateSecondDial);
             return step;
@@ -1105,6 +1129,7 @@ impl Judge {
             // outbound handshake and tears down the inbound link.
             let (link, setup, binding) = (p.link, p.setup, p.binding);
             moveto(p, a, from);
+            self.rekey = None; // Section 7.2: discarded with the session moved off
             let mut step = change(Transition::Move);
             step.closes = self.close(link, setup, binding);
             return step;
@@ -1132,6 +1157,7 @@ impl Judge {
             heard: true,
             last: None,
             pending: None,
+            previous: None,
             fallback: None,
             record: Vec::new(),
         }
@@ -1195,6 +1221,7 @@ impl Judge {
                 step.closes = self.close(f.link, f.setup, f.binding);
             }
         } else if p.pending.is_some_and(|pd| !pd.initiator && pd.hs == hs) {
+            p.previous = Some(p.hs);
             p.hs = hs;
             p.sessionborn = now;
             p.pending = None;
@@ -1204,6 +1231,10 @@ impl Judge {
             // cuts it over before the check would (Section 5.5 for one
             // whose msg2 revealed a restart).
             step = cut(p, pd, now);
+        } else if p.previous == Some(hs) {
+            // Sections 6.4 and 7.5: a frame under the previous session
+            // counts for liveness and moves the address, and neither cuts
+            // over nor ends the drain.
         } else {
             return step;
         }
@@ -1316,15 +1347,19 @@ impl Judge {
 /// 7.4).
 fn cut(p: &mut Peering, pd: Pending, now: Ms) -> Step {
     p.pending = None;
+    p.previous = Some(p.hs); // Section 7.5: the drain starts
     p.hs = pd.hs;
     p.sessionborn = now;
     let Some(epoch) = pd.restarted else {
         return change(Transition::RekeyCutover);
     };
     // Section 5.5: record the new epoch, keep the link, restart its age,
-    // report at the cutover; no dampener stamp.
+    // report at the cutover; no dampener stamp. Section 7.5 lets the node
+    // discard the previous session here, as the node does: the restarted
+    // peer holds no session it could send under.
     p.epoch = epoch;
     p.linkborn = now;
+    p.previous = None;
     let mut step = change(Transition::Restarted);
     step.rule = Some(LocalRule::DampenerStamp);
     step
@@ -1362,8 +1397,13 @@ fn gated(p: &Peering, stamp: Option<Ms>, now: Ms, params: &Params) -> Option<Gat
 
 /// Moves a peering onto this node's completed outbound handshake: the
 /// session, its link and the msg2's source; the session's start, the
-/// link's age and the setup msg1 are kept (FRC-1201 Section 5.6).
+/// link's age and the setup msg1 are kept, and the left link's pending and
+/// previous sessions are discarded (FRC-1201 Section 5.6, "discard the
+/// inbound session with any pending session and previous session it holds
+/// for that link", with Sections 7.2 and 7.5).
 fn moveto(p: &mut Peering, a: Attempt, from: Addr) {
+    p.pending = None;
+    p.previous = None;
     p.hs = a.hs;
     p.link = a.link;
     p.binding = a.binding;

@@ -152,14 +152,6 @@ pub enum Named {
     /// The rekey side named a silent msg1 a copy or recorded, since it
     /// recorded the ephemeral when it refused it.
     RecordedRefusal,
-    /// This node's own rekey ended with the peering it rekeyed, at its
-    /// removal or replacement, where the model keeps it for the next.
-    RekeyWithPeering,
-    /// A frame under the session a rekey cut over from, still held for its
-    /// drain, counted as heard, as the node touches the peer at a frame of
-    /// either slot (`src/node/dataplane/encrypted.rs:263-280` at
-    /// `2ba790b2`); the model ignores it.
-    HeardByPrevious,
     /// A msg1 from a pair the bundle holds proven, which the core and the
     /// node take as on the link and the model, having no paths, reads as
     /// off it.
@@ -237,28 +229,6 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     let gap = at - j.now;
                     j.step(Event::Advance(gap));
                 }
-                let previous = match ev {
-                    Event::Frame { hs, .. } => j.peering.as_ref().is_some_and(|p| {
-                        p.hs != hs
-                            && p.pending.is_none_or(|pd| pd.hs != hs)
-                            && p.fallback.is_none_or(|f| f.hs != hs)
-                    }),
-                    Event::Advance(_)
-                    | Event::Dial { .. }
-                    | Event::Msg1 { .. }
-                    | Event::Msg2Sent { .. }
-                    | Event::Msg2 { .. }
-                    | Event::Timeout { .. }
-                    | Event::Switch { .. }
-                    | Event::Follow { .. }
-                    | Event::RekeyStart { .. }
-                    | Event::RekeyMsg2 { .. }
-                    | Event::RekeyCutover
-                    | Event::Close { .. }
-                    | Event::Lost
-                    | Event::Session { .. }
-                    | Event::Restart => false,
-                };
                 let before = j.clone();
                 let mut s = j.step(ev);
                 if *pruned {
@@ -305,26 +275,6 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     j.closed.retain(|a| *a != cur);
                     s = j.step(ev);
                     found.named.push((peer, Named::Reopened));
-                }
-                if previous
-                    && !fault!(PreviousUnheard)
-                    && let Some(p) = j.peering.as_mut()
-                {
-                    // Only a frame the node could open reaches the log, so
-                    // this is the drained session.
-                    p.heard = true;
-                    p.last = Some(j.now);
-                    found.named.push((peer, Named::HeardByPrevious));
-                }
-                if matches!(s.change, Some(Transition::Remove | Transition::Replace))
-                    && rec.change == s.change
-                    && j.rekey.is_some()
-                    && !fault!(RekeyOutlivesPeer)
-                {
-                    // The rekey machine is the peering's and is dropped
-                    // with it; the model's own rekey is the judge's.
-                    j.rekey = None;
-                    found.named.push((peer, Named::RekeyWithPeering));
                 }
                 if matches!(ev, Event::Msg1 { .. })
                     && matches!(rec.class, Some(Class::Copy | Class::Recorded))
@@ -580,44 +530,64 @@ mod checks {
 
     #[test]
     fn a_frame_under_the_drained_session_counts_as_heard_at_the_next_gate() {
-        // Node 2 is held, unheard, from its msg1; its frame under a session
-        // the model holds nothing of, the one a rekey cut over from, then
-        // arrives; and half a second later its fresh msg1 on the link is
-        // refused by the heard floor, as the node refuses it. Read as
-        // unheard, the model would let the replacement through.
+        // Node 2 is held from its msg1 and heard; node 1's own rekey cuts
+        // over at 31 s; node 2's frame under the previous session, still
+        // held for the drain, arrives at 45 s; and at 50 s its restart msg1
+        // is refused by the heard floor, as the node refuses it. The model
+        // counts the frame as heard (FRC-1201 Sections 5.5, 6.4 and 7.5),
+        // so the two agree with no named difference.
         let peer = Node(2);
-        let msg1 = |hs: u32, from: Addr| Event::Msg1 {
+        let msg1 = |hs: u32, epoch: u32| Event::Msg1 {
             hs: Hs(hs),
             bytes: Bytes(hs),
-            epoch: Epoch(1),
+            epoch: Epoch(epoch),
             link: LinkId(hs),
-            from,
+            from: at(1),
             binding: Binding::Connectionless,
             sent: true,
+        };
+        let ev = |at: Ms, ev: Event| Entry::Ev {
+            at,
+            peer,
+            ev,
+            rec: Rec::default(),
         };
         let log = [
             Entry::Ev {
                 at: 0,
                 peer,
-                ev: msg1(1, at(1)),
+                ev: msg1(1, 1),
                 rec: Rec {
                     class: Some(Class::NotHeld),
                     change: Some(Transition::Promote),
                     ..Rec::default()
                 },
             },
+            ev(1_000, Event::frame(Hs(1), at(1))),
+            ev(31_000, Event::RekeyStart { hs: Hs(5) }),
+            ev(
+                31_000,
+                Event::RekeyMsg2 {
+                    hs: Hs(5),
+                    epoch: Epoch(1),
+                },
+            ),
             Entry::Ev {
-                at: 2_000,
+                at: 31_000,
                 peer,
-                ev: Event::frame(Hs(9), at(1)),
-                rec: Rec::default(),
-            },
-            Entry::Ev {
-                at: 2_500,
-                peer,
-                ev: msg1(3, at(1)),
+                ev: Event::RekeyCutover,
                 rec: Rec {
-                    class: Some(Class::Replacement),
+                    change: Some(Transition::RekeyCutover),
+                    ..Rec::default()
+                },
+            },
+            ev(45_000, Event::frame(Hs(1), at(1))),
+            Entry::Ev {
+                at: 50_000,
+                peer,
+                ev: msg1(3, 2),
+                rec: Rec {
+                    class: Some(Class::Restart),
                     refused: Some(Refusal::Gate(Gate::Heard)),
                     ..Rec::default()
                 },
@@ -625,14 +595,8 @@ mod checks {
         ];
         let found = compare(Node(1), &log);
         assert!(
-            found.diffs.is_empty(),
-            "the refusal is the model's once the frame counts: {:?}",
-            found.diffs
-        );
-        assert!(
-            found.named.contains(&(peer, Named::HeardByPrevious)),
-            "and the difference is named: {:?}",
-            found.named
+            found.diffs.is_empty() && found.named.is_empty(),
+            "the refusal is the model's: {found:?}"
         );
     }
 

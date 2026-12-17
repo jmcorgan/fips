@@ -364,3 +364,22 @@ fn a_frame_under_this_nodes_own_pending_session_cuts_it_over_before_the_check() 
         "the check finds nothing left to cut over"
     );
 }
+
+#[test]
+fn this_nodes_own_rekey_ends_with_the_peer_it_rekeyed() {
+    // FRC-1201 Section 6.4: removing the peer discards its handshake state,
+    // so the msg2 of a rekey begun before the loss completes nothing at a
+    // peer installed afresh after it.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(31_000), Event::RekeyStart { hs: Hs(20) }, Event::Lost]);
+    assert_eq!(j.rekey, None);
+    let s = j.step(msg1(30, 300, E1, 2, at(8), Binding::Connectionless));
+    assert_eq!(s.change, Some(Transition::Promote));
+    let late = j.step(Event::RekeyMsg2 {
+        hs: Hs(20),
+        epoch: E1,
+    });
+    assert_eq!(late, Step::default());
+    assert_eq!(j.step(Event::RekeyCutover).change, None);
+    assert_eq!(j.settled(), Some((Hs(30), LinkId(2), at(8))));
+}

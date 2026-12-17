@@ -632,6 +632,148 @@ fn histories() -> Vec<History> {
             SMALL,
             restart_crossing(false, E2),
         ),
+        // model/tests/crossing.rs, what a move discards
+        (
+            "a move after the peer's rekey armed a pending, then a frame under it",
+            SMALL,
+            LARGE,
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(12), CL),
+                frame(10, at(12)),
+                wait(STARTABLE),
+                msg1(11, 110, E1, 1, at(12), CL),
+                dial(1, 2, at(2), CL),
+                msg2(1, E1, at(2)),
+                frame(11, at(12)),
+            ],
+        ),
+        (
+            "a move during an own rekey, then its msg2",
+            SMALL,
+            LARGE,
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(12), CL),
+                frame(10, at(12)),
+                wait(STARTABLE),
+                Event::RekeyStart { hs: Hs(20) },
+                dial(1, 2, at(2), CL),
+                msg2(1, E1, at(2)),
+                Event::RekeyMsg2 {
+                    hs: Hs(20),
+                    epoch: E1
+                },
+                Event::RekeyCutover,
+            ],
+        ),
+        // model/tests/classify.rs and redial.rs, an own rekey ended with
+        // its peering
+        (
+            "an own rekey, the peer lost, a new peer, then the rekey's msg2",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::Lost,
+                    msg1(30, 300, E1, 2, at(8), CL),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                ],
+            ),
+        ),
+        (
+            "an own rekey, a redial installed, then the rekey's msg2",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    msg1(11, 110, E1, 11, at(8), CL),
+                    frame(11, at(8)),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                ],
+            ),
+        ),
+        // model/tests/gates.rs and roam.rs, frames under the previous
+        // session
+        (
+            "frames under the previous session, then a restart",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    wait(5_000),
+                    frame(10, at(9)),
+                    wait(5_000),
+                    frame(10, at(9)),
+                    wait(5_000),
+                    frame(10, at(9)),
+                    wait(5_000),
+                    msg1(40, 400, E2, 3, at(8), CL),
+                ],
+            ),
+        ),
+        (
+            "a frame under the previous session from a new address",
+            LARGE,
+            SMALL,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    frame(10, at(7)),
+                    wait(AGED),
+                    msg1(12, 120, E1, 1, at(7), CL),
+                ],
+            ),
+        ),
+        // model/tests/gates.rs, the previous session discarded at a cutover
+        // that a restart revealed
+        (
+            "a frame under the previous session after a restart cutover",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E2
+                    },
+                    Event::RekeyCutover,
+                    frame(10, at(7)),
+                    wait(AGED),
+                    msg1(12, 120, E2, 1, at(7), CL),
+                ],
+            ),
+        ),
         // Beyond the model's tests: a move's new address, and a msg1 from
         // the address a frame roamed to.
         (

@@ -1695,14 +1695,6 @@ pub const ROWS: &[Row] = &[
             "a_msg1_from_the_address_of_a_sent_answer_is_read_unless_it_is_the_msg1_answered",
         )],
     ),
-    (Fault::RekeyOutlivesPeer, &[SIM_REACHED, SIM_STREAM]),
-    (
-        Fault::PreviousUnheard,
-        &[(
-            SHADOW,
-            "a_frame_under_the_drained_session_counts_as_heard_at_the_next_gate",
-        )],
-    ),
     (Fault::ReachablePeeks, &[SIM_REACHED]),
     (
         Fault::NoShrink,
@@ -2036,8 +2028,16 @@ const RESTART_CROSSING_HAND: &str = "a guard of one term of `restart_crossing`, 
 /// characterisation.
 const OLD_LIFE_HAND: &str = "the model's rule 2 holding a restart as a leg, which no switch reaches in the model; its break, rule 2 replacing the peering at the msg1 again, is a scratch edit run by hand and logged with the commit";
 
+/// Why the shadow's agreement on a frame under the drained session is
+/// characterisation.
+const PREVIOUS_HEARD_HAND: &str = "the model's count of a frame under the previous session as heard, which no switch reaches in the model; its break, the previous-session branch of the model's frame handling deleted, is a scratch edit run by hand and logged with the commit";
+
 /// The tests that characterise behaviour no switch breaks, each with why.
 pub const CHARACTERISATION: &[(&str, &str)] = &[
+    (
+        "a_frame_under_the_drained_session_counts_as_heard_at_the_next_gate",
+        PREVIOUS_HEARD_HAND,
+    ),
     (
         "a_restart_leg_answered_inside_the_crossing_window_is_installed_at_its_first_frame",
         RESTART_UNCROSSED_HAND,

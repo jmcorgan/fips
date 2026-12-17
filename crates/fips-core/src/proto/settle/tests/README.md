@@ -127,10 +127,9 @@ can rebuild any state by replaying the path that reached it.
   the named differences and their resyncs (the late second dial's
   fallback, the replay memory, the silent-session back-off, an ephemeral
   the rekey machine recorded when it refused it (switch
-  `RecordedCompared`), an own rekey ended with its peering, a frame
-  under a drained session counted as heard, and a msg1 from a pair the
-  party's bundle holds proven, which the model reads as off the link and
-  is compared as arriving at the setup pair (`ProvenCompared`)).
+  `RecordedCompared`), and a msg1 from a pair the party's bundle holds
+  proven, which the model reads as off the link and is compared as
+  arriving at the setup pair (`ProvenCompared`)).
   `resync_close` gives the close a node with no fallback makes at a late
   second dial's move. Its tests show the late dial's close and the
   proven-path comparison on planted logs.
@@ -354,12 +353,6 @@ can rebuild any state by replaying the path that reached it.
 - A node running the dialer's late-dial rule opens its log with
   `Entry::Fallback`, and its comparison keeps the model's fallback at a
   late second dial instead of clearing it.
-- The comparison resyncs two more differences between the rekey
-  machine and the model, each named: an own rekey ends with the peering it
-  rekeyed, which the model keeps across a removal or replacement
-  (`RekeyOutlivesPeer`); and a frame under the session a rekey cut over
-  from, still held for its drain, counts as heard, as the node touches
-  the peer at a frame of either slot (`PreviousUnheard`).
 - The shape that names a peer's own rekey msg1 asks the sender's view for
   its rekeys: the model and the model of `master` name the rekey in
   flight, a joint node every rekey sent in its life, since a replacement

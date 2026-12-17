@@ -207,3 +207,78 @@ fn a_redial_within_the_dampener_of_an_adoption_is_refused() {
     assert_eq!(held.class, Some(Class::Redial));
     assert_eq!(held.refused, Some(Gate::Dampened));
 }
+
+#[test]
+fn an_adoption_drops_this_nodes_own_rekey_attempt_so_its_msg2_later_cuts_nothing_over() {
+    // FRC-1201 Section 5.7, "A redial proven at the held link": Sections
+    // 7.2 and 7.5 treat the adoption as a move of the peer, which discards
+    // its pending session, and Section 7.2 discards the attempt still
+    // awaiting its msg2 with the session it was made on.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(31_000),
+        Event::RekeyStart { hs: Hs(20) },
+        redial_second(11),
+    ]);
+    let s = j.step(frame(11, at(9)));
+    assert_eq!(s.change, Some(Transition::Move));
+    assert_eq!(s.rule, None, "an FRC rule");
+    assert_eq!(j.rekey, None);
+    let late = j.step(Event::RekeyMsg2 {
+        hs: Hs(20),
+        epoch: E1,
+    });
+    assert_eq!(late, Step::default());
+    assert_eq!(j.step(Event::RekeyCutover).change, None);
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_redial_candidates_install_drops_this_nodes_own_rekey_attempt() {
+    // FRC-1201 Section 7.2: the candidate is installed in place of the
+    // held peering (Section 5.7), and the attempt made on the held session,
+    // still awaiting its msg2, is discarded with it.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(31_000), Event::RekeyStart { hs: Hs(20) }, redial(11)]);
+    let s = j.step(frame(11, at(8)));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(s.rule, None, "an FRC rule");
+    assert_eq!(j.rekey, None);
+    let late = j.step(Event::RekeyMsg2 {
+        hs: Hs(20),
+        epoch: E1,
+    });
+    assert_eq!(late, Step::default());
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(8))));
+}
+
+#[test]
+fn an_adoption_discards_the_previous_session_so_a_frame_under_it_is_not_heard() {
+    // FRC-1201 Section 5.7: Sections 7.2 and 7.5 treat an adoption as a
+    // move of the peer, which discards the previous session (Section 5.6),
+    // so a later frame under it no longer counts.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(31_000),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+        Event::RekeyCutover,
+        wait(1_000),
+        redial_second(11),
+    ]);
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), Some(Hs(10)));
+    let s = j.step(frame(11, at(9)));
+    assert_eq!(
+        s.change,
+        Some(Transition::Move),
+        "precondition: the adoption"
+    );
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), None);
+    let before = j.peering.as_ref().and_then(|p| p.last);
+    let f = last(&mut j, &[wait(2_000), frame(10, at(9))]);
+    assert_eq!(f, Step::default());
+    assert_eq!(j.peering.as_ref().and_then(|p| p.last), before);
+}

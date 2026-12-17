@@ -11,17 +11,21 @@ value it asserts.
 - `classify.rs`: Section 5.7, one test per rule, 1 to 4.5, in order, with
   rule 4.2's displacement of a responder pending by a fresh msg1, rule
   4.4 resolved at both ends by Section 7.3, and Section 7.4's cutover of
-  this node's own pending session at the peer's frame.
+  this node's own pending session at the peer's frame, and this node's
+  own rekey ending with the peer it rekeyed (Section 6.4).
 - `gates.rs`: Section 5.5: each gate edge (the unheard floor, the heard
   interval, the dampener's ceiling), the definition of heard from, the
   dampener stamping values, a restart candidate no frame proves, the
-  gates asked at the restart's msg1 alone, and a restart revealed in a
-  rekey msg2 cut over at the peer's frame.
+  gates asked at the restart's msg1 alone, a restart revealed in a
+  rekey msg2 cut over at the peer's frame, frames under the previous
+  session holding the second floor, and the previous session discarded
+  at a cutover that a restart revealed (Section 7.5).
 - `crossing.rs`: Section 5.6: the tie-break in both address orders, the
   own-dial rule, a msg1 after the peer is held, a msg2 with a changed
   epoch, a restart that crosses an own dial at each node and a candidate
-  that takes no part in it, and the late-second-dial, late-stored-msg2
-  and aged-link values.
+  that takes no part in it, what a move discards (the left link's pending
+  session, and this node's own rekey attempt, Section 7.2), and the
+  late-second-dial, late-stored-msg2 and aged-link values.
 - `close.rs`: Section 5.6's close clause and the addresses each live link
   still needs.
 - `redial.rs`: Section 5.7's redial: a fresh msg1 off the link answered
@@ -34,7 +38,10 @@ value it asserts.
   proven at the held link's address, which moves the held link onto its
   session, against one proven at its own address or from a third
   transport, which replaces the peering, with the adopted msg1's resend
-  and a redial within the dampener of the adoption refused.
+  and a redial within the dampener of the adoption refused, and this
+  node's own rekey attempt dropped at an adoption and at a candidate's
+  install (Section 7.2); and the previous session discarded at an
+  adoption.
 - `loops.rs`: `RedialLoop`: three split redial swaps run and the fourth
   proof is refused and the peer barred; a readable frame, unreadable frames
   inside the grace or none at all, swaps more than ten minutes apart and an
@@ -50,7 +57,8 @@ value it asserts.
   bundle's follow of the path the peer is at, and a frame's roam of the
   link's one path, which several paths, another transport or a path
   message leave unmoved and which a node with no bundle makes from any
-  source, and the same move at a frame that cuts a rekey over.
+  source, and the same move at a frame that cuts a rekey over and at one
+  under the previous session.
 
 ## Rules for changing it
 

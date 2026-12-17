@@ -210,3 +210,24 @@ fn a_frame_that_cuts_a_rekey_over_on_a_link_of_several_paths_leaves_the_address(
     assert_eq!(s.change, Some(Transition::RekeyCutover));
     assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
 }
+
+#[test]
+fn a_frame_under_the_previous_session_from_a_new_address_on_the_links_transport_moves_the_peer() {
+    // FRC-1201 Section 6.4: a frame under any of the peer's sessions sets
+    // its address, the previous session's while the drain holds it
+    // (Section 7.5). It neither cuts over nor ends the drain.
+    let mut j = responder(LARGE, SMALL);
+    j.run(&[
+        wait(31_000),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+        Event::RekeyCutover,
+    ]);
+    let f = j.step(frame(10, at(7)));
+    assert_eq!(f.change, Some(Transition::Roam));
+    assert_eq!(j.settled(), Some((Hs(20), LinkId(1), at(7))));
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), Some(Hs(10)));
+}

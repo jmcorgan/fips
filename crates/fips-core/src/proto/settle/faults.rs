@@ -394,12 +394,6 @@ pub(crate) enum Fault {
     /// An answer once sent is drawn by any msg1 from its address, not only
     /// by the msg1 it was written for.
     StoredAnswersAny,
-    /// The comparison keeps this node's own rekey after the peering it
-    /// rekeyed was removed or replaced.
-    RekeyOutlivesPeer,
-    /// The comparison does not count a frame under a drained session as
-    /// heard.
-    PreviousUnheard,
     /// The core's stub shell takes a connection the far end closed as
     /// unreachable before its end-of-stream arrives.
     ReachablePeeks,
@@ -653,8 +647,6 @@ impl Fault {
         Self::PacketStamp,
         Self::StoredByBytes,
         Self::StoredAnswersAny,
-        Self::RekeyOutlivesPeer,
-        Self::PreviousUnheard,
         Self::ReachablePeeks,
         Self::NoShrink,
         Self::RecordedCompared,
