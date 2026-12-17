@@ -2789,6 +2789,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unsoundness advisories; its only user, `faster-hex`, uses it only when
   built without `alloc`, and `nostr` builds it with `alloc`.
 
+- `serde`, `serde_core` and `serde_derive` move to 1.0.230, off 1.0.229,
+  which crates.io has yanked.
+
 ## [0.5.4] - 2026-12-16
 
 ### Added
