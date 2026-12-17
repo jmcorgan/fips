@@ -187,7 +187,11 @@ probes, heartbeats and reports do not count, so on an idle link a failure in
 this node's own direction is still found in about a second; under load it
 takes up to the cap, or three times the latest round trip where that is
 longer. A late answer gives a round-trip sample and nothing else: it does
-not revive a path or end a backoff. The standby interval is fixed; it does not stretch
+not revive a path or end a backoff. A path keeps its last 32 timed-out
+probes for this, and gives up one sent more than 10 seconds before its
+answer, so a path whose round trip is several times the 400 ms floor
+still learns it, while a late answer cannot raise the probe timeout
+above 30 seconds. The standby interval is fixed; it does not stretch
 with a path's round trip. A link whose one path is Live is not probed,
 because the FMP heartbeat already covers it and there is nowhere to move
 to.

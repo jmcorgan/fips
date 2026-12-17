@@ -258,6 +258,15 @@ for as long as the node ran; see
 [the upgrade guide](upgrade-a-node-to-v0.6.md#peers-with-auto_reconnect-false-are-given-up)
 and [Retry / Backoff](../reference/configuration.md#retry--backoff-noderetry).
 
+A peer barred after a redial loop is not dialled, and its own dials are
+refused, until the bar ends, even while it is listed under `retries`.
+The node logs `Redial loop detected` at warn when it bars a peer.
+`fipsctl acl show` lists the barred peers with the time each bar has
+left, and `fipsctl acl unbar <peer>` ends a bar, after which a
+configured peer with `auto_reconnect` on is dialled at once.
+[Rejection reasons](../reference/control-socket.md#rejection-reasons)
+says when a peer is barred and how long a bar lasts.
+
 ## Check both ends hold the same link session
 
 A link carries one session, and both ends must hold the same one. Each

@@ -149,13 +149,15 @@ all** and FIPS connects directly — useful as a baseline comparison.
   was unreachable or returned no suitable provider, so the entrypoint fell
   back to the provider built into it, which may be stale. Pick a current one
   from <https://harbourmaster.nymtech.net/>, set `NYM_SERVICE_PROVIDER`, and
-  remove the `nym-data` volume (`docker compose down -v`): the provider is
-  fixed when the client is first initialized.
+  remove the `nym-data` volume: the provider is fixed when the client is
+  first initialized. `docker compose down -v` removes it, and the relay's
+  `relay-data` volume with it.
 - **Slow or failing mixnet bootstrap** — service providers and gateways
   vary in quality. Delete the client state and retry with another provider:
   `docker compose down -v && NYM_SERVICE_PROVIDER=<other> docker compose up`.
   (The provider is baked into the client state at init; changing it
-  requires wiping the `nym-data` volume.)
+  requires wiping the `nym-data` volume. `down -v` also deletes the
+  relay's `relay-data` volume.)
 - **Peer never becomes active** — confirm the peer's TCP endpoint is
   reachable from the open internet (the network requester dials it from
   the Nym exit side, not from your machine).

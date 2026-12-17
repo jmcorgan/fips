@@ -397,6 +397,20 @@ copy `fips.key` and `fips.pub` only (do not copy `fips.yaml`, which is
 managed by `environment.etc`). Remove `/var/lib/fips` once the node is
 running with its original npub.
 
+## NixOS: systemd-resolved is no longer turned on
+
+With `services.fips.dns.enable`, on by default, the v0.5.x module turned
+systemd-resolved on. The v0.6.0 module does not. It installs a
+systemd-resolved drop-in that routes `.fips` to the responder on
+`[::1]:5354` (a `dns-delegate` drop-in on systemd 258 and later, a
+`resolved.conf.d` drop-in before that), and the drop-in takes effect only
+where systemd-resolved runs. Evaluation warns while
+`services.fips.dns.enable` is on and `services.resolved.enable` is off.
+If the host relied on the module to turn systemd-resolved on, set
+`services.resolved.enable = true`. Otherwise forward the `fips` zone to
+`[::1]:5354` in your own resolver and set
+`services.fips.dns.enable = false`.
+
 ## Upgrade the package
 
 With the checks above made, upgrade with your platform's package

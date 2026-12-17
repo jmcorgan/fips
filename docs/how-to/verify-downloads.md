@@ -149,8 +149,8 @@ from GitHub's generated archive of the tag.
 
 ## What the signatures do not cover
 
-- **crates.io.** The `fips-mesh` crate is published through crates.io's own
-  trusted publishing, not signed with this key.
+- **crates.io.** The `fips-core` and `fips-mesh` crates are published
+  through crates.io's own trusted publishing, not signed with this key.
 - **`fips-git`.** The development AUR package builds from git `master` and
   has no release tarball to sign.
 - **Blossom copies and NIP-94 events** of the OpenWrt packages. Check a
