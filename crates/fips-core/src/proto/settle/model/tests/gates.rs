@@ -192,3 +192,49 @@ fn a_restart_revealed_in_a_rekey_msg2_keeps_the_link_and_does_not_stamp_the_damp
     let p = j.peering.as_ref().expect("the peer is kept");
     assert_eq!((p.link, p.epoch, p.linkborn), (LinkId(1), E2, 30_000));
 }
+
+#[test]
+fn a_restart_candidate_no_frame_proves_changes_nothing_at_its_timeout() {
+    // FRC-1201 Section 5.5: a candidate that no frame proves changes
+    // nothing at the held peering and is discarded, so a msg1 of the peer's
+    // earlier run never ends the peering.
+    let mut j = responder(SMALL, LARGE);
+    let t = last(
+        &mut j,
+        &[
+            wait(20_000),
+            msg1(11, 110, E2, 2, at(8), Binding::Connectionless),
+            wait(10_000),
+            Event::Timeout { hs: Hs(11) },
+        ],
+    );
+    assert_eq!(t.change, None);
+    assert!(j.redial.is_none(), "the candidate is discarded");
+    assert_eq!(j.settled(), Some((Hs(10), LinkId(1), at(9))));
+    assert_eq!(j.peering.as_ref().map(|p| p.epoch), Some(E1));
+    assert_eq!(j.stamp, None, "nothing was accepted");
+}
+
+#[test]
+fn the_restart_gates_apply_at_the_msg1_and_a_frame_on_the_held_peering_does_not_stop_the_install() {
+    // FRC-1201 Section 5.5: a node applies the bounds to a restart when
+    // the msg1 arrives. A frame on the held peering after the answer would
+    // put the heard floor back over a later msg1, but the candidate's
+    // first frame installs it with no gate asked again.
+    let mut j = responder(SMALL, LARGE);
+    let s = last(
+        &mut j,
+        &[
+            wait(20_000),
+            msg1(11, 110, E2, 2, at(8), Binding::Connectionless),
+            wait(500),
+            frame(10, at(9)),
+            wait(500),
+            frame(11, at(8)),
+        ],
+    );
+    assert_eq!(s.refused, None);
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(2), at(8))));
+    assert_eq!(j.peering.as_ref().map(|p| p.epoch), Some(E2));
+}

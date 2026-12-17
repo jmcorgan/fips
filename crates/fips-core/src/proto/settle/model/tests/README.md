@@ -11,11 +11,14 @@ value it asserts.
 - `classify.rs`: Section 5.7, one test per rule, 1 to 4.5, in order, with
   rule 4.2's displacement of a responder pending by a fresh msg1.
 - `gates.rs`: Section 5.5: each gate edge (the unheard floor, the heard
-  interval, the dampener's ceiling), the definition of heard from, and
-  the dampener stamping values.
+  interval, the dampener's ceiling), the definition of heard from, the
+  dampener stamping values, a restart candidate no frame proves, and the
+  gates asked at the restart's msg1 alone.
 - `crossing.rs`: Section 5.6: the tie-break in both address orders, the
   own-dial rule, a msg1 after the peer is held, a msg2 with a changed
-  epoch, and the late-second-dial, late-stored-msg2 and aged-link values.
+  epoch, a restart that crosses an own dial at each node and a candidate
+  that takes no part in it, and the late-second-dial, late-stored-msg2
+  and aged-link values.
 - `close.rs`: Section 5.6's close clause and the addresses each live link
   still needs.
 - `redial.rs`: Section 5.7's redial: a fresh msg1 off the link answered

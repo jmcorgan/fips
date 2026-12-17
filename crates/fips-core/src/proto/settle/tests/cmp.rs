@@ -148,6 +148,28 @@ fn late_dial() -> Vec<Event> {
     ]
 }
 
+/// The restart crossing of the model's crossing tests: a restart candidate
+/// at `E2`, sent if `sent`, then this node's own dial, whose msg2 carries
+/// `epoch`.
+fn restart_crossing(sent: bool, epoch: Epoch) -> Vec<Event> {
+    alloc::vec![
+        msg1(10, 100, E1, 1, at(9), CO),
+        frame(10, at(9)),
+        wait(20_000),
+        Event::Msg1 {
+            hs: Hs(11),
+            bytes: Bytes(110),
+            epoch: E2,
+            link: LinkId(2),
+            from: at(8),
+            binding: CO,
+            sent,
+        },
+        dial(1, 3, at(5), CO),
+        msg2(1, epoch, at(5)),
+    ]
+}
+
 /// Every history of the model's table tests, and the gates' own-msg2
 /// histories.
 fn histories() -> Vec<History> {
@@ -515,6 +537,61 @@ fn histories() -> Vec<History> {
                 dial(1, 2, at(8), CL),
                 msg2(1, E2, at(8)),
             ],
+        ),
+        (
+            "a restart candidate no frame proves",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(20_000),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                    wait(10_000),
+                    Event::Timeout { hs: Hs(11) },
+                ],
+            ),
+        ),
+        (
+            "a restart installed past a frame on the held peering",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(20_000),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                    wait(500),
+                    frame(10, at(9)),
+                    wait(500),
+                    frame(11, at(8)),
+                ],
+            ),
+        ),
+        // model/tests/crossing.rs, a restart that crosses an own dial
+        (
+            "a restart crossing, larger",
+            LARGE,
+            SMALL,
+            restart_crossing(true, E2)
+        ),
+        (
+            "a restart crossing, smaller, then the candidate's frame",
+            SMALL,
+            LARGE,
+            with(restart_crossing(true, E2), &[frame(11, at(8))]),
+        ),
+        (
+            "a restart crossing at another epoch",
+            LARGE,
+            SMALL,
+            restart_crossing(true, Epoch(3)),
+        ),
+        (
+            "an unsent restart candidate at a msg2",
+            LARGE,
+            SMALL,
+            restart_crossing(false, E2),
         ),
         // Beyond the model's tests: a move's new address, and a msg1 from
         // the address a frame roamed to.

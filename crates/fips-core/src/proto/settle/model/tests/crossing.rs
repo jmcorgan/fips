@@ -264,3 +264,77 @@ fn a_dial_on_the_peers_aged_link_completing_while_held_is_left_open() {
     assert_eq!(s.change, None);
     assert_eq!(j.settled(), Some((Hs(1), LinkId(1), at(SMALL_SRC))));
 }
+
+/// A restart crossing this node's own dial (FRC-1201 Section 5.6, "A
+/// restart that crosses this node's own dial"): the peer held from its
+/// msg1 on a connection and heard; 20 s on, its restart msg1 at `E2` from
+/// `at(8)` answered into a restart candidate, its msg2 sent if `sent`; then
+/// this node's own dial to `at(5)`, whose msg2 carries `epoch`.
+fn restart_crossing(sent: bool, epoch: Epoch) -> Vec<Event> {
+    alloc::vec![
+        msg1(10, 100, E1, 1, at(9), Binding::Connected),
+        frame(10, at(9)),
+        wait(20_000),
+        Event::Msg1 {
+            hs: Hs(11),
+            bytes: Bytes(110),
+            epoch: E2,
+            link: LinkId(2),
+            from: at(8),
+            binding: Binding::Connected,
+            sent,
+        },
+        dial(1, 3, at(5), Binding::Connected),
+        msg2(1, epoch, at(5)),
+    ]
+}
+
+#[test]
+fn a_restart_that_crosses_the_larger_nodes_dial_installs_the_candidate_at_the_msg2() {
+    // FRC-1201 Section 5.6: the larger node discards its own handshake and
+    // its link, and installs the candidate at the msg2, without waiting for
+    // a frame under it; the restart is accepted then.
+    let mut j = judge(LARGE, SMALL);
+    let s = last(&mut j, &restart_crossing(true, E2));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(s.closes, alloc::vec![at(5)], "the dial's link");
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(2), at(8))));
+    assert!(j.redial.is_none());
+    assert_eq!(j.stamp, Some(20_000), "accepted at the msg2");
+}
+
+#[test]
+fn a_restart_that_crosses_the_smaller_nodes_dial_is_replaced_by_the_dial_and_its_frame_changes_nothing()
+ {
+    // FRC-1201 Section 5.6: the smaller node keeps its own dial, replaces
+    // the peering by it as a restart (Section 5.5), and never installs the
+    // candidate, which it discards at the first frame under it.
+    let mut j = judge(SMALL, LARGE);
+    let s = last(&mut j, &restart_crossing(true, E2));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(j.settled(), Some((Hs(1), LinkId(3), at(5))));
+    let f = j.step(frame(11, at(8)));
+    assert_eq!(f.change, None);
+    assert_eq!(f.closes, alloc::vec![at(8)], "the candidate's link");
+    assert!(j.redial.is_none());
+    assert_eq!(j.settled(), Some((Hs(1), LinkId(3), at(5))));
+}
+
+#[test]
+fn a_restart_candidate_at_another_epoch_or_unsent_takes_no_part_at_the_msg2() {
+    // FRC-1201 Section 5.6, and Section 5.5's bullet on an initial msg2: a
+    // candidate at an epoch other than the msg2's, or one whose msg2 was
+    // not sent, takes no part, and the msg2 is a restart, even at the
+    // larger node.
+    for (sent, epoch) in [(true, Epoch(3)), (false, E2)] {
+        let mut j = judge(LARGE, SMALL);
+        let s = last(&mut j, &restart_crossing(sent, epoch));
+        assert_eq!(s.change, Some(Transition::Replace), "sent {sent}");
+        assert!(s.closes.is_empty(), "sent {sent}: {:?}", s.closes);
+        assert_eq!(j.settled(), Some((Hs(1), LinkId(3), at(5))));
+        assert!(
+            j.redial.is_some_and(|r| r.leg.hs == Hs(11) && !r.yields),
+            "sent {sent}: the candidate is left as it was"
+        );
+    }
+}
