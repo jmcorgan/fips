@@ -40,7 +40,9 @@ can reach its private items.
   deadline, and everything else at once. The test checks that the task
   opens one new connection and goes on to cache the port's true values,
   instead of reading each later reply as the answer to the query before it.
-  It runs on tokio's paused clock.
+  It runs on tokio's paused clock, which the test moves itself one second
+  at a time, after holding it still for a short real-time settle, so a
+  reply over the real sockets is read before any deadline expires.
   Declared from `mod.rs` as
   `#[cfg(test)] #[path = "tests/monitoring.rs"] mod monitoring_tests;`.
 
