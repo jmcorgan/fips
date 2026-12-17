@@ -14,6 +14,10 @@
 //!   [`resync_close`] computes, and the judge's fallback is cleared;
 //! - where the core's replay memory or silent-session back-off refuses a
 //!   msg1 the model accepts, the history's comparison stops;
+//! - where the model discards a copy of a held candidate's msg1 (FRC-1201
+//!   Section 5.7) and the core's memory of the candidate's ephemeral
+//!   refuses it, both silent, the class, reply, change and closes are
+//!   compared and the comparison goes on;
 //! - where the rekey machine names a msg1 a copy or recorded and leaves it
 //!   silent, since its record holds the ephemeral, and the model names it
 //!   otherwise, the comparison goes on if the model stays silent too and
@@ -847,6 +851,37 @@ fn histories() -> Vec<History> {
             LARGE,
             smaller_moved(&[], &[wait(30_000), crossing_redial(), frame(11, at(13))]),
         ),
+        // model/tests/gates.rs, a copy of a restart candidate's msg1
+        (
+            "a replayed ephemeral",
+            SMALL,
+            LARGE,
+            // The restart's msg1, held as a candidate, sent again from
+            // another address once the slot rule no longer holds it.
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(9), CL),
+                wait(1_000),
+                msg1(11, 110, E2, 2, at(8), CL),
+                wait(1_000),
+                msg1(11, 110, E2, 3, at(7), CL),
+            ],
+        ),
+        (
+            "a copy of a restart candidate's msg1, then its resend",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(20_000),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                    wait(1_500),
+                    msg1(11, 110, E2, 3, at(7), CL),
+                    msg1(11, 111, E2, 2, at(8), CL),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                ],
+            ),
+        ),
         // model/tests/gates.rs and roam.rs, frames under the previous
         // session
         (
@@ -1060,6 +1095,26 @@ fn run(mode: Mode, me: Node, peer: Node, history: &[Event]) -> Ran {
             }
             continue;
         }
+        if s.refused.is_none()
+            && s.reply == Some(Reply::Silent)
+            && s.change.is_none()
+            && did.refused == Some(Refusal::Replay)
+            && did.reply == Some(Reply::Silent)
+            && did.change.is_none()
+        {
+            // The model discards a copy of a held candidate's msg1 (FRC-1201
+            // Section 5.7) where the core's memory of the candidate's
+            // ephemeral refuses it: both silent, the same class and closes.
+            let model = (s.class, s.reply, s.change, &s.closes);
+            let core = (did.class, did.reply, did.change, &did.closes);
+            if model != core {
+                ran.diffs.push(format!(
+                    "event {i} {ev:?}: the model's {model:?}, the core's {core:?}"
+                ));
+                break;
+            }
+            continue;
+        }
         if s.refused.is_none() {
             let named = match did.refused {
                 Some(Refusal::Replay) => Some(Named::Replay),
@@ -1099,13 +1154,15 @@ fn the_core_agrees_with_the_model_on_every_model_table_history() {
             for diff in ran.diffs {
                 failed.push(format!("{name} ({}): {diff}", mode.name()));
             }
-            for (i, _) in ran
+            // Every named difference but the late second dial's leaves the
+            // step it is met at, or the rest of the history, uncompared.
+            for (i, n) in ran
                 .named
                 .iter()
-                .filter(|(_, n)| *n == Named::RecordedRefusal)
+                .filter(|(_, n)| *n != Named::LateSecondDial)
             {
                 failed.push(format!(
-                    "{name} ({}): event {i} met the record's named difference",
+                    "{name} ({}): event {i} met the named difference {n:?}",
                     mode.name()
                 ));
             }
@@ -1182,24 +1239,6 @@ fn named() -> Vec<(History, usize, Named)> {
             ("late second dial", LARGE, SMALL, late_dial()),
             4,
             Named::LateSecondDial
-        ),
-        (
-            (
-                "a replayed ephemeral",
-                SMALL,
-                LARGE,
-                // The restart's msg1, held as a leg, sent again from
-                // another address once the slot rule no longer holds it.
-                alloc::vec![
-                    msg1(10, 100, E1, 1, at(9), CL),
-                    wait(1_000),
-                    msg1(11, 110, E2, 2, at(8), CL),
-                    wait(1_000),
-                    msg1(11, 110, E2, 3, at(7), CL),
-                ],
-            ),
-            4,
-            Named::Replay,
         ),
         (
             (

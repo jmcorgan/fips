@@ -23,7 +23,9 @@
 //!   [`Entry::Fallback`] keeps the session as the model does (the
 //!   dialer's candidate rule), and is compared with no resync there.
 //! - **Replay memory**: the node refuses a msg1 the model accepts. The
-//!   comparison of that peer is pruned there.
+//!   comparison of that peer is pruned there. Where the model discards the
+//!   msg1 silently as a copy of a held candidate's (FRC-1201 Section 5.7),
+//!   the two agree: the class is compared and the comparison goes on.
 //! - **Silent sessions**: the node's back-off for a peer whose sessions
 //!   end without a frame refuses a msg1 the model accepts, pruned the same
 //!   way. The model of `master` does not transcribe it; the core does.
@@ -313,6 +315,29 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     continue;
                 }
                 let model_refused = s.refused.map(Refusal::Gate);
+                if matches!(ev, Event::Msg1 { .. })
+                    && rec.refused == Some(Refusal::Replay)
+                    && rec.change.is_none()
+                    && model_refused.is_none()
+                    && s.reply == Some(Reply::Silent)
+                    && s.change.is_none()
+                {
+                    // A copy of a held candidate's msg1, which the model
+                    // discards silently (FRC-1201 Section 5.7) and the
+                    // node's memory of the candidate's ephemeral refuses.
+                    if s.class != rec.class {
+                        found.diffs.push(Diff {
+                            classified: true,
+                            peer,
+                            what: format!(
+                                "{ev:?}: class {:?} refused {:?}, the model's {:?} discards it",
+                                rec.class, rec.refused, s.class
+                            ),
+                        });
+                        *pruned = true;
+                    }
+                    continue;
+                }
                 let named = match rec.refused {
                     Some(Refusal::Replay) => Some(Named::Replay),
                     Some(Refusal::Silent) => Some(Named::Silent),

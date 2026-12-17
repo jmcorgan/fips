@@ -17,9 +17,10 @@ value it asserts.
   interval, the dampener's ceiling), the definition of heard from, the
   dampener stamping values, a restart candidate no frame proves, the
   gates asked at the restart's msg1 alone, a restart revealed in a
-  rekey msg2 cut over at the peer's frame, frames under the previous
-  session holding the second floor, and the previous session discarded
-  at a cutover that a restart revealed (Section 7.5).
+  rekey msg2 cut over at the peer's frame, copies of a restart
+  candidate's msg1, discarded silently, beside its resend, frames
+  under the previous session holding the second floor, and the previous
+  session discarded at a cutover that a restart revealed (Section 7.5).
 - `crossing.rs`: Section 5.6: the tie-break in both address orders, the
   own-dial rule, a msg1 after the peer is held, a msg2 with a changed
   epoch, a restart that crosses an own dial at each node and a candidate
@@ -40,14 +41,20 @@ value it asserts.
   and the dampener that refuse one, and the timeout that drops one (the
   `DeferredRedial` local rule's values); the dampener stamped at the
   swap of a heard peering; copies and resends of an armed redial; a
-  redial whose peering is lost first; and a redial on a second transport
+  redial whose peering is lost first, installed at its frame or at the
+  next send of its msg2; a candidate held when this node's own rekey msg2
+  reveals a restart; and a redial on a second transport
   proven at the held link's address, which moves the held link onto its
   session, against one proven at its own address or from a third
-  transport, which replaces the peering, with the adopted msg1's resend
+  transport, which replaces the peering at the address of the redial's
+  msg1 unless the frame moves it on that transport (Sections 5.3 and
+  6.4), with the adopted msg1's resend
   and a redial within the dampener of the adoption refused, and this
   node's own rekey attempt dropped at an adoption and at a candidate's
-  install (Section 7.2); and the previous session discarded at an
-  adoption.
+  install (Section 7.2); and copies of a redial candidate's msg1,
+  discarded silently after a loss, a replacement or an own-msg2 restart,
+  and under their own rules while the held peering's record holds them;
+  and the previous session discarded at an adoption.
 - `loops.rs`: `RedialLoop`: three split redial swaps run and the fourth
   proof is refused and the peer barred; a readable frame, unreadable frames
   inside the grace or none at all, swaps more than ten minutes apart and an

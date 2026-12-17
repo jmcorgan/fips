@@ -798,7 +798,11 @@ pub const ROWS: &[Row] = &[
     ),
     (
         Fault::RedialMemoryIgnored,
-        &[(TABLE, "the_redial_memory_refuses_a_seen_ephemeral"), NAMED],
+        &[
+            (TABLE, "the_redial_memory_refuses_a_seen_ephemeral"),
+            AGREES,
+            NAMED,
+        ],
     ),
     (
         Fault::RedialSkipsDampener,

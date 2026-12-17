@@ -564,7 +564,8 @@ impl Judge {
                 self.rekey = None;
                 // Section 5.7: a redial's candidate held when the peer is
                 // lost replaces nothing and is installed as a new peer at
-                // its first frame.
+                // its first frame or at the first successful send of its
+                // msg2 after the loss ([`Judge::sent`]).
                 self.left();
                 let change = self.peering.take().map(|_| Transition::Remove);
                 Step {
@@ -658,6 +659,26 @@ impl Judge {
             .is_some_and(|r| r.leg.from == leg.from && (!r.sent || r.leg.bytes == leg.bytes))
         {
             return reply(None, Reply::Stored);
+        }
+        // Section 5.7: any other copy of a held candidate's msg1 is
+        // discarded silently. Where the held peering's record holds its
+        // ephemeral at the epoch on record, rules 3.2, 4.1, 4.2 and 4.3
+        // discard it silently under their own classes.
+        if let Some(r) = self.redial.filter(|r| {
+            r.leg.hs == leg.hs
+                && !self
+                    .peering
+                    .as_ref()
+                    .is_some_and(|p| leg.epoch == p.epoch && p.record.contains(&leg.hs))
+        }) {
+            let class = if r.restart {
+                Class::Restart
+            } else if self.peering.is_some() {
+                Class::Redial
+            } else {
+                Class::NotHeld
+            };
+            return reply(Some(class), Reply::Silent);
         }
         if self.barring() {
             return Self::bar_refusal(Some(Class::NotHeld)); // RedialLoop
@@ -818,12 +839,13 @@ impl Judge {
     }
 
     /// The held candidate's session is proven by the peer's frame from
-    /// `from` (FRC-1201 Sections 5.5 and 5.7): the candidate replaces the
-    /// peering, or installs the peer if none is held by now. A frame on the
-    /// established link from another transport than the candidate's moves
-    /// the held peering onto a redial's session instead
+    /// `from`, on a link whose bundle held `paths` paths, a path message if
+    /// `message` (FRC-1201 Sections 5.5 and 5.7): the candidate replaces
+    /// the peering, or installs the peer if none is held by now. A frame on
+    /// the established link from another transport than the candidate's
+    /// moves the held peering onto a redial's session instead
     /// ([`Judge::adopted`]).
-    fn swapped(&mut self, from: Addr) -> Step {
+    fn swapped(&mut self, from: Addr, paths: u8, message: bool) -> Step {
         let Some(Redial {
             leg,
             restart,
@@ -886,10 +908,16 @@ impl Judge {
         // node's own rekey attempt with the session it was made on (Section
         // 7.2).
         self.rekey = None;
+        // Section 5.3: the candidate's msg1 sets the installed peer's
+        // address; the frame that installs it then moves it only as any
+        // frame does (Section 6.4), never from another transport (Section
+        // 4.3).
         let mut p = self.answered(leg);
         p.heard = true;
         p.last = Some(self.now);
-        p.current = from;
+        if roams(leg.from, from, paths, message) {
+            p.current = from;
+        }
         self.peering = Some(p);
         let mut step = change(if held.is_some() {
             Transition::Replace
@@ -1060,8 +1088,8 @@ impl Judge {
     fn sent(&mut self, hs: Hs) -> Step {
         if let Some(r) = self.redial.as_mut().filter(|r| r.leg.hs == hs) {
             // A candidate's answer installs nothing while the peer is held
-            // (Section 5.7); once it is gone, it installs as any answer
-            // does.
+            // (Section 5.7); once the peer is lost, the first successful
+            // send of its msg2 installs it as a new peer.
             r.sent = true;
             let leg = r.leg;
             if self.peering.is_some() {
@@ -1267,7 +1295,7 @@ impl Judge {
     fn frame(&mut self, hs: Hs, from: Addr, paths: u8, message: bool) -> Step {
         if self.redial.is_some_and(|r| r.leg.hs == hs) {
             self.moved = None; // Section 5.6: a frame from the peer ends the window
-            return self.swapped(from);
+            return self.swapped(from, paths, message);
         }
         let now = self.now;
         let Some(p) = self.peering.as_mut() else {

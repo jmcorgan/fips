@@ -2,7 +2,7 @@
 //! from, and the dampener stamping the model chooses.
 
 use super::*;
-use crate::proto::settle::model::judge::{Gate, LocalRule, Transition};
+use crate::proto::settle::model::judge::{Class, Gate, LocalRule, Reply, Transition};
 
 /// A replacement msg1 on the link, from its setup address, on a link
 /// still too young to rekey. From a new address, the msg1 of a peering
@@ -266,6 +266,41 @@ fn a_frame_under_a_pending_session_whose_msg2_revealed_a_restart_cuts_over_and_r
         (Hs(20), LinkId(1), E2, 30_200)
     );
     assert_eq!(j.step(Event::RekeyCutover).change, None);
+}
+
+#[test]
+fn a_copy_of_a_restart_candidates_msg1_is_discarded_silently_and_its_resend_draws_its_msg2() {
+    // FRC-1201 Section 5.7: a resend, byte for byte, of the msg1 that set
+    // up a candidate, from its address, is answered with the msg2 sent for
+    // it; any other copy of that msg1 is discarded silently, from another
+    // address or with its header rewritten, early or late, so a copy never
+    // sets up a second candidate.
+    let copies = [
+        msg1(11, 110, E2, 3, at(7), Binding::Connectionless),
+        msg1(11, 111, E2, 2, at(8), Binding::Connectionless),
+    ];
+    for after in [1_500, 16_000] {
+        for copy in copies {
+            let mut j = responder(SMALL, LARGE);
+            j.run(&[
+                wait(20_000),
+                msg1(11, 110, E2, 2, at(8), Binding::Connectionless),
+                wait(after),
+            ]);
+            let s = j.step(copy);
+            assert_eq!(s.class, Some(Class::Restart), "{after} {copy:?}");
+            assert_eq!(s.refused, None, "{after} {copy:?}");
+            assert_eq!(s.reply, Some(Reply::Silent), "{after} {copy:?}");
+            assert_eq!(s.change, None, "{after} {copy:?}");
+            assert_eq!(
+                j.redial.map(|r| (r.leg.hs, r.leg.from, r.at)),
+                Some((Hs(11), at(8), 20_000)),
+                "{after} {copy:?}: the candidate is as it was"
+            );
+            let resend = j.step(msg1(11, 110, E2, 2, at(8), Binding::Connectionless));
+            assert_eq!(resend.reply, Some(Reply::Stored), "{after} {copy:?}");
+        }
+    }
 }
 
 #[test]

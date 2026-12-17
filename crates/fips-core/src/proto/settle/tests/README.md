@@ -164,8 +164,13 @@ can rebuild any state by replaying the path that reached it.
   second after a frame, and two histories the model's tests lack (a move's
   new address, a roamed address), at both multipath settings. Class,
   refusal, reply, change and closes are compared with the named
-  differences applied; a second test asserts each named difference is
-  still met where it should be. An own rekey in a history starts past the
+  differences applied, and a copy of a held candidate's msg1 that the
+  model discards and the core's memory of its ephemeral refuses is
+  compared as an agreement; a second test asserts each named difference
+  is still met where it should be. The one-node driver takes no
+  adoption of a redial on the held link and tells the core of no
+  adopted arrival-connection answer, so no history here reaches
+  either. An own rekey in a history starts past the
   machine's start floors, one check beyond the ages a msg1 is judged by.
 - `regress.rs`: the late second dial and the dial on the peer's aged
   link, with joint nodes at both ends, multipath off, each with a control
