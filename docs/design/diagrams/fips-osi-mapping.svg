@@ -56,7 +56,7 @@
   <text x="40"  y="321" class="layer">Physical</text>
   <text x="280" y="321" class="fips">Transport layer</text>
   <text x="560" y="321" class="diff">Abstracted — all media</text>
-  <text x="280" y="339" class="fips">(UDP, radio, serial)</text>
+  <text x="280" y="339" class="fips">(UDP, Ethernet, BLE, Tor)</text>
   <text x="560" y="339" class="diff">treated the same</text>
 
   <!-- Caption -->

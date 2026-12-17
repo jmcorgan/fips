@@ -375,7 +375,8 @@ replaces control characters in the reply.
 
 **Experimental. Disabled by default** (`node.native_api.enabled`, default
 `false`), and built on Linux, FreeBSD and macOS only. It is not a stable API
-surface, not a reliability layer, and not the v2 external process API. No
+surface and not a reliability layer. Nor is it the application interface
+planned for the next protocol version (v2), which is not yet designed. No
 compatibility promise is made about it.
 
 **Any user in the `fips` group can impersonate the node on the mesh.** The

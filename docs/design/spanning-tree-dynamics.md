@@ -798,7 +798,9 @@ is a child of C at depth 3.
 ### Example 2: Mesh Network with Constrained Links
 
 **Scenario**: Rural network with mixed connectivity. Some high-bandwidth
-internet links, some low-bandwidth radio links.
+internet links, some low-bandwidth radio links. Such a link could be IP
+over a packet radio, carried by the UDP transport, or one of the planned
+radio transports; the cost arithmetic is the same either way.
 
 ![Mixed Network — Physical Topology](diagrams/dynamics-ex2-physical.svg)
 

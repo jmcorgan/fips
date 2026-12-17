@@ -207,7 +207,7 @@ ephemeral. Releases before v0.6.0 moved such a key aside to
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `node.leaf_only` | bool | `false` | Leaf-only mode: node does not forward traffic or participate in routing |
+| `node.leaf_only` | bool | `false` | Leaf-only mode, under development: the node reports itself leaf-only (`is_leaf_only` in `show_status` and `show_bloom`), but forwarding and routing are unchanged. The planned mode, in which the node neither forwards traffic nor takes part in routing, is not implemented |
 | `node.base_rtt_ms` | u64 | `100` | Initial RTT estimate for new links before measurements converge |
 | `node.heartbeat_interval_secs` | u64 | `10` | Heartbeat send interval per peer for liveness detection |
 | `node.link_dead_timeout_secs` | u64 | `30` | No-traffic timeout before a peer is declared dead and removed. At least 30: a smaller value is raised to 30, with a warning at start naming the key, the configured value and the value used |
@@ -785,8 +785,9 @@ a flow's, which the client sends and receives datagrams on, or a listener's,
 which arriving flows are delivered on. There is no IPv6 emulation and no TUN
 device on this path.
 
-The surface is not stable, is not a reliability layer, and is not the v2
-external process API. No compatibility promise is made about it: the keys
+The surface is not stable and is not a reliability layer. Nor is it the
+application interface planned for the next protocol version (v2), which is
+not yet designed. No compatibility promise is made about it: the keys
 below, the line protocol behind them, and the Rust client that hides it may
 change or be withdrawn in any release.
 

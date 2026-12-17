@@ -78,9 +78,9 @@
   <text x="68" y="386" class="desc">reliability, ordering, flow control</text>
 
   <rect x="540" y="336" width="360" height="72" class="layer none"/>
-  <text x="558" y="362" class="name" fill="#8a919e">ROD</text>
-  <text x="558" y="380" class="dim">Reliable Object Delivery — not in v1</text>
-  <text x="558" y="397" class="dim">a v2 capability, may come forward</text>
+  <text x="558" y="362" class="name" fill="#8a919e">(nothing)</text>
+  <text x="558" y="380" class="dim">no acks, retransmission or ordering</text>
+  <text x="558" y="397" class="dim">build it in, or use TCP over fips0</text>
 
   <!-- Row 4 — routing -->
   <rect x="50" y="414" width="360" height="72" class="layer trad"/>
@@ -105,7 +105,7 @@
 
   <rect x="540" y="508" width="360" height="66" class="layer xport"/>
   <text x="558" y="534" class="name">Transport</text>
-  <text x="558" y="556" class="desc">UDP, Ethernet, WiFi, BLE, Tor, serial</text>
+  <text x="558" y="556" class="desc">UDP, TCP, Ethernet, WiFi, BLE, Tor, Nym</text>
 
   <!-- The tunnel: the adapter's output is FSP's input, back up the stack -->
   <path d="M410,541 L470,541 L470,294 L540,294" class="tunnel" marker-end="url(#t)"/>

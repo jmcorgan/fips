@@ -35,7 +35,7 @@ positions, bloom filters).
 
 **Transport layer**: Delivers datagrams between endpoints over a
 specific medium. Each transport type (UDP socket, Ethernet interface,
-radio modem) implements the same abstract interface: send and receive
+Bluetooth adapter) implements the same abstract interface: send and receive
 datagrams, report MTU. The transport layer knows nothing about FIPS
 identities, routing, or encryption. It provides raw datagram delivery
 to FMP above.

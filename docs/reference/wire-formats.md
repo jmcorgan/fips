@@ -62,7 +62,7 @@ A higher-level summary that includes typical sizes and forwarding category:
 
 ## Transport Framing
 
-Datagram-oriented transports (UDP, raw Ethernet, radio) preserve natural
+Datagram-oriented transports (UDP, raw Ethernet) preserve natural
 packet boundaries and require no additional framing. Stream-oriented
 transports (TCP, Tor) must delineate FIPS packets within the byte
 stream; the common prefix `payload_len` field provides this framing

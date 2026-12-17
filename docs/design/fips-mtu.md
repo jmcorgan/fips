@@ -16,7 +16,8 @@ oversize), see the relevant how-to under `docs/how-to/`.
 A FIPS path can traverse heterogeneous link types — UDP/IP (1357
 default, carries a 1280-byte IPv6 packet), Ethernet (interface
 MTU − 3, typically 1497), BLE (per-connection L2CAP CoC MTU, 2048
-default), Tor stream (1400 default), radio (51–222) — within a single
+default), Tor stream (1400 default), and the planned radio transports
+(51–222) — within a single
 end-to-end session.
 The minimum MTU along the path determines the largest datagram a
 session can deliver. Several properties make this harder than in

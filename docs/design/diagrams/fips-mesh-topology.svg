@@ -25,7 +25,7 @@
     Topology:
       Nodes: A(root), B, C, D, E, F, G, H
       Tree (gold):  A→B (WiFi), A→C (WiFi), C→D (UDP), B→E (Bluetooth), D→F (UDP), F→G (Ethernet), F→H (Tor)
-      Mesh (gray):  B-D (UDP), C-F (Satellite), E-G (UDP), D-G (Tor)
+      Mesh (gray):  B-D (UDP), C-F (UDP, satellite), E-G (UDP), D-G (Tor)
   -->
 
   <!-- === Mesh links (gray, drawn first — under everything) === -->
@@ -34,9 +34,9 @@
   <line x1="280" y1="290" x2="500" y2="210" class="mesh"/>
   <text x="400" y="240" text-anchor="middle" class="transport">UDP</text>
 
-  <!-- C-F Satellite -->
+  <!-- C-F UDP over satellite -->
   <line x1="420" y1="120" x2="640" y2="290" class="mesh"/>
-  <text x="550" y="190" text-anchor="middle" class="transport">Satellite</text>
+  <text x="578" y="190" text-anchor="middle" class="transport">UDP (satellite)</text>
 
   <!-- E-G UDP -->
   <line x1="330" y1="420" x2="520" y2="420" class="mesh"/>

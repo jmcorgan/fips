@@ -42,7 +42,7 @@
   <text x="75" y="473" class="name">Transport Layer</text>
   <text x="800" y="473" class="scope" text-anchor="end">(overlay, shared medium, point-to-point)</text>
   <text x="75" y="495" class="desc">Datagram delivery over arbitrary media</text>
-  <text x="75" y="515" class="desc">UDP, Ethernet, WiFi, Bluetooth, Tor, serial, ...</text>
+  <text x="75" y="515" class="desc">UDP, TCP, Ethernet, WiFi, BLE, Tor, Nym (serial, radio planned)</text>
 
   <!-- Caption -->
   <text x="438" y="585" text-anchor="middle" class="caption">FIPS protocol layer stack — three layers with clean service boundaries</text>

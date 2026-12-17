@@ -212,10 +212,10 @@ On a path below that, the ingress node fragments a host's packets of
 up to 1280 bytes into IPv6 fragments the destination host reassembles
 (see [fips-mtu.md](fips-mtu.md#fragmentation-policy)), down to a
 transport MTU of 253 bytes (IPv6 MTU 176, at most ten fragments).
-Transports with smaller MTUs (radio at ~250 bytes) cannot support the
-IPv6 adapter without some form of internal fragmentation and
-reassembly. Otherwise, applications on those transports must use the
-native FIPS datagram API.
+Transports with smaller MTUs (such as the planned radio transports, at
+about 250 bytes) would not support the IPv6 adapter without some form of
+internal fragmentation and reassembly. Otherwise, applications on those
+transports would have to use the native FIPS datagram API.
 
 ### TUN-Side ICMP Packet Too Big
 

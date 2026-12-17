@@ -10,15 +10,17 @@ session management — is built on the services the transport layer provides.
 ## Role
 
 A **transport** is a driver for a particular communication medium: a UDP
-socket, an Ethernet interface, a serial line, a Tor circuit, a radio modem.
+socket, an Ethernet interface, a Tor circuit, or, among the planned
+transports, a serial line or a radio modem.
 The transport layer's job is simple: accept a datagram and a transport
 address, deliver the datagram to that address, and push inbound datagrams up
 to the FIPS Mesh Protocol (FMP) above.
 
 The transport layer deals exclusively in **transport addresses** — IP:port
-or hostname:port addresses, MAC addresses, .onion identifiers, radio device addresses. These are
-opaque to every layer above FMP. The mapping from transport address to FIPS
-identity happens at the link layer after the Noise IK link handshake completes.
+or hostname:port addresses, MAC addresses, .onion identifiers, Bluetooth
+device addresses. These are opaque to every layer above FMP. The mapping from
+transport address to FIPS identity happens at the link layer after the Noise
+IK link handshake completes.
 The word "peer" belongs to the link layer and above; the transport layer
 knows only about remote endpoints identified by transport addresses.
 
@@ -109,11 +111,15 @@ See [Discovery](#discovery) below for details.
 
 ## Transport Properties
 
-Transports vary widely in their characteristics. FIPS operates over all of
-them because the transport interface abstracts these differences behind a
-uniform datagram service.
+Transports vary widely in their characteristics. FIPS is designed to operate
+over all of them because the transport interface abstracts these differences
+behind a uniform datagram service.
 
 ### Transport Categories
+
+The tables below cover the design space. Rows marked *(planned)* are
+transports that are not implemented yet; [Implementation
+Status](#implementation-status) lists what exists today.
 
 **Overlay transports** tunnel FIPS over an existing network layer, typically
 for internet connectivity:
@@ -133,14 +139,14 @@ media:
 | Ethernet | MAC | 1500 | Unreliable | Raw AF_PACKET frames |
 | WiFi | MAC | 1500 | Unreliable | Infrastructure mode = Ethernet |
 | BLE | BD_ADDR | 2048 default | Reliable | Per-connection L2CAP CoC MTU |
-| Radio | Device addr | 51–222 | Unreliable | Low bandwidth, long range |
+| Radio *(planned)* | Device addr | 51–222 | Unreliable | Low bandwidth, long range |
 
 **Point-to-point transports** connect exactly two endpoints:
 
 | Transport | Addressing | MTU | Reliability | Notes |
 | --------- | ---------- | --- | ----------- | ----- |
-| Serial | None (P2P) | 256–1500 | Reliable | SLIP/COBS framing |
-| Dialup | None (P2P) | 1500 | Reliable | PPP framing |
+| Serial *(planned)* | None (P2P) | 256–1500 | Reliable | SLIP/COBS framing |
+| Dialup *(planned)* | None (P2P) | 1500 | Reliable | PPP framing |
 
 ### Properties That Matter to FMP
 
@@ -182,7 +188,7 @@ are lightweight — a transport address is sufficient to begin communication.
 | --------- | ----- |
 | UDP/IP | Stateless datagrams; NAT state is implicit |
 | Ethernet | Send to MAC address directly |
-| Radio | Raw packets to device address |
+| Radio *(planned)* | Raw packets to device address |
 
 ### Connection-Oriented Transports
 
@@ -196,7 +202,7 @@ proceed.
 | Tor | Circuit establishment (typically 10–60s, default timeout 120s) |
 | Nym | SOCKS5 connect through mixnet (minutes possible, default timeout 300s) |
 | BLE | L2CAP CoC connection |
-| Serial | Physical connection (static) |
+| Serial *(planned)* | Physical connection (static) |
 
 ### Implications
 
@@ -984,7 +990,8 @@ configured addresses.
 ### Local/Medium Discovery
 
 For transports where endpoints share a physical or link-layer medium — LAN
-broadcast, radio, BLE — discovery uses beacon and query mechanisms:
+broadcast, BLE, and the planned radio transports — discovery uses beacon
+and query mechanisms:
 
 - **Beacon**: A node periodically broadcasts its FIPS presence on the shared
   medium. Content is a FIPS-defined discovery frame carrying enough
@@ -999,7 +1006,7 @@ X." FMP does not need to distinguish beacons from query responses.
 | --------- | --------- | ----- |
 | UDP (LAN) | Broadcast/multicast | On local network segment |
 | Ethernet | Broadcast | Custom EtherType, ff:ff:ff:ff:ff:ff |
-| Radio | Beacon | Shared RF channel, natural fit |
+| Radio *(planned)* | Beacon | Shared RF channel, natural fit |
 | BLE | Advertising | LE advertisement: 128-bit FIPS service UUID plus service-data PSM |
 
 ### Nostr Relay Discovery
@@ -1026,7 +1033,8 @@ Key properties:
   is authenticated
 - Relay selection acts as scoping — which relays a node publishes to and
   subscribes on determines its discovery neighborhood
-- Can only advertise IP-reachable endpoints (not radio, BLE, serial)
+- Can only advertise IP-reachable endpoints (not BLE, nor the planned
+  radio and serial transports)
 - Higher latency than local discovery (relay propagation delays)
 
 ### Current State
@@ -1098,7 +1106,8 @@ TransportType {
 ```
 
 Predefined types exist for UDP, TCP, Ethernet, WiFi, Tor, Nym, BLE, and
-Serial.
+Serial. The Serial type is defined ahead of the transport; no serial
+transport exists yet.
 
 ### Congestion Reporting
 
@@ -1543,6 +1552,7 @@ while the daemon is running.
 | BLE | **Implemented** (glibc Linux, Android and macOS; experimental) | L2CAP CoC, per-connection MTU (2048 default), per-link MTU; musl, FreeBSD and Windows have no backend |
 | Radio | Future direction | Constrained MTU (51–222 bytes) |
 | Serial | Future direction | SLIP/COBS framing, point-to-point |
+| Dialup | Future direction | PPP framing, point-to-point |
 
 ## Design Considerations
 

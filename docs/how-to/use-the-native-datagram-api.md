@@ -6,8 +6,9 @@ emulation and no TUN device in the path. A client connects to a Unix
 socket, opens a flow to a remote pubkey, and is handed a file
 descriptor it reads and writes datagrams on.
 
-It is not a stable API surface, not a reliability layer, and not the
-v2 external process API. No compatibility promise is made: the socket
+It is not a stable API surface and not a reliability layer. Nor is it
+the application interface planned for the next protocol version (v2),
+which is not yet designed. No compatibility promise is made: the socket
 protocol, the Rust client, and the configuration keys may change or be
 withdrawn in any release. It is built on Linux, FreeBSD and macOS only.
 
