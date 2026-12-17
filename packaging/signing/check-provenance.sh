@@ -16,8 +16,9 @@
 #
 # Every asset must then be one of:
 #   * byte for byte, a file in one of those artifacts;
-#   * a checksums-*.txt whose every line names an asset traced the first way
-#     and gives its SHA-256;
+#   * a checksums-*.txt whose every line names an asset traced another way
+#     (a CI-built file or the source tarball) and gives its SHA-256, which is
+#     how release.yml's checksums-source.txt is traced;
 #   * fips-<version>-source.tar.gz whose decompressed bytes equal
 #     `git archive --format=tar --prefix=fips-<version>/ SHA` in the
 #     repository at --repo-dir (default: the current directory);

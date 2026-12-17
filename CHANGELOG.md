@@ -564,15 +564,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Release files are signed. From this release on, its release candidates
   included, every file attached to a GitHub release, the
-  `checksums-<platform>.txt` files and the source tarball included, has a
-  detached OpenPGP signature beside it, named `<file>.asc`, made with the
-  FIPS release signing key. A good signature shows the file is unchanged
-  since the project signed it; the signed checksums file ties it to its
-  release. [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md)
-  says how to check a download. The `fips` AUR package has `makepkg` refuse
-  a source tarball the release key did not sign. Releases before this one
-  stay unsigned, as do the OpenWrt packages' Blossom copies and the
-  `fips-git` AUR package.
+  `checksums-<platform>.txt` files, the source tarball and its new
+  `checksums-source.txt` included, has a detached OpenPGP signature beside
+  it, named `<file>.asc`, made with the FIPS release signing key. A good
+  signature shows the file is unchanged since the project signed it; the
+  signed checksums file ties it to its release.
+  [`docs/how-to/verify-downloads.md`](docs/how-to/verify-downloads.md) says
+  how to check a download. The `fips` AUR package has `makepkg` refuse a
+  source tarball the release key did not sign. Releases before this one stay
+  unsigned, as do the OpenWrt packages' Blossom copies and the `fips-git` AUR
+  package.
 
 - The NixOS module takes its configuration and identity from the NixOS
   configuration. `services.fips.settings` renders `/etc/fips/fips.yaml`,

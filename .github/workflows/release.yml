@@ -77,13 +77,20 @@ jobs:
           fi
 
   # The source tarball the AUR package builds from, signed like every other
-  # release asset from the v0.6 series on. GitHub's own archive/<tag>.tar.gz is
-  # generated on request and its gzip bytes were never promised stable, so the
-  # project publishes a git archive of the tag instead and signs those bytes.
-  # It is uploaded once and never replaced: gzip output can differ between git
-  # and zlib versions, and replacing it would change bytes that were already
-  # signed. The Release Signing workflow's provenance check accepts it by
-  # comparing its decompressed bytes with git archive of the tag.
+  # release asset from the v0.6 series on, and its checksums file. GitHub's own
+  # archive/<tag>.tar.gz is generated on request and its gzip bytes were never
+  # promised stable, so the project publishes a git archive of the tag instead
+  # and signs those bytes. It is uploaded once and never replaced: gzip output
+  # can differ between git and zlib versions, and replacing it would change
+  # bytes that were already signed. checksums-source.txt carries its SHA-256 in
+  # the same form as the package workflows' checksums-<platform>.txt. The
+  # Release Signing workflow's provenance check accepts the tarball by comparing
+  # its decompressed bytes with git archive of the tag, and the checksums file
+  # because its line names that traced tarball.
+  # packaging/signing/attach-source-tarball.sh does the work. It runs from a
+  # second checkout of this workflow's own commit, so a manual run for a tag cut
+  # before the script existed still has it; the tarball is archived from the
+  # checkout of the tag.
   source-tarball:
     name: Attach the source tarball
     needs: create-release
@@ -96,30 +103,18 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Attach the source tarball if the release lacks it
+      - name: Check out the signing scripts of this workflow's commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: signing-src
+          sparse-checkout: packaging/signing
+
+      - name: Attach the source tarball and its checksums file if the release lacks them
         id: attach
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          # A tag cut before release signing existed gets no tarball: nothing
-          # would sign it, and its PKGBUILD still builds from GitHub's archive.
-          if [ ! -f packaging/signing/request-signing.sh ]; then
-            echo "$TAG predates release signing; not attaching a source tarball."
-            exit 0
-          fi
-          echo "signing=true" >> "$GITHUB_OUTPUT"
-          VER="${TAG#v}"
-          NAME="fips-${VER}-source.tar.gz"
-          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-          if grep -qxF -- "$NAME" <<<"$assets"; then
-            echo "$NAME is already attached to $TAG; leaving it untouched."
-            exit 0
-          fi
-          git archive --format=tar.gz --prefix="fips-${VER}/" -o "$NAME" HEAD
-          sha256sum "$NAME"
-          gh release upload "$TAG" "$NAME" --repo "$GITHUB_REPOSITORY"
+        run: bash signing-src/packaging/signing/attach-source-tarball.sh
 
       # A re-run or a manual run may attach the tarball after the tag's
       # Release Signing run has finished; ask for another.

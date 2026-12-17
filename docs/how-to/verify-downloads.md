@@ -22,7 +22,8 @@ included, are published without signatures.
 - `gpg` (GnuPG 2.2 or later)
 - `sha256sum` (coreutils), for the checksums files
 - the file you downloaded, its `.asc`, and the release's
-  `checksums-<platform>.txt` with its `.asc`
+  `checksums-<platform>.txt` with its `.asc`; for the source tarball,
+  `checksums-source.txt` with its `.asc`
 
 ## 1. Get the release key
 
@@ -103,11 +104,19 @@ Primary key fingerprint: XXXX XXXX XXXX XXXX XXXX  XXXX XXXX XXXX XXXX XXXX
 
 From v0.5.4 on, each release also carries `fips-<version>-source.tar.gz`,
 a `git archive` of the tag, signed like everything else from the v0.6
-series on. Its decompressed contents can be compared with the tag in a
-clone. Set `VERSION` to the release you downloaded, without the `v`:
+series on. From v0.6.0 on, its SHA-256 is in `checksums-source.txt`,
+which is signed too and is checked like a platform's checksums file:
 
 ```sh
-VERSION=0.5.4
+gpg --verify checksums-source.txt.asc checksums-source.txt
+sha256sum --ignore-missing -c checksums-source.txt
+```
+
+Its decompressed contents can also be compared with the tag in a clone.
+Set `VERSION` to the release you downloaded, without the `v`:
+
+```sh
+VERSION=0.6.0
 git clone https://github.com/jmcorgan/fips.git
 cd fips
 git archive --format=tar --prefix="fips-${VERSION}/" "v${VERSION}" | sha256sum

@@ -19,8 +19,9 @@
 #     a subkey near expiry (warning), a revoked subkey, a revoked primary;
 #   * no agent, socket directory, temporary home or ~/.gnupg left behind, and
 #     no passphrase or secret key text in the output;
-#   * check-provenance.sh, await-signature.sh and request-signing.sh against
-#     a stub gh, in the pattern of packaging/aur/test-await-package-runs.sh;
+#   * check-provenance.sh, await-signature.sh, request-signing.sh and
+#     attach-source-tarball.sh against a stub gh, in the pattern of
+#     packaging/aur/test-await-package-runs.sh;
 #   * tag-signed.sh, the decision which tags are signed, on tags either side
 #     of the v0.6 series, release candidates and two-digit minors included;
 #   * testing/check-release-key.sh against fixture trees.
@@ -42,6 +43,7 @@ VERIFY="$HERE/verify-release.sh"
 PROVENANCE="$HERE/check-provenance.sh"
 AWAIT_SIG="$HERE/await-signature.sh"
 REQUEST="$HERE/request-signing.sh"
+ATTACH="$HERE/attach-source-tarball.sh"
 TAG_SIGNED="$HERE/tag-signed.sh"
 KEY_GUARD="$REPO_ROOT/testing/check-release-key.sh"
 
@@ -499,8 +501,12 @@ leak_case "no leakage: a refused signing" nonzero "the passphrase is wrong" "wro
 # It answers `gh api <url>` from $STUB_FIXTURE/runs/<workflow>.json,
 # artifacts/<run id>.json and zips/<artifact id>.zip; `gh release download`
 # from $STUB_FIXTURE/release.<N>/ for the Nth call, else release/, copying the
-# files that match each --pattern; and `gh workflow run` by recording its
-# arguments. It exits 1 for any call when $STUB_FIXTURE/gh-fails exists.
+# files that match each --pattern; `gh release view --json assets` by listing
+# the files in release/; `gh release upload` by copying each file into
+# release/, refusing one already there unless --clobber is given, and
+# recording each call's file names and flags; and `gh workflow run` by
+# recording its arguments. It exits 1 for any call when $STUB_FIXTURE/gh-fails
+# exists.
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -545,6 +551,38 @@ case "${1:-} ${2:-}" in
     done
     [ "$found" -eq 1 ] || { echo "no assets match the file pattern" >&2; exit 1; }
     : "$tag" ;;
+  "release view")
+    case " $* " in
+      *" --json assets "*)
+        if [ -d "$STUB_FIXTURE/release" ]; then
+          find "$STUB_FIXTURE/release" -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort
+        fi ;;
+      *) echo "stub gh: unexpected release view: $*" >&2; exit 2 ;;
+    esac ;;
+  "release upload")
+    shift 2
+    shift   # the tag
+    files=(); clobber=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --clobber) clobber=1; shift ;;
+        --repo) shift 2 ;;
+        -*) echo "stub gh: unexpected release upload flag $1" >&2; exit 2 ;;
+        *) files+=("$1"); shift ;;
+      esac
+    done
+    mkdir -p "$STUB_FIXTURE/release"
+    line=""
+    for f in "${files[@]}"; do
+      b=$(basename "$f")
+      if [ -e "$STUB_FIXTURE/release/$b" ] && [ "$clobber" -eq 0 ]; then
+        echo "stub gh: asset under the same name $b already exists" >&2; exit 1
+      fi
+      cp "$f" "$STUB_FIXTURE/release/$b"
+      line+="$b "
+    done
+    [ "$clobber" -eq 1 ] && line+="--clobber"
+    printf '%s\n' "${line% }" >> "$STUB_CALLS/upload" ;;
   "workflow run")
     shift 2
     printf '%s\n' "$*" >> "$STUB_CALLS/workflow-run" ;;
@@ -692,6 +730,19 @@ check "provenance: a checksums file with a wrong hash is untraced" nonzero \
     "checksums-linux.txt \(its hash for fips_9.9.9_amd64.deb does not match" provenance "$fx" || true
 
 defcase
+fx=$(pfixture sourcesums)
+(cd "$fx/assets" && sha256sum "fips-$VERSION-source.tar.gz" > checksums-source.txt)
+check "provenance: checksums-source.txt naming the traced source tarball is traced" zero \
+    "traced: checksums-source.txt \(every line matches a traced asset\)" provenance "$fx" || true
+
+defcase
+fx=$(pfixture badsourcesums)
+printf '%s  fips-%s-source.tar.gz\n' "$(printf 'other\n' | sha256sum | cut -d' ' -f1)" "$VERSION" \
+    > "$fx/assets/checksums-source.txt"
+check "provenance: checksums-source.txt with a wrong hash is untraced" nonzero \
+    "checksums-source.txt \(its hash for fips-$VERSION-source.tar.gz does not match" provenance "$fx" || true
+
+defcase
 fx=$(pfixture apifails)
 : > "$fx/gh-fails"
 check "provenance: an API failure is reported as could not run" nonzero "cannot judge provenance" provenance "$fx" || true
@@ -793,6 +844,105 @@ for t in v0.6.0 v0.6.0-rc1 v0.10.0; do
             fail "request-signing: $t: gh workflow run got '$recorded'"
     fi
 done
+
+# ── attach-source-tarball.sh ────────────────────────────────────────────────
+
+# A checkout of a tag that has release signing (ATREE) and one cut before it
+# (OLDTREE, no request-signing.sh).
+ATREE="$WORK/atree"
+OLDTREE="$WORK/oldtree"
+for t in "$ATREE" "$OLDTREE"; do
+    mkdir -p "$t"
+    git -C "$t" init -q
+    printf 'fips source\n' > "$t/README.md"
+    git -C "$t" add README.md
+done
+mkdir -p "$ATREE/packaging/signing"
+printf '#!/bin/sh\n' > "$ATREE/packaging/signing/request-signing.sh"
+git -C "$ATREE" add packaging/signing/request-signing.sh
+for t in "$ATREE" "$OLDTREE"; do
+    git -C "$t" -c user.name=t -c user.email=t@example.invalid commit -q -m init
+done
+SNAME="fips-$VERSION-source.tar.gz"
+
+# A release fixture whose release/ holds a .deb and the files given.
+xfixture() {
+    local fx="$WORK/xfx/$1"
+    mkdir -p "$fx/release"
+    printf 'deb bytes\n' > "$fx/release/fips_9.9.9_amd64.deb"
+    printf '%s\n' "$fx"
+}
+
+# Run attach-source-tarball.sh in a tree against a fixture. Args: fixture [tree]
+attach() {
+    local fx=$1 tree=${2:-$ATREE}
+    : > "$WORK/attach-output"
+    (cd "$tree" && with_stub "$fx" env TAG="$TAG" GITHUB_OUTPUT="$WORK/attach-output" bash "$ATTACH")
+}
+
+# Fail the current case unless checksums-source.txt in fixture $1 verifies
+# the tarball beside it. Args: fixture case-name
+sums_verify() {
+    (cd "$1/release" && sha256sum --strict -c checksums-source.txt >/dev/null 2>&1) ||
+        fail "$2: checksums-source.txt does not verify the attached tarball"
+}
+
+defcase
+fx=$(xfixture fresh)
+if check "attach: a release without the tarball gets it and its checksums file" zero \
+        "$SNAME" attach "$fx"; then
+    [ -f "$fx/release/$SNAME" ] && [ -f "$fx/release/checksums-source.txt" ] ||
+        fail "attach: fresh: the tarball or checksums-source.txt was not uploaded"
+    sums_verify "$fx" "attach: fresh"
+    want=$(git -C "$ATREE" archive --format=tar --prefix="fips-$VERSION/" HEAD | sha256sum)
+    have=$(gunzip -c "$fx/release/$SNAME" | sha256sum)
+    [ "$want" = "$have" ] || fail "attach: fresh: the tarball is not git archive of HEAD"
+    [ "$(cat "$WORK/calls/upload")" = "$(printf '%s\n%s' "$SNAME" checksums-source.txt)" ] ||
+        fail "attach: fresh: uploads were '$(cat "$WORK/calls/upload")'"
+    grep -qx 'signing=true' "$WORK/attach-output" || fail "attach: fresh: signing=true was not written"
+fi
+
+defcase
+fx=$(xfixture published)
+# A published tarball with the right contents but gzip bytes a fresh archive
+# would not reproduce, so a checksum of a fresh archive cannot match it.
+git -C "$ATREE" archive --format=tar --prefix="fips-$VERSION/" HEAD | gzip -1n > "$fx/release/$SNAME"
+before=$(sha256sum < "$fx/release/$SNAME")
+if check "attach: a release with the tarball but no checksums file gets one for the published bytes" zero \
+        "checksumming the published tarball" attach "$fx"; then
+    sums_verify "$fx" "attach: published"
+    [ "$(sha256sum < "$fx/release/$SNAME")" = "$before" ] || fail "attach: published: the tarball was replaced"
+    [ "$(cat "$WORK/calls/upload")" = checksums-source.txt ] ||
+        fail "attach: published: uploads were '$(cat "$WORK/calls/upload")'"
+    [ "$(cat "$WORK/calls/download" 2>/dev/null)" = 1 ] || fail "attach: published: the tarball was not downloaded"
+fi
+
+defcase
+fx=$(xfixture both)
+printf 'published tarball\n' > "$fx/release/$SNAME"
+(cd "$fx/release" && sha256sum "$SNAME" > checksums-source.txt)
+if check "attach: a release with both files is left untouched" zero "already attached" attach "$fx"; then
+    [ ! -e "$WORK/calls/upload" ] || fail "attach: both: uploaded '$(cat "$WORK/calls/upload")'"
+    grep -qx 'signing=true' "$WORK/attach-output" || fail "attach: both: signing=true was not written"
+fi
+
+defcase
+fx=$(xfixture predates)
+if check "attach: a tag that predates release signing gets nothing" zero "predates release signing" \
+        attach "$fx" "$OLDTREE"; then
+    [ ! -e "$WORK/calls/upload" ] || fail "attach: predates: uploaded '$(cat "$WORK/calls/upload")'"
+    [ ! -s "$WORK/attach-output" ] || fail "attach: predates: wrote output '$(cat "$WORK/attach-output")'"
+fi
+
+defcase
+fx=$(xfixture orphansums)
+printf '%064d  %s\n' 0 "$SNAME" > "$fx/release/checksums-source.txt"
+if check "attach: a checksums file without its tarball is replaced to match the new tarball" zero \
+        "had checksums-source.txt but no $SNAME" attach "$fx"; then
+    sums_verify "$fx" "attach: orphansums"
+    [ "$(cat "$WORK/calls/upload")" = "$(printf '%s\n%s' "$SNAME" "checksums-source.txt --clobber")" ] ||
+        fail "attach: orphansums: uploads were '$(cat "$WORK/calls/upload")'"
+fi
 
 # ── testing/check-release-key.sh ────────────────────────────────────────────
 
