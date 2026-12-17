@@ -25,6 +25,10 @@ pub struct Params {
     pub interval: Ms,
     /// `REKEY_MIN_LINK_AGE` (30 s).
     pub linkage: Ms,
+    /// `HANDSHAKE_TIMEOUT` (30 s), which bounds the window after a move in
+    /// which an answered redial crosses the moved-to dial (FRC-1201 Section
+    /// 5.6).
+    pub handshake: Ms,
     /// `REKEY_MIN_SESSION_AGE`, which a node chooses between 10 s and 30 s;
     /// the model's default is 10 s ([`LocalRule::SessionAge`]).
     pub sessionage: Ms,
@@ -52,6 +56,7 @@ impl Default for Params {
             unheard: 1_000,
             interval: 15_000,
             linkage: 30_000,
+            handshake: 30_000,
             sessionage: 10_000,
             loops: 4,
             flips: 6,
@@ -293,6 +298,13 @@ pub struct Pending {
     pub armed: Option<Bytes>,
     /// As initiator: the changed epoch its msg2 carried.
     pub restarted: Option<Epoch>,
+    /// As responder: its msg2 went out on the connection the msg1 arrived
+    /// on, off the established link, because the link's own connection had
+    /// closed and that connection is on the link's transport (FRC-1201
+    /// Section 5.7, "Every answer to a known peer goes on its established
+    /// link"). Its cutover makes the held link stop counting as one this
+    /// node dialed (Section 5.6).
+    pub offlink: bool,
 }
 
 /// The peer this node holds.
@@ -386,9 +398,12 @@ pub struct Redial {
     /// It is a restart candidate (rule 2), held until the peer's first
     /// frame under it (Section 5.5).
     pub restart: bool,
-    /// A restart candidate this node's own dial crossed and won the
-    /// tie-break over at its msg2 (Section 5.6): its first frame retires it
-    /// and changes nothing.
+    /// A candidate that crosses this node's own dial and loses to it
+    /// (Section 5.6): a restart candidate this node's dial won the
+    /// tie-break over at its msg2, or, at the smaller node, a redial's
+    /// candidate that crosses a dial this node moved the peer onto, for as
+    /// long as the peering holds that dial ([`Judge::left`]). Its first
+    /// frame retires it and changes nothing.
     pub yields: bool,
 }
 
@@ -428,6 +443,13 @@ pub struct Judge {
     pub flips: (Vec<Ms>, Option<Epoch>),
     /// Until when the identity is barred.
     pub barred: Option<Ms>,
+    /// The dial this node last moved the peer onto in a cross-connection,
+    /// and when, while no frame from the peer has authenticated since: a
+    /// redial answered then, with the peer still held on that dial's link
+    /// and within [`Params::handshake`], crosses it (FRC-1201 Section 5.6,
+    /// "A redial that crosses this node's own dial"). A rekey on the link
+    /// leaves the peer held there (Section 7.2, "not a new link").
+    pub moved: Option<(LinkId, Ms)>,
 }
 
 impl Judge {
@@ -449,6 +471,7 @@ impl Judge {
             chain: (Vec::new(), None),
             flips: (Vec::new(), None),
             barred: None,
+            moved: None,
         }
     }
 
@@ -539,6 +562,10 @@ impl Judge {
                 // Section 6.4: removing the peer discards its handshake
                 // state, this node's own rekey of it included.
                 self.rekey = None;
+                // Section 5.7: a redial's candidate held when the peer is
+                // lost replaces nothing and is installed as a new peer at
+                // its first frame.
+                self.left();
                 let change = self.peering.take().map(|_| Transition::Remove);
                 Step {
                     change,
@@ -724,6 +751,13 @@ impl Judge {
             };
         }
         p.record.push(leg.hs);
+        // Section 5.6: answered while the peer is still held on a dial this
+        // node moved it onto, with no frame since and within the handshake
+        // timeout, the candidate crosses that dial, and the smaller node
+        // keeps its dial.
+        let crosses = self
+            .moved
+            .is_some_and(|(link, at)| p.link == link && self.now - at < self.params.handshake);
         let mut step = Step {
             class: Some(Class::Redial),
             reply: Some(if sent { Reply::Msg2 } else { Reply::Deferred }),
@@ -737,7 +771,7 @@ impl Judge {
             at: self.now,
             sent,
             restart: false,
-            yields: false,
+            yields: crosses && self.me < self.peer,
         });
         step
     }
@@ -871,7 +905,9 @@ impl Judge {
     /// onto the candidate's session without moving address. The peering
     /// keeps its link, the link's addresses and its age, and takes the
     /// candidate's session and epoch, keeping the session's start as a
-    /// move does (Section 5.6); the frame hears it. The candidate's link is
+    /// move does (Section 5.6); the frame hears it, and the held link no
+    /// longer counts as one this node dialed (Section 5.6, "A held link
+    /// this node dialed"). The candidate's link is
     /// discarded by the close rule, and the adoption counts for the
     /// ceiling as an accepted replacement.
     fn adopted(&mut self, leg: Leg) -> Step {
@@ -884,6 +920,7 @@ impl Judge {
             .expect("an adoption keeps a held peer");
         p.hs = leg.hs;
         p.epoch = leg.epoch;
+        p.dialed = false; // Section 5.6: no longer a link this node dialed
         p.pending = None; // Sections 7.2 and 7.5, as at a move (Section 5.7)
         p.previous = None;
         p.heard = true;
@@ -925,6 +962,11 @@ impl Judge {
 
     /// Answers the peer's rekey msg1 and arms a pending session.
     fn arm(&mut self, leg: Leg) -> Step {
+        let offlink = self.peering.as_ref().is_some_and(|p| {
+            !self.onlink(p, leg.from)
+                && !self.reachable(p)
+                && leg.from.transport == p.current.transport
+        });
         let p = self
             .peering
             .as_mut()
@@ -934,6 +976,7 @@ impl Judge {
             initiator: false,
             armed: Some(leg.bytes),
             restarted: None,
+            offlink,
         });
         p.record.push(leg.hs);
         Step {
@@ -963,6 +1006,7 @@ impl Judge {
         }
         self.peering = None;
         self.rekey = None; // rule 3.3: torn down "as on a restart" (Section 5.5)
+        self.left();
         let mut step = self.install(class, leg, sent);
         step.rule = Some(LocalRule::DampenerStamp);
         if step.change == Some(Transition::Promote) {
@@ -1096,6 +1140,7 @@ impl Judge {
             // peer torn down "as on a restart" (Section 5.5), and no
             // dampener stamp.
             self.rekey = None;
+            self.left();
             self.peering = Some(dialed);
             let mut step = change(Transition::Replace);
             step.rule = Some(LocalRule::DampenerStamp);
@@ -1120,6 +1165,7 @@ impl Judge {
             });
             moveto(p, a, from);
             self.rekey = None; // Section 7.2, as at any move; the fallback keeps none
+            self.crossed(a.link);
             let mut step = change(Transition::Move);
             step.rule = Some(LocalRule::LateSecondDial);
             return step;
@@ -1132,12 +1178,37 @@ impl Judge {
             self.rekey = None; // Section 7.2: discarded with the session moved off
             let mut step = change(Transition::Move);
             step.closes = self.close(link, setup, binding);
+            self.crossed(a.link);
             return step;
         }
         // The larger node keeps its inbound handshake.
         let mut step = change(Transition::Keep);
         step.closes = self.close(a.link, a.to, a.binding);
         step
+    }
+
+    /// This node moved the peer onto its dial `link` in a cross-connection:
+    /// the window in which an answered redial crosses that dial opens, and
+    /// a redial's candidate held now crosses it, so the smaller node keeps
+    /// its dial at the candidate's first frame (FRC-1201 Section 5.6).
+    fn crossed(&mut self, link: LinkId) {
+        self.moved = Some((link, self.now));
+        let smaller = self.me < self.peer;
+        if let Some(r) = self.redial.as_mut().filter(|r| !r.restart) {
+            r.yields = smaller;
+        }
+    }
+
+    /// The peering leaves the dial this node moved the peer onto, as when
+    /// the peer is lost, replaced (rule 3.3) or restarted at this node's
+    /// own msg2: the window after the move closes, and a redial's
+    /// candidate no longer crosses that dial, so Section 5.6 leaves the
+    /// smaller node no dial to keep at its first frame.
+    fn left(&mut self) {
+        self.moved = None;
+        if let Some(r) = self.redial.as_mut().filter(|r| !r.restart) {
+            r.yields = false;
+        }
     }
 
     /// The peering this node installs from its own completed handshake.
@@ -1195,6 +1266,7 @@ impl Judge {
     /// `paths` paths, a path message if `message`.
     fn frame(&mut self, hs: Hs, from: Addr, paths: u8, message: bool) -> Step {
         if self.redial.is_some_and(|r| r.leg.hs == hs) {
+            self.moved = None; // Section 5.6: a frame from the peer ends the window
             return self.swapped(from);
         }
         let now = self.now;
@@ -1220,11 +1292,16 @@ impl Judge {
                 step.rule = Some(LocalRule::LateSecondDial);
                 step.closes = self.close(f.link, f.setup, f.binding);
             }
-        } else if p.pending.is_some_and(|pd| !pd.initiator && pd.hs == hs) {
+        } else if let Some(pd) = p.pending.filter(|pd| !pd.initiator && pd.hs == hs) {
             p.previous = Some(p.hs);
             p.hs = hs;
             p.sessionborn = now;
             p.pending = None;
+            if pd.offlink {
+                // Section 5.6: the held link stops counting as one this
+                // node dialed once such a rekey is cut over here.
+                p.dialed = false;
+            }
             step.change = Some(Transition::RekeyCutover);
         } else if let Some(pd) = p.pending.filter(|pd| pd.initiator && pd.hs == hs) {
             // Section 7.4: a frame under this node's own pending session
@@ -1238,6 +1315,7 @@ impl Judge {
         } else {
             return step;
         }
+        self.moved = None; // Section 5.6: a frame from the peer ends the window
         let p = self.peering.as_mut().expect("held above");
         p.heard = true;
         p.last = Some(now);
@@ -1289,6 +1367,7 @@ impl Judge {
                 initiator: true,
                 armed: None,
                 restarted,
+                offlink: false,
             });
         }
         Step::default()

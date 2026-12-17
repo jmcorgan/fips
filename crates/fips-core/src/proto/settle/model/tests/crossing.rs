@@ -386,3 +386,282 @@ fn a_move_drops_this_nodes_own_rekey_attempt_so_its_msg2_later_cuts_nothing_over
     assert_eq!(j.step(Event::RekeyCutover).change, None);
     assert_eq!(j.settled(), Some((Hs(1), LinkId(2), at(2))));
 }
+
+/// The larger node holds the smaller on a link it dialed to `at(1)`, on
+/// `binding`; 31 s on, past the rekey floors, `then` runs, and the larger
+/// node's own later dial to `at(5)` completes.
+fn dialed_then(binding: Binding, then: &[Event]) -> (Judge, Step) {
+    let mut j = judge(LARGE, SMALL);
+    j.run(&[
+        dial(1, 1, at(SMALL_AT), binding),
+        msg2(1, E1, at(SMALL_AT)),
+        wait(31_000),
+    ]);
+    j.run(then);
+    j.step(dial(2, 3, at(5), binding));
+    let s = j.step(msg2(2, E1, at(5)));
+    (j, s)
+}
+
+/// An address on a second transport.
+fn other(port: u16) -> Addr {
+    Addr {
+        transport: 2,
+        at: port,
+    }
+}
+
+#[test]
+fn after_an_adoption_the_held_link_is_no_longer_one_this_node_dialed_and_the_ordering_decides() {
+    // FRC-1201 Section 5.6, "A held link this node dialed": the held link
+    // stops counting as one this node dialed once this node has moved the
+    // held peering onto a redial's session on it (Section 5.7), so the
+    // larger node keeps its inbound handshake at its later dial.
+    let (j, s) = dialed_then(
+        Binding::Connectionless,
+        &[
+            msg1(11, 110, E1, 11, other(8), Binding::Connected),
+            frame(11, at(SMALL_AT)),
+        ],
+    );
+    assert_eq!(s.change, Some(Transition::Keep));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(SMALL_AT))));
+}
+
+#[test]
+fn after_a_rekey_answered_on_the_peers_new_connection_the_ordering_decides_the_later_dial() {
+    // FRC-1201 Section 5.6: the held link stops counting as one this node
+    // dialed when a frame has cut over, at this node as responder, a rekey
+    // whose msg2 went out on the connection the peer's msg1 arrived on
+    // because the link's own connection had closed (Section 5.7, rule
+    // 4.1). The frame from the new address on the link's transport moves
+    // the peer there (Section 6.4).
+    let (j, s) = dialed_then(
+        Binding::Connected,
+        &[
+            Event::Close { at: at(SMALL_AT) },
+            msg1(11, 110, E1, 2, at(7), Binding::Connected),
+            frame(11, at(7)),
+        ],
+    );
+    assert_eq!(s.change, Some(Transition::Keep));
+    assert_eq!(s.closes, alloc::vec![at(5)], "the given-up dial's link");
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(7))));
+}
+
+#[test]
+fn a_rekey_answered_from_another_transport_leaves_the_link_one_this_node_dialed() {
+    // FRC-1201 Section 5.6: a rekey the peer starts otherwise leaves the
+    // link one this node dialed; an answer on the arrival connection is
+    // allowed only on the link's transport (Section 5.7), so the larger
+    // node still moves onto its later dial.
+    let (_, s) = dialed_then(
+        Binding::Connected,
+        &[
+            Event::Close { at: at(SMALL_AT) },
+            msg1(11, 110, E1, 2, other(7), Binding::Connected),
+            frame(11, other(7)),
+        ],
+    );
+    assert_eq!(s.change, Some(Transition::Move));
+}
+
+#[test]
+fn a_rekey_answered_on_the_link_leaves_the_link_one_this_node_dialed() {
+    // FRC-1201 Section 5.6: a rekey the peer starts on the link leaves the
+    // link one this node dialed.
+    let (_, s) = dialed_then(
+        Binding::Connectionless,
+        &[
+            msg1(11, 110, E1, 1, at(SMALL_AT), Binding::Connectionless),
+            frame(11, at(SMALL_AT)),
+        ],
+    );
+    assert_eq!(s.change, Some(Transition::Move));
+}
+
+/// The peer's redial: a fresh msg1 of handshake 11 on a connection from
+/// `at(13)`.
+fn crossing_redial() -> Event {
+    msg1(11, 110, E1, 4, at(13), Binding::Connected)
+}
+
+/// The smaller node holds the larger from its msg1 on a connection from
+/// `at(12)` and hears it; its own dial to `at(2)` is opened, `before` runs,
+/// and the dial's msg2 moves the peer onto it by the tie-break.
+fn smaller_moved(before: &[Event]) -> Judge {
+    let mut j = judge(SMALL, LARGE);
+    j.run(&[
+        msg1(10, 100, E1, 1, at(12), Binding::Connected),
+        frame(10, at(12)),
+        wait(1_000),
+        dial(1, 2, at(2), Binding::Connected),
+    ]);
+    j.run(before);
+    let s = j.step(msg2(1, E1, at(2)));
+    assert_eq!(s.change, Some(Transition::Move), "precondition: the move");
+    j
+}
+
+#[test]
+fn a_redial_held_at_the_smaller_nodes_move_crosses_its_dial_and_its_frame_changes_nothing() {
+    // FRC-1201 Section 5.6, "A redial that crosses this node's own dial":
+    // a candidate held at the move crosses the dial, and at its first frame
+    // the smaller node keeps its own dial and discards the candidate,
+    // tearing its link down as a losing handshake's.
+    let mut j = smaller_moved(&[crossing_redial()]);
+    let s = j.step(frame(11, at(13)));
+    assert_eq!(s.change, None);
+    assert_eq!(s.closes, alloc::vec![at(13)], "the candidate's link");
+    assert!(j.redial.is_none());
+    assert_eq!(j.settled(), Some((Hs(1), LinkId(2), at(2))));
+}
+
+#[test]
+fn a_redial_held_at_the_larger_nodes_move_crosses_its_dial_and_its_frame_installs_it() {
+    // FRC-1201 Section 5.6: the larger node installs a crossing candidate
+    // as Section 5.7 states. It moves only off a link it dialed.
+    let mut j = judge(LARGE, SMALL);
+    j.run(&[
+        dial(1, 1, at(SMALL_AT), Binding::Connected),
+        msg2(1, E1, at(SMALL_AT)),
+        wait(2_000),
+        dial(2, 3, at(5), Binding::Connected),
+        crossing_redial(),
+    ]);
+    let moved = j.step(msg2(2, E1, at(5)));
+    assert_eq!(
+        moved.change,
+        Some(Transition::Move),
+        "precondition: the move"
+    );
+    let s = j.step(frame(11, at(13)));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(4), at(13))));
+}
+
+#[test]
+fn a_redial_answered_inside_the_window_after_the_smaller_nodes_move_crosses_its_dial() {
+    // FRC-1201 Section 5.6: answered after the move, while the peer is
+    // still held on the dial, no frame from it has authenticated and less
+    // than the handshake timeout has passed, the candidate crosses.
+    let mut j = smaller_moved(&[]);
+    j.run(&[wait(29_999), crossing_redial()]);
+    let s = j.step(frame(11, at(13)));
+    assert_eq!(s.change, None);
+    assert_eq!(s.closes, alloc::vec![at(13)]);
+    assert_eq!(j.settled(), Some((Hs(1), LinkId(2), at(2))));
+}
+
+#[test]
+fn a_redial_answered_after_this_nodes_own_rekey_cut_over_on_the_moved_to_dial_still_crosses_it() {
+    // FRC-1201 Section 5.6: the window holds while the peer is still held
+    // on the dial, and a rekey runs on the existing link (Section 7.2, "not
+    // a new link"), so this node's own rekey cut over at its check, with no
+    // frame from the peer, leaves a later redial crossing the dial.
+    let mut j = smaller_moved(&[]);
+    j.run(&[
+        wait(1_000),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+    ]);
+    let cut = j.step(Event::RekeyCutover);
+    assert_eq!(
+        cut.change,
+        Some(Transition::RekeyCutover),
+        "precondition: the cutover"
+    );
+    j.run(&[wait(1_000), crossing_redial()]);
+    let s = j.step(frame(11, at(13)));
+    assert_eq!(s.change, None);
+    assert_eq!(s.closes, alloc::vec![at(13)], "the candidate's link");
+    assert_eq!(j.settled(), Some((Hs(20), LinkId(2), at(2))));
+}
+
+#[test]
+fn a_redial_answered_after_a_frame_under_the_moved_to_session_is_installed_at_its_frame() {
+    // FRC-1201 Section 5.6: a frame from the peer under the moved-to session
+    // ends the window, so a later redial crosses nothing.
+    let mut j = smaller_moved(&[]);
+    j.run(&[wait(500), frame(1, at(2)), wait(500), crossing_redial()]);
+    let s = j.step(frame(11, at(13)));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(4), at(13))));
+}
+
+#[test]
+fn a_redial_answered_at_the_handshake_timeout_after_the_move_is_installed_at_its_frame() {
+    // FRC-1201 Section 5.6: the window is less than `HANDSHAKE_TIMEOUT`.
+    let mut j = smaller_moved(&[]);
+    j.run(&[wait(30_000), crossing_redial()]);
+    let s = j.step(frame(11, at(13)));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(4), at(13))));
+}
+
+#[test]
+fn a_redial_held_at_the_smaller_nodes_move_is_installed_at_its_frame_once_the_peer_is_lost() {
+    // FRC-1201 Section 5.7: if the held peer is lost meanwhile, the
+    // candidate replaces nothing and is installed as a new peer at its first
+    // frame. The dial it crossed (Section 5.6) went with the peer, so the
+    // smaller node has no dial left to keep.
+    let mut j = smaller_moved(&[crossing_redial()]);
+    assert_eq!(j.step(Event::Lost).change, Some(Transition::Remove));
+    let s = j.step(frame(11, at(13)));
+    assert_eq!(s.change, Some(Transition::Promote));
+    assert!(s.closes.is_empty());
+    assert!(j.redial.is_none());
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(4), at(13))));
+}
+
+#[test]
+fn a_redial_held_at_the_smaller_nodes_move_no_longer_crosses_once_a_replacement_leaves_the_dial() {
+    // FRC-1201 Section 5.6: a candidate crosses a dial this node moved the
+    // peer onto. A rule 3.3 replacement (Section 5.7) leaves that dial, so
+    // the smaller node has no dial left to keep at the candidate's frame.
+    // The candidate stays held across the replacement (Section 5.7).
+    let mut j = smaller_moved(&[crossing_redial()]);
+    let s = last(
+        &mut j,
+        &[
+            wait(15_000),
+            msg1(12, 120, E1, 5, at(2), Binding::Connected),
+        ],
+    );
+    assert_eq!(
+        s.change,
+        Some(Transition::Replace),
+        "precondition: rule 3.3"
+    );
+    assert_eq!(
+        j.redial.map(|r| (r.leg.hs, r.yields)),
+        Some((Hs(11), false))
+    );
+    assert_eq!(j.moved, None);
+}
+
+#[test]
+fn a_redial_held_at_the_smaller_nodes_move_no_longer_crosses_once_its_own_msg2_restarts_the_peer() {
+    // FRC-1201 Section 5.6: a restart found at this node's own msg2 replaces
+    // the peering by that dial (Section 5.5), leaving the dial the candidate
+    // crossed. The candidate, a redial's, stays held across the restart
+    // (Section 5.7).
+    let mut j = smaller_moved(&[crossing_redial()]);
+    let s = last(
+        &mut j,
+        &[dial(3, 6, at(3), Binding::Connected), msg2(3, E2, at(3))],
+    );
+    assert_eq!(
+        s.change,
+        Some(Transition::Replace),
+        "precondition: the restart"
+    );
+    assert_eq!(
+        j.redial.map(|r| (r.leg.hs, r.yields)),
+        Some((Hs(11), false))
+    );
+    assert_eq!(j.moved, None);
+}

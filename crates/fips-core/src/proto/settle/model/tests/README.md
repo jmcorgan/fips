@@ -23,9 +23,15 @@ value it asserts.
 - `crossing.rs`: Section 5.6: the tie-break in both address orders, the
   own-dial rule, a msg1 after the peer is held, a msg2 with a changed
   epoch, a restart that crosses an own dial at each node and a candidate
-  that takes no part in it, what a move discards (the left link's pending
-  session, and this node's own rekey attempt, Section 7.2), and the
-  late-second-dial, late-stored-msg2 and aged-link values.
+  that takes no part in it, a redial that crosses a dial this node moved
+  the peer onto (held at the move, or answered inside the window a frame
+  or the handshake timeout ends, and which this node's own rekey on the
+  dial leaves open), what a move discards (the left link's pending
+  session, and this node's own rekey attempt, Section 7.2), when
+  a held link stops counting as one this node dialed (an adoption, and a
+  rekey answered on the peer's new connection) and the rekeys that leave
+  it one, and the late-second-dial, late-stored-msg2 and aged-link
+  values.
 - `close.rs`: Section 5.6's close clause and the addresses each live link
   still needs.
 - `redial.rs`: Section 5.7's redial: a fresh msg1 off the link answered

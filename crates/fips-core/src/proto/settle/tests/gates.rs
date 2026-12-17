@@ -436,6 +436,7 @@ fn the_default_intervals_are_the_frcs() {
     let core = Params::default();
     assert_eq!(u128::from(model.unheard), core.unheard.as_millis());
     assert_eq!(u128::from(model.interval), core.interval.as_millis());
+    assert_eq!(u128::from(model.handshake), core.handshake.as_millis());
     assert_eq!(model.loops, core.loops as usize);
     assert_eq!(model.flips, core.flips as usize);
     assert_eq!(u128::from(model.loopwindow), core.loopwindow.as_millis());

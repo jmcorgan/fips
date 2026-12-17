@@ -170,6 +170,50 @@ fn restart_crossing(sent: bool, epoch: Epoch) -> Vec<Event> {
     ]
 }
 
+/// An address on a second transport.
+fn second(port: u16) -> Addr {
+    Addr {
+        transport: 2,
+        at: port,
+    }
+}
+
+/// The larger node holds the smaller on a link it dialed to `at(1)`; 31 s
+/// on, `then` runs, and its own later dial to `at(5)` completes.
+fn dialed_then(binding: Binding, then: &[Event]) -> Vec<Event> {
+    let mut h = alloc::vec![
+        dial(1, 1, at(1), binding),
+        msg2(1, E1, at(1)),
+        wait(STARTABLE),
+    ];
+    h.extend_from_slice(then);
+    h.push(dial(2, 3, at(5), binding));
+    h.push(msg2(2, E1, at(5)));
+    h
+}
+
+/// The peer's redial of the model's crossing tests, on a connection from
+/// `at(13)`.
+fn crossing_redial() -> Event {
+    msg1(11, 110, E1, 4, at(13), CO)
+}
+
+/// The smaller node holds the larger from its msg1 on a connection from
+/// `at(12)`, heard; its own dial to `at(2)` opens, `before` runs, the
+/// dial's msg2 moves the peer onto it, and `after` runs.
+fn smaller_moved(before: &[Event], after: &[Event]) -> Vec<Event> {
+    let mut h = alloc::vec![
+        msg1(10, 100, E1, 1, at(12), CO),
+        frame(10, at(12)),
+        wait(1_000),
+        dial(1, 2, at(2), CO),
+    ];
+    h.extend_from_slice(before);
+    h.push(msg2(1, E1, at(2)));
+    h.extend_from_slice(after);
+    h
+}
+
 /// Every history of the model's table tests, and the gates' own-msg2
 /// histories.
 fn histories() -> Vec<History> {
@@ -704,6 +748,104 @@ fn histories() -> Vec<History> {
                     Event::RekeyCutover,
                 ],
             ),
+        ),
+        // model/tests/crossing.rs, rekeys that leave a held link one this
+        // node dialed
+        (
+            "a rekey answered from another transport, then a later dial",
+            LARGE,
+            SMALL,
+            dialed_then(
+                CO,
+                &[
+                    Event::Close { at: at(1) },
+                    msg1(11, 110, E1, 2, second(7), CO),
+                    frame(11, second(7)),
+                ],
+            ),
+        ),
+        (
+            "a rekey answered on the link, then a later dial",
+            LARGE,
+            SMALL,
+            dialed_then(CL, &[msg1(11, 110, E1, 1, at(1), CL), frame(11, at(1))],),
+        ),
+        // model/tests/crossing.rs, a redial that crosses an own dial
+        (
+            "a redial held at the smaller node's move, then its frame",
+            SMALL,
+            LARGE,
+            smaller_moved(&[crossing_redial()], &[frame(11, at(13))]),
+        ),
+        (
+            "a redial held at the smaller node's move, the peer lost, then its frame",
+            SMALL,
+            LARGE,
+            smaller_moved(&[crossing_redial()], &[Event::Lost, frame(11, at(13))]),
+        ),
+        (
+            "a redial held at the larger node's move, then its frame",
+            LARGE,
+            SMALL,
+            alloc::vec![
+                dial(1, 1, at(1), CO),
+                msg2(1, E1, at(1)),
+                wait(2_000),
+                dial(2, 3, at(5), CO),
+                crossing_redial(),
+                msg2(2, E1, at(5)),
+                frame(11, at(13)),
+            ],
+        ),
+        (
+            "a redial answered inside the window after the smaller node's move",
+            SMALL,
+            LARGE,
+            smaller_moved(&[], &[wait(29_999), crossing_redial(), frame(11, at(13))]),
+        ),
+        (
+            "a redial answered after a frame under the moved-to session",
+            SMALL,
+            LARGE,
+            smaller_moved(
+                &[],
+                &[
+                    wait(500),
+                    frame(1, at(2)),
+                    wait(500),
+                    crossing_redial(),
+                    frame(11, at(13)),
+                ],
+            ),
+        ),
+        // The same past the rekey floors, so the core starts the rekey too.
+        (
+            "a redial answered after this node's own rekey cut over on the moved-to dial",
+            SMALL,
+            LARGE,
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(12), CO),
+                frame(10, at(12)),
+                wait(STARTABLE),
+                dial(1, 2, at(2), CO),
+                msg2(1, E1, at(2)),
+                wait(1_000),
+                Event::RekeyStart { hs: Hs(20) },
+                Event::RekeyMsg2 {
+                    hs: Hs(20),
+                    epoch: E1
+                },
+                Event::RekeyCutover,
+                wait(1_000),
+                crossing_redial(),
+                frame(11, at(13)),
+            ],
+        ),
+        (
+            "a redial answered at the handshake timeout after the move",
+            SMALL,
+            LARGE,
+            smaller_moved(&[], &[wait(30_000), crossing_redial(), frame(11, at(13))]),
         ),
         // model/tests/gates.rs and roam.rs, frames under the previous
         // session
