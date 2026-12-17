@@ -235,7 +235,10 @@ host-app guide. Transport and feature availability varies by platform.
 | Package format |    `.deb`     | AUR  | flake | `.pkg` | `.ipk` / `.apk` | `.pkg`  |   ❌    |   ZIP   |
 
 A column records what builds and runs in a packaged daemon, FreeBSD on
-x86_64 only. **Native API** is the native datagram API, which is off by
+x86_64 only. **Ethernet** includes Wi-Fi: the Ethernet transport runs
+on a Wi-Fi interface in infrastructure mode, on Linux and macOS alike.
+**BLE** is experimental on every platform it builds for.
+**Native API** is the native datagram API, which is off by
 default; Windows cannot carry it, because it has no `SCM_RIGHTS` with
 which to pass a descriptor. **Package format** names the artifact you install,
 and a ❌ there means the platform ships none. Windows is the odd one:

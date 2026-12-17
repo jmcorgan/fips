@@ -336,10 +336,16 @@ A typical discoverable node sets `announce`, `auto_connect`, and
 
 ### WiFi Compatibility
 
-WiFi interfaces in infrastructure (managed) mode work transparently for
-unicast — the mac80211 subsystem handles frame translation between 802.11
-and 802.3. Broadcast neighbor detection is unreliable in managed mode because
-access points commonly isolate clients from each other's broadcast traffic.
+WiFi is not a separate transport: the Ethernet transport runs on a WiFi
+interface in infrastructure (managed) mode, on Linux and on macOS, and
+unicast works as it does on a cable. On Linux the mac80211 subsystem
+translates between 802.11 and 802.3. On macOS the BPF backend binds the
+WiFi interface (usually `en0`) by name like a wired one, and macOS hands
+BPF Ethernet-framed frames on it; the backend never selects a link type,
+so it relies on that framing. Mac WiFi links have been run this way in
+the field. Broadcast neighbor detection is unreliable in managed mode
+because access points commonly isolate clients from each other's
+broadcast traffic.
 
 Startup logging:
 
@@ -1546,7 +1552,7 @@ while the daemon is running.
 | UDP/IP | **Implemented** | Primary transport, AsyncFd/recvmsg, SO_RXQ_OVFL kernel drop detection |
 | TCP/IP | **Implemented** | FMP header-based framing, non-blocking connect |
 | Ethernet | **Implemented** | AF_PACKET SOCK_DGRAM, EtherType 0x2121, neighbor beacons; Linux (AF_PACKET) and macOS (BPF) |
-| WiFi | **Implemented** (via Ethernet transport, infrastructure mode) | mac80211 translates 802.11↔802.3; broadcast beacons unreliable through APs |
+| WiFi | **Implemented** (via Ethernet transport, infrastructure mode) | Linux (mac80211 translates 802.11↔802.3) and macOS (BPF on the WiFi interface, which macOS presents with Ethernet framing); broadcast beacons unreliable through APs |
 | Tor | **Implemented** | Outbound SOCKS5, inbound via onion service, .onion and clearnet addressing |
 | Nym | **Implemented** | Outbound-only SOCKS5 through nym-socks5-client, mixnet anonymity, IP/hostname addressing |
 | BLE | **Implemented** (glibc Linux, Android and macOS; experimental) | L2CAP CoC, per-connection MTU (2048 default), per-link MTU; musl, FreeBSD and Windows have no backend |
