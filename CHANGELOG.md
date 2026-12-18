@@ -575,6 +575,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unsigned, as do the OpenWrt packages' Blossom copies and NIP-94 events and
   the `fips-git` AUR package.
 
+- The release signing key is published: fingerprint
+  `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C`, user ID "The FIPS
+  Project <fips@fips.network>", in `packaging/signing/fips-release-key.asc`
+  and on keys.openpgp.org and keyserver.ubuntu.com. v0.6.0, its release
+  candidates included, is the first release signed with it;
+  `docs/how-to/verify-downloads.md` shows how to verify a download.
+
 - The NixOS module takes its configuration and identity from the NixOS
   configuration. `services.fips.settings` renders `/etc/fips/fips.yaml`,
   merged over the module's defaults for the TUN, the DNS responder, the UDP
@@ -620,13 +627,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fips-core`, the `no_std` protocol core, is published on crates.io beside
   `fips-mesh`, at the same version, and `fips-mesh` requires exactly that
   version of it. Its first version is 0.6.0. Versions 0.4.65 and below under
-  that name are a different library, and 0.6.0 is not semver-compatible with
-  them, so a `fips-core = "0.4"` requirement never selects it. Its `ring`
-  feature seals and opens transport messages with `ring` instead of
-  RustCrypto's ChaCha20-Poly1305; `fips-mesh` turns it on, and a bare-metal
-  build leaves it off. Add it with no other features: `test-hooks` and
-  `slow-tests` exist for the project's own tests and carry no stability
-  promise.
+  that name were published from a separate code base, and 0.6.0 is not
+  semver-compatible with them, so a `fips-core = "0.4"` requirement never
+  selects it. Its `ring` feature seals and opens transport messages with
+  `ring` instead of RustCrypto's ChaCha20-Poly1305; `fips-mesh` turns it on,
+  and a bare-metal build leaves it off. Add it with no other features:
+  `test-hooks` and `slow-tests` exist for the project's own tests and carry no
+  stability promise.
 
 - `TransportError::InterfaceUnavailable { interface }`. A missing interface and
   a typo'd interface name were previously the same flat
@@ -1428,6 +1435,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PATH`.
   ([#226](https://github.com/jmcorgan/fips/pull/226),
   [@jurraca](https://github.com/jurraca))
+
+#### Dependencies
+
+- `serde`, `serde_core` and `serde_derive` move to 1.0.230, off 1.0.229, which
+  crates.io has yanked. This is not a security fix.
 
 ### Removed
 
@@ -2530,11 +2542,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Examples
 
-- The k8s sidecar and Nostr relay examples use a `fips.yaml` mounted at
-  `/etc/fips/fips.yaml` as it is. Before, their startup scripts always wrote
-  that file, so the custom-config recipe both READMEs give made the
-  container exit on a read-only mount and replaced the mounted file on a
-  writable one.
+- The k8s sidecar example and the `sidecar-nostr-relay` example use a
+  `fips.yaml` mounted at `/etc/fips/fips.yaml` as it is. Before, their startup
+  scripts always wrote that file, so the custom-config recipe both READMEs
+  give made the container exit on a read-only mount and replaced the mounted
+  file on a writable one.
 
 #### Documentation
 
@@ -2566,6 +2578,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   positives cannot cause loops, and the tutorials no longer write every mesh
   address as `fd97:`. `SECURITY.md` now gives <security@fips.network> as the
   address for vulnerability reports.
+
+- The unprivileged-user guide's `ExecStartPre=` line now runs `setcap` as
+  root (`ExecStartPre=+/sbin/setcap ...`). As written before, it ran as the
+  `fips` user, `setcap` failed, and the service did not start. The packaged
+  `torrc.fips` example now shows the Tor transport's `advertised_port`, which
+  must equal the onion service's virtual port (8443 in the example) when the
+  node advertises on Nostr, and `build-rpm.sh --help` lists its options
+  before its environment variables.
 
 ### Security
 
@@ -2789,8 +2809,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unsoundness advisories; its only user, `faster-hex`, uses it only when
   built without `alloc`, and `nostr` builds it with `alloc`.
 
-- `serde`, `serde_core` and `serde_derive` move to 1.0.230, off 1.0.229,
-  which crates.io has yanked.
+- `tokio` moves to 1.54.2, from 1.53.1, and FIPS now requires at least 1.53.3.
+  This clears RUSTSEC-2026-0386. Tokio's safe `AsyncFd` constructors could
+  register a descriptor the caller does not own, breaking I/O safety. 1.53.3
+  deprecates them in favor of the `unsafe` `AsyncFd::register`. FIPS now
+  registers its seqpacket, AF_PACKET, UDP and link-watcher sockets through
+  `AsyncFd::register`. Each of those sockets owns its descriptor for as long
+  as it is registered, so behavior does not change.
+
+- `rustix` moves to 1.1.6, from 1.1.4. This clears RUSTSEC-2026-0486, which
+  concerns unsound extended-attribute functions that FIPS does not call.
 
 ## [0.5.4] - 2026-12-16
 
