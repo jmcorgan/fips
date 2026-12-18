@@ -1,4 +1,6 @@
-//! FRC-1201 Section 5.7: one test per classification rule, in order.
+//! FRC-1201 Section 5.7: one test per classification rule, in order, with
+//! rule 4.4 resolved at both ends by Section 7.3, Section 7.4's cutover at
+//! the peer's frame, and an own rekey ended with its peer (Section 6.4).
 
 use super::*;
 use crate::proto::settle::model::judge::{Class, Reply, Transition};

@@ -457,7 +457,8 @@ pub enum Shape {
     StaleFrame,
     /// The peer's own rekey msg1 left a node on its handshake, installed or
     /// replacing, where a restart had left the node unable to judge it as
-    /// a rekey; an observation against FRC-1201, which says nothing of it.
+    /// a rekey; FRC-1201 Section 5.5 has the peer complete it as a restart
+    /// revealed in its rekey msg2.
     RekeyInstall,
     /// A msg1 from its sender's previous life left the receiver on its
     /// handshake; an observation against FRC-1201, whose gates admit it
