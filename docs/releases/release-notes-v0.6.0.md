@@ -157,6 +157,8 @@ The protocol logic is now its own crate, `fips-core`, with no operating-system d
 
 Code written against v0.5.3's `fips-mesh` library needs changes to build against v0.6.0: import paths moved to `fips_core`, public enums gained variants, some methods are no longer public, and the source tree is a Cargo workspace with `fips-mesh` in `crates/fips`. The [migration guide](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md) gives what to do for each change, including the library changes v0.6.0 shares with v0.5.4.
 
+The git dependency in the [native datagram API how-to](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/use-the-native-datagram-api.md) and the [one-thread poll loop how-to](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/serve-many-peers-on-one-thread.md) pins `tag = "v0.6.0"`, so it builds this release rather than the default branch, which is the next release in development.
+
 Because `fips-core` is `no_std`, much of what a bare-metal FIPS node needs now exists as a crate other projects can build on. That is a direction, not a feature of this release: FIPS does not run on a microcontroller today.
 
 ## Under the hood
