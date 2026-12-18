@@ -972,6 +972,9 @@ fn histories() -> Vec<History> {
                 ],
             ),
         ),
+        // model/tests/classify.rs, gates.rs and roam.rs, cutovers at the
+        // peer's frame, the first from a new address with a rekey msg1
+        // from there after it, and a restart revealed in a rekey msg2
         (
             "a cutover frame from a new address, then a rekey msg1 from there",
             SMALL,

@@ -1,5 +1,7 @@
 //! FRC-1201 Section 5.5: the restart gates' edges, the definition of heard
-//! from, and the dampener stamping the model chooses.
+//! from, the dampener stamping the model chooses, the restart candidate
+//! and its copies, a restart revealed in a rekey msg2, and the previous
+//! session's frames and discard (Section 7.5).
 
 use super::*;
 use crate::proto::settle::model::judge::{Class, Gate, LocalRule, Reply, Transition};

@@ -1,7 +1,8 @@
 //! Table tests for the reference model: one per FRC-1201 Section 5.7 rule,
-//! one per Section 5.5 gate edge, the Section 5.6 tie-break, own-dial rule
-//! and close clause, and one per local rule value. Each test cites the FRC
-//! section and rule it reads.
+//! one per Section 5.5 gate edge, the Section 5.6 tie-break, own-dial rule,
+//! crossings and close clause, the rekey rules of Sections 6.4 and 7.2 to 7.5
+//! that settlement meets, and one per local rule value. Each test cites the
+//! FRC section and rule it reads.
 
 mod classify;
 mod close;

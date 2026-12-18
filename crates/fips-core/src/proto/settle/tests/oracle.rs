@@ -387,9 +387,8 @@ pub fn by_shape(w: &World, b: &Breach) -> bool {
 /// ([`Left::Pending`]), among the sessions and pending the breach names.
 /// Origins kept and not current sessions only, since a heal may rekey
 /// both ends after the shape; a shared handshake and not all of them,
-/// since a shape's split often forms after the delivery that showed it,
-/// as when a late crossing dial parts a restarted node installed from its
-/// peer's rekey, and either end can be the one that moved.
+/// since a shape's split can form after the delivery that showed it, and
+/// either end can be the one that moved.
 ///
 /// Each shape spares its own clauses only: a split shape a split; the dial
 /// on an aged link its pending, and a split once one end has taken that

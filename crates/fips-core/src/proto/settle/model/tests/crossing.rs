@@ -1,6 +1,9 @@
 //! FRC-1201 Section 5.6: the tie-break in both address orders, the
-//! own-dial rule, a msg1 after the peer is held, and the local rules for a
-//! late second dial, a late stored msg2 and an aged link.
+//! own-dial rule and when a held link stops counting as one this node
+//! dialed, a msg1 after the peer is held, a msg2 with a changed epoch, a
+//! restart and a redial that cross an own dial, what a move discards
+//! (Section 7.2), and the local rules for a late second dial, a late stored
+//! msg2 and an aged link.
 
 use super::*;
 use crate::proto::settle::model::judge::{Class, LocalRule, Reply, Transition};

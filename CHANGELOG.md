@@ -2745,7 +2745,10 @@ with v0.5.x or earlier peers.
   `torrc.fips` example now shows the Tor transport's `advertised_port`, which
   must equal the onion service's virtual port (8443 in the example) when the
   node advertises on Nostr, and `build-rpm.sh --help` lists its options
-  before its environment variables.
+  before its environment variables. The Nostr mixnet relay example's
+  troubleshooting steps now say that `docker compose down -v`, which they
+  give for changing the Nym provider, also deletes the relay's `relay-data`
+  volume.
 
 ### Security
 

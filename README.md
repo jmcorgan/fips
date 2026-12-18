@@ -185,6 +185,15 @@ For the binaries alone, without an installer:
 cargo build --release
 ```
 
+On glibc Linux the build includes BLE and needs libdbus
+(`sudo apt install libdbus-1-dev pkg-config` on Debian and Ubuntu);
+without it the build fails in `libdbus-sys`.
+
+The repository also ships a [Nix flake](flake.nix): `nix develop` gives
+a shell with the pinned toolchain and the build prerequisites, and
+`nix build .#fips` builds the four binaries. See the Nix / NixOS section
+of [packaging/README.md](packaging/README.md).
+
 Requires Rust 1.94.1+ (edition 2024). Linux, macOS, FreeBSD, and Windows
 run as standalone daemons. FreeBSD is packaged for **x86_64 only**;
 no aarch64 FreeBSD artifact is built or tested. Android is supported as
@@ -205,81 +214,17 @@ host-app guide. Transport and feature availability varies by platform.
 | Native API     |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ❌    |   ❌    |
 | Package format |    `.deb`     | AUR  | flake | `.pkg` | `.ipk` / `.apk` | `.pkg`  |   ❌    |   ZIP   |
 
-A column records what builds and runs in a packaged daemon, FreeBSD on
-x86_64 only. **Ethernet** includes Wi-Fi: the Ethernet transport runs
-on a Wi-Fi interface in infrastructure mode, on Linux and macOS alike.
-**BLE** is experimental on every platform it builds for.
-**Native API** is the native datagram API, which is off by
-default; Windows cannot carry it, because it has no `SCM_RIGHTS` with
-which to pass a descriptor. **Package format** names the artifact you install,
-and a ❌ there means the platform ships none. Windows is the odd one:
-its ZIP is an archive you unpack yourself rather than a package an
-installer consumes, and there is no MSI.
-
-pfSense has no column of its own: it is the FreeBSD package with
-pfSense's boot script and DNS Resolver integration, under
-[`packaging/pfsense/`](packaging/pfsense/). CI builds it for CE 2.8.1
-(FreeBSD 15) and for CE 2.9.0 and Plus 26.x on x86_64 (FreeBSD 16, the
-same static binaries relabelled) and attaches both to each release next
-to the FreeBSD package; ARM is build-it-yourself. What each package has
-been run on is in that directory's README.
-
-Five of these columns are Linux: Debian/Ubuntu, Arch, NixOS, OpenWrt
-and Android. Linux is not one target. Debian, Ubuntu, Arch and NixOS
-are the same glibc build, and what
-differs is the packaging: Debian and Ubuntu take the same `.deb`, Arch
-takes `fips` from the AUR, and NixOS uses the Nix flake described
-below, and Fedora and RHEL take the `.rpm` built from the same binaries by
-`packaging/rpm/`. RPM-based distributions have no column of
-their own for the same reason pfSense does not: the build is the glibc
-one and only the packaging differs. **Only the `.deb` and the x86_64 `.rpm`
-are exercised by an install test**: the `.deb` by the `deb-install` suite
-across debian12, debian13, ubuntu22, ubuntu24 and ubuntu26, and the `.rpm`
-by the `rpm-install` suite on AlmaLinux 9 and Fedora, including an
-in-place upgrade; neither the AUR package nor the flake is. The `deb-install` suite runs on
-every push and pull request, on x86_64, against a `.deb` built by the same
-pinned container as the released one. The arm64 package, built the same way
-on an arm64 runner, is installed, its daemon started and the package purged on
-ubuntu22 on every push and pull request as well; its upgrade and conffile paths
-are not exercised. The suite does not run at a tag: no workflow installs a
-published artifact, so the released packages are checked by
-hand. OpenWrt is a musl
-target rather than glibc, and it takes an `.ipk` on 24.x and earlier or
-an `.apk` on 25 and later; both carry the `fips-mesh-setup` and
-`fips-ap-setup` helpers.
-
-**Android records what compiles for `aarch64-linux-android` and
-`armv7-linux-androideabi` under the CI cross-check and nothing more**: no transport in that column is
-exercised on a device or an emulator, so read it as "compiles", not
-"verified here". Being an embedded crate rather than a daemon platform, it
-has nothing to
-install, which is what its ❌ package format records. The BLE cell is
-narrower still: the transport compiles, but the radio behind it is
-supplied by the embedding application rather than by FIPS, and no part
-of that path is device-tested.
-
-BLE compiles on every glibc Linux target, on Android and on macOS, and
-is excluded on musl. On macOS it uses CoreBluetooth, which a root launchd
-daemon cannot use, so the `.pkg` also installs a per-user LaunchAgent
-(`com.fips.ble-agent`) that lends the radio to the daemon while a member
-of the `fips` group is logged in; Linux and Android peers cannot dial a
-Mac, so the Mac needs `auto_connect: true`. Of the macOS pairings, only
-Mac to Android has been run on hardware. On glibc Linux, libdbus is a hard build prerequisite
-(`sudo apt install libdbus-1-dev pkg-config` on Debian / Ubuntu) —
-without it the build fails inside `libdbus-sys` rather than skipping
-BLE. The BlueZ daemon itself is a runtime dependency, not a build one.
-The OpenWrt ipk is a musl target, so it omits BLE.
-
-Nym (mixnet) transport builds on all desktop platforms. The OpenWrt
-❌ is provisional, pending verification of `nym-socks5-client`
-availability on the target; it will flip to ✅ only if confirmed
-buildable there.
-
-Alternatively, the repo ships a [Nix flake](flake.nix): `nix develop`
-drops you into a shell with the pinned toolchain and every build
-prerequisite (dbus, pkg-config) already provided, and
-`nix build .#fips` builds all four binaries with no host setup. See the
-Nix / NixOS section of [packaging/README.md](packaging/README.md).
+- **Android** is an embedded library, not a daemon: the host app owns
+  the TUN and the radio, and its ✅ means "compiles".
+- **BLE** is experimental everywhere. On macOS the package installs a
+  per-user agent that lends the daemon the radio, and the Mac needs
+  `auto_connect: true`, because Linux and Android peers cannot dial a
+  Mac.
+- **Ethernet** includes Wi-Fi in infrastructure mode.
+- **FreeBSD** is x86_64 only.
+- **pfSense** and **Fedora/RHEL** have their own packages
+  ([packaging/pfsense/](packaging/pfsense/),
+  [packaging/rpm/](packaging/rpm/)).
 
 ## Documentation
 
