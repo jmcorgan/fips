@@ -76,6 +76,12 @@ table is absent. The panel renders every row in default White and
 replaces the title with a yellow banner reading
 "`Listening on fips0  fips-firewall.service inactive — all listeners exposed`".
 
+On OpenWrt the package loads no `inet fips` table, and fw4's `fips`
+zone polices `fips0` instead. While fw4's input chain hands the TUN to
+that zone, the panel shows no banner and every row as `filt?`, because
+the zone's own rules are not read. `nft list chain inet fw4 input_fips`
+shows them.
+
 The panel is read-only and unselectable. It refreshes on the same
 poll tick as the rest of the Node tab. Sockets owned by other users
 that the daemon could not resolve to a PID render as `?` in the

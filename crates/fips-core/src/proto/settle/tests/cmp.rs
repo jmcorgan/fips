@@ -14,6 +14,10 @@
 //!   [`resync_close`] computes, and the judge's fallback is cleared;
 //! - where the core's replay memory or silent-session back-off refuses a
 //!   msg1 the model accepts, the history's comparison stops;
+//! - where the model discards a copy of a held candidate's msg1 (FRC-1201
+//!   Section 5.7) and the core's memory of the candidate's ephemeral
+//!   refuses it, both silent, the class, reply, change and closes are
+//!   compared and the comparison goes on;
 //! - where the rekey machine names a msg1 a copy or recorded and leaves it
 //!   silent, since its record holds the ephemeral, and the model names it
 //!   otherwise, the comparison goes on if the model stays silent too and
@@ -148,6 +152,72 @@ fn late_dial() -> Vec<Event> {
     ]
 }
 
+/// The restart crossing of the model's crossing tests: a restart candidate
+/// at `E2`, sent if `sent`, then this node's own dial, whose msg2 carries
+/// `epoch`.
+fn restart_crossing(sent: bool, epoch: Epoch) -> Vec<Event> {
+    alloc::vec![
+        msg1(10, 100, E1, 1, at(9), CO),
+        frame(10, at(9)),
+        wait(20_000),
+        Event::Msg1 {
+            hs: Hs(11),
+            bytes: Bytes(110),
+            epoch: E2,
+            link: LinkId(2),
+            from: at(8),
+            binding: CO,
+            sent,
+        },
+        dial(1, 3, at(5), CO),
+        msg2(1, epoch, at(5)),
+    ]
+}
+
+/// An address on a second transport.
+fn second(port: u16) -> Addr {
+    Addr {
+        transport: 2,
+        at: port,
+    }
+}
+
+/// The larger node holds the smaller on a link it dialed to `at(1)`; 31 s
+/// on, `then` runs, and its own later dial to `at(5)` completes.
+fn dialed_then(binding: Binding, then: &[Event]) -> Vec<Event> {
+    let mut h = alloc::vec![
+        dial(1, 1, at(1), binding),
+        msg2(1, E1, at(1)),
+        wait(STARTABLE),
+    ];
+    h.extend_from_slice(then);
+    h.push(dial(2, 3, at(5), binding));
+    h.push(msg2(2, E1, at(5)));
+    h
+}
+
+/// The peer's redial of the model's crossing tests, on a connection from
+/// `at(13)`.
+fn crossing_redial() -> Event {
+    msg1(11, 110, E1, 4, at(13), CO)
+}
+
+/// The smaller node holds the larger from its msg1 on a connection from
+/// `at(12)`, heard; its own dial to `at(2)` opens, `before` runs, the
+/// dial's msg2 moves the peer onto it, and `after` runs.
+fn smaller_moved(before: &[Event], after: &[Event]) -> Vec<Event> {
+    let mut h = alloc::vec![
+        msg1(10, 100, E1, 1, at(12), CO),
+        frame(10, at(12)),
+        wait(1_000),
+        dial(1, 2, at(2), CO),
+    ];
+    h.extend_from_slice(before);
+    h.push(msg2(1, E1, at(2)));
+    h.extend_from_slice(after);
+    h
+}
+
 /// Every history of the model's table tests, and the gates' own-msg2
 /// histories.
 fn histories() -> Vec<History> {
@@ -266,6 +336,45 @@ fn histories() -> Vec<History> {
                     wait(STARTABLE),
                     Event::RekeyStart { hs: Hs(20) },
                     msg1(11, 110, E1, 1, at(9), CL),
+                ],
+            ),
+        ),
+        (
+            "rule 4.4, the larger node, then the abandoned cycle's msg2",
+            LARGE,
+            SMALL,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    frame(11, at(9)),
+                ],
+            ),
+        ),
+        (
+            "rule 4.4, the smaller node, then a copy after its cutover",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    msg1(12, 120, E1, 1, at(9), CL),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    wait(10_000),
+                    msg1(12, 121, E1, 1, at(9), CL),
                 ],
             ),
         ),
@@ -516,6 +625,332 @@ fn histories() -> Vec<History> {
                 msg2(1, E2, at(8)),
             ],
         ),
+        (
+            "a restart candidate no frame proves",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(20_000),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                    wait(10_000),
+                    Event::Timeout { hs: Hs(11) },
+                ],
+            ),
+        ),
+        (
+            "a restart installed past a frame on the held peering",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(20_000),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                    wait(500),
+                    frame(10, at(9)),
+                    wait(500),
+                    frame(11, at(8)),
+                ],
+            ),
+        ),
+        // model/tests/crossing.rs, a restart that crosses an own dial
+        (
+            "a restart crossing, larger",
+            LARGE,
+            SMALL,
+            restart_crossing(true, E2)
+        ),
+        (
+            "a restart crossing, smaller, then the candidate's frame",
+            SMALL,
+            LARGE,
+            with(restart_crossing(true, E2), &[frame(11, at(8))]),
+        ),
+        (
+            "a restart crossing at another epoch",
+            LARGE,
+            SMALL,
+            restart_crossing(true, Epoch(3)),
+        ),
+        (
+            "an unsent restart candidate at a msg2",
+            LARGE,
+            SMALL,
+            restart_crossing(false, E2),
+        ),
+        // model/tests/crossing.rs, what a move discards
+        (
+            "a move after the peer's rekey armed a pending, then a frame under it",
+            SMALL,
+            LARGE,
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(12), CL),
+                frame(10, at(12)),
+                wait(STARTABLE),
+                msg1(11, 110, E1, 1, at(12), CL),
+                dial(1, 2, at(2), CL),
+                msg2(1, E1, at(2)),
+                frame(11, at(12)),
+            ],
+        ),
+        (
+            "a move during an own rekey, then its msg2",
+            SMALL,
+            LARGE,
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(12), CL),
+                frame(10, at(12)),
+                wait(STARTABLE),
+                Event::RekeyStart { hs: Hs(20) },
+                dial(1, 2, at(2), CL),
+                msg2(1, E1, at(2)),
+                Event::RekeyMsg2 {
+                    hs: Hs(20),
+                    epoch: E1
+                },
+                Event::RekeyCutover,
+            ],
+        ),
+        // model/tests/classify.rs and redial.rs, an own rekey ended with
+        // its peering
+        (
+            "an own rekey, the peer lost, a new peer, then the rekey's msg2",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::Lost,
+                    msg1(30, 300, E1, 2, at(8), CL),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                ],
+            ),
+        ),
+        (
+            "an own rekey, a redial installed, then the rekey's msg2",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    msg1(11, 110, E1, 11, at(8), CL),
+                    frame(11, at(8)),
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                ],
+            ),
+        ),
+        // model/tests/crossing.rs, rekeys that leave a held link one this
+        // node dialed
+        (
+            "a rekey answered from another transport, then a later dial",
+            LARGE,
+            SMALL,
+            dialed_then(
+                CO,
+                &[
+                    Event::Close { at: at(1) },
+                    msg1(11, 110, E1, 2, second(7), CO),
+                    frame(11, second(7)),
+                ],
+            ),
+        ),
+        (
+            "a rekey answered on the link, then a later dial",
+            LARGE,
+            SMALL,
+            dialed_then(CL, &[msg1(11, 110, E1, 1, at(1), CL), frame(11, at(1))],),
+        ),
+        // model/tests/crossing.rs, a redial that crosses an own dial
+        (
+            "a redial held at the smaller node's move, then its frame",
+            SMALL,
+            LARGE,
+            smaller_moved(&[crossing_redial()], &[frame(11, at(13))]),
+        ),
+        (
+            "a redial held at the smaller node's move, the peer lost, then its frame",
+            SMALL,
+            LARGE,
+            smaller_moved(&[crossing_redial()], &[Event::Lost, frame(11, at(13))]),
+        ),
+        (
+            "a redial held at the larger node's move, then its frame",
+            LARGE,
+            SMALL,
+            alloc::vec![
+                dial(1, 1, at(1), CO),
+                msg2(1, E1, at(1)),
+                wait(2_000),
+                dial(2, 3, at(5), CO),
+                crossing_redial(),
+                msg2(2, E1, at(5)),
+                frame(11, at(13)),
+            ],
+        ),
+        (
+            "a redial answered inside the window after the smaller node's move",
+            SMALL,
+            LARGE,
+            smaller_moved(&[], &[wait(29_999), crossing_redial(), frame(11, at(13))]),
+        ),
+        (
+            "a redial answered after a frame under the moved-to session",
+            SMALL,
+            LARGE,
+            smaller_moved(
+                &[],
+                &[
+                    wait(500),
+                    frame(1, at(2)),
+                    wait(500),
+                    crossing_redial(),
+                    frame(11, at(13)),
+                ],
+            ),
+        ),
+        // The same past the rekey floors, so the core starts the rekey too.
+        (
+            "a redial answered after this node's own rekey cut over on the moved-to dial",
+            SMALL,
+            LARGE,
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(12), CO),
+                frame(10, at(12)),
+                wait(STARTABLE),
+                dial(1, 2, at(2), CO),
+                msg2(1, E1, at(2)),
+                wait(1_000),
+                Event::RekeyStart { hs: Hs(20) },
+                Event::RekeyMsg2 {
+                    hs: Hs(20),
+                    epoch: E1
+                },
+                Event::RekeyCutover,
+                wait(1_000),
+                crossing_redial(),
+                frame(11, at(13)),
+            ],
+        ),
+        (
+            "a redial answered at the handshake timeout after the move",
+            SMALL,
+            LARGE,
+            smaller_moved(&[], &[wait(30_000), crossing_redial(), frame(11, at(13))]),
+        ),
+        // model/tests/gates.rs, a copy of a restart candidate's msg1
+        (
+            "a replayed ephemeral",
+            SMALL,
+            LARGE,
+            // The restart's msg1, held as a candidate, sent again from
+            // another address once the slot rule no longer holds it.
+            alloc::vec![
+                msg1(10, 100, E1, 1, at(9), CL),
+                wait(1_000),
+                msg1(11, 110, E2, 2, at(8), CL),
+                wait(1_000),
+                msg1(11, 110, E2, 3, at(7), CL),
+            ],
+        ),
+        (
+            "a copy of a restart candidate's msg1, then its resend",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(20_000),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                    wait(1_500),
+                    msg1(11, 110, E2, 3, at(7), CL),
+                    msg1(11, 111, E2, 2, at(8), CL),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                ],
+            ),
+        ),
+        // model/tests/gates.rs and roam.rs, frames under the previous
+        // session
+        (
+            "frames under the previous session, then a restart",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    wait(5_000),
+                    frame(10, at(9)),
+                    wait(5_000),
+                    frame(10, at(9)),
+                    wait(5_000),
+                    frame(10, at(9)),
+                    wait(5_000),
+                    msg1(40, 400, E2, 3, at(8), CL),
+                ],
+            ),
+        ),
+        (
+            "a frame under the previous session from a new address",
+            LARGE,
+            SMALL,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    Event::RekeyCutover,
+                    frame(10, at(7)),
+                    wait(AGED),
+                    msg1(12, 120, E1, 1, at(7), CL),
+                ],
+            ),
+        ),
+        // model/tests/gates.rs, the previous session discarded at a cutover
+        // that a restart revealed
+        (
+            "a frame under the previous session after a restart cutover",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E2
+                    },
+                    Event::RekeyCutover,
+                    frame(10, at(7)),
+                    wait(AGED),
+                    msg1(12, 120, E2, 1, at(7), CL),
+                ],
+            ),
+        ),
         // Beyond the model's tests: a move's new address, and a msg1 from
         // the address a frame roamed to.
         (
@@ -534,6 +969,59 @@ fn histories() -> Vec<History> {
                     frame(10, at(7)),
                     wait(AGED),
                     msg1(11, 110, E1, 1, at(7), CL)
+                ],
+            ),
+        ),
+        (
+            "a cutover frame from a new address, then a rekey msg1 from there",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    frame(11, at(7)),
+                    wait(AGED),
+                    msg1(12, 120, E1, 1, at(7), CL),
+                ],
+            ),
+        ),
+        (
+            "an own rekey cut over at the peer's frame",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E1
+                    },
+                    wait(200),
+                    frame(20, at(9)),
+                    Event::RekeyCutover,
+                ],
+            ),
+        ),
+        (
+            "a restart revealed in a rekey msg2, cut over at the peer's frame",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(STARTABLE),
+                    Event::RekeyStart { hs: Hs(20) },
+                    Event::RekeyMsg2 {
+                        hs: Hs(20),
+                        epoch: E2
+                    },
+                    wait(200),
+                    frame(20, at(9)),
+                    Event::RekeyCutover,
                 ],
             ),
         ),
@@ -607,6 +1095,26 @@ fn run(mode: Mode, me: Node, peer: Node, history: &[Event]) -> Ran {
             }
             continue;
         }
+        if s.refused.is_none()
+            && s.reply == Some(Reply::Silent)
+            && s.change.is_none()
+            && did.refused == Some(Refusal::Replay)
+            && did.reply == Some(Reply::Silent)
+            && did.change.is_none()
+        {
+            // The model discards a copy of a held candidate's msg1 (FRC-1201
+            // Section 5.7) where the core's memory of the candidate's
+            // ephemeral refuses it: both silent, the same class and closes.
+            let model = (s.class, s.reply, s.change, &s.closes);
+            let core = (did.class, did.reply, did.change, &did.closes);
+            if model != core {
+                ran.diffs.push(format!(
+                    "event {i} {ev:?}: the model's {model:?}, the core's {core:?}"
+                ));
+                break;
+            }
+            continue;
+        }
         if s.refused.is_none() {
             let named = match did.refused {
                 Some(Refusal::Replay) => Some(Named::Replay),
@@ -646,13 +1154,15 @@ fn the_core_agrees_with_the_model_on_every_model_table_history() {
             for diff in ran.diffs {
                 failed.push(format!("{name} ({}): {diff}", mode.name()));
             }
-            for (i, _) in ran
+            // Every named difference but the late second dial's leaves the
+            // step it is met at, or the rest of the history, uncompared.
+            for (i, n) in ran
                 .named
                 .iter()
-                .filter(|(_, n)| *n == Named::RecordedRefusal)
+                .filter(|(_, n)| *n != Named::LateSecondDial)
             {
                 failed.push(format!(
-                    "{name} ({}): event {i} met the record's named difference",
+                    "{name} ({}): event {i} met the named difference {n:?}",
                     mode.name()
                 ));
             }
@@ -729,24 +1239,6 @@ fn named() -> Vec<(History, usize, Named)> {
             ("late second dial", LARGE, SMALL, late_dial()),
             4,
             Named::LateSecondDial
-        ),
-        (
-            (
-                "a replayed ephemeral",
-                SMALL,
-                LARGE,
-                // The restart's msg1, held as a leg, sent again from
-                // another address once the slot rule no longer holds it.
-                alloc::vec![
-                    msg1(10, 100, E1, 1, at(9), CL),
-                    wait(1_000),
-                    msg1(11, 110, E2, 2, at(8), CL),
-                    wait(1_000),
-                    msg1(11, 110, E2, 3, at(7), CL),
-                ],
-            ),
-            4,
-            Named::Replay,
         ),
         (
             (

@@ -1,5 +1,5 @@
-//! FRC-1201 Section 5.6's close clause (frc-1201:1063-1066) and the
-//! `(transport, address)` each live link still needs.
+//! FRC-1201 Section 5.6's close clause and the `(transport, address)` each
+//! live link still needs.
 
 use super::*;
 use crate::proto::settle::model::judge::Transition;
@@ -25,8 +25,8 @@ fn crossed(me: Node, peer: Node, binding: Binding) -> (Judge, Step) {
 
 #[test]
 fn the_losing_handshakes_connection_is_closed_and_no_disconnect_is_sent() {
-    // frc-1201:1063-1066: each end tears down the losing link, closing its
-    // connection, and sends no Disconnect.
+    // FRC-1201 Section 5.6: each end tears down the losing link, closing
+    // its connection, and sends no Disconnect.
     let (_, small) = crossed(SMALL, LARGE, Binding::Connected);
     assert_eq!(small.change, Some(Transition::Move));
     assert_eq!(
@@ -47,7 +47,7 @@ fn the_losing_handshakes_connection_is_closed_and_no_disconnect_is_sent() {
 
 #[test]
 fn a_connectionless_losing_link_closes_nothing() {
-    // frc-1201:1063-1065: only a connection-oriented binding has a
+    // FRC-1201 Section 5.6: only a connection-oriented binding has a
     // connection to close.
     let (_, s) = crossed(SMALL, LARGE, Binding::Connectionless);
     assert_eq!(s.change, Some(Transition::Move));
@@ -56,9 +56,9 @@ fn a_connectionless_losing_link_closes_nothing() {
 
 #[test]
 fn a_connection_a_remaining_link_still_needs_is_kept_open() {
-    // frc-1201:1064: "and no remaining link uses it". Both handshakes on
-    // one connection at one address, as on a link that carries one
-    // connection per pair.
+    // FRC-1201 Section 5.6: "and no remaining link uses it". Both
+    // handshakes on one connection at one address, as on a link that
+    // carries one connection per pair.
     let mut j = judge(SMALL, LARGE);
     let s = last(
         &mut j,

@@ -49,7 +49,7 @@ can reach its private items.
   instead of reading each later reply as the answer to the query before it.
   It runs on tokio's paused clock, which the test moves itself one second
   at a time, after holding it still for a short real-time settle, so a
-  reply over the real sockets is read before any deadline expires.
+  prompt reply over the real sockets is read before its deadline expires.
   Declared from `mod.rs` as
   `#[cfg(test)] #[path = "tests/monitoring.rs"] mod monitoring_tests;`.
 

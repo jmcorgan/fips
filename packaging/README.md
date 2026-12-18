@@ -91,8 +91,8 @@ packaging/
 
 `signing/` builds no package. It holds the scripts the Release Signing
 workflow uses to sign every GitHub release asset with the project's
-release key, from the v0.6 series on, and the key's public half once it is
-published; see [signing/README.md](signing/README.md).
+release key, from the v0.6 series on, and the key's public half; see
+[signing/README.md](signing/README.md).
 
 ## Formats
 

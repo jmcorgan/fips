@@ -29,14 +29,14 @@
 //!   restart out.
 //!
 //! A redial (a fresh same-epoch msg1 off the established link of a held
-//! peering that has been heard from, a local rule) is
-//! judged by the silent-session refusal, its own memory of the ephemerals
-//! that armed a redial of the peer within [`Params::interval`] (at most
-//! [`Params::replays`] of them) and the dampener, and not by the heard
-//! floor or the replay memory of unheard promotions: it tears nothing down
-//! when it is answered, and the peering it would replace is one the peer
-//! was heard on. A peering not yet heard from is never redialed, so the
-//! unheard floor does not arise. Its
+//! peering that has been heard from, FRC-1201 Section 5.7) is judged by
+//! the silent-session refusal, its own memory of the ephemerals that armed
+//! a redial of the peer within [`Params::interval`] (at most
+//! [`Params::replays`] of them; Section 5.7's example of a decline) and the
+//! dampener, and not by the heard floor or the replay memory of unheard
+//! promotions: it tears nothing down when it is answered, and the peering
+//! it would replace is one the peer was heard on. A peering not yet heard
+//! from is never redialed, so the unheard floor does not arise. Its
 //! acceptance stamps nothing; the swap its first frame proves does
 //! ([`Gates::swapped`]), so a replayer, which sends no frame, cannot.
 //!
@@ -109,7 +109,7 @@ pub enum Source {
     Replacement,
     /// A fresh same-epoch msg1 off the held peer's established link, to be
     /// answered into a redial that replaces the peering only at the peer's
-    /// first frame under it (a local rule).
+    /// first frame under it (FRC-1201 Section 5.7).
     Redial,
     /// A new epoch in the msg2 of this node's own dial.
     OwnMsg2,

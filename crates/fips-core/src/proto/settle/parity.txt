@@ -59,7 +59,7 @@
 # `crossed_tcp_dials_leave_the_smaller_node_on_the_link_it_dialed_*` tests
 # hold it of a real node. The trace holds no `core` line.
 #
-# Added with the deferred redial (a local rule): a
+# Added with the deferred redial, then a local rule: a
 # second dial on another transport, which reaches the responder from an
 # address its link does not hold, in both address orders and at both
 # settings. Its lines were written from the model's `DeferredRedial` rule
@@ -67,7 +67,11 @@
 # its peering, unheard, through the dialer's move onto its own second dial
 # (FRC-1201 Section 5.6's own-dial rule), and holds the dialer's TCP
 # connection, heard, once the heal delivers the dialer's first frame under
-# it. The joint world and real nodes then gave the same lines.
+# it. The joint world and real nodes then gave the same lines. FRC-1201
+# now states these outcomes: the redial answered into a candidate peering
+# that the dialer's first frame installs (Section 5.7, "A redial"), and
+# the dialer's move onto its own second dial (Section 5.6, "A held link
+# this node dialed").
 #
 # A redial proven by a frame from another transport than the redial's, at
 # the held link's address, moves the held link onto the redial's session

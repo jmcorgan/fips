@@ -502,6 +502,7 @@ STEPS = {
         "Clippy the no_std core's slow test suites": "core-fence-slow",
         "Document the no_std core with rustdoc warnings denied": "core-doc",
         "Check each workspace member builds on its own": "member-check",
+        "Clippy the release build": "release-lint",
         "Build with the tick-body profiler enabled": "build-profiling",
     },
     "core-baremetal": {"Build the no_std core for bare-metal targets": "core-baremetal"},
@@ -682,6 +683,8 @@ CMDS = {
         ["RUSTDOCFLAGS=-D warnings", "cargo doc -p fips-core --no-deps"],
     ("clippy", "Check each workspace member builds on its own"):
         ["testing/check-members.sh"],
+    ("clippy", "Clippy the release build"):
+        ["cargo clippy --release -p fips-mesh --lib --bins -- -D warnings"],
     ("clippy", "Build with the tick-body profiler enabled"):
         ["cargo build --workspace --features profiling"],
     ("core-baremetal", "Build the no_std core for bare-metal targets"):

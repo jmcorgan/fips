@@ -129,6 +129,7 @@ cargo fmt --check
 cargo build
 cargo clippy --all-targets --all-features -- -D warnings
 cargo clippy --all-targets -- -D warnings
+cargo clippy --release -p fips-mesh --lib --bins -- -D warnings
 cargo test
 cargo clippy -p fips-core --lib -- -D warnings
 cargo clippy -p fips-core --all-targets -- -D warnings
@@ -140,7 +141,12 @@ CI runs clippy twice, once with `--all-features` and once with the
 default feature set, because an optional feature means two source
 trees and each pass lints only one of them. Run both locally.
 
-The last three commands build the `fips-core` crate under its own feature
+The `--release` pass lints the build that packages ship. The release
+profile turns debug assertions off, so code reached only from a
+debug-assertions or test build is dead there and warns, which the
+dev-profile passes cannot see.
+
+The last four commands build the `fips-core` crate under its own feature
 resolution. The workspace-wide commands unify features across fips-mesh
 and the core, so they can pass while the core depends on a feature only
 fips-mesh turns on; see `crates/fips-core/README.md`. The `--lib` pass is

@@ -436,6 +436,7 @@ fn the_default_intervals_are_the_frcs() {
     let core = Params::default();
     assert_eq!(u128::from(model.unheard), core.unheard.as_millis());
     assert_eq!(u128::from(model.interval), core.interval.as_millis());
+    assert_eq!(u128::from(model.handshake), core.handshake.as_millis());
     assert_eq!(model.loops, core.loops as usize);
     assert_eq!(model.flips, core.flips as usize);
     assert_eq!(u128::from(model.loopwindow), core.loopwindow.as_millis());
@@ -534,6 +535,21 @@ impl Beside {
                         self.gates
                             .gate(peer(), msg2(Source::RekeyMsg2, held), now, &p),
                     )
+                }
+                Event::Frame { .. } if step.change == Some(m::Transition::Restarted) => {
+                    // A frame under this node's own pending session whose
+                    // msg2 revealed a restart cuts it over, as the check
+                    // would, and hears the peering.
+                    let held = self.held.expect("a rekey keeps its peering");
+                    let r = self
+                        .gates
+                        .gate(peer(), msg2(Source::RekeyMsg2, held), now, &p);
+                    if let Some(h) = self.held.as_mut() {
+                        h.heard = true;
+                        h.last = Some(now);
+                    }
+                    self.gates.heard(&peer());
+                    Some(r)
                 }
                 Event::Frame { .. } if step.rule == Some(m::LocalRule::DampenerStamp) => {
                     // A restart leg's first frame replaces the peering.
@@ -760,6 +776,20 @@ fn the_gates_agree_with_the_model_on_every_gate_history() {
                     epoch: MEpoch(2)
                 },
                 Event::RekeyCutover,
+            ],
+        ),
+        (
+            "rekey msg2 restart, cut over at the peer's frame",
+            alloc::vec![
+                first,
+                frame(10),
+                wait(30_000),
+                Event::RekeyStart { hs: Hs(20) },
+                Event::RekeyMsg2 {
+                    hs: Hs(20),
+                    epoch: MEpoch(2)
+                },
+                frame(20),
             ],
         ),
     ];

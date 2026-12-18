@@ -1,7 +1,7 @@
-//! Where the peer is: the peer's current address follows the path bundle of
-//! its link, as the node holds it (a local rule,
-//! which the README's "Where the peer is" states). FRC-1201 Sections 5.5 to
-//! 5.8 say nothing of a peer's address.
+//! Where the peer is: FRC-1201 Section 6.4 ("The peer's address"), which
+//! the multipath v1 draft extends: the peer's current address follows the
+//! path bundle of its link, as the node holds it (the README's "Where the
+//! peer is"). A node with no bundle models the v0.5.3 release.
 
 use super::*;
 use crate::proto::settle::model::judge::Transition;
@@ -158,4 +158,76 @@ fn a_frame_at_a_node_with_no_bundle_roams_the_peer_from_any_transport() {
         "the frame roamed the peer"
     );
     assert_eq!(j.settled().map(|(_, _, current)| current), Some(other));
+}
+
+/// The peer's rekey answered on the link at 30 s, then its first frame
+/// under the new session, from `from`, on a link whose bundle held `paths`
+/// paths.
+fn cut_from(from: Addr, paths: u8) -> (Judge, Step) {
+    let mut j = responder(LARGE, SMALL);
+    j.run(&[
+        wait(30_000),
+        msg1(11, 110, E1, 1, at(9), Binding::Connectionless),
+    ]);
+    let s = j.step(Event::Frame {
+        hs: Hs(11),
+        from,
+        paths,
+        message: false,
+    });
+    (j, s)
+}
+
+#[test]
+fn a_frame_that_cuts_a_rekey_over_from_a_new_address_on_the_links_transport_moves_the_peer() {
+    // FRC-1201 Section 6.4: the most recent authenticated frame on the
+    // transport of the peer's link sets its address, under any of its
+    // sessions, the one that cuts a rekey over included. The step reports
+    // the cutover.
+    let (j, s) = cut_from(at(7), 1);
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(7))));
+}
+
+#[test]
+fn a_frame_that_cuts_a_rekey_over_from_another_transport_leaves_the_address() {
+    // FRC-1201 Section 6.4: a frame that arrived on another transport
+    // moves no address.
+    let other = Addr {
+        transport: 2,
+        at: 7,
+    };
+    let (j, s) = cut_from(other, 1);
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_frame_that_cuts_a_rekey_over_on_a_link_of_several_paths_leaves_the_address() {
+    // With more than one path no frame moves an address (multipath v1
+    // draft, Section 5.3).
+    let (j, s) = cut_from(at(7), 2);
+    assert_eq!(s.change, Some(Transition::RekeyCutover));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_frame_under_the_previous_session_from_a_new_address_on_the_links_transport_moves_the_peer() {
+    // FRC-1201 Section 6.4: a frame under any of the peer's sessions sets
+    // its address, the previous session's while the drain holds it
+    // (Section 7.5). It neither cuts over nor ends the drain.
+    let mut j = responder(LARGE, SMALL);
+    j.run(&[
+        wait(31_000),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+        Event::RekeyCutover,
+    ]);
+    let f = j.step(frame(10, at(7)));
+    assert_eq!(f.change, Some(Transition::Roam));
+    assert_eq!(j.settled(), Some((Hs(20), LinkId(1), at(7))));
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), Some(Hs(10)));
 }

@@ -223,7 +223,10 @@ impl LinkWatcher {
     /// interface presence.
     pub fn with_groups(groups: u32) -> Self {
         let inner = match open_link_socket(groups) {
-            Ok(socket) => match AsyncFd::new(socket) {
+            // SAFETY: `LinkEventSocket` owns its descriptor and closes it only
+            // on drop, and its private `fd` is never reassigned, so the
+            // descriptor stays open and unchanged for the life of the `AsyncFd`.
+            Ok(socket) => match unsafe { AsyncFd::register(socket) } {
                 Ok(afd) => Some(afd),
                 Err(e) => {
                     debug!(error = %e, "Link event socket not registrable; polling instead");
@@ -444,8 +447,11 @@ mod tests {
         let flags = unsafe { libc::fcntl(read_fd, libc::F_GETFL) };
         assert!(unsafe { libc::fcntl(read_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0);
 
+        // SAFETY: the `LinkEventSocket` takes sole ownership of `read_fd`,
+        // which nothing else closes, so it stays open for the `AsyncFd`'s life.
+        let source = unsafe { AsyncFd::register(LinkEventSocket { fd: read_fd }) };
         let watcher = LinkWatcher {
-            inner: Some(AsyncFd::new(LinkEventSocket { fd: read_fd }).expect("register")),
+            inner: Some(source.expect("register")),
             errors: AtomicU32::new(0),
             given_up: AtomicBool::new(false),
         };

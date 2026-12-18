@@ -738,7 +738,7 @@ print_plan() {
     echo nft-syntax
     deb_early && echo deb-build
     printf '%s\n' clippy clippy-default-features nostr-ban \
-        core-fence-lib core-fence core-fence-slow core-doc member-check
+        core-fence-lib core-fence core-fence-slow core-doc member-check release-lint
     [[ "$BAREMETAL" == true ]] && echo core-baremetal
     if [[ "$CROSS_CHECK" == true ]]; then
         for t in $(bash "$SCRIPT_DIR/cross-check/check.sh" --list); do
@@ -1491,6 +1491,19 @@ build_steps() {
         record "member-check" 0
     else
         record "member-check" 1
+        return 1
+    fi
+
+    # The release profile turns debug assertions off, so code reached only
+    # from a debug-assertions or test build is dead there and warns, which
+    # the dev-profile lints above cannot see. Every package is a release
+    # build of fips-mesh. Mirrored in .github/workflows/ci.yml;
+    # check-ci-parity.sh holds the two to each other.
+    info "cargo clippy --release -p fips-mesh --lib --bins -- -D warnings"
+    if cargo clippy --release -p fips-mesh --lib --bins -- -D warnings 2>&1; then
+        record "release-lint" 0
+    else
+        record "release-lint" 1
         return 1
     fi
 

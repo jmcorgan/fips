@@ -394,15 +394,6 @@ pub(crate) enum Fault {
     /// An answer once sent is drawn by any msg1 from its address, not only
     /// by the msg1 it was written for.
     StoredAnswersAny,
-    /// The comparison keeps the larger node's own rekey after it yielded
-    /// it at a simultaneous rekey.
-    YieldKept,
-    /// The comparison keeps this node's own rekey after the peering it
-    /// rekeyed was removed or replaced.
-    RekeyOutlivesPeer,
-    /// The comparison does not count a frame under a drained session as
-    /// heard.
-    PreviousUnheard,
     /// The core's stub shell takes a connection the far end closed as
     /// unreachable before its end-of-stream arrives.
     ReachablePeeks,
@@ -411,9 +402,6 @@ pub(crate) enum Fault {
     /// The comparison takes a silent msg1 that the rekey side named a copy
     /// or recorded, where the model names it otherwise, for a difference.
     RecordedCompared,
-    /// The comparison does not cut the shadow over at the peer's frame
-    /// after the rekey side cut its own rekey over there.
-    FrameCutoverMissed,
     /// The core's stub shell drops a candidate rule's held session, so
     /// frames under it no longer open.
     CandidateHoldsNothing,
@@ -659,13 +647,9 @@ impl Fault {
         Self::PacketStamp,
         Self::StoredByBytes,
         Self::StoredAnswersAny,
-        Self::YieldKept,
-        Self::RekeyOutlivesPeer,
-        Self::PreviousUnheard,
         Self::ReachablePeeks,
         Self::NoShrink,
         Self::RecordedCompared,
-        Self::FrameCutoverMissed,
         Self::CandidateHoldsNothing,
         Self::AgedTieBreak,
         Self::WireByNumber,

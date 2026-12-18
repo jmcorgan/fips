@@ -1,10 +1,12 @@
-//! `LocalRule::DeferredRedial`: a
-//! fresh same-epoch msg1 off the established link of a held peering that
-//! has been heard from is answered into a redial beside the peering, which
-//! only the peer's first frame under the redial's session replaces. A
-//! peering not yet heard from keeps the replacement at the msg1. A first
-//! frame from another transport than the redial's, at the held link's
-//! address, moves the held link onto the redial's session instead.
+//! FRC-1201 Section 5.7, "A redial": a fresh same-epoch msg1 off the
+//! established link of a held peering that has been heard from is answered
+//! into a candidate peering beside the peering, which only the peer's first
+//! frame under the candidate's session replaces. A peering not yet heard
+//! from keeps the replacement at the msg1. A first frame on the held link
+//! from another transport than the candidate's moves the held peering onto
+//! the candidate's session instead ("A redial proven at the held link").
+//! The slot and the dampener that decline a redial, and the timeout that
+//! drops a candidate, are `LocalRule::DeferredRedial`.
 
 use super::*;
 use crate::proto::settle::model::judge::{Class, Gate, LocalRule, Reply, Transition};
@@ -25,11 +27,11 @@ fn a_fresh_msg1_off_an_eligible_reachable_link_is_answered_and_leaves_the_peerin
     assert_eq!(s.class, Some(Class::Redial));
     assert_eq!(s.reply, Some(Reply::Msg2));
     assert_eq!(s.change, None);
-    assert_eq!(s.rule, Some(LocalRule::DeferredRedial));
+    assert_eq!(s.rule, None);
     assert_eq!(j.settled(), Some((Hs(10), LinkId(1), at(9))));
     let swap = j.step(frame(11, at(8)));
     assert_eq!(swap.change, Some(Transition::Replace));
-    assert_eq!(swap.rule, Some(LocalRule::DeferredRedial));
+    assert_eq!(swap.rule, None);
     assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(8))));
     assert!(j.peering.as_ref().is_some_and(|p| p.heard));
 }
@@ -128,6 +130,44 @@ fn a_redial_whose_peering_is_lost_first_installs_the_peer_at_its_frame() {
     assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(8))));
 }
 
+#[test]
+fn a_redial_whose_peering_is_lost_first_installs_the_peer_at_the_next_send_of_its_msg2() {
+    // FRC-1201 Section 5.7: once the held peer is lost, the candidate is
+    // installed as a new peer at its first frame or at the first successful
+    // send of its msg2 after the loss, such as one answering a resend of the
+    // candidate's msg1 (Section 5.8).
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(AGED), redial(11), Event::Lost]);
+    let resend = j.step(redial(11));
+    assert_eq!(resend.reply, Some(Reply::Stored));
+    assert_eq!(j.settled(), None, "precondition: no send yet");
+    let s = j.step(Event::Msg2Sent { hs: Hs(11) });
+    assert_eq!(s.change, Some(Transition::Promote));
+    assert!(j.redial.is_none());
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(8))));
+}
+
+#[test]
+fn a_redial_candidate_stays_held_when_this_nodes_own_rekey_msg2_reveals_a_restart() {
+    // FRC-1201 Section 5.7: a held candidate stays held when a msg2 of this
+    // node's own rekey reveals a restart (Section 5.5), through the cutover
+    // that reports it.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(AGED),
+        Event::RekeyStart { hs: Hs(20) },
+        redial(11),
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E2,
+        },
+    ]);
+    assert_eq!(j.redial.map(|r| r.leg.hs), Some(Hs(11)));
+    let cut = j.step(Event::RekeyCutover);
+    assert_eq!(cut.change, Some(Transition::Restarted));
+    assert_eq!(j.redial.map(|r| r.leg.hs), Some(Hs(11)));
+}
+
 /// An address on a second transport.
 fn second(port: u16) -> Addr {
     Addr {
@@ -149,7 +189,7 @@ fn a_redial_proven_at_the_held_address_from_another_transport_moves_the_held_lin
     j.run(&[wait(AGED), redial_second(11)]);
     let s = j.step(frame(11, at(9)));
     assert_eq!(s.change, Some(Transition::Move));
-    assert_eq!(s.rule, Some(LocalRule::DeferredRedial));
+    assert_eq!(s.rule, None);
     assert_eq!(s.closes, alloc::vec![second(8)], "the redial's connection");
     assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
     assert!(j.redial.is_none());
@@ -169,6 +209,9 @@ fn a_redial_proven_at_its_own_address_on_another_transport_replaces_the_peering(
 
 #[test]
 fn a_redial_proven_from_a_third_transport_not_of_the_held_link_replaces_the_peering() {
+    // FRC-1201 Section 5.3 sets the installed peer's address from the
+    // candidate's msg1, and a frame from another transport than the link's
+    // moves no address (Sections 6.4 and 4.3).
     let mut j = responder(SMALL, LARGE);
     j.run(&[wait(AGED), redial_second(11)]);
     let third = Addr {
@@ -177,7 +220,19 @@ fn a_redial_proven_from_a_third_transport_not_of_the_held_link_replaces_the_peer
     };
     let s = j.step(frame(11, third));
     assert_eq!(s.change, Some(Transition::Replace));
-    assert_eq!(j.settled(), Some((Hs(11), LinkId(11), third)));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(11), second(8))));
+}
+
+#[test]
+fn a_redial_proven_from_a_new_address_on_its_own_transport_installs_there() {
+    // FRC-1201 Section 6.4: the frame that installs the candidate moves
+    // the address set from its msg1 as any frame on the link's transport
+    // does.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(AGED), redial(11)]);
+    let s = j.step(frame(11, at(6)));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(6))));
 }
 
 #[test]
@@ -204,4 +259,173 @@ fn a_redial_within_the_dampener_of_an_adoption_is_refused() {
     );
     assert_eq!(held.class, Some(Class::Redial));
     assert_eq!(held.refused, Some(Gate::Dampened));
+}
+
+#[test]
+fn an_adoption_drops_this_nodes_own_rekey_attempt_so_its_msg2_later_cuts_nothing_over() {
+    // FRC-1201 Section 5.7, "A redial proven at the held link": Sections
+    // 7.2 and 7.5 treat the adoption as a move of the peer, which discards
+    // its pending session, and Section 7.2 discards the attempt still
+    // awaiting its msg2 with the session it was made on.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(31_000),
+        Event::RekeyStart { hs: Hs(20) },
+        redial_second(11),
+    ]);
+    let s = j.step(frame(11, at(9)));
+    assert_eq!(s.change, Some(Transition::Move));
+    assert_eq!(s.rule, None, "an FRC rule");
+    assert_eq!(j.rekey, None);
+    let late = j.step(Event::RekeyMsg2 {
+        hs: Hs(20),
+        epoch: E1,
+    });
+    assert_eq!(late, Step::default());
+    assert_eq!(j.step(Event::RekeyCutover).change, None);
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_redial_candidates_install_drops_this_nodes_own_rekey_attempt() {
+    // FRC-1201 Section 7.2: the candidate is installed in place of the
+    // held peering (Section 5.7), and the attempt made on the held session,
+    // still awaiting its msg2, is discarded with it.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(31_000), Event::RekeyStart { hs: Hs(20) }, redial(11)]);
+    let s = j.step(frame(11, at(8)));
+    assert_eq!(s.change, Some(Transition::Replace));
+    assert_eq!(s.rule, None, "an FRC rule");
+    assert_eq!(j.rekey, None);
+    let late = j.step(Event::RekeyMsg2 {
+        hs: Hs(20),
+        epoch: E1,
+    });
+    assert_eq!(late, Step::default());
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(8))));
+}
+
+#[test]
+fn a_copy_of_a_redial_candidates_msg1_after_the_peer_is_lost_is_discarded_and_its_resend_draws_its_msg2()
+ {
+    // FRC-1201 Section 5.7: any copy of a candidate's msg1 other than its
+    // resend, byte for byte, from its address is discarded silently, here
+    // with no peer held, where rule 1 would otherwise install it.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(AGED), redial(11), Event::Lost]);
+    let copy = j.step(msg1(11, 110, E1, 13, at(7), Binding::Connectionless));
+    assert_eq!(copy.class, Some(Class::NotHeld));
+    assert_eq!(copy.reply, Some(Reply::Silent));
+    assert_eq!(copy.change, None);
+    assert_eq!(j.settled(), None);
+    let resend = j.step(redial(11));
+    assert_eq!(resend.reply, Some(Reply::Stored));
+}
+
+#[test]
+fn a_copy_of_a_redial_candidates_msg1_the_held_peerings_record_holds_keeps_its_rule() {
+    // FRC-1201 Section 5.7: while the held peering's record holds the
+    // candidate's ephemeral, rules 3.2, 4.1 and 4.3 discard a copy of its
+    // msg1 silently under their own classes.
+    let cases = [
+        (500, at(9), Class::Copy),
+        (AGED, at(7), Class::OffLink),
+        (AGED, at(9), Class::Recorded),
+    ];
+    for (after, from, class) in cases {
+        let mut j = responder(SMALL, LARGE);
+        j.run(&[wait(after), redial(11)]);
+        let s = j.step(msg1(11, 111, E1, 13, from, Binding::Connectionless));
+        assert_eq!(s.class, Some(class), "{from:?}");
+        assert_eq!(s.reply, Some(Reply::Silent), "{from:?}");
+        assert_eq!(s.change, None, "{from:?}");
+    }
+}
+
+#[test]
+fn a_copy_of_a_redial_candidates_msg1_held_across_a_replacement_changes_nothing() {
+    // FRC-1201 Section 5.7: a held candidate stays held when the peering
+    // beside it is replaced (rule 3.3). It is not in the new peering's
+    // record, and a copy of its msg1 is still discarded silently, not taken
+    // for a replacement.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(500),
+        redial(11),
+        wait(15_000),
+        msg1(12, 120, E1, 12, at(9), Binding::Connectionless),
+    ]);
+    assert_eq!(j.settled().map(|(hs, ..)| hs), Some(Hs(12)), "precondition");
+    assert_eq!(j.redial.map(|r| r.leg.hs), Some(Hs(11)));
+    let s = last(
+        &mut j,
+        &[
+            wait(15_100),
+            msg1(11, 111, E1, 13, at(6), Binding::Connectionless),
+        ],
+    );
+    assert_eq!(s.class, Some(Class::Redial));
+    assert_eq!(s.reply, Some(Reply::Silent));
+    assert_eq!(s.change, None);
+    assert_eq!(j.settled().map(|(hs, ..)| hs), Some(Hs(12)));
+}
+
+#[test]
+fn a_copy_of_a_redial_candidates_msg1_held_across_an_own_msg2_restart_is_not_answered_as_a_restart()
+{
+    // FRC-1201 Section 5.7: a held candidate stays held when a msg2 of this
+    // node's own initial handshake reveals a restart (Section 5.5), and a
+    // copy of its msg1 at the old epoch is then discarded silently, not
+    // answered into a restart candidate.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(500),
+        redial(11),
+        wait(15_000),
+        dial(1, 20, at(5), Binding::Connectionless),
+        msg2(1, E2, at(5)),
+    ]);
+    assert_eq!(j.settled().map(|(hs, ..)| hs), Some(Hs(1)), "precondition");
+    let s = last(
+        &mut j,
+        &[
+            wait(2_000),
+            msg1(11, 111, E1, 13, at(6), Binding::Connectionless),
+        ],
+    );
+    assert_eq!(s.class, Some(Class::Redial));
+    assert_eq!(s.reply, Some(Reply::Silent));
+    assert_eq!(s.change, None);
+    assert_eq!(j.redial.map(|r| r.leg.hs), Some(Hs(11)));
+}
+
+#[test]
+fn an_adoption_discards_the_previous_session_so_a_frame_under_it_is_not_heard() {
+    // FRC-1201 Section 5.7: Sections 7.2 and 7.5 treat an adoption as a
+    // move of the peer, which discards the previous session (Section 5.6),
+    // so a later frame under it no longer counts.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[
+        wait(31_000),
+        Event::RekeyStart { hs: Hs(20) },
+        Event::RekeyMsg2 {
+            hs: Hs(20),
+            epoch: E1,
+        },
+        Event::RekeyCutover,
+        wait(1_000),
+        redial_second(11),
+    ]);
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), Some(Hs(10)));
+    let s = j.step(frame(11, at(9)));
+    assert_eq!(
+        s.change,
+        Some(Transition::Move),
+        "precondition: the adoption"
+    );
+    assert_eq!(j.peering.as_ref().and_then(|p| p.previous), None);
+    let before = j.peering.as_ref().and_then(|p| p.last);
+    let f = last(&mut j, &[wait(2_000), frame(10, at(9))]);
+    assert_eq!(f, Step::default());
+    assert_eq!(j.peering.as_ref().and_then(|p| p.last), before);
 }

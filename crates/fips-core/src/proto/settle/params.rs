@@ -247,8 +247,8 @@ const CEILING: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
 /// ends sooner gets a deadline at or before that end, never a panic: the
 /// step is halved until it fits.
 ///
-/// The multipath work adds the same function to `crate::time`; once both
-/// are on one branch this copy folds onto it.
+/// `crate::time::deadline` is the same function without this copy's
+/// `DeadlineWraps` fault switch.
 pub(super) fn deadline<I: Instant>(now: I, d: Duration) -> I {
     if fault!(DeadlineWraps) {
         return now.checked_add(d).expect("an unchecked deadline fits");
@@ -268,8 +268,7 @@ pub(super) fn deadline<I: Instant>(now: I, d: Duration) -> I {
 /// `base` doubled `exponent` times, capped at `cap`; the doubling and the
 /// product saturate, so a large exponent gives the cap.
 ///
-/// Folds onto the multipath work's `crate::time::backoff` as
-/// [`deadline`] does.
+/// The same function as `crate::time::backoff`.
 pub(super) fn backoff(exponent: u32, base: Duration, cap: Duration) -> Duration {
     let factor = 1u32.checked_shl(exponent).unwrap_or(u32::MAX);
     base.saturating_mul(factor).min(cap)

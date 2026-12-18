@@ -127,12 +127,9 @@ can rebuild any state by replaying the path that reached it.
   the named differences and their resyncs (the late second dial's
   fallback, the replay memory, the silent-session back-off, an ephemeral
   the rekey machine recorded when it refused it (switch
-  `RecordedCompared`), the rekey machine's cutover at the peer's frame
-  (`FrameCutoverMissed`), the larger node's yielded rekey, an own rekey
-  ended with its peering, a frame under a drained session counted as
-  heard, and a msg1 from a pair the party's bundle holds proven, which the
-  model reads as off the link and is compared as arriving at the setup
-  pair (`ProvenCompared`)).
+  `RecordedCompared`), and a msg1 from a pair the party's bundle holds
+  proven, which the model reads as off the link and is compared as
+  arriving at the setup pair (`ProvenCompared`)).
   `resync_close` gives the close a node with no fallback makes at a late
   second dial's move. Its tests show the late dial's close and the
   proven-path comparison on planted logs.
@@ -141,7 +138,9 @@ can rebuild any state by replaying the path that reached it.
   `master` converging on the same schedule, which stay on those models,
   since the shape is the model's; the previous-life shape, which the
   model's restart held as a leg no longer reaches, is asserted absent on
-  the two schedules that showed it; a control that each start's own script
+  the two schedules that showed it; the restarted node installed from the
+  peer's rekey is still shown, with no split now that the peer cuts over
+  at the restarted node's first frame; a control that each start's own script
   shows only the shape it carries by design, with the model and with joint
   nodes (none, except the late second dial answered in the other order and
   the dial on the peer's aged link); and a test that those two show their shapes with the
@@ -165,14 +164,20 @@ can rebuild any state by replaying the path that reached it.
   second after a frame, and two histories the model's tests lack (a move's
   new address, a roamed address), at both multipath settings. Class,
   refusal, reply, change and closes are compared with the named
-  differences applied; a second test asserts each named difference is
-  still met where it should be. An own rekey in a history starts past the
+  differences applied, and a copy of a held candidate's msg1 that the
+  model discards and the core's memory of its ephemeral refuses is
+  compared as an agreement; a second test asserts each named difference
+  is still met where it should be. The one-node driver takes no
+  adoption of a redial on the held link and tells the core of no
+  adopted arrival-connection answer, so no history here reaches
+  either. An own rekey in a history starts past the
   machine's start floors, one check beyond the ages a msg1 is judged by.
 - `regress.rs`: the late second dial and the dial on the peer's aged
   link, with joint nodes at both ends, multipath off, each with a control
   that passes. A late second dial
   whose msg2s are read in the other order, both dialers, splits the pair,
-  an accepted behaviour: its tests show that within one heal one end's
+  an accepted behaviour (FRC-1201 Section 5.6, "Late orderings that leave
+  two sessions", ordering 1): its tests show that within one heal one end's
   link-dead timer removes the peer and the redial settles both ends on a
   handshake of its own (`TimerNever`, the timer that never fires, reds
   them); its control is the same dials answered in order. The larger
@@ -353,14 +358,6 @@ can rebuild any state by replaying the path that reached it.
 - A node running the dialer's late-dial rule opens its log with
   `Entry::Fallback`, and its comparison keeps the model's fallback at a
   late second dial instead of clearing it.
-- The comparison resyncs three more differences between the rekey
-  machine and the model, each named: the larger node's own rekey ends
-  when it answers the smaller node's at a simultaneous rekey, which the
-  model leaves open (`YieldKept`); an own rekey ends with the peering it
-  rekeyed, which the model keeps across a removal or replacement
-  (`RekeyOutlivesPeer`); and a frame under the session a rekey cut over
-  from, still held for its drain, counts as heard, as the node touches
-  the peer at a frame of either slot (`PreviousUnheard`).
 - The shape that names a peer's own rekey msg1 asks the sender's view for
   its rekeys: the model and the model of `master` name the rekey in
   flight, a joint node every rekey sent in its life, since a replacement

@@ -1,6 +1,6 @@
 //! A reference model of peer settlement, written from FRC-1201 Sections 5.5
-//! to 5.8 and the local rules, without reference to the code that
-//! implements them.
+//! to 5.8, with Sections 3.3, 5.3, 6.4, 7.3, 7.4 and 7.5, and the local
+//! rules, without reference to the code that implements them.
 //!
 //! From an abstract [`history`] of what one node saw of one peer identity,
 //! [`judge::Judge`] gives the node's settled handshake and link, each
