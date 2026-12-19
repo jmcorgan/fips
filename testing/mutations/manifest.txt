@@ -147,6 +147,14 @@ DropInitiatorMark	red	fips-mesh	node::tests::settle::carry::the_ble_initiators_l
 DropInitiatorMark	red	fips-mesh	node::tests::settle::table::promote::a_promotion_on_a_ble_link_marks_it_at_the_initiator_and_at_the_responders_first_frame
 RelinkClearsFirst	red	fips-mesh	node::tests::ble::an_inbound_claim_checked_while_its_peer_moves_links_is_still_declined	the newcomer claiming node 0 is declined as a duplicate
 TreeOnWall	red	fips-mesh	node::tests::settle::clock::a_backward_wall_step_does_not_hold_a_tree_announce_past_its_interval
+LoopingRootCounted	red	fips-core	proto::stp::tests::classify::a_parent_that_loops_on_a_smaller_root_leaves_the_node_under_a_peer_on_a_larger_one
+LoopingRootCounted	red	fips-core	proto::stp::tests::classify::a_root_beside_a_looping_path_to_a_smaller_root_takes_the_peer_that_offers_one
+LoopingRootCounted	red	fips-core	proto::stp::tests::classify::parent_loss_takes_a_peer_on_a_larger_root_while_a_child_still_names_the_lost_one
+LoopingRootCounted	red	fips-core	proto::stp::tests::state::a_silent_parent_is_dropped_for_a_peer_on_its_root_though_a_child_names_a_smaller_one
+LoopingRootCounted	pass	fips-core	proto::stp::tests::classify::parent_loss_with_only_children_left_makes_the_node_root
+LoopingRootCounted	red	fips-mesh	node::tests::spanning_tree::a_parent_looping_on_a_smaller_root_sends_the_node_to_its_peer_on_a_larger_one
+LoopingRootCounted	red	fips-mesh	node::tests::spanning_tree::a_hub_that_loses_the_root_joins_the_next_one_while_a_silent_child_still_names_the_lost_one
+OldRootKept	red	fips-mesh	node::tests::spanning_tree::a_move_to_a_larger_root_drops_the_coordinates_under_the_one_it_leaves
 TreeNoneAsZero	red	fips-mesh	node::tests::settle::clock::a_peer_never_sent_a_tree_announce_may_be_sent_one_at_the_clocks_first_instants
 IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_does_not_time_out_a_fresh_dial
 IntervalOnWall	red	fips-mesh	node::tests::settle::clock::a_forward_wall_clock_step_sends_no_msg1_resend_early

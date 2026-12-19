@@ -143,6 +143,12 @@ faults! {
     TreeNoneAsZero,
     /// The tree announce rate limit reads the wall clock.
     TreeOnWall,
+    /// The smallest root a node looks for a parent on counts the peers whose
+    /// path contains the node, so it can be a root no peer offers.
+    LoopingRootCounted,
+    /// A parent switch to a larger root keeps the cached coordinates under
+    /// the root it leaves.
+    OldRootKept,
     /// Closing an end-to-end session, by a probe's teardown or by the
     /// session closer, keeps the path MTU clamp entry the session
     /// tightened.

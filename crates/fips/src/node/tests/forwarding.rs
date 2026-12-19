@@ -295,10 +295,11 @@ async fn warming_refuses_a_coordinate_rooted_in_a_tree_this_node_is_not_in() {
     let from = make_node_addr(0xAA);
     let src_addr = make_node_addr(0x01);
     let dest_addr = make_node_addr(0x02);
-    // Deliberately NOT this node's root. Such an entry can never route: both
-    // selectors reject a foreign root, so caching it only occupies a slot and
-    // flips the error-PDU choice in `synth_routing_error` from CoordsRequired
-    // to PathBroken, which is the primitive this guard removes.
+    // Deliberately NOT this node's root. Greedy tree routing finds no next hop
+    // across roots, and no peer here names that root, so caching it only
+    // occupies a slot and flips the error-PDU choice in `synth_routing_error`
+    // from CoordsRequired to PathBroken, which is the primitive this guard
+    // removes.
     let foreign_root = make_node_addr(0xF0);
     assert_ne!(
         &foreign_root,

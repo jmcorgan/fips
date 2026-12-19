@@ -2457,6 +2457,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Routing and discovery
 
+- A node no longer stays its own root beside a peer that offers it a path to
+  a root. A path that runs back through the node can never be its parent's,
+  but the root it ended at still counted as the smallest one the node knew,
+  and when no other peer reached that root the node took none of them. It
+  stayed cut off, with the nodes below it, until that path was replaced, or
+  its peer was removed and something made the node evaluate its peers again.
+  An ordinary failure led to this: when the root left while a child's link
+  was silent, the node did not join the next root before the link-dead
+  timeout removed the child, and a node that then had one peer left could
+  stay apart until that peer next announced a change.
+  The node now looks for the smallest root among the paths that do not run
+  through it. After the root leaves, a node with many children can change
+  parent a few more times while they settle, so flap dampening engages more
+  often there; it holds back only changes made for link cost. A node that
+  leaves a looping parent for a peer on a larger root counts the move in
+  `parent_switches`, where it used to become root and count it in
+  `loop_detected`. Nothing on the wire changes.
+
 - With Nostr rendezvous enabled, a NAT traversal that succeeds with this
   node as the responder now clears the peer's failure streak and cooldown,
   and publishes the status change. Before, only a traversal this node began

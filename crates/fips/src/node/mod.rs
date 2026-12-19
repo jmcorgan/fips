@@ -4223,10 +4223,10 @@ impl Node {
     /// presence is what `synth_routing_error` reads to choose `PathBroken`
     /// over `CoordsRequired`, so a foreign-root plant turns this node into a
     /// one-packet reflector aimed at whatever source the datagram claimed.
-    /// `CoordCache::invalidate_other_roots` already applies this same
-    /// invariant whenever our own tree position moves; this applies it at
-    /// write time instead of waiting for the next move. It is checked here,
-    /// not at a caller, so that no write site can skip it.
+    /// `CoordCache::invalidate_other_roots` drops such entries when this node
+    /// becomes root, drops or loses its parent, or switches on an announce to a
+    /// parent on a larger root; this refuses them at write time. It is checked
+    /// here, not at a caller, so that no write site can skip it.
     ///
     /// `funding` is what the writer can pay toward the cache space the hint
     /// takes; see `CoordCache::insert_funded`. Returns what the write did, or

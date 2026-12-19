@@ -41,6 +41,10 @@ handlers sign declarations, send announcements and drive this state.
 - **No signing here.** Declarations carry a signature this module
   treats as bytes; fips-mesh signs with the node's key and checks
   signatures (`node::tree`).
+- **A path through this node offers no root.** The smallest root a
+  parent is sought on is taken over the peers whose stored path does
+  not contain this node (`offered_root`). `should_be_root` alone also
+  counts the others, once no parent was found.
 - **Ranking and the announcement format are protocol.** Every node must
   rank parents the same way and decode the same bytes, so neither
   changes on the deployed lines.

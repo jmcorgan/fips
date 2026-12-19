@@ -551,10 +551,14 @@ latency. FIPS differs in the cost it uses: MMP's ETX and SRTT, added to depth.
 **Algorithm** (`TreeState::evaluate_parent()` in `fips-core`'s
 `proto/stp/state.rs`):
 
-1. **Find the smallest reachable root.** The function examines all peers that
+1. **Find the smallest reachable root.** The function examines the peers that
    have advertised coordinates and identifies the numerically smallest root
-   address among them. If the local node is itself that smallest root and is
-   already acting as root, no change is needed and the function returns early.
+   address among them, leaving out every peer whose ancestry contains the
+   local node: the local node cannot reach a root through itself. After a
+   root departs, its former children therefore do not wait for their own
+   children to stop naming it before they join the next root. If the local
+   node's address is no larger than that root, the function returns early and
+   the node is, or becomes, root.
 
 2. **Compute effective depth for each candidate.** For every peer whose
    announced root matches the smallest root, the algorithm calculates
@@ -957,11 +961,12 @@ The primary stability mechanisms are implemented:
   defaults). Otherwise the node switches to another candidate, if one
   exists, as a mandatory switch, and keeps the silent peer out of parent
   candidacy until it is heard from, unless it is the only candidate on the
-  smallest root the node sees. This ends a loop formed when two nodes
-  pick each other across a link that has gone silent, each on the other's
-  coordinate from before the silence, without waiting for the link dead
-  timeout. A node with no other candidate keeps its parent until a frame
-  crosses the link or the link is declared dead.
+  smallest root offered by a peer whose ancestry does not contain the node.
+  This ends a loop formed when two nodes pick each other across a link that
+  has gone silent, each on the other's coordinate from before the silence,
+  without waiting for the link dead timeout. A node with no other candidate
+  keeps its parent until a frame crosses the link or the link is declared
+  dead.
 
 These mechanisms compose to bound announcement traffic even under rapid link
 flapping. The hold-down timer limits the rate of parent switches (at most

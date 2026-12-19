@@ -426,6 +426,7 @@ impl Node {
                 // Clone identity up front to avoid a split borrow against the
                 // &mut self.tree_state / &mut self.coord_cache calls below (cold path).
                 let our_identity = self.identity().clone();
+                let old_root = *self.tree_state.root();
                 let flap_dampened =
                     self.tree_state
                         .set_parent(new_parent, new_seq, timestamp, mono_now_ms);
@@ -445,6 +446,16 @@ impl Node {
                 // Surgical invalidation — see CoordCache::invalidate_via_node doc.
                 self.coord_cache
                     .invalidate_via_node(our_identity.node_addr());
+                // A move to a larger root is made only when every peer still
+                // naming the old one names it by a path through this node.
+                // Such a peer, a parent left for looping among them, passes
+                // for closer to an entry under the old root and would draw its
+                // traffic, with no lookup to replace it. A move to a smaller
+                // root keeps the entries: the old parent may still reach them.
+                if *self.tree_state.root() > old_root && !node_fault!(OldRootKept) {
+                    self.coord_cache
+                        .invalidate_other_roots(self.tree_state.root());
+                }
                 self.reset_lookup_backoff();
 
                 self.metrics().tree.parent_switches.inc();
