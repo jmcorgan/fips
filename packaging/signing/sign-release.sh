@@ -29,7 +29,9 @@
 # before anything is uploaded; the new signatures are removed in that case.
 #
 # Nothing here prints key or passphrase material: only the subkey's
-# fingerprint, its expiry and the names of the files signed.
+# fingerprint, its expiry, the names of the files signed and, when a
+# signature fails, gpg's own messages. Its messages from the import are not
+# shown, because for a malformed armor header they quote a line of the key.
 #
 # Exit status: 0 every file signed and checked; 1 a refusal or a failed
 # signature; 2 the script could not run.
@@ -44,6 +46,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
     sig_err "usage: sign-release.sh [--key-file FILE]... [--fingerprint FPR] [--default-branch-key] DIR"
     exit 2
+}
+
+# Print what gpg wrote to the file $1, indented, or that it wrote nothing.
+gpg_said() {
+    if [[ -s "$1" ]]; then
+        sig_err "gpg said:"
+        sed 's/^/  /' "$1" >&2
+    else
+        sig_err "gpg printed no reason."
+    fi
 }
 
 DIR=""
@@ -163,6 +175,8 @@ else
 fi
 echo "Signing with subkey $SUBFPR (expires $EXPIRY_TEXT)"
 
+# gpg's messages go to a file in the private home, removed with it.
+GPG_ERR="$SECHOME/gpg-messages"
 SIGNED=()
 remove_signed() {
     local f
@@ -174,14 +188,15 @@ remove_signed() {
 for f in "${FILES[@]}"; do
     path="$DIR/$f"
     rm -f -- "$path.asc.tmp"
-    if ! GNUPGHOME="$SECHOME" gpg --batch --no-tty --no-auto-key-retrieve \
+    if ! LC_ALL=C GNUPGHOME="$SECHOME" gpg --batch --no-tty --no-auto-key-retrieve \
             --pinentry-mode loopback --passphrase-fd 3 \
             --local-user "${SUBFPR}!" --digest-algo SHA512 \
             --armor --detach-sign --output "$path.asc.tmp" -- "$path" \
-            3< <(printf '%s' "$RELEASE_SIGNING_PASSPHRASE") >/dev/null 2>&1; then
+            3< <(printf '%s' "$RELEASE_SIGNING_PASSPHRASE") >/dev/null 2>"$GPG_ERR"; then
         rm -f -- "$path.asc.tmp"
         remove_signed
-        sig_err "Signing $f failed: the passphrase is wrong or the subkey cannot sign"
+        sig_err "Signing $f failed."
+        gpg_said "$GPG_ERR"
         exit 1
     fi
     mv -- "$path.asc.tmp" "$path.asc"

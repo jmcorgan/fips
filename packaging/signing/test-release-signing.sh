@@ -337,9 +337,59 @@ fi
 defcase
 S="$WORK/wrongpass"
 mkassets "$S"
-if SIGN_PASS="not the passphrase" check "a wrong passphrase fails" nonzero "the passphrase is wrong" sign_with a "$S"; then
+if SIGN_PASS="not the passphrase" check "a wrong passphrase fails" nonzero "gpg: signing failed: Bad passphrase" sign_with a "$S"; then
     [ -z "$(find "$S" -name '*.asc*')" ] || fail "wrong passphrase: signature files were left behind"
 fi
+
+# gpg quotes the line after a malformed armor header, here the first line of
+# the secret key.
+defcase
+S="$WORK/badarmor"
+mkassets "$S"
+sed '/^$/d' "$WORK/keys/a/sub-secret.asc" > "$WORK/badarmor.asc"
+if SIGN_SECRET="$WORK/badarmor.asc" check "a secret with a malformed armor header is refused" nonzero \
+        "could not be imported" sign_with a "$S"; then
+    if grep -qF -- "$(sed -n 2p "$WORK/badarmor.asc")" <<<"$LAST_OUT"; then
+        fail "a malformed secret: key text appears in the output"
+    fi
+fi
+
+# A gpg that signs the first file and refuses the second, with the reason
+# $GPG_REFUSAL, or none when that is empty.
+REAL_GPG=$(command -v gpg)
+mkdir -p "$WORK/refusebin"
+cat > "$WORK/refusebin/gpg" <<STUB
+#!/usr/bin/env bash
+case " \$* " in
+    *" --detach-sign "*)
+        if [ -e "\$REFUSE_MARK" ]; then
+            [ -z "\$GPG_REFUSAL" ] || printf '%s\\n' "\$GPG_REFUSAL" >&2
+            exit 2
+        fi
+        : > "\$REFUSE_MARK" ;;
+esac
+exec "$REAL_GPG" "\$@"
+STUB
+chmod +x "$WORK/refusebin/gpg"
+
+# Args: case-name directory-name refusal pattern
+refuse_case() {
+    local dir="$WORK/$2"
+    mkassets "$dir"
+    if REFUSE_MARK="$WORK/$2.mark" GPG_REFUSAL=$3 PATH="$WORK/refusebin:$PATH" \
+            check "$1" nonzero "$4" sign_with a "$dir"; then
+        [ -e "$WORK/$2.mark" ] || fail "$1: the first file was never signed"
+        grep -q '^Signing fips-9.9.9-linux-x86_64.tar.gz failed' <<<"$LAST_OUT" || fail "$1: the file refused is not named"
+        [ -z "$(find "$dir" -name '*.asc*')" ] || fail "$1: signature files were left behind"
+    fi
+}
+
+defcase
+refuse_case "a refused signature fails with gpg's reason" refused \
+    "gpg: signing failed: Unusable secret key" "^  gpg: signing failed: Unusable secret key"
+
+defcase
+refuse_case "a refused signature without a reason says so" refusedmute "" "^gpg printed no reason"
 
 # ── Expiry and revocation ───────────────────────────────────────────────────
 
@@ -494,7 +544,7 @@ leak_case() {
 defcase
 leak_case "no leakage: a successful signing" zero "Signed 3 file" "$PASS"
 defcase
-leak_case "no leakage: a refused signing" nonzero "the passphrase is wrong" "wrong $PASS"
+leak_case "no leakage: a refused signing" nonzero "signing failed: Bad passphrase" "wrong $PASS"
 
 # ── A stub gh ───────────────────────────────────────────────────────────────
 
