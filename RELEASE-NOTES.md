@@ -191,7 +191,7 @@ Cookie authentication uses SAFECOOKIE and never sends the cookie, a `control_aut
 
 #### Links, handshakes and sessions
 
-- **A captured msg1 from a peer's earlier run no longer ends a live peering when it is replayed.** A restart handshake is held beside the live peering and replaces it only once a frame under its session authenticates. v0.5.4 closes the same hole by re-peering a restarted peer only after the link-dead timeout; v0.6.0 re-peers a real restart as soon as its first frame arrives.
+- **A captured msg1 from a peer's earlier run no longer ends a live peering when it is replayed.** A restart handshake is held beside the live peering and replaces it only once a frame under its session authenticates, with one exception: when this node's own dial to the peer completes at the peer's new run while the restart is pending, and this node has the larger node address, the pending restart is taken at once, without a frame under it. The completed dial shows that the peer did restart, so a msg1 captured from an earlier run cannot take this path. v0.5.4 closes the same hole by re-peering a restarted peer only after the link-dead timeout; v0.6.0 re-peers a real restart as soon as its first frame arrives.
 - **A forged msg2 costs a dialing node one Diffie-Hellman operation instead of two** (also in v0.5.4), and at a link rekey, once 8 forged msg2s have been read and refused, only the peer's link is heard.
 - **A peer that completes msg1 and never sends an authenticated frame** can no longer make the node set up a new link for it on every msg1; after three silent links its msg1s are refused for a while.
 - **Inbound TCP connections are limited per source**, 8 per IPv4 address or IPv6 /64 by default (`transports.tcp.max_inbound_per_source`).

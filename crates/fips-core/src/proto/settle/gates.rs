@@ -490,8 +490,13 @@ impl<I: Instant> Gates<I> {
     /// leg, for `peer` at `now`: the floors, the replay memory and the
     /// dampener as [`Gates::gate`] judges a restart, then the redial
     /// memory, which the leg's ephemeral joins when it is answered. An
-    /// acceptance stamps nothing; the swap at the leg's first frame does
-    /// ([`Gates::swapped`]), so a replayer, which sends no frame, cannot.
+    /// acceptance stamps nothing; the swap that puts the leg in the
+    /// peering's place does ([`Gates::swapped`]). The leg's first frame
+    /// brings that swap, and a replayer sends none. The one exception needs
+    /// no frame under the leg: when this node's own dial completes at the
+    /// leg's epoch and this node has the larger address, the leg wins the
+    /// dial tie-break (FRC-1201 Section 5.6) and is swapped in at that
+    /// dial's msg2.
     pub fn admit_leg(
         &mut self,
         peer: NodeAddr,

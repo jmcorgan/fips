@@ -2661,18 +2661,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   peering, and replaces the peering, with the restart's resets of the
   tree, the filter and the end-to-end session, only once a frame under its
   session authenticates; the restart dampener is stamped then, not at the
-  msg1. Before, once the peer had been silent for 15 s, as when one or two
+  msg1. There is one exception: when this node's own dial to the peer
+  completes at that same new epoch while the restart is pending, and this node
+  has the larger node address, the node takes the pending restart at once,
+  without a frame under it. The completed dial shows that the peer did
+  restart, so a msg1 captured from an earlier run cannot take this path.
+  Before, once the peer had been silent for 15 s, as when one or two
   heartbeats are lost, anyone holding such a msg1 could replay it from any
   address: the node tore the peering down, and the dampener it stamped
   refused the genuine peer's restart for the next 15 s. A copy of a
-  restart msg1 from the pending restart's own address draws the stored
-  msg2, a copy from another address draws nothing, at most eight distinct
-  restart msg1s from one peer are answered within 15 s, and a pending
-  restart that no frame proves is dropped at the handshake timeout. A
-  second restart msg1 that arrives while the first is under 2.5 s old, as
-  from a restarted peer that dials two addresses, waits for the first to be
-  proven, and is answered at its resend about three seconds later if it is
-  not.
+  restart msg1 from the pending restart's own address draws the stored msg2, a
+  copy from another address draws nothing, at most eight distinct restart
+  msg1s from one peer are answered within 15 s, and a pending restart that no
+  frame proves is dropped at the handshake timeout. A second restart msg1 that
+  arrives while the first is under 2.5 s old, as from a restarted peer that
+  dials two addresses, waits for the first to be proven, and is answered at
+  its resend about three seconds later if it is not.
   Nothing on the wire changes.
 
 #### Sessions and rekey
