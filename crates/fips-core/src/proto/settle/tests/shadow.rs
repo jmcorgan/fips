@@ -213,6 +213,7 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     && let Some(p) = j.peering.as_mut()
                 {
                     p.pending = p.pending.filter(|pd| pd.initiator);
+                    p.rivals.clear();
                 }
             }
             Entry::Ev { at, peer, ev, rec } => {
@@ -245,7 +246,8 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     sent,
                     ..
                 } = ev
-                    && matches!(s.class, Some(Class::OffLink | Class::Redial))
+                    && (matches!(s.class, Some(Class::OffLink | Class::Redial))
+                        || s.rule == Some(LocalRule::DeferredRedial))
                     && rec.proven
                     && !fault!(ProvenCompared)
                     && let Some(setup) = before.peering.as_ref().map(|p| p.setup)

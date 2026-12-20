@@ -1406,7 +1406,8 @@ async fn msg2_on(stream: &mut tokio::net::TcpStream) -> Result<u32, String> {
 
 /// A peer this node holds over TCP, heard from, redials it from a new
 /// connection, and the redial is answered into a pending redial that no
-/// frame proves. More than a second later a second fresh msg1 of the peer
+/// frame proves. More than 2.5 s later, past the time a pending redial is
+/// left to be proven in, a second fresh msg1 of the peer
 /// arrives on the same connection: it replaces the pending redial, whose
 /// leg is cleaned up, and is answered. The connection is the second
 /// redial's own as much as the first's, so it stays open, and the second
@@ -1430,7 +1431,7 @@ async fn a_second_redial_over_tcp_on_a_pending_redials_connection_keeps_the_conn
     let first = b.node.redials.of(&a);
     let first_msg2 = msg2_on(&mut stream).await;
 
-    crate::time::advance(Duration::from_millis(1500));
+    crate::time::advance(Duration::from_millis(2_600));
     let packet = msg1_on(&mut stream, &mut b, &initiator.node, epoch, 0x5EC0).await;
     b.node.handle_msg1(packet).await;
     let second = b.node.redials.of(&a);

@@ -83,6 +83,8 @@ pub use machine::Rekey;
 pub use params::{
     Config, DEPLOYED_SESSION_FLOOR, Inert, MAX_AFTER, Params, ParamsError, msg1_span,
 };
+#[cfg(test)]
+pub(crate) use params::{PUTOFF, PUTOFFS};
 pub use profile::{
     Completed, DampenAt, DoneRead, FrameHint, HsError, InitiatorCutover, Layer, Leg, Msg1Read,
     Profile, Read, ResponderCutover, Select, SessionKeys,
@@ -133,6 +135,20 @@ pub struct Arrival {
     /// the link of an unheard peering, such as one a replayed msg1 promoted
     /// or the first of a dial over two paths, keeps rules 3.3 and 4.1.
     pub heard: bool,
+    /// The msg1 resends one the restart gates put off at the unheard floor,
+    /// long enough ago that they judge it again
+    /// ([`Params::putoff`](crate::proto::settle::params::Params::putoff)).
+    /// It is in the record, as every msg1 the gates were asked about is, and
+    /// this is the one exemption from being a copy there; it counts only
+    /// while the peering is unheard.
+    pub again: bool,
+    /// A candidate peering of the peer, a redial or a restart this node
+    /// answered into a leg beside the peering, is pending and was answered
+    /// less than 2.5 s ago
+    /// ([`Params::putoff`](crate::proto::settle::params::Params::putoff)).
+    /// The peer may hold its answer, so a msg1 that asks for a rekey or a
+    /// replacement is put off beside it.
+    pub rival: bool,
 }
 
 /// What a leg table decided a completed handshake is (next only).

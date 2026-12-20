@@ -114,7 +114,8 @@ fn schedules() -> Vec<Schedule> {
             "every msg2 lost and every later msg1 lost through the hold leaves the responder's pending unadopted and loses no frame",
             || {
                 // No later msg1 of node 0 reaches node 1 while it holds the
-                // pending, so nothing displaces it and its hold retires it.
+                // pending, so node 1 hears nothing of the rekey until the
+                // pending's hold retires it.
                 let rules = vec![
                     drop(1, Class::Hs(MsgKind::Msg2), T, T + 40_000),
                     drop(0, Class::Hs(MsgKind::Msg1), T + 1_000, T + 125_000),
@@ -125,16 +126,27 @@ fn schedules() -> Vec<Schedule> {
             "the responder's pending went unadopted",
         ),
         (
-            "every msg2 lost leaves the responder's pending to be displaced by the next attempt and loses no frame",
+            "every msg2 lost and the next attempts refused under the responder's pending until its hold ends loses no frame",
             || {
                 // Node 0's attempt is never answered, so it gives the
-                // attempt up and starts another, whose fresh msg1 displaces
-                // the pending node 1 holds for the first.
+                // attempt up and starts others, whose fresh msg1s node 1
+                // refuses while it holds the pending it armed for the first.
                 let rules = vec![drop(1, Class::Hs(MsgKind::Msg2), T, T + 40_000)];
                 scripted(pair::<Ik>(), [500, 500], rules, END, 0)
             },
-            |r| shows(r, "Displaced"),
-            "the responder's unadopted pending was displaced",
+            |r| {
+                // The first pending lasts its whole hold: refusals before
+                // it ends, and nothing took its place.
+                let held = T + 120_000..T + 121_000;
+                let out = &r.track.outcomes;
+                out.iter()
+                    .any(|(at, x, o)| *x == 1 && *at < held.start && o == "PendingHeld")
+                    && out
+                        .iter()
+                        .any(|(at, x, o)| *x == 1 && held.contains(at) && o == "Unadopted")
+                    && !shows(r, "Superseded")
+            },
+            "a later attempt was refused under the pending, which then went unadopted",
         ),
         (
             "a peer's rekey over an unevidenced drain retires the drain and leaks no index",

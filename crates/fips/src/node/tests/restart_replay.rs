@@ -305,10 +305,11 @@ async fn a_replayed_restart_msg1_sent_again_from_its_own_address_draws_only_the_
     );
 }
 
-/// Nine distinct replayed restart msg1s, each from its own address a
-/// second after the one before, all inside 15 s: each is held as a leg in
-/// place of the one before, and the memory of restart legs answers eight
-/// and refuses the ninth.
+/// Nine distinct replayed restart msg1s, each from its own address, all
+/// inside 15 s. The first is held as a leg and the rest are refused beside
+/// it, so each is past its own wait when it is played again, a second after
+/// the one before, and is held in that one's place: the memory of restart
+/// legs answers eight in all and refuses the ninth.
 #[tokio::test]
 async fn nine_distinct_replayed_restart_msg1s_within_15_s_draw_at_most_eight_msg2s() {
     let mut pair = Pair::new(Multipath::On, true).await;
@@ -316,9 +317,22 @@ async fn nine_distinct_replayed_restart_msg1s_within_15_s_draw_at_most_eight_msg
     quiet_for_16_s(&mut pair).await;
     let was = pair.nodes[1].node.stats().handshake.snapshot();
     let mut taps = Vec::new();
+    let mut captures = Vec::new();
     for n in 0..9u32 {
         let data = capture(&pair, EARLIER_EPOCH, 0xC0FF00 + n);
-        taps.push(replay(&mut pair, data).await);
+        let (from, rx) = loopback_tap(pair.nodes[1].transport_id);
+        replay_at(&mut pair, &from, data.clone()).await;
+        taps.push(rx);
+        captures.push((from, data));
+    }
+    let put = since(&pair.nodes[1].node.stats().handshake.snapshot(), &was);
+    assert_eq!(
+        put.restarts_held, 1,
+        "precondition: one capture is held as a leg and eight wait beside it"
+    );
+    pair.run(3).await;
+    for (from, data) in captures.into_iter().skip(1) {
+        replay_at(&mut pair, &from, data).await;
         pair.run(1).await;
     }
     let drawn: usize = taps.iter_mut().map(msg2s).sum();

@@ -219,20 +219,32 @@ async fn a_replayed_msg1_sent_again_within_15_s_draws_no_second_msg2() {
     cleanup_nodes(&mut pair.nodes).await;
 }
 
-/// Nine distinct captures, each from its own address 1.5 s after the one
-/// before, all inside 15 s: the redial memory answers eight and refuses the
-/// ninth.
+/// Nine distinct captures, each from its own address, all inside 15 s. The
+/// first arms a redial and the rest are refused beside it, so each is past
+/// its own wait when it is played again, 1.5 s after the one before: the
+/// redial memory answers eight in all and refuses the ninth.
 #[tokio::test]
 async fn nine_distinct_replayed_msg1s_within_15_s_draw_at_most_eight_msg2s() {
     let mut pair = Pair::new(Multipath::On, true).await;
     pair.run(60).await;
     let was = counters(&pair);
     let mut taps = Vec::new();
+    let mut captures = Vec::new();
     for n in 0..9u32 {
         let data = capture(&pair, 0xC0FF00 + n);
         let tap = Tap::new(&pair);
-        replay(&mut pair, &tap.addr.clone(), data).await;
+        replay(&mut pair, &tap.addr.clone(), data.clone()).await;
+        captures.push((tap.addr.clone(), data));
         taps.push(tap);
+    }
+    let put = since(&counters(&pair), &was);
+    assert!(
+        put.redials == 1 && put.redial_held == 8,
+        "precondition: one capture arms a redial and eight wait beside it: {put:?}"
+    );
+    pair.run(3).await;
+    for (addr, data) in captures.into_iter().skip(1) {
+        replay(&mut pair, &addr, data).await;
         pair.run(1).await;
         pair.step().await;
     }
@@ -300,8 +312,11 @@ async fn redials_refused_for_want_of_a_session_index_fill_the_redial_memory_and_
 
 /// A capture lands half a second before A's own redial from its new
 /// address. A's first msg1 meets the capture's pending redial under 1 s old
-/// and is refused; its first resend, a second later, replaces the capture's
-/// redial and is answered, and the pair settles on it.
+/// and is refused, and so is its first resend, a second later, since B
+/// cannot tell which of the two answers A would have read; its second
+/// resend, past the wait of 2.5 s from the first refusal, replaces the
+/// capture's redial and is answered, and the pair settles on it. Holding the
+/// first resend back costs A two seconds behind a capture.
 #[tokio::test]
 async fn a_genuine_redial_refused_behind_a_capture_is_answered_at_a_later_resend_of_the_same_dial()
 {
@@ -324,10 +339,10 @@ async fn a_genuine_redial_refused_behind_a_capture_is_answered_at_a_later_resend
     let o = pair.outcome().await;
     let r = since(&counters(&pair), &was);
     assert!(
-        r.redial_held == 1
+        r.redial_held == 2
             && r.redials == 2
             && r.redials_proven == 1
-            && o.settled.is_some_and(|s| (5.5..=6.5).contains(&s))
+            && o.settled.is_some_and(|s| (7.5..=8.5).contains(&s))
             && o.works,
         "defect: {r:?} {o:?}"
     );
@@ -402,7 +417,7 @@ async fn a_fresh_msg1_from_the_address_of_a_sent_unpromoted_leg_is_classified_no
     let mut tap = Tap::new(&pair);
     let first = capture(&pair, 0xC0FF01);
     replay(&mut pair, &tap.addr.clone(), first).await;
-    pair.run(2).await;
+    pair.run(3).await;
     let second = capture(&pair, 0xC0FF02);
     replay(&mut pair, &tap.addr.clone(), second).await;
     tap.gather();
@@ -636,11 +651,11 @@ async fn a_second_redial_within_1_s_of_the_first_is_refused_and_the_first_settle
 }
 
 /// A redial of A is armed at B and never proven; a second, from another
-/// address 1.5 s later, replaces it: it is answered, the first one's link
-/// and index are freed, and the second's frame replaces the peering onto
-/// its own link and index.
+/// address 3 s later, past the 2.5 s the first is left to be proven in,
+/// replaces it: it is answered, the first one's link and index are freed,
+/// and the second's frame replaces the peering onto its own link and index.
 #[tokio::test]
-async fn a_redial_more_than_1_s_after_an_unproven_one_replaces_it_and_frees_its_index() {
+async fn a_redial_more_than_2_5_s_after_an_unproven_one_replaces_it_and_frees_its_index() {
     let mut pair = Pair::new(Multipath::Off, true).await;
     pair.run(60).await;
     let a = pair.a_addr();
@@ -652,7 +667,7 @@ async fn a_redial_more_than_1_s_after_an_unproven_one_replaces_it_and_frees_its_
         .redials
         .of(&a)
         .expect("precondition: the first redial is pending");
-    let (mut second, mut tap, answered) = second_redial(&mut pair, 3, 0xF2).await;
+    let (mut second, mut tap, answered) = second_redial(&mut pair, 6, 0xF2).await;
     let pending = pair.nodes[1].node.redials.of(&a);
     let b = &pair.nodes[1].node;
     let freed = !b.index_allocator.is_allocated(old.index)

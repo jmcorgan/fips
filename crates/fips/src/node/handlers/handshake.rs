@@ -800,11 +800,11 @@ impl Node {
             read: read.clone(),
             reachable,
         });
-        if let Some(peer) = out.iter().find_map(|o| match o {
-            Output::Rekey { peer, .. } => Some(*peer),
+        if let Some((peer, arrival)) = out.iter().find_map(|o| match o {
+            Output::Rekey { peer, arrival } => Some((*peer, *arrival)),
             _ => None,
         }) {
-            match self.msg1_to_link(&peer, &packet, &wire).await {
+            match self.msg1_to_link(&peer, &packet, &wire, arrival).await {
                 LinkVerdict::Done => return,
                 LinkVerdict::Replace => {
                     seen = self.msg1_seen(&peer_node_addr, &packet);
@@ -1173,15 +1173,17 @@ impl Node {
         refusal: Refusal,
     ) {
         if let Refusal::Replayed | Refusal::ReplayFull = refusal {
-            debug!(
-                peer = %self.peer_display_name(peer),
-                remote_addr = %packet.remote_addr,
-                reason = match refusal {
-                    Refusal::Replayed => "replayed-ephemeral",
-                    _ => "replay-memory-full",
-                },
-                "Msg1 replacing an unheard peering was already used or over the per-peer bound, dropping"
-            );
+            if self.shown(peer, HsLine::Replace) {
+                debug!(
+                    peer = %self.peer_display_name(peer),
+                    remote_addr = %packet.remote_addr,
+                    reason = match refusal {
+                        Refusal::Replayed => "replayed-ephemeral",
+                        _ => "replay-memory-full",
+                    },
+                    "Msg1 replacing an unheard peering was already used or over the per-peer bound, dropping"
+                );
+            }
             self.stats_mut()
                 .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
             return;
@@ -1543,11 +1545,17 @@ impl Node {
     /// machine asked for them, for a fresh dial on the link while it is too
     /// young to rekey, or the peer has no machine to ask), or to a pending
     /// redial (the machine asked for one, for a fresh dial off the link).
+    /// `judged` is the settlement core's reading of the arrival, from which
+    /// this takes the two facts only the core holds: whether the restart
+    /// gates put the msg1 off and judge it again ([`Arrival::again`]), and
+    /// whether an answered redial or restart is its rival
+    /// ([`Arrival::rival`]).
     async fn msg1_to_link(
         &mut self,
         peer: &NodeAddr,
         packet: &ReceivedPacket,
         wire: &WireOutcome,
+        judged: Arrival,
     ) -> LinkVerdict {
         if !self.peers.get(peer).is_some_and(|p| p.has_session()) {
             return LinkVerdict::Replace;
@@ -1580,6 +1588,8 @@ impl Node {
             on_link,
             reachable: self.link_reachable(peer).await,
             heard: self.peers.get(peer).is_some_and(|p| p.is_heard()),
+            again: judged.again,
+            rival: judged.rival,
         };
         let path = Msg1Path::new(
             packet.transport_id,
@@ -1588,12 +1598,8 @@ impl Node {
         );
         let held = self.peers.get(peer).and_then(|p| p.rekey_answer());
         let held_dg = OrNone(held.as_ref().map(|(msg1, _)| diag::msg1_tag(msg1)));
-        let pending_age_s = OrNone(
-            self.peers
-                .get(peer)
-                .and_then(|p| p.pending_age())
-                .map(|d| d.as_secs()),
-        );
+        let pending_age = self.peers.get(peer).and_then(|p| p.pending_age());
+        let pending_age_s = OrNone(pending_age.map(|d| d.as_secs()));
         let age_s = OrNone(
             self.peers
                 .get(peer)
@@ -1629,6 +1635,16 @@ impl Node {
             };
             if shown {
                 match reason {
+                    // No rekey is pending: the msg1 met a redial or a restart
+                    // answered moments before, and waits.
+                    Reason::PendingHeld if pending_age.is_none() => debug!(
+                        peer = %self.peer_display_name(peer),
+                        transport_id = %packet.transport_id,
+                        remote_addr = %packet.remote_addr,
+                        same_path = path.same_path(),
+                        msg1_dg = %msg1_dg,
+                        "Msg1 put off, the peer may hold the answer to its redial or restart, dropping"
+                    ),
                     Reason::PendingHeld => debug!(
                         peer = %self.peer_display_name(peer),
                         transport_id = %packet.transport_id,
@@ -1653,7 +1669,7 @@ impl Node {
                         transport_id = %packet.transport_id,
                         same_path = path.same_path(),
                         msg1_dg = %msg1_dg,
-                        "Rekey msg1 answered in an ended cycle, dropping the copy"
+                        "Msg1 answered or refused before, dropping the copy"
                     ),
                     Reason::OffLink => debug!(
                         peer = %self.peer_display_name(peer),

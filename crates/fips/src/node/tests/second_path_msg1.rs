@@ -158,7 +158,8 @@ async fn stop_all(node: &mut Node) {
 /// Send a same-epoch msg1 from the second address, then a fresh msg1 on the
 /// established link, and check the first is answered at its source as a
 /// redial, arming nothing on the held link, and the second still completes
-/// as a rekey.
+/// as a rekey: put off beside the redial, whose answer the peer may hold,
+/// and answered at a resend once its wait has passed.
 async fn second_path_then_genuine_rekey(other_transport: bool) {
     let mut s = second_path(other_transport, |_| Identity::generate()).await;
 
@@ -187,14 +188,27 @@ async fn second_path_then_genuine_rekey(other_transport: bool) {
 
     let genuine = SessionIndex::new(0x3333);
     let data = craft_msg1_wire(&s.node, &s.sender, s.epoch, genuine, 3000);
-    deliver_msg1(&mut s.node, s.link_transport, &s.addr_a, data, 3000).await;
+    let pending = s.node.stats().handshake.rekey_pending;
+    deliver_msg1(&mut s.node, s.link_transport, &s.addr_a, data.clone(), 3000).await;
+    assert!(
+        s.node
+            .get_peer(&s.sender_addr)
+            .unwrap()
+            .pending_new_session()
+            .is_none()
+            && s.node.stats().handshake.rekey_pending == pending + 1
+            && !receives(&s.sock_a).await,
+        "defect: a rekey beside a redial answered moments before is not put off"
+    );
+    crate::time::advance(Duration::from_millis(2_600));
+    deliver_msg1(&mut s.node, s.link_transport, &s.addr_a, data, 5600).await;
     assert_eq!(
         s.node
             .get_peer(&s.sender_addr)
             .unwrap()
             .pending_their_index(),
         Some(genuine),
-        "the peer's genuine rekey on the link must arm the pending"
+        "defect: the peer's genuine rekey on the link must arm the pending once its wait has passed"
     );
     assert!(
         receives(&s.sock_a).await,
@@ -207,7 +221,8 @@ async fn second_path_then_genuine_rekey(other_transport: bool) {
 /// A peer linked over UDP that also reaches us on another transport sends a
 /// link-setup msg1 there after the session is 30 s old. It must arm no
 /// pending on the link and draw only a redial's msg2 at its source, and the
-/// peer's next genuine rekey on the link must still complete.
+/// peer's next genuine rekey on the link must still complete, at its resend
+/// past the wait a rekey beside a young redial is put off for.
 #[tokio::test]
 async fn a_second_path_msg1_on_an_aged_session_is_answered_as_a_redial_and_a_genuine_rekey_on_the_link_then_completes()
  {

@@ -228,15 +228,17 @@ the BLE transport, 148 without.
 
 Start 9 has walked 11 paths in either order and at either setting since the
 node began answering a fresh msg1 from a held, heard peer off its link as a
-redial (2026-11-18): node 1 answers node 0's dial on the second transport
+redial (2026-11-18): node 1 answered node 0's dial on the second transport
 with a msg2 from a pending redial leg, where it had refused that msg1, so at
-step 3 node 0 holds two msg2s, its rekey's answer and the redial's, and a
-swap applies there as well as at step 0.
+step 3 node 0 held two msg2s, its rekey's answer and the redial's, and a
+swap applied there as well as at step 0. It walks 10 again since the node
+puts a redial off beside a rekey it has just answered (2026-12-19): at step
+3 node 0 holds the rekey's answer alone.
 
 Start 26, added 2026-11-24 on the mixed world, walks 5 paths in either
 order and at either setting (two handshake steps, no swap applies). With
-start 9's and start 26's paths, that makes 178 paths per setting with the
-BLE transport and 160 without.
+start 26's paths, that makes 176 paths per setting with the BLE transport
+and 158 without.
 
 Every start and order runs on a thread of its own, each with its own
 runtime, and so its own test clock. Measured 2026-11-09: a loopback start
@@ -311,20 +313,22 @@ accepted behaviour with no pin, and the node tests in `../crossing.rs` named
 and its end at link-dead and a redial.
 
 Start 9 pins one accepted behaviour of the node, which the scripted node
-tests in `../rekey_cross.rs` show: in the larger order, on every path, node
-0 holds a responder pending of node 1's rekey that node 1 never adopts
-(`Unadoptable`), and on the path that drops step 1's msg1, node 0's dial
-msg1, the resent msg1 is answered as a rekey into such a pending. It blocks
-nothing: node 1's next fresh rekey displaces it, and with no rekey its 120
-s hold retires it. The pin stays in start 9 alone, and the oracle's
-`Unadoptable` clause is unchanged, so such a pending in any other start is
-still reported. The crossed redials of the larger order no longer split the
-pair: the dial tie-break decides at each leg's first frame, and the start's
-larger order checks `Split`, `Settled` and `Quiet` on every path. In the
-smaller order node 0's pending redial leg names its held link's pair in the
-index until it is reaped, which the audit allows (`MapsAgree` is checked
-there too). No known defect of the node is mapped to a start in `PINS`
-today, so the finder walks nothing until one is.
+tests in `../rekey_cross.rs` show: in the larger order node 0 is left holding
+a responder pending of node 1's that node 1 never adopts (`Unadoptable`), on
+three paths alone, the ones that drop or swap the two msg1s node 0 reads;
+where the dial's is dropped, the resent msg1 is answered as a rekey into
+such a pending. On the scripted path node 0 puts node 1's dial off beside the
+rekey it has answered, and node 1 adopts the rekey. The pending costs no
+traffic: neither end rekeys the link while it is held, the pair's one
+session carries on, and its 120 s hold retires it. The pins stay on those
+paths, and the oracle's `Unadoptable` clause is unchanged, so such a pending
+on any other path or in any other start is still reported. The crossed redials
+of the larger order no longer split the pair: the dial tie-break decides at
+each leg's first frame, and the start's larger order checks `Split`, `Settled`
+and `Quiet` on every path. In the smaller order node 0's pending redial leg
+names its held link's pair in the index until it is reaped, which the audit
+allows (`MapsAgree` is checked there too). No known defect of the node is
+mapped to a start in `PINS` today, so the finder walks nothing until one is.
 
 Nothing here holds the node against the settlement core's reference model
 (`fips-core`, `proto::settle::model`): the test that held each peer change

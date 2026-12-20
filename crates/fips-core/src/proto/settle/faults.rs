@@ -62,6 +62,38 @@ pub(crate) enum Fault {
     /// A msg1 whose ephemeral already promoted an unheard peering is not
     /// refused for it.
     ReplaySeenIgnored,
+    /// A msg1 put off at the unheard floor is a copy from its first refusal,
+    /// so no resend of it is judged again.
+    PutOffFinal,
+    /// The wait before a msg1 put off at the unheard floor is judged again is
+    /// the floor's own second, which a dialer's first resend passes.
+    PutOffEarly,
+    /// A msg1 put off at the unheard floor is judged again after the peering
+    /// is heard.
+    PutOffOutlivesHeard,
+    /// An unheard peering replaced by a msg1 of the dial that set it up counts
+    /// as a silent session.
+    PutOffCounts,
+    /// No unheard peering replaced by a msg1 put off counts as a silent
+    /// session, whichever dial the msg1 is of.
+    SpareUnbounded,
+    /// A msg1 put off at the unheard floor is judged again at a resend from
+    /// any pair, not only from the one it came from.
+    PutOffAnyPair,
+    /// A replacement of an unheard peering refused for any cause is put off,
+    /// not only one the unheard floor alone refused, so a msg1 the dampener
+    /// or the silent-session back-off refused is answered at a later resend.
+    PutOffAnyRefusal,
+    /// The slot rule holds a second redial or restart back only while the
+    /// pending leg is under a second old, so the peer's first resend
+    /// abandons a leg whose answer it may just have read.
+    SlotOneSecond,
+    /// The slot rule counts its wait from the pending leg's age, not from the
+    /// msg1's own first refusal, so each newer leg starts it again.
+    SlotWaitRestarts,
+    /// The table tells the rekey machine of no answered redial or restart, so
+    /// the machine answers a rekey or a replacement beside one.
+    RekeyBesideRedial,
     /// A frame forgets neither the replay memory nor the silent sessions.
     HeardKeepsMemory,
     /// A frame on a peering heard already, by this node's own dial or a
@@ -519,6 +551,16 @@ impl Fault {
         Self::DampenerAtMsg2,
         Self::ReplayUnbounded,
         Self::ReplaySeenIgnored,
+        Self::PutOffFinal,
+        Self::PutOffEarly,
+        Self::PutOffOutlivesHeard,
+        Self::PutOffCounts,
+        Self::SpareUnbounded,
+        Self::PutOffAnyPair,
+        Self::PutOffAnyRefusal,
+        Self::SlotOneSecond,
+        Self::SlotWaitRestarts,
+        Self::RekeyBesideRedial,
         Self::HeardKeepsMemory,
         Self::FrameForgetsReplays,
         Self::SilentReadsHeard,

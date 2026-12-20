@@ -120,7 +120,9 @@ deployed releases, and runs the session and link nodes this release ships
   which a timer fires on every poll or never, and a time trigger below
   the jitter plus the link-age floor), and every derived value.
   `msg1_span` gives the offset of the last msg1 resend, which the link
-  shell's silence bounds allow for. The abandon backoff is
+  shell's silence bounds allow for. `PUTOFF` and `PUTOFFS` are the wait and
+  the bound of the msg1s put off beside a rival answer (below); a test ties
+  them to the settlement core's parameters. The abandon backoff is
   `time::backoff` over the check interval, capped at the pending hold.
 - `lease.rs`: `IndexLease` (a linear session index), `allocate`, the
   leak counter, `EpochTag`, `TagSource` and `Tags`, the capability
@@ -247,7 +249,10 @@ at `next_wake` produces.
 - **IK msg1** (read at node level). A msg1 from another epoch is
   refused. While the link or session is too young: a resend of the
   setup msg1 draws the setup msg2, a copy is refused, a fresh one asks
-  the shell to apply the restart gates. Once eligible: a msg1 off the
+  the shell to apply the restart gates, and so does a resend of one the
+  gates put off, when they say they judge it again (`Arrival::again`) and
+  the peering is still unheard; the record holds that one already. Once
+  eligible: a msg1 off the
   established link while it is reachable is refused. When the held
   peering has been heard from (`Arrival::heard`), a fresh msg1 off the
   established link, young or eligible, instead asks the shell to answer it
@@ -255,10 +260,9 @@ at `next_wake` produces.
   the shell records its ephemeral with `note_redial` once it arms the
   redial, and a copy off the link is still refused. A resend of the
   msg1 that armed the held pending draws its msg2 again, on the route
-  the first answer took; a fresh msg1 under a responder pending is
-  answered into a new pending that displaces it (`Abandon::Displaced`),
-  the old pending's msg1 recorded; any other msg1 meets
-  a pending in either role and is refused; a copy is refused while idle
+  the first answer took; any other msg1 meets a pending in either role
+  and is refused, a fresh one too, since the peer may have read the msg2
+  already sent and cut over to that pending; a copy is refused while idle
   or attempting; a fresh msg1 is answered into a pending when idle, and
   while attempting the tie-break keeps the smaller node's attempt (the
   larger abandons its own and answers). The answer goes on the msg1's
@@ -266,6 +270,30 @@ at `next_wake` produces.
   established link, and otherwise, as for a msg1 accepted off a link
   that cannot be reached, on the established link with its fallback.
   Every fresh msg1 refused after authentication is recorded.
+
+  **A msg1 put off beside a rival answer.** An answered rekey or replacement
+  and an answered redial (or restart) of one peer hold each other back,
+  since this node cannot tell which answer the peer read and the first frame
+  under either ends the other. A fresh redial that meets a responder pending
+  under 2.5 s old (`PUTOFF`), and a fresh rekey, or a replacement on a young
+  link, that meets a leg answered under 2.5 s ago (`Arrival::rival`), are
+  refused as `PendingHeld`, recorded, and put on a list of the machine's own
+  with the instant of that first refusal. A resend is judged as a msg1 not
+  seen before once 2.5 s have passed since its own first refusal, and not
+  before, whatever rival is pending then. So the dialer's first resend is
+  never judged, though the rival may be old by then and the frame that
+  proves it still on its way, and a party that keeps arming rivals from
+  captures does not hold the msg1 off. The list holds eight (`PUTOFFS`); a
+  msg1 past that is refused and not recorded, so captures cannot use it up.
+  An entry goes when its msg1 is answered or refused for good, or a
+  handshake timeout after the first refusal, and all go at a cutover and
+  when a pending ends unadopted; from then on the record makes the msg1 a
+  copy. So does closing the machine, whatever closed it: a msg1 still
+  waiting when the link is declared dead is a copy on the next link, and its
+  dial is lost. So is the dial of a rekey answered after its wait, where the
+  link is declared dead before the peer's first frame under that answer: the
+  pending ends with the machine. A redial the shell declines is never noted,
+  so it keeps waiting.
 - **Reply.** An index-bearing reply naming no held index, or one held by
   an epoch rather than the attempt, is refused. A reply that does not
   read on the attempt's fork, or reads as another static, changes

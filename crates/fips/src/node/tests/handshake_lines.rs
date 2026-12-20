@@ -21,6 +21,8 @@ use tokio::time::timeout;
 
 const RESEND: &str = "Resent msg2 for duplicate msg1 (same epoch)";
 const REPLACE: &str = "Same-epoch msg1 inside the peering's replacement interval, dropping";
+const SPENT: &str =
+    "Msg1 replacing an unheard peering was already used or over the per-peer bound, dropping";
 const PENDING: &str = "Rekey msg1 received but already have pending session, dropping";
 const OFF_LINK: &str = "Same-epoch msg1 off the established link while that link is up, dropping";
 const DUAL_WON: &str = "Dual rekey initiation: we win (smaller addr), dropping their msg1";
@@ -191,9 +193,42 @@ async fn repeated_msg1s_from_a_peer_heard_within_the_interval_log_three_lines_th
     stop_transport(&mut e.node, TransportId::new(1)).await;
 }
 
+/// Nine msg1s that would each replace an unheard peering, with the identity's
+/// replay memory full: each is refused and counted, and the refusals share
+/// the replacement line's budget, three lines and a notice.
+#[tokio::test]
+async fn msg1s_refused_by_a_full_replay_memory_log_three_lines_then_one_notice_and_are_all_counted()
+{
+    crate::time::freeze();
+    let mut e = established(5).await;
+    let params = e.node.gate_params();
+    for n in 0..8u8 {
+        let digest = crate::proto::fmp::EphemeralDigest::of_noise_msg1(&[n; 64])
+            .expect("precondition: a digest of 64 bytes");
+        let now = crate::peer::peer_now();
+        e.node
+            .gates_mut()
+            .promoted(e.peer, digest, now, None, &params);
+    }
+    let was = e.node.stats().handshake.snapshot().bad_state;
+
+    let msg1s = fresh_msg1s(&e, 0x0A00, 9);
+    let logs = deliver_logged(&mut e.node, TransportId::new(1), &e.addr, msg1s).await;
+
+    let counted = e.node.stats().handshake.snapshot().bad_state - was;
+    stop_transport(&mut e.node, TransportId::new(1)).await;
+    assert_eq!(counted, 9, "defect: a refusal was not counted");
+    assert_eq!(
+        (logs.lines_with(SPENT).len(), logs.lines_with(NOTICE).len()),
+        (3, 1),
+        "defect: the refusals are not held to the line's budget: {:#?}",
+        logs.lines()
+    );
+}
+
 /// Copies of the msg1 `x` under `count` other headers, with sender indices
-/// from `first`: each is refused while the pending `x` armed is held (a
-/// fresh msg1 would displace it).
+/// from `first`: each is refused while the pending `x` armed is held, as a
+/// fresh msg1 would be.
 fn copies(x: &[u8], first: u32, count: u32) -> Vec<Vec<u8>> {
     (first..first + count).map(|i| copy_of(x, i)).collect()
 }

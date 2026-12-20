@@ -981,18 +981,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused (one that met its pending session, lost a simultaneous rekey,
   arrived on another path, or asked to replace a young link), so a peer that
   resends a msg1 this node refused is refused again; the peer's rekey ends at
-  its deadline and its next one, with a fresh msg1, is answered. The node
-  keeps a closed link's memory under the peer's identity and startup epoch,
-  for up to twice as many links as `node.limits.max_peers` (256 when that is
-  0), and hands it to the next link with that peer at that epoch, so a msg1
-  captured before a peering was torn down and formed again no longer arms a
-  pending session on the new link. A peer's first msg1 that meets a link
-  promoted from a replayed msg1 less than a second earlier is refused with
-  its resends, and its next dial replaces that link. This node's own link
-  rekeys, a message-triggered one included, now wait until the link is one
-  tick past 30 seconds old and one tick past 30 seconds since its last
-  cutover, so none reaches a 0.5.0 to 0.5.2 peer inside the 30 seconds in
-  which it takes a msg1 for a fresh dial. No message format changes.
+  its deadline and its next one, with a fresh msg1, is answered, unless this
+  node still holds a rekey it answered that the peer has not moved to. It
+  then refuses that one too, until the peer moves or the 120 s hold ends, as
+  0.5.4 did. A peer that has dropped its side of the link and dials again on
+  it can then be refused until this node's link-dead timeout, and traffic
+  between the two is lost meanwhile. One replayed msg1 the node has no record
+  of can bring either on. The node keeps a closed link's memory under the
+  peer's identity and startup epoch, for up to twice as many links as
+  `node.limits.max_peers` (256 when that is 0), and hands it to the next link
+  with that peer at that epoch, so a msg1 captured before a peering was torn
+  down and formed again no longer arms a pending session on the new link. A
+  peer's first msg1 that meets a link promoted from a replayed msg1 less than a
+  second earlier is refused, and its resend about three seconds later replaces
+  that link. This node's own link rekeys, a message-triggered one included, now
+  wait until the link is one tick past 30 seconds old and one tick past 30
+  seconds since its last cutover, so none reaches a 0.5.0 to 0.5.2 peer inside
+  the 30 seconds in which it takes a msg1 for a fresh dial. No message format
+  changes.
 
 - A link rekey's initiator now sends a heartbeat under the new session at
   its cutover, and again 1 and 3 seconds later until it hears the peer
@@ -1773,9 +1779,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   link has gone quiet now moves the peering to that address the same way
   instead of being refused, and crossed TCP dials whose second msg1 reaches
   the larger node on its own connection now settle both ends on the smaller
-  node's dial. A replayed handshake message cannot end or move a peering:
-  the responder answers it once, to the address it came from, and discards
-  that pending state after the handshake timeout. Nothing on the wire
+  node's dial. Where the peer dials two addresses at once, the second dial
+  waits for the first to be proven, whether the first was read as a redial or
+  as a rekey of the link, and is answered at its resend about three seconds
+  later if it is not. A replayed handshake message cannot end or move a
+  peering: the responder answers it once, to the address it came from, and
+  discards that pending state after the handshake timeout. Nothing on the wire
   changes. (reported in
   [#130](https://github.com/jmcorgan/fips/issues/130) by
   [@Origami74](https://github.com/Origami74))
@@ -1959,15 +1968,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resent msg1 with the stored msg2. Before, the dialer completed the link
   but the node never installed it, so the dialer's frames went unanswered
   until its link-dead timeout.
-
-- A peer's fresh link rekey msg1 now replaces a rekey this node answered
-  but the peer never adopted, such as one armed by the peer's dial sent on
-  this node's aged link or by a dial msg1 resent after crossed dials.
-  Before, that pending rekey refused every rekey msg1 from the peer for up
-  to its 120 s hold, so the peer's rekeys went unanswered until the hold
-  ran out. A copy of the msg1 that armed the replaced rekey is still
-  refused, and every msg1 is still refused while this node's own completed
-  rekey waits to cut over. Nothing on the wire changes.
 
 - A peer that drops its side of a link and dials again now gets this
   node's bloom filter on the new session. When the link was old enough to
@@ -2668,7 +2668,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restart msg1 from the pending restart's own address draws the stored
   msg2, a copy from another address draws nothing, at most eight distinct
   restart msg1s from one peer are answered within 15 s, and a pending
-  restart that no frame proves is dropped at the handshake timeout.
+  restart that no frame proves is dropped at the handshake timeout. A
+  second restart msg1 that arrives while the first is under 2.5 s old, as
+  from a restarted peer that dials two addresses, waits for the first to be
+  proven, and is answered at its resend about three seconds later if it is
+  not.
   Nothing on the wire changes.
 
 #### Sessions and rekey

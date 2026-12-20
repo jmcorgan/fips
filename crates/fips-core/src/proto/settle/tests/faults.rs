@@ -58,6 +58,12 @@ const JOINT_FEEDS: &str = "proto::settle::tests::joint::feeds::";
 const JOINT_ORACLE: &str = "proto::settle::tests::joint::oracle::";
 const JOINT_PARITY: &str = "proto::settle::tests::joint::parity::";
 const JOINT_RUNS: &str = "proto::settle::tests::joint::runs::";
+
+/// The joint schedule of a dial whose first address is one-way.
+const ONE_WAY: Test = (
+    JOINT_RUNS,
+    "a_dial_of_two_addresses_whose_first_is_one_way_settles_at_the_seconds_resend_after_the_wait",
+);
 const JOINT_STARTS: &str = "proto::settle::tests::joint::starts::";
 
 /// One test, by the prefix of its file and its name.
@@ -116,10 +122,10 @@ const YOUNG_LINK: Test = (
     "after_a_dial_on_the_peers_young_link_the_peer_answers_the_larger_nodes_rekey",
 );
 /// The stray pending a dial on the aged link leaves in the model of
-/// `master`, which the peer's next rekey displaces.
+/// `master`, which the peer's next rekey does not end.
 const AGED: Test = (
     FINDINGS,
-    "against_a_model_of_master_a_dial_on_the_peers_aged_link_leaves_a_pending_the_peers_rekey_displaces",
+    "against_a_model_of_master_a_dial_on_the_peers_aged_link_leaves_a_pending_the_peers_rekey_does_not_end",
 );
 
 /// The right-link property on a crossing both ends settled on the larger
@@ -187,7 +193,7 @@ const JOINT_ORPHANED: Test = (
 /// Start 6's split and start 7's stray pending, shown by joint nodes.
 const JOINT_DEFECTS: Test = (
     JOINT_PARTY,
-    "start_6_shows_its_split_and_start_7_a_stray_pending_its_rekey_displaces_on_real_machines",
+    "start_6_shows_its_split_and_start_7_a_stray_pending_its_rekey_leaves_held_on_real_machines",
 );
 
 /// The shared schedules on the model of the node, against the trace.
@@ -377,6 +383,138 @@ pub const ROWS: &[Row] = &[
             GATES,
             "the_replay_memory_refuses_an_ephemeral_that_already_promoted_an_unheard_peering",
         )],
+    ),
+    (
+        Fault::PutOffFinal,
+        &[
+            (
+                GATES,
+                "a_msg1_put_off_at_the_floor_is_judged_again_two_and_a_half_seconds_after_its_first_refusal",
+            ),
+            (
+                TABLE,
+                "the_second_and_third_msg1_of_a_dial_replace_in_turn_and_count_no_silent_session",
+            ),
+            (
+                TABLE,
+                "rounds_of_a_two_address_dial_with_every_answer_lost_leave_one_silent_session_each",
+            ),
+            ONE_WAY,
+        ],
+    ),
+    // Not in the joint world: a joint resend arrives the moment it is sent,
+    // within a second of the refusal, which the shorter wait refuses too.
+    (
+        Fault::PutOffEarly,
+        &[
+            (
+                GATES,
+                "a_msg1_put_off_at_the_floor_is_judged_again_two_and_a_half_seconds_after_its_first_refusal",
+            ),
+            (
+                TABLE,
+                "the_second_and_third_msg1_of_a_dial_replace_in_turn_and_count_no_silent_session",
+            ),
+        ],
+    ),
+    // Not in the joint world by this row: the switch there reaches the
+    // gates and the table, and the machine's own guard still calls the msg1
+    // a copy. The node tests take both down (testing/mutations/manifest.txt).
+    (
+        Fault::PutOffOutlivesHeard,
+        &[(
+            GATES,
+            "a_frame_a_move_and_a_bar_each_forget_the_msg1s_put_off",
+        )],
+    ),
+    // Not in the joint world: no joint schedule runs to the back-off.
+    (
+        Fault::PutOffCounts,
+        &[
+            (
+                GATES,
+                "a_replacement_is_spared_the_silent_count_only_by_a_msg1_of_the_dial_it_ends",
+            ),
+            (
+                TABLE,
+                "the_second_and_third_msg1_of_a_dial_replace_in_turn_and_count_no_silent_session",
+            ),
+            (
+                TABLE,
+                "rounds_of_a_two_address_dial_with_every_answer_lost_leave_one_silent_session_each",
+            ),
+        ],
+    ),
+    // Not in the joint world, for the same reason.
+    (
+        Fault::SpareUnbounded,
+        &[
+            (
+                GATES,
+                "a_replacement_is_spared_the_silent_count_only_by_a_msg1_of_the_dial_it_ends",
+            ),
+            (
+                GATES,
+                "at_most_eight_replacements_in_a_row_go_uncounted_within_one_dial",
+            ),
+        ],
+    ),
+    // Not in the joint world: every joint resend leaves from its msg1's own
+    // address.
+    (
+        Fault::PutOffAnyPair,
+        &[(
+            GATES,
+            "a_msg1_put_off_is_judged_again_only_from_the_pair_it_came_from",
+        )],
+    ),
+    // Not in the joint world: no joint schedule brings a msg1 to an unheard
+    // peering past its first second while the dampener or the back-off runs.
+    (
+        Fault::PutOffAnyRefusal,
+        &[
+            (
+                TABLE,
+                "a_msg1_the_dampener_refused_beside_an_unheard_peering_is_a_copy_at_every_resend",
+            ),
+            (
+                TABLE,
+                "a_msg1_the_silent_session_back_off_refused_is_a_copy_at_a_resend_past_the_back_off",
+            ),
+        ],
+    ),
+    (
+        Fault::SlotOneSecond,
+        &[
+            (TABLE, "one_redial_leg_per_identity"),
+            (
+                TABLE,
+                "a_restart_refused_beside_a_pending_redial_is_answered_two_and_a_half_seconds_after_its_refusal",
+            ),
+            AGREES,
+            (
+                JOINT_RUNS,
+                "a_restarted_nodes_dial_of_two_addresses_whose_first_is_one_way_settles_at_the_seconds_resend_after_the_wait",
+            ),
+        ],
+    ),
+    // Not in the joint world: no joint schedule arms a leg from a capture.
+    (
+        Fault::SlotWaitRestarts,
+        &[(
+            TABLE,
+            "a_genuine_msg1_behind_legs_armed_from_captures_is_answered_at_its_second_resend",
+        )],
+    ),
+    (
+        Fault::RekeyBesideRedial,
+        &[
+            (
+                JOINT_RUNS,
+                "a_rekey_read_behind_the_same_nodes_dial_is_put_off_and_the_pair_ends_on_the_dial",
+            ),
+            AGREES,
+        ],
     ),
     (
         Fault::HeardKeepsMemory,
@@ -834,7 +972,7 @@ pub const ROWS: &[Row] = &[
             ),
             (
                 TABLE,
-                "a_restart_within_the_unheard_floor_of_a_pending_redial_is_refused_and_one_past_it_replaces_the_redial",
+                "a_restart_within_the_unheard_floor_of_a_pending_redial_is_refused_and_one_past_the_wait_replaces_the_redial",
             ),
             (
                 REGRESS,
@@ -1722,7 +1860,7 @@ pub const ROWS: &[Row] = &[
         Fault::AgedTieBreak,
         &[(
             CANDIDATES,
-            "the_aged_move_candidate_has_the_pending_a_dial_on_the_aged_link_leaves_adopted_and_every_rule_answers_the_rekey",
+            "the_aged_move_candidate_has_the_pending_a_dial_on_the_aged_link_leaves_adopted_and_alone_answers_the_rekey_after_its_frame",
         )],
     ),
     (
@@ -1952,6 +2090,16 @@ pub const REKEY: &[RekeyRow] = &[
         &[(JOINT_RUNS, "simultaneous_rekeys_settle_on_one_session")],
     ),
     (
+        "RedialBesideRekey",
+        &[
+            (
+                JOINT_RUNS,
+                "a_dial_read_behind_the_same_nodes_rekey_is_put_off_and_the_pair_ends_on_the_rekey",
+            ),
+            AGREES,
+        ],
+    ),
+    (
         "CloseSkipsRecord",
         &[(
             JOINT_RUNS,
@@ -2036,8 +2184,24 @@ const OLD_LIFE_HAND: &str = "the model's rule 2 holding a restart as a leg, whic
 /// characterisation.
 const PREVIOUS_HEARD_HAND: &str = "the model's count of a frame under the previous session as heard, which no switch reaches in the model; its break, the previous-session branch of the model's frame handling deleted, is a scratch edit run by hand and logged with the commit";
 
+/// Why a test of the bound or the lapse of the msg1s put off is
+/// characterisation.
+const PUT_OFF_HAND: &str = "a guard of the list of msg1s put off at the unheard floor where no switch sits: its bound, or its lapse a handshake timeout after the first refusal; its break, that condition deleted, is a scratch edit run by hand and logged with the commit";
+
+/// Why the test of the slot rule's edges is characterisation.
+const SLOT_HAND: &str = "a guard of the slot rule's edges where no switch sits: the leg's first second, the age past which a msg1 that first arrives is answered, and the bound and the lapse of the msg1s kept waiting; its breaks, each condition deleted in `Gates::slot`, are scratch edits run by hand and logged with the commit";
+
 /// The tests that characterise behaviour no switch breaks, each with why.
 pub const CHARACTERISATION: &[(&str, &str)] = &[
+    ("the_ninth_msg1_put_off_is_not_kept", PUT_OFF_HAND),
+    (
+        "the_slot_rules_wait_ends_with_the_legs_age_the_legs_first_second_or_the_dial",
+        SLOT_HAND,
+    ),
+    (
+        "a_msg1_put_off_lapses_a_handshake_timeout_after_its_first_refusal",
+        PUT_OFF_HAND,
+    ),
     (
         "a_frame_under_the_drained_session_counts_as_heard_at_the_next_gate",
         PREVIOUS_HEARD_HAND,
@@ -2215,8 +2379,8 @@ pub const CHARACTERISATION: &[(&str, &str)] = &[
         HAND,
     ),
     (
-        "after_a_dial_on_the_peers_aged_link_the_peer_answers_the_larger_nodes_rekey",
-        "its guard sits in the rekey machine, where no settlement switch reaches: `UnadoptedRefuses`, the pending the dial left refusing the peer's rekey as before, turns it red, and the mutation lane runs it so (testing/mutations/manifest.txt)",
+        "after_a_dial_on_the_peers_aged_link_the_larger_nodes_rekey_is_refused_and_one_completes_once_the_pendings_hold_ends",
+        "its guard sits in the rekey machine, where no settlement switch reaches: `FreshDisplaces`, the peer's rekey displacing the pending the dial left, turns it red, and the mutation lane runs it so (testing/mutations/manifest.txt)",
     ),
     (
         "a_proven_path_whose_connection_failed_is_not_counted_in_use_without_a_connection",

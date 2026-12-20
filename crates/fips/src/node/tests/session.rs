@@ -1702,12 +1702,11 @@ async fn forged_rekey_msg2_does_not_split_the_link() {
 /// node 1's msg2 never arrives, so node 0 never shows it holds the new keys,
 /// and node 1's own rekey tick must not cut over to them. node 0 walks its
 /// whole msg1 resend ladder, each resend's msg2 lost too, and re-fires after
-/// the abandon; node 1 answers each resend with the msg2 it already sent,
-/// and answers the re-fired msg1 in place of the pending it never saw
-/// adopted. Data must flow both ways throughout, and the link ends on one
-/// session. The assertion that tells the outcomes apart is node 1 to node
-/// 0: a node 1 that cut over would seal to the rekey index node 0
-/// abandoned.
+/// the abandon; node 1 answers each resend with the msg2 it already sent and
+/// refuses the re-fired msg1 while it holds the pending. Data must flow both
+/// ways on the original sessions throughout. The assertion that tells the
+/// outcomes apart is node 1 to node 0: a node 1 that cut over would seal to
+/// the rekey index node 0 abandoned.
 ///
 /// What this does not model: the tick loop and the link-dead reap are not
 /// driven, only the rekey tick and the resend function, each called by hand.
@@ -1792,12 +1791,17 @@ async fn dropped_rekey_msg2_does_not_split_the_link() {
     pump_until_quiet(&mut nodes).await;
     assert_eq!(
         nodes[1].node.stats().handshake.rekey_pending - node1_rejects_before,
-        0,
-        "node 1 must answer node 0's re-fired msg1 in place of the pending it held"
+        1,
+        "node 1 must refuse node 0's re-fired msg1 while it holds the pending"
     );
-    assert!(
-        !nodes[1].node.index_allocator.is_allocated(first_pending),
-        "node 1 must have freed the index of the pending node 0 never adopted"
+    assert_eq!(
+        nodes[1]
+            .node
+            .get_peer(&node0_addr)
+            .unwrap()
+            .pending_our_index(),
+        Some(first_pending),
+        "node 1 must still hold the pending it answered node 0's first msg1 with"
     );
 
     let post_fwd = build_ipv6_packet(&fips0, &fips1, b"post-loss 0 to 1");
@@ -1813,11 +1817,10 @@ async fn dropped_rekey_msg2_does_not_split_the_link() {
         "node 0 to node 1 must decode after the lost msg2"
     );
 
-    // The discriminating assertion. node 1 seals on a session node 0 holds:
-    // its original one, or the re-fired rekey's once node 0's first frame
-    // under that has reached it. It decodes only because node 1 held back:
-    // had node 1 cut over on its own tick, it would seal to the rekey index
-    // node 0 abandoned.
+    // The discriminating assertion. node 1 still seals on its original session,
+    // to node 0's original index, which stays registered because node 0 never
+    // cut over. It decodes only because node 1 held back: had node 1 cut over
+    // on its own tick, it would seal to the rekey index node 0 abandoned.
     let handshake = &nodes[0].node.stats().handshake;
     let (bad_state, unknown) = (handshake.bad_state, handshake.unknown_connection);
     let got: Vec<Vec<u8>> = std::iter::from_fn(|| tun0_rx.try_recv().ok()).collect();
@@ -1906,9 +1909,9 @@ async fn a_lost_rekey_msg2_is_not_followed_by_a_cutover_or_the_startup_msg2() {
 /// its role are emptied, its index is unregistered and freed, and the current
 /// session is untouched. The initiator, which gave its attempt up at its
 /// deadline, sends its next attempt only once the hold has passed (an
-/// earlier one would displace the pending); that attempt is answered and the
-/// rekey completes, with node 1 promoted by node 0's first new-epoch frame
-/// and data flowing both ways.
+/// earlier one would be refused); that attempt is answered and the rekey
+/// completes, with node 1 promoted by node 0's first new-epoch frame and
+/// data flowing both ways.
 #[tokio::test]
 async fn a_responder_retires_an_unadopted_rekey_and_the_next_rekey_completes() {
     use crate::node::handlers::rekey::link_params;

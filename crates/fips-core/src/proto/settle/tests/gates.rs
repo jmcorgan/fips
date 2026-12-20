@@ -1309,3 +1309,219 @@ fn an_alternating_trip_within_the_horizon_of_a_split_bar_doubles_it() {
     );
     assert!(g.flipping(&peer()).is_none(), "the bar clears the chain");
 }
+
+/// The pair at `port` of the peer's host.
+fn from(port: u16) -> Pair {
+    Pair {
+        transport: crate::transport::TransportId::new(1),
+        addr: crate::transport::TransportAddr::from_string(&alloc::format!("10.0.0.2:{port}")),
+    }
+}
+
+/// Gates whose peer was promoted unheard from msg1 1 at 40 s, and whose
+/// floor put msg1 2, from port 2, off at `first`.
+fn put_off(first: u64) -> Gates<TestInstant> {
+    let mut g = Gates::new();
+    let p = Params::default();
+    g.promoted(peer(), eph(1), t(40_000), None, &p);
+    let ask = msg1(Source::Replacement, Some(unheard(40_000)), 2);
+    assert_eq!(
+        gate(&mut g, ask, first),
+        Some(Refusal::Unheard),
+        "precondition: the floor refuses msg1 2"
+    );
+    g.put_off(peer(), eph(2), from(2), t(first), &p);
+    g
+}
+
+/// Whether a resend of msg1 `hs` from `port` is judged again at `now`.
+fn again(g: &Gates<TestInstant>, hs: u32, port: u16, now: u64) -> bool {
+    g.again(&peer(), &eph(hs), &from(port), t(now), &Params::default())
+}
+
+/// Whether a replacement by msg1 `hs` at `now` leaves the peering it
+/// replaces out of the count of silent sessions.
+fn spares(g: &Gates<TestInstant>, hs: u32, now: u64) -> bool {
+    g.spares(&peer(), &eph(hs), t(now), &Params::default())
+}
+
+#[test]
+fn a_msg1_put_off_at_the_floor_is_judged_again_two_and_a_half_seconds_after_its_first_refusal() {
+    let mut g = put_off(40_100);
+    assert!(
+        !again(&g, 2, 2, 42_599),
+        "defect: judged again before its wait, when the peer may hold the first answer"
+    );
+    assert!(
+        again(&g, 2, 2, 42_600),
+        "defect: a msg1 put off is never judged again, so a peer that never read the first answer stays out"
+    );
+    assert!(!again(&g, 3, 2, 42_600), "a msg1 never put off is not");
+    // A later refusal does not start the wait again.
+    g.put_off(peer(), eph(2), from(2), t(41_200), &Params::default());
+    assert!(
+        again(&g, 2, 2, 42_600),
+        "defect: a second refusal started the wait again"
+    );
+}
+
+#[test]
+fn a_msg1_put_off_lapses_a_handshake_timeout_after_its_first_refusal() {
+    let mut g = put_off(40_100);
+    let p = Params::default();
+    g.put_off(peer(), eph(2), from(2), t(50_000), &p);
+    assert!(again(&g, 2, 2, 70_099), "precondition: live to the end");
+    assert!(
+        !again(&g, 2, 2, 70_100) && !spares(&g, 2, 70_100),
+        "defect: a msg1 put off outlives its dial"
+    );
+    // It alone keeps the memory of the identity until then: the replay
+    // memory's entry lapsed 15 s in.
+    assert_eq!(gate(&mut g, msg1(Source::NotHeld, None, 9), 70_099), None);
+    assert!(
+        g.known().count() == 1 && again(&g, 2, 2, 70_099),
+        "defect: the identity is dropped while a msg1 put off still waits"
+    );
+    assert_eq!(gate(&mut g, msg1(Source::NotHeld, None, 9), 70_100), None);
+    assert_eq!(g.known().count(), 0, "defect: the lapsed memory is kept");
+}
+
+#[test]
+fn a_msg1_put_off_is_judged_again_only_from_the_pair_it_came_from() {
+    let g = put_off(40_100);
+    assert!(again(&g, 2, 2, 42_600), "precondition: from its own pair");
+    assert!(
+        !again(&g, 2, 3, 42_600),
+        "defect: a copy from another pair is judged again, so a party that copies the live msg1 spends it"
+    );
+}
+
+#[test]
+fn the_ninth_msg1_put_off_is_not_kept() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    g.promoted(peer(), eph(1), t(40_000), None, &p);
+    for n in 2..=10u32 {
+        g.put_off(peer(), eph(n), from(2), t(40_100), &p);
+    }
+    let kept: Vec<u32> = (2..=10).filter(|n| again(&g, *n, 2, 42_600)).collect();
+    assert_eq!(
+        kept,
+        (2..=9).collect::<Vec<u32>>(),
+        "defect: not the first eight msg1s put off are the ones kept"
+    );
+}
+
+/// What ends the msg1s put off.
+type End = fn(&mut Gates<TestInstant>, &Params);
+
+#[test]
+fn a_frame_a_move_and_a_bar_each_forget_the_msg1s_put_off() {
+    let p = Params::default();
+    let ends: [(&str, End); 3] = [
+        ("a frame", |g, _| g.heard(&peer())),
+        ("a move", |g, _| g.forget(&peer())),
+        ("a bar", |g, p| {
+            g.bar(peer(), t(41_000), p);
+        }),
+    ];
+    for (name, end) in ends {
+        let mut g = put_off(40_100);
+        assert!(spares(&g, 2, 42_600), "precondition: of the dial");
+        end(&mut g, &p);
+        assert!(
+            !again(&g, 2, 2, 42_600) && !spares(&g, 2, 42_600),
+            "defect: {name} left a msg1 put off"
+        );
+        // Nor does the start of the dial outlive it: a msg1 the floor puts
+        // off next is of no dial known here.
+        g.put_off(peer(), eph(3), from(2), t(40_200), &p);
+        assert!(!spares(&g, 3, 42_700), "defect: {name} left the dial");
+    }
+}
+
+#[test]
+fn a_replacement_is_spared_the_silent_count_only_by_a_msg1_of_the_dial_it_ends() {
+    let p = Params::default();
+    let g = put_off(40_999);
+    assert!(
+        spares(&g, 2, 43_499),
+        "defect: a replacement by a msg1 of the same dial counts as a silent session"
+    );
+    assert!(
+        !spares(&g, 3, 43_499),
+        "a msg1 never put off spares nothing"
+    );
+    // Put off a second after the dial's first install, so by a peering of
+    // the same dial that replaced it: not spared, still judged again.
+    let mut g = put_off(40_100);
+    g.promoted(peer(), eph(2), t(42_600), None, &p);
+    g.put_off(peer(), eph(3), from(2), t(42_700), &p);
+    assert!(
+        !spares(&g, 3, 45_200) && again(&g, 3, 2, 45_200),
+        "defect: a msg1 put off outside the dial's first second is spared, or not judged again"
+    );
+    // Put off before the dial in progress began: an earlier dial's.
+    let mut g = put_off(40_100);
+    g.promoted(peer(), eph(5), t(41_100), None, &p);
+    assert!(
+        !spares(&g, 2, 42_600) && again(&g, 2, 2, 42_600),
+        "defect: a msg1 put off before the dial began is spared, or not judged again"
+    );
+    // The memory dropped with the identity: the replacement counts.
+    let mut g = put_off(40_100);
+    g.lapse(t(100_000), t(100_000), &p);
+    assert!(!spares(&g, 2, 100_000), "defect: a dropped memory spares");
+}
+
+/// A party that plays captures as fast as the rules allow, a hundred of
+/// them: it fills the list in the dial's first second, then replaces the
+/// unheard peering at the first instant any capture is let through, and
+/// puts a new capture off in each peering's first second. The replacements
+/// that go uncounted in a row stay within the replay memory's bound, and
+/// the next one counts. The replay memory's own bound and the back-off are
+/// left out of the gate's answer, so what is bounded here is the sparing
+/// alone.
+#[test]
+fn at_most_eight_replacements_in_a_row_go_uncounted_within_one_dial() {
+    let mut g = Gates::new();
+    let p = Params::default();
+    let (mut next, mut now) = (1u32, 40_000u64);
+    let mut put: Vec<u32> = Vec::new();
+    g.promoted(peer(), eph(0), t(now), None, &p);
+    for _ in 0..8 {
+        now += 100;
+        g.put_off(peer(), eph(next), from(2), t(now), &p);
+        put.push(next);
+        next += 1;
+    }
+    let (mut run, mut longest, mut counted) = (0u32, 0u32, 0u32);
+    for _ in 0..100 {
+        while !put.iter().any(|n| again(&g, *n, 2, now)) {
+            now += 100;
+            assert!(now < 4_000_000, "precondition: a capture is let through");
+        }
+        let i = put
+            .iter()
+            .position(|n| again(&g, *n, 2, now))
+            .expect("let through");
+        let n = put.remove(i);
+        if spares(&g, n, now) {
+            run += 1;
+        } else {
+            counted += 1;
+            run = 0;
+        }
+        longest = longest.max(run);
+        g.promoted(peer(), eph(n), t(now), None, &p);
+        g.put_off(peer(), eph(next), from(2), t(now + 100), &p);
+        put.push(next);
+        next += 1;
+        now += 1_000;
+    }
+    assert!(
+        longest <= 8 && counted > 0,
+        "defect: {longest} replacements in a row went uncounted, {counted} counted"
+    );
+    assert_eq!(longest, 8, "precondition: the party reached the bound");
+}

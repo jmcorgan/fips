@@ -108,9 +108,12 @@ files run off, which is what they test.
   off its link as a redial and settles both ends on the smaller node's dial
   at its first frame; a larger node's dial on a quiet peer's aged link, which
   leaves the peer holding a responder pending the larger node cannot adopt
-  and that blocks nothing (the larger node's next rekey is answered,
-  displaces it and cuts over to one session; with no rekey its hold retires
-  it); a crossed msg1 the smaller node reads after installing from its
+  (the larger node's rekeys are refused while it is held, with the pair's
+  one session carrying traffic; its hold retires it, and a rekey of either
+  end then completes); two msg1s of one node read before either answer, a
+  rekey's beside its own dial's and two dials' of a node that dropped the
+  peer, the second refused so both ends are left on one session; a crossed
+  msg1 the smaller node reads after installing from its
   own dial and hearing nothing for longer than the heard floor, from another
   transport (one session) and on the same one (a split accepted as
   behaviour, ended by link-dead and the smaller node's redial), with a
@@ -142,6 +145,33 @@ files run off, which is what they test.
   initiator's msg3 resends end and the repair rekey it then starts
   completes, an accepted ceiling the test asserts (32 s at the defaults,
   counted on a frozen clock); a sooner recovery passes too.
+- `putoff.rs`: two msg1s of one peer that arrive close together, on two
+  nodes joined by one or two paths with a delay each way, either of which
+  may lose what is sent on it. Its rig taps both ends of each path, moves the
+  frozen clock from one packet's arrival or one second's tick to the next,
+  and runs every receive-loop timer, so a dialer resends as it does in
+  service. The tests: a dial of two addresses with the second one-way, at
+  four delays (the first answer's session kept); with the first one-way
+  (linked by the second msg1's resend about 3 s in), on one transport and
+  on two; dials with every answer lost, which leave one silent session
+  each; a first answer lost once with the second path the quicker back; a
+  healthy dial at three delays (every resend of the second msg1 a copy); an
+  aged link redialled with its first address one-way, with multipath on;
+  captured msg1s played at their worst around a genuine dial, one, two and
+  three of them, with a copy of the live msg1, and around the dial of a
+  restarted peer; a capture put off at the floor, a copy on every link
+  once the peering is heard; a restarted peer's dial of two addresses while
+  it is still held, either one-way, and two redials from new addresses, the
+  second one-way, at two delays; a restart and a redial behind legs
+  armed from captures, each linked at its second resend; two dials of a node
+  that dropped the peer, one of them from a new address, on an aged link and
+  on a young one gone silent, in every order they and their answers can be
+  read in, answered once; a redial put off beside a rekey whose answer is
+  lost, or that the peer moves to, and a rekey put off beside a redial the
+  peer proves; the same two put off over paths of 1.4 s each way, whose first
+  resend arrives between the rival's 2.5 s and the frame that proves it, and
+  is still put off; and a rekey and a redial behind captures played to put them
+  off for longer.
 - `readings.rs`: what a move or a restart does with multipath on to state
   outside the peer's record. A connect still out when a move releases its
   path is closed as it opens, unless another live link uses the pair, and a
@@ -178,17 +208,20 @@ files run off, which is what they test.
   pending rekey session and live links with their index entries at each
   checkpoint; each test judges the pair at the explorer's leaf, at 31 s
   and at 60 s, and asserts it coherent at all three. In the larger order
-  the smaller node is left holding a responder pending of the larger's
-  rekey that the larger never adopts, and with the dial msg1 lost a resent
-  dial msg1 is answered as a rekey into such a pending: accepted
-  behaviour, since it blocks nothing. The larger-order tests leave it out
-  of the judgement and probe at each checkpoint that the larger node's
-  next rekey is answered; with the dial msg1 lost, they show the pending,
-  then that the larger node's next rekey displaces it, with the control
-  that its hold retires it by 125 s. The explorer's start 9 pins it where
-  it finds it. Beside them: the larger order judged for a split alone (the
-  crossed redials are settled by the dial tie-break at each leg's first
-  frame); a rekey msg1 at the pair the smaller order's pending redial leg
+  the smaller node puts the larger's dial off beside the rekey it has just
+  answered, which the larger then adopts. With the dial msg1 lost, its
+  resend is answered as a rekey into a responder pending the larger never
+  adopts: accepted behaviour, since the pair's one session carries traffic
+  and the pending's hold retires it. Those tests leave it out of the
+  judgement, probe at the leaf that the larger node's next rekey is refused
+  and the pending kept, and run on until a rekey of either end completes
+  past the hold, with the pair on one session at every second; a control
+  shows that with no rekey probed the hold retires it by 125 s. The
+  explorer's start 9 pins it where it finds it. Beside them, with the dial
+  read 3 s after the rekey, past the time it is put off: the larger order,
+  whose crossed redials the dial tie-break settles at each leg's first
+  frame, judged for a split alone, and a rekey msg1 at the pair the smaller
+  order's pending redial leg, no longer young enough to be its rival,
   shares with the held link, judged on the held link; and the other
   arrival order of crossed dials, the larger dialing from a second address
   of its own, whose dial msg1 the smaller node answers after it has moved

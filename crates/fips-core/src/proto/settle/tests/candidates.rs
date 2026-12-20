@@ -1,9 +1,9 @@
 //! Candidate rules for two settlement cases, the late second dial and the
 //! dial on the peer's aged link, run in the world on the scripted pins of
-//! those cases. The rekey machine now answers the rekey after a dial on
-//! the aged link under the core's own rules, since the peer's fresh rekey
-//! displaces the pending the dial left; the aged move is kept as a
-//! candidate, and its test shows what it still changes.
+//! those cases. Under the core's own rules the rekey after a dial on the
+//! aged link is refused until the hold of the pending the dial left ends;
+//! the aged move is the candidate under which that pending is adopted and
+//! the rekey answered.
 //!
 //! The candidates are built into the core behind a test-only choice
 //! (`Candidate` in `faults.rs`), each changing one decision:
@@ -72,7 +72,7 @@ fn both_late_dial_candidates_settle_a_late_second_dial_answered_in_the_other_ord
 }
 
 #[test]
-fn the_aged_move_candidate_has_the_pending_a_dial_on_the_aged_link_leaves_adopted_and_every_rule_answers_the_rekey()
+fn the_aged_move_candidate_has_the_pending_a_dial_on_the_aged_link_leaves_adopted_and_alone_answers_the_rekey_after_its_frame()
  {
     let adopted = |c| under_candidate(c, aged_pending_adopted);
     assert!(
@@ -89,19 +89,27 @@ fn the_aged_move_candidate_has_the_pending_a_dial_on_the_aged_link_leaves_adopte
             "{c:?} leaves the dial on the aged link as it was"
         );
     }
-    // Node 1's next rekey displaces a pending left unadopted, so it is
-    // answered under every rule, whether or not the frame arrived first.
+    // Node 0 refuses node 1's next rekey while it holds a pending left
+    // unadopted, so the rekey is answered only where node 1 moved onto its
+    // dial and its frame had node 0 adopt the pending first.
     let answered = |c, frame_first| under_candidate(c, || aged_rekey_answered(frame_first));
+    assert!(
+        answered(Some(Candidate::AgedMove), true),
+        "under the aged move the rekey is answered once the moved session's frame arrived"
+    );
+    assert!(
+        !answered(Some(Candidate::AgedMove), false),
+        "under the aged move a rekey that overtakes that frame is refused"
+    );
     for c in [
         None,
-        Some(Candidate::AgedMove),
         Some(Candidate::DialerSettle),
         Some(Candidate::ResponderHold),
     ] {
         for frame_first in [true, false] {
             assert!(
-                answered(c, frame_first),
-                "{c:?}, frame first {frame_first}: node 1's rekey was left unanswered"
+                !answered(c, frame_first),
+                "{c:?}, frame first {frame_first}: node 1's rekey was answered under the stray pending"
             );
         }
     }

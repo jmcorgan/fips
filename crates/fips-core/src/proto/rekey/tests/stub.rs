@@ -1339,6 +1339,8 @@ impl<P: Stub> Node<P> {
                 on_link: true,
                 reachable: true,
                 heard: true,
+                again: false,
+                rival: false,
             },
         )
     }

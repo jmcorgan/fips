@@ -37,8 +37,8 @@
 //! - [`Shape::LaterDialFirst`] and [`Shape::DialAsRekey`]: the late second
 //!   dial answered in the other order and the dial on the peer's aged
 //!   link, two accepted behaviours (a split the link-dead timer and the
-//!   redial end, and a pending the peer's next rekey displaces), which no
-//!   exemption spares ([`Shape::pinned`]).
+//!   redial end, and a pending that refuses the peer's rekeys until its
+//!   hold ends), which no exemption spares ([`Shape::pinned`]).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -176,29 +176,32 @@ fn observed_a_restarted_node_installed_from_the_peers_rekey_and_its_late_crossin
 }
 
 /// The shapes start `st`'s own script shows, healed, with nodes made by
-/// `mk`.
+/// `mk`. A start that shows none also shows no split.
 fn scripted(st: &Start, mk: Maker) -> Vec<Shape> {
     let mut w = (st.build)(mk);
     (st.script)(&mut w);
     heal(&mut w);
-    w.kinds()
+    let kinds = w.kinds();
+    let split = splits(&w);
+    assert!(
+        !kinds.is_empty() || split.is_empty(),
+        "{}: no shape, and a split: {split:?}",
+        st.name
+    );
+    kinds
 }
 
 /// The shape a start carries by design: the late second dial answered in
-/// the other order, and the dial on the peer's aged link. With the model at
-/// both ends (`model`), a crossing during a rekey also shows a stale frame:
-/// the crossing msg1 reaches the responder off its link and is answered as
-/// a redial, so the responder keeps sending under the session it holds,
-/// and the dialer, which moved onto its own dial and kept that session as
-/// its fallback (`LocalRule::LateSecondDial`), moves back onto it at the
-/// first such frame; the redial is then never proven. The two ends settle
-/// on the session they began with, and joint nodes, which keep no
-/// fallback, show nothing.
-fn carried(number: u8, model: bool) -> Vec<Shape> {
+/// the other order, and the dial on the peer's aged link. A crossing during
+/// a rekey carries none: the crossing msg1 that reaches the responder off its
+/// link, beside the rekey it has just answered, is put off
+/// (`LocalRule::DeferredRedial`) and is a copy once that rekey is adopted.
+/// Answered as a redial, it left the model's dialer moving onto its own dial
+/// and back onto its fallback at the responder's next frame.
+fn carried(number: u8) -> Vec<Shape> {
     match number {
         6 => alloc::vec![Shape::LaterDialFirst],
         7 => alloc::vec![Shape::DialAsRekey],
-        9 if model => alloc::vec![Shape::StaleFrame],
         _ => Vec::new(),
     }
 }
@@ -208,13 +211,13 @@ fn each_starts_own_script_shows_only_the_shape_it_carries() {
     for st in starts().into_iter().filter(|s| s.number != 12) {
         assert_eq!(
             scripted(&st, st.maker),
-            carried(st.number, true),
+            carried(st.number),
             "{}: its script's shapes",
             st.name
         );
         assert_eq!(
             scripted(&st, off),
-            carried(st.number, false),
+            carried(st.number),
             "{}: its script's shapes on joint nodes",
             st.name
         );
@@ -231,7 +234,7 @@ fn the_late_second_dial_and_the_dial_on_the_aged_link_show_their_shapes_in_the_c
     for st in starts().into_iter().filter(|s| matches!(s.number, 6 | 7)) {
         assert_eq!(
             scripted(&st, master),
-            carried(st.number, false),
+            carried(st.number),
             "{} with master",
             st.name
         );

@@ -1263,6 +1263,8 @@ fn two_peers_machines_rekey_and_both_cut_over_on_one_session() {
         on_link: true,
         reachable: true,
         heard: true,
+        again: false,
+        rival: false,
     };
     let ev = b.msg1(&mut kb, t, H1, &m1, on);
     let m2 = sent(&ev, MsgKind::Msg2);

@@ -13,11 +13,13 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use super::super::super::model::history::{Addr, Event, Hs};
-use super::super::super::model::judge::Class;
+use super::super::super::model::judge::{Class, Gate};
 use super::super::explore::{Act, apply, replay};
 use super::super::oracle::{Breach, every_step, heal, healed, scripted};
-use super::super::shadow::{Entry, Rec};
-use super::super::starts::{B, Do, UDP, Want, age, flipped, home, run, second, settle, starts};
+use super::super::shadow::{Entry, Rec, Refusal};
+use super::super::starts::{
+    A, B, Do, Maker, UDP, Want, age, dial, flipped, home, run, second, settle, starts, world_of,
+};
 use super::super::world::{Pkt, World};
 use super::feeds::{arrive, paired, peer};
 
@@ -273,4 +275,178 @@ fn a_copy_of_an_answered_rekey_msg1_after_a_move_is_refused_as_answered_before()
         "the copy is refused as answered before: no second answer and no pending\n{}",
         w.net.log.join("\n")
     );
+}
+
+/// Let `ms` pass in steps of 100 ms, delivering everything but what node 1
+/// sends from its home address, which is lost.
+fn one_way(w: &mut World, ms: u64) {
+    let end = w.net.now + ms;
+    loop {
+        w.net
+            .flight
+            .retain(|f| !(f.to == 0 && f.src == home(1, UDP)));
+        let Some(id) = w.net.flight.first().map(|f| f.id) else {
+            if w.net.now >= end {
+                return;
+            }
+            w.run_until((w.net.now + 100).min(end));
+            continue;
+        };
+        w.deliver(id);
+    }
+}
+
+/// Node 0 dials two addresses of node 1, the first of which carries nothing
+/// back. Node 1 installs a peering from the first msg1 and its floor refuses
+/// the second, 100 ms later. The second msg1's first resend is a copy, and
+/// its resend about three seconds in replaces the peering: the pair is on one
+/// session from then on, at either multipath setting, and node 1 judged each
+/// msg1 as the model does.
+#[test]
+fn a_dial_of_two_addresses_whose_first_is_one_way_settles_at_the_seconds_resend_after_the_wait() {
+    for mk in [super::off as Maker, super::on] {
+        let mut w = world_of(mk, &[A, B], &[]);
+        dial(&mut w, 0, 1, home(1, UDP), Some(home(0, UDP)));
+        dial(&mut w, 0, 1, second(1, UDP), Some(second(0, UDP)));
+        let msg1s: Vec<(u64, Pkt)> = w.net.flight.iter().map(|f| (f.id, f.pkt)).collect();
+        let [(first, _), (_, late)] = msg1s[..] else {
+            panic!("precondition: two msg1s are out: {msg1s:?}");
+        };
+        let hs = named(late);
+        w.deliver(first);
+        // What is in flight is lost when the clock moves, so the second msg1
+        // is put back once it has.
+        w.run_until(w.net.now + 100);
+        w.net.inject(1, second(1, UDP), second(0, UDP), late);
+        let late = w.net.flight.last().expect("injected").id;
+        w.deliver(late);
+        assert_eq!(
+            logged(&w, 1, hs).and_then(|r| r.refused),
+            Some(Refusal::Gate(Gate::Unheard)),
+            "precondition: the floor refuses the second msg1"
+        );
+        one_way(&mut w, 2_000);
+        assert_eq!(
+            last(&w, 1, hs).and_then(|r| r.class),
+            Some(Class::Copy),
+            "defect: the second msg1's first resend is not a copy"
+        );
+        one_way(&mut w, 2_000);
+        assert_eq!(
+            peer(&w, 1, 0).cur,
+            hs,
+            "defect: the resend after the wait did not replace the peering"
+        );
+        assert_eq!(peer(&w, 0, 1).cur, hs, "defect: the pair is not settled");
+        let left: Vec<Breach> = every_step(&w).into_iter().chain(healed(&w)).collect();
+        assert!(left.is_empty(), "defect: {left:?}");
+    }
+}
+
+/// Node 0 restarts while node 1 holds it and, 16 s on, dials two addresses
+/// of node 1, the first of which carries nothing back. Node 1 holds the
+/// first msg1's restart as a leg and the second back beside it: at that
+/// msg1's first resend still, and at the one about three seconds in answered
+/// in the leg's place. The pair is on its session, at either multipath
+/// setting, and node 1 judged each msg1 as the model does.
+#[test]
+fn a_restarted_nodes_dial_of_two_addresses_whose_first_is_one_way_settles_at_the_seconds_resend_after_the_wait()
+ {
+    for mk in [super::off as Maker, super::on] {
+        let mut w = world_of(mk, &[A, B], &[]);
+        dial(&mut w, 0, 1, home(1, UDP), None);
+        settle(&mut w);
+        assert_eq!(peer(&w, 1, 0).cur, peer(&w, 0, 1).cur, "precondition");
+        w.restart(0);
+        one_way(&mut w, 16_000);
+        dial(&mut w, 0, 1, home(1, UDP), Some(home(0, UDP)));
+        dial(&mut w, 0, 1, second(1, UDP), Some(second(0, UDP)));
+        let late = w
+            .net
+            .flight
+            .iter()
+            .filter(|f| f.to == 1)
+            .map(|f| named(f.pkt))
+            .next_back()
+            .expect("precondition: two msg1s are out");
+        one_way(&mut w, 2_000);
+        let refused = last(&w, 1, late).and_then(|r| r.refused);
+        assert_eq!(
+            refused,
+            Some(Refusal::Gate(Gate::Slot)),
+            "defect: the second msg1's first resend abandoned a leg whose answer the peer may just have read"
+        );
+        one_way(&mut w, 2_000);
+        assert_eq!(
+            (peer(&w, 1, 0).cur, peer(&w, 0, 1).cur),
+            (late, late),
+            "defect: the pair is not settled on the second msg1's session"
+        );
+        let left: Vec<Breach> = every_step(&w).into_iter().chain(healed(&w)).collect();
+        assert!(left.is_empty(), "defect: {left:?}");
+    }
+}
+
+/// Node 0 holds node 1 on an aged link, starts its rekey and dials node 1
+/// from a second address, and node 1 reads both msg1s before node 0 reads
+/// an answer: the rekey's first when `rekey_first`. Node 1 answers the first
+/// and puts the second off, so node 0 reads one answer, and the pair ends on
+/// its session with every resend of the other msg1 a copy, at either
+/// multipath setting, node 1 judging each msg1 as the model does.
+fn rekey_beside_dial(rekey_first: bool) {
+    for mk in [super::off as Maker, super::on] {
+        let mut w = paired(mk);
+        age(&mut w, 40_000);
+        assert!(
+            w.parties[0].rekeyable(B),
+            "precondition: node 0 is past both floors"
+        );
+        apply(&mut w, Act::Rekey(0, 1));
+        let (link, rekey) = msg1_of(&mut w, 0, 1);
+        dial(&mut w, 0, 1, second(1, UDP), Some(second(0, UDP)));
+        let (away, redial) = msg1_of(&mut w, 0, 1);
+        let (first, then) = if rekey_first {
+            ((link, rekey), (away, redial))
+        } else {
+            ((away, redial), (link, rekey))
+        };
+        for (src, pkt) in [first, then] {
+            let local = if src == link {
+                home(1, UDP)
+            } else {
+                second(1, UDP)
+            };
+            w.net.inject(1, local, src, pkt);
+            let id = w.net.flight.last().expect("injected").id;
+            w.deliver(id);
+        }
+        let (won, lost) = (named(first.1), named(then.1));
+        assert_eq!(
+            last(&w, 1, lost).and_then(|r| r.class),
+            Some(Class::Pending),
+            "defect: the msg1 read second, rekey first {rekey_first}, is not put off"
+        );
+        age(&mut w, 20_000);
+        assert_eq!(
+            (peer(&w, 0, 1).cur, peer(&w, 1, 0).cur),
+            (won, won),
+            "defect: the pair is not on the session of the one answer, rekey first {rekey_first}"
+        );
+        assert!(
+            logged(&w, 1, won).is_some() && !answers(&w, 1, 0),
+            "precondition: the first msg1 was answered and nothing is in flight"
+        );
+        let left: Vec<Breach> = every_step(&w).into_iter().chain(healed(&w)).collect();
+        assert!(left.is_empty(), "defect: {left:?}");
+    }
+}
+
+#[test]
+fn a_dial_read_behind_the_same_nodes_rekey_is_put_off_and_the_pair_ends_on_the_rekey() {
+    rekey_beside_dial(true);
+}
+
+#[test]
+fn a_rekey_read_behind_the_same_nodes_dial_is_put_off_and_the_pair_ends_on_the_dial() {
+    rekey_beside_dial(false);
 }

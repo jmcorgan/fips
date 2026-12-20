@@ -201,6 +201,8 @@ impl Responder {
             on_link: true,
             reachable: true,
             heard: true,
+            again: false,
+            rival: false,
         };
         let mut env = Env {
             indices: &mut self.alloc,

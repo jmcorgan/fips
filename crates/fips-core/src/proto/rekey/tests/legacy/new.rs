@@ -447,6 +447,8 @@ impl End for NewFmp {
                         on_link: true,
                         reachable: true,
                         heard: true,
+                        again: false,
+                        rival: false,
                     };
                     self.step(now, Input::PeerMsg1 { tok, arrival }, out);
                 } else {

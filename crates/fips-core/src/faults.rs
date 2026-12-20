@@ -189,6 +189,67 @@ faults! {
     /// A peer restart found at a rekey leaves the peer in the spanning
     /// tree's state, so the declaration its previous run sent stays held.
     RestartSkipsTreeReset,
+    /// A msg1 put off at the unheard floor is a copy from its first refusal,
+    /// so no resend of it is judged again.
+    PutOffFinal,
+    /// The wait before a msg1 put off at the unheard floor is judged again is
+    /// the floor's own second, which a dialer's first resend passes.
+    PutOffEarly,
+    /// A msg1 put off at the unheard floor is judged again after the peering
+    /// is heard, and answered as a redial.
+    PutOffOutlivesHeard,
+    /// An unheard peering replaced by a msg1 of the dial that set it up counts
+    /// as a silent session.
+    PutOffCounts,
+    /// No unheard peering replaced by a msg1 put off counts as a silent
+    /// session, whichever dial the msg1 is of.
+    SpareUnbounded,
+    /// A msg1 put off at the unheard floor is judged again at a resend from
+    /// any pair, not only from the one it came from.
+    PutOffAnyPair,
+    /// A replacement of an unheard peering refused for any cause is put off,
+    /// not only one the unheard floor alone refused, so a msg1 the dampener
+    /// or the silent-session back-off refused is answered at a later resend.
+    PutOffAnyRefusal,
+    /// The slot rule holds a second redial or restart back only while the
+    /// pending leg is under a second old, so the peer's first resend
+    /// abandons a leg whose answer it may just have read.
+    SlotOneSecond,
+    /// The slot rule counts its wait from the pending leg's age, not from the
+    /// msg1's own first refusal, so each newer leg starts it again.
+    SlotWaitRestarts,
+    /// A redial is answered beside a rekey this node answered moments before,
+    /// so the peer's first frame under either discards the other.
+    RedialBesideRekey,
+    /// A rekey or a replacement is answered beside a redial or a restart this
+    /// node answered moments before.
+    RekeyBesideRedial,
+    /// On a link too young to rekey a replacement is asked for beside a redial
+    /// or a restart answered moments before.
+    RivalYoungIgnored,
+    /// A rival answer is young, and a msg1 put off beside one waits, for a
+    /// second, which a dialer's first resend passes.
+    RivalEarly,
+    /// A msg1 put off beside a rival answer waits for as long as a rival is
+    /// young, not from its own first refusal, so each newer rival starts the
+    /// wait again.
+    RivalWaitRestarts,
+    /// A msg1 put off beside a rival answer is judged again once the rival is
+    /// old, at a resend before its own wait is over, when the frame that
+    /// proves the rival can still be on its way.
+    RivalAgesOut,
+    /// The msg1s put off beside a rival answer are kept when a rekey cuts
+    /// over, so one is answered after the peer moved to the rival's session.
+    PutOffOutlivesRekey,
+    /// A rekey msg1 put off beside an answered redial is not recorded, so the
+    /// link that replaces this one takes its resend for a fresh msg1.
+    RivalUnrecorded,
+    /// A msg1 refused with the list of those put off full is recorded, so
+    /// captures that fill the list use up a genuine msg1.
+    RivalFullRecorded,
+    /// A msg1 put off and then answered stays on the list, so a copy of it is
+    /// answered again.
+    RivalEntryKept,
     /// A peer restart the link rekey machine reports is not acted on at
     /// the node, so what is held about the peer's previous run stays.
     RestartNotRouted,
@@ -536,11 +597,11 @@ faults! {
     /// for a replacement on a link too young to rekey, as before redials
     /// were answered.
     OffLinkFreshRefused,
-    /// A fresh eligible rekey msg1 on the link is refused while the link
-    /// machine holds a responder pending the peer never adopted, as before
-    /// the peer's next rekey displaced it, so the pending a stray msg1 left
-    /// refuses the peer's genuine rekeys for up to its 120 s hold.
-    UnadoptedRefuses,
+    /// A fresh eligible rekey msg1 on the link, read while the link machine
+    /// holds a responder pending, displaces that pending instead of being
+    /// refused, so a peer that has already read the pending's msg2 cuts
+    /// over to a session this node retired.
+    FreshDisplaces,
     /// The link machine records a redial msg1's ephemeral when it judges
     /// the msg1, so a redial the node then refuses has its resends refused
     /// as copies for as long as the link lives.

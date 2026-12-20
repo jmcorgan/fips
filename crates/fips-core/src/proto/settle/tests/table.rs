@@ -2383,11 +2383,23 @@ fn one_redial_leg_per_identity() {
         "{early:?}"
     );
     assert_eq!(table.redialing(&large()), Some(first));
+    // Held back for 2.5 s from its own first refusal, whatever the leg's age.
+    let inside = greet(
+        &mut table,
+        Input::Redial(read(large(), 3, 7, E1)),
+        3,
+        43_598,
+    );
+    assert_eq!(
+        table.redialing(&large()),
+        Some(first),
+        "defect: the second redial abandoned a leg whose answer the peer may just have read: {inside:?}"
+    );
     let late = greet(
         &mut table,
         Input::Redial(read(large(), 3, 7, E1)),
         3,
-        41_100,
+        43_599,
     );
     assert!(
         late.iter()
@@ -4213,11 +4225,45 @@ fn a_restart_leg_whose_msg2_was_not_sent_is_not_taken_by_the_larger_nodes_dial_m
 }
 
 /// A restart of the held larger node within the unheard floor of its
-/// pending redial leg is refused by the slot rule, as a second redial is;
-/// one past that floor replaces the redial leg, which is abandoned, and is
-/// held as a leg beside the peering in its place.
+/// pending redial leg is refused by the slot rule, as a second redial is,
+/// and its resend past its own wait is answered.
 #[test]
-fn a_restart_within_the_unheard_floor_of_a_pending_redial_is_refused_and_one_past_it_replaces_the_redial()
+fn a_restart_refused_beside_a_pending_redial_is_answered_two_and_a_half_seconds_after_its_refusal()
+{
+    let mut table = held_heard();
+    let redial = redialed(&mut table, 2, 8, 55_500);
+    let mut restart = read(large(), 3, 0, E2);
+    restart.from = other(7);
+    let mut answered_at = Vec::new();
+    for at in [56_000, 57_000, 58_499, 58_500] {
+        let input = Input::Msg1 {
+            read: restart.clone(),
+            reachable: true,
+        };
+        let out = greet(&mut table, input, 3, at);
+        if asked(&out).is_some() {
+            answered_at.push(at);
+            break;
+        }
+    }
+    assert_ne!(
+        table.redialing(&large()),
+        Some(redial),
+        "defect: the restart never has a leg of its own"
+    );
+    assert_eq!(
+        answered_at,
+        [58_500],
+        "defect: a restart refused beside a young leg is not answered at its own wait alone"
+    );
+}
+
+/// A restart of the held larger node within the unheard floor of its
+/// pending redial leg is refused by the slot rule, as a second redial is;
+/// one that first arrives once the leg is 2.5 s old replaces it, the leg
+/// abandoned, and is held as a leg beside the peering in its place.
+#[test]
+fn a_restart_within_the_unheard_floor_of_a_pending_redial_is_refused_and_one_past_the_wait_replaces_the_redial()
  {
     let mut table = held_heard();
     let redial = redialed(&mut table, 2, 8, 55_500);
@@ -4256,7 +4302,7 @@ fn a_restart_within_the_unheard_floor_of_a_pending_redial_is_refused_and_one_pas
             reachable: true,
         },
         4,
-        56_600,
+        58_000,
     );
     assert!(
         out.iter()
@@ -4264,16 +4310,16 @@ fn a_restart_within_the_unheard_floor_of_a_pending_redial_is_refused_and_one_pas
             && out
                 .iter()
                 .any(|o| matches!(o, Output::Retire { link, .. } if *link == redial)),
-        "defect: a restart past the unheard floor did not replace the pending redial: {out:?}"
+        "defect: a restart past the wait did not replace the pending redial: {out:?}"
     );
     let leg = answered(&out);
-    go(&mut table, Input::Sent { link: leg }, 56_600);
+    go(&mut table, Input::Sent { link: leg }, 58_000);
     assert_eq!(table.redialing(&large()), Some(leg));
     assert!(
         table.legs().get(redial).is_none(),
         "the redial's leg is gone"
     );
-    let out = leg_frame(&mut table, leg, other(7), 56_700);
+    let out = leg_frame(&mut table, leg, other(7), 58_100);
     assert!(
         out.contains(&Output::Remove {
             peer: large(),
@@ -5279,5 +5325,321 @@ fn alternating_redial_swaps_with_gaps_up_to_seven_minutes_bar_at_the_sixth() {
                 "defect: the sixth alternating swap, {gap} ms after the fifth, bars: {out:?}"
             );
         }
+    }
+}
+
+/// Msg1 `n` of `large()` from `port` at `at`, with the part its young
+/// link's rekey machine plays: a msg1 in `record` is a copy unless the gates
+/// judge it again, and any other asks the gates to replace the peering and
+/// joins `record`. Whether the msg1 was answered, and its answer sent.
+fn played(
+    table: &mut Table<TestInstant>,
+    record: &mut Vec<u32>,
+    n: u32,
+    port: u16,
+    at: u64,
+) -> bool {
+    let mut out = hi(table, large(), n, port, at);
+    let arrival = out.iter().find_map(|o| {
+        if let Output::Rekey { arrival, .. } = o {
+            Some(*arrival)
+        } else {
+            None
+        }
+    });
+    if let Some(arrival) = arrival {
+        if record.contains(&n) && !arrival.again {
+            return false;
+        }
+        assert!(!arrival.heard, "precondition: no frame has come");
+        out = greet(table, Input::Replace(read(large(), n, port, E1)), n, at);
+    }
+    if !record.contains(&n) {
+        record.push(n);
+    }
+    let link = out.iter().find_map(|o| {
+        if let Output::Answer {
+            link,
+            stored: false,
+            ..
+        } = o
+        {
+            Some(*link)
+        } else {
+            None
+        }
+    });
+    if let Some(link) = link {
+        go(table, Input::Sent { link }, at);
+    }
+    link.is_some()
+}
+
+/// A peer dials three addresses together, the first two of which carry
+/// nothing back. The second msg1 replaces the first's peering at its resend
+/// about 3 s in, and the third the second's at its resend about 7 s in;
+/// every other resend, the first msg1's among them, is a copy; and the dial
+/// leaves no silent session behind it but the one it ends on.
+#[test]
+fn the_second_and_third_msg1_of_a_dial_replace_in_turn_and_count_no_silent_session() {
+    let mut table = Table::new(small(), Params::default());
+    let mut record = Vec::new();
+    let mut answers = Vec::new();
+    for (resend, base) in [40_000u64, 41_500, 43_500, 47_500].into_iter().enumerate() {
+        for n in 1..=3u32 {
+            let port = u16::try_from(n).expect("a small port");
+            let at = base + u64::from(n) * 20;
+            if played(&mut table, &mut record, n, port, at) {
+                answers.push((resend, n));
+            }
+        }
+    }
+    assert_eq!(
+        answers,
+        [(0, 1), (2, 2), (3, 3)],
+        "defect: not the msg1s of the dial in turn, each at its resend after the wait (resend, msg1)"
+    );
+    assert_eq!(
+        table.gates().silent(&large()),
+        None,
+        "defect: a peering another msg1 of its dial replaced counts as a silent session"
+    );
+    go(&mut table, Input::Dead { peer: large() }, 80_000);
+    assert_eq!(
+        table.gates().silent(&large()),
+        Some(1),
+        "the dial leaves one silent session, the one it ended on"
+    );
+}
+
+/// Every answer to a peer's dials of two addresses is lost for two rounds,
+/// each ended by the link-dead timeout. Each round leaves one silent
+/// session, however many of its msg1s were answered, so the back-off has not
+/// begun and the round after is answered.
+#[test]
+fn rounds_of_a_two_address_dial_with_every_answer_lost_leave_one_silent_session_each() {
+    let mut table = Table::new(small(), Params::default());
+    for round in 0..3u32 {
+        let start = 40_000 + u64::from(round) * 35_000;
+        let mut record = Vec::new();
+        let (first, second) = (10 * round + 1, 10 * round + 2);
+        assert!(
+            played(&mut table, &mut record, first, 1, start),
+            "defect: round {round} finds its first msg1 refused"
+        );
+        assert!(!played(&mut table, &mut record, second, 2, start + 20));
+        assert!(!played(&mut table, &mut record, second, 2, start + 1_520));
+        assert!(
+            played(&mut table, &mut record, second, 2, start + 3_520),
+            "defect: the second msg1's resend after the wait is not answered"
+        );
+        if round < 2 {
+            go(&mut table, Input::Dead { peer: large() }, start + 34_000);
+            assert_eq!(
+                table.gates().silent(&large()),
+                Some(round + 1),
+                "defect: a round of one dial counts as more than one silent session"
+            );
+        }
+    }
+}
+
+/// Msg1 `n` of `large()`, from port `n`, first arrives at `at` beside its
+/// unheard peering, and the gates refuse it for `why`: it joins `record`, as
+/// the rekey machine records every msg1 it asks the gates about.
+fn refused_for(
+    table: &mut Table<TestInstant>,
+    record: &mut Vec<u32>,
+    n: u32,
+    at: u64,
+    why: Refusal,
+) {
+    let port = u16::try_from(n).expect("a small port");
+    let out = go(table, Input::Replace(read(large(), n, port, E1)), at);
+    assert!(
+        out.contains(&Output::Reject {
+            peer: Some(large()),
+            source: Some(Source::Replacement),
+            why: Denial::Gate(why),
+        }),
+        "precondition: the msg1 is refused for {why:?}: {out:?}"
+    );
+    record.push(n);
+}
+
+/// A replacement of a heard peering stamps the dampener, and its own peering
+/// is not heard from. A msg1 that arrives beside it 1.5 s in meets the
+/// dampener and not the unheard floor, so it is refused for good: every
+/// resend of its dial is a copy, the one at 16.6 s among them, after the
+/// dampener has lapsed. A fresh msg1 is answered then.
+#[test]
+fn a_msg1_the_dampener_refused_beside_an_unheard_peering_is_a_copy_at_every_resend() {
+    let mut table = held_heard();
+    let start = 60_000;
+    let out = greet(
+        &mut table,
+        Input::Replace(read(large(), 2, 8, E1)),
+        2,
+        start,
+    );
+    let link = answered(&out);
+    go(&mut table, Input::Sent { link }, start);
+    assert_eq!(
+        table.gates().stamp(&large()),
+        Some(t(start)),
+        "precondition: the replacement stamps the dampener"
+    );
+    let mut record = alloc::vec![2];
+    refused_for(&mut table, &mut record, 3, start + 1_500, Refusal::Dampened);
+    let answers: Vec<u64> = [2_600, 4_600, 8_600, 16_600]
+        .into_iter()
+        .filter(|at| played(&mut table, &mut record, 3, 3, start + at))
+        .collect();
+    assert!(
+        answers.is_empty(),
+        "defect: a msg1 the dampener refused is answered at a later resend (ms in): {answers:?}"
+    );
+    assert!(
+        played(&mut table, &mut record, 4, 4, start + 16_700),
+        "precondition: nothing but the record refuses a msg1 by then"
+    );
+}
+
+/// Three silent sessions start a back-off, and the peering that replaced the
+/// third is held and not heard from. A msg1 that arrives beside it 16 s into
+/// the back-off is refused for good, so its resend 15 s later is a copy,
+/// though the back-off has ended. A fresh msg1 is answered then.
+#[test]
+fn a_msg1_the_silent_session_back_off_refused_is_a_copy_at_a_resend_past_the_back_off() {
+    let mut table = Table::new(small(), Params::default());
+    let mut record = Vec::new();
+    for (n, at) in [(1, 40_000), (2, 42_000)] {
+        assert!(played(&mut table, &mut record, n, 1, at));
+        go(&mut table, Input::Dead { peer: large() }, at + 1_000);
+    }
+    let start = 46_000;
+    assert!(played(&mut table, &mut record, 3, 1, start - 2_000));
+    assert!(
+        played(&mut table, &mut record, 4, 2, start),
+        "precondition: a msg1 of another dial replaces the third session"
+    );
+    assert_eq!(
+        table.gates().silent(&large()),
+        Some(3),
+        "precondition: three silent sessions start the back-off"
+    );
+    refused_for(&mut table, &mut record, 5, start + 16_000, Refusal::Silent);
+    let answers: Vec<u64> = [17_000, 19_000, 23_000, 31_000]
+        .into_iter()
+        .filter(|at| played(&mut table, &mut record, 5, 5, start + at))
+        .collect();
+    assert!(
+        answers.is_empty(),
+        "defect: a msg1 the back-off refused is answered at a later resend (ms into the back-off): {answers:?}"
+    );
+    assert!(
+        played(&mut table, &mut record, 6, 6, start + 31_100),
+        "precondition: nothing but the record refuses a msg1 by then"
+    );
+}
+
+/// Whether redial `n` from `port` is answered at `at`, giving the answer the
+/// core asks for.
+fn slots_in(table: &mut Table<TestInstant>, n: u32, port: u16, at: u64) -> bool {
+    let out = greet(table, Input::Redial(read(large(), n, port, E1)), n, at);
+    out.iter()
+        .any(|o| matches!(o, Output::Answer { stored: false, .. }))
+}
+
+/// The slot rule's edges. A redial that first arrives once the pending leg
+/// is 2.5 s old is answered at once; one whose own wait has passed is still
+/// held back by a leg under a second old; a msg1's wait lapses with its dial;
+/// and the ninth msg1 kept waiting is judged by the leg's age alone.
+#[test]
+fn the_slot_rules_wait_ends_with_the_legs_age_the_legs_first_second_or_the_dial() {
+    let mut table = held_heard();
+    redialed(&mut table, 2, 8, 40_100);
+    assert!(!slots_in(&mut table, 3, 7, 42_599), "a young leg holds it");
+    assert!(
+        slots_in(&mut table, 4, 6, 42_600),
+        "defect: a redial that first arrives beside a leg 2.5 s old is held back"
+    );
+    // Msg1 3's own wait ends at 45,099; the leg armed at 45,000 is younger
+    // than a second then.
+    assert!(
+        slots_in(&mut table, 5, 5, 45_100),
+        "precondition: a new leg"
+    );
+    assert!(
+        !slots_in(&mut table, 3, 7, 46_099),
+        "defect: a leg under a second old does not hold back a msg1 that has waited"
+    );
+    assert!(
+        slots_in(&mut table, 3, 7, 46_100),
+        "defect: a msg1 that has waited is held past the leg's first second"
+    );
+    // A msg1 kept waiting lapses a handshake timeout after its first refusal,
+    // and is then a msg1 that first arrives.
+    let mut table = held_heard();
+    redialed(&mut table, 2, 8, 40_100);
+    assert!(!slots_in(&mut table, 3, 7, 40_200));
+    redialed(&mut table, 4, 6, 70_000);
+    assert!(
+        !slots_in(&mut table, 3, 7, 71_500),
+        "defect: a msg1 kept waiting outlives its dial"
+    );
+    // Eight msg1s are kept waiting; the ninth is judged by the leg's age.
+    let mut table = held_heard();
+    redialed(&mut table, 2, 8, 40_100);
+    for n in 10..18u32 {
+        assert!(!slots_in(&mut table, n, 7, 40_200));
+    }
+    assert!(!slots_in(&mut table, 18, 7, 40_200));
+    assert!(
+        slots_in(&mut table, 18, 7, 42_600),
+        "defect: a ninth msg1 is kept waiting past the leg's own 2.5 s"
+    );
+}
+
+/// A party arms legs of the identity from captures, each as soon as the
+/// last one's 2.5 s allow a msg1 that first arrives: a second ahead of the
+/// peer's genuine msg1, and 1.5 s ahead of its resend 3 s in. The genuine
+/// msg1's wait runs from its own first refusal, so that resend is answered,
+/// for a redial and for a restart.
+#[test]
+fn a_genuine_msg1_behind_legs_armed_from_captures_is_answered_at_its_second_resend() {
+    for epoch in [E1, E2] {
+        let mut table = held_heard();
+        // Past the heard floor, which a restart is judged by.
+        let start = 60_000;
+        let mut play = |n: u32, port: u16, epoch: Epoch, at: u64| {
+            let mut read = read(large(), n, port, epoch);
+            read.from = other(port);
+            let input = if epoch == E1 {
+                Input::Redial(read)
+            } else {
+                Input::Msg1 {
+                    read,
+                    reachable: true,
+                }
+            };
+            greet(&mut table, input, n, at)
+                .iter()
+                .any(|o| matches!(o, Output::Answer { stored: false, .. }))
+        };
+        assert!(play(2, 2, epoch, start), "precondition: a capture's leg");
+        let genuine: Vec<bool> = [1_000, 2_000]
+            .iter()
+            .map(|at| play(3, 3, epoch, start + at))
+            .collect();
+        assert!(
+            play(4, 4, epoch, start + 2_500),
+            "precondition: another capture's leg"
+        );
+        let third = play(3, 3, epoch, start + 4_000);
+        assert!(
+            genuine == [false, false] && third,
+            "defect: epoch {epoch:?}: legs armed from captures held the peer's own msg1 off at its resend 3 s in: {genuine:?}, {third}"
+        );
     }
 }

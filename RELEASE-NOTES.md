@@ -269,6 +269,7 @@ Changes in what a node does with an older peer:
 - **On an IPv6-only network without 464XLAT**, a UDP transport bound to `0.0.0.0` cannot reach an IPv4-only peer; bind it to `[::]`.
 - **Where the narrow link is beyond the node's own transport**, oversized packets sent before its `MtuExceeded` arrives are still lost there; later ones are fragmented.
 - **A burst of many new `.fips` names at a gateway where `ip -6 neigh` is slow** gets `SERVFAIL` for names beyond about the first 30; a repeat query answers once their entries are in.
+- **A redial that reaches a node shortly before its link-dead timeout can be lost.** If a peer with two addresses, one of which carries nothing back, dials again when this node has heard nothing from it for about 18 to 30 s, the link-dead timeout can remove the link before that dial completes, and the peer connects at its next dial, about 40 to 75 s later in the cases traced.
 
 ## Removed
 

@@ -1082,6 +1082,8 @@ impl MasterParty {
             on_link,
             reachable,
             heard: p.heard,
+            again: false,
+            rival: false,
         };
         let events = p.machines.msg1(&mut self.s.kit, now, hs, msg1, arrival);
         let ok = p.machines.eligible(floors, now);

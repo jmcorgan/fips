@@ -1154,8 +1154,8 @@ fn link_traces_hold_against_every_deployed_release() {
         // Every msg2 lost: the deployed initiator abandons, the new node
         // holds its pending for the hold and never cuts over on a timer;
         // nothing is lost, and the next rekey completes. The initiator's
-        // later msg1s are lost too until the hold has passed, since a fresh
-        // one would displace the pending instead.
+        // later msg1s are lost too until the hold has passed, so the new
+        // node hears nothing of the rekey while it holds the pending.
         cases.push(trace(
             "every msg2 lost against a deployed initiator",
             rel,

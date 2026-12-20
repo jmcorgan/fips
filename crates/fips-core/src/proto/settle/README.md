@@ -49,17 +49,25 @@ or are compiled for the unit tests alone.
   fresh same-epoch msg1 off the link of a held peering heard from,
   FRC-1201 Section 5.7), and a new epoch found at this node's own msg2 or a rekey
   msg2. It holds the memory per identity the gates
-  read (the dampener's stamp, the replay memory, the ephemerals that armed
-  a redial and the silent-session record), and judges as the current node
-  does. A msg1 at a new epoch from a held peer is held beside the peering
-  as a leg, and is judged by `Gates::admit_leg` instead: the same floors,
-  replay memory and dampener, then the redial memory, with no stamp, which
-  the leg's swap takes (`Gates::swapped`). The node holds one, in its
-  `Table`, as its own restart gates. The
-  memory holds only identities with something live: a question about an
-  identity with no memory inserts none, and an identity whose stamp,
-  replays, silence and redial memory have all lapsed is dropped; a frame
-  or a move forgets an identity's redial memory never, only its swap does.
+  read (the dampener's stamp, the replay memory, the msg1s the unheard
+  floor put off, the ephemerals that armed a redial and the silent-session
+  record), and judges as the current node does. A msg1 put off is judged
+  again at a resend from its own pair once `Params::putoff` has passed
+  since its first refusal, while the peering is unheard (`Gates::again`,
+  which the table passes to the rekey machine in the msg1's arrival, with
+  whether a redial or a restart answered moments before is its rival), and a
+  peering it replaces within its own dial is not counted as a silent
+  session (`Gates::spares`). `Gates::slot` puts a redial or a restart off in
+  the same way beside a young pending leg, and keeps those apart from the
+  others, so captures that fill one list cannot use up the other. A msg1 at a
+  new epoch from a held peer is held beside the peering as a leg, and is judged
+  by `Gates::admit_leg` instead: the same floors, replay memory and dampener,
+  then the redial memory, with no stamp, which the leg's swap takes
+  (`Gates::swapped`). The node holds one, in its `Table`, as its own restart
+  gates. The memory holds only identities with something live: a question about
+  an identity with no memory inserts none, and an identity whose stamp,
+  replays, silence and redial memory have all lapsed is dropped; a frame or a
+  move forgets an identity's redial memory never, only its swap does.
   It also holds the redial-loop rule's state: the chain of split redial
   swaps of an identity at one epoch (`split`, `trips`, `chained`,
   `unchain`, `looping`) and its bar (`bar`, `barred`, `refuse_barred`,
@@ -308,8 +316,8 @@ or are compiled for the unit tests alone.
   it, the named starts, the bounded search the replay and digest checks
   use, the settlement properties, the rekey machine's decisions, a model
   of the current node, the late second dial and the dial on the aged link
-  (the accepted split's recovery tested, the aged-link pending shown
-  displaced), the scripted regressions, the seeded long runs, the
+  (the accepted split's recovery tested, the aged-link pending shown held
+  until its hold ends), the scripted regressions, the seeded long runs, the
   candidate rules' scripted tests, the meta-test of the switches and the
   scans of this directory. See its README.
 
@@ -380,6 +388,11 @@ to the model, and nothing in `model/` refers to a core item; the scans in
   decision-input scan (`crates/fips/src/node/settle/tests/scans.rs`) holds every
   other appearance of them, of the rekey machine's parameters and of the
   node-address ordering to an exempt list with reasons.
+- The unheard floor's refusal of a replacement puts the msg1 off; every
+  other refusal of one is final, since the link's record takes the msg1
+  before a gate is asked. The wait runs from the msg1's own first refusal,
+  never from the age of the peering or the leg it met, so a newer one does
+  not start it again.
 - Only an accepted restart or replacement that tears down a heard
   peering stamps the dampener; a refusal never does, so a sustained
   replay cannot keep a genuine restart out. A restart tears the peering

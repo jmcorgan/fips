@@ -181,27 +181,40 @@ pub struct HandshakeStats {
     pub unknown_connection: u64,
     /// Inbound msg1 refused because the identity's recent sessions at that
     /// startup epoch ended without an authenticated frame and its back-off
-    /// is running. Not part of `bad_state`.
+    /// is running. A session another msg1 of its own dial replaced is not one
+    /// of them. Not part of `bad_state`.
     pub silent_backoff: u64,
     /// Inbound msg1 from a new identity refused at the `max_peers` cap.
     pub max_peers: u64,
-    /// Inbound rekey msg1 refused because a completed rekey already awaits
-    /// its cutover. A sustained rate means the peer keeps rekeying while
-    /// this node's pending session waits for a frame on the new epoch.
+    /// Inbound rekey msg1 refused because a rekey this node completed or
+    /// answered still awaits its cutover, or a msg1 put off for up to 2.5 s
+    /// beside another answer the peer may hold: a redial beside a rekey, or a
+    /// rekey or a replacement beside a redial or a restart. A sustained rate
+    /// means the peer keeps rekeying while this node's pending session waits
+    /// for a frame on the new epoch, or that this node answered as a rekey a
+    /// msg1 the peer meant as a dial, or a replayed one, whose session the
+    /// peer never moves to: neither end then rekeys the link for up to the
+    /// pending's 120 s hold, and the old session keeps carrying traffic while
+    /// both ends hold it. A peer that dropped its side and dials again on the
+    /// link can be refused until this node's link-dead timeout, and traffic is
+    /// lost meanwhile.
     pub rekey_pending: u64,
     /// Inbound rekey msg1 refused because our own rekey of the link is in
     /// flight and our smaller address won the tie-break.
     pub rekey_tiebreak: u64,
-    /// Inbound rekey msg1 refused as a copy from an ended cycle, or on a
-    /// link or session too young to rekey. A sustained rate is replayed
-    /// msg1s, since a genuine peer does not resend a msg1 once answered.
+    /// Inbound msg1 refused as a copy of one answered or refused before,
+    /// from an ended rekey cycle or on a link or session too young to rekey.
+    /// A sustained rate is replayed msg1s, since a genuine peer does not
+    /// resend a msg1 once answered. A few at link setup are the resends of
+    /// the other msg1s of a dial to several addresses.
     pub answered_before: u64,
     /// Inbound same-epoch msg1 refused because it arrived off the peer's
     /// working established link, or inbound rekey msg2 dropped unread from
     /// off the link once the rekey had read and refused its budget of msg2s.
     pub off_link: u64,
-    /// Redials refused while another redial of the peer was pending and
-    /// under 1 s old.
+    /// Redials refused beside another redial or restart of the peer that was
+    /// pending and young: under 1 s old, or under 2.5 s old when the msg1
+    /// first arrived and 2.5 s not yet passed since its first refusal.
     pub redial_held: u64,
     /// Redials refused as a msg1 ephemeral that already armed a redial of
     /// the peer in the last 15 s, or over that memory's bound.

@@ -393,7 +393,7 @@ async fn a_failed_rekey_answer_logs_the_msg1_path() {
 
 /// A second rekey msg1 refused while a pending is held, here a copy of the
 /// arming msg1 under another header, names both msg1s and how long the
-/// pending has been held. (A fresh msg1 would displace the pending.)
+/// pending has been held. (A fresh msg1 is refused the same way.)
 #[tokio::test]
 async fn a_second_rekey_msg1_while_a_pending_is_held_logs_the_held_digest() {
     let mut e = established(31).await;
@@ -417,6 +417,40 @@ async fn a_second_rekey_msg1_while_a_pending_is_held_logs_the_held_digest() {
     assert_eq!(field(&line, "same_path"), "true", "{line}");
     assert_eq!(field(&line, "transport_id"), "transport:1", "{line}");
     assert_eq!(field(&line, "remote_addr"), e.addr.to_string(), "{line}");
+    stop_transport(&mut e.node, tid).await;
+}
+
+/// A msg1 on the link put off beside a redial answered moments before is
+/// logged as put off, and not as one that met a pending rekey, which the node
+/// does not hold.
+#[tokio::test]
+async fn a_msg1_put_off_beside_a_redial_is_not_logged_as_meeting_a_pending_rekey() {
+    let mut e = established(31).await;
+    let tid = TransportId::new(1);
+    hear_now(&mut e);
+    let away = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("a second socket");
+    let from = TransportAddr::from_string(&away.local_addr().expect("its address").to_string());
+    let dial = craft_msg1_wire(&e.node, &e.sender, EPOCH, SessionIndex::new(0x0D11), 2000);
+    e.node.handle_msg1(packet(tid, &from, dial, 2000)).await;
+    assert_eq!(
+        e.node.stats().handshake.snapshot().redials,
+        1,
+        "precondition: a redial is answered"
+    );
+    let rekey = craft_msg1_wire(&e.node, &e.sender, EPOCH, SessionIndex::new(0x0D12), 2000);
+    let logs = msg1_logged(&mut e.node, packet(tid, &e.addr, rekey.clone(), 2000)).await;
+    let line = expect_line(
+        &logs,
+        "Msg1 put off, the peer may hold the answer to its redial or restart, dropping",
+    );
+    assert_eq!(field(&line, "msg1_dg"), msg1_tag(&rekey), "{line}");
+    assert_eq!(field(&line, "same_path"), "true", "{line}");
+    assert!(
+        logs.lines_with("already have pending session").is_empty(),
+        "defect: a msg1 put off beside a redial is logged as meeting a pending rekey"
+    );
     stop_transport(&mut e.node, tid).await;
 }
 
@@ -473,10 +507,7 @@ async fn a_msg1_from_an_ended_rekey_cycle_logs_its_path() {
     );
     let logs = msg1_logged(&mut e.node, packet(tid, &e.addr, x.clone(), 3000)).await;
 
-    let line = expect_line(
-        &logs,
-        "Rekey msg1 answered in an ended cycle, dropping the copy",
-    );
+    let line = expect_line(&logs, "Msg1 answered or refused before, dropping the copy");
     assert_eq!(field(&line, "transport_id"), "transport:1", "{line}");
     assert_eq!(field(&line, "remote_addr"), e.addr.to_string(), "{line}");
     assert_eq!(field(&line, "same_path"), "true", "{line}");

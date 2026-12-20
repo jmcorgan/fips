@@ -32,18 +32,20 @@
 //! since a msg1 from the pair is still judged on the held link (the
 //! `..._answered_on_the_held_link` tests show that).
 //!
-//! In the larger order the crossed redials are settled by the dial
-//! tie-break at each leg's first frame, and the `..._without_a_split_...`
-//! tests show the pair is not split. The smaller node is still left
-//! holding a responder pending of the larger's rekey that the larger never
-//! adopts; with the dial's msg1 lost, the resent msg1 is answered as a
-//! rekey into such a pending. That pending blocks nothing, since the
-//! larger node's next fresh rekey displaces it, so the larger-order tests
-//! that judge the whole pair leave it out and probe at each checkpoint that
-//! the larger node's next rekey is answered; the `..._blocks_nothing_...`
-//! tests show the pending and its displacement, and the
-//! `..._its_hold_retires_...` controls that with no rekey its hold retires
-//! it. The explorer's start 9 pins it where it finds it
+//! So is it in the larger order: the smaller node, which has just answered
+//! the larger's rekey, puts the larger's dial off beside it, so the larger
+//! adopts the rekey. With that dial read 3 s after the rekey, past the time it
+//! is put off, the crossed redials are settled by the dial tie-break at each
+//! leg's first frame, and the `..._without_a_split_...` tests show the pair is
+//! not split. With the dial's msg1 lost, its resend, read once the
+//! larger has moved, is answered as a rekey into a responder pending the
+//! larger never adopts. While that is held neither end rekeys the link, and
+//! the pair's one session carries traffic, so the
+//! `..._holds_back_rekeys_...` tests leave it out of the judgement, probe
+//! that the larger node's next rekey is refused and the pending kept, and
+//! run on until its hold ends and a rekey of either end completes; the
+//! `..._its_hold_retires_...` controls show that with no rekey probed its
+//! hold retires it. The explorer's start 9 pins it where it finds it
 //! (`explore/starts.rs`).
 //!
 //! The last tests script the other arrival order of crossed dials on
@@ -665,8 +667,17 @@ fn redial(node: &Node, peer: &NodeAddr) -> Option<(LinkId, SessionIndex)> {
 
 /// Build start 9 in `order` with multipath set as `on` and run its
 /// script, losing `a`'s dial msg1 to `b` when `lose`, on a rig named
-/// `name`. Returns the rig and the nodes `a` and `b`.
-async fn scripted(order: Order, on: bool, lose: bool, name: String) -> (Rig, usize, usize) {
+/// `name`. Returns the rig and the nodes `a` and `b`. `apart` is the time
+/// between `b`'s reading of `a`'s rekey msg1 and of `a`'s dial msg1: within
+/// 2.5 s of the rekey's answer the dial's msg1 is put off beside it, and
+/// later it is answered as a redial.
+async fn scripted(
+    order: Order,
+    on: bool,
+    lose: bool,
+    apart: Duration,
+    name: String,
+) -> (Rig, usize, usize) {
     let mut rig = Rig::new(on, name).await;
     let (a, b) = match order {
         Order::Smaller => (0, 1),
@@ -701,6 +712,7 @@ async fn scripted(order: Order, on: bool, lose: bool, name: String) -> (Rig, usi
     rig.holding(b);
     rig.note("step 0: b reads its first msg1");
     assert!(rig.deliver(b, Kind::Msg1, 0).await, "precondition: step 0");
+    crate::time::advance(apart);
     rig.holding(b);
     if lose {
         rig.note("step 1: b's first msg1 is lost");
@@ -724,11 +736,23 @@ async fn scripted(order: Order, on: bool, lose: bool, name: String) -> (Rig, usi
 /// and whether the pair went quiet on one session (at the leaf, whether
 /// the heal ended healed).
 async fn reach(order: Order, on: bool, lose: bool, judge: Judge) -> (Rig, bool) {
+    reach_apart(order, on, lose, Duration::ZERO, judge).await
+}
+
+/// [`reach`], with `apart` between `b`'s reading of `a`'s rekey msg1 and of
+/// its dial msg1 ([`scripted`]).
+async fn reach_apart(
+    order: Order,
+    on: bool,
+    lose: bool,
+    apart: Duration,
+    judge: Judge,
+) -> (Rig, bool) {
     let name = format!(
         "{order:?}, multipath {on}{}, judged at {judge:?}",
         if lose { ", dial msg1 lost" } else { "" }
     );
-    let (mut rig, a, b) = scripted(order, on, lose, name).await;
+    let (mut rig, a, b) = scripted(order, on, lose, apart, name).await;
     // The leaf: the explorer's heal, then on to the end.
     let dialers = [(a, b, 0), (b, a, 1)];
     let mut agreed: Option<u64> = None;
@@ -844,29 +868,30 @@ async fn a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_with
 
 /// Whether `finding` is the smaller node's responder pending of the
 /// larger's rekey that the larger cannot adopt: accepted behaviour in the
-/// larger order, since the larger node's next fresh rekey displaces it.
+/// larger order, since it costs the pair no traffic and its hold retires it.
 fn stray(finding: &str) -> bool {
     finding.starts_with("Unadoptable { node: 0, peer: 1, role: Responder")
 }
 
+/// Node 0's pending index for node 1, if it holds a pending.
+fn pending(rig: &Rig) -> Option<SessionIndex> {
+    rig.nodes[0]
+        .node
+        .get_peer(rig.nodes[1].node.node_addr())
+        .and_then(|p| p.pending_our_index())
+}
+
 /// Node 1, the larger node, starts its next rekey, and its msg1 reaches
-/// node 0 and node 0's answer reaches node 1. Returns whether node 1 then
-/// holds a completed attempt, so node 0 answered it, and node 0's pending
-/// index before and after.
+/// node 0 and any answer of node 0 reaches node 1. Returns whether node 1
+/// then holds a completed attempt, so node 0 answered it, and node 0's
+/// pending index before and after.
 async fn probe(rig: &mut Rig) -> (bool, Option<SessionIndex>, Option<SessionIndex>) {
-    let larger = *rig.nodes[1].node.node_addr();
     let smaller = *rig.nodes[0].node.node_addr();
-    let pending = |rig: &Rig| {
-        rig.nodes[0]
-            .node
-            .get_peer(&larger)
-            .and_then(|p| p.pending_our_index())
-    };
     let before = pending(rig);
     rig.rekey(1).await;
     rig.note("probe: node 0 reads node 1's rekey msg1");
     rig.deliver(0, Kind::Msg1, 0).await;
-    rig.note("probe: node 1 reads node 0's answer");
+    rig.note("probe: node 1 reads node 0's answer, if any");
     rig.deliver(1, Kind::Msg2, 0).await;
     let answered = rig.nodes[1]
         .node
@@ -875,45 +900,88 @@ async fn probe(rig: &mut Rig) -> (bool, Option<SessionIndex>, Option<SessionInde
     (answered, before, pending(rig))
 }
 
-/// Run start 9 in the larger order at `on` as [`three`] does, judged at the
-/// explorer's leaf, at 31 s and at 60 s, leaving out the smaller node's
-/// stray responder pending ([`stray`]). At each checkpoint, after the
-/// judgement, the larger node's next rekey is probed ([`probe`]). Asserts,
-/// marked `defect:`, that the pair is coherent at each and that each probe
-/// is answered.
-async fn three_blocking_nothing(on: bool) {
-    let mut seen = Vec::new();
-    for judge in [Judge::Leaf, Judge::At(DIAL_SECS), Judge::At(LEAF_END)] {
-        let (mut rig, healed) = reach(Order::Larger, on, false, judge).await;
-        let found: Vec<String> = rig
-            .judge(&label(judge), healed)
-            .await
-            .into_iter()
-            .filter(|f| !stray(f))
-            .collect();
-        let (answered, _, _) = probe(&mut rig).await;
-        cleanup_nodes(&mut rig.nodes).await;
-        seen.push((label(judge), found, answered));
-    }
-    println!("SUMMARY Larger multipath {on}: {seen:?}");
+/// The longest a probed rig is run on, in seconds: the 120 s hold of a
+/// responder pending at stock settings, and 5 s for a rekey to complete.
+const PAST_HOLD: u64 = 125;
+
+/// Seconds a rig is run on past its new session before it is judged again.
+const SETTLE_SECS: u64 = 3;
+
+/// Run start 9 in the larger order at `on`, losing the larger node's dial
+/// msg1, up to the explorer's leaf, where node 0 holds its stray
+/// responder pending ([`stray`]; a precondition) and the pair is coherent
+/// apart from it. Node 1's next rekey is then probed ([`probe`]) and
+/// refused, the pending kept, and the rig run on a second at a time. The
+/// pair agrees at every second, and once the pending's hold has ended, and
+/// not while it is held, both ends move to a new session by a rekey of
+/// either end; the judgement is then empty. Asserts all of it marked
+/// `defect:`.
+async fn held_back_until_the_hold_ends(on: bool) {
+    let judge = Judge::Leaf;
+    let at = format!("Larger, multipath {on}, judged at {}", label(judge));
+    let (mut rig, healed) = reach(Order::Larger, on, true, judge).await;
+    let (strays, found): (Vec<String>, Vec<String>) = rig
+        .judge(&label(judge), healed)
+        .await
+        .into_iter()
+        .partition(|f| stray(f));
+    assert_eq!(
+        strays.len(),
+        1,
+        "precondition: the smaller node holds a stray responder pending ({at}): {strays:#?}"
+    );
     assert!(
-        seen.iter()
-            .all(|(_, found, answered)| found.is_empty() && *answered),
-        "defect: a rekey crossed by dials on a second transport is not one coherent session whose next rekey is answered at each checkpoint (Larger, multipath {on}): {seen:#?}"
+        found.is_empty(),
+        "defect: the pair is not coherent apart from the stray pending ({at}): {found:#?}"
+    );
+    let ours = |rig: &Rig| rig.views().map(|v| v.and_then(|(ours, _, _)| ours));
+    let was = ours(&rig);
+    let (answered, before, after) = probe(&mut rig).await;
+    assert!(
+        !answered && before.is_some() && after == before,
+        "defect: the larger node's rekey was not refused under the pending ({at}): answered {answered}, node 0's pending before {before:?}, after {after:?}"
+    );
+    let mut changed = None;
+    for second in 1..=PAST_HOLD {
+        rig.at = format!("probed at {}, +{second}s", label(judge));
+        rig.advance().await;
+        rig.heal().await;
+        assert!(
+            rig.agree(),
+            "defect: the pair is off one session {second} s past the probe ({at})"
+        );
+        let now = ours(&rig);
+        if pending(&rig) == before {
+            assert_eq!(
+                now, was,
+                "defect: the session changed while the stray pending was held ({at})"
+            );
+        }
+        if changed.is_none() && now[0] != was[0] && now[1] != was[1] {
+            changed = Some(second);
+        }
+        if changed.is_some_and(|c| second >= c + SETTLE_SECS) {
+            break;
+        }
+    }
+    let healed = rig.heal().await;
+    let left = rig.judge("past the hold", healed).await;
+    cleanup_nodes(&mut rig.nodes).await;
+    println!("SUMMARY {at}: new session at +{changed:?}s, left {left:?}");
+    assert!(
+        changed.is_some() && left.is_empty(),
+        "defect: no rekey completed on one coherent session once the pending's hold ended ({at}): new session at +{changed:?} s, left {left:#?}"
     );
 }
 
-/// The larger node rekeys and dials first. Each node answers the other's
-/// dial on the second transport as a redial and moves onto its own dial at
-/// its msg2; at each leg's first frame the dial tie-break decides, so the
-/// smaller node retires the larger's leg and the larger swaps onto the
-/// smaller's dial. The smaller node is left holding a responder pending of
-/// the larger's rekey that the larger never adopts; it blocks nothing, so
-/// it is left out of the judgement, and at each checkpoint the larger
-/// node's next rekey is answered.
+/// The larger node rekeys and dials first. The smaller node answers the
+/// rekey and puts the larger's dial off beside it, so the pair is coherent
+/// at every checkpoint: the larger does not move onto a dial the smaller
+/// answered moments after the rekey, and the rekey's pending is adopted, not
+/// left stray.
 #[tokio::test]
 async fn a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_larger_first() {
-    three_blocking_nothing(false).await;
+    three(Order::Larger, false, false).await;
 }
 
 /// [`a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_larger_first`] with
@@ -921,7 +989,7 @@ async fn a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_larg
 #[tokio::test]
 async fn a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_larger_first_with_multipath_on()
  {
-    three_blocking_nothing(true).await;
+    three(Order::Larger, true, false).await;
 }
 
 /// The larger node rekeys and dials first, and its dial's msg1 on the
@@ -929,41 +997,26 @@ async fn a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_larg
 /// leg and no longer holds its own dial, the smaller node reads that dial's
 /// resent msg1 at its held link's pair and answers it as a rekey, into a
 /// responder pending the larger node cannot adopt: at the explorer's leaf
-/// the smaller node holds it (shown first, as a precondition). It blocks
-/// nothing: asserts, marked `defect:`, that the larger node's next fresh
-/// rekey is answered and displaces it.
-async fn lost_blocks_nothing(on: bool) {
-    let (mut rig, healed) = reach(Order::Larger, on, true, Judge::Leaf).await;
-    let found = rig.judge("the explorer's leaf", healed).await;
-    assert!(
-        found.iter().any(|f| stray(f)),
-        "precondition: the smaller node holds a stray responder pending: {found:#?}"
-    );
-    let (answered, before, after) = probe(&mut rig).await;
-    cleanup_nodes(&mut rig.nodes).await;
-    assert!(
-        answered && before.is_some() && after.is_some() && after != before,
-        "defect: the stray pending blocked the larger node's next rekey (multipath {on}): answered {answered}, node 0's pending before {before:?}, after {after:?}"
-    );
-}
-
+/// the smaller node holds it. The larger node's next rekey is refused while
+/// it is held, the pair stays on its one session, and a rekey completes
+/// once its hold ends ([`held_back_until_the_hold_ends`]).
 #[tokio::test]
-async fn a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_blocks_nothing_larger_first()
+async fn a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_holds_back_rekeys_until_its_hold_ends_larger_first()
  {
-    lost_blocks_nothing(false).await;
+    held_back_until_the_hold_ends(false).await;
 }
 
-/// [`a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_blocks_nothing_larger_first`]
+/// [`a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_holds_back_rekeys_until_its_hold_ends_larger_first`]
 /// with multipath on.
 #[tokio::test]
-async fn a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_blocks_nothing_larger_first_with_multipath_on()
+async fn a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_holds_back_rekeys_until_its_hold_ends_larger_first_with_multipath_on()
  {
-    lost_blocks_nothing(true).await;
+    held_back_until_the_hold_ends(true).await;
 }
 
-/// The control of [`lost_blocks_nothing`]: with no rekey probed, the stray
-/// pending is retired by its 120 s hold. Judged at 125 s into the leaf,
-/// no pending is left that the other node cannot adopt.
+/// The control of [`held_back_until_the_hold_ends`]: with no rekey probed,
+/// the stray pending is retired by its 120 s hold. Judged at 125 s into the
+/// leaf, no pending is left that the other node cannot adopt.
 async fn lost_retired_by_hold(on: bool) {
     let found = run(Order::Larger, on, true, Judge::At(125)).await;
     let left: Vec<&String> = found
@@ -1001,13 +1054,20 @@ fn split_of(found: &[String]) -> Vec<&String> {
         .collect()
 }
 
-/// Run start 9 in `order` at `on` as [`three`] does, judged at the
-/// explorer's leaf, at 31 s and at 60 s, and assert, marked `defect:`,
-/// that no judgement shows the pair split ([`split_of`]).
+/// Run start 9 in `order` at `on`, the rekeying node's dial read 3 s after
+/// its rekey, judged at the explorer's leaf, at 31 s and at 60 s, and assert,
+/// marked `defect:`, that no judgement shows the pair split ([`split_of`]).
 async fn unsplit(order: Order, on: bool) {
-    let leaf = run(order, on, false, Judge::Leaf).await;
-    let past = run(order, on, false, Judge::At(DIAL_SECS)).await;
-    let end = run(order, on, false, Judge::At(LEAF_END)).await;
+    let judged = |judge: Judge| async move {
+        let apart = Duration::from_secs(3);
+        let (mut rig, healed) = reach_apart(order, on, false, apart, judge).await;
+        let found = rig.judge(&label(judge), healed).await;
+        cleanup_nodes(&mut rig.nodes).await;
+        found
+    };
+    let leaf = judged(Judge::Leaf).await;
+    let past = judged(Judge::At(DIAL_SECS)).await;
+    let end = judged(Judge::At(LEAF_END)).await;
     println!(
         "SUMMARY {order:?} multipath {on}: at the explorer's leaf {leaf:?}; at +31s {past:?}; at +60s {end:?}"
     );
@@ -1018,14 +1078,14 @@ async fn unsplit(order: Order, on: bool) {
     );
 }
 
-/// The larger node rekeys and dials first: each node answers the other's
-/// dial on the second transport as a redial, then moves onto its own dial
-/// at its msg2, and at each leg's first frame the dial tie-break decides
-/// again, so the smaller node retires the larger's leg and the larger
-/// swaps onto the smaller's dial. The pair is not split at any checkpoint.
-/// The other half of [`a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_larger_first`],
-/// the responder pending the smaller node is left holding, is not judged
-/// here.
+/// The larger node rekeys and dials first, and its dial is read 3 s after the
+/// rekey, past the time it is put off beside the rekey's answer. Each node
+/// answers the other's dial on the second transport as a redial, then moves
+/// onto its own dial at its msg2, and at each leg's first frame the dial
+/// tie-break decides again, so the smaller node retires the larger's leg and
+/// the larger swaps onto the smaller's dial. The pair is not split at any
+/// checkpoint. The responder pending the smaller node is left holding, which
+/// the larger never adopts, is not judged here: its hold retires it.
 #[tokio::test]
 async fn a_rekey_crossed_by_dials_on_a_second_transport_ends_without_a_split_larger_first() {
     unsplit(Order::Larger, false).await;
@@ -1047,26 +1107,31 @@ fn pair_of(node: &Node, id: LinkId) -> Option<(TransportId, TransportAddr)> {
         .map(|(_, link)| (link.transport_id(), link.remote_addr().clone()))
 }
 
-/// The smaller order's window, at the explorer's leaf at +1 s: node 0
-/// holds node 1 on its own dial on the second transport, beside a pending
-/// redial leg at the same pair. Node 1 starts a rekey, and its msg1
+/// The smaller order's window, with node 1 reading node 0's dial 3 s after
+/// its rekey, past the time the dial is put off beside the rekey's answer:
+/// node 0 holds node 1 on its own dial on the second transport, beside a
+/// pending redial leg at the same pair. Once that leg is over 2.5 s old, so
+/// no rekey is put off beside it, node 1 starts a rekey, and its msg1
 /// reaches node 0 at that pair. Asserts, marked `defect:`, that node 0
 /// judges it on the held link and answers it as a rekey, a responder
 /// pending for node 1, leaving the redial leg as it was.
 async fn rekey_in_window(on: bool) {
     let name = format!("Smaller, multipath {on}, node 1's rekey in the window");
-    let (mut rig, _, _) = scripted(Order::Smaller, on, false, name).await;
+    let apart = Duration::from_secs(3);
+    let (mut rig, _, _) = scripted(Order::Smaller, on, false, apart, name).await;
     rig.at = "+0s".to_string();
     assert!(
         rig.heal().await,
         "precondition: the script's heal goes quiet"
     );
-    rig.advance().await;
-    rig.at = "+1s".to_string();
-    assert!(
-        rig.heal().await,
-        "precondition: the window's heal goes quiet"
-    );
+    for second in 1..=3 {
+        rig.advance().await;
+        rig.at = format!("+{second}s");
+        assert!(
+            rig.heal().await,
+            "precondition: the window's heal goes quiet"
+        );
+    }
     rig.snapshot("the window");
     let one = *rig.nodes[1].node.node_addr();
     let node = &rig.nodes[0].node;
@@ -1106,9 +1171,10 @@ async fn rekey_in_window(on: bool) {
     cleanup_nodes(&mut rig.nodes).await;
     // Off the held link, the msg1 is a redial, held back by the pending
     // leg's slot, or refused as off the link; on it, the rekey machine
-    // answers it, or refuses it for its own rekey in flight.
+    // answers it, or refuses it for its own rekey in flight. It is not put
+    // off: the leg is past the time it is a rival.
     let off = d.redial_held + d.redial_seen + d.redial_dampened + d.redials + d.off_link;
-    let rekeyed = pending == Some(Role::Responder) || d.rekey_tiebreak + d.rekey_pending > 0;
+    let rekeyed = pending == Some(Role::Responder) || d.rekey_tiebreak > 0;
     assert!(
         off == 0 && rekeyed,
         "defect: node 1's rekey msg1 at the pair a pending redial leg shares with the held link was not judged on the held link (multipath {on}): counters moved by {d:?}, pending {pending:?}"

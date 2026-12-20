@@ -25,8 +25,8 @@ properties can be checked on it.
 - `findings.rs`: the two shapes of the current node the properties must
   find in `MasterParty`, each test at both multipath settings (a late
   second dial answered in the other order splits the session; a dial on the
-  peer's aged link leaves a pending the peer cannot adopt, which the peer's
-  next rekey displaces), tests that
+  peer's aged link leaves a pending the peer cannot adopt, which is still
+  held after the peer's next rekey), tests that
   crossed dials now leave the smaller node on the link it dialed, on a
   connectionless and on a connection-oriented transport, and that a
   forward wall step no longer lets a msg1 replace a peering heard just now,

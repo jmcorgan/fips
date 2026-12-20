@@ -84,8 +84,10 @@ pub enum Denial<X = Infallible> {
     Gate(Refusal),
     /// The admission cap on answers in flight is reached.
     Full,
-    /// Another redial of the identity is pending and younger than the
-    /// unheard floor.
+    /// A redial or a restart that met another one of the identity pending:
+    /// the pending leg is younger than the unheard floor, or the msg1 was put
+    /// off beside a leg under [`Params::putoff`](super::params::Params::putoff)
+    /// old and that long has not passed since ([`Gates::slot`](super::gates::Gates::slot)).
     Held,
     /// The max-peers cap is reached, and the msg1 or the completed dial
     /// is from an identity not held.

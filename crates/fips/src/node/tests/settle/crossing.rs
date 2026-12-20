@@ -23,10 +23,15 @@
 //!   first.
 //! - A larger node's dial on a quiet peer's aged link, which the peer set
 //!   up: the peer is left holding a responder pending the larger node
-//!   cannot adopt, which blocks nothing: the larger node's next rekey is
-//!   answered, displaces it and cuts over to one session, and with no rekey
-//!   the pending's hold retires it (the pair keeps one session, so no split
-//!   forms for link-dead to end).
+//!   cannot adopt. While it is held the larger node's rekeys are refused
+//!   and the peer starts none, and the pair keeps its one session, which
+//!   carries traffic, so no split forms for link-dead to end. The pending's
+//!   hold retires it, and a rekey of either end then completes.
+//! - Two msg1s of one node read before either answer: a rekey's beside the
+//!   node's own dial's, in both read orders, and two dials' of a node that
+//!   dropped the peer, with the answers read in reverse. The peer answers
+//!   the first and refuses the second, so both ends are left on the one
+//!   session the node can have read an answer for.
 //! - A crossed msg1 read past the heard floor on the same transport, and a
 //!   larger node's dial on the aged link after the smaller node's rekey:
 //!   each splits the pair until link-dead drops both ends, and a redial
@@ -68,8 +73,8 @@ use super::super::spanning_tree::{
 use super::super::*;
 use super::audit::{Breach, assert_coherent, audit};
 use super::{
-    AGED, alias, assert_split, crossed_tcp, heartbeat_reaches, loopback_node, one_session, outlast,
-    pool, pump, received, resolve_connect, ride_out, settled, with_path,
+    AGED, alias, assert_split, crossed_tcp, heartbeat_reaches, indices, loopback_node, one_session,
+    outlast, pool, pump, received, resolve_connect, ride_out, settled, with_path,
 };
 use super::{tcp_dial, tcp_pair};
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2};
@@ -1113,8 +1118,8 @@ async fn aged_link_dial(on: bool) -> AgedDial {
 }
 
 /// The larger node starts its own rekey inside the stray pending's hold,
-/// and its msg1 is delivered to the peer and the peer's answer back. Returns
-/// the stray pending's index at the peer, read before the rekey.
+/// and its msg1 is delivered to the peer and any answer back. Returns the
+/// stray pending's index at the peer, read before the rekey.
 async fn rekey_after_dial(a: &mut AgedDial) -> SessionIndex {
     let (d, p) = (a.d, a.p);
     let dialer_addr = *a.nodes[d].node.node_addr();
@@ -1138,81 +1143,6 @@ async fn rekey_after_dial(a: &mut AgedDial) -> SessionIndex {
     stray
 }
 
-/// After its dial on the peer's aged link, the larger node's own genuine
-/// rekey, started inside the pending's hold, is answered by the peer.
-async fn rekey_answered(on: bool) {
-    let mut a = aged_link_dial(on).await;
-    rekey_after_dial(&mut a).await;
-    let peer_addr = *a.nodes[a.p].node.node_addr();
-    let dialer_pending = a.nodes[a.d]
-        .node
-        .get_peer(&peer_addr)
-        .expect("precondition: the dialer holds the peer")
-        .pending_role();
-    cleanup_nodes(&mut a.nodes).await;
-    assert_eq!(
-        dialer_pending,
-        Some(Role::Initiator),
-        "defect: the peer did not answer the larger node's rekey"
-    );
-}
-
-#[tokio::test]
-async fn a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered() {
-    rekey_answered(false).await;
-}
-
-/// [`a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered`] with multipath on.
-#[tokio::test]
-async fn a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered_with_multipath_on()
- {
-    rekey_answered(true).await;
-}
-
-/// The answered rekey of [`rekey_answered`], carried on: the larger node
-/// cuts over at its next poll and its first frames under the new session
-/// reach the peer, which adopts it. Both ends are then on one session, and
-/// neither holds a pending the other cannot adopt.
-async fn rekey_cuts_over(on: bool) {
-    let mut a = aged_link_dial(on).await;
-    let before = link_view(&a.nodes[a.d], a.nodes[a.p].node.node_addr()).our_index;
-    rekey_after_dial(&mut a).await;
-    let (d, p) = (a.d, a.p);
-    a.nodes[d].node.poll_link_rekeys().await;
-    for _ in 0..20 {
-        if process_available_packets(&mut a.nodes).await == 0 {
-            break;
-        }
-    }
-    let after = link_view(&a.nodes[d], a.nodes[p].node.node_addr()).our_index;
-    let one = one_session(&a.nodes, d, p);
-    let breaches = audit(&mut a.nodes).await;
-    cleanup_nodes(&mut a.nodes).await;
-    let unadoptable: Vec<&Breach> = breaches
-        .iter()
-        .filter(|b| matches!(b, Breach::Unadoptable { .. }))
-        .collect();
-    assert!(
-        after != before && one && unadoptable.is_empty(),
-        "defect: the larger node's rekey after its dial on the peer's aged link did not cut over to one session: cut over {}, one session {one}, {unadoptable:#?}",
-        after != before
-    );
-}
-
-#[tokio::test]
-async fn a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered_and_cuts_over_to_one_session()
- {
-    rekey_cuts_over(false).await;
-}
-
-/// [`a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered_and_cuts_over_to_one_session`]
-/// with multipath on.
-#[tokio::test]
-async fn a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered_and_cuts_over_to_one_session_with_multipath_on()
- {
-    rekey_cuts_over(true).await;
-}
-
 /// The peer's responder pendings for the larger node that the audit finds
 /// the larger node cannot adopt.
 fn stray_of(breaches: &[Breach], p: usize) -> Vec<&Breach> {
@@ -1226,52 +1156,138 @@ fn stray_of(breaches: &[Breach], p: usize) -> Vec<&Breach> {
 
 /// After its dial on the peer's aged link, the peer holds a responder
 /// pending the larger node cannot adopt (shown first, as a precondition).
-/// It blocks nothing: the larger node's next fresh rekey is answered, and
-/// its answer displaces the stray pending, whose index is unbound and
-/// freed.
-async fn blocks_nothing(on: bool) {
+/// The larger node's own rekey, started inside the pending's hold, is
+/// refused: the peer keeps the pending it armed, whose msg2 the larger node
+/// may have read for all the peer can tell, and the larger node has no
+/// answer. No traffic is lost: a heartbeat passes each way on the session
+/// the pair holds.
+async fn refused_while_held(on: bool) {
+    crate::time::freeze();
     let mut a = aged_link_dial(on).await;
-    let p = a.p;
+    let (d, p) = (a.d, a.p);
+    let dialer_addr = *a.nodes[d].node.node_addr();
+    let peer_addr = *a.nodes[p].node.node_addr();
     let breaches = audit(&mut a.nodes).await;
     assert_eq!(
         stray_of(&breaches, p).len(),
         1,
         "precondition: the peer holds a stray responder pending: {breaches:#?}"
     );
+    let refused = a.nodes[p].node.stats().handshake.rekey_pending;
     let stray = rekey_after_dial(&mut a).await;
-    let dialer_addr = *a.nodes[a.d].node.node_addr();
-    let peer_addr = *a.nodes[p].node.node_addr();
-    let answered = a.nodes[a.d]
+    let refused = a.nodes[p].node.stats().handshake.rekey_pending - refused;
+    let answered = a.nodes[d]
         .node
         .get_peer(&peer_addr)
-        .is_some_and(|peer| peer.pending_role() == Some(Role::Initiator));
+        .and_then(|peer| peer.pending_role());
     let now = a.nodes[p]
         .node
         .get_peer(&dialer_addr)
         .and_then(|peer| peer.pending_our_index());
     let bound = a.nodes[p].node.peers_by_index.contains_key(&stray.as_u32());
     let allocated = a.nodes[p].node.index_allocator.is_allocated(stray);
+    let works = settled(&mut a.nodes, d, p).await;
     cleanup_nodes(&mut a.nodes).await;
     assert!(
-        answered && now.is_some() && now != Some(stray) && !bound && !allocated,
-        "defect: the stray pending blocked the larger node's rekey: answered {answered}, the peer's pending {now:?} (stray {stray:?}), stray index bound {bound}, allocated {allocated}"
+        refused == 1 && answered.is_none() && now == Some(stray) && bound && allocated,
+        "defect: the peer did not refuse the larger node's rekey and keep the pending it held: refused {refused}, the larger node's pending {answered:?}, the peer's pending {now:?} (stray {stray:?}), stray index bound {bound}, allocated {allocated}"
+    );
+    assert!(
+        works.is_ok(),
+        "defect: the pair lost traffic while the peer held the stray pending: {works:?}"
     );
 }
 
 #[tokio::test]
-async fn a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_that_blocks_nothing() {
-    blocks_nothing(false).await;
-}
-
-/// [`a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_that_blocks_nothing`] with
-/// multipath on.
-#[tokio::test]
-async fn a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_that_blocks_nothing_with_multipath_on()
+async fn a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_refused_while_the_pending_is_held_and_traffic_passes()
  {
-    blocks_nothing(true).await;
+    refused_while_held(false).await;
 }
 
-/// The control of [`blocks_nothing`]: with no rekey started, the stray
+/// [`a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_refused_while_the_pending_is_held_and_traffic_passes`]
+/// with multipath on.
+#[tokio::test]
+async fn a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_refused_while_the_pending_is_held_and_traffic_passes_with_multipath_on()
+ {
+    refused_while_held(true).await;
+}
+
+/// The 120 s hold of a responder pending at stock settings, in seconds.
+const HOLD_SECS: u64 = 120;
+
+/// How long after the hold a rekey of either end has to complete, in
+/// seconds: the pair is long past its rekey trigger, so the first one
+/// starts at once.
+const REKEY_SECS: u64 = 5;
+
+/// Run every node's receive-loop timers on the frozen test clock, a second
+/// at a time for `seconds`, with everything sent delivered between passes.
+async fn run_on(nodes: &mut [TestNode], seconds: u64) {
+    for _ in 0..seconds {
+        crate::time::advance(Duration::from_secs(1));
+        for tn in nodes.iter_mut() {
+            super::super::roam_redial::tick(&mut tn.node).await;
+        }
+        super::quiet(nodes).await;
+    }
+}
+
+/// The refused rekey of [`refused_while_held`], carried on past the hold on
+/// the test clock, a second at a time with everything sent delivered. The
+/// pair is on one session at every second. The session changes at both ends
+/// once the hold has ended, by a rekey of either end, and not before; no
+/// pending the other end cannot adopt is left, and a heartbeat passes each
+/// way.
+async fn rekeyed_after_hold(on: bool) {
+    crate::time::freeze();
+    let mut a = aged_link_dial(on).await;
+    let (d, p) = (a.d, a.p);
+    let before = indices(&a.nodes, d, p);
+    rekey_after_dial(&mut a).await;
+    let mut split = None;
+    let mut changed = None;
+    for second in 1..=HOLD_SECS + REKEY_SECS {
+        run_on(&mut a.nodes, 1).await;
+        if split.is_none() && !one_session(&a.nodes, d, p) {
+            split = Some(second);
+        }
+        let now = indices(&a.nodes, d, p);
+        if changed.is_none() && now.0 != before.0 && now.1 != before.1 {
+            changed = Some(second);
+        }
+    }
+    let works = settled(&mut a.nodes, d, p).await;
+    let breaches = audit(&mut a.nodes).await;
+    cleanup_nodes(&mut a.nodes).await;
+    let unadoptable: Vec<&Breach> = breaches
+        .iter()
+        .filter(|b| matches!(b, Breach::Unadoptable { .. }))
+        .collect();
+    assert_eq!(
+        split, None,
+        "defect: the pair was off one session at +{split:?} s"
+    );
+    assert!(
+        changed.is_some_and(|s| s >= HOLD_SECS) && works.is_ok() && unadoptable.is_empty(),
+        "defect: the pair did not move to one new session once the {HOLD_SECS} s hold ended, and not before: new session at +{changed:?} s, then {works:?}, {unadoptable:#?}"
+    );
+}
+
+#[tokio::test]
+async fn after_a_larger_dialers_dial_on_the_peers_aged_link_a_rekey_completes_on_one_session_once_the_pendings_hold_ends()
+ {
+    rekeyed_after_hold(false).await;
+}
+
+/// [`after_a_larger_dialers_dial_on_the_peers_aged_link_a_rekey_completes_on_one_session_once_the_pendings_hold_ends`]
+/// with multipath on.
+#[tokio::test]
+async fn after_a_larger_dialers_dial_on_the_peers_aged_link_a_rekey_completes_on_one_session_once_the_pendings_hold_ends_with_multipath_on()
+ {
+    rekeyed_after_hold(true).await;
+}
+
+/// The control of [`refused_while_held`]: with no rekey started, the stray
 /// pending is retired by its 120 s hold. The clock runs to 125 s past the
 /// dial and the peer polls its rekeys; then no pending is left that the
 /// larger node cannot adopt.
@@ -1303,6 +1319,231 @@ async fn a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_its_hold_
 async fn a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_its_hold_retires_with_multipath_on()
  {
     retired_by_hold(true).await;
+}
+
+// ---------------------------------------------------------------------------
+// Two msg1s of one node read before either answer
+// ---------------------------------------------------------------------------
+
+/// Which of a node's two msg1s the peer reads first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ahead {
+    /// Its dial's.
+    Dial,
+    /// Its rekey's.
+    Rekey,
+}
+
+/// Whether a heartbeat `nodes[d]` sends now reaches `nodes[p]`, and one
+/// back, with no frame lost first, and the two are then on one session. The
+/// first heartbeat may be the frame `nodes[p]` adopts its pending on.
+async fn works_at_once(nodes: &mut [TestNode], d: usize, p: usize) -> Result<(), String> {
+    let there = heartbeat_reaches(nodes, d, p).await;
+    let back = heartbeat_reaches(nodes, p, d).await;
+    let then = settled(nodes, d, p).await;
+    if there.is_ok() && back.is_ok() && then.is_ok() {
+        Ok(())
+    } else {
+        Err(format!(
+            "heartbeats {d} to {p}, back: {there:?}, {back:?}; then {then:?}"
+        ))
+    }
+}
+
+/// Two nodes with multipath set as `on`, peered and both aged past the rekey
+/// trigger, on the frozen test clock. Returns the indices of the node whose
+/// msg1s the test sends, the larger by address when `larger`, and of its
+/// peer, which dialed the link when `peer_dials`.
+async fn aged_pair(on: bool, larger: bool, peer_dials: bool) -> (Vec<TestNode>, usize, usize) {
+    crate::time::freeze();
+    let mut nodes = vec![
+        make_test_node_with_config(with_path(rekey_config(60), on), 1280).await,
+        make_test_node_with_config(with_path(rekey_config(60), on), 1280).await,
+    ];
+    let zero_smaller = nodes[0].node.node_addr() < nodes[1].node.node_addr();
+    let (d, p) = if zero_smaller == larger {
+        (1, 0)
+    } else {
+        (0, 1)
+    };
+    let (from, to) = if peer_dials { (p, d) } else { (d, p) };
+    initiate_handshake(&mut nodes, from, to).await;
+    drain_all_packets(&mut nodes, false).await;
+    age_link(&mut nodes, d, p, trigger_age());
+    (nodes, d, p)
+}
+
+/// A node starts its rekey and dials the peer again from its usual source,
+/// and the peer reads both msg1s, in the order `ahead` gives, before the
+/// node reads an answer. The peer arms a responder pending at the first.
+/// Were it to take the second in that pending's place, the node could have
+/// cut over on the first answer to a session the peer had retired. Asserts,
+/// marked `defect:`, that the pair ends on one session, with a heartbeat
+/// each way.
+async fn rekey_beside_dial(on: bool, larger: bool, ahead: Ahead) {
+    let (mut nodes, d, p) = aged_pair(on, larger, true).await;
+    let peer_addr = *nodes[p].node.node_addr();
+    let peer_npub = nodes[p].node.npub();
+    quieten(&mut nodes[d], &peer_addr);
+    let alternate = alias(&nodes[p].addr, nodes[p].transport_id);
+    if ahead == Ahead::Rekey {
+        nodes[d].node.poll_link_rekeys().await;
+    }
+    nodes[d]
+        .node
+        .api_connect(&peer_npub, &alternate.to_string(), "loopback")
+        .await
+        .expect("precondition: the dial beside the rekey starts");
+    if ahead == Ahead::Dial {
+        nodes[d].node.poll_link_rekeys().await;
+    }
+    assert!(
+        nodes[d]
+            .node
+            .get_peer(&peer_addr)
+            .is_some_and(|peer| peer.rekey_in_progress()),
+        "precondition: the node started its rekey"
+    );
+    assert_eq!(
+        deliver(&mut nodes[p]).await,
+        2,
+        "precondition: the peer reads both msg1s before either answer is read"
+    );
+    deliver(&mut nodes[d]).await;
+    nodes[d].node.poll_link_rekeys().await;
+    super::quiet(&mut nodes).await;
+    let works = works_at_once(&mut nodes, d, p).await;
+    cleanup_nodes(&mut nodes).await;
+    assert!(
+        works.is_ok(),
+        "defect: a rekey msg1 and a dial msg1 of one node, the {ahead:?}'s read first, left the pair split: {works:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, false, Ahead::Dial).await;
+}
+
+/// [`a_smaller_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session_with_multipath_on()
+{
+    rekey_beside_dial(true, false, Ahead::Dial).await;
+}
+
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, true, Ahead::Rekey).await;
+}
+
+/// [`a_larger_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session_with_multipath_on()
+ {
+    rekey_beside_dial(true, true, Ahead::Rekey).await;
+}
+
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, false, Ahead::Rekey).await;
+}
+
+/// [`a_smaller_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session_with_multipath_on()
+ {
+    rekey_beside_dial(true, false, Ahead::Rekey).await;
+}
+
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, true, Ahead::Dial).await;
+}
+
+/// [`a_larger_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session_with_multipath_on()
+{
+    rekey_beside_dial(true, true, Ahead::Dial).await;
+}
+
+/// A node that dropped the peer dials it at two addresses of its one
+/// socket, the peer still holding the node on the aged link. The peer
+/// reads both msg1s before the node reads an answer, and the node reads
+/// what answers come in reverse. The peer arms a responder pending at the
+/// first msg1. Were it to answer the second in that pending's place, the
+/// node, promoting on the second answer and then reading the first, could
+/// end on the session the peer had retired. Asserts, marked `defect:`,
+/// that the pair ends on one session, with a heartbeat each way.
+async fn two_dials_reversed(on: bool, larger: bool) {
+    let (mut nodes, d, p) = aged_pair(on, larger, false).await;
+    let peer_addr = *nodes[p].node.node_addr();
+    let id = PeerIdentity::from_pubkey_full(nodes[p].node.identity().pubkey_full());
+    let tid = nodes[p].transport_id;
+    let first = nodes[p].addr.clone();
+    let second = alias(&first, tid);
+    nodes[d].node.remove_active_peer(&peer_addr);
+    for at in [first, second] {
+        nodes[d]
+            .node
+            .initiate_connection(tid, at, id)
+            .await
+            .expect("precondition: both dials start");
+    }
+    assert_eq!(
+        deliver(&mut nodes[p]).await,
+        2,
+        "precondition: the peer reads both msg1s before either answer is read"
+    );
+    let answers: Vec<ReceivedPacket> =
+        std::iter::from_fn(|| nodes[d].packet_rx.try_recv().ok()).collect();
+    assert!(
+        !answers.is_empty(),
+        "precondition: the peer answered a dial"
+    );
+    for packet in answers.into_iter().rev() {
+        hand(&mut nodes[d].node, packet).await;
+    }
+    super::quiet(&mut nodes).await;
+    let works = works_at_once(&mut nodes, d, p).await;
+    cleanup_nodes(&mut nodes).await;
+    assert!(
+        works.is_ok(),
+        "defect: two dials of a node that dropped the peer, their answers read in reverse, left the pair split: {works:?}"
+    );
+}
+
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_smaller_dialer()
+ {
+    two_dials_reversed(false, false).await;
+}
+
+/// [`two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_smaller_dialer`]
+/// with multipath on.
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_smaller_dialer_with_multipath_on()
+ {
+    two_dials_reversed(true, false).await;
+}
+
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_larger_dialer()
+ {
+    two_dials_reversed(false, true).await;
+}
+
+/// [`two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_larger_dialer`]
+/// with multipath on.
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_larger_dialer_with_multipath_on()
+ {
+    two_dials_reversed(true, true).await;
 }
 
 // ---------------------------------------------------------------------------

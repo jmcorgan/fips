@@ -3241,9 +3241,9 @@ async fn the_genuine_msg1_still_replaces_a_phantom_after_the_ephemeral_is_stored
 }
 
 /// The initiator's msg1 that meets a phantom promoted just before it is
-/// refused, and the phantom's link records it, so its resend is refused as
-/// answered before too; the initiator's next dial, with a fresh msg1,
-/// replaces the phantom once it has had the minimum age.
+/// refused and put off, so its resend a second later is refused as answered
+/// before too; the initiator's next dial, with a fresh msg1, replaces the
+/// phantom once it has had the minimum age.
 #[tokio::test]
 async fn a_genuine_msg1_meeting_a_phantom_promoted_just_before_it_is_refused_with_its_resend_and_its_next_dial_replaces_the_phantom()
  {
@@ -3274,8 +3274,8 @@ async fn a_genuine_msg1_meeting_a_phantom_promoted_just_before_it_is_refused_wit
         "a second msg1 inside the minimum age must not replace the peering"
     );
 
-    // Its first resend, the same bytes a second later, is a copy of a msg1
-    // the link refused.
+    // Its first resend, the same bytes a second later, is inside the wait a
+    // msg1 put off is held for, and a copy until then.
     let answered_before = node.stats().handshake.answered_before;
     assert!(
         !promotes(
@@ -3312,6 +3312,50 @@ async fn a_genuine_msg1_meeting_a_phantom_promoted_just_before_it_is_refused_wit
         node.get_peer(&initiator_addr)
             .and_then(|p| p.current_addr().cloned()),
         Some(genuine_addr())
+    );
+}
+
+/// [`a_genuine_msg1_meeting_a_phantom_promoted_just_before_it_is_refused_with_its_resend_and_its_next_dial_replaces_the_phantom`],
+/// with the initiator's second resend in place of a next dial: the same
+/// msg1 three seconds after its first copy, past the wait, replaces the
+/// phantom, which was never heard from.
+#[tokio::test]
+async fn a_genuine_msg1_meeting_a_phantom_promoted_just_before_it_replaces_the_phantom_at_its_second_resend()
+ {
+    let mut node = make_node();
+    let initiator = make_node();
+    let initiator_addr = node_addr_of(&initiator);
+    deliver_msg1(
+        &mut node,
+        &initiator,
+        TransportId::new(1),
+        &replayer_addr(),
+        timeline_ms(0),
+    )
+    .await;
+    let genuine = genuine_msg1(&initiator, &node);
+    let mut replaced = Vec::new();
+    for at in [100, 1_100, 3_100] {
+        let promoted = promotes(
+            &mut node,
+            &initiator_addr,
+            &genuine_addr(),
+            genuine.clone(),
+            timeline_ms(at),
+        )
+        .await;
+        replaced.push(promoted);
+    }
+    assert_eq!(
+        replaced,
+        [false, false, true],
+        "defect: not the second resend alone of a msg1 put off replaced the phantom"
+    );
+    assert_eq!(
+        node.get_peer(&initiator_addr)
+            .and_then(|p| p.current_addr().cloned()),
+        Some(genuine_addr()),
+        "defect: the peering is not at the genuine peer's address"
     );
 }
 

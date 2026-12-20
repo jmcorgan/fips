@@ -478,6 +478,8 @@ fn rekey_to_pending(from: &mut End, to: &mut End) {
         on_link: true,
         reachable: true,
         heard: true,
+        again: false,
+        rival: false,
     };
     let out = to.step(Input::PeerMsg1 { tok, arrival });
     let msg2 = sent(&out, MsgKind::Msg2);

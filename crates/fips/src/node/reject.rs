@@ -262,8 +262,8 @@ pub enum HandshakeReject {
     /// read and refused its budget of msg2s. Tracked via
     /// [`HandshakeStats::off_link`](crate::node::stats::HandshakeStats).
     OffLink,
-    /// A redial refused because another redial of the same peer is pending
-    /// and under 1 s old. Tracked via
+    /// A redial refused because another redial or restart of the same peer is
+    /// pending and young. Tracked via
     /// [`HandshakeStats::redial_held`](crate::node::stats::HandshakeStats).
     RedialHeld,
     /// A redial whose msg1 ephemeral already armed a redial of the peer in

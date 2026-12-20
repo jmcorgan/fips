@@ -200,7 +200,103 @@ cannot build up a refusal. Any authenticated frame from the identity clears
 its record. A msg1 at a new epoch (a restart) is not refused, a resend of the
 msg1 an existing session was set up from is still answered, and the node's own
 dials to the peer are unaffected. Each refused msg1 is counted as a
-`silent_backoff` handshake reject.
+`silent_backoff` handshake reject. A session replaced by another msg1 of the
+dial that set it up is not counted (see below), so a dial leaves one such
+session however many addresses it tried, at most eight replacements in a row
+going uncounted within one dial. The refusal bounds a peer that fails, not an
+attacker: a party replaying a msg1 already counted avoids it.
+
+#### Two msg1s of one peer close together
+
+A peer that dials several of this node's addresses in one pass sends a msg1 to
+each, and they arrive close together. The node answers the first and cannot
+tell whether the peer has read that answer until a frame arrives under it. It
+keeps the first answer's peering for its first second whatever else arrives,
+since replacing it could leave the peer on a session this node no longer
+holds. The second msg1 is neither answered nor refused for good: it is put
+off. Once a frame shows that the peer holds the first answer, the second
+msg1's resends are dropped as copies. If no frame has come, a resend from the
+same address is judged again 2.5 seconds after the node first refused that
+msg1, and replaces the peering. So a peer whose first address carries nothing
+back is linked by its second address's resend about three seconds into the
+dial.
+
+The 2.5 seconds lie between a dialer's first resend, 1 to 2 seconds after its
+msg1, and its second, 3 to 4 seconds after. They run from the msg1's own first
+refusal, so the delay of the path cancels out. The limits of the rule:
+
+- It does no harm while the round trip is under three seconds, and covers a
+  second msg1 that first arrives within the peering's first second. One that
+  first arrives later replaces an unheard peering at once, so a second path
+  much slower than the first can still leave the two nodes on different
+  sessions until the link-dead timeout.
+- Two answers in a row lost on a healthy first address, or one that is late by
+  more than about three seconds, can do the same at the resend about three
+  seconds in. The node answers that resend, and a dialer that reads the late
+  answer afterwards moves back to a session the node has dropped. A msg1 whose
+  first copy was lost waits for the resend at seven seconds.
+- Within one dial the resends at about 3, 7 and 15 seconds reach the second,
+  third and fourth address, so a peer whose first four addresses all carry
+  nothing back is not reached.
+- A peer whose source address changes between a msg1 and its resend loses that
+  dial.
+
+A msg1 carries nothing fresh, so captures of the peer's msg1s can be played
+around its dial to the same effect. One capture of its current run holds the
+dial off to its resend at three seconds, two to the one at seven and three to
+the one at fifteen; the longest found in simulation was 4, 8 and 16 seconds,
+rising to 19 minutes with eight captures. A peer that has just restarted was
+held off for 43 seconds at the longest by captures of its earlier run. A
+capture refused in the first second is put off like any other msg1, so for up
+to 30 seconds it can still replace a peering not heard from, and count toward
+the refusal after silent sessions.
+
+The same holds where the node still holds the peer, and answers a msg1 from a
+new address, or at a new startup epoch, into a pending leg beside the peering.
+Answering a second one abandons the first leg, whose answer the peer may have
+read. So a msg1 that arrives beside a leg under one second old is refused, and
+one that first arrives beside a leg under 2.5 seconds old is put off until 2.5
+seconds after its own first refusal. The wait does not run from the leg's age,
+which a party that keeps arming legs from captures could renew. It costs a
+peer whose first address carries nothing back about one second of its
+reconnect, and one whose msg1 lands just behind a replayed one two seconds. It
+can cost a whole dial where a peer restarts within about 15 seconds of its last
+frame and its first address carries nothing back. Every msg1 is then refused
+until the dialer's last resend, about 15 seconds in, and a second address whose
+last resend arrives 1 to 2.5 seconds behind the first's is put off with no
+later one to come. In simulation such a peer was back after 35 to 39 seconds
+in place of about 20.
+
+An answered rekey and an answered redial of one peer hold each other back in
+the same way, since the first frame under either ends the other. They meet
+when a node that dropped the peer dials two of its addresses while the peer
+still holds it: the msg1 at the address the link is on is read as a rekey, or
+on a link too young to rekey as a replacement, and the other as a redial. The
+node answers the one that arrives first and puts the other off until 2.5
+seconds after it first refused that one, even where the first answer is older
+than that by then, since the frame that proves it may still be on its way. Once
+the peer moves to the first answer, the other msg1's resends are copies. The
+second dial is then answered only if the first answer was lost, at its resend
+about three seconds in.
+
+This has two limits of its own. If the node's link-dead timeout removes the
+peering while a msg1 waits, or after a msg1 that waited has been answered as a
+rekey and before the peer's first frame under that answer, the peer loses the
+dial where the first answer was lost too. A msg1 that still waits stays in the
+memory the next link takes, and its resends are copies there; the session of a
+rekey already answered ends with the peering, and the peer, which may have moved
+to it, dials again only after its own link-dead timeout. A redial already
+answered is not lost this way, since its leg outlives the peering. And if two
+answers in a row to the first msg1 are lost on an address that otherwise works,
+both msg1s are answered at their resends about three seconds in. The peer can
+then be on one session and the node on the other until the link-dead timeout and
+a redial.
+
+The two waits beside a pending leg or an answered rekey do not check the
+address a msg1 came from, as the wait beside a new peering does. A party that
+sees the peer's live msg1 and sends a copy from its own address as the wait
+ends takes the one answer, and the peer loses that dial. Old captures alone do
+not allow this.
 
 ### Auto-Reconnect
 
@@ -502,7 +598,12 @@ header says, and refuses a later copy of any of them. The node keeps a
 closed link's memory under the peer's identity and startup epoch, for up to
 twice as many links as `node.limits.max_peers`, and hands it to the next
 link with that peer at that epoch. A peer that resends a msg1 this node
-refused is refused again; its next attempt, with a fresh msg1, is answered.
+refused is refused again, except one refused only because it met a peering
+less than a second old that had not been heard from (see
+[Reconnection](#reconnection)); its next attempt, with a fresh msg1, is
+answered, unless the node still holds a rekey it answered that the peer has not
+moved to. While it holds one it refuses that attempt too, until the peer moves
+to it or the hold described below ends.
 
 ### Mechanism
 
@@ -534,16 +635,39 @@ responder follows on the first frame that authenticates against its new
 session, which the frame's receiver index names, and sends one heartbeat
 back under it. A responder drops a pending session the initiator never
 adopts after a hold (the drain ceiling, 120 s at stock settings), so the
-next rekey can proceed. A fresh rekey msg1 from the peer that arrives
-while such a pending is held does not wait for the hold: it is answered,
-and its pending replaces the old one, whose msg1 is recorded so that a
-copy of it is refused. So a pending armed by a msg1 the peer never meant
-as a rekey, such as its dial sent on this node's aged link, never holds
-up the peer's next rekey. A copy of a msg1 already seen is still refused
-while a pending is held, and so is every msg1 while this node's own
-completed rekey waits to cut over. A new pair of session indices is
-allocated as part of the new session, replacing the old indices on
-subsequent frames (see [Index Properties](#index-properties)).
+next rekey can proceed. While it holds a pending session, the one it
+answered or its own completed rekey waiting to cut over, the node refuses
+and remembers every rekey msg1 except a resend of the one that armed the
+pending, which draws the same msg2 again, and it starts no rekey of its
+own. A redial that arrives in the pending's first 2.5 seconds is put off too
+(see [Reconnection](#reconnection)). It keeps the pending even when a fresh
+msg1 arrives because it cannot tell whether the peer has read the msg2 already
+sent: an initiator that has read it moves to that session, and a responder that
+had dropped it could read nothing the initiator then sends. The cost falls on a
+pending armed by a msg1 the peer never meant as a rekey, such as its dial sent
+on this node's aged link: neither end rekeys that link until the hold ends, and
+the old session carries its traffic meanwhile, while both ends hold it. A peer
+that has dropped its side and dials again on the link can be refused until this
+node's link-dead timeout, as in 0.5.4, and traffic is lost meanwhile. This
+second cost falls mostly on nodes with multipath on, the default: a msg1 from
+any address of the link then counts as being on the link, so the dial to the
+link's second address is refused too, where with multipath off it is a redial
+and is answered. In simulation, with an aged link dialled again and its first
+address one-way, 425 of 1,000 reconnects took over 20 s with multipath on and 5
+with it off; in 0.5.4, 500 did.
+
+A replayed msg1 can bring either cost on, where the node has no record of
+it. Delivered just ahead of such a dial, one made the peer's reconnect take
+40 s on average and 44 s at the longest found in simulation. Delivered on an
+aged link, one can arm a pending that refuses the peer's own rekeys for up to
+120 s, and several in turn can hold them back for longer: the longest gap
+between rekeys found in simulation was about 11 minutes with 5 captures, and
+with 30 captures, one run had no rekey in an hour. The link keeps carrying
+traffic throughout.
+
+A new pair of session indices is allocated as part of the new session,
+replacing the old indices on subsequent frames (see
+[Index Properties](#index-properties)).
 
 Cutover is also visible in-band in the **K-bit** of the FMP flags byte,
 which each session fixes when it is created. The initiator's new session
