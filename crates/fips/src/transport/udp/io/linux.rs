@@ -5,7 +5,7 @@
 //! `recvmmsg(2)` batching — plus the Linux half of the per-peer
 //! connected-fd syscall sequence.
 
-use super::unix::{BATCH_SIZE, sockaddr_to_socket_addr};
+use super::unix::{BATCH_SIZE, CmsgBuf, sockaddr_to_socket_addr};
 use crate::transport::sockbuf::{self, Buffer};
 use std::io;
 use std::net::SocketAddr;
@@ -88,7 +88,7 @@ pub(super) fn recv_batch(
     // monotonic u32 drop counter; sampling once per batch gives
     // the 1Hz congestion detector ample fresh values under load
     // (one batch = up to 32 datagrams).
-    let mut cmsg_buf = [0u8; CMSG_BUF_SIZE];
+    let mut cmsg_buf = CmsgBuf::new();
 
     // Stack-allocated parallel arrays; lifetime tied to this call.
     let mut iovs: [libc::iovec; BATCH_SIZE] = unsafe { std::mem::zeroed() };
@@ -107,8 +107,8 @@ pub(super) fn recv_batch(
     }
     // Only msgs[0] carries a cmsg buffer — sampling the OVFL counter
     // there is enough since it is socket-wide and monotonic.
-    msgs[0].msg_hdr.msg_control = cmsg_buf.as_mut_ptr() as *mut libc::c_void;
-    msgs[0].msg_hdr.msg_controllen = cmsg_buf.len() as _;
+    msgs[0].msg_hdr.msg_control = cmsg_buf.as_mut_ptr();
+    msgs[0].msg_hdr.msg_controllen = CMSG_BUF_SIZE as _;
 
     let r = unsafe {
         libc::recvmmsg(
