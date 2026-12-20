@@ -112,8 +112,9 @@ algebraic structure.
 - **Public but hidden.** `secp`, `sha256` and `ErasingKeypair` are
   `pub` and `#[doc(hidden)]`, because they are not part of the crate's
   interface. The fips-mesh crate brings in `ErasingKeypair` as `pub(crate)`
-  and calls `secp` in its production code; fips-stm32 names both `secp`
-  and `sha256`. Being hidden, they are outside the crate's semver promise.
+  and calls `secp` in its production code; a downstream crate names both
+  `secp` and `sha256`. Being hidden, they are outside the crate's semver
+  promise.
 - **`hex_encode` stays private.** It formats `NodeAddr` for display and
   is not re-exported.
 - **`IdentityError`.** The `From` impls for the `secp256k1`, `bech32`

@@ -5,7 +5,7 @@ the profile that makes it rotate an FMP link's keys over Noise IK, exactly
 as deployed nodes do on the wire. Hidden from the docs and outside the
 crate's semver promise. fips-mesh reaches it through the alias `FmpProfile`
 and through `ik`'s `Arrived`, `LinkKeys`, `read_msg1` and `setup_record`;
-fips-stm32 also names `FmpIk`. Each active peer holds its
+a downstream crate also names `FmpIk`. Each active peer holds its
 link's sessions in a machine on this profile, built at promotion from the
 link setup's session and index lease, and that machine decides the link's
 rekeys: the node reads a held peer's same-epoch msg1 with `read_msg1` and

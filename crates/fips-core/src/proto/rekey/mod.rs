@@ -27,8 +27,8 @@
 //!
 //! The module is hidden from the crate's documentation and outside the
 //! crate's semver promise: fips-mesh drives it for every link and session,
-//! and fips-stm32 drives it too, but it is not a designed interface for
-//! embedders. The transition tables it implements are in this directory's
+//! and a downstream crate drives it too, but it is not a designed interface
+//! for embedders. The transition tables it implements are in this directory's
 //! README.
 
 #![deny(clippy::wildcard_enum_match_arm)]
