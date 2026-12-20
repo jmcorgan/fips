@@ -2340,6 +2340,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A beacon heard just before an Ethernet interface went away no longer makes the
   node dial that neighbor on the interface it has just lost.
 
+- The buffers for socket control messages in the UDP receive, UDP segmentation
+  offload and DNS responder paths are aligned for the header they hold. They
+  were byte arrays, so a build with debug assertions could panic with
+  "misaligned pointer dereference".
+  ([#227](https://github.com/jmcorgan/fips/pull/227),
+  [@Levi0804](https://github.com/Levi0804))
+
 #### TUN
 
 - The queue of packets toward the host is bounded, so an embedder that stops

@@ -359,5 +359,6 @@ Thanks to everyone who contributed code, packaging work, bug reports, or reviews
 - [@jurraca](https://github.com/jurraca): the NixOS module brought level with the other Linux packages, with state in `/etc/fips`, declarative settings and identity, the systemd-resolved drop-in, the `fips0` firewall baseline, the CLI on `PATH` and a NixOS VM test ([#226](https://github.com/jmcorgan/fips/pull/226), landed as `f24024af` to `63ff6b19`).
 - [@mmalmi](https://github.com/mmalmi) (Martti Malmi): allocation-free transport address clones ([#173](https://github.com/jmcorgan/fips/pull/173), landed as `83cb0b49`) and reusing the identity context for tree declaration verification ([#196](https://github.com/jmcorgan/fips/pull/196), `f46f73d5`).
 - [@btcforplebs](https://github.com/btcforplebs) (Logen): reported that a peer with `auto_reconnect: false` was redialed forever ([#212](https://github.com/jmcorgan/fips/issues/212); also in v0.5.4), and gated two Linux-only test imports so clippy passes on macOS ([#223](https://github.com/jmcorgan/fips/pull/223), landed as `6e44e88b`).
+- [@Levi0804](https://github.com/Levi0804): aligned the UDP receive path's control message buffers ([#227](https://github.com/jmcorgan/fips/pull/227), landed as `fb6ce6a0`).
 
 <!-- markdownlint-disable-file MD013 -->
