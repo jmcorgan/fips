@@ -175,6 +175,11 @@ sudo install -m 0600 -o root -g root /var/lib/fips/fips.yaml /etc/fips/fips.yaml
 sudo systemctl start fips
 ```
 
+If the node runs the gateway (`services.fips.gateway.enable`), also run
+`sudo systemctl start fips-gateway`: stopping `fips`, or a refused start
+of it, leaves the gateway stopped, and starting `fips` does not start it
+again.
+
 (`fips.pub` is there for any node that has started; `fips.key` is
 there if the node ran with `persistent: true`, or ran ephemeral on a
 release before v0.5.2.) `install`

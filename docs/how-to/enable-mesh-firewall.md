@@ -71,8 +71,12 @@ listening panel shows the "all listeners exposed" banner.
 
 Because `/etc/fips/fips.nft` is a configuration file, an upgrade that
 changes it while you have edited it asks whether to keep your version
-(dpkg) or installs the new one beside yours (`.pacnew` on Arch). The
-systemd tarball's `install.sh` never replaces an existing file and
+(dpkg, which then writes the new one as `fips.nft.dpkg-dist`) or
+installs the new one beside yours (`.pacnew` on Arch). A dpkg upgrade
+run without a terminal cannot ask, and stops with the node down unless
+you [give the answer as an
+option](upgrade-a-node-to-v0.6.md#debian-and-ubuntu-an-edited-fipsnft).
+The systemd tarball's `install.sh` never replaces an existing file and
 writes the new one as `/etc/fips/fips.nft.template`. Keep your file and
 carry over any change you want from the new one.
 

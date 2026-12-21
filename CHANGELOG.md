@@ -1332,7 +1332,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fips.yaml`, and no longer tell the operator to restart the daemon after
   creating an interface: the daemon binds it on its own. `phy0-sta0` (`wwan`)
   is marked `optional: true` for the same reason: it only exists while a radio
-  is in station mode. **Upgrade note: an existing `/etc/fips/fips.yaml` is
+  is in station mode. **Upgrade note: an edited `/etc/fips/fips.yaml` is
   preserved and does not gain the new key.** It is a package conffile, so on a
   router where `fips-mesh-setup` or `fips-ap-setup` had already uncommented a
   block, that block stays as it was, with no `optional` key, and `optional`
@@ -1502,8 +1502,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Upgrade note: move the key into the key file before upgrading.** Put
   the nsec alone on one line in `fips.key` beside the config, mode 0600,
   set `node.identity.persistent: true`, and delete the `nsec:` line. On
-  Linux, for example, run `(umask 077; cat > /etc/fips/fips.key)`, paste
-  the nsec, press Enter and then Ctrl-D, and edit `/etc/fips/fips.yaml`.
+  Linux, for example, in a root shell run
+  `(umask 077; cat > /etc/fips/fips.key)`, paste the nsec, press Enter and
+  then Ctrl-D, and edit `/etc/fips/fips.yaml`.
   The shipped default configs and the documentation drop the inline key.
   **Source-breaking for consumers of the library crate**:
   `IdentityConfig::nsec`, `Config::has_identity` and
@@ -2822,7 +2823,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   root in the same test. An upgrade leaves alone the directories that only
   an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
   (v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) stayed
-  owned by uid 1001 after an upgrade from v0.5.1. Everything on a router
+  owned by uid 1001 after an upgrade from v0.5.1. An edited
+  `/etc/fips/fips.yaml`, which opkg keeps, stayed so too. Everything on a router
   from which an earlier `.ipk` was removed, and not reinstalled, keeps
   that owner too. `find / -xdev -user 1001` lists what is left, and
   `chown root:root` corrects each. The `.apk` was not affected.

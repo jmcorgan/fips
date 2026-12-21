@@ -304,7 +304,9 @@ sudo systemctl start fips fips-dns
   no other node knows your daemon's npub yet — see "What's not
   yet configured" below.
 - `.fips` hostname resolution is plumbed into the host
-  resolver.
+  resolver. A stock RHEL 9 or a rebuild of it runs no resolver
+  the package can configure, so set one up first; see
+  [`.fips` DNS integration](reference/packages.md#fips-dns-integration).
 
 **What's not yet configured** — these are what guide your next
 steps:

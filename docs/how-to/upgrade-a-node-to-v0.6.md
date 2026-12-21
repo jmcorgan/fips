@@ -31,8 +31,19 @@ is still accepted.
 Move the key before you upgrade. Put the nsec alone on one line in
 `fips.key` beside the config, with mode 0600, set
 `node.identity.persistent: true`, and delete the `nsec:` line. On Linux,
-for example, run `(umask 077; cat > /etc/fips/fips.key)`, paste the
-nsec, press Enter and then Ctrl-D, and edit `/etc/fips/fips.yaml`.
+for example, open a root shell with `sudo -i`, run
+`(umask 077; cat > /etc/fips/fips.key)`, paste the nsec, press Enter and
+then Ctrl-D, and edit `/etc/fips/fips.yaml`. The command needs the root
+shell, because an ordinary user cannot write the file.
+
+If a Debian or Ubuntu upgrade has already failed on this, or on any other
+setting the node refuses, apt's output says to fix the cause but does not
+name it. The reason is in `sudo journalctl -u fips`. The package is left
+half-configured, so after the fix finish the upgrade:
+
+```sh
+sudo dpkg --configure -a
+```
 
 ### A key file beside an ephemeral configuration
 
@@ -294,18 +305,44 @@ that writes to a socket itself.
 ## The mesh firewall: merging a kept `fips.nft`
 
 The packaged `fips.nft` gained a `forward` chain that polices
-`fips-gateway` port forwards, which the `inbound` chain never sees.
-The `.deb` and Arch packages keep a `fips.nft` you edited, and the
-tarball installer keeps any existing `fips.nft`, edited or not. A host
-that kept one gets the chain only after merging in the packaged file:
-`.deb` asks whether to keep yours, the Arch package writes the new one
-as `fips.nft.pacnew`, and the tarball installer as
-`fips.nft.template`. A node moved from the tarball to the RPM keeps the
-tarball's `fips.nft`, and the RPM writes its own beside it as
-`fips.nft.rpmnew`. A file kept from v0.5.2 or earlier also lacks the
-`fips_if` define, which must equal `tun.name`. Merge, then reload with
-`nft -f /etc/fips/fips.nft`. See
+`fips-gateway` port forwards, which the `inbound` chain never sees. The
+`.deb` and Arch packages keep a `fips.nft` you edited, and the tarball
+installer keeps any existing `fips.nft`, edited or not. A host that kept
+one gets the chain only after merging in the packaged file: the `.deb`
+asks whether to keep yours and then writes the new one as
+`fips.nft.dpkg-dist`, the Arch package writes it as `fips.nft.pacnew`,
+and the tarball installer as `fips.nft.template`. A node moved from the
+tarball to the RPM keeps the tarball's `fips.nft`, and the RPM writes
+its own beside it as `fips.nft.rpmnew`. A file kept from v0.5.2 or
+earlier also lacks the `fips_if` define, which must equal `tun.name`.
+Merge, then reload with `nft -f /etc/fips/fips.nft`. See
 [enable-mesh-firewall.md](enable-mesh-firewall.md).
+
+### Debian and Ubuntu: an edited `fips.nft`
+
+dpkg asks about an edited `/etc/fips/fips.nft` during the upgrade. The
+default, N, keeps yours. Y installs the new file, and the upgrade loads
+it at once if `fips-firewall` is running. The new file names `fips0`, so
+on a host that renamed the TUN the firewall then stops filtering the
+mesh interface: set `define fips_if` to your `tun.name` in it and run
+`sudo systemctl reload fips-firewall`.
+
+An upgrade run without a terminal, such as from a script or a
+configuration management tool, cannot ask. It stops at the question with
+`fips`, `fips-dns` and `fips-gateway` stopped and the package not
+configured. Give the answer on the command line, with `--force-confold`
+to keep your file or `--force-confnew` to take the new one:
+
+```sh
+sudo apt install -y -o Dpkg::Options::=--force-confold ./fips_0.6.0_<arch>.deb
+```
+
+`dpkg -i` takes the same two options directly. To recover an upgrade that
+has already stopped at the question:
+
+```sh
+sudo dpkg --configure -a --force-confold
+```
 
 ## Where the node reads its configuration
 
@@ -337,25 +374,53 @@ followed by the user's config directory, `~\.fips.yaml` and
 `.\fips.yaml`, and the peer lists are read only from
 `C:\ProgramData\fips`. A node that ran from files there now starts on
 another config, possibly as another identity, and no longer applies
-those peer lists; it logs a warning at start naming each file left
-there. Move the files the node needs into `C:\ProgramData\fips` before
-you upgrade, then run `install-service.ps1` again.
+those peer lists. If its only config was there, it may not start at all:
+with no config file it has no transport, and the start fails with
+`no operational transports`. It logs a warning at start naming each file
+left there. Move the files the node needs into `C:\ProgramData\fips`
+before you upgrade, then upgrade with the commands in
+[Upgrading on Windows](../reference/packages.md#upgrading-on-windows),
+which run `install-service.ps1` and also handle a v0.5.4 service that
+does not exit when it is stopped.
 
 ## OpenWrt routers
+
+### Restart FIPS after upgrading a gateway router
+
+On OpenWrt 25.12, a router that runs `fips-gateway` can come up from the
+upgrade without FIPS on its LAN Ethernet port. The gateway's first start
+removes the old LAN prefix and reloads the network, which recreates
+`br-lan`. If `br-lan` goes away at the moment the new daemon is binding
+it, the `lan` transport fails to start and is not tried again. Peers
+reached over raw Ethernet on the LAN are affected; peers over UDP and TCP
+are not. It happened in 10 of 32 measured upgrades from v0.5.4 on 25.12,
+and in none of 22 on 24.10. A fix is planned for the next maintenance
+release.
+
+After the upgrade, wait until the LAN is back, then restart the daemon
+and check that the transport list includes `lan`, or the name your config
+gives the transport on `br-lan`:
+
+```sh
+/etc/init.d/fips restart
+fipsctl show transports
+```
 
 ### Kept transport blocks need `optional: true`
 
 The package now ships the `mesh0`, `mesh1`, `ap0` and `ap1` Ethernet
 transports enabled with `optional: true`, and `fips-mesh-setup` and
 `fips-ap-setup` no longer edit the transport blocks in `fips.yaml`. An
-upgrade keeps your `/etc/fips/fips.yaml`, so it does not gain the new
-key. The `wwan` block (`phy0-sta0`), which every v0.5.x package shipped
+upgrade replaces an `/etc/fips/fips.yaml` that is still as the old
+package installed it, which gives it the new key, and keeps one that you
+or a v0.5.x setup script changed, which then lacks it. In a kept file,
+the `wwan` block (`phy0-sta0`), which every v0.5.x package shipped
 enabled, and each block a v0.5.x setup script uncommented have no
 `optional` key and are therefore required: while such an interface is
-absent the node reports itself `Degraded`, and after ten seconds it
-logs an error once. `phy0-sta0` exists only while a radio is in station
-mode. Add `optional: true` to `wwan` and to each such block, as in the
-shipped file, and restart with `/etc/init.d/fips restart`.
+absent the node reports itself `Degraded`, and after ten seconds it logs
+an error once. `phy0-sta0` exists only while a radio is in station mode.
+Add `optional: true` to `wwan` and to each such block, as in the shipped
+file, and restart with `/etc/init.d/fips restart`.
 
 On a kept config whose blocks are still commented out, the setup
 scripts now say that the entry is missing instead of adding it. Copy
@@ -401,16 +466,17 @@ The package README's gateway section has the details:
 
 Earlier `.ipk` packages recorded their files as owned by the account
 that built them, uid 1001 for the released packages, and opkg applied
-that owner to every file and directory in the package, including
-`/etc`, `/etc/init.d`, `/usr`, `/usr/bin` and `/lib`. No account on a
-stock OpenWrt install has uid 1001, but one later given it could take
-root. Installing or upgrading to v0.6.0 sets back to root every one of
-them that v0.6.0 also installs. It leaves alone the directories that
-only an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
-(v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) keep
-uid 1001. Everything on a router from which the package was removed,
-and not reinstalled, keeps it too. After installing v0.6.0, list what
-is left with:
+that owner to every file and directory in the package, including `/etc`,
+`/etc/init.d`, `/usr`, `/usr/bin` and `/lib`. No account on a stock
+OpenWrt install has uid 1001, but one later given it could take root.
+Installing or upgrading to v0.6.0 sets back to root every one of them
+that v0.6.0 also installs, except an `/etc/fips/fips.yaml` you edited:
+opkg keeps that file, and it stays owned by uid 1001. The installation
+also leaves alone the directories that only an older package carried:
+`/etc/hotplug.d` and `/etc/hotplug.d/net` (v0.5.2 and earlier) and
+`/etc/dnsmasq.d` (v0.5.1 and earlier) keep uid 1001. Everything on a
+router from which the package was removed, and not reinstalled, keeps it
+too. After installing v0.6.0, list what is left with:
 
 ```sh
 find / -xdev -user 1001
@@ -438,6 +504,11 @@ sudo install -m 0600 -o root -g root /var/lib/fips/fips.yaml /etc/fips/fips.yaml
   sudo install -m 0644 -o root -g root /var/lib/fips/fips.pub /etc/fips/fips.pub
 sudo systemctl start fips
 ```
+
+If the node runs the gateway (`services.fips.gateway.enable`), also run
+`sudo systemctl start fips-gateway`: stopping `fips`, or a refused start
+of it, leaves the gateway stopped, and starting `fips` does not start it
+again.
 
 `install` sets the owner and mode as it copies. Earlier revisions wrote
 `fips.yaml` as `0664 root:fips`, writable by the `fips` group, and a copy

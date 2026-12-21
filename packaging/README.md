@@ -221,10 +221,13 @@ open it in the fips table. That is what `/etc/fips/fips.d/` is for.
 
 Note also that a default RHEL, CentOS Stream or AlmaLinux install has no
 resolver backend `fips-dns-setup` can use: systemd is older than the
-`dns-delegate` drop-in, systemd-resolved is installed but not enabled, and
-dnsmasq is not installed. The script falls through to its last branch and
-prints manual instructions, so `.fips` names do not resolve until a backend is
-in place. Fedora, which enables systemd-resolved, is configured automatically.
+`dns-delegate` drop-in, and neither systemd-resolved nor dnsmasq is running.
+systemd-resolved is a separate package there; the AlmaLinux 9 images checked do
+not have it installed. The script falls through to its last branch and prints
+manual instructions, so `.fips` names do not resolve until a backend is in
+place; [the packages
+reference](../docs/reference/packages.md#fips-dns-integration) gives the
+commands. Fedora, which enables systemd-resolved, is configured automatically.
 
 Three things differ from the Debian package, because the package managers do:
 

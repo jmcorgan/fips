@@ -179,7 +179,10 @@ sudo systemctl start fips fips-dns
 ```
 
 The package is `fips-mesh` because Fedora's `fips` is an unrelated FITS image
-viewer that owns `/usr/bin/fips`; the two conflict and dnf will say so.
+viewer that owns `/usr/bin/fips`; the two conflict and dnf will say so. On
+RHEL 9 and its rebuilds, `.fips` names resolve only once systemd-resolved or
+dnsmasq is set up; see
+[the packages reference](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/reference/packages.md#fips-dns-integration).
 
 It carries the same binaries as the `.deb` (built in the same pinned container,
 checked against the same glibc floor) and leaves the same post-install state.
