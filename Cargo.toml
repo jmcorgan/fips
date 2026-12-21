@@ -8,7 +8,7 @@
 # version key here, and the Windows scripts take the first such line anywhere
 # in the file, so nothing above it may hold one, comments included.
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1-dev"
 edition = "2024"
 license = "MIT"
 authors = ["Johnathan Corgan <johnathan@corganlabs.com>"]
@@ -38,7 +38,7 @@ default-members = ["crates/*"]
 # the workspace's and changes with it; cargo refuses to resolve the workspace
 # when the two differ. Each trunk carries its own dev version here, as it
 # does in [workspace.package].
-fips-core = { path = "crates/fips-core", version = "=0.6.0" }
+fips-core = { path = "crates/fips-core", version = "=0.6.1-dev" }
 secp256k1 = { version = "0.30", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 hmac = { version = "0.13", default-features = false }

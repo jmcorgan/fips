@@ -92,8 +92,7 @@ call are in `../scripts/`.
   uploads `fips-core` first). A crate whose version is already on crates.io
   is left out, so a re-run after a partial upload finishes the job. A run
   started by hand never publishes. `next` is not checked: it carries its own
-  dev version and is never released from. `maint` keeps its own single-crate
-  copy of the workflow and the script until it carries `fips-core`.
+  dev version and is never released from.
 - `aur-publish.yml` (AUR Publish): builds and lints the `fips` AUR package
   with makepkg and namcap in an Arch container on every trigger, from the
   checked-out tree. On a release tag without a `-`, or by hand, a second job

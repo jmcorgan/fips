@@ -380,8 +380,8 @@ testing/            Docker-based integration test harnesses + chaos
 
 ## Status & roadmap
 
-FIPS is at **v0.6.0** on the `master` branch, the first feature release
-since v0.5.0. Its theme is that a connection between two nodes now
+The current release is **v0.6.0**, the first feature release since
+v0.5.0. Its theme is that a connection between two nodes now
 outlives the network underneath it. A link to a peer can hold several
 paths at once, over different transports and interfaces, and move
 between them inside one encrypted session; transports follow named

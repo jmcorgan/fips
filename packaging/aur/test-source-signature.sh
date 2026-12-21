@@ -217,8 +217,8 @@ fi
 defcase
 check "local: a missing version is bad usage" nonzero "usage" bash "$SCRIPT" local || true
 
-# A v0.5.x version, as the AUR build job runs it for a v0.5.x tag or
-# a maint push: patch-pkgbuild.sh drops the signature, so the PKGBUILD lists
+# A v0.5.x version, as the AUR build job runs it for a v0.5.x tag:
+# patch-pkgbuild.sh drops the signature, so the PKGBUILD lists
 # three sources with three sums and no validpgpkeys, and needs no key.
 for v in 0.5.4 0.5.4rc1; do
     defcase

@@ -4,7 +4,7 @@ PKG_NAME:=fips
 # The release this branch builds toward: the version in Cargo.toml without its
 # -dev suffix. Update it with that version. It labels the package correctly
 # only once PKG_SOURCE_VERSION below is pinned to a commit on this branch.
-PKG_VERSION:=0.6.0
+PKG_VERSION:=0.6.1
 PKG_RELEASE:=1
 
 # Development default: build the tip of master with the download hash check
