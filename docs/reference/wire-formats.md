@@ -579,7 +579,7 @@ dropped without an answer.
 
 | Bit | Mask | Name | Meaning |
 | --- | ---- | ---- | ------- |
-| 0 | 0x01 | ACTIVE | The sender sends data on this path |
+| 0 | 0x01 | ACTIVE | The sender has selected this path, whether or not it is carrying data |
 | 1 | 0x02 | EXT | An extension block follows the fixed part |
 | 2-7 | — | Reserved | Sent as zero, ignored on receipt |
 

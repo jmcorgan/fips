@@ -145,7 +145,10 @@ sudo systemctl start fips fips-dns
 ```
 
 The package is `fips-mesh` because Fedora's `fips` is an unrelated FITS image
-viewer that owns `/usr/bin/fips`; the two conflict and dnf will say so.
+viewer that owns `/usr/bin/fips`; the two conflict and dnf will say so. On
+RHEL 9 and its rebuilds, `.fips` names resolve only once systemd-resolved or
+dnsmasq is set up; see
+[the packages reference](docs/reference/packages.md#fips-dns-integration).
 
 It carries the same binaries as the `.deb` (built in the same pinned
 container, checked against the same glibc floor) and leaves the same
@@ -256,7 +259,7 @@ host-app guide. Transport and feature availability varies by platform.
   then [fips-architecture.md](docs/design/fips-architecture.md) for
   the protocol stack.
 - **[Release notes](docs/releases/)** — per-version notes, including
-  [v0.5.4](docs/releases/release-notes-v0.5.4.md).
+  [v0.6.0](docs/releases/release-notes-v0.6.0.md).
 
 If you want to contribute, see [CONTRIBUTING.md](CONTRIBUTING.md)
 and [testing/README.md](testing/README.md).
@@ -265,15 +268,15 @@ and [testing/README.md](testing/README.md).
 
 - **[examples/sidecar-nostr-relay/](examples/sidecar-nostr-relay/)** —
   Run a [strfry](https://github.com/hoytech/strfry) Nostr relay
-  reachable exclusively over the FIPS mesh. The relay container
-  shares the FIPS sidecar's network namespace and is isolated from
-  the host network.
+  served over the FIPS mesh. The relay container shares the FIPS
+  sidecar's network namespace, where iptables limits its IPv4
+  traffic.
 - **[examples/sidecar-nostr-mixnet-relay/](examples/sidecar-nostr-mixnet-relay/)** —
   Single-container demo of FIPS peering through a **mixnet**
   (implemented with [Nym](https://nym.com/)): the FIPS daemon, the mixnet
-  proxy, and a strfry Nostr relay all in one isolated container, with
-  the direct route to the peer firewalled off so traffic provably
-  crosses the mixnet.
+  proxy, and a strfry Nostr relay all in one isolated container. In nym
+  mode a firewall rule drops a direct connection to the peer, except to
+  a peer on port 443, the shipped default.
 - **[examples/k8s-sidecar/](examples/k8s-sidecar/)** — Run FIPS as
   a Kubernetes Pod sidecar. The sidecar creates `fips0` in the
   Pod's shared network namespace so every other container in the
@@ -316,18 +319,18 @@ testing/            Docker-based integration test harnesses + chaos
 ## Status & roadmap
 
 FIPS is at **v1.0.0-dev** on the `next` branch.
-[v0.5.4](https://github.com/jmcorgan/fips/releases/tag/v0.5.4), released
-2026-12-16, is the current release and the last of the 0.5.x series, from
-the `maint` line, and
-[v0.5.0](https://github.com/jmcorgan/fips/releases/tag/v0.5.0) was the last
-feature release from `master`; this development line carries
+[v0.6.0](https://github.com/jmcorgan/fips/releases/tag/v0.6.0), released
+2026-12-22, is the current release and the latest feature release from
+`master`, and
+[v0.5.4](https://github.com/jmcorgan/fips/releases/tag/v0.5.4) was the last
+of the 0.5.x series, from the `maint` line; this development line carries
 wire-format-breaking work for v1.0.0 — unified Noise XX handshake
 at both layers, FMP node profiles, slimmer MMP reports, and an
 extensible bloom-filter encoding — that will not interoperate with
-v0.2.x, v0.3.x, v0.4.x, or v0.5.x peers. The core protocol works end-to-end
-over UDP, TCP, Ethernet, Tor, Nym, and Bluetooth on a global, public test
-mesh of thousands of nodes. See the CHANGELOG `## Breaking` section for the
-full list of v1.0.0 wire-format changes in flight.
+v0.2.x, v0.3.x, v0.4.x, v0.5.x, or v0.6.x peers. The core protocol works
+end-to-end over UDP, TCP, Ethernet, Tor, Nym, and Bluetooth on a global,
+public test mesh of thousands of nodes. See the CHANGELOG `## Breaking`
+section for the full list of v1.0.0 wire-format changes in flight.
 
 ### What works today
 

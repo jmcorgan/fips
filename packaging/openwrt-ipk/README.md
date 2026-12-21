@@ -601,9 +601,11 @@ apk add --allow-untrusted /tmp/fips_<new-version>_<arch>.apk
 On a router with no internet access, add `--no-network --repositories-file
 /dev/null` so apk does not try the package feeds.
 
-The `.apk` package's upgrade scripts stop `fips` and `fips-gateway`, then
-enable and start `fips`, and start `fips-gateway` only if it was enabled; see
-[`../openwrt-apk/README.md`](../openwrt-apk/README.md).
+The `.apk` package's upgrade scripts stop `fips` and `fips-gateway`, then enable
+and start `fips`, and start `fips-gateway` only if it was enabled; see
+[`../openwrt-apk/README.md`](../openwrt-apk/README.md). On a router that runs
+the gateway, an upgrade from 0.5.x needs [one restart of `fips`
+afterwards](#upgrading-a-gateway-router-from-05x-restart-fips-on-2512).
 
 On OpenWrt 24.10 and earlier, install the new `.ipk` with a plain
 `opkg install`:
@@ -660,10 +662,11 @@ install, so `fips-gateway` ends up disabled. To turn it back on:
 /etc/init.d/fips-gateway start
 ```
 
-The config in `/etc/fips/fips.yaml` and the identity key `/etc/fips/fips.key`
-(when persistent identity is on) are preserved by `opkg` (the yaml is installed
-as a conffile; the key is not a package file). Both survive `sysupgrade` via
-`/lib/upgrade/keep.d/fips`.
+A changed config in `/etc/fips/fips.yaml` and the identity key
+`/etc/fips/fips.key` (when persistent identity is on) are preserved by `opkg`
+(the yaml is installed as a conffile, and one that neither you nor a setup
+script changed is replaced by the new package's; the key is not a package
+file). Both survive `sysupgrade` via `/lib/upgrade/keep.d/fips`.
 
 ### Release candidates and development builds
 
@@ -693,11 +696,15 @@ so a release can be on GitHub without a copy on Blossom or an event.
 
 The package now ships the `mesh0`, `mesh1`, `ap0` and `ap1` transports enabled
 with `optional: true`, and `fips-mesh-setup` and `fips-ap-setup` no longer edit
-the transport blocks in `fips.yaml`. The upgrade keeps your
-`/etc/fips/fips.yaml`, so it does not gain the key. A block that one of those
-scripts uncommented in an older package has no `optional` key and is therefore
-required: while its interface is absent the node reports itself `Degraded`, and
-after ten seconds it logs an error once. Add `optional: true` to each such
+the transport blocks in `fips.yaml`. The upgrade replaces an
+`/etc/fips/fips.yaml` that is still as the old package installed it, which
+gives it the key, and keeps one that you or a 0.5.x setup script changed, which
+then lacks it. In a kept file, the `wwan` block (`phy0-sta0`), which every
+0.5.x package shipped enabled, and a block that one of those scripts
+uncommented in an older package have no `optional` key and are therefore
+required: while such an interface is absent the node reports itself `Degraded`,
+and after ten seconds it logs an error once. `phy0-sta0` exists only while a
+radio is in station mode. Add `optional: true` to `wwan` and to each such
 block, as in the shipped file, and run `/etc/init.d/fips restart`. On a kept
 config whose blocks are still commented out, the setup scripts say that the
 entry is missing instead of adding it; copy the block from the shipped file,
@@ -715,6 +722,23 @@ it fails at once rather than hangs.
 the `uci delete` commands that remove them sooner. The other configuration and
 behaviour changes to check before upgrading a router to v0.6 are in
 [`docs/how-to/upgrade-a-node-to-v0.6.md`](../../docs/how-to/upgrade-a-node-to-v0.6.md).
+
+### Upgrading a gateway router from 0.5.x: restart FIPS on 25.12
+
+On OpenWrt 25.12, removing the old LAN prefix reloads the network and recreates
+`br-lan` while the new daemon is starting. If `br-lan` goes away at the moment
+the daemon is binding it, the `lan` Ethernet transport fails to start and is not
+tried again, so the router has no FIPS on its LAN Ethernet port. Peers over UDP
+and TCP are not affected. This happened in 10 of 32 measured upgrades from
+v0.5.4 on 25.12, and in none of 22 on 24.10. After the upgrade, once the LAN is
+back, restart the daemon and check that the transport list includes `lan`:
+
+```bash
+/etc/init.d/fips restart
+fipsctl show transports
+```
+
+A fix is planned for the next maintenance release.
 
 ### Upgrading from 0.5.2 or earlier: the firewall
 

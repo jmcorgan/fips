@@ -1,9 +1,9 @@
 # FIPS Nostr Relay Sidecar
 
-Runs a [strfry](https://github.com/hoytech/strfry) Nostr relay reachable
-exclusively over the FIPS mesh. The relay container shares the FIPS
-sidecar's network namespace and is isolated from the host network by
-iptables — it can only be reached via the node's `.fips` name.
+Runs a [strfry](https://github.com/hoytech/strfry) Nostr relay served
+over the FIPS mesh at the node's `.fips` name. The relay container shares
+the FIPS sidecar's network namespace, where iptables limits its IPv4
+traffic; the Security Model section lists what still gets through.
 
 ## How to Run
 
@@ -52,7 +52,8 @@ The shipped `.env` peers the node with the public test node
 # FIPS node is up and has a mesh address:
 docker exec sidecar-nostr-relay-fips-1 fipsctl show status
 
-# Relay is listening (should show nginx on :80 and strfry on :7777):
+# Relay is listening (should list :80, nginx, and 127.0.0.1:7777, strfry;
+# ss names only the fips process):
 docker exec sidecar-nostr-relay-fips-1 ss -tlnp
 
 # Peer link to the public node is established:
@@ -78,23 +79,30 @@ ws://npub1xxxx.fips:80
 
 ## Security Model
 
-The sidecar pattern enforces strict network isolation on the app container:
+The sidecar pattern limits the app container's network access:
 
-- **No IPv4 access**: iptables blocks all eth0 traffic except the FIPS UDP
-  transport (port 2121), the local FIPS TCP listener (port 8443), and
-  outbound TCP to peers' published endpoints (port 443). The app container
-  cannot reach the Docker bridge, the host network, or any IPv4 address.
+- **IPv4 limited to the FIPS ports**: iptables blocks all eth0 traffic
+  except the FIPS UDP transport (port 2121), the local FIPS TCP listener
+  (port 8443), and outbound TCP to peers' published endpoints (port 443).
+  The rules match ports, not processes, so the app container can also open
+  TCP connections to port 443 on any host; apart from that and the FIPS
+  ports it cannot reach the Docker bridge, the host network, or other IPv4
+  addresses. The rule that admits replies from port 443 does not track
+  connections, so an IPv4 host that connects from TCP source port 443
+  reaches any listener in the namespace over eth0, the relay on port 80
+  included.
 - **No IPv6 on eth0**: ip6tables blocks all IPv6 traffic on eth0. The app
   container cannot use link-local or any Docker-assigned IPv6 addresses.
-- **FIPS mesh only**: The only routable network path is through `fips0`
-  (`fd00::/8`). All application traffic traverses the FIPS mesh with
-  end-to-end encryption.
+- **FIPS mesh for everything else**: Apart from the eth0 ports above, the
+  only routable network path is through `fips0` (`fd00::/8`), where traffic
+  crosses the FIPS mesh with end-to-end encryption.
 - **Loopback allowed**: `lo` is unrestricted for inter-process communication
   within the shared namespace.
 
-This means the app container treats the FIPS mesh as its sole network. Even
-if the application is compromised, it cannot bypass the mesh or communicate
-with the transport layer directly.
+This means the app container treats the FIPS mesh as its main network.
+Because the rules cannot tell the app from the FIPS daemon, a compromised
+application could still reach any host on TCP 443 or UDP 2121. Run the app
+in a separate network namespace if that matters.
 
 The relay itself is open: it accepts events from any mesh peer that reaches
 port 80 at this node's `.fips` name, with no allowlist or write policy.
@@ -119,7 +127,7 @@ anywhere others can reach.
 │ Interfaces:                                       │
 │   lo    — loopback (unrestricted)                 │
 │   eth0  — Docker bridge (iptables: FIPS only)     │
-│   fips0 — FIPS TUN (fd00::/8, unrestricted)         │
+│   fips0 — FIPS TUN (fd00::/8, unrestricted)       │
 └───────────────────────────────────────────────────┘
 ```
 
@@ -246,14 +254,15 @@ devices:
   - /dev/net/tun:/dev/net/tun
 ```
 
-**No peer connection established** — Verify the peer address is reachable
-from the sidecar container (`docker exec sidecar-nostr-relay-fips-1 ping -c1 <peer-ip>`).
-If joining an external Docker network, ensure `FIPS_NETWORK`, `FIPS_SUBNET`,
-and `FIPS_IPV4` match the target network. Check logs with
+**No peer connection established** — Check the link state with
+`docker exec sidecar-nostr-relay-fips-1 fipsctl show links`. The isolation
+rules drop ICMP on `eth0`, so `ping` to the peer fails even when it is
+reachable. If joining an external Docker network, ensure `FIPS_NETWORK`,
+`FIPS_SUBNET`, and `FIPS_IPV4` match the target network. Check logs with
 `docker logs sidecar-nostr-relay-fips-1`.
 
-**DNS not resolving `.fips` names** — Verify dnsmasq is running:
-`docker exec sidecar-nostr-relay-fips-1 pgrep dnsmasq`. Check that `resolv.conf` is
+**DNS not resolving `.fips` names** — Verify dnsmasq is answering:
+`docker exec sidecar-nostr-relay-fips-1 dig +short @127.0.0.1 <npub>.fips AAAA`. Check that `resolv.conf` is
 mounted (should contain `nameserver 127.0.0.1`). Verify the FIPS DNS
 resolver is listening: `docker exec sidecar-nostr-relay-fips-1 dig @127.0.0.1 -p 5354 <npub>.fips AAAA`.
 

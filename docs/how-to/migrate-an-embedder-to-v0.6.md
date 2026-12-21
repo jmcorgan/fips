@@ -593,8 +593,9 @@ system clock no longer holding a peer's spanning-tree announces.
 ICMPv6 items are under `fips::ipv6tun` (for example
 `fips::ipv6tun::tun::TunState`), and the hosts file is `fips::hosts`.
 `FIPS_OVERHEAD`, `MIN_ACTIONABLE_PATH_MTU` and `MIN_REACTIVE_PATH_MTU`
-are in the path table above. `PathMtuEntry` and `PathMtuLookup` are no
-longer public.
+are in the path table above. `PathMtuEntry`, `PathMtuLookup` and
+`run_tun_reader` are no longer public; the node starts the TUN reader
+itself.
 
 **What to do.** Change `fips::upper::` to `fips::ipv6tun::`, or to
 `fips::hosts` for the hosts file.
@@ -663,11 +664,17 @@ To change a conntrack timeout, set the host's
 returns, is a struct rather than an alias of
 `std::sync::mpsc::Sender<Vec<u8>>`; `send` and `clone` keep their
 signatures, and `dropped()` counts packets dropped on a full queue.
-`TunDevice::create_writer` takes the queue's capacity as a third
-argument. `TunError::Ipv6Disabled` carries its reason as a `String`.
+`TunDevice::create_writer` takes the TCP MSS ceiling as a shared
+`fips::ipv6tun::tun::MssCeiling` (an `Arc<AtomicU16>`) where it took a
+`u16`, the path MTU map as an
+`Arc<std::sync::RwLock<HashMap<Ipv6Address, u16>>>` keyed by
+`fips_core::identity::Ipv6Address` where it took a `PathMtuLookup`, and
+the queue's capacity as a third argument. `TunError::Ipv6Disabled`
+carries its reason as a `String`.
 
-**What to do.** Name `TunTx` where code named an `mpsc::Sender`, pass a
-capacity to `create_writer`, and match `Ipv6Disabled(_)`.
+**What to do.** Name `TunTx` where code named an `mpsc::Sender`, pass
+`create_writer` the ceiling, the map and a capacity, and match
+`Ipv6Disabled(_)`.
 
 **Recorded in** the CHANGELOG's v0.6.0 Changed section: the entries on
 `TunTx` and `TunError::Ipv6Disabled`.
@@ -1029,6 +1036,7 @@ v0.5.3:
 | Type | New fields |
 | ---- | ---------- |
 | `fips::transport::ethernet::stats::EthernetStats` and `EthernetStatsSnapshot` | `kernel_drops`, `group_drops` |
+| `fips::transport::tcp::stats::TcpStats` and `TcpStatsSnapshot` | `source_rejected` |
 | `fips::transport::ble::pool::BleConnection` | `send_tx`, `path_tx`, `send_task`, `outbound`, `id`, `proven`, `held_from` |
 | `fips::gateway::pool::PoolEvent::MappingCreated` (Linux) | `ready` |
 
@@ -1044,8 +1052,9 @@ the mapping's rules sends `true` on `ready` once they are in place.
 **Recorded in** the CHANGELOG's 0.5.4 Changed section, the Library
 entry, for `group_drops`, `proven`, `held_from` and `ready`; and the
 v0.6.0 Fixed section's Transports entry on the Ethernet transport
-reporting kernel drops, for `kernel_drops`. The other `BleConnection`
-fields have no entry.
+reporting kernel drops, for `kernel_drops`; and the v0.6.0 Security
+section's entry on the TCP transport's per-source inbound limit, for
+`source_rejected`. The other `BleConnection` fields have no entry.
 
 ## Settings and behaviour from the node upgrade guide
 

@@ -230,7 +230,7 @@ Find the case that matches:
 | `why=Rule(Dial)` | The peer ACL denies the peer. | Fix the ACL. |
 | `why=Table` or `why=Full` | The link already holds eight candidates, or its path limits (eight per link, four per transport) are full with nothing that may be discarded. | Remove addresses the peer no longer has. |
 | The path appears as `probing` and goes `dead` with `why=Exhausted` | Eight probes went unanswered. The address is wrong or blocked, or the peer refuses the path: it logs `Path input refused` with `why=Rule(Accept)` when its transport would refuse this node's handshake (`accept_connections: false`, the default on Ethernet, `outbound_only: true` or its ACL) and it holds no path at this node's address of its own, or `why=Rule(Kind)` when it has `mix_kinds: false`. | Check the port and firewall at both ends, and read the peer's log. |
-| A path that was dead is gone after a while and is not tried again | A Dead path that is not active is discarded after 600 seconds when another path is Live or it was never acked, and its address is then held back until a source reports it afresh. A configured address is not reported again while the configuration is unchanged. | Run `fipsctl connect <peer> <address> <transport>`, which always reports it afresh. Carrier returning on the transport, its interface coming back, or local discovery finding the peer again on it releases the address too. |
+| A path that was dead is gone after a while and is not tried again | A Dead path that is not active is discarded after 600 seconds when another path is Live or it was never acked, and its address is then held back until a source reports it afresh. A configured address is not reported again while the configuration is unchanged. | Once the path has been discarded, run `fipsctl connect <peer> <address> <transport>`, which always reports it afresh; while a TCP, Tor, Nym or Bluetooth path whose connection closed is still listed in `fipsctl path show`, the command opens no new connection for it. Carrier returning on the transport, its interface coming back, or local discovery finding the peer again on it releases the address too. |
 
 ## A pin that is not in force
 
@@ -269,15 +269,16 @@ message arrives from a new address on the same transport, as after the
 peer's NAT rebinds.
 
 On a link of more than one path, only the peer's own path messages move
-a path. The peer probes each of its paths, by default every 200 ms on a
-path either end sends on and every second on its other Live paths. A
-probe or answer from the peer that authenticates and arrives on the
-path's transport from a new address moves that path there, so the active
-path's address, and `transport_addr` with it, follow within one probe
-interval. With the path log lines on, the move reads
-`Path moved to a new address`. An ordinary frame from a new address
-moves nothing; the address becomes a candidate instead. The rule keeps a
-frame an attacker redirects from moving the link.
+a path. The peer probes each of its paths, by default every 200 ms on the
+path either end has selected, whether or not it is carrying data, and
+every second on its other Live paths. A probe or answer from the peer
+that authenticates and arrives on the path's transport from a new
+address moves that path there, so the active path's address, and
+`transport_addr` with it, follow within one probe interval. With the
+path log lines on, the move reads `Path moved to a new address`. An
+ordinary frame from a new address moves nothing; the address becomes a
+candidate instead. The rule keeps a frame an attacker redirects from
+moving the link.
 
 `transport_addr` keeps the old address only when the move is refused:
 

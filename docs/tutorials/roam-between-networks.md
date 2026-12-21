@@ -436,9 +436,9 @@ plugged in. Within about a second, node A logs:
 and `transport_id` is the new path's transport, the `wifi` instance.
 `why="mandatory"` says the active path failed and the link moved at
 once, with no dwell. A UDP instance reads no carrier, so it is the
-probes that notice: the active path is probed every 200 ms while it
-carries traffic, and three unanswered probes in a row mark it
-`suspect`. Node B logs its own `Path switched peer=node-a ...
+probes that notice: the path either end has selected is probed every
+200 ms, whether or not it is carrying data, and three unanswered probes
+in a row mark it `suspect`. Node B logs its own `Path switched peer=node-a ...
 why="mandatory"` and moves its traffic too.
 
 The ping shows a short gap in its sequence numbers, about a second

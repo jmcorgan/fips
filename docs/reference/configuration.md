@@ -704,7 +704,7 @@ link stays on its one path.
 | `node.path.mix_kinds` | bool | `true` | Let a link hold paths of another kind than its original path's, local beside Internet, so a link that came up over a local medium can move onto the peer's Internet address. Applied at both ends: `false` at either end keeps the link to its original path's kind. Paths of another anonymity class (Tor, Nym) are refused either way. |
 | `node.path.switch.margin` | f64 | `1.3` | The factor by which another path's score must beat the active path's. A finite number of at least 1.0. |
 | `node.path.switch.dwell_secs` | u64 | `2` | How long the other path must stay better by the margin before the link moves. Not 0. A failed active path is left at once, with no dwell; the return to it once it is Live again needs only a better score, not the margin, for the dwell. |
-| `node.path.probe.active_ms` | u64 | `200` | Probe interval of a path either end sends data on. Not 0. |
+| `node.path.probe.active_ms` | u64 | `200` | Probe interval of the path either end has selected, whether or not it is carrying data. Not 0. |
 | `node.path.probe.standby_ms` | u64 | `1000` | Probe interval of a Live or Suspect standby path. Not 0. |
 
 Two per-transport settings go with these, and are read only with
@@ -965,7 +965,7 @@ root; on macOS it requires read/write access to a `/dev/bpf*` device.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `interface` | string | *(required)* | Network interface name (e.g., `"eth0"`, `"enp3s0"`) |
+| `interface` | string | *(required)* | Network interface name (e.g., `"eth0"`, `"enp3s0"`). Two Ethernet transports that name the same interface are refused at load, whatever their `ethertype` |
 | `ethertype` | u16 | `0x2121` | EtherType |
 | `mtu` | u16 | *(auto)* | Override MTU. Default: interface MTU minus 3 (for frame type + length prefix) |
 | `recv_buf_size` | usize | `2097152` | Socket receive buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.rmem_max` with a warning, as for UDP |
@@ -1056,7 +1056,9 @@ rule exists to prevent.
 
 A bind failure that is **not** absence — no `CAP_NET_RAW`, no readable
 `/dev/bpf*`, a buffer the kernel refused — is a fault, not a state, and fails
-the daemon's start as it always has. Only a missing interface is waited out.
+that transport's start as it always has. The transport is not started again:
+the node runs `Degraded` on its other transports, and the daemon exits only
+when no transport came up. Only a missing interface is waited out.
 
 **Buffers on macOS.** `recv_buf_size` and `send_buf_size` are not applied on
 macOS. Each Ethernet transport asks instead for a 512 KiB BPF buffer when it
@@ -1740,7 +1742,7 @@ node:
       margin: 1.3                    # factor another path must beat the active by
       dwell_secs: 2                  # how long it must stay better
     probe:
-      active_ms: 200                 # probe interval of a path carrying data
+      active_ms: 200                 # interval of either end's selected path
       standby_ms: 1000               # probe interval of a standby path
   control:
     enabled: true

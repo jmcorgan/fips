@@ -12,34 +12,90 @@ dependencies and logs. How to build each package is in
 
 ## Upgrading a packaged node
 
-Every format keeps an existing `fips.yaml`, and the identity key beside
+Every format keeps a `fips.yaml` you edited, and the identity key beside
 it, across an upgrade.
 
 <!-- markdownlint-disable MD013 -->
 | Format | Upgrade with | The running daemon | Afterwards |
 | ------ | ------------ | ------------------ | ---------- |
-| `.deb` (Debian, Ubuntu) | `sudo apt install ./fips_<version>_<arch>.deb` | Stopped before the files are replaced, then enabled and started, even if it was stopped or disabled before, unless the unit is masked. `fips-dns` is started again if it is enabled, `fips-gateway` is restarted if it is enabled, and a running `fips-firewall` is reloaded in place | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. A daemon or `fips-dns` that does not come up within 60 s fails the upgrade, which prints the unit's status; fix the cause, then run `sudo dpkg --configure -a` |
+| `.deb` (Debian, Ubuntu) | `sudo apt install ./fips_<version>_<arch>.deb` | Stopped before the files are replaced, then enabled and started, even if it was stopped or disabled before, unless the unit is masked. `fips-dns` is started again if it is enabled, `fips-gateway` is restarted if it is enabled, and a running `fips-firewall` is reloaded in place | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. A daemon or `fips-dns` that does not come up within 60 s fails the upgrade, which prints the unit's status but not the reason: read `sudo journalctl -u fips`, or `-u fips-dns`, fix the cause, then run `sudo dpkg --configure -a`. An upgrade without a terminal stops at dpkg's question about an edited `fips.nft`, with the services stopped; [the upgrade guide](../how-to/upgrade-a-node-to-v0.6.md#debian-and-ubuntu-an-edited-fipsnft) gives the options that answer it |
 | RPM (Fedora, RHEL) | `sudo dnf install ./fips-mesh-<version>-<release>.<arch>.rpm` | `fips`, `fips-dns` and `fips-gateway` are restarted after the upgrade if they were running, and a running `fips-firewall` is reloaded in place. The restart is queued, so the upgrade does not wait for it | Check `systemctl status fips` |
-| Arch (AUR) | `yay -S fips`, or `yay -Syu` | Keeps running the old binary | `sudo systemctl restart fips.service`, as the package prints, and `sudo systemctl restart fips-gateway.service` if you run the gateway |
+| Arch (AUR) | `yay -S fips`, or `yay -Syu`. The first v0.6.0 build of the `fips` package needs the FIPS release key in your keyring: run `gpg --import keys/pgp/*.asc` in the package directory, or accept your AUR helper's offer to import it, and see [verify-downloads.md](../how-to/verify-downloads.md#6-arch-linux-aur) to check its fingerprint. The `fips-git` package does not need it | Keeps running the old binary | `sudo systemctl restart fips.service`, as the package prints, and `sudo systemctl restart fips-gateway.service` if you run the gateway |
 | Linux tarball | `sudo ./fips-<version>-linux-<arch>/install.sh`, from the new tarball | `install.sh` installs the binaries, stops `fips`, `fips-dns` and `fips-gateway` if they are running, installs the units, and starts again the ones that were | Nothing, except that `install.sh` enables `fips.service` and `fips-dns.service` on every run: disable `fips-dns` again if you had turned it off |
-| NixOS | Update the `fips` flake input, then `sudo nixos-rebuild switch` | The unit's command names the new package, so the switch restarts `fips.service` | Nothing |
+| NixOS | Update the `fips` flake input, then `sudo nixos-rebuild switch` | The unit's command names the new package, so the switch restarts `fips.service` | Nothing, except from v0.5.x: copy the state from `/var/lib/fips` to `/etc/fips` before or straight after the switch, or `fips.service` refuses to start ([how](../how-to/upgrade-a-node-to-v0.6.md#nixos-state-moved-from-varlibfips-to-etcfips)) |
 | FreeBSD | `pkg install ./fips-<version>-freebsd-amd64.pkg`, or `pkg upgrade` | Keeps running the old binary. An upgrade from 0.5.3 or earlier stops it | `service fips restart`, which also starts a stopped daemon, and `service fips_dns restart` if you use it. The package prints this |
 | pfSense | `pkg install ./<file>.pkg`, not `pkg add`, which skips the package's upgrade steps | Stopped before its binary is replaced | Check `/usr/local/etc/rc.d/fips.sh status`, and start the daemon if it is not running |
 | macOS | `sudo installer -pkg fips-<version>-macos-<arch>.pkg -target /` | Stopped, with the BLE agent, before the files are replaced; the installer waits for each to exit, and kills one still running after 30 s. Both are then started again | Nothing |
 | OpenWrt 24.10 and earlier (`.ipk`) | `opkg install /tmp/fips_v<version>_<arch>.ipk` | `fips` and `fips-gateway` are stopped, without being disabled. Then `fips` is enabled and started, even if it was stopped or disabled before, and `fips-gateway` is started if it is enabled | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. An upgrade from 0.5.1 or earlier also enables `fips-gateway`, so disable it again if it was off. Do not use `--force-reinstall`, which leaves `fips-gateway` disabled |
-| OpenWrt 25 and later (`.apk`) | `apk add --allow-untrusted /tmp/fips_v<version>_<arch>.apk` | As for the `.ipk` | Nothing, unless you had stopped or disabled `fips`: stop and disable it again |
-| Windows (`.zip`) | From the folder of the unpacked new zip, elevated: `sc.exe stop fips`, then `powershell -ExecutionPolicy Bypass -File .\install-service.ps1`, then `sc.exe start fips` | Must be stopped first: with the service running, the installer fails copying `fips.exe` after it has already changed the configuration directory | Nothing |
+| OpenWrt 25 and later (`.apk`) | `apk add --allow-untrusted /tmp/fips_v<version>_<arch>.apk` | As for the `.ipk` | From v0.5.x, on a router that runs the gateway: once the LAN is back, run `/etc/init.d/fips restart` and check that `fipsctl show transports` lists the `lan` transport ([why](../how-to/upgrade-a-node-to-v0.6.md#restart-fips-after-upgrading-a-gateway-router)). If you had stopped or disabled `fips`, stop and disable it again |
+| Windows (`.zip`) | The commands in [Upgrading on Windows](#upgrading-on-windows) | Must have exited first: with `fips.exe` still running, the installer fails copying `fips.exe` after it has already changed the configuration directory | Nothing |
 
 <!-- markdownlint-enable MD013 -->
 
 The RPM and pfSense packages are new in v0.6.0, so on those platforms a
 node moving from v0.5.x installs the package rather than upgrading it.
 
+A Fedora or RHEL node that runs the v0.5.x Linux tarball keeps running
+it after the RPM is installed, with no warning: the tarball's units in
+`/etc/systemd/system` take priority over the RPM's, and they start
+`/usr/local/bin/fips`. Move it in this order:
+
+1. Run the old tarball's `sudo ./uninstall.sh`. It keeps `/etc/fips`,
+   with the config and the identity key.
+2. Install the RPM.
+3. If the tarball node ran `fips-firewall`, merge
+   `/etc/fips/fips.nft.rpmnew` into `/etc/fips/fips.nft`, since the RPM
+   keeps the tarball's file, and run
+   `sudo systemctl enable --now fips-firewall`. Doing this now puts the
+   firewall up before the daemon joins the mesh.
+4. Run `sudo systemctl start fips fips-dns`.
+5. If the tarball node ran `fips-gateway`, run
+   `sudo systemctl enable --now fips-gateway`.
+
+Steps 3 and 5 are needed because `uninstall.sh` disabled those units and
+the RPM enables only `fips` and `fips-dns`.
+
+Run `uninstall.sh` first, not after: it deletes `/usr/lib/fips`, which
+the RPM installs. A node moving from the tarball to the `.deb` follows
+the same five steps, with the `.deb` in place of the RPM: on a first
+install the `.deb` also enables `fips` and `fips-dns` without starting
+them, enables neither `fips-firewall` nor `fips-gateway`, and asks
+whether to keep the tarball's `fips.nft`. If you keep it, the file to
+merge in step 3 is `/etc/fips/fips.nft.dpkg-dist`.
+
 On OpenWrt, `packaging/openwrt-ipk/README.md` in the source tree covers
 the upgrade cases that need a step of their own: an older firewall
 setup, the 802.11s mesh's basic rates, transport blocks without
-`optional: true`, and the gateway's old LAN prefix. On pfSense,
-`packaging/pfsense/README.md` covers firmware upgrades.
+`optional: true`, the gateway's old LAN prefix, and the restart a gateway
+router on 25.12 needs. On pfSense, `packaging/pfsense/README.md` covers
+firmware upgrades.
+
+### Upgrading on Windows
+
+In an elevated PowerShell, from the folder of the unpacked new zip:
+
+```powershell
+sc.exe stop fips
+Wait-Process -Name fips -Timeout 30 -ErrorAction SilentlyContinue
+Stop-Process -Name fips -Force -ErrorAction SilentlyContinue
+Wait-Process -Name fips -Timeout 10 -ErrorAction SilentlyContinue
+powershell -ExecutionPolicy Bypass -File .\install-service.ps1
+sc.exe start fips
+```
+
+`sc.exe stop` returns before the service has stopped. The service can
+take a few seconds more to exit, and a v0.5.4 service with a working TUN
+may never exit, while the installer cannot replace `fips.exe` as long as
+it runs. The next three commands therefore wait up to 30 seconds for
+`fips.exe` to exit, end it if it has not, and wait for it to be gone.
+They act on every running `fips.exe`, including one you started by hand.
+When the process is ended this way, Windows marks the service stopped
+and does not start the old binary again, because the service is
+registered with no recovery actions. The `README.txt` in the v0.6.0 zip
+gives a shorter sequence without the wait, which can fail; use this one.
+
+If the installer stops with an error, fix what it names and run all the
+commands again.
 
 ## Release files
 
@@ -199,7 +255,7 @@ requires `fips.service`. Whether it is enabled differs:
 | Format | `fips-dns` |
 | ------ | ---------- |
 | `.deb` | Enabled on a first install. An upgrade or a reinstall keeps your choice, so a `fips-dns` you disabled stays disabled. A remove disables it and records whether it was enabled in `/var/lib/fips/fips-dns.at-remove`; installing the package again before a purge enables it only if it was enabled at the remove. A purge deletes the record, so the next install is a first install |
-| RPM | Enabled on a first install only. An upgrade keeps your choice |
+| RPM | Enabled on a first install only. An upgrade keeps your choice. On RHEL 9 and its rebuilds, `.fips` names need a resolver set up first; see below |
 | Linux tarball | Enabled by every run of `install.sh`, including an upgrade. Disable it again afterwards if you had turned it off |
 | Arch (AUR) | Never enabled by the package |
 | NixOS | No `fips-dns` service. `services.fips.dns.enable`, on by default, installs a systemd-resolved drop-in (`/etc/systemd/dns-delegate.d/fips.dns-delegate` on systemd ≥ 258, or `/etc/systemd/resolved.conf.d/fips.conf` on older releases) to send `.fips` queries to `[::1]:5354` without forcing `systemd-resolved` on |
@@ -210,6 +266,30 @@ requires `fips.service`. Whether it is enabled differs:
 | Windows | No resolver integration |
 
 <!-- markdownlint-enable MD013 -->
+
+`fips-dns-setup` needs a running resolver it can configure:
+systemd-resolved, dnsmasq, or NetworkManager with its dnsmasq plugin. A
+stock RHEL 9, or a rebuild of it, runs none of them. There `fips-dns`
+starts without an error, logs `No supported DNS resolver detected`, and
+`.fips` names do not resolve; the daemon and the mesh are not affected.
+Set up systemd-resolved, point `/etc/resolv.conf` at it, then restart
+`fips-dns`:
+
+```sh
+sudo dnf install systemd-resolved
+sudo systemctl enable --now systemd-resolved
+sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+sudo systemctl restart fips-dns
+```
+
+The third command is needed because NetworkManager writes
+`/etc/resolv.conf` there with the network's own nameservers, and
+programs would go on asking those. With it, all of the host's lookups go
+through systemd-resolved, which takes the network's nameservers from
+NetworkManager. If `getent ahosts` still does not answer for a `.fips`
+name, see [diagnose-reachability.md](../how-to/diagnose-reachability.md).
+If the host's resolver is a running dnsmasq instead, restarting
+`fips-dns` is enough.
 
 ## Versions
 

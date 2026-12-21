@@ -144,9 +144,12 @@ is Internet.
 
 By default a link may hold paths of both kinds, so a link that came up
 on the LAN can move onto the peer's Internet address when you leave, as
-a laptop leaving home does, with no new handshake. The peering is then
-visible to parties on the Internet path. To keep a link to the kind of
-network it began on:
+a laptop leaving home does, with no new handshake, if that address
+answered while you were at home. The peering is then visible to parties
+on the Internet path. Many home routers do not route their own public
+address back inside (NAT loopback); then the Internet path is never
+proven, and when you leave, the link ends at the link-dead timeout and
+the peer is redialed. To keep a link to the kind of network it began on:
 
 ```yaml
 node:
@@ -315,12 +318,12 @@ sources above, it sends small capability probes over the link's path
 to learn whether the peer can use one. The older node discards each as
 an unknown link message type.
 
-A release rehearsal on 2026-12-06 ran a v0.6.0 development build against
-v0.5.3 and against the v0.5.4 maintenance line, in Docker. All thirteen
-runs passed and no link between the versions was lost. In the six
-multipath runs each pair was also joined on a second network that the
-v0.6.0 node had a UDP transport bound to. Of the multipath traffic, the
-older node saw:
+This was tested at the v0.6.0 release's source content, in Docker, in
+three runs against v0.5.3 and three against v0.5.4, one of each three an
+hour long. Each pair was also joined on a second network that the v0.6.0
+node had a UDP transport bound to. All six runs passed, and no link was
+lost except where a test killed the older node on purpose. Of the
+multipath traffic, the older node saw:
 
 - **Only capability probes.** Each was a 27-byte link message (type
   `0x52`) inside the encrypted link, on the link's original path, and
@@ -334,11 +337,11 @@ older node saw:
   twelve in the first hour, at gaps of 10, 10, 30, 60, 120, 240 and
   480 s, then every 600 s: 756 bytes of UDP payload in the hour. With
   no second address held, none was sent.
-- **One redial after a restart.** When the older node was killed, the
-  v0.6.0 node removed it at link-dead and dialled it again. An address
-  given with `fipsctl connect` went with the old link, so the new link
-  sent no probes; an address in the configuration was probed on the
-  new link.
+- **The same after a restart.** In the four shorter runs the older node
+  was killed and started again. The v0.6.0 node removed it at link-dead,
+  and the new link came up on the first network. An address given with
+  `fipsctl connect` went with the old link, so the new link sent no
+  probes; an address in the configuration was probed on the new link.
 
 The older node's handling of the other two path messages (`0x53` and
 `0x54`) was not exercised, since the v0.6.0 node never sent them to

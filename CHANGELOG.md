@@ -116,6 +116,377 @@ with v0.5.x or earlier peers.
 
 ### Added
 
+#### Control tools
+
+- The receive-path `RejectReason` classification (shipped in 0.4.0) is
+  additionally wired into the Noise XX handshake cluster
+  (msg1/msg2/msg3) and the rekey-initiator outbound sites on `next`.
+
+### Changed
+
+#### Multipath
+
+- On the Noise XX line, multipath differs from 0.6.0's in the ways
+  `docs/design/fips-multi-path-switchover.md` lists. After a crossed handshake
+  moves a link, the address the link left names no link, so the first
+  anonymous beacon there from a peer not known to implement multipath, which
+  is every peer with multipath off, is dialed, and settles as another crossing
+  on the one peering.
+
+#### Peer and link state
+
+- On the XX FMP handshake, an over-cap inbound connection is rejected
+  solely by the late `promote_connection` check, and the resulting
+  `MaxPeersExceeded` rejection is logged at debug rather than warn so a
+  saturated node under sustained inbound pressure does not emit WARN
+  spam for these expected policy rejections. There is no early cap gate:
+  on XX the peer's identity is not known until the third handshake
+  message, by which point Msg1, Msg2, and Msg3 have all crossed the
+  wire, so an early gate would save no wire bytes and would govern
+  exactly the same net-new-peer set as the late check. The known-peer /
+  cross-connection bypass — which also covers peers the node is itself
+  dialing, e.g. configured `auto_connect` peers — is handled by that
+  late check, since those peers return earlier via the cross-connection
+  paths and are not subject to the cap.
+- A dial that names a peer now requires that peer to answer. Under Noise XX
+  the responder's static key arrives during the handshake instead of being
+  pinned before it, so a cryptographically valid msg2 proves only that
+  somebody answered, not that the peer we asked for did. The initiator holds
+  the dial-time identity in its own field and compares it against the
+  identity msg2 carried, dropping the leg on a mismatch. Two situations that
+  used to end in a connection no longer do, both of them intended.
+
+#### Sessions and rekey
+
+- On the Noise XX line, a node that resolves a cross-connection at the peer's
+  msg3, by moving the peer onto the session of the peer's dial, starts its
+  link rekey state again on that session, as 0.6.0 does when it moves the peer
+  onto its own dial's session.
+- On the Noise XX line, each link's rekeys run on the link's rekey machine.
+  The initiator reads the peer's msg2, sends msg3 and moves to the new
+  session 2 seconds later, or after the handshake's round trip when that is
+  longer, rather than at the next tick; it keeps the msg3 and resends it at
+  1, 3, 7 and 15 seconds until it hears the peer under the new session, and
+  starts no further rekey meanwhile. The responder answers the msg1 on a
+  fresh inbound handshake, which reads the msg3 and hands a declared rekey
+  to the link's rekey machine; the machine holds the new session until the
+  initiator's first frame under it, and settles two rekeys that cross by
+  address order. A declaration naming the session the responder is still
+  draining is taken as a rekey too, so a rekey the peer starts after this
+  node moved on with its msg3 lost converges instead of splitting the link.
+  Each inbound handshake holds its session index from msg1 and gives it back
+  at every exit; an index named only by a message header is never freed. A
+  copy of a rekey msg3 that arrives after the rekey was taken is dropped
+  without counting `unknown_connection`. A rekey msg1 the transport refuses
+  is counted as lost and the rekey stays in flight, instead of ending it and
+  counting `bad_state`. A second dial to a peer whose link this node dialed
+  is resolved by address order, as every crossing dial is. No message format
+  changes.
+- On the Noise XX line, each end-to-end session's first handshake and
+  rekeys run on the session's rekey machine. The initiator of a rekey keeps
+  its current session until the peer shows it holds the new one, the
+  responder moves to the new session when it reads msg3 and prompts the
+  peer at once, a responder holds a bounded number of answered setups, and
+  a session that carried data but heard nothing back starts a rekey. The
+  negotiation payload rides the first handshake's ack and msg3 as before,
+  and no rekey's ack or msg3; a msg3 with a payload completes a rekey too.
+  No message format changes.
+- Rekey timer jitter is enabled on next's XX FMP rekey path
+  (`REKEY_JITTER_SECS = 15` at `crates/fips/src/node/mod.rs`), matching the
+  IK-line behavior on maint/master. It had been temporarily set to
+  `0` on next because variable-interval rekeys exposed three XX
+  rekey-path defects that left the two endpoints on divergent Noise
+  sessions; those defects are fixed (see `### Fixed`), so the
+  per-session signed jitter over `[-15, +15]` seconds is restored.
+  `node.rekey.after_secs` is the nominal interval rather than a floor;
+  mean is preserved.
+
+#### Control tools
+
+- In the `handshake` counters of `show_metrics` (`fipsctl stats metrics`),
+  `max_peers` counts the inbound handshakes refused at the peer cap. The
+  fields `rekey_pending`, `rekey_tiebreak`, `answered_before` and `off_link`
+  are served, and stay at zero on the Noise XX line, which has no refusal of
+  those kinds.
+
+#### Logging
+
+- On the Noise XX line, the debug lines for handshake msg1 and msg2 handling,
+  link promotion and cross-connection resolution carry fewer fields than in
+  0.6.0. The duplicate-msg1 resend lines name the pending link (`link_id`), and
+  "Connection promoted to active peer" and "Cross-connection: swapped to
+  outbound session" carry the msg1's sender index (`msg1_sidx`) and digest
+  (`msg1_dg`). The `same_path`, `stored_ridx`, `answers_it` and `held_dg`
+  fields are not logged.
+- On the Noise XX line, the handshake outcomes whose repeated debug lines are
+  withheld are those reached at msg3: a resend of the stored msg2 for a
+  duplicate handshake, an epoch change dropped by the restart interval, and a
+  handshake refused during the silent-session back-off. `prior_refused` counts
+  handshakes rather than msg1s.
+
+### Fixed
+
+#### Peer and link state
+
+- Every XX handshake reject arm now releases the session index and the link it
+  holds. The msg2 self-connect drop and the msg3 reject arms disposed of a leg
+  without returning what that leg had allocated, so each rejected handshake
+  leaked an index and a link entry. One arm is deliberately not fixed like the
+  others: its index comes from the receiver field of the incoming header, which
+  the peer supplies, so freeing it unconditionally would let a hostile peer
+  release an index belonging to an unrelated live session, trading a memory
+  leak for a remote session teardown. That arm frees only after a
+  transport-blind predicate establishes the index is not claimed elsewhere.
+  The outbound ACL-reject arm also regains the reschedule call its dial-gate
+  sibling makes, so a configured peer no longer drops off the dial schedule.
+- A node that answered a rekey, a crossing dial or a restart from a peer's
+  address now returns that address to the peer's link when the inbound
+  handshake is finished with. After every completed rekey in which the node
+  was the responder, the address was left naming the discarded handshake
+  link, so once the peer went away the anonymous-beacon dial never tried that
+  neighbour again from this side; other exits removed the address from a peer
+  that was still connected, so the dial could try an address that already
+  had a peer. The wire format is unchanged.
+- A peer that changes address while its node keeps running and dials again
+  over a link it had dialed itself is now settled at the redial's msg3
+  whichever node has the smaller address: the responder moves the peering
+  onto the new link and retires the old one. Before, a redialler with the
+  larger address sat on a session the responder did not pair with until the
+  responder timed out the old peering (about 40 s at the defaults). A node
+  that withdrew a peer and dials it again is settled the same way. Where the
+  responder had dialed the old link and the redialler has the larger
+  address, the redial is still refused until the old link is declared dead.
+  Nothing on the wire changes.
+- Crossed dials settled at the peer's msg3 now end on one link at both ends,
+  the one the smaller node dialed: the larger node moves onto it and closes
+  the connection of its own dial unless a live link uses it, and the smaller
+  node closes the other. Before, the larger node took the new session but
+  stayed on the link it had dialed, both ends listed their link as outbound,
+  the larger node's link record named a connection the smaller node had
+  closed, and over TCP each node could keep a second connection open with no
+  link on it.
+- A handshake refused part-way now closes the transport connection it ran
+  on, unless another live link uses it: a msg3 the ACL refuses, a msg1
+  refused for want of a session index, a peer refused at the peer cap at the
+  dialer's msg2 or the responder's msg3, and a second peer a leaf refuses at
+  its msg2 or msg3. Over TCP each such connection stayed open until the
+  initiator gave up on it or the handshake timed out, holding a pool entry
+  meanwhile. A leaf's dial refused at its msg2 also no longer leaves its
+  pending dial naming the removed link.
+- The cap on inbound handshakes in flight (`node.limits.max_pending_inbound`)
+  now counts an answered handshake until its msg3, a failure or its timeout
+  ends it. An answer waits for the initiator's msg3 after its msg2 is sent,
+  and that wait was not counted, so the handshakes that stay open longest
+  were not bounded by the cap.
+- A node that ends a later dial of its own at the msg2 without sending a
+  msg3 now resends, byte for byte, the msg3 of the dial that installed the
+  session it holds, while nothing has been heard under that session. When
+  that first msg3 was lost, the peer held no session for the dialer until
+  the link-dead timeout.
+- A node whose msg3 a peer refused during the peer's silent-session back-off
+  no longer counts the session it promoted at its msg2 toward its own
+  back-off for that peer when the link-dead timeout removes it unheard. A
+  removed session that carried no frame now counts against a peer only when
+  the peer dialed it.
+- An anonymous shared-media beacon at the address of a peer's link, or of a
+  path the link has proven, is now dialled once that peer has gone quiet past
+  its liveness, as a beacon naming the peer is. Before, a beacon at any
+  address in the node's link index was skipped, so failover through it waited
+  for the quiet peer to be removed. A beacon is now skipped only at the
+  address of a handshake in progress or of a peer whose link is live.
+
+#### Sessions and rekey
+
+- A session endpoint makes two of its receiver checks as FRC-2501 words them.
+  Every bit of `inner_flags` is reserved, so a message that authenticates with
+  any of them set takes its replay slot but is not delivered, and writes no
+  coordinates. The reserved flags byte of a routing signal is ignored, as
+  FRC-2201 Section 6.3 says, where 0.6.0 refuses a signal that sets a reserved
+  bit.
+- A lost link rekey msg3 is now resent until the responder answers on the new
+  session. Once the initiator had cut over, any frame from the responder
+  stopped the resend, including one still sent on the old session, which is
+  what a responder that never received msg3 sends. The resend then never ran,
+  and the link stayed split until the link-dead timeout tore it down. Only a
+  frame on the new session now confirms msg3. The wire format is unchanged.
+- An unreadable msg3 no longer discards the responder's pending link
+  handshake. The responder matches msg3 to its handshake by an index that
+  travels in cleartext in msg2, so anyone who saw msg2 could send garbage
+  under it, and the genuine msg3 then found no handshake: on a new link the
+  two ends stayed split until the link-dead timeout, and a rekey never
+  completed. The responder now keeps the handshake, rolled back to its
+  pre-read state, without extending its timeout. A msg3 that reads but then
+  fails is still refused and torn down. The wire format is unchanged.
+- A link handshake left pending at a peer's address, by a replayed msg1 or an
+  abandoned attempt, no longer blocks that peer's rekeys and dials until it
+  times out. Every new msg1 from the address was answered with the pending
+  handshake's msg2, which only the original msg1's sender can read. A
+  different msg1 now gets its own handshake, and an identical one, which is
+  what a resend sends, is still answered from the stored msg2. Each distinct
+  msg1 now costs the responder a handshake, metered by the existing msg1 rate
+  limits. The wire format is unchanged.
+- A forged rekey msg2 no longer ends the rekey cycle. The initiator matches
+  msg2 to the rekey by an index that rekey msg1 carries in cleartext, so anyone
+  on the path could answer first, either with a msg2 that does not authenticate
+  or with a valid one under another static key, and either one abandoned the
+  cycle, so rotation could be suppressed for as long as the forgeries
+  continued. The initiator now restores its handshake after such a msg2 and
+  keeps the cycle, and the peer's own msg2 completes the rekey. Each forgery
+  costs the initiator the msg2 key agreement until the cycle ends; the msg1
+  resend budget bounds that. The wire format is unchanged.
+- XX FMP rekey no longer diverges under timer jitter, which unblocked
+  re-enabling the rekey jitter on next (`REKEY_JITTER_SECS = 15`; see
+  `### Changed`). With jitter the two directions of a link rekey close
+  together in time, and three defects specific to the XX three-message
+  rekey state machine could each leave the endpoints committed to
+  different Noise sessions — silent session divergence that starved the
+  receiver into ~50% post-rekey ping loss and a 30-second heartbeat
+  link-dead teardown (tree parent loss, routing failure) while every
+  crypto, transport, and link-state gate stayed green. All three are
+  fixed:
+  - The K-bit-flip handler promoted whatever pending session existed the
+    instant the header bit flipped, which under interleaved rekeys could
+    be a stale pending from an earlier epoch. It now trial-decrypts the
+    inbound frame against the pending session and promotes only on an
+    authenticated decrypt, delivering that plaintext through the
+    canonical path and leaving the pending untouched otherwise — the
+    same cutover discipline used on FSP.
+  - The FMP rekey msg3 was sent once, so a lost datagram left the
+    responder without the new session. The msg3 payload is now retained
+    and retransmitted over the existing link until a peer frame
+    authenticates against the pending or post-cutover current session,
+    abandoning after the configured handshake-resend budget. Per-link
+    rekeys are also serialized: a new rekey does not start while one
+    awaits cutover or is still retransmitting msg3.
+  - The `handle_msg3` cross-connection and rekey-responder paths were
+    partitioned by a fixed 30-second session-age threshold, but a rekey
+    resets the session-age clock, so under jitter a rekey-aged msg3 was
+    frequently under 30 seconds and got swallowed by the
+    initial-handshake cross-connection branch, which discarded the
+    peer's rekey session with no pending slot while the peer cut over to
+    it anyway. The cross-connection branch is now bounded by the same
+    jitter-aware session-age floor the rekey responder uses, so the two
+    paths partition with no overlap. At zero jitter the floor equals the
+    previous 30-second constant, so default-cadence behavior is
+    unchanged.
+- XX rekey dual-initiation race that broke six pair-directions
+  post-rekey when both endpoints initiated rekey simultaneously.
+  The `handle_msg3` tie-breaker only fired when `rekey_in_progress`
+  was still true, but XX's three-message handshake lets both sides
+  clear that flag (via `set_pending_session`) before either's msg3
+  lands. The drop-on-pending-session guard then silently discarded
+  the peer's msg3, each side cut over to its own initiator session,
+  and the link broke asymmetrically. The tie-breaker now also fires
+  when `pending_new_session().is_some()`, applying the same
+  smaller-NodeAddr resolution rule. Mirrored to the FSP rekey msg1
+  path for symmetry.
+
+#### Transports
+
+- A failed BLE dial, to a peer that refuses the connect or never answers
+  it, holds off the next dial to that address, doubling from 1 s to 60 s,
+  as in 0.5.4, but a dial whose connect completes now clears it: there is
+  no BLE key exchange after the connect for it to wait on. A peer that
+  takes the connect and then closes the link, or whose link our own pool
+  refuses because it is full, is still dialed on every send, and the scan
+  loop's probes keep their own retry book.
+- Two BLE nodes that dial each other at the same moment no longer lose
+  both links. Each kept the channel it had dialled and closed the one the
+  other dialled, so both were left holding a closed channel and had to
+  dial again, often into the same race. A second channel to a linked
+  address is now held open until the handshake identifies the peer, and
+  both ends then keep the channel the node with the smaller address
+  dialled. The other channel finishes sending what it holds before it
+  closes. The `duplicates_held` and `duplicates_closed` counters report
+  these races. A node that answers its peer's handshake before sending its
+  own no longer closes the link while settling the crossed handshakes: that
+  close was aimed at its own handshake's connection, and on BLE it took
+  every channel at the address, the peer's link and the handshake's last
+  message with it.
+
+#### Routing and discovery
+
+- A leaf-profile node no longer self-elects as tree root. A leaf holding the
+  smallest node address elected itself, but its peers refuse a non-full node as
+  a parent, so it formed an isolated second root and partitioned the mesh: a
+  multi-hop session from the leaf to a non-adjacent full node then failed,
+  because the far node could not route a handshake reply back into the leaf's
+  separate coordinate tree. A leaf now attaches under its full upstream and
+  holds that subtree's coordinate for its own routing; it never announces that
+  coordinate, reaching peers via the ones carried on its session frames, and
+  the upstream already advertises it in the upstream's bloom filter.
+  `Node::with_identity` also derives the node profile, leaf-only flag and bloom
+  state from the config as `Node::new` does, where it previously hardcoded the
+  full profile and silently dropped a configured leaf or non-routing profile.
+- A node whose parent goes away no longer takes a non-routing or leaf peer as
+  its parent. Choosing a parent from an announce already left such peers out,
+  since they do not forward transit, but the recovery after a parent was lost
+  considered every peer, so a node could attach under a peer that would not
+  carry its traffic and stay there until the topology changed. Recovery now
+  leaves out the same peers, and a node with no other candidate makes itself
+  root.
+
+### Security
+
+#### Links and transports
+
+- On the Noise XX line, the back-off for an identity whose links end without
+  an authenticated frame applies at msg3, since the identity is not known
+  before it. During the back-off the identity's msg3s are dropped unanswered
+  and its msg1s are still answered, and `silent_backoff` counts the refused
+  msg3s. Handshakes on a link the node already holds are handled as before.
+- The security reference and the mesh layer design no longer say, as in
+  0.5.4, that the peer allowlist is consulted once msg1 is decrypted.
+  With the XX handshake the initiator's identity arrives in msg3, so the
+  node applies `peers.allow` and `peers.deny` to an inbound initiator only
+  after it has rate-limited and processed msg1, given the link a session
+  index, sent msg2 and read msg3, and before it promotes the link. A
+  refused initiator is sent an encrypted Disconnect, and the msg1 rate
+  limit bounds how many handshakes it can open, not the msg3s it sends on
+  each.
+- A forged msg2 that does not authenticate still costs a dialing node one
+  Diffie-Hellman operation, as in 0.5.4, on a first dial and at each link
+  rekey, because its encrypted static key fails to decrypt before the
+  second. Because the XX msg1 carries no static key, a forger can also
+  answer with a msg2 that authenticates under its own key. Reading one of
+  those costs two operations, as a genuine msg2 does, and a rekey or a
+  dial that names its peer refuses it because the key is not that peer's.
+  The number of forged msg2s a node reads during one handshake is still
+  not limited.
+- The peer static key is verified on both FMP handshake paths, not only at
+  rekey. Under Noise XX the static is learned during the handshake rather than
+  pinned in advance, and neither path that learns one checked it against what
+  we already knew, so an attacker able to observe and inject on path could
+  substitute their own identity on a fresh dial and on an established link. On
+  a fresh dial we recorded who we meant to reach and then overwrote it with
+  whoever answered without comparing the two, so an attacker who raced the real
+  peer to msg2 became the peer — promotion, the ACL check and the peer registry
+  all ran on the answering identity — and the intended node was never reached.
+  On an established link a rekey msg2 was matched to its peer only by the
+  session index we had put in the cleartext msg1 header, so anyone who saw that
+  header could answer with their own static and take the link over at cutover.
+  Both are now compared before anything is committed, with the dial-time
+  expectation held in a field that has no setter so the handshake cannot
+  overwrite it. Anonymous dials still promote whoever answers, which is what
+  shared-media discovery means.
+
+#### Sessions and rekey
+
+- A session rekey now checks that its SessionAck came from the session's peer
+  before answering it. Under Noise XX the responder's static key arrives in
+  msg2, and the rekey path wrote and sent msg3 and installed the new keys as
+  pending without comparing that key to the peer the session was opened with,
+  although the first-contact path did. Anyone on the path who saw the rekey
+  msg1 could answer it under their own key, receive msg3, and have the
+  initiator adopt that session at cutover. The key is now compared, x-only,
+  before msg3 is written; a mismatch rolls the handshake back, keeps the rekey
+  for the peer's own ack, and is counted as `rekey_key_mismatch`. The wire
+  format is unchanged.
+
+## [0.6.0] - 2026-12-22
+
+### Added
+
 #### Multipath
 
 - Multipath: a link can now hold several paths to a peer, across transports
@@ -129,41 +500,37 @@ with v0.5.x or earlier peers.
   become visible to parties on that Internet path. Either end setting
   `node.path.mix_kinds: false` keeps a link to its first path's kind. The
   anonymity-class rule still holds: a link gains no path over Tor or Nym from
-  a clear transport, or the other way round. This follows the FIPS multipath
-  version 1 draft at its switchover level (Sections 4, 5, 7 and 8 and
-  Appendix A, with every `PathAck` field filled as Section 6.5 requires),
-  with three differences on the XX handshake that the design document lists,
-  and departs from it in one rule: the path that carried the link when it
-  went silent is probed every second for 30 s before the gaps between its
-  probes double, where Section 5.6 has every path that has stopped answering
-  double its gaps from 1 s up to 30 s. Holding a probe's verdict while the
-  peer's session datagrams still arrive on its path is within the probe
-  timeout the draft leaves to the node. Taking a path's MTU from a smaller
-  size the path has proven it carries is not yet described in the draft
-  (Section 5.11), and whether FRC-1201's path-MTU rules (Section 3.6) admit
-  it is still open. Aggregation is not implemented. The path messages are
-  three new link message types, `0x52` to `0x54`, inside the existing
-  encrypted link. A peer without multipath discards them, and the pair
-  behaves as before. After a crossed handshake moves a link, the address the
-  link left names no link, so the first anonymous beacon there from a peer
-  not known to implement multipath, which is every peer with multipath off,
-  is dialed, and settles as another crossing on the one peering.
-  `node.path.*` sets the behavior, each transport's `role` (`never`,
-  `backup`, `normal`, `preferred`) ranks its paths, and UDP's and TCP's `kind`
-  (`local`, `internet`) overrides the kind the peer's address implies, which a
-  VPN on RFC 1918 space needs.
-  `fipsctl path show`, `pin` and `unpin` (control commands `path_show`,
-  `path_pin` and `path_unpin`) show a link's paths and pin it to a transport or
-  to one path, `show_peers` lists each peer's `paths`, and fipstop shows them.
-  See `docs/design/fips-multi-path-switchover.md`.
-  (reported in [#143](https://github.com/jmcorgan/fips/issues/143))
+  a clear transport, or the other way round. This implements the FIPS
+  multipath version 1 draft at its switchover level (Sections 4, 5, 7 and 8
+  and Appendix A, with every `PathAck` field filled as Section 6.5 requires)
+  but for one rule: the path that carried the link when it went silent is
+  probed every second for 30 s before the gaps between its probes double,
+  where Section 5.6 has every path that has stopped answering double its gaps
+  from 1 s up to 30 s. Holding a probe's verdict while the peer's session
+  datagrams still arrive on its path is within the probe timeout the draft
+  leaves to the node. Taking a path's MTU from a smaller size the path has
+  proven it carries is not yet described in the draft (Section 5.11), and
+  whether FRC-1201's path-MTU rules (Section 3.6) admit it is still open.
+  Aggregation is not implemented. The path messages are three new link message
+  types, `0x52` to `0x54`, inside the existing encrypted link. A peer without
+  multipath discards them, and the pair behaves as before. `node.path.*` sets
+  the behavior, each transport's `role` (`never`, `backup`, `normal`,
+  `preferred`) ranks its paths, and UDP's and TCP's `kind` (`local`,
+  `internet`) overrides the kind the peer's address implies, which a VPN on
+  RFC 1918 space needs. `fipsctl path show`, `pin` and `unpin` (control
+  commands `path_show`, `path_pin` and `path_unpin`) show a link's paths and
+  pin it to a transport or to one path, `show_peers` lists each peer's
+  `paths`, and fipstop shows them. See
+  `docs/design/fips-multi-path-switchover.md`. (reported in
+  [#143](https://github.com/jmcorgan/fips/issues/143))
 
 - A dial to a peer that times out after the peer came up on another link
-  leaves its address as a path candidate, as does a dial that loses that
-  race, since a discovery feed that reports only changes never offers that
-  address again. A dial a transport neighbor's key claim started is left
-  out. Nothing on the wire changes.
-  ([#200](https://github.com/jmcorgan/fips/pull/200),
+  leaves its address as a path candidate, as does a dial that loses that race
+  or whose msg1 is answered on the peer's established link rather than on the
+  pair it came from (as for a peer that restarted without saying goodbye),
+  since a discovery feed that reports only changes never offers that address
+  again. A dial a transport neighbor's key claim started is left out. Nothing
+  on the wire changes. ([#200](https://github.com/jmcorgan/fips/pull/200),
   [@Origami74](https://github.com/Origami74))
 
 - Path probes and acks do not wait in a full transport send queue. BLE, TCP,
@@ -324,9 +691,11 @@ with v0.5.x or earlier peers.
   `Degraded`→`Running` health flap every second.
 
 - A bind failure that is **not** absence (no `CAP_NET_RAW`, no readable
-  `/dev/bpf*`, a buffer the kernel refused) fails the daemon's start as it
-  always has, rather than being waited out. It is a fault, not a state, and
-  will not resolve on its own; only a missing interface is retried at start. A
+  `/dev/bpf*`, a buffer the kernel refused) fails that transport's start, as
+  it always has, rather than being waited out. It is a fault, not a state, and
+  will not resolve on its own; only a missing interface is retried at start.
+  The transport is not started again: the node runs `Degraded` on its other
+  transports, and the daemon exits only when no transport came up. A
   non-absence failure during a later rebind still backs off, since the node is
   serving by then.
 
@@ -582,14 +951,14 @@ with v0.5.x or earlier peers.
   at a removed peer; and `decrypt_queue_full`, a frame dropped because its
   decrypt worker's queue was full, which only a rate-limited warning
   reported. `handshake`, `session`, `mmp` (`decode_error`, `unknown_peer`)
-  and `transport` (`inbound_cap_exceeded`) serve the handshake, FSP
-  session, MMP report and node-level transport reject counters, which were
-  kept but served by no query; they are as of the last tick, where the other
-  families are read live. In `handshake`, `max_peers` counts the inbound
-  handshakes refused at the peer cap, which were counted as `bad_state`.
-  The fields `rekey_pending`, `rekey_tiebreak`, `answered_before` and
-  `off_link` are also served, and stay at zero on the Noise XX line, which
-  has no refusal of those kinds.
+  and `transport` (`inbound_cap_exceeded`, `payload_len_mismatch`) serve
+  the handshake, FSP session, MMP report and node-level transport reject
+  counters, which were kept but served by no query; they are as of the
+  last tick, where the other families are read live. In `handshake`, the
+  msg1 refusals that were all counted as `bad_state` now have counters of
+  their own: `max_peers`, `rekey_pending`, `rekey_tiebreak`,
+  `answered_before` and `off_link`, so `bad_state` keeps only the
+  remaining causes.
 
 - `show_status` reports `published_at_ms`: the Unix time, in milliseconds, at
   which the node's main loop last published the state that the control
@@ -601,9 +970,6 @@ with v0.5.x or earlier peers.
   shutting down: it also stops advancing once a shutdown's drain ends, until
   the process exits. `fipsctl show status` prints it with the rest of the
   reply.
-- The receive-path `RejectReason` classification (shipped in 0.4.0) is
-  additionally wired into the Noise XX handshake cluster
-  (msg1/msg2/msg3) and the rekey-initiator outbound sites on `next`.
 
 #### Node lifecycle
 
@@ -690,11 +1056,12 @@ with v0.5.x or earlier peers.
   the `fips-git` AUR package.
 
 - The release signing key is published: fingerprint
-  `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C`, user ID "The FIPS
-  Project <fips@fips.network>", in `packaging/signing/fips-release-key.asc`
-  and on keys.openpgp.org and keyserver.ubuntu.com. v0.6.0, its release
-  candidates included, is the first release signed with it;
-  `docs/how-to/verify-downloads.md` shows how to verify a download.
+  `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C`, user ID
+  `The FIPS Project <fips@fips.network>`, in
+  `packaging/signing/fips-release-key.asc` and on keys.openpgp.org and
+  keyserver.ubuntu.com. v0.6.0, its release candidates included, is the first
+  release signed with it; `docs/how-to/verify-downloads.md` shows how to verify
+  a download.
 
 - The NixOS module takes its configuration and identity from the NixOS
   configuration. `services.fips.settings` renders `/etc/fips/fips.yaml`,
@@ -737,6 +1104,17 @@ with v0.5.x or earlier peers.
   [@jurraca](https://github.com/jurraca))
 
 #### Library surface and internals
+
+- `fips-core`, the `no_std` protocol core, is published on crates.io beside
+  `fips-mesh`, at the same version, and `fips-mesh` requires exactly that
+  version of it. Its first version is 0.6.0. Versions 0.4.65 and below under
+  that name were published from a separate code base, and 0.6.0 is not
+  semver-compatible with them, so a `fips-core = "0.4"` requirement never
+  selects it. Its `ring` feature seals and opens transport messages with
+  `ring` instead of RustCrypto's ChaCha20-Poly1305; `fips-mesh` turns it on,
+  and a bare-metal build leaves it off. Add it with no other features:
+  `test-hooks` and `slow-tests` exist for the project's own tests and carry no
+  stability promise.
 
 - `TransportError::InterfaceUnavailable { interface }`. A missing interface and
   a typo'd interface name were previously the same flat
@@ -808,9 +1186,9 @@ with v0.5.x or earlier peers.
 
 - **Source-breaking for consumers of the library crate**:
   `fips::SessionFlags` no longer has the `request_ack` and `bidirectional`
-  fields, or `with_ack()` and `bidirectional()`. The SessionSetup flags byte is
-  reserved with no named bits, and nothing used them. The type now carries the
-  byte as it arrived.
+  fields, or `with_ack()` and `bidirectional()`. FRC-1501 reserves the
+  SessionSetup flags byte with no named bits, and nothing used them. The type
+  now carries the byte as it arrived.
 
 - **Source-breaking for consumers of the library crate**:
   `fips::utils::onlink::OnLinkPrefixes::read_system()` is now the free
@@ -870,8 +1248,12 @@ with v0.5.x or earlier peers.
   signatures, and `send` still fails only when the reader has gone; a packet
   that finds the queue full is dropped and counted, and `send` returns `Ok`.
   `dropped()` reads the count. Code that names the type as an `mpsc::Sender`
-  must name `TunTx` instead. `TunDevice::create_writer` takes the queue's
-  capacity as a third argument.
+  must name `TunTx` instead. `TunDevice::create_writer` takes the TCP MSS
+  ceiling as a shared `fips::ipv6tun::tun::MssCeiling` (an `Arc<AtomicU16>`)
+  where it took a `u16`, the path MTU map as an
+  `Arc<std::sync::RwLock<HashMap<Ipv6Address, u16>>>` keyed by
+  `fips_core::identity::Ipv6Address` where it took a `PathMtuLookup`, and the
+  queue's capacity as a third argument.
 
 - The source tree is now a Cargo workspace: `fips-mesh` is in `crates/fips`
   and `fips-core` in `crates/fips-core`, under a virtual top-level
@@ -1020,53 +1402,49 @@ with v0.5.x or earlier peers.
   presence machine: one mechanism for every cause rather than one hack per
   symptom. Beacons pause while an interface is absent.
 
+- Two Ethernet transports that name the same interface are refused when the
+  config is loaded, whatever their `ethertype`, where v0.5.x accepted the
+  config. The error names both transports and the interface. Give each
+  interface one transport.
+
 #### Peer and link state
 
 - Runtime peer updates (`update_peers`) and `fipsctl connect` no longer dial a
   new address for a peer whose link is live, matching discovery. Such a dial
-  did not move the link: the two ends resolved it as a crossing dial on the
-  link they already had. A peer quiet for longer than
+  did not move the link: it re-keyed it, or left the peer holding a session the
+  dialer never adopted, which blocked the dialer's own rekeys until that
+  session was retired. A peer quiet for longer than
   `node.heartbeat_interval_secs` is still dialed on the new address, so
   failover is unchanged. `fipsctl connect` to a live peer succeeds with
   `refreshed: false` and a new `detail: "peer live, not dialled"` field.
-- On the XX FMP handshake, an over-cap inbound connection is rejected
-  solely by the late `promote_connection` check, and the resulting
-  `MaxPeersExceeded` rejection is logged at debug rather than warn so a
-  saturated node under sustained inbound pressure does not emit WARN
-  spam for these expected policy rejections. There is no early cap gate:
-  on XX the peer's identity is not known until the third handshake
-  message, by which point Msg1, Msg2, and Msg3 have all crossed the
-  wire, so an early gate would save no wire bytes and would govern
-  exactly the same net-new-peer set as the late check. The known-peer /
-  cross-connection bypass — which also covers peers the node is itself
-  dialing, e.g. configured `auto_connect` peers — is handled by that
-  late check, since those peers return earlier via the cross-connection
-  paths and are not subject to the cap.
-- A dial that names a peer now requires that peer to answer. Under Noise XX
-  the responder's static key arrives during the handshake instead of being
-  pinned before it, so a cryptographically valid msg2 proves only that
-  somebody answered, not that the peer we asked for did. The initiator holds
-  the dial-time identity in its own field and compares it against the
-  identity msg2 carried, dropping the leg on a mismatch. Two situations that
-  used to end in a connection no longer do, both of them intended.
 
 #### Sessions and rekey
 
-- `handshake_resend_interval_ms` and `handshake_resend_backoff` no longer
-  shape a link rekey's msg1 resends, nor the inbound idle deadline of TCP
-  and Tor connections, which allows for them. A frame that names the index
-  of a pending session and does not authenticate under it is no longer
-  tried under the current and previous sessions. On links,
-  `node.rekey.after_secs` below 45 seconds is taken as 45, with a warning;
-  the thresholds are read when the link comes up. This node's own link
-  rekeys, a message-triggered one included, now wait until the link is one
-  tick past 30 seconds old and one tick past 30 seconds since its last
-  cutover. The profiling feature's tick steps `resend_pending_rekeys` and
-  `check_rekey` are one step, `poll_link_rekeys`. Decryption-failure lines
-  report `trial` as `run-index` when the frame named the pending session's
-  index, `not-run-other-index` when it named another, and
-  `not-run-no-pending`; a late or duplicate rekey msg2 logs "Rekey msg2 for
-  no attempt in flight, dropping". No message format changes.
+- Each link's rekeys are now decided by the link's rekey machine, which holds
+  its sessions: it starts this node's rekeys, resends their msg1, answers the
+  peer's, completes on its msg2, cuts over, ends the drain and retires a
+  pending session the peer never adopted. The timings and acceptance rules a
+  peer sees stay as they were, with these differences. A rekey msg1 or msg2
+  the transport fails to send now counts as lost, as one the network drops
+  would: the rekey starts or stays in flight and its msg1 goes again at the
+  next resend, and the node that answered keeps the session its msg2 armed, so
+  the peer's resend of the msg1 draws the same msg2. Before, a msg1 that
+  failed to send started no rekey, a resend that failed was not counted, and a
+  msg2 that failed to send stored no session.
+  `handshake_resend_interval_ms` and `handshake_resend_backoff` no longer
+  shape the msg1's resends, nor the inbound idle deadline of TCP and Tor
+  connections, which allows for them. A frame that names
+  the index of a pending session and does not authenticate under it is no
+  longer tried under the current and previous sessions. On links,
+  `node.rekey.after_secs` below 45 seconds (the 15 seconds of jitter plus the
+  30-second link age at which a peer answers a rekey) is taken as 45, with a
+  warning; the thresholds are read when the link comes up. The profiling
+  feature's tick steps `resend_pending_rekeys` and `check_rekey` are one step,
+  `poll_link_rekeys`. Decryption-failure lines report `trial` as `run-index`
+  when the frame named the pending session's index, `not-run-other-index` when
+  it named another, and `not-run-no-pending`; a late or duplicate rekey msg2
+  logs "Rekey msg2 for no attempt in flight, dropping". No message format
+  changes.
 
 - A link rekey that has had no answer is now given up 30 seconds after its
   first msg1, the handshake timeout that ends every other handshake
@@ -1086,6 +1464,32 @@ with v0.5.x or earlier peers.
   first link-dead check after the rekey is given up. No message format
   changes.
 
+- A link now recognizes a copy of a rekey msg1 by the msg1's ephemeral key,
+  which its encryption binds, rather than by its bytes, so a copy whose
+  unauthenticated sender index was rewritten is refused as answered before
+  instead of arming a pending session. It also remembers every msg1 it
+  refused (one that met its pending session, lost a simultaneous rekey,
+  arrived on another path, or asked to replace a young link), so a peer that
+  resends a msg1 this node refused is refused again; the peer's rekey ends at
+  its deadline and its next one, with a fresh msg1, is answered, unless this
+  node still holds a rekey it answered that the peer has not moved to. It
+  then refuses that one too, until the peer moves or the 120 s hold ends, as
+  0.5.4 did. A peer that has dropped its side of the link and dials again on
+  it can then be refused until this node's link-dead timeout, and traffic
+  between the two is lost meanwhile. One replayed msg1 the node has no record
+  of can bring either on. The node keeps a closed link's memory under the
+  peer's identity and startup epoch, for up to twice as many links as
+  `node.limits.max_peers` (256 when that is 0), and hands it to the next link
+  with that peer at that epoch, so a msg1 captured before a peering was torn
+  down and formed again no longer arms a pending session on the new link. A
+  peer's first msg1 that meets a link promoted from a replayed msg1 less than a
+  second earlier is refused, and its resend about three seconds later replaces
+  that link. This node's own link rekeys, a message-triggered one included, now
+  wait until the link is one tick past 30 seconds old and one tick past 30
+  seconds since its last cutover, so none reaches a 0.5.0 to 0.5.2 peer inside
+  the 30 seconds in which it takes a msg1 for a fresh dial. No message format
+  changes.
+
 - A link rekey's initiator now sends a heartbeat under the new session at
   its cutover, and again 1 and 3 seconds later until it hears the peer
   under that session, and the responder sends one heartbeat back when it
@@ -1095,8 +1499,12 @@ with v0.5.x or earlier peers.
   on the old session meanwhile. A peer sees at most four more heartbeats
   per rekey. The initiator's new session now also takes the inverse of the
   key-epoch bit last seen on the peer's frames, including frames a decrypt
-  worker opened, instead of the inverse of its own bit. No message format
-  changes.
+  worker opened, instead of the inverse of its own bit. When the two ends'
+  bits had fallen out of step (after a peer restart or a cross-connection
+  swap), the new session's frames carried the bit the peer already sealed
+  under, so a 0.5.0 to 0.5.2 peer, which tries its pending session only on
+  a frame whose bit differs from its own, never adopted it, and the link
+  split until one end removed it. No message format changes.
 
 - After a link rekey, the previous session is now kept until 10 seconds
   after the peer is first heard under the new one, and at most 120 seconds
@@ -1104,22 +1512,22 @@ with v0.5.x or earlier peers.
   frames the peer still sends under it count for link liveness. Before, a
   peer that had not yet moved to the new session had its frames dropped 10
   seconds after the cutover and was removed at the link-dead timeout, 30
-  seconds after the cutover, while it was still sending. Taking the peer's
-  rekey no longer ends a drain still in progress; the cutover that adopts it
-  retires the drain first, so a link holds at most three sessions at once.
-  No message format changes.
+  seconds after the cutover, while it was still sending. Answering the
+  peer's rekey no longer ends a drain still in progress; the cutover that
+  adopts the answer retires it first, so a link holds at most three
+  sessions at once. No message format changes.
 
-- When a node resolves a cross-connection by moving the peer onto the
-  winning handshake's session, its link rekey state now starts again on
-  that session: a rekey of its own still in flight is abandoned, a pending
-  session it answered and the previous session it was still draining are
-  dropped, and their session indices are freed at once, and the new
-  session is handed to the decrypt workers. Before, all of them were left
-  in place, holding their indices until they ended by their own timers,
-  and the new session was decrypted only on the node's own path. The moved
-  session keeps the replaced session's key-epoch bit and start, the link's
-  age and the key-epoch bit last seen from the peer. No message format
-  changes.
+- When a node resolves a cross-connection by moving the peer onto its own
+  dial's session, its link rekey state now starts again on that session:
+  a rekey of its own still in flight is abandoned, a pending session it
+  answered and the previous session it was still draining are dropped,
+  and their session indices are freed at once, and the new session is
+  handed to the decrypt workers. Before, all of them were left in place,
+  holding their indices until they ended by their own timers, and the new
+  session was decrypted only on the node's own path. The moved session
+  keeps the replaced session's key-epoch bit and start, the link's age,
+  the key-epoch bit last seen from the peer and the record of the msg1s
+  the link answered or refused, as before. No message format changes.
 
 - The anti-replay window of every link and session is 8192 frames wide, up
   from 2048, and each window takes 768 bytes more memory. Under load a link whose
@@ -1131,44 +1539,6 @@ with v0.5.x or earlier peers.
   node configured with a larger `recv_buf_size` can still queue more than
   the window covers. The width is the receiver's own choice, so nothing
   changes on the wire, and a peer that keeps 2048 interoperates unchanged.
-- On the Noise XX line, each link's rekeys run on the link's rekey machine.
-  The initiator reads the peer's msg2, sends msg3 and moves to the new
-  session 2 seconds later, or after the handshake's round trip when that is
-  longer, rather than at the next tick; it keeps the msg3 and resends it at
-  1, 3, 7 and 15 seconds until it hears the peer under the new session, and
-  starts no further rekey meanwhile. The responder answers the msg1 on a
-  fresh inbound handshake, which reads the msg3 and hands a declared rekey
-  to the link's rekey machine; the machine holds the new session until the
-  initiator's first frame under it, and settles two rekeys that cross by
-  address order. A declaration naming the session the responder is still
-  draining is taken as a rekey too, so a rekey the peer starts after this
-  node moved on with its msg3 lost converges instead of splitting the link.
-  Each inbound handshake holds its session index from msg1 and gives it back
-  at every exit; an index named only by a message header is never freed. A
-  copy of a rekey msg3 that arrives after the rekey was taken is dropped
-  without counting `unknown_connection`. A rekey msg1 the transport refuses
-  is counted as lost and the rekey stays in flight, instead of ending it and
-  counting `bad_state`. A second dial to a peer whose link this node dialed
-  is resolved by address order, as every crossing dial is. No message format
-  changes.
-- On the Noise XX line, each end-to-end session's first handshake and
-  rekeys run on the session's rekey machine. The initiator of a rekey keeps
-  its current session until the peer shows it holds the new one, the
-  responder moves to the new session when it reads msg3 and prompts the
-  peer at once, a responder holds a bounded number of answered setups, and
-  a session that carried data but heard nothing back starts a rekey. The
-  negotiation payload rides the first handshake's ack and msg3 as before,
-  and no rekey's ack or msg3; a msg3 with a payload completes a rekey too.
-  No message format changes.
-- Rekey timer jitter is enabled on next's XX FMP rekey path
-  (`REKEY_JITTER_SECS = 15` at `crates/fips/src/node/mod.rs`), matching the
-  IK-line behavior on maint/master. It had been temporarily set to
-  `0` on next because variable-interval rekeys exposed three XX
-  rekey-path defects that left the two endpoints on divergent Noise
-  sessions; those defects are fixed (see `### Fixed`), so the
-  per-session signed jitter over `[-15, +15]` seconds is restored.
-  `node.rekey.after_secs` is the nominal interval rather than a floor;
-  mean is preserved.
 
 #### Routing and discovery
 
@@ -1321,79 +1691,85 @@ with v0.5.x or earlier peers.
   Update `RUST_LOG` filters, journal-watch recipes and any log-scraping alert
   accordingly.
 
-- The debug lines for handshake msg1 and msg2 handling, link promotion and
-  cross-connection resolution at msg2 now say where a message came from and
-  which handshake it belongs to. They carry the transport and address the
-  message arrived on (`transport_id`, `remote_addr`); the duplicate-msg1
-  resend lines also name the pending link (`link_id`). "Connection promoted to
-  active peer" and "Cross-connection: swapped to outbound session" carry the
-  msg1's sender index (`msg1_sidx`) and the first four bytes of its SHA-256
-  digest (`msg1_dg`); those two and the other "Cross-connection:" line carry
-  the first four bytes of the resulting session's handshake hash (`epoch`),
-  and the promotion line logs `direction`. Both ends of a link derive the
-  same digest and hash, so their logs can be joined on these fields. Message
-  texts and levels are unchanged.
+- The debug lines for handshake msg1 and msg2 handling, link promotion,
+  cross-connection resolution and the rekey responder now say where a message
+  came from and which handshake it belongs to. They carry the transport and
+  address the message arrived on (`transport_id`, `remote_addr`), the peer's
+  established link (`link_tid`, `link_addr`) and whether the two are the same
+  path (`same_path`), the msg1's sender index (`msg1_sidx`) and the first four
+  bytes of its SHA-256 digest (`msg1_dg`), the session age the rekey
+  classification compared (`age_s`), and the first four bytes of the
+  resulting session's handshake hash (`epoch`). Both ends of a link derive the
+  same digest and hash, so their logs can be joined on these fields, including
+  after a simultaneous dial. "Connection promoted to active peer" also logs
+  `direction`; the same-epoch duplicate resend logs the receiver index of the
+  msg2 it resends (`stored_ridx`) and whether that answers the msg1 just
+  received (`answers_it`); a rekey msg1 refused while a pending session is held
+  logs the digest of the msg1 that armed it (`held_dg`) and how long it has
+  been held (`pending_age_s`). Message texts and levels are unchanged.
 
-- A peer that keeps completing handshakes with one outcome no longer draws
-  one debug line per handshake. Each such outcome at msg3 (a resend of the
-  stored msg2 for a duplicate handshake, an epoch change dropped by the
-  restart interval, and a handshake refused during the silent-session
-  back-off) is logged three times per peer and session, then once as
-  "Suppressing repeated handshake lines for this peer" with its `kind`, and
-  after that only counted. "Suppressed repeated handshake lines" reports by
-  kind how many lines were not logged, with the first repeated line after a
-  session change and when the peer is removed, and for back-off refusals
-  when a frame from the peer first authenticates. The line that starts a
-  back-off refusal now carries the number of handshakes the previous refusal
-  refused (`prior_refused`). Nothing sent, decided or counted in the
+- A peer that keeps sending msg1s the node has already answered or refused no
+  longer draws one debug line per msg1. Each such outcome (a resend of the
+  stored msg2 or of a held rekey msg2, a rekey msg1 refused while a pending
+  session is held or already answered, a msg1 off the established link, one
+  dropped by the restart and replacement interval, and one refused during the
+  silent-session back-off) is logged three times per peer and session, then
+  once as "Suppressing repeated handshake lines for this peer" with its
+  `kind`, and after that only counted. "Suppressed repeated handshake lines"
+  reports by kind how many lines were not logged, with the first repeated
+  line after a session change and when the peer is removed, and for back-off
+  refusals when a frame from the peer first authenticates. The line that
+  starts a back-off refusal now carries the number of msg1s the previous
+  refusal refused (`prior_refused`). Nothing sent, decided or counted in the
   handshake statistics changes.
 
-- Decryption-failure lines now say which of the peer's sessions a failing frame
-  named and what key state each end held. "Decryption failed" and "Worker FMP
-  AEAD decryption failed" carry the frame's receiver index (`receiver_idx`), the
-  transport and address it arrived on (`transport_id`, `remote_addr`), its K-bit
-  and ours (`kbit_frame`, `kbit_ours`), the session slot its index names
-  (`slot`: `current`, `previous`, `pending` or `none`), and the tags of the
-  current, previous and pending sessions (`epoch`, `prev_epoch`,
-  `pending_epoch`); the first also says whether the pending session was tried
-  (`trial`); a run of failures on one peer logs at most twenty of either, until
-  a frame from it authenticates. "Excessive decryption failures, peer kept"
-  carries the same key state for the last failing index, with the time since the
-  last cutover (`since_cutover_ms`). The lines each end logs when it sets its
-  pending session, both cutover lines and the promotion on the peer's first
-  new-epoch frame log the new session's tag (`epoch`) and this node's K-bit
-  after the change (`kbit_ours`). "Removing peer: link dead timeout" says
-  whether the silence was measured from the last received frame or from the
-  session start (`basis`, `basis_age_ms`), the time since the last cutover, the
-  K-bit, how many frames arrived on the previous session since then
-  (`prev_slot_frames`), and the peer's link (`link_tid`, `link_addr`). "Unknown
-  session index, dropping" is now logged at debug rather than trace, with the
-  sender's address, under one node-wide budget of 10 lines and then one a
-  second; each line reports how many were withheld before it (`suppressed`).
-  Message texts are unchanged except the excessive-failures warning, which said
-  "removing peer" before the peer was kept.
+- Decryption-failure lines now say which of the peer's sessions a failing
+  frame named and what key state each end held. "Decryption failed" and
+  "Worker FMP AEAD decryption failed" carry the frame's receiver index
+  (`receiver_idx`), the transport and address it arrived on (`transport_id`,
+  `remote_addr`), its K-bit and ours (`kbit_frame`, `kbit_ours`), the session
+  slot its index names (`slot`), and the tags of the current, previous and
+  pending sessions (`epoch`, `prev_epoch`, `pending_epoch`); the first also
+  says whether the pending session was tried (`trial`); a run of failures on
+  one peer logs at most twenty of either, until a frame from it authenticates.
+  "Excessive decryption failures, peer kept" carries the same key state for
+  the last failing index, with how long the pending session has been held
+  (`pending_age_s`) and the time since the last cutover (`since_cutover_ms`).
+  The rekey completion, both cutover lines and the rekey answer log the new
+  session's tag (`epoch`) and this node's K-bit after the change
+  (`kbit_ours`). "Removing peer: link dead timeout" says whether the silence
+  was measured from the last received frame or from the session start
+  (`basis`, `basis_age_ms`), the time since the last cutover, the K-bit, how
+  many frames arrived on the previous session since then (`prev_slot_frames`),
+  and the peer's link (`link_tid`, `link_addr`). "Unknown session index,
+  dropping" is now logged at debug rather than trace, with the sender's
+  address, under one node-wide budget of 10 lines and then one a second; each
+  line reports how many were withheld before it (`suppressed`). Message texts
+  are unchanged except the excessive-failures warning, which said "removing
+  peer" before the peer was kept.
 
-- "Unknown FMP version, dropping" now names the sender's address and the frame's
-  first 8 bytes (`remote_addr`, `head`), and "Unknown link message type" names
-  the peer (`peer`). Each of the two is limited by its own node-wide budget of
+- "Unknown FMP version, dropping" and "FMP payload_len disagrees with frame
+  length, dropping" now name the sender's address and the frame's first 8
+  bytes (`remote_addr`, `head`), and "Unknown link message type" names the
+  peer (`peer`). Each of the three is limited by its own node-wide budget of
   10 lines and then one a second, and reports how many lines were withheld
   before it (`suppressed`). "Accepted inbound TCP connection" says how many
   inbound connections its source holds, counting an IPv6 source by its /64
-  (`open_from_source`), and how many the pool holds (`open_total`). A new debug
-  line, "Closed TCP connection", gives each connection's lifetime, the frames
-  received on it, whether this node wrote a msg2 on it, and why it ended
-  (`lifetime_s`, `frames`, `msg2_sent`, `reason`). "Sent FilterAnnounce" and
-  "Received FilterAnnounce" carry an 8-byte digest of the filter bits
-  (`digest`); a received one also gives the peer's tree role (`tree_role`) and,
-  from a tree peer, the share of the filter last sent to that peer that the new
-  one contains (`overlap`). "Forwarding LookupRequest" names the sender, origin
-  and recipients and says whether the request went back to its sender (`from`,
-  `origin`, `to`, `to_sender`). A dedup eviction logs the evicted entry's age
-  and whether a response had already gone back on it (`evicted_age_ms`,
-  `evicted_forwarded`), and an unsolicited LookupResponse says whether its
-  request was among the recently evicted ones (`evicted_recently`). `show_bloom`
-  peer rows carry `tree_role` (`parent`, `child` or `none`). Message texts are
-  unchanged.
+  (`open_from_source`), and how many the pool holds (`open_total`). A new
+  debug line, "Closed TCP connection", gives each connection's lifetime, the
+  frames received on it, whether this node wrote a msg2 on it, and why it
+  ended (`lifetime_s`, `frames`, `msg2_sent`, `reason`). "Sent FilterAnnounce"
+  and "Received FilterAnnounce" carry an 8-byte digest of the filter bits
+  (`digest`); a received one also gives the peer's tree role (`tree_role`)
+  and, from a tree peer, the share of the filter last sent to that peer that
+  the new one contains (`overlap`). "Forwarding LookupRequest" names the
+  sender, origin and recipients and says whether the request went back to
+  its sender (`from`, `origin`, `to`, `to_sender`). A dedup eviction logs the
+  evicted entry's age and whether a response had already gone back on it
+  (`evicted_age_ms`, `evicted_forwarded`), and an unsolicited LookupResponse
+  says whether its request was among the recently evicted ones
+  (`evicted_recently`). `show_bloom` peer rows carry `tree_role` (`parent`,
+  `child` or `none`). Message texts are unchanged.
 
 #### Gateway
 
@@ -1432,14 +1808,16 @@ with v0.5.x or earlier peers.
   `fips.yaml`, and no longer tell the operator to restart the daemon after
   creating an interface: the daemon binds it on its own. `phy0-sta0` (`wwan`)
   is marked `optional: true` for the same reason: it only exists while a radio
-  is in station mode. **Upgrade note: an existing `/etc/fips/fips.yaml` is
+  is in station mode. **Upgrade note: an edited `/etc/fips/fips.yaml` is
   preserved and does not gain the new key.** It is a package conffile, so on a
   router where `fips-mesh-setup` or `fips-ap-setup` had already uncommented a
   block, that block stays as it was, with no `optional` key, and `optional`
   defaults to false. Such a block is therefore `required`, so an absent
   `fips-mesh0` keeps the node `Degraded` and is reported once at `error` ten
-  seconds in, where the same block in the shipped file is silent. Add
-  `optional: true` to the block to match what the package now ships.
+  seconds in, where the same block in the shipped file is silent. The same
+  holds for the `wwan` block, which every v0.5.x package shipped enabled. Add
+  `optional: true` to the `wwan` block and to each block a setup script
+  uncommented, to match what the package now ships.
 
 - `fips-gateway` no longer gives the LAN the address `2001:2:f1b5::1/64`
   unless `gateway.global_prefix: true` is in `fips.yaml`. With upstream IPv6,
@@ -1566,17 +1944,22 @@ with v0.5.x or earlier peers.
 #### Configuration
 
 - The `node.rekey.enabled` setting, deprecated in v0.5.3. No setting now
-  stops a node starting rekeys of its own, on links or sessions: the
-  `node.rekey.after_secs` and `node.rekey.after_messages` thresholds alone
-  decide when it starts one. The replaced session is retired when the drain
-  window ends. With the setting off, a node used to answer its peers'
-  rekeys but start none of its own. **Upgrade note: a node configured with
-  `node.rekey.enabled: false` now rekeys, which its peers can see.** It
-  sends rekey handshakes on its links and sessions every
-  `node.rekey.after_secs` (120 s by default). The config still loads: the
-  key is ignored and the daemon logs a warning naming it at each start, so
-  delete it from the config. Nothing on the wire changes. **Source-breaking
-  for consumers of the library crate**: `RekeyConfig::enabled` is gone.
+  stops a node answering its established peers' rekeys, on links or
+  sessions, and the `node.rekey.after_secs` and `node.rekey.after_messages`
+  thresholds alone decide when it starts one of its own. The replaced
+  session is retired when the drain window ends. With the setting off, a
+  node used to treat each link rekey its peer started as a duplicate dial
+  and refuse it, so that link's keys never rotated, whatever the peer was
+  configured to do.
+  **Upgrade note: a node configured with `node.rekey.enabled: false` now
+  rekeys, which its peers can see.** It sends rekey handshakes on its links
+  and sessions every `node.rekey.after_secs` (120 s by default) and answers
+  its peers' link rekeys instead of refusing them. The config still loads:
+  the key is ignored and the daemon logs a warning naming it at each start,
+  so delete it from the config. Nothing on the wire changes, and peers on any
+  earlier release complete these rekeys as they do with a node that never
+  set the key. **Source-breaking for consumers of the library crate**:
+  `RekeyConfig::enabled` is gone.
 
 - The `node.tick_interval_secs` setting. The maintenance tick now runs
   once a second on every node. A longer tick made a link rekey initiator
@@ -1595,8 +1978,9 @@ with v0.5.x or earlier peers.
   **Upgrade note: move the key into the key file before upgrading.** Put
   the nsec alone on one line in `fips.key` beside the config, mode 0600,
   set `node.identity.persistent: true`, and delete the `nsec:` line. On
-  Linux, for example, run `(umask 077; cat > /etc/fips/fips.key)`, paste
-  the nsec, press Enter and then Ctrl-D, and edit `/etc/fips/fips.yaml`.
+  Linux, for example, in a root shell run
+  `(umask 077; cat > /etc/fips/fips.key)`, paste the nsec, press Enter and
+  then Ctrl-D, and edit `/etc/fips/fips.yaml`.
   The shipped default configs and the documentation drop the inline key.
   **Source-breaking for consumers of the library crate**:
   `IdentityConfig::nsec`, `Config::has_identity` and
@@ -1663,8 +2047,8 @@ with v0.5.x or earlier peers.
   `MIN_REACTIVE_PATH_MTU` are `fips_core::proto::framing::FIPS_OVERHEAD`
   and `fips_core::proto::mmp::MIN_ACTIONABLE_PATH_MTU` and
   `MIN_REACTIVE_PATH_MTU`, with no re-export at the crate root.
-  `PathMtuEntry` and `PathMtuLookup` are no longer public. `fipsctl` and the
-  daemon behave as before.
+  `PathMtuEntry`, `PathMtuLookup` and `run_tun_reader` are no longer public.
+  `fipsctl` and the daemon behave as before.
 
 - **Source-breaking for consumers of the library crate**: `fips-core`
   types are no longer re-exported at their old paths, at the crate root
@@ -1735,26 +2119,6 @@ with v0.5.x or earlier peers.
   without a restart. One warning is logged when reads start failing and an
   info line when the file reads again. Removing the file still removes its
   names.
-
-#### Linux packages
-
-- The Linux `.deb` and the systemd tarball now install and run on Debian 12 and
-  Ubuntu 22.04. Every Linux artifact from v0.3.0 through v0.5.0 was built on the
-  newest available runner, whose C library made the standard library's `pidfd`
-  references a hard `GLIBC_2.39` version requirement instead of the weak,
-  runtime-checked ones it is meant to compile to. The loader refuses an image on
-  that entry alone, so `fips`, `fipstop` and `fips-gateway` could not start;
-  `fipsctl` was unaffected, which is why an install that was checked by running
-  it looked healthy while the daemon was dead. No source code caused this and
-  none was changed. The Linux artifacts are now built in a container pinned to
-  the oldest supported distribution, declared with the floor in
-  `packaging/build-floor.env`, and every producer on the release path runs
-  `testing/check-glibc-floor.sh` on what it made, so a package or a tarball that
-  would not load fails the build rather than reaching a user. The deprecated
-  host-build targets in `packaging/Makefile` are not on that path and are not
-  floor-checked. The declared
-  dependency is derived from the binaries instead of hand-written, so it states
-  the floor it was built against.
 
 #### Windows
 
@@ -1828,27 +2192,29 @@ with v0.5.x or earlier peers.
   step held a stalled handshake for as long as the step. They now read the
   monotonic clock. The start and idle times `fipsctl` shows for a pending
   handshake are read as before. Restarts: a forward step no longer lets a
-  restarted peer's handshake replace a peering heard from just now. The
-  restart gate measured the peering's quiet time on the wall clock; it now
-  uses the monotonic clock. The last-seen time shown for a peer is unchanged.
-  Tree announces: a backward step no longer holds a peer's spanning-tree
-  announces for as long as the step. The per-peer announce limit now reads the
-  monotonic clock. End-to-end sessions: a step no longer purges, rekeys or
-  holds sessions. The session table measured its handshake, idle and rekey
-  timers on the wall clock, so a forward step past the idle timeout purged
-  every established session at the next tick and started the time-based rekey
-  of every session at once, and a backward step held the idle purge, the
-  handshake timeout, the time-based rekey and the replaced keys' drain ceiling
-  back by the size of the step. They now read the monotonic clock. The session
-  timestamp a node sends in its session messages also no longer wraps to a
-  value near 2^32 when the clock reads behind the session's start, which a
-  peer took as a round-trip sample of about 49 days. `show_sessions` still
-  reports `last_activity_ms` and `session_start_ms` as Unix milliseconds.
-  Redials: the peering retry schedule ran on the wall clock, so a backward
-  step held each retry until the wall clock caught up again (an hour's step,
-  an hour's hold) and a forward step fired them at once, ahead of their
-  backoff. It now runs on the monotonic clock, and the control socket reports
-  `retry_after_ms` as Unix milliseconds as before.
+  peer's new msg1 replace a peering heard from just now. The restart gate
+  measured the peering's quiet time on the wall clock; it now uses the
+  monotonic clock, as does the memory of the msg1s that promoted a peering not
+  yet heard from, which a forward step emptied. The promotion and last-seen
+  times shown for a peer are unchanged. Tree announces: a backward step no
+  longer holds a peer's spanning-tree announces for as long as the step. The
+  per-peer announce limit now reads the monotonic clock. End-to-end sessions:
+  a step no longer purges, rekeys or holds sessions. The session table
+  measured its handshake, idle and rekey timers on the wall clock, so a
+  forward step past the idle timeout purged every established session at the
+  next tick and started the time-based rekey of every session at once, and a
+  backward step held the idle purge, the handshake timeout, the time-based
+  rekey and the replaced keys' drain ceiling back by the size of the step.
+  They now read the monotonic clock. The session timestamp a node sends in its
+  session messages also no longer wraps to a value near 2^32 when the clock
+  reads behind the session's start, which a peer took as a round-trip sample
+  of about 49 days. `show_sessions` still reports `last_activity_ms` and
+  `session_start_ms` as Unix milliseconds. Redials: the peering retry schedule
+  ran on the wall clock, so a backward step held each retry until the wall
+  clock caught up again (an hour's step, an hour's hold) and a forward step
+  fired them at once, ahead of their backoff. It now runs on the monotonic
+  clock, and the control socket reports `retry_after_ms` as Unix milliseconds
+  as before.
 
 - A crypto worker thread that exits now shows: the node reports `Degraded`,
   and a warning names the pool and how many of its workers are still live,
@@ -1896,6 +2262,67 @@ with v0.5.x or earlier peers.
   already logged them.
 
 #### Peer and link state
+
+- A peer that changes address while its node keeps running and dials again is
+  answered at once. The responder keeps the old peering until the peer's first
+  frame on the new session, then moves the peering to the new address, keeping
+  the peer's tree and filter state and re-opening the end-to-end session;
+  before, the dial was refused until the old peering timed out (about 45 s at
+  the defaults). A dial to a second address of a peer whose link has gone
+  quiet now moves the peering to that address the same way instead of being
+  refused, and crossed TCP dials whose second msg1 reaches the larger node on
+  its own connection now settle both ends on the smaller node's dial. Where
+  the peer dials two addresses at once, the second dial waits for the first to
+  be proven, whether the first set up the peering or was read as a redial or
+  as a rekey of the link, and is answered at its resend about three seconds
+  later if it is not. With multipath on, a node that still holds the peer
+  takes a msg1 from either address for one on the link, so where the first
+  dial was read as a rekey the second is refused instead, until the peer moves
+  to the first answer or the link-dead timeout removes the link. A replayed
+  handshake message cannot end or move a peering: the responder answers it
+  once, to the address it came from, and discards that pending state after the
+  handshake timeout. Nothing on the wire changes. (reported in
+  [#130](https://github.com/jmcorgan/fips/issues/130) by
+  [@Origami74](https://github.com/Origami74))
+
+- A peer whose redials keep replacing its peering while its end-to-end session
+  stays unreadable is now disconnected and refused for a while, instead of
+  being re-peered every 20 s for as long as both nodes run. A peer that moved
+  its link to its other transport at the same startup epoch and kept its old
+  end-to-end session drove such a loop: each redial was swapped in and the
+  session closed and opened again, the peer never adopted the new session, and
+  none of its traffic could be read. The node now counts, for each peer, the
+  session frames from it that authenticated and those that came over its own
+  link and that no session could read, so a transit node cannot forge the
+  evidence. A swap after which nothing from the peer was readable, and an
+  unreadable frame arrived more than 5 s after the peering came up, extends a
+  chain; the fourth such swap within 10 minutes is not made. The node tells
+  the peer Disconnect, removes it, and bars its identity: its handshakes, this
+  node's dials to it and the answers to them are refused for 30 minutes,
+  doubling for each bar within 24 hours of the last one's end, up to 8 hours.
+  A configured peer is dialled again the moment its bar ends, and neither
+  discovery nor the auto-connect floor dials a barred peer. Bars are kept in
+  memory only. The trip is logged at warn and counted as `redial_loops` in the
+  handshake counters, and each refusal as `barred`. `show_acl` (`fipsctl acl
+  show`) lists the barred peers under `barred[]`, with the time each bar has
+  left and the bars counted within 24 hours, and `fipsctl acl unbar <peer>`
+  (control command `unbar`) clears a bar. This first trigger never bars a peer
+  that fails over or roams with its own traffic, since such a peer heals within
+  one session handshake. A peer whose redials keep moving its link to the other
+  transport while none of its end-to-end traffic reaches the node at all is
+  caught by a second trigger: a redial swapped in from a transport the replaced
+  link was not on, within 10 minutes of the last, extends a chain at one startup
+  epoch, and the sixth such swap in a row is not made, with the same disconnect
+  and bar. A redial on the link's own transport, or an adoption onto the held
+  link, starts that chain again, and either trigger's bar clears both chains.
+  This second trigger counts swaps whatever the session traffic showed, so a
+  peer that fails over between transports a sixth time in a row, each within 10
+  minutes of the last, is barred even when its own traffic is read, and so is a
+  link that really flaps between two transports this fast. Five such failovers
+  never bar. The warn line names the trigger as `rule=split-session` or
+  `rule=alternating-transports`, and the handshake counters count each trigger's
+  trips as `split_loops` and `alternating_loops` beside `redial_loops`. Nothing
+  on the wire changes.
 
 - Losing an interface no longer leaves its peers in the routing table. The
   peers stayed in the registry, the routes through them stayed selectable, and
@@ -1974,18 +2401,71 @@ with v0.5.x or earlier peers.
   stale peer as an inbound restart does and installs the peer from its own
   dial in either case. No message format changes.
 
-- When two nodes dial each other at once and the crossing settles where the
-  node with the smaller address reads the msg2 answering its own dial, that
-  node now holds the peer on the link it dialed and closes the inbound one.
-  Before, it ran on its own dial's session and connection but kept the
-  inbound link's record and left that link's connection open, and since the
-  record said inbound it would not redial the peer when the connection
-  dropped. Such a crossing now leaves the smaller node one link and one
-  connection, which `fipsctl show links` lists as outbound, and that node
+- A node that dials one peer over two paths at once no longer splits the
+  link when the second dial reaches the peer more than a second after the
+  first. The peer replaces the peering the first dial set up with the
+  second, which it does once that peering is a second old and has carried
+  no frame, and answers it; a dialer with the larger node address then kept
+  the first dial's session by the cross-connection rule, so neither end
+  could decrypt the other until the link-dead check removed the link. A
+  dialer whose second dial is answered while it holds the peer from its own
+  first dial now moves to the second dial's session at either address. The
+  address rule still decides a crossing with the peer's own dial. Two cases
+  still split the link. Where the two dials run over different transports,
+  the link splits as it did for the dialer with the smaller address. Where
+  the answer to the first dial reaches the dialer after the answer to the
+  second, which needs a first path slower than the second by more than a
+  second, the dialer moves to the first dial's session, which the peer has
+  discarded; before this change a dialer with the larger address kept the
+  right session there, and one with the smaller address did not. No
+  message format changes.
+
+- Crossed and repeated dials between two nodes leave one link, one connection
+  and one session. When two nodes dial each other at once, the node with the
+  smaller address now holds the peer on the link it dialed and closes the
+  inbound one. Before, it ran on its own dial's session and connection but
+  kept the inbound link's record and left that link's connection open, and
+  since the record said inbound it would not redial the peer when the
+  connection dropped. A crossing now leaves one link and one connection, which
+  `fipsctl show links` lists as outbound at the smaller node, and that node
   redials its peer if the connection drops. Which session each end runs on is
-  unchanged, and nothing on the wire changes. A crossing the larger node
-  settles at the peer's msg3 is unchanged: it still holds the link it dialed
-  while running on the peer's dial, and two connections can stay open.
+  unchanged, and nothing on the wire changes. A TCP link both ends dial no
+  longer ends with both ends listing it outbound in `show_peers` and
+  `show_links` after a link flap. When the end holding the link inbound
+  removed the peer and dialed again, the other end, whose connection for the
+  link had gone, answered the dial as a rekey on the connection it arrived on
+  and kept the link as the one it had dialed, while the redialing end
+  installed the answer as a link it dialed. The answering end now holds the
+  link as the peer's dial once a frame from the peer authenticates under the
+  session that answer set up, so one end lists the link outbound and the other
+  inbound. If the answering end later dials the peer again, the node address
+  ordering decides which dial the pair keeps, as for crossed dials; before,
+  that dial always took over the peering. Nothing on the wire changes. Two
+  nodes that already hold each other and both dial again, on a second
+  transport or from a second address, now finish on one session. Before, each
+  could move onto its own dial at its msg2 and then take the other's dial at
+  that dial's first frame, so the two ends held different sessions and stayed
+  split until the link-dead timeout. At the first frame the node address
+  ordering now decides between the two dials as it does for crossed dials, and
+  both ends keep the smaller node's dial. Nothing on the wire changes.
+
+- A node whose first msg2 could not be sent, as when its interface was
+  between rebinds, now installs the peer when it answers the dialer's
+  resent msg1 with the stored msg2. Before, the dialer completed the link
+  but the node never installed it, so the dialer's frames went unanswered
+  until its link-dead timeout.
+
+- A peer that drops its side of a link and dials again now gets this
+  node's bloom filter on the new session. When the link was old enough to
+  rekey, this node answered the dial as a rekey and kept the record of the
+  filter it had last sent, which the peer had discarded with the old
+  peering, so it sent the peer no filter until its outgoing filter for the
+  peer changed or the spanning tree moved. Until then the peer sent no
+  lookups through this node and routed nothing by filter toward it. The
+  node now sends its filter again after every link rekey it answers. The
+  peer that started the rekey receives one extra FilterAnnounce per rekey,
+  and any resends of it the existing announce delivery rules make. No
+  message format changes.
 
 - The link's MMP receiver reports and the estimates built on them stay
   correct. A link or session MMP receiver report claiming a frame counter this
@@ -1999,73 +2479,10 @@ with v0.5.x or earlier peers.
   raising loss, ETX and link cost, and could make an announce resend on a loss
   that was local. An announce whose own frame never left is still resent.
   `show_mmp` now shows these frames per peer and per session as
-  `unsent_frames`. No message format changes.
-- Every XX handshake reject arm now releases the session index and the link it
-  holds. The msg2 self-connect drop and the msg3 reject arms disposed of a leg
-  without returning what that leg had allocated, so each rejected handshake
-  leaked an index and a link entry. One arm is deliberately not fixed like the
-  others: its index comes from the receiver field of the incoming header, which
-  the peer supplies, so freeing it unconditionally would let a hostile peer
-  release an index belonging to an unrelated live session, trading a memory
-  leak for a remote session teardown. That arm frees only after a
-  transport-blind predicate establishes the index is not claimed elsewhere.
-  The outbound ACL-reject arm also regains the reschedule call its dial-gate
-  sibling makes, so a configured peer no longer drops off the dial schedule.
-- A node that answered a rekey, a crossing dial or a restart from a peer's
-  address now returns that address to the peer's link when the inbound
-  handshake is finished with. After every completed rekey in which the node
-  was the responder, the address was left naming the discarded handshake
-  link, so once the peer went away the anonymous-beacon dial never tried that
-  neighbour again from this side; other exits removed the address from a peer
-  that was still connected, so the dial could try an address that already
-  had a peer. The wire format is unchanged.
-- A peer that changes address while its node keeps running and dials again
-  over a link it had dialed itself is now settled at the redial's msg3
-  whichever node has the smaller address: the responder moves the peering
-  onto the new link and retires the old one. Before, a redialler with the
-  larger address sat on a session the responder did not pair with until the
-  responder timed out the old peering (about 40 s at the defaults). A node
-  that withdrew a peer and dials it again is settled the same way. Where the
-  responder had dialed the old link and the redialler has the larger
-  address, the redial is still refused until the old link is declared dead.
-  Nothing on the wire changes.
-- Crossed dials settled at the peer's msg3 now end on one link at both ends,
-  the one the smaller node dialed: the larger node moves onto it and closes
-  the connection of its own dial unless a live link uses it, and the smaller
-  node closes the other. Before, the larger node took the new session but
-  stayed on the link it had dialed, both ends listed their link as outbound,
-  the larger node's link record named a connection the smaller node had
-  closed, and over TCP each node could keep a second connection open with no
-  link on it.
-- A handshake refused part-way now closes the transport connection it ran
-  on, unless another live link uses it: a msg3 the ACL refuses, a msg1
-  refused for want of a session index, a peer refused at the peer cap at the
-  dialer's msg2 or the responder's msg3, and a second peer a leaf refuses at
-  its msg2 or msg3. Over TCP each such connection stayed open until the
-  initiator gave up on it or the handshake timed out, holding a pool entry
-  meanwhile. A leaf's dial refused at its msg2 also no longer leaves its
-  pending dial naming the removed link.
-- The cap on inbound handshakes in flight (`node.limits.max_pending_inbound`)
-  now counts an answered handshake until its msg3, a failure or its timeout
-  ends it. An answer waits for the initiator's msg3 after its msg2 is sent,
-  and that wait was not counted, so the handshakes that stay open longest
-  were not bounded by the cap.
-- A node that ends a later dial of its own at the msg2 without sending a
-  msg3 now resends, byte for byte, the msg3 of the dial that installed the
-  session it holds, while nothing has been heard under that session. When
-  that first msg3 was lost, the peer held no session for the dialer until
-  the link-dead timeout.
-- A node whose msg3 a peer refused during the peer's silent-session back-off
-  no longer counts the session it promoted at its msg2 toward its own
-  back-off for that peer when the link-dead timeout removes it unheard. A
-  removed session that carried no frame now counts against a peer only when
-  the peer dialed it.
-- An anonymous shared-media beacon at the address of a peer's link, or of a
-  path the link has proven, is now dialled once that peer has gone quiet past
-  its liveness, as a beacon naming the peer is. Before, a beacon at any
-  address in the node's link index was skipped, so failover through it waited
-  for the quiet peer to be removed. A beacon is now skipped only at the
-  address of a handshake in progress or of a peer whose link is live.
+  `unsent_frames`. The link spin bit (the SP flag) starts again at each
+  rekey, as the session spin bit already does, instead of freezing until the
+  new session's frame counter passed the old one. No message format changes,
+  and peers take no measurement from it.
 
 #### Sessions and rekey
 
@@ -2075,7 +2492,8 @@ with v0.5.x or earlier peers.
   session into the drain over the one already there, without releasing its
   index, which then stayed registered and allocated until the daemon
   restarted, even after the peer was gone. The cutover now retires the
-  draining session first. Reaching it takes a rekey within 10 seconds of the
+  draining session first, as the node answering a rekey already did before
+  taking the new keys. Reaching it takes a rekey within 10 seconds of the
   last one, which at the default settings means about 6,600 frames a second
   on the link. Nothing on the wire changes.
 
@@ -2092,15 +2510,16 @@ with v0.5.x or earlier peers.
   again at once; if it hears nothing at all, it moves to the new keys at
   that point, and goes back to the old ones if the other end is then heard
   under them. Meanwhile it sends a coordinate-warming message under the
-  old keys at least every 4 seconds. The node that answered a rekey now
-  moves to the new keys as soon as the last handshake message arrives, and
-  sends a coordinate-warming message under them at once, again 1 and 3
-  seconds later until the other end is seen sending under them, and in
-  answer to each message the other end sends under the new keys while it
-  waits (at most one a second). So a rekey between two nodes of this
-  release completes without data in either direction, and the last
-  handshake message is sent once rather than resent until the other end
-  happened to send data. That message is
+  old keys at least every 4 seconds, so a peer on an earlier release that
+  has already moved keeps the old keys while this node's own traffic is
+  paused. The node that answered a rekey now moves to the new keys as soon
+  as the last handshake message arrives, and sends a coordinate-warming
+  message under them at once, again 1 and 3 seconds later until the other
+  end is seen sending under them, and in answer to each message the other
+  end sends under the new keys while it waits (at most one a second). So
+  a rekey between two nodes of this release completes without data in
+  either direction, and the last handshake message is sent once rather
+  than resent until the other end happened to send data. That message is
   resent at 1, 3, 7 and 15 seconds at most, and a copy the local transport
   fails to send no longer abandons the rekey. The old keys are now kept
   for 10 seconds after the first message showing the other end uses the
@@ -2112,7 +2531,9 @@ with v0.5.x or earlier peers.
   `handshake_max_resends`) shape these times, and the resend interval and
   backoff no longer apply to that message; a handshake timeout under 4
   seconds leaves them at their defaults, with a warning in the log. No
-  message format changes.
+  message format changes:
+  peers on earlier releases move to the new keys on the first message
+  under them, as they always have.
 
 - An end-to-end session's metrics no longer go stale after it rekeys.
   While the replaced keys drain, frames the peer sealed under them are
@@ -2123,12 +2544,17 @@ with v0.5.x or earlier peers.
   round-trip time and loss could stop updating for up to a rekey interval
   (`show_sessions` and the session metrics log). Such frames are still
   delivered but no longer reach the session's metrics, and such a report
-  is dropped. A standalone CoordsWarmup now carries the key-epoch flag of
-  the keys it is sealed under, as every other session message does; after
-  an odd number of rekeys it was sent with the flag clear. After a rekey
-  this node started, its session timestamps under the new keys count from
-  the rekey's completion rather than restarting a moment later at its
-  cutover. No message format changes.
+  is dropped. The session spin bit also starts again at each rekey,
+  instead of freezing until the new keys' frame counter passed the old
+  one. A standalone CoordsWarmup now carries the key-epoch flag of the
+  keys it is sealed under, as every other session message does; after an
+  odd number of rekeys it was sent with the flag clear. After a rekey this
+  node started, its session timestamps under the new keys count from the
+  rekey's completion rather than restarting a moment later at its
+  cutover. No message format changes, and peers on earlier releases are
+  unaffected: they use the key-epoch flag only to choose which keys to try
+  first, and take no measurement from the spin bit or from the starting
+  point of the timestamps.
 
 - A session rekey whose setup message or its answer was lost no longer
   waits out the 30 second handshake timeout before trying again. The node
@@ -2143,7 +2569,17 @@ with v0.5.x or earlier peers.
   as that answer took before its first resend, until an answer to a first
   copy is measured. A node of this release answers a copy of a setup it
   has already answered with the same answer, so a lost answer costs one
-  resend interval. No message format changes.
+  resend interval. A peer on 0.5.3 drops the copy, and the rekey ends at
+  the handshake timeout as before. A peer on 0.5.0 to 0.5.2 at the larger
+  address of the pair starts its handshake again on the copy and answers
+  it, and when its first answer was slower than the first resend the rekey
+  fails: if the peer is sending, the node sees it stay on the old keys and
+  starts again at its confirmation deadline, with its first resend backed
+  off, and no data is lost; if the peer is silent, the node moves to keys
+  the peer discarded at that deadline, and its data is lost until the
+  peer's own next rekey, which comes within seconds when the peer's rekey
+  timer is already due, as it is when this node's rekey was its scheduled
+  one. No message format changes.
 
 - An end-to-end session whose peer restarted, or dropped the session, no
   longer carries this node's data into the void until its next scheduled
@@ -2163,9 +2599,11 @@ with v0.5.x or earlier peers.
   address of the pair, refuses a new rekey setup. A peer that restarted and
   stays silent is therefore reached about 30 seconds after it was last
   heard, and one that opens a session itself as soon as that session
-  completes. A peer that is legitimately silent while this node sends
-  (session MMP mode Minimal with one-way traffic) draws at most one extra
-  rekey each time the wait doubles. No message format changes.
+  completes. Peers on
+  earlier releases answer the extra rekeys as ordinary ones; a peer that is
+  legitimately silent while this node sends (session MMP mode Minimal with
+  one-way traffic) draws at most one extra rekey each time the wait
+  doubles. No message format changes.
 
 - An end-to-end session's first handshake can no longer be held back or
   canceled by a setup message nobody has proven, and a lost last message
@@ -2201,7 +2639,11 @@ with v0.5.x or earlier peers.
   `handshake_resend_interval_ms` and `handshake_resend_backoff` say, which
   now shape only link handshakes. A node no longer records a session's
   peer key from a session whose handshake has not completed, and logs name
-  such a session by its address. No message format changes.
+  such a session by its address. No message format changes, and peers on
+  earlier releases complete these handshakes as before. When a 0.5.0 to
+  0.5.3 peer's handshake crosses this node's, both settle on the same one
+  unless the first three copies of the peer's last message are lost, which
+  leaves the two ends on different keys until a rekey repairs them.
 
 - The control socket no longer reports a session's peer key before a
   handshake has proven it. `show_sessions` gave every session an `npub`: a
@@ -2225,99 +2667,20 @@ with v0.5.x or earlier peers.
   Before, any datagram naming a source could place coordinates for that
   source in the destination's cache without a session or a key.
 
-- A session endpoint now makes the checks FRC-2501 requires of a receiver
-  (Sections 5.1, 5.2, 5.4 and 5.9), and discards what fails them without an
-  answer. A handshake message or routing signal is dropped before dispatch if
-  its `payload_len` is not the bytes after its prefix or its prefix sets a
-  reserved bit. A SessionSetup, SessionAck or SessionMsg3 with a body flag bit
-  set or a byte after its Noise message is refused: a setup opens no session
-  and draws no SessionAck, and an ack or msg3 completes nothing. A routing
-  signal with bytes after its body is refused; its reserved flags byte is
-  ignored, as FRC-2201 Section 6.3 says. An established message with a reserved
-  prefix bit, or whose `payload_len` is not its ciphertext less the tag, is
-  dropped before any key is tried. One that authenticates with any
-  `inner_flags` bit set, all of them being reserved, takes its replay slot but
-  is not delivered, and writes no coordinates.
-  Before, all of these were accepted. A transit node still reads the
-  coordinates of such messages, as FRC-2501 Section 5.1 allows. FIPS senders
-  already conform, so nothing on the wire changes.
-- A lost link rekey msg3 is now resent until the responder answers on the new
-  session. Once the initiator had cut over, any frame from the responder
-  stopped the resend, including one still sent on the old session, which is
-  what a responder that never received msg3 sends. The resend then never ran,
-  and the link stayed split until the link-dead timeout tore it down. Only a
-  frame on the new session now confirms msg3. The wire format is unchanged.
-- An unreadable msg3 no longer discards the responder's pending link
-  handshake. The responder matches msg3 to its handshake by an index that
-  travels in cleartext in msg2, so anyone who saw msg2 could send garbage
-  under it, and the genuine msg3 then found no handshake: on a new link the
-  two ends stayed split until the link-dead timeout, and a rekey never
-  completed. The responder now keeps the handshake, rolled back to its
-  pre-read state, without extending its timeout. A msg3 that reads but then
-  fails is still refused and torn down. The wire format is unchanged.
-- A link handshake left pending at a peer's address, by a replayed msg1 or an
-  abandoned attempt, no longer blocks that peer's rekeys and dials until it
-  times out. Every new msg1 from the address was answered with the pending
-  handshake's msg2, which only the original msg1's sender can read. A
-  different msg1 now gets its own handshake, and an identical one, which is
-  what a resend sends, is still answered from the stored msg2. Each distinct
-  msg1 now costs the responder a handshake, metered by the existing msg1 rate
-  limits. The wire format is unchanged.
-- A forged rekey msg2 no longer ends the rekey cycle. The initiator matches
-  msg2 to the rekey by an index that rekey msg1 carries in cleartext, so anyone
-  on the path could answer first, either with a msg2 that does not authenticate
-  or with a valid one under another static key, and either one abandoned the
-  cycle, so rotation could be suppressed for as long as the forgeries
-  continued. The initiator now restores its handshake after such a msg2 and
-  keeps the cycle, and the peer's own msg2 completes the rekey. Each forgery
-  costs the initiator the msg2 key agreement until the cycle ends; the msg1
-  resend budget bounds that. The wire format is unchanged.
-- XX FMP rekey no longer diverges under timer jitter, which unblocked
-  re-enabling the rekey jitter on next (`REKEY_JITTER_SECS = 15`; see
-  `### Changed`). With jitter the two directions of a link rekey close
-  together in time, and three defects specific to the XX three-message
-  rekey state machine could each leave the endpoints committed to
-  different Noise sessions — silent session divergence that starved the
-  receiver into ~50% post-rekey ping loss and a 30-second heartbeat
-  link-dead teardown (tree parent loss, routing failure) while every
-  crypto, transport, and link-state gate stayed green. All three are
-  fixed:
-  - The K-bit-flip handler promoted whatever pending session existed the
-    instant the header bit flipped, which under interleaved rekeys could
-    be a stale pending from an earlier epoch. It now trial-decrypts the
-    inbound frame against the pending session and promotes only on an
-    authenticated decrypt, delivering that plaintext through the
-    canonical path and leaving the pending untouched otherwise — the
-    same cutover discipline used on FSP.
-  - The FMP rekey msg3 was sent once, so a lost datagram left the
-    responder without the new session. The msg3 payload is now retained
-    and retransmitted over the existing link until a peer frame
-    authenticates against the pending or post-cutover current session,
-    abandoning after the configured handshake-resend budget. Per-link
-    rekeys are also serialized: a new rekey does not start while one
-    awaits cutover or is still retransmitting msg3.
-  - The `handle_msg3` cross-connection and rekey-responder paths were
-    partitioned by a fixed 30-second session-age threshold, but a rekey
-    resets the session-age clock, so under jitter a rekey-aged msg3 was
-    frequently under 30 seconds and got swallowed by the
-    initial-handshake cross-connection branch, which discarded the
-    peer's rekey session with no pending slot while the peer cut over to
-    it anyway. The cross-connection branch is now bounded by the same
-    jitter-aware session-age floor the rekey responder uses, so the two
-    paths partition with no overlap. At zero jitter the floor equals the
-    previous 30-second constant, so default-cadence behavior is
-    unchanged.
-- XX rekey dual-initiation race that broke six pair-directions
-  post-rekey when both endpoints initiated rekey simultaneously.
-  The `handle_msg3` tie-breaker only fired when `rekey_in_progress`
-  was still true, but XX's three-message handshake lets both sides
-  clear that flag (via `set_pending_session`) before either's msg3
-  lands. The drop-on-pending-session guard then silently discarded
-  the peer's msg3, each side cut over to its own initiator session,
-  and the link broke asymmetrically. The tie-breaker now also fires
-  when `pending_new_session().is_some()`, applying the same
-  smaller-NodeAddr resolution rule. Mirrored to the FSP rekey msg1
-  path for symmetry.
+- A session endpoint now makes the checks FRC-1501 Section 5.1 requires, and
+  discards what fails them without an answer. A handshake message or routing
+  signal is dropped before dispatch if its `payload_len` is not the bytes after
+  its prefix or its prefix sets a reserved bit. A SessionSetup, SessionAck or
+  SessionMsg3 with a body flag bit set or a byte after its Noise message is
+  refused: a setup opens no session and draws no SessionAck, and an ack or msg3
+  completes nothing. A routing signal with a reserved flag bit or bytes after
+  its body is refused. An established message with a reserved prefix bit, or
+  whose `payload_len` is not its ciphertext less the tag, is dropped before any
+  key is tried. One that authenticates with a reserved `inner_flags` bit takes
+  its replay slot but is not delivered, and writes no coordinates. Before, all
+  of these were accepted. A transit node still reads the coordinates of such
+  messages, as Section 4.7 allows. FIPS senders already conform, so nothing on
+  the wire changes.
 
 #### Transports
 
@@ -2387,17 +2750,44 @@ with v0.5.x or earlier peers.
   on purpose, as a control-API disconnect does, now lets the writer finish the
   frames already queued, within five seconds, instead of discarding them, so a
   Disconnect sent just before the close reaches the peer. Stopping the
-  transport, or a connection that has failed, still discards them.
+  transport, or a connection that has failed, still discards them. Closing a
+  BLE link no longer discards what was queued on it. A Disconnect sent just
+  before a deliberate close was never written, so the peer kept its session
+  until link-dead detection. A closed BLE link's writer now finishes its
+  queue, for at most five seconds, as on TCP, Tor and Nym, and stopping the
+  transport still stops it.
   ([#150](https://github.com/jmcorgan/fips/pull/150),
   [@fr34aky](https://github.com/fr34aky))
 
-- Every BLE dial now goes to the PSM the peer advertised. Only the scan
-  loop's probe used it; a node-initiated dial (a configured peer, or a
-  redial after a link drops) went to the configured PSM, which a platform
-  that assigns listener PSMs never listens on. A learned PSM is forgotten
-  only when a dial to that same PSM is refused, not when a dial times out
-  or went out at another value, so an unreachable peer keeps the PSM it
-  advertised.
+- Two BLE nodes that can each reach the other no longer fail to link when only
+  one of them can dial. The node with the smaller address stood every inbound
+  link down so that its own outbound would win, and when that outbound could
+  not succeed (on a platform that assigns listener PSMs, it was dialed at the
+  wrong one), it dropped a working link every thirty seconds in favor of one
+  it could never build; seen between two Android phones. A lone link is now
+  always admitted, whichever side dialed it. Node order only settles a race
+  between links whose FIPS session has not yet started: when a second link to
+  the same peer, dialed from the other end, completes within one connect
+  timeout of the first, both ends keep the one the smaller node dialed, so a
+  simultaneous dial cannot leave each side holding the link the other closed.
+  Outside that window a second link at the same address no longer overwrites
+  the first; whether a second link at another address is kept depends on
+  whether the first carries the peer's session (see Security). The
+  `tiebreaker_yields` and `tiebreaker_drops` counters are gone;
+  `duplicate_link_replacements` counts races settled in the newcomer's favor.
+  Every BLE dial now goes to the PSM the peer advertised. Only the scan loop's
+  probe used it; a node-initiated dial (an auto-connect, a path probe) went to
+  the configured PSM, which a platform that assigns listener PSMs never
+  listens on. A learned PSM is forgotten only when a dial to that same PSM is
+  refused, not when a dial times out or went out at another value, so an
+  unreachable peer keeps the PSM it advertised.
+  ([#166](https://github.com/jmcorgan/fips/pull/166),
+  [@Origami74](https://github.com/Origami74))
+
+- A BLE channel the scan loop probed with `auto_connect` off is now closed
+  once the handshake timeout passes without a handshake, as v0.5.4 already
+  closes other channels that never carry one, and is not probed again until
+  its address rotates or a new discovery session offers it.
 
 - The Ethernet packet socket and the UDP listen socket now get the buffers they
   ask for. Plain `SO_RCVBUF` and `SO_SNDBUF` are capped at `net.core.rmem_max`
@@ -2435,26 +2825,6 @@ with v0.5.x or earlier peers.
 
 - A beacon heard just before an Ethernet interface went away no longer makes the
   node dial that neighbor on the interface it has just lost.
-- A failed BLE dial, to a peer that refuses the connect or never answers
-  it, holds off the next dial to that address, doubling from 1 s to 60 s,
-  as in 0.5.4, but a dial whose connect completes now clears it: there is
-  no BLE key exchange after the connect for it to wait on. A peer that
-  takes the connect and then closes the link, or whose link our own pool
-  refuses because it is full, is still dialed on every send, and the scan
-  loop's probes keep their own retry book.
-- Two BLE nodes that dial each other at the same moment no longer lose
-  both links. Each kept the channel it had dialled and closed the one the
-  other dialled, so both were left holding a closed channel and had to
-  dial again, often into the same race. A second channel to a linked
-  address is now held open until the handshake identifies the peer, and
-  both ends then keep the channel the node with the smaller address
-  dialled. The other channel finishes sending what it holds before it
-  closes. The `duplicates_held` and `duplicates_closed` counters report
-  these races. A node that answers its peer's handshake before sending its
-  own no longer closes the link while settling the crossed handshakes: that
-  close was aimed at its own handshake's connection, and on BLE it took
-  every channel at the address, the peer's link and the handshake's last
-  message with it.
 
 - The buffers for socket control messages in the UDP receive, UDP segmentation
   offload and DNS responder paths are aligned for the header they hold. They
@@ -2626,52 +2996,6 @@ with v0.5.x or earlier peers.
   step held it for as long as the step. The delay is now measured on the
   monotonic clock. The advert-age filter the sweep applies stays on the wall
   clock, since advert timestamps are wall time.
-- A node no longer relays away the answer to its own lookup. A request is
-  flooded to every tree peer whose bloom filter claims the target, so a false
-  positive can send a copy out into the wider network and circulate it back to
-  the node that originated it. The only identity test on arrival was whether
-  the request named this node as the target, which a lookup this node
-  originated never satisfies, so the copy was filed in the request dedup cache
-  as ordinary transit under this node's own `request_id`. When the target
-  answered, the reply was reverse-path forwarded to the peer that looped the
-  request, the pending lookup was never satisfied, and discovery reported that
-  its requests went unanswered while the answers were in fact arriving. An
-  inbound response is now matched against this node's outstanding lookups
-  before the transit dedup record, and a returning copy of this node's own
-  request is dropped as the duplicate it is rather than recorded, so that id
-  never enters the transit cache at all. This was a race rather than a hard
-  failure: a reply that beat the looped copy found a clean cache and
-  succeeded, and the failure grew likelier as the bloom fill ratio rose.
-  Contributed by Arjen.
-- A lookup request of this node's own, returning to it, is no longer counted as
-  a duplicate from the peer that delivered it. The fix above drops that copy,
-  and it recorded the drop under the existing `req_duplicate` rejection, whose
-  documented meaning is that a peer resent a request. A returning copy has a
-  nonzero floor in healthy operation and rises with the bloom fill ratio, so
-  folding the two together put a permanent number on a counter an operator
-  reads as neighbour misbehaviour, and made the two events indistinguishable.
-  It now has its own rejection reason and counter, `req_own_loopback`, shown in
-  `fipstop` as "Own Loopback". `req_duplicate` returns to meaning only what it
-  says.
-- A leaf-profile node no longer self-elects as tree root. A leaf holding the
-  smallest node address elected itself, but its peers refuse a non-full node as
-  a parent, so it formed an isolated second root and partitioned the mesh: a
-  multi-hop session from the leaf to a non-adjacent full node then failed,
-  because the far node could not route a handshake reply back into the leaf's
-  separate coordinate tree. A leaf now attaches under its full upstream and
-  holds that subtree's coordinate for its own routing; it never announces that
-  coordinate, reaching peers via the ones carried on its session frames, and
-  the upstream already advertises it in the upstream's bloom filter.
-  `Node::with_identity` also derives the node profile, leaf-only flag and bloom
-  state from the config as `Node::new` does, where it previously hardcoded the
-  full profile and silently dropped a configured leaf or non-routing profile.
-- A node whose parent goes away no longer takes a non-routing or leaf peer as
-  its parent. Choosing a parent from an announce already left such peers out,
-  since they do not forward transit, but the recovery after a parent was lost
-  considered every peer, so a node could attach under a peer that would not
-  carry its traffic and stay there until the topology changed. Recovery now
-  leaves out the same peers, and a node with no other candidate makes itself
-  root.
 
 #### Native datagram API
 
@@ -2747,15 +3071,17 @@ with v0.5.x or earlier peers.
   FIPS changes with the precedent for each. A few internals they misdescribed
   are corrected too.
 
-- Documents that overstated what FIPS does are corrected. Three corrections
+- Documents that overstated what FIPS does are corrected. Four corrections
   change what an operator should expect: `fips0` is reachable from any node
   that can route to this one, not only from direct peers, and the peer ACL
   decides only which nodes may link directly; direct peers learn a node's
-  npub, transit nodes see both ends' node addresses, and mDNS and Nostr
-  adverts expose its npub, so FIPS is not an anonymity network; and a native
-  API flow on a held port is accepted from any node with a session, and
-  native datagrams never pass through the TUN, so the `fips0` nftables
-  firewall neither filters nor counts them. The design and
+  npub, transit nodes see both ends' node addresses, and Ethernet beacons,
+  mDNS, BLE and Nostr adverts expose its key or npub, so FIPS is not an
+  anonymity network; a native API flow on a held port is accepted from any
+  node with a session, and native datagrams never pass through the TUN, so
+  the `fips0` nftables firewall neither filters nor counts them; and
+  `node.leaf_only` only marks the node leaf-only in its status and bloom
+  reports, leaving forwarding and routing unchanged. The design and
   reference documents no longer list radio, serial or dialup transports as
   available (they are planned), the README says the Ethernet transport runs
   on Wi-Fi in infrastructure mode on Linux and macOS and that BLE is
@@ -2788,55 +3114,56 @@ with v0.5.x or earlier peers.
   through a local proxy (sslh, stunnel, a userland port forwarder) sees every
   peer arrive from the proxy's address and should raise the limit.
 
-- A peer that completes a handshake and then never sends an authenticated
-  frame can no longer make the node set up a new link for it on every
-  handshake. Each such link cost a tree announce and a stale peer entry until
-  the link-dead timeout removed it. After three links in a row from one
-  identity end without an authenticated frame, at one startup epoch, the node
-  stops promoting that identity's inbound handshakes at that epoch for 30
-  seconds, doubling with each further silent link up to 10 minutes: its msg3s
-  are dropped unanswered (its msg1s are still answered, since the identity is
-  not known before msg3). Any authenticated frame from the identity clears the
-  record. A handshake at a new epoch (a restart) is never refused, handshakes
-  on a link the node already holds are handled as before, and the node's own
-  dials to the peer are unaffected. Refused msg3s are counted as a new
-  `silent_backoff` handshake reject, apart from `bad_state`, and
+- A peer that completes msg1 and then never sends an authenticated frame can
+  no longer make the node set up a new link for it on every msg1. Each such
+  link cost a msg2, a tree announce and a stale peer entry until the link-dead
+  timeout removed it. After three links in a row from one identity end without
+  an authenticated frame, at one startup epoch, the node drops that identity's
+  msg1s at that epoch unanswered for 30 seconds, doubling with each further
+  silent link up to 10 minutes. Any authenticated frame from the identity
+  clears the record. A msg1 at a new epoch (a restart) is never refused, a
+  resend of the msg1 an existing link was set up from is still answered, and
+  the node's own dials to the peer are unaffected. Refused msg1s are counted
+  as a new `silent_backoff` handshake reject, apart from `bad_state`, and
   `HandshakeStats` and `HandshakeStatsSnapshot` gain a public `silent_backoff`
   field.
-- The security reference and the mesh layer design no longer say, as in
-  0.5.4, that the peer allowlist is consulted once msg1 is decrypted.
-  With the XX handshake the initiator's identity arrives in msg3, so the
-  node applies `peers.allow` and `peers.deny` to an inbound initiator only
-  after it has rate-limited and processed msg1, given the link a session
-  index, sent msg2 and read msg3, and before it promotes the link. A
-  refused initiator is sent an encrypted Disconnect, and the msg1 rate
-  limit bounds how many handshakes it can open, not the msg3s it sends on
-  each.
-- A forged msg2 that does not authenticate still costs a dialing node one
-  Diffie-Hellman operation, as in 0.5.4, on a first dial and at each link
-  rekey, because its encrypted static key fails to decrypt before the
-  second. Because the XX msg1 carries no static key, a forger can also
-  answer with a msg2 that authenticates under its own key. Reading one of
-  those costs two operations, as a genuine msg2 does, and a rekey or a
-  dial that names its peer refuses it because the key is not that peer's.
-  The number of forged msg2s a node reads during one handshake is still
-  not limited.
-- The peer static key is verified on both FMP handshake paths, not only at
-  rekey. Under Noise XX the static is learned during the handshake rather than
-  pinned in advance, and neither path that learns one checked it against what
-  we already knew, so an attacker able to observe and inject on path could
-  substitute their own identity on a fresh dial and on an established link. On
-  a fresh dial we recorded who we meant to reach and then overwrote it with
-  whoever answered without comparing the two, so an attacker who raced the real
-  peer to msg2 became the peer — promotion, the ACL check and the peer registry
-  all ran on the answering identity — and the intended node was never reached.
-  On an established link a rekey msg2 was matched to its peer only by the
-  session index we had put in the cleartext msg1 header, so anyone who saw that
-  header could answer with their own static and take the link over at cutover.
-  Both are now compared before anything is committed, with the dial-time
-  expectation held in a field that has no setter so the handshake cannot
-  overwrite it. Anonymous dials still promote whoever answers, which is what
-  shared-media discovery means.
+
+- At a link rekey, the number of forged msg2s a node reads is now limited.
+  A rekey msg2 names its rekey by the index the msg1 carries in cleartext,
+  so anyone who saw the msg1 could make the node read any number of forged
+  msg2s, each costing a Diffie-Hellman operation, from any address. Once a
+  link rekey has read and refused 8 msg2s, the node reads a msg2 for it only
+  when it arrives on the peer's link, and drops the rest unread, counted in
+  the `off_link` handshake statistic. The genuine msg2 from the link is
+  always read, so a forger still cannot end the rekey; a peer that changes
+  address during a rekey that has refused 8 has its msg2 dropped, and the
+  msg1 resend draws the answer again. Each rekey attempt starts its own
+  count. A first dial and an end-to-end session's rekey are unchanged, and
+  nothing on the wire changes.
+
+- A captured msg1 from a peer's earlier run no longer tears down a live
+  peering when it is replayed. A handshake from a held peer at a new
+  startup epoch is now answered into a pending restart held beside the
+  peering, and replaces the peering, with the restart's resets of the
+  tree, the filter and the end-to-end session, only once a frame under its
+  session authenticates; the restart dampener is stamped then, not at the
+  msg1. There is one exception: when this node's own dial to the peer
+  completes at that same new epoch while the restart is pending, and this node
+  has the larger node address, the node takes the pending restart at once,
+  without a frame under it. The completed dial shows that the peer did
+  restart, so a msg1 captured from an earlier run cannot take this path.
+  Before, once the peer had been silent for 15 s, as when one or two
+  heartbeats are lost, anyone holding such a msg1 could replay it from any
+  address: the node tore the peering down, and the dampener it stamped
+  refused the genuine peer's restart for the next 15 s. A copy of a
+  restart msg1 from the pending restart's own address draws the stored msg2, a
+  copy from another address draws nothing, at most eight distinct restart
+  msg1s from one peer are answered within 15 s, and a pending restart that no
+  frame proves is dropped at the handshake timeout. A second restart msg1 that
+  arrives while the first is under 2.5 s old, as from a restarted peer that
+  dials two addresses, waits for the first to be proven, and is answered at
+  its resend about three seconds later if it is not.
+  Nothing on the wire changes.
 
 #### Sessions and rekey
 
@@ -2856,14 +3183,15 @@ with v0.5.x or earlier peers.
   node's own, one tie-break that both ends evaluate alike decides which
   survives. A copy of a setup already answered draws the same answer
   again. At the smaller address a setup is still refused while the node's
-  own completed rekey waits for the peer. Session rekeys are now started by
-  the session's own rekey machine: at the configured thresholds, never
-  while a rekey of its own is in flight or waiting for the peer, and not
-  within 10 seconds of a cutover or 30 seconds of completing a rekey the
-  peer started; a rekey with no answer within the handshake timeout is
-  given up, and the next waits one tick, doubled for each rekey given up
-  in a row (at most 120 seconds at the defaults), plus up to 15 seconds.
-  For sessions, a
+  own completed rekey waits for the peer, since a peer on an earlier
+  release commits to the new keys on the answer. Session rekeys are now
+  started by the session's own rekey machine: at the configured
+  thresholds, never while a rekey of its own is in flight or waiting for
+  the peer, and not within 10 seconds of a cutover or 30 seconds of
+  completing a rekey the peer started; a rekey with no answer within the
+  handshake timeout is given up, and the next waits one tick, doubled for
+  each rekey given up in a row (at most 120 seconds at the defaults),
+  plus up to 15 seconds. For sessions, a
   threshold above the largest the rekey timers take is taken as that
   largest value, which never falls due. The session counters keep their
   names: `rekey_armed` counts setups answered, `rekey_held` setups
@@ -2875,16 +3203,6 @@ with v0.5.x or earlier peers.
   the node give up a rekey still in flight, and `pending_replaced` those
   that displaced a completed rekey of its own still waiting for the peer.
   No message format changes.
-- A session rekey now checks that its SessionAck came from the session's peer
-  before answering it. Under Noise XX the responder's static key arrives in
-  msg2, and the rekey path wrote and sent msg3 and installed the new keys as
-  pending without comparing that key to the peer the session was opened with,
-  although the first-contact path did. Anyone on the path who saw the rekey
-  msg1 could answer it under their own key, receive msg3, and have the
-  initiator adopt that session at cutover. The key is now compared, x-only,
-  before msg3 is written; a mismatch rolls the handshake back, keeps the rekey
-  for the peer's own ack, and is counted as `rekey_key_mismatch`. The wire
-  format is unchanged.
 
 #### Routing and discovery
 
@@ -2981,7 +3299,8 @@ with v0.5.x or earlier peers.
   root in the same test. An upgrade leaves alone the directories that only
   an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
   (v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) stayed
-  owned by uid 1001 after an upgrade from v0.5.1. Everything on a router
+  owned by uid 1001 after an upgrade from v0.5.1. An edited
+  `/etc/fips/fips.yaml`, which opkg keeps, stayed so too. Everything on a router
   from which an earlier `.ipk` was removed, and not reinstalled, keeps
   that owner too. `find / -xdev -user 1001` lists what is left, and
   `chown root:root` corrects each. The `.apk` was not affected.

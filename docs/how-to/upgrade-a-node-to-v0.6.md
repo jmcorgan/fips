@@ -31,8 +31,19 @@ is still accepted.
 Move the key before you upgrade. Put the nsec alone on one line in
 `fips.key` beside the config, with mode 0600, set
 `node.identity.persistent: true`, and delete the `nsec:` line. On Linux,
-for example, run `(umask 077; cat > /etc/fips/fips.key)`, paste the
-nsec, press Enter and then Ctrl-D, and edit `/etc/fips/fips.yaml`.
+for example, open a root shell with `sudo -i`, run
+`(umask 077; cat > /etc/fips/fips.key)`, paste the nsec, press Enter and
+then Ctrl-D, and edit `/etc/fips/fips.yaml`. The command needs the root
+shell, because an ordinary user cannot write the file.
+
+If a Debian or Ubuntu upgrade has already failed on this, or on any other
+setting the node refuses, apt's output says to fix the cause but does not
+name it. The reason is in `sudo journalctl -u fips`. The package is left
+half-configured, so after the fix finish the upgrade:
+
+```sh
+sudo dpkg --configure -a
+```
 
 ### A key file beside an ephemeral configuration
 
@@ -77,6 +88,14 @@ is 250. Lower `debounce_ms`, raise `node.link_dead_timeout_secs`, or set
 `node.netmon.enabled: false`. See
 [Medium-Change Detection](../reference/configuration.md#medium-change-detection-nodenetmon).
 
+### Two Ethernet transports on one interface
+
+Two `transports.ethernet` instances that name the same interface are
+now refused when the config is loaded, whatever their `ethertype`, with
+an error naming both transports and the interface. v0.5.x accepted
+such a config. Give each interface one Ethernet transport. See
+[bind-transports-to-interfaces.md](bind-transports-to-interfaces.md).
+
 ## Settings that were removed
 
 `node.rekey.enabled` and `node.tick_interval_secs` are ignored, and the
@@ -95,8 +114,34 @@ rather than ignored; see [above](#nodeidentitynsec).
 
 ## Values that now run differently
 
-Both changes below shipped in v0.5.4, so they matter only to a node
+A value outside its bound is not refused. The node runs at the bound
+and logs a warning naming the key, the configured value and the value
+it uses. The bounds in the first section below are new in v0.6.0. The
+two changes after it shipped in v0.5.4, so they matter only to a node
 upgraded from v0.5.3 or earlier.
+
+### Bounds new in v0.6.0
+
+Each of these is applied at start, with its warning, unless the entry
+says otherwise:
+
+- `node.link_dead_timeout_secs` runs at no less than 30; see
+  [above](#medium-change-detection-and-a-short-link-dead-timeout).
+- `node.cache.coord_ttl_secs` runs at no less than 300.
+- `node.rendezvous.nostr.signal_ttl_secs` runs at no less than 120,
+  which also decides the smallest `replay_window_secs` the node accepts;
+  see [above](#replay_window_secs-of-240-or-less).
+- `node.rendezvous.nostr.attempt_timeout_secs` runs at no less than 10.
+- `node.rendezvous.nostr.max_concurrent_incoming_offers` runs at no less
+  than 16, and `max_concurrent_offers_per_npub` at no less than 4, 0
+  included.
+- `node.rekey.after_secs` below 45 runs at 45 on links: 15 s of jitter
+  plus the 30 s link age at which a peer answers a rekey. End-to-end
+  sessions use the value as given. The warning is logged once, when the
+  first link comes up.
+- `node.rate_limit.handshake_timeout_secs` above 30 is kept for first
+  link handshakes and for end-to-end session handshakes, and a link
+  rekey attempt still ends within 30 s.
 
 ### A pinned bloom filter cap
 
@@ -151,6 +196,20 @@ once and counts as one failure once every dial in it has failed, so a peer with
 several addresses backs off at the same pace as a peer with one. See
 [Retry / Backoff](../reference/configuration.md#retry--backoff-noderetry).
 
+### Inbound TCP connections are limited per source
+
+A TCP transport now accepts at most 8 inbound connections at once from
+one source, one IPv4 address or one IPv6 /64
+(`transports.tcp.max_inbound_per_source`); v0.5.x had only the overall
+inbound cap. The node closes a ninth connection from that source at
+once and counts it in the transport's `source_rejected` statistic. A
+TCP listener behind a local proxy (sslh, stunnel, a userland port
+forwarder) sees every peer arrive from the proxy's address, and a
+listener with more than 8 TCP peers behind one NAT address or one /64
+meets the limit too. Raise it on such a node, or set it at or above
+the transport's inbound cap to turn it off. See
+[TCP](../reference/configuration.md#tcp-transportstcp) in the configuration reference.
+
 ### Multipath is on by default
 
 `node.path.enabled` defaults to `true`. A node with two paths to a peer
@@ -174,13 +233,15 @@ written as a host name, and `nat`, do not count. The v0.5.x peer
 discards each probe as an unknown link message type, logged at debug.
 At the default settings these probes come at most
 twelve times in the first hour and six times in each hour after, while
-the address is held. A release rehearsal on 2026-12-06 ran v0.6.0
-against v0.5.3 and against the v0.5.4 maintenance line in Docker. Of
-the multipath traffic, only those probes reached the older node, each
-a 27-byte link message inside the encrypted link. Nothing reached the
-second interfaces, and `fipsctl path show` on the v0.6.0 node listed
-one path for the peer. All thirteen runs passed, and no link between
-the versions was lost.
+the address is held. This was tested at the release's source content,
+in Docker, in three runs against v0.5.3 and three against v0.5.4, one of
+each three an hour long. Of the multipath traffic, only those probes
+reached the older node, each a 27-byte link message inside the
+encrypted link: six in the first five minutes and twelve in the first
+hour. Nothing was sent on the second network, and `fipsctl path show`
+on the v0.6.0 node listed one path for the peer. All six runs passed.
+The only link lost was in the four shorter runs, where the test killed
+the older node on purpose; the link came back once it was running again.
 
 ## Logs, scripts and tools
 
@@ -244,16 +305,44 @@ that writes to a socket itself.
 ## The mesh firewall: merging a kept `fips.nft`
 
 The packaged `fips.nft` gained a `forward` chain that polices
-`fips-gateway` port forwards, which the `inbound` chain never sees.
-The `.deb` and Arch packages keep a `fips.nft` you edited, and the
-tarball installer keeps any existing `fips.nft`, edited or not. A host
-that kept one gets the chain only after merging in the packaged file:
-`.deb` asks whether to keep yours, the Arch package writes the new one
-as `fips.nft.pacnew`, and the tarball installer as
-`fips.nft.template`. A file kept from v0.5.2 or earlier also lacks the
-`fips_if` define, which must equal `tun.name`. Merge, then reload with
-`nft -f /etc/fips/fips.nft`. See
+`fips-gateway` port forwards, which the `inbound` chain never sees. The
+`.deb` and Arch packages keep a `fips.nft` you edited, and the tarball
+installer keeps any existing `fips.nft`, edited or not. A host that kept
+one gets the chain only after merging in the packaged file: the `.deb`
+asks whether to keep yours and then writes the new one as
+`fips.nft.dpkg-dist`, the Arch package writes it as `fips.nft.pacnew`,
+and the tarball installer as `fips.nft.template`. A node moved from the
+tarball to the RPM keeps the tarball's `fips.nft`, and the RPM writes
+its own beside it as `fips.nft.rpmnew`. A file kept from v0.5.2 or
+earlier also lacks the `fips_if` define, which must equal `tun.name`.
+Merge, then reload with `nft -f /etc/fips/fips.nft`. See
 [enable-mesh-firewall.md](enable-mesh-firewall.md).
+
+### Debian and Ubuntu: an edited `fips.nft`
+
+dpkg asks about an edited `/etc/fips/fips.nft` during the upgrade. The
+default, N, keeps yours. Y installs the new file, and the upgrade loads
+it at once if `fips-firewall` is running. The new file names `fips0`, so
+on a host that renamed the TUN the firewall then stops filtering the
+mesh interface: set `define fips_if` to your `tun.name` in it and run
+`sudo systemctl reload fips-firewall`.
+
+An upgrade run without a terminal, such as from a script or a
+configuration management tool, cannot ask. It stops at the question with
+`fips`, `fips-dns` and `fips-gateway` stopped and the package not
+configured. Give the answer on the command line, with `--force-confold`
+to keep your file or `--force-confnew` to take the new one:
+
+```sh
+sudo apt install -y -o Dpkg::Options::=--force-confold ./fips_0.6.0_<arch>.deb
+```
+
+`dpkg -i` takes the same two options directly. To recover an upgrade that
+has already stopped at the question:
+
+```sh
+sudo dpkg --configure -a --force-confold
+```
 
 ## Where the node reads its configuration
 
@@ -285,23 +374,53 @@ followed by the user's config directory, `~\.fips.yaml` and
 `.\fips.yaml`, and the peer lists are read only from
 `C:\ProgramData\fips`. A node that ran from files there now starts on
 another config, possibly as another identity, and no longer applies
-those peer lists; it logs a warning at start naming each file left
-there. Move the files the node needs into `C:\ProgramData\fips` before
-you upgrade, then run `install-service.ps1` again.
+those peer lists. If its only config was there, it may not start at all:
+with no config file it has no transport, and the start fails with
+`no operational transports`. It logs a warning at start naming each file
+left there. Move the files the node needs into `C:\ProgramData\fips`
+before you upgrade, then upgrade with the commands in
+[Upgrading on Windows](../reference/packages.md#upgrading-on-windows),
+which run `install-service.ps1` and also handle a v0.5.4 service that
+does not exit when it is stopped.
 
 ## OpenWrt routers
+
+### Restart FIPS after upgrading a gateway router
+
+On OpenWrt 25.12, a router that runs `fips-gateway` can come up from the
+upgrade without FIPS on its LAN Ethernet port. The gateway's first start
+removes the old LAN prefix and reloads the network, which recreates
+`br-lan`. If `br-lan` goes away at the moment the new daemon is binding
+it, the `lan` transport fails to start and is not tried again. Peers
+reached over raw Ethernet on the LAN are affected; peers over UDP and TCP
+are not. It happened in 10 of 32 measured upgrades from v0.5.4 on 25.12,
+and in none of 22 on 24.10. A fix is planned for the next maintenance
+release.
+
+After the upgrade, wait until the LAN is back, then restart the daemon
+and check that the transport list includes `lan`, or the name your config
+gives the transport on `br-lan`:
+
+```sh
+/etc/init.d/fips restart
+fipsctl show transports
+```
 
 ### Kept transport blocks need `optional: true`
 
 The package now ships the `mesh0`, `mesh1`, `ap0` and `ap1` Ethernet
 transports enabled with `optional: true`, and `fips-mesh-setup` and
 `fips-ap-setup` no longer edit the transport blocks in `fips.yaml`. An
-upgrade keeps your `/etc/fips/fips.yaml`, so it does not gain the new
-key. A block a v0.5.x setup script uncommented has no `optional` key and
-is therefore required: while its interface is absent the node reports
-itself `Degraded`, and after ten seconds it logs an error once. Add
-`optional: true` to each such block, as in the shipped file, and restart
-with `/etc/init.d/fips restart`.
+upgrade replaces an `/etc/fips/fips.yaml` that is still as the old
+package installed it, which gives it the new key, and keeps one that you
+or a v0.5.x setup script changed, which then lacks it. In a kept file,
+the `wwan` block (`phy0-sta0`), which every v0.5.x package shipped
+enabled, and each block a v0.5.x setup script uncommented have no
+`optional` key and are therefore required: while such an interface is
+absent the node reports itself `Degraded`, and after ten seconds it logs
+an error once. `phy0-sta0` exists only while a radio is in station mode.
+Add `optional: true` to `wwan` and to each such block, as in the shipped
+file, and restart with `/etc/init.d/fips restart`.
 
 On a kept config whose blocks are still commented out, the setup
 scripts now say that the entry is missing instead of adding it. Copy
@@ -347,16 +466,17 @@ The package README's gateway section has the details:
 
 Earlier `.ipk` packages recorded their files as owned by the account
 that built them, uid 1001 for the released packages, and opkg applied
-that owner to every file and directory in the package, including
-`/etc`, `/etc/init.d`, `/usr`, `/usr/bin` and `/lib`. No account on a
-stock OpenWrt install has uid 1001, but one later given it could take
-root. Installing or upgrading to v0.6.0 sets back to root every one of
-them that v0.6.0 also installs. It leaves alone the directories that
-only an older package carried: `/etc/hotplug.d` and `/etc/hotplug.d/net`
-(v0.5.2 and earlier) and `/etc/dnsmasq.d` (v0.5.1 and earlier) keep
-uid 1001. Everything on a router from which the package was removed,
-and not reinstalled, keeps it too. After installing v0.6.0, list what
-is left with:
+that owner to every file and directory in the package, including `/etc`,
+`/etc/init.d`, `/usr`, `/usr/bin` and `/lib`. No account on a stock
+OpenWrt install has uid 1001, but one later given it could take root.
+Installing or upgrading to v0.6.0 sets back to root every one of them
+that v0.6.0 also installs, except an `/etc/fips/fips.yaml` you edited:
+opkg keeps that file, and it stays owned by uid 1001. The installation
+also leaves alone the directories that only an older package carried:
+`/etc/hotplug.d` and `/etc/hotplug.d/net` (v0.5.2 and earlier) and
+`/etc/dnsmasq.d` (v0.5.1 and earlier) keep uid 1001. Everything on a
+router from which the package was removed, and not reinstalled, keeps it
+too. After installing v0.6.0, list what is left with:
 
 ```sh
 find / -xdev -user 1001
@@ -384,6 +504,11 @@ sudo install -m 0600 -o root -g root /var/lib/fips/fips.yaml /etc/fips/fips.yaml
   sudo install -m 0644 -o root -g root /var/lib/fips/fips.pub /etc/fips/fips.pub
 sudo systemctl start fips
 ```
+
+If the node runs the gateway (`services.fips.gateway.enable`), also run
+`sudo systemctl start fips-gateway`: stopping `fips`, or a refused start
+of it, leaves the gateway stopped, and starting `fips` does not start it
+again.
 
 `install` sets the owner and mode as it copies. Earlier revisions wrote
 `fips.yaml` as `0664 root:fips`, writable by the `fips` group, and a copy
