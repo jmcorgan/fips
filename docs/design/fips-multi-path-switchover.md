@@ -165,8 +165,9 @@ answered but do not decide this node's view.
 
 - **Probing:** not proven, or back after Dead. Probed from 200 ms, doubling
   to the heartbeat interval, at most eight times.
-- **Live:** answering. Probed every 200 ms if either end sends data on it,
-  and every second otherwise.
+- **Live:** answering. Probed every 200 ms if it is the path either end
+  has selected, whether or not it is carrying data, and every second
+  otherwise.
 - **Suspect:** three probes in a row unanswered. Probed at the same cadence.
 - **Dead:** ten more unanswered, or given up. An acked path is probed from
   one second, doubling to 30 seconds. The path that carried the link when
@@ -175,7 +176,10 @@ answered but do not decide this node's view.
   neither end sees as a carrier change, it is found again within about a
   second of the outage's end. On a connection-oriented transport those
   probes go at the size the path proved, so none closes the connection.
-  A path never acked is not probed.
+  If the connection closes for another reason, the node does not open it
+  again for that path: the path stays Dead until it is discarded, and only
+  a later report of its address dials it again. A path never acked is not
+  probed.
 
 A probe goes unanswered at the largest of 400 ms, three times the latest
 round trip, and three times the largest round trip in the path's window,
@@ -285,22 +289,23 @@ so round trip alone leaves the link on whichever path the handshake race
 gave it, and the medium decides between them instead.
 
 **The medium of a path** is that of its local transport, as the node reads
-it. An interface-bound transport reads its interface's medium when it
-binds the interface, at start and again after the interface changes, never
-on the send path. On Linux an interface with a `wireless` directory, a
-`phy80211` link or `DEVTYPE=wlan` under `/sys/class/net/<interface>` is
-wireless, and an Ethernet-framed interface backed by hardware that names
-no device type is wired. On macOS the node reads the interface's media
-type (`SIOCGIFMEDIA`), 802.11 or Ethernet; that read has not yet run on a
-Mac, and if Apple's Wi-Fi driver reports Ethernet there, Wi-Fi reads as
-wired and the score decides between the two as before. A bridge, a VLAN, a
-veth, a tunnel or anything else these facts do not settle is unknown,
-since what lies under it may be a radio. A BLE binding is BLE. UDP and TCP
-paths are unknown: where a cable and Wi-Fi share a subnet, as on most home
-LANs, the paths to a peer's two addresses leave by the same interface, so
-a route lookup could not tell them apart. For them, and for any transport
-that does not report a medium, `role: preferred` remains the way to put
-one path ahead of another within the margin.
+it. An interface-bound transport reads its interface's medium when it binds
+the interface, at start and again after the interface changes, never on the
+send path. On Linux an interface with a `wireless` directory, a `phy80211`
+link or `DEVTYPE=wlan` under `/sys/class/net/<interface>` is wireless, and
+an Ethernet-framed interface backed by hardware that names no device type
+is wired. On macOS the node reads the interface's media type
+(`SIOCGIFMEDIA`), 802.11 or Ethernet. Read on one Mac (macOS 14, arm64) by
+a test program making the same request, Wi-Fi reports 802.11 and a USB
+Ethernet adapter reports Ethernet; the node's own read has not been run on
+a Mac. A bridge, a VLAN, a veth, a tunnel or anything else these facts do
+not settle is unknown, since what lies under it may be a radio. A BLE
+binding is BLE. UDP and TCP paths are unknown: where a cable and Wi-Fi
+share a subnet, as on most home LANs, the paths to a peer's two addresses
+leave by the same interface, so a route lookup could not tell them apart.
+For them, and for any transport that does not report a medium,
+`role: preferred` remains the way to put one path ahead of another within
+the margin.
 
 **Load on the active path does not move the link.** The least round trip
 in a score is taken over the last 32 samples, about 6.4 seconds on the
@@ -426,12 +431,16 @@ peer's address: loopback, link-local, RFC 1918 and ULA addresses are local,
 and everything else is Internet, `100.64.0.0/10` included. By default a link
 may hold paths of both kinds (`node.path.mix_kinds: true`), so a link that
 came up over BLE or the LAN can move onto the peer's Internet address, as a
-phone leaving home does, with no new handshake. That peering then becomes
-visible to parties on the Internet path. Setting `mix_kinds: false` at either
-end keeps a link to its original path's kind, so a LAN peering never moves
-onto the Internet: a node with it off neither probes nor admits a path of the
-other kind. A transport's `kind` overrides what the address implies: a VPN on
-RFC 1918 space needs `kind: internet`, or it reads as local.
+phone leaving home does, with no new handshake, if that address answered
+while the phone was still at home. That peering then becomes visible to
+parties on the Internet path. Many home routers do not route their own
+public address back inside (NAT loopback); then the Internet path is never
+proven, and when the phone leaves, the link ends at the link-dead timeout
+and is redialed. Setting `mix_kinds: false` at either end keeps a link to
+its original path's kind, so a LAN peering never moves onto the Internet: a
+node with it off neither probes nor admits a path of the other kind. A
+transport's `kind` overrides what the address implies: a VPN on RFC 1918
+space needs `kind: internet`, or it reads as local.
 
 ## Watching it
 

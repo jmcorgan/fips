@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 #### Multipath
@@ -213,9 +215,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Degraded`→`Running` health flap every second.
 
 - A bind failure that is **not** absence (no `CAP_NET_RAW`, no readable
-  `/dev/bpf*`, a buffer the kernel refused) fails the daemon's start as it
-  always has, rather than being waited out. It is a fault, not a state, and
-  will not resolve on its own; only a missing interface is retried at start. A
+  `/dev/bpf*`, a buffer the kernel refused) fails that transport's start, as
+  it always has, rather than being waited out. It is a fault, not a state, and
+  will not resolve on its own; only a missing interface is retried at start.
+  The transport is not started again: the node runs `Degraded` on its other
+  transports, and the daemon exits only when no transport came up. A
   non-absence failure during a later rebind still backs off, since the node is
   serving by then.
 
@@ -576,11 +580,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `fips-git` AUR package.
 
 - The release signing key is published: fingerprint
-  `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C`, user ID "The FIPS
-  Project <fips@fips.network>", in `packaging/signing/fips-release-key.asc`
-  and on keys.openpgp.org and keyserver.ubuntu.com. v0.6.0, its release
-  candidates included, is the first release signed with it;
-  `docs/how-to/verify-downloads.md` shows how to verify a download.
+  `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C`, user ID
+  `The FIPS Project <fips@fips.network>`, in
+  `packaging/signing/fips-release-key.asc` and on keys.openpgp.org and
+  keyserver.ubuntu.com. v0.6.0, its release candidates included, is the first
+  release signed with it; `docs/how-to/verify-downloads.md` shows how to verify
+  a download.
 
 - The NixOS module takes its configuration and identity from the NixOS
   configuration. `services.fips.settings` renders `/etc/fips/fips.yaml`,
@@ -767,8 +772,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signatures, and `send` still fails only when the reader has gone; a packet
   that finds the queue full is dropped and counted, and `send` returns `Ok`.
   `dropped()` reads the count. Code that names the type as an `mpsc::Sender`
-  must name `TunTx` instead. `TunDevice::create_writer` takes the queue's
-  capacity as a third argument.
+  must name `TunTx` instead. `TunDevice::create_writer` takes the TCP MSS
+  ceiling as a shared `fips::ipv6tun::tun::MssCeiling` (an `Arc<AtomicU16>`)
+  where it took a `u16`, the path MTU map as an
+  `Arc<std::sync::RwLock<HashMap<Ipv6Address, u16>>>` keyed by
+  `fips_core::identity::Ipv6Address` where it took a `PathMtuLookup`, and the
+  queue's capacity as a third argument.
 
 - The source tree is now a Cargo workspace: `fips-mesh` is in `crates/fips`
   and `fips-core` in `crates/fips-core`, under a virtual top-level
@@ -916,6 +925,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   socket-reopen in the beacon sender is gone. Both hand recovery to the
   presence machine: one mechanism for every cause rather than one hack per
   symptom. Beacons pause while an interface is absent.
+
+- Two Ethernet transports that name the same interface are refused when the
+  config is loaded, whatever their `ethertype`, where v0.5.x accepted the
+  config. The error names both transports and the interface. Give each
+  interface one transport.
 
 #### Peer and link state
 
@@ -1324,8 +1338,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   block, that block stays as it was, with no `optional` key, and `optional`
   defaults to false. Such a block is therefore `required`, so an absent
   `fips-mesh0` keeps the node `Degraded` and is reported once at `error` ten
-  seconds in, where the same block in the shipped file is silent. Add
-  `optional: true` to the block to match what the package now ships.
+  seconds in, where the same block in the shipped file is silent. The same
+  holds for the `wwan` block, which every v0.5.x package shipped enabled. Add
+  `optional: true` to the `wwan` block and to each block a setup script
+  uncommented, to match what the package now ships.
 
 - `fips-gateway` no longer gives the LAN the address `2001:2:f1b5::1/64`
   unless `gateway.global_prefix: true` is in `fips.yaml`. With upstream IPv6,
@@ -1554,8 +1570,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MIN_REACTIVE_PATH_MTU` are `fips_core::proto::framing::FIPS_OVERHEAD`
   and `fips_core::proto::mmp::MIN_ACTIONABLE_PATH_MTU` and
   `MIN_REACTIVE_PATH_MTU`, with no re-export at the crate root.
-  `PathMtuEntry` and `PathMtuLookup` are no longer public. `fipsctl` and the
-  daemon behave as before.
+  `PathMtuEntry`, `PathMtuLookup` and `run_tun_reader` are no longer public.
+  `fipsctl` and the daemon behave as before.
 
 - **Source-breaking for consumers of the library crate**: `fips-core`
   types are no longer re-exported at their old paths, at the crate root
@@ -1770,22 +1786,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Peer and link state
 
-- A peer that changes address while its node keeps running and dials again
-  is answered at once. The responder keeps the old peering until the peer's
-  first frame on the new session, then moves the peering to the new address,
-  keeping the peer's tree and filter state and re-opening the end-to-end
-  session; before, the dial was refused until the old peering timed out
-  (about 45 s at the defaults). A dial to a second address of a peer whose
-  link has gone quiet now moves the peering to that address the same way
-  instead of being refused, and crossed TCP dials whose second msg1 reaches
-  the larger node on its own connection now settle both ends on the smaller
-  node's dial. Where the peer dials two addresses at once, the second dial
-  waits for the first to be proven, whether the first was read as a redial or
+- A peer that changes address while its node keeps running and dials again is
+  answered at once. The responder keeps the old peering until the peer's first
+  frame on the new session, then moves the peering to the new address, keeping
+  the peer's tree and filter state and re-opening the end-to-end session;
+  before, the dial was refused until the old peering timed out (about 45 s at
+  the defaults). A dial to a second address of a peer whose link has gone
+  quiet now moves the peering to that address the same way instead of being
+  refused, and crossed TCP dials whose second msg1 reaches the larger node on
+  its own connection now settle both ends on the smaller node's dial. Where
+  the peer dials two addresses at once, the second dial waits for the first to
+  be proven, whether the first set up the peering or was read as a redial or
   as a rekey of the link, and is answered at its resend about three seconds
-  later if it is not. A replayed handshake message cannot end or move a
-  peering: the responder answers it once, to the address it came from, and
-  discards that pending state after the handshake timeout. Nothing on the wire
-  changes. (reported in
+  later if it is not. With multipath on, a node that still holds the peer
+  takes a msg1 from either address for one on the link, so where the first
+  dial was read as a rekey the second is refused instead, until the peer moves
+  to the first answer or the link-dead timeout removes the link. A replayed
+  handshake message cannot end or move a peering: the responder answers it
+  once, to the address it came from, and discards that pending state after the
+  handshake timeout. Nothing on the wire changes. (reported in
   [#130](https://github.com/jmcorgan/fips/issues/130) by
   [@Origami74](https://github.com/Origami74))
 
@@ -1904,16 +1923,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the peer and the peer's previous tree and filter state. It now removes the
   stale peer as an inbound restart does and installs the peer from its own
   dial in either case. No message format changes.
-
-- A v0.5.x node that dials a node of this release over UDP and a second
-  transport (Tor or TCP) at once no longer loses the link about every 90 s.
-  When the older node won the tie-break between its two dials, it took the
-  second dial's session but kept sending over UDP and closed the second
-  connection, and its first frame on the new session moved the peering onto
-  that closed connection; the link then went dead and both ends dialed
-  again. The node now keeps the peering on the link the frame arrived on,
-  moves it onto the new session, and sends the peer its tree position and
-  filter again. Nothing on the wire changes.
 
 - A node that dials one peer over two paths at once no longer splits the
   link when the second dial reaches the peer more than a second after the

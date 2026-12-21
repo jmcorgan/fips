@@ -66,8 +66,9 @@ or are compiled for the unit tests alone.
   (`Gates::swapped`). The node holds one, in its `Table`, as its own restart
   gates. The memory holds only identities with something live: a question about
   an identity with no memory inserts none, and an identity whose stamp,
-  replays, silence and redial memory have all lapsed is dropped; a frame or a
-  move forgets an identity's redial memory never, only its swap does.
+  replays, msg1s put off, silence, redial memory, chains and bar have all
+  lapsed is dropped; a frame or a move forgets an identity's redial memory
+  never, only its swap does.
   It also holds the redial-loop rule's state: the chain of split redial
   swaps of an identity at one epoch (`split`, `trips`, `chained`,
   `unchain`, `looping`) and its bar (`bar`, `barred`, `refuse_barred`,

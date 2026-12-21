@@ -1341,11 +1341,13 @@ needs absence to abort startup, that arrives as an explicit `on_absent: exit`
 
 A bind failure that is not absence — no `CAP_NET_RAW`, no readable
 `/dev/bpf*`, a buffer the kernel refused — is a fault, not a state, and still
-fails the daemon's start. Retrying those forever would convert a hard,
-actionable deployment error into a daemon that retries a socket it can never
-open behind a `Degraded` nobody is watching. Only absence is waited out at
-start; a non-absence failure during a later *rebind* does back off, since by
-then the node is serving and killing it would be the worse answer.
+fails that transport's start. The transport is not started again: the node
+runs `Degraded` on its other transports, and the daemon exits only when no
+transport came up at all. Retrying such a fault forever would turn a hard,
+actionable deployment error into a binder retrying a socket it can never
+open. Only absence is waited out at start; a non-absence failure during a
+later *rebind* does back off, since by then the node is serving and killing
+it would be the worse answer.
 
 ### Health
 
@@ -1494,8 +1496,9 @@ What it shares with the Ethernet transport:
   cause as `interface gone`, `interface replaced` or `socket died`.
 - Each edge drives node health, `Degraded` while the instance has no socket,
   and every link's paths, as under [Health](#health).
-- A failed bind on a present interface fails the start; after start it is
-  retried on the 1 s → 30 s backoff and logged once.
+- A failed bind on a present interface fails the instance's start, and the
+  node runs `Degraded` on its other transports; after start it is retried
+  on the 1 s → 30 s backoff and logged once.
 
 Where it differs:
 

@@ -20,7 +20,7 @@ it, across an upgrade.
 | ------ | ------------ | ------------------ | ---------- |
 | `.deb` (Debian, Ubuntu) | `sudo apt install ./fips_<version>_<arch>.deb` | Stopped before the files are replaced, then enabled and started, even if it was stopped or disabled before, unless the unit is masked. `fips-dns` is started again if it is enabled, `fips-gateway` is restarted if it is enabled, and a running `fips-firewall` is reloaded in place | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. A daemon or `fips-dns` that does not come up within 60 s fails the upgrade, which prints the unit's status; fix the cause, then run `sudo dpkg --configure -a` |
 | RPM (Fedora, RHEL) | `sudo dnf install ./fips-mesh-<version>-<release>.<arch>.rpm` | `fips`, `fips-dns` and `fips-gateway` are restarted after the upgrade if they were running, and a running `fips-firewall` is reloaded in place. The restart is queued, so the upgrade does not wait for it | Check `systemctl status fips` |
-| Arch (AUR) | `yay -S fips`, or `yay -Syu` | Keeps running the old binary | `sudo systemctl restart fips.service`, as the package prints, and `sudo systemctl restart fips-gateway.service` if you run the gateway |
+| Arch (AUR) | `yay -S fips`, or `yay -Syu`. The first v0.6.0 build of the `fips` package needs the FIPS release key in your keyring: run `gpg --import keys/pgp/*.asc` in the package directory, or accept your AUR helper's offer to import it, and see [verify-downloads.md](../how-to/verify-downloads.md#6-arch-linux-aur) to check its fingerprint. The `fips-git` package does not need it | Keeps running the old binary | `sudo systemctl restart fips.service`, as the package prints, and `sudo systemctl restart fips-gateway.service` if you run the gateway |
 | Linux tarball | `sudo ./fips-<version>-linux-<arch>/install.sh`, from the new tarball | `install.sh` installs the binaries, stops `fips`, `fips-dns` and `fips-gateway` if they are running, installs the units, and starts again the ones that were | Nothing, except that `install.sh` enables `fips.service` and `fips-dns.service` on every run: disable `fips-dns` again if you had turned it off |
 | NixOS | Update the `fips` flake input, then `sudo nixos-rebuild switch` | The unit's command names the new package, so the switch restarts `fips.service` | Nothing |
 | FreeBSD | `pkg install ./fips-<version>-freebsd-amd64.pkg`, or `pkg upgrade` | Keeps running the old binary. An upgrade from 0.5.3 or earlier stops it | `service fips restart`, which also starts a stopped daemon, and `service fips_dns restart` if you use it. The package prints this |
@@ -34,6 +34,28 @@ it, across an upgrade.
 
 The RPM and pfSense packages are new in v0.6.0, so on those platforms a
 node moving from v0.5.x installs the package rather than upgrading it.
+
+A Fedora or RHEL node that runs the v0.5.x Linux tarball keeps running
+it after the RPM is installed, with no warning: the tarball's units in
+`/etc/systemd/system` take priority over the RPM's, and they start
+`/usr/local/bin/fips`. Move it in this order:
+
+1. Run the old tarball's `sudo ./uninstall.sh`. It keeps `/etc/fips`,
+   with the config and the identity key.
+2. Install the RPM.
+3. Run `sudo systemctl start fips fips-dns`.
+4. If the tarball node ran `fips-firewall` or `fips-gateway`, run
+   `sudo systemctl enable --now` for each of them again; `uninstall.sh`
+   disabled them, and the RPM enables only `fips` and `fips-dns`. If it
+   ran `fips-firewall`, first merge `/etc/fips/fips.nft.rpmnew` into
+   `/etc/fips/fips.nft`; the RPM keeps the tarball's file.
+
+Run `uninstall.sh` first, not after: it deletes `/usr/lib/fips`, which
+the RPM installs. A node moving from the tarball to the `.deb` follows
+the same four steps, with the `.deb` in place of the RPM: on a first
+install the `.deb` also enables `fips` and `fips-dns` without starting
+them, enables neither `fips-firewall` nor `fips-gateway`, and asks
+whether to keep the tarball's `fips.nft`.
 
 On OpenWrt, `packaging/openwrt-ipk/README.md` in the source tree covers
 the upgrade cases that need a step of their own: an older firewall

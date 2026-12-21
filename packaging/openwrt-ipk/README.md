@@ -694,11 +694,13 @@ so a release can be on GitHub without a copy on Blossom or an event.
 The package now ships the `mesh0`, `mesh1`, `ap0` and `ap1` transports enabled
 with `optional: true`, and `fips-mesh-setup` and `fips-ap-setup` no longer edit
 the transport blocks in `fips.yaml`. The upgrade keeps your
-`/etc/fips/fips.yaml`, so it does not gain the key. A block that one of those
-scripts uncommented in an older package has no `optional` key and is therefore
-required: while its interface is absent the node reports itself `Degraded`, and
-after ten seconds it logs an error once. Add `optional: true` to each such
-block, as in the shipped file, and run `/etc/init.d/fips restart`. On a kept
+`/etc/fips/fips.yaml`, so it does not gain the key. The `wwan` block
+(`phy0-sta0`), which every 0.5.x package shipped enabled, and a block that one
+of those scripts uncommented in an older package have no `optional` key and are
+therefore required: while such an interface is absent the node reports itself
+`Degraded`, and after ten seconds it logs an error once. `phy0-sta0` exists only
+while a radio is in station mode. Add `optional: true` to `wwan` and to each
+such block, as in the shipped file, and run `/etc/init.d/fips restart`. On a kept
 config whose blocks are still commented out, the setup scripts say that the
 entry is missing instead of adding it; copy the block from the shipped file,
 with `optional: true`.

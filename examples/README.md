@@ -10,8 +10,8 @@ live with that crate in `crates/fips/examples/`.
 - `k8s-sidecar/`: FIPS as a sidecar container in a Kubernetes Pod, sharing
   the Pod's network namespace with the app containers. Its image builds FIPS
   from source inside Docker.
-- `sidecar-nostr-relay/`: a strfry Nostr relay reachable only over the mesh,
-  in an app container that shares the FIPS container's network namespace.
+- `sidecar-nostr-relay/`: a strfry Nostr relay served over the mesh, in an
+  app container that shares the FIPS container's network namespace.
 - `sidecar-nostr-mixnet-relay/`: the same kind of relay with FIPS peer
   traffic sent through the Nym mixnet's SOCKS5 proxy, all in one container.
 - `wireguard-sidecar-macos/`: lets macOS reach the mesh through a local

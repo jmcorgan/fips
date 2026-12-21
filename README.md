@@ -1,7 +1,7 @@
 # FIPS: Free Internetworking Peering System
 
-![banner](docs/logos/fips_banner.png)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![banner](https://github.com/jmcorgan/fips/raw/v0.6.0/docs/logos/fips_banner.png)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jmcorgan/fips/blob/v0.6.0/LICENSE)
 [![Rust](https://img.shields.io/badge/rust-orange.svg)](https://www.rust-lang.org/)
 [![Status](https://img.shields.io/badge/status-v0.6.0-green.svg)](#status--roadmap)
 
@@ -139,14 +139,14 @@ emulation.
 
 ## Quick start
 
-**Start from a released package.** Every packaged platform in the table
-below gets an installer built and published per release, with checksums,
-on the [releases page](https://github.com/jmcorgan/fips/releases/latest).
-From the v0.6 series on, v0.6.0's release candidates included, each release
-file is signed with the project's release key;
-[docs/how-to/verify-downloads.md](docs/how-to/verify-downloads.md) shows
-how to check one. The key is published in the repository as
-[packaging/signing/fips-release-key.asc](packaging/signing/fips-release-key.asc)
+**Start from a released package.** Every packaged platform in the table below
+gets an installer built and published per release, with checksums, on the
+[releases page](https://github.com/jmcorgan/fips/releases/latest). From the v0.6
+series on, v0.6.0's release candidates included, each release file is signed
+with the project's release key;
+[docs/how-to/verify-downloads.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/verify-downloads.md)
+shows how to check one. The key is published in the repository as
+[packaging/signing/fips-release-key.asc](https://github.com/jmcorgan/fips/blob/v0.6.0/packaging/signing/fips-release-key.asc)
 and on the keys.openpgp.org and keyserver.ubuntu.com keyservers.
 
 Release signing key: `323C 23DB 0C9D 46DE 5DB8 3B89 5A91 C2E6 B7F7 914C` <!-- release-key-fingerprint -->
@@ -181,25 +181,24 @@ sudo systemctl start fips fips-dns
 The package is `fips-mesh` because Fedora's `fips` is an unrelated FITS image
 viewer that owns `/usr/bin/fips`; the two conflict and dnf will say so.
 
-It carries the same binaries as the `.deb` (built in the same pinned
-container, checked against the same glibc floor) and leaves the same
-post-install state. The `rpm-install` suite installs the x86_64 package
-on AlmaLinux 9 and Fedora on every push and pull request; the aarch64
-package is not install-tested. It does not delete `/etc/fips` when
-removed, because rpm has no purge;
-[packaging/README.md](packaging/README.md) has the full list of what it
-does and does not share with the `.deb`.
+It carries the same binaries as the `.deb` (built in the same pinned container,
+checked against the same glibc floor) and leaves the same post-install state.
+The `rpm-install` suite installs the x86_64 package on AlmaLinux 9 and Fedora on
+every push and pull request; the aarch64 package is not install-tested. It does
+not delete `/etc/fips` when removed, because rpm has no purge;
+[packaging/README.md](https://github.com/jmcorgan/fips/blob/v0.6.0/packaging/README.md)
+has the full list of what it does and does not share with the `.deb`.
 
 For macOS, Windows, FreeBSD, pfSense (a package of its own, built under
-`packaging/pfsense/`), OpenWrt, the systemd tarball or a Nix
-flake, [packaging/README.md](packaging/README.md) gives the install
-commands for each package format, and
-[docs/getting-started.md](docs/getting-started.md) is the full
-multi-platform installation guide.
+`packaging/pfsense/`), OpenWrt, the systemd tarball or a Nix flake,
+[packaging/README.md](https://github.com/jmcorgan/fips/blob/v0.6.0/packaging/README.md)
+gives the install commands for each package format, and
+[docs/getting-started.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/getting-started.md)
+is the full multi-platform installation guide.
 
 To join a live mesh and reach your first peer, follow the new-user
 tutorial progression starting at
-[docs/tutorials/join-the-test-mesh.md](docs/tutorials/join-the-test-mesh.md).
+[docs/tutorials/join-the-test-mesh.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/tutorials/join-the-test-mesh.md).
 
 ### Building from source
 
@@ -223,10 +222,12 @@ On glibc Linux the build includes BLE and needs libdbus
 (`sudo apt install libdbus-1-dev pkg-config` on Debian and Ubuntu);
 without it the build fails in `libdbus-sys`.
 
-The repository also ships a [Nix flake](flake.nix): `nix develop` gives
-a shell with the pinned toolchain and the build prerequisites, and
-`nix build .#fips` builds the four binaries. See the Nix / NixOS section
-of [packaging/README.md](packaging/README.md).
+The repository also ships a
+[Nix flake](https://github.com/jmcorgan/fips/blob/v0.6.0/flake.nix):
+`nix develop` gives a shell with the pinned toolchain and the build
+prerequisites, and `nix build .#fips` builds the four binaries. See the
+Nix / NixOS section of
+[packaging/README.md](https://github.com/jmcorgan/fips/blob/v0.6.0/packaging/README.md).
 
 Requires Rust 1.94.1+ (edition 2024). Linux, macOS, FreeBSD, and Windows
 run as standalone daemons. FreeBSD is packaged for **x86_64 only**;
@@ -257,8 +258,8 @@ host-app guide. Transport and feature availability varies by platform.
 - **Ethernet** includes Wi-Fi in infrastructure mode.
 - **FreeBSD** is x86_64 only.
 - **pfSense** and **Fedora/RHEL** have their own packages
-  ([packaging/pfsense/](packaging/pfsense/),
-  [packaging/rpm/](packaging/rpm/)).
+  ([packaging/pfsense/](https://github.com/jmcorgan/fips/tree/v0.6.0/packaging/pfsense/),
+  [packaging/rpm/](https://github.com/jmcorgan/fips/tree/v0.6.0/packaging/rpm/)).
 
 ### Using the Rust crates
 
@@ -281,7 +282,7 @@ re-exports the core as `fips::fips_core`, so code that uses `fips-mesh`
 needs no second dependency. Versions of `fips-core` below 0.6.0 on
 crates.io were published from a separate code base and are not compatible
 with this crate. Code written against v0.5.x should follow
-[docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+[docs/how-to/migrate-an-embedder-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md).
 
 `cargo install fips-mesh` installs the four binaries, and so does
 `cargo install --locked --path crates/fips` from a checkout. Neither is
@@ -292,67 +293,66 @@ config, the `fips` group and the DNS setup that the packages provide.
 
 `docs/` is organised by reader purpose:
 
-- **[Tutorials](docs/tutorials/)** — hand-held walk-throughs from
-  a fresh install through to a participating mesh node, plus
-  advanced deployments (gateway on OpenWrt, hosting services,
+- **[Tutorials](https://github.com/jmcorgan/fips/tree/v0.6.0/docs/tutorials/)**
+  — hand-held walk-throughs from a fresh install through to a participating mesh
+  node, plus advanced deployments (gateway on OpenWrt, hosting services,
   ground-up two-device mesh, roaming between networks).
-- **[How-to guides](docs/how-to/)** — operator recipes for
-  specific tasks: firewall activation, Nostr discovery, Tor onion
-  service, Bluetooth peering, 802.11s mesh backhaul and the open
-  access SSID on OpenWrt, LAN gateway deployment and
-  troubleshooting, MTU diagnostics, reachability diagnosis, multipath
-  configuration and path-switching diagnosis, binding transports to
-  interfaces, host aliases, persistent identity, unprivileged-user
-  setup, UDP buffer and file-descriptor tuning, verifying downloads,
-  using the native datagram API (and serving many peers from one
-  thread, or writing a client in another language), upgrading a node
-  to v0.6, and migrating an embedder to v0.6.
-- **[Reference](docs/reference/)** — `fips.yaml` configuration,
-  wire formats, control-socket protocol, CLI references for each
-  binary, security posture matrix, Nostr events catalog, transport
-  statistics inventory, metrics counters, package formats, native
+- **[How-to guides](https://github.com/jmcorgan/fips/tree/v0.6.0/docs/how-to/)**
+  — operator recipes for specific tasks: firewall activation, Nostr discovery,
+  Tor onion service, Bluetooth peering, 802.11s mesh backhaul and the open
+  access SSID on OpenWrt, LAN gateway deployment and troubleshooting, MTU
+  diagnostics, reachability diagnosis, multipath configuration and
+  path-switching diagnosis, binding transports to interfaces, host aliases,
+  persistent identity, unprivileged-user setup, UDP buffer and file-descriptor
+  tuning, verifying downloads, using the native datagram API (and serving many
+  peers from one thread, or writing a client in another language), upgrading a
+  node to v0.6, and migrating an embedder to v0.6.
+- **[Reference](https://github.com/jmcorgan/fips/tree/v0.6.0/docs/reference/)**
+  — `fips.yaml` configuration, wire formats, control-socket protocol, CLI
+  references for each binary, security posture matrix, Nostr events catalog,
+  transport statistics inventory, metrics counters, package formats, native
   datagram API.
-- **[Design](docs/design/)** — protocol-level architecture and
-  layer specifications. Start with
-  [fips-concepts.md](docs/design/fips-concepts.md) for the framing,
-  then [fips-architecture.md](docs/design/fips-architecture.md) for
-  the protocol stack.
-- **[Release notes](docs/releases/)** — per-version notes, including
-  [v0.5.4](docs/releases/release-notes-v0.5.4.md).
+- **[Design](https://github.com/jmcorgan/fips/tree/v0.6.0/docs/design/)** —
+  protocol-level architecture and layer specifications. Start with
+  [fips-concepts.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/design/fips-concepts.md)
+  for the framing, then
+  [fips-architecture.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/design/fips-architecture.md)
+  for the protocol stack.
+- **[Release notes](https://github.com/jmcorgan/fips/tree/v0.6.0/docs/releases/)**
+  — per-version notes, including
+  [v0.6.0](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/releases/release-notes-v0.6.0.md).
 
-If you want to contribute, see [CONTRIBUTING.md](CONTRIBUTING.md)
-and [testing/README.md](testing/README.md).
+If you want to contribute, see [CONTRIBUTING.md](https://github.com/jmcorgan/fips/blob/v0.6.0/CONTRIBUTING.md)
+and [testing/README.md](https://github.com/jmcorgan/fips/blob/v0.6.0/testing/README.md).
 
 ## Examples
 
-- **[examples/sidecar-nostr-relay/](examples/sidecar-nostr-relay/)** —
-  Run a [strfry](https://github.com/hoytech/strfry) Nostr relay
-  reachable exclusively over the FIPS mesh. The relay container
-  shares the FIPS sidecar's network namespace and is isolated from
-  the host network.
-- **[examples/sidecar-nostr-mixnet-relay/](examples/sidecar-nostr-mixnet-relay/)** —
-  Single-container demo of FIPS peering through a **mixnet**
-  (implemented with [Nym](https://nym.com/)): the FIPS daemon, the mixnet
-  proxy, and a strfry Nostr relay all in one isolated container, with
-  the direct route to the peer firewalled off so traffic provably
-  crosses the mixnet.
-- **[examples/k8s-sidecar/](examples/k8s-sidecar/)** — Run FIPS as
-  a Kubernetes Pod sidecar. The sidecar creates `fips0` in the
-  Pod's shared network namespace so every other container in the
-  Pod gets mesh access without modification.
-- **[examples/wireguard-sidecar-macos/](examples/wireguard-sidecar-macos/)** —
-  Reach the FIPS mesh from a macOS host through a local Docker
-  container over a WireGuard tunnel. Only traffic destined for
-  `fd00::/8` transits the sidecar; regular internet traffic
-  continues to use the host network.
-- **[crates/fips/examples/native-echo.rs](crates/fips/examples/native-echo.rs)** and
-  **[crates/fips/examples/native-surface.rs](crates/fips/examples/native-surface.rs)**: two
-  programs on the native datagram API, built as cargo example targets
+- **[examples/sidecar-nostr-relay/](https://github.com/jmcorgan/fips/tree/v0.6.0/examples/sidecar-nostr-relay/)**
+  — Run a [strfry](https://github.com/hoytech/strfry) Nostr relay served over
+  the FIPS mesh. The relay container shares the FIPS sidecar's network
+  namespace, where iptables limits its IPv4 traffic.
+- **[examples/sidecar-nostr-mixnet-relay/](https://github.com/jmcorgan/fips/tree/v0.6.0/examples/sidecar-nostr-mixnet-relay/)**
+  — Single-container demo of FIPS peering through a **mixnet** (implemented with
+  [Nym](https://nym.com/)): the FIPS daemon, the mixnet proxy, and a strfry
+  Nostr relay all in one isolated container. In nym mode a firewall rule drops
+  a direct connection to the peer, except to a peer on port 443, the shipped
+  default.
+- **[examples/k8s-sidecar/](https://github.com/jmcorgan/fips/tree/v0.6.0/examples/k8s-sidecar/)**
+  — Run FIPS as a Kubernetes Pod sidecar. The sidecar creates `fips0` in the
+  Pod's shared network namespace so every other container in the Pod gets mesh
+  access without modification.
+- **[examples/wireguard-sidecar-macos/](https://github.com/jmcorgan/fips/tree/v0.6.0/examples/wireguard-sidecar-macos/)**
+  — Reach the FIPS mesh from a macOS host through a local Docker container over
+  a WireGuard tunnel. Only traffic destined for `fd00::/8` transits the sidecar;
+  regular internet traffic continues to use the host network.
+- **[crates/fips/examples/native-echo.rs](https://github.com/jmcorgan/fips/blob/v0.6.0/crates/fips/examples/native-echo.rs)**
+  and
+  **[crates/fips/examples/native-surface.rs](https://github.com/jmcorgan/fips/blob/v0.6.0/crates/fips/examples/native-surface.rs)**:
+  two programs on the native datagram API, built as cargo example targets
   (`cargo build --release --examples`); they run on Linux and FreeBSD.
-  `native-echo` is an echo server and the reference client;
-  `native-surface` asserts every public item of the client against a
-  running daemon. See
-  [crates/fips/examples/README.md](crates/fips/examples/README.md).
+  `native-echo` is an echo server and the reference client; `native-surface`
+  asserts every public item of the client against a running daemon. See
+  [crates/fips/examples/README.md](https://github.com/jmcorgan/fips/blob/v0.6.0/crates/fips/examples/README.md).
 
 ## Project structure
 
@@ -390,9 +390,9 @@ Nostr discovery and NAT traversal that are safer by default, and
 build on, published on crates.io beside `fips-mesh`. It carries every
 security and bug fix from the v0.5.x maintenance line. Operators moving
 a node from v0.5.x should read
-[docs/how-to/upgrade-a-node-to-v0.6.md](docs/how-to/upgrade-a-node-to-v0.6.md),
+[docs/how-to/upgrade-a-node-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/upgrade-a-node-to-v0.6.md),
 and code that uses the library should read
-[docs/how-to/migrate-an-embedder-to-v0.6.md](docs/how-to/migrate-an-embedder-to-v0.6.md).
+[docs/how-to/migrate-an-embedder-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md).
 A v0.5.x node ignores the new path messages, so a mesh can mix the two
 releases and nodes can be upgraded one at a time.
 
@@ -474,4 +474,4 @@ line.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/jmcorgan/fips/blob/v0.6.0/LICENSE).

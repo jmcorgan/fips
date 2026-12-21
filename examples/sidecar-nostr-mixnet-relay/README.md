@@ -14,7 +14,7 @@ Nostr relay behind nginx, and dnsmasq.
 ```text
 ┌────────────────────────── one container ───────────────────────────┐
 │                                                                    │
-│  nginx :80 ──► strfry :7777          (Nostr relay, fips0-only)     │
+│  nginx :80 ──► strfry :7777          (Nostr relay)                 │
 │                                                                    │
 │  fips daemon ── transports.nym ──► nym-socks5-client :1080         │
 │      │                                   │                         │
@@ -22,8 +22,9 @@ Nostr relay behind nginx, and dnsmasq.
 │   fips0 (TUN, fd00::/8)           Nym gateway ► 3 mix hops ►       │
 │                                   network requester ► peer (TCP)   │
 │                                                                    │
-│  iptables: direct route to the peer is DROPped — the FIPS link     │
-│  can only exist through the mixnet.                                │
+│  iptables: a DROP rule for the direct route to the peer, behind an │
+│  ACCEPT for all outbound TCP 443, so it holds only for a peer on   │
+│  another port (the shipped peer is on 443).                        │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -38,8 +39,10 @@ How the pieces interlock:
   generated FIPS config contains a `transports.nym` block**
   (`FIPS_PEER_TRANSPORT=nym`), and always **before** the FIPS daemon, so
   the proxy is listening by the time FIPS dials.
-- In nym mode, iptables **drops the direct route to the peer**: if the peer
-  handshake completes, the traffic provably went through the mixnet.
+- In nym mode, iptables adds a DROP rule for **the direct route to the
+  peer**. It takes effect only for a peer on a port other than 443, since an
+  earlier rule accepts all outbound TCP 443; with the shipped `:443` peer, a
+  completed handshake alone does not prove the traffic crossed the mixnet.
 
 ## Quick start
 
@@ -61,7 +64,7 @@ starts FIPS. After the mixnet handshake completes (can take 30–120 s):
 
 ```bash
 docker compose exec fips fipsctl show transports   # nym transport: up
-docker compose exec fips fipsctl show peers        # test-us03: active
+docker compose exec fips fipsctl show peers        # test-us03: "connectivity": "connected"
 ```
 
 ## Switching transport: mixnet ↔ direct (TCP/UDP)
@@ -85,7 +88,7 @@ What changes under the hood for each value:
 
 | `FIPS_PEER_TRANSPORT` | nym client | FIPS config block | peer endpoint used | direct route to peer |
 | --- | --- | --- | --- | --- |
-| `nym` (default) | started, before FIPS | `transports.nym` | `FIPS_PEER_ADDR` (TCP) via SOCKS5 | **firewalled off** |
+| `nym` (default) | started, before FIPS | `transports.nym` | `FIPS_PEER_ADDR` (TCP) via SOCKS5 | **firewalled off**, except for a peer on port 443 |
 | `tcp` | not started | `transports.tcp` | `FIPS_PEER_ADDR` (TCP) direct | allowed |
 | `udp` | not started | `transports.udp` | `FIPS_PEER_ADDR` (UDP `:2121`) direct | allowed |
 
@@ -100,8 +103,9 @@ through the Sphinx mix hops.
 ## Verifying the traffic really crosses the mixnet
 
 ```bash
-# The direct route to the peer is dropped — the only way packets reach
-# the peer is via the nym-socks5-client:
+# The DROP rule for the direct route to the peer. It comes after a rule
+# that accepts all outbound TCP 443, so it blocks the direct route only for
+# a peer on another port; the shipped peer is on 443:
 docker compose exec fips iptables -L OUTPUT -v -n   # DROP rule for peer IP
 
 # Mixnet activity (Sphinx packet flow) in the nym client output:
@@ -115,15 +119,17 @@ docker compose logs fips | grep -i nym
 # to your peer and then hop-by-hop across the mesh to the target:
 docker compose exec fips ping6 -c3 <peer-npub>.fips
 
-# A reply while the direct route is DROPped proves the traffic crossed the
-# mixnet; the seconds-range RTT is the Sphinx path's signature, and a few
+# For a peer on a port other than 443, a reply while the direct route is
+# DROPped shows the traffic crossed the mixnet; for the shipped :443 peer it
+# does not. The seconds-range RTT is the Sphinx path's signature, and a few
 # extra hundred ms over reaching your own peer is the added mesh hops (a
 # direct, non-mixnet connection would be ~30 ms).
 ```
 
-The Nostr relay answers only over the FIPS mesh (fd00::/8) and on the
-container's loopback — inbound eth0 traffic, including the host's port-80
-mapping, is dropped by the isolation rules. Check it from inside:
+The Nostr relay is meant to answer only over the FIPS mesh (fd00::/8) and on
+the container's loopback. The isolation rules drop inbound eth0 traffic,
+including the host's port-80 mapping, except a TCP connection from source
+port 443, which they admit to any port. Check it from inside:
 
 ```bash
 docker compose exec fips curl -s -H "Accept: application/nostr+json" http://127.0.0.1/

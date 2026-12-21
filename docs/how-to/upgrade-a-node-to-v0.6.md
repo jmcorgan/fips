@@ -77,6 +77,14 @@ is 250. Lower `debounce_ms`, raise `node.link_dead_timeout_secs`, or set
 `node.netmon.enabled: false`. See
 [Medium-Change Detection](../reference/configuration.md#medium-change-detection-nodenetmon).
 
+### Two Ethernet transports on one interface
+
+Two `transports.ethernet` instances that name the same interface are
+now refused when the config is loaded, whatever their `ethertype`, with
+an error naming both transports and the interface. v0.5.x accepted
+such a config. Give each interface one Ethernet transport. See
+[bind-transports-to-interfaces.md](bind-transports-to-interfaces.md).
+
 ## Settings that were removed
 
 `node.rekey.enabled` and `node.tick_interval_secs` are ignored, and the
@@ -95,8 +103,34 @@ rather than ignored; see [above](#nodeidentitynsec).
 
 ## Values that now run differently
 
-Both changes below shipped in v0.5.4, so they matter only to a node
+A value outside its bound is not refused. The node runs at the bound
+and logs a warning naming the key, the configured value and the value
+it uses. The bounds in the first section below are new in v0.6.0. The
+two changes after it shipped in v0.5.4, so they matter only to a node
 upgraded from v0.5.3 or earlier.
+
+### Bounds new in v0.6.0
+
+Each of these is applied at start, with its warning, unless the entry
+says otherwise:
+
+- `node.link_dead_timeout_secs` runs at no less than 30; see
+  [above](#medium-change-detection-and-a-short-link-dead-timeout).
+- `node.cache.coord_ttl_secs` runs at no less than 300.
+- `node.rendezvous.nostr.signal_ttl_secs` runs at no less than 120,
+  which also decides the smallest `replay_window_secs` the node accepts;
+  see [above](#replay_window_secs-of-240-or-less).
+- `node.rendezvous.nostr.attempt_timeout_secs` runs at no less than 10.
+- `node.rendezvous.nostr.max_concurrent_incoming_offers` runs at no less
+  than 16, and `max_concurrent_offers_per_npub` at no less than 4, 0
+  included.
+- `node.rekey.after_secs` below 45 runs at 45 on links: 15 s of jitter
+  plus the 30 s link age at which a peer answers a rekey. End-to-end
+  sessions use the value as given. The warning is logged once, when the
+  first link comes up.
+- `node.rate_limit.handshake_timeout_secs` above 30 is kept for first
+  link handshakes and for end-to-end session handshakes, and a link
+  rekey attempt still ends within 30 s.
 
 ### A pinned bloom filter cap
 
@@ -151,6 +185,20 @@ once and counts as one failure once every dial in it has failed, so a peer with
 several addresses backs off at the same pace as a peer with one. See
 [Retry / Backoff](../reference/configuration.md#retry--backoff-noderetry).
 
+### Inbound TCP connections are limited per source
+
+A TCP transport now accepts at most 8 inbound connections at once from
+one source, one IPv4 address or one IPv6 /64
+(`transports.tcp.max_inbound_per_source`); v0.5.x had only the overall
+inbound cap. The node closes a ninth connection from that source at
+once and counts it in the transport's `source_rejected` statistic. A
+TCP listener behind a local proxy (sslh, stunnel, a userland port
+forwarder) sees every peer arrive from the proxy's address, and a
+listener with more than 8 TCP peers behind one NAT address or one /64
+meets the limit too. Raise it on such a node, or set it at or above
+the transport's inbound cap to turn it off. See
+[TCP](../reference/configuration.md#tcp-transportstcp) in the configuration reference.
+
 ### Multipath is on by default
 
 `node.path.enabled` defaults to `true`. A node with two paths to a peer
@@ -174,13 +222,15 @@ written as a host name, and `nat`, do not count. The v0.5.x peer
 discards each probe as an unknown link message type, logged at debug.
 At the default settings these probes come at most
 twelve times in the first hour and six times in each hour after, while
-the address is held. A release rehearsal on 2026-12-06 ran v0.6.0
-against v0.5.3 and against the v0.5.4 maintenance line in Docker. Of
-the multipath traffic, only those probes reached the older node, each
-a 27-byte link message inside the encrypted link. Nothing reached the
-second interfaces, and `fipsctl path show` on the v0.6.0 node listed
-one path for the peer. All thirteen runs passed, and no link between
-the versions was lost.
+the address is held. This was tested at the release's source content,
+in Docker, in three runs against v0.5.3 and three against v0.5.4, one of
+each three an hour long. Of the multipath traffic, only those probes
+reached the older node, each a 27-byte link message inside the
+encrypted link: six in the first five minutes and twelve in the first
+hour. Nothing was sent on the second network, and `fipsctl path show`
+on the v0.6.0 node listed one path for the peer. All six runs passed.
+The only link lost was in the four shorter runs, where the test killed
+the older node on purpose; the link came back once it was running again.
 
 ## Logs, scripts and tools
 
@@ -250,7 +300,9 @@ tarball installer keeps any existing `fips.nft`, edited or not. A host
 that kept one gets the chain only after merging in the packaged file:
 `.deb` asks whether to keep yours, the Arch package writes the new one
 as `fips.nft.pacnew`, and the tarball installer as
-`fips.nft.template`. A file kept from v0.5.2 or earlier also lacks the
+`fips.nft.template`. A node moved from the tarball to the RPM keeps the
+tarball's `fips.nft`, and the RPM writes its own beside it as
+`fips.nft.rpmnew`. A file kept from v0.5.2 or earlier also lacks the
 `fips_if` define, which must equal `tun.name`. Merge, then reload with
 `nft -f /etc/fips/fips.nft`. See
 [enable-mesh-firewall.md](enable-mesh-firewall.md).
@@ -297,11 +349,13 @@ The package now ships the `mesh0`, `mesh1`, `ap0` and `ap1` Ethernet
 transports enabled with `optional: true`, and `fips-mesh-setup` and
 `fips-ap-setup` no longer edit the transport blocks in `fips.yaml`. An
 upgrade keeps your `/etc/fips/fips.yaml`, so it does not gain the new
-key. A block a v0.5.x setup script uncommented has no `optional` key and
-is therefore required: while its interface is absent the node reports
-itself `Degraded`, and after ten seconds it logs an error once. Add
-`optional: true` to each such block, as in the shipped file, and restart
-with `/etc/init.d/fips restart`.
+key. The `wwan` block (`phy0-sta0`), which every v0.5.x package shipped
+enabled, and each block a v0.5.x setup script uncommented have no
+`optional` key and are therefore required: while such an interface is
+absent the node reports itself `Degraded`, and after ten seconds it
+logs an error once. `phy0-sta0` exists only while a radio is in station
+mode. Add `optional: true` to `wwan` and to each such block, as in the
+shipped file, and restart with `/etc/init.d/fips restart`.
 
 On a kept config whose blocks are still commented out, the setup
 scripts now say that the entry is missing instead of adding it. Copy

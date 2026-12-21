@@ -75,7 +75,10 @@ OpenWrt ships `bind_addr: "[::]:2121"` instead, a dual-stack bind;
 keep it there, here and in Step 2. Phones on the access SSID learn
 the router's addresses from its mDNS advert and prefer the IPv6
 link-local one, and an IPv4-only `0.0.0.0` bind silently drops their
-first handshake message.
+first handshake message. An instance bound to `[::]` does not dial a
+peer address written as a plain IPv4 `ip:port`, so on OpenWrt write
+an IPv4 peer address in its IPv4-mapped form, as in
+`[::ffff:203.0.113.5]:2121` (Step 3).
 
 ### Step 2: Give each NIC an instance of its own
 
@@ -153,9 +156,13 @@ link holds a path over each instance; a peer without multipath keeps
 the link on one path. To rank the two, set `role` on the instances
 (see [Multipath](../reference/configuration.md#multipath-nodepath)).
 
-Write the address as a numeric `ip:port`. An instance-qualified
-address with a host name is not dialled at all; with no other address
-the daemon logs:
+Write the address as a numeric `ip:port`. On an instance bound to
+`[::]`, as on OpenWrt, write an IPv4 address in its IPv4-mapped form,
+`[::ffff:203.0.113.5]:2121`: the node dials a plain IPv4 address only
+on an instance bound to an IPv4 address, and on any other it logs
+`No compatible operational UDP transport for address` at `debug`.
+An instance-qualified address with a host name is not dialled at all;
+with no other address the daemon logs:
 
 <!-- markdownlint-disable MD013 -->
 ```text
@@ -275,7 +282,9 @@ The Ethernet transport needs `CAP_NET_RAW` on every kernel.
   with a proven path on another transport carries on over it; a link
   left with none is removed, logged as
   `Withdrew peers whose interface went away`.
-- **A bind that fails on a present interface** fails the start. After
+- **A bind that fails on a present interface** at start fails that
+  instance's start: the node goes on with its other transports and
+  reports `Degraded`, and a node with no other transport exits. After
   start it is retried with a backoff of 1 s rising to 30 s, and logged
   once, at `error`, as
   `UDP interface is present but will not bind; retrying`.

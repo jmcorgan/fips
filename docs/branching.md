@@ -33,7 +33,7 @@ maint   ────────●──●──●──●──●───
 - Compatible development for the next feature release
 - Multiple feature releases may ship from master (`v0.4.0`, `v0.5.0`)
   before `next` promotes
-- No wire-format breaking changes; no API breaks
+- No wire-format breaking changes; library API changes are listed in the changelog
 - Receives merges from `maint` so released-line fixes flow forward
 - Periodically merged forward into `next`
 

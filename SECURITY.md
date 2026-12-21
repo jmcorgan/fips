@@ -87,8 +87,8 @@ fix for the maintenance line reaches all three.
 
 | Branch   | Version line | What it receives                        |
 | -------- | ------------ | --------------------------------------- |
-| `maint`  | 0.5.x        | Security and bug fixes                  |
-| `master` | 0.6.x        | Security and bug fixes, plus new work   |
+| `maint`  | 0.6.x        | Security and bug fixes                  |
+| `master` | 0.7.x        | Security and bug fixes, plus new work   |
 | `next`   | 1.0          | Development, including wire-format work |
 
 Released versions before the current maintenance line do not receive

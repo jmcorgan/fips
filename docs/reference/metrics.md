@@ -377,7 +377,7 @@ SessionSetup that names an established peer is a rekey. See
 | `rekey_yielded` | This node's in-flight rekeys given up because the peer's completed first | As above |
 | `rekey_expired` | Rekey candidates that waited 40 s without a SessionMsg3 and were discarded; the session is kept | Rekeys that do not complete, or forged setups |
 | `rekey_unanswered` | Rekeys this node started that got no readable SessionAck within the handshake timeout, given up to retry after a backoff; the session is kept | Setups or acks to that peer being lost |
-| `pending_replaced` | Completed rekeys waiting for the peer's cutover replaced by a newer one from the same peer | One side rekeying repeatedly while the other never moves to the new keys |
+| `pending_replaced` | Completed rekeys waiting for the peer's cutover replaced by a newer one from the same peer | Both ends completing a rekey at once: the node with the larger address gives up its own and takes the peer's, and logs `FSP rekey: newly completed session replaced one still awaiting cutover` at WARN, about once an hour per session between two v0.6.0 nodes. A steady run from one peer is a side that never moves to the new keys |
 | `peer_restarted` | Rekeys that completed with a peer whose startup epoch had changed: the peer had restarted, and the session continues under the new keys | Peers restarting |
 | `ack_handshake_failed` | SessionAcks that failed the handshake read for a session setup or rekey this node started; the attempt is kept and rolled back | A broken path to the responder, or forged acks holding a setup or rekey down |
 | `setup_rate_limited` | SessionSetups refused by the per-link-peer setup limit, before any state is created | A neighbour relaying setups faster than the limit allows |
