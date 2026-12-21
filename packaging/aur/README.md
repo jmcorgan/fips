@@ -52,7 +52,7 @@ AUR's place for the keys `validpgpkeys` names. The `aur-build` job signs
 its local tarball with a throwaway key whenever it runs. When the version
 it builds is signed (the v0.6 series or later), makepkg checks that
 signature, on trunk pushes, tags, pull requests and manual runs alike; for
-a v0.5.x version, such as a `maint` push or a v0.5.x tag, the signature is
+a v0.5.x version, as when it runs for a v0.5.x tag, the signature is
 dropped from the PKGBUILD as described below and makepkg checks only the
 tarball's `b2sums` entry. Topic-branch pushes do not run AUR Publish at
 all. See [../signing/README.md](../signing/README.md) for the key.

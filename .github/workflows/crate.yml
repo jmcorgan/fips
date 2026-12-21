@@ -8,8 +8,6 @@ name: Crate
 #
 # master is checked now that both crates publish together. next is not
 # triggered: it carries its own dev version and is never released from.
-# maint keeps its own single-crate copy of this file and of check-crate.sh
-# until it carries fips-core.
 #
 # Not exercised until the first real release tag: the upload order (cargo
 # uploads fips-core, waits for it to appear in the index, then uploads
