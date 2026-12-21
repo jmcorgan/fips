@@ -3566,42 +3566,44 @@ const AGED_DIAL: &[super::super::starts::Do] = &[
 ];
 
 #[test]
-fn start_6_shows_its_split_and_start_7_a_stray_pending_its_rekey_displaces_on_real_machines() {
+fn start_6_shows_its_split_and_start_7_a_stray_pending_its_rekey_leaves_held_on_real_machines() {
     for mut st in starts().into_iter().filter(|s| matches!(s.number, 6 | 7)) {
         st.maker = super::off;
         // Start 6's two ends hold each other on different sessions, so
         // each hears nothing the other sends, and one end's liveness timer
         // ends the split by removing its peer within the heal: the
         // accepted behaviour, whose recovery `../regress.rs` tests. Start
-        // 7's dial on the aged link alone leaves node 0 a responder pending
-        // node 1 cannot adopt, accepted behaviour that blocks nothing: its
-        // whole script, where node 1's own rekey follows, shows nothing.
-        let found = if st.number == 6 {
-            scripted(&st)
+        // 7's dial on the aged link leaves node 0 a responder pending node
+        // 1 cannot adopt, accepted behaviour that costs no traffic: node 0
+        // refuses node 1's own rekey, which follows in the whole script,
+        // and holds the pending until its hold ends (`../regress.rs`).
+        let (clause, runs) = if st.number == 6 {
+            ("split:", alloc::vec![("the script", scripted(&st))])
         } else {
-            let whole = scripted(&st);
+            let dialed = super::super::oracle::follow(&mut (st.build)(st.maker), AGED_DIAL);
+            (
+                "pending:",
+                alloc::vec![("the dial alone", dialed), ("the script", scripted(&st))],
+            )
+        };
+        for (run, found) in runs {
             assert!(
-                whole.is_empty(),
-                "{}: node 1's rekey displaced the stray pending: {whole:?}",
+                found
+                    .iter()
+                    .any(|b| b.oracle == Oracle::OneSession && b.what.starts_with(clause)),
+                "{}, {run}, shows its finding at the {clause} clause: {found:?}",
                 st.name
             );
-            super::super::oracle::follow(&mut (st.build)(st.maker), AGED_DIAL)
-        };
-        let clause = if st.number == 6 { "split:" } else { "pending:" };
-        assert!(
-            found
-                .iter()
-                .any(|b| b.oracle == Oracle::OneSession && b.what.starts_with(clause)),
-            "{} shows its finding at the {clause} clause: {found:?}",
-            st.name
-        );
-        // The machines of the split pair have not converged either, which
-        // is the same shape seen from the machines.
-        assert!(
-            found.iter().all(|b| b.oracle == Oracle::OneSession
-                || (b.oracle == Oracle::Machine && b.what.starts_with(super::oracle::CONVERGED))),
-            "{} shows nothing else: {found:?}",
-            st.name
-        );
+            // The machines of the pair have not converged either, which is
+            // the same shape seen from the machines.
+            assert!(
+                found.iter().all(|b| (b.oracle == Oracle::OneSession
+                    && b.what.starts_with(clause))
+                    || (b.oracle == Oracle::Machine
+                        && b.what.starts_with(super::oracle::CONVERGED))),
+                "{}, {run}, shows nothing else: {found:?}",
+                st.name
+            );
+        }
     }
 }

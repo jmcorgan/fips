@@ -64,6 +64,27 @@ fn size_buffers(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) const BATCH_SIZE: usize = 32;
 
+/// Receive buffer aligned for the `cmsghdr` at its start.
+#[repr(C)]
+pub(super) union CmsgBuf {
+    bytes: [u8; sys::CMSG_BUF_SIZE],
+    // Do not remove this field, it is there to ensure proper alignment!
+    _align: libc::cmsghdr,
+}
+
+impl CmsgBuf {
+    pub(super) fn new() -> Self {
+        Self {
+            bytes: [0; sys::CMSG_BUF_SIZE],
+        }
+    }
+
+    /// Start of the buffer, for `msg_control`.
+    pub(super) fn as_mut_ptr(&mut self) -> *mut libc::c_void {
+        (self as *mut Self).cast()
+    }
+}
+
 /// Wrapper around a `socket2::Socket` providing sync send/recv with
 /// `SO_RXQ_OVFL` ancillary data parsing.
 pub struct UdpRawSocket {
@@ -254,7 +275,7 @@ impl UdpRawSocket {
             iov_len: buf.len(),
         };
 
-        let mut cmsg_buf = [0u8; sys::CMSG_BUF_SIZE];
+        let mut cmsg_buf = CmsgBuf::new();
 
         let mut src_addr: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
         let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
@@ -262,8 +283,8 @@ impl UdpRawSocket {
         msg.msg_namelen = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1 as _;
-        msg.msg_control = cmsg_buf.as_mut_ptr() as *mut libc::c_void;
-        msg.msg_controllen = cmsg_buf.len() as _;
+        msg.msg_control = cmsg_buf.as_mut_ptr();
+        msg.msg_controllen = sys::CMSG_BUF_SIZE as _;
 
         let n = unsafe { libc::recvmsg(fd, &mut msg, 0) };
         if n < 0 {

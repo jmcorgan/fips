@@ -473,9 +473,9 @@ pub enum Shape {
     /// A peer's own dial, arriving while the receiver held it on a link
     /// old enough to rekey, armed a responder pending there, which the
     /// dialer settles as a crossing and may never adopt. The dial on the
-    /// peer's aged link, accepted behaviour: the pending blocks nothing,
-    /// since the peer's next fresh rekey displaces it and its hold retires
-    /// it.
+    /// peer's aged link, accepted behaviour: the pending keeps either end
+    /// from rekeying the link until its hold retires it, and the pair's
+    /// session carries traffic meanwhile.
     DialAsRekey,
 }
 

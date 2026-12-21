@@ -666,11 +666,18 @@ impl<E: EntropySource, I: Instant> CoordCache<E, I> {
     /// Drop entries whose cached destination `root_id` differs from
     /// `current_root`.
     ///
-    /// Used at root-change sites (become_root, root handover via
-    /// TreeAnnounce). `find_next_hop` returns `None` for any destination
-    /// whose root does not match the local root, so entries from a stale
-    /// root cannot route and would otherwise occupy cache slots until
-    /// TTL expiry.
+    /// Used where this node becomes root, drops or loses its parent, or switches
+    /// on an announce to a parent on a larger root. Following the same parent to
+    /// a larger root does not call this. An entry under another root can still
+    /// have a next hop. Greedy tree routing finds none across roots, but this
+    /// node is then at no finite distance from the destination, so
+    /// `select_best_candidate` takes a peer that names the entry's root and
+    /// whose bloom filter holds the destination. At these sites a peer still
+    /// naming the root left behind names it by a path through this node, or is
+    /// a parent dropped for its silence. Left in place, the entries would send
+    /// traffic to that peer, with no lookup to replace them. A move to a
+    /// smaller root does not call this, since the old parent may still reach
+    /// those destinations.
     ///
     /// Returns the count of entries removed.
     pub fn invalidate_other_roots(&mut self, current_root: &NodeAddr) -> usize {

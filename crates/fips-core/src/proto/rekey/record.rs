@@ -8,6 +8,14 @@
 //! the link was set up from. The ephemeral is bound by the msg1's own AEAD,
 //! so a copy with a rewritten header still matches it.
 //!
+//! The record is the final answer: a msg1 in it is a copy. A msg1 put off,
+//! refused only because this node cannot yet tell which of its answers the
+//! peer read, is in the record too, and a list elsewhere exempts it for a
+//! while, so a lapsed or lost exemption falls back to a copy. The restart
+//! gates hold the list of msg1s put off at the unheard floor, and say so in
+//! the msg1's `Arrival::again`; the machine holds the list of those put off
+//! beside an answer to another of the peer's msg1s.
+//!
 //! The record outlives a machine: `close` hands it back in the `Carry`, the
 //! shell files its ephemerals under the peer's identity and epoch, and a
 //! later machine for the same peer epoch receives them again in its

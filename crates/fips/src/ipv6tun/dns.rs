@@ -941,8 +941,9 @@ fn recvmsg_with_pktinfo(
     };
 
     let mut src_store: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
-    // 128 bytes is ample: IPV6_PKTINFO cmsg is ~36 bytes aligned.
-    let mut cmsg_buf = [0u8; 128];
+    // u64 elements keep the buffer aligned for cmsghdr; 128 bytes is ample:
+    // IPV6_PKTINFO cmsg is ~36 bytes aligned.
+    let mut cmsg_buf = [0u64; 16];
 
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_name = &mut src_store as *mut _ as *mut _;
@@ -950,7 +951,7 @@ fn recvmsg_with_pktinfo(
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
     msg.msg_control = cmsg_buf.as_mut_ptr() as *mut _;
-    msg.msg_controllen = cmsg_buf.len() as _;
+    msg.msg_controllen = std::mem::size_of_val(&cmsg_buf) as _;
 
     let n = unsafe { libc::recvmsg(fd, &mut msg, libc::MSG_DONTWAIT) };
     if n < 0 {

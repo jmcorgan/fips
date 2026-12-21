@@ -2039,10 +2039,11 @@ fn send_batch_gso(
     }
 
     // Control message buffer: one cmsghdr + 2 bytes payload (u16
-    // segment_size), padded to the cmsg alignment.
+    // segment_size), padded to the cmsg alignment. u64 elements keep
+    // the buffer aligned for cmsghdr.
     let cmsg_space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<u16>() as u32) as usize };
-    let mut cmsg_buf = [0u8; 64];
-    debug_assert!(cmsg_space <= cmsg_buf.len());
+    let mut cmsg_buf = [0u64; 8];
+    debug_assert!(cmsg_space <= std::mem::size_of_val(&cmsg_buf));
 
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     if connected {

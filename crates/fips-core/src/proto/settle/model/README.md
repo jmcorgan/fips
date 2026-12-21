@@ -63,17 +63,55 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
 - `RecordScope`: the msg1 record of rules 3.2 and 4.3 holds the setup
   msg1's ephemeral and every msg1 of the epoch on record answered or
   refused under rules 3 and 4, for the life of the peering; a new peering
-  starts a new record.
+  starts a new record, which holds besides every msg1 put off at its epoch
+  before (`FloorPutsOff`, `CandidateFirst`, and `DeferredRedial` beside a
+  rekey). The core carries the whole record over; `cmp.rs` names that
+  difference.
 - `SessionAge`: `REKEY_MIN_SESSION_AGE`, which a node chooses between 10 s
   and 30 s, is 10 s by default (`Params::sessionage`).
 - `DeferredRedial`: the choices FRC-1201 Section 5.7 leaves to the node
   for a redial and a candidate peering. A redial or a restart is declined
   while another candidate of the identity younger than the unheard floor
-  is held (the `Slot` refusal, one form of Section 5.7's decline). A
-  redial is declined while the dampener holds (Section 5.5, "A redial is
-  not held by the floors"). An answered redial's msg1 joins the record,
-  and a declined one's does not. A candidate no frame proves is dropped
-  at its timeout.
+  is held, and one that first arrives beside a candidate younger than 2.5 s
+  (`Params::putoff`) until that long after it was first declined (the
+  `Slot` refusal, one form of Section 5.7's decline): the peer may hold the
+  candidate's answer, and answering the second would discard it. A redial
+  that meets a responder pending under 2.5 s old is put off in the same way,
+  until 2.5 s after it was first declined, joins the record, and is a copy once
+  the pending is cut over: the peer may hold the pending's answer. A redial is
+  declined while the dampener holds (Section 5.5, "A redial is not held by the
+  floors"). An answered redial's msg1 joins the record, and a declined one's
+  does not. A candidate no frame proves is dropped at its timeout.
+- `PendingRefuses`: a fresh msg1 read while this node holds a responder
+  pending is discarded and joins the record, and the pending is kept until
+  the peer's frame adopts it or its hold ends. FRC-1201 Section 5.7, rule
+  4.2, answers such a msg1 as the peer's rekey, its pending displacing the
+  one held. The model departs from this because the responder cannot tell
+  whether the peer has read the msg2 already sent: one that has cuts over
+  to a session this node would have given up. Rule 4.2 stands as written
+  for the arming msg1's resend, for copies, and for every msg1 under this
+  node's own completed rekey.
+- `FloorPutsOff`: a msg1 that only the first floor refused (the peering
+  unheard and younger than 1 s) is put off. It joins the record, and a
+  resend of it from the same transport and address is judged again by rule
+  3.3 and every gate once 2.5 s (`Params::putoff`) have passed since that
+  first refusal, while the peering is still not heard from; otherwise the
+  resend is a copy (rule 3.2). The wait goes on where another msg1 replaces
+  the peering meanwhile, and the put-off ends with the handshake timeout.
+  FRC-1201 Section 5.7, rule 3.3, makes every resend of a refused replacement a
+  copy. The model departs from this because the responder cannot tell whether
+  the peer read the answer that set the peering up: one that never did has no
+  other way in than its msg1 on another path.
+- `CandidateFirst`: a msg1 that would be answered as the peer's rekey (rules
+  4.4 and 4.5) or as a replacement (rule 3.3), read while a candidate peering
+  answered under 2.5 s ago is held, is put off. It joins the record, and a
+  resend is judged again once 2.5 s have passed since it was first put off,
+  whatever candidate is held then, and not before, though the candidate may be
+  older than that by then; it is a copy once the candidate is installed, in the
+  new peering's record too. FRC-1201 Section 5.7 answers such a msg1. The model
+  departs from this because the peer may have read the candidate's answer, and
+  the first frame under either answer discards the other. The step's class is
+  `Pending`, which the node's refusal reports.
 - `RedialLoop`: a redial swap whose
   interval since the peering's install showed a split session (no session
   frame of the peer readable, `Event::Session`, and one over its own link

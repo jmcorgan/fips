@@ -1568,6 +1568,52 @@ fn an_unconfirmed_parent_is_kept_when_the_only_other_peers_were_dropped_before()
 }
 
 #[test]
+fn a_silent_parent_is_dropped_for_a_peer_on_its_root_though_a_child_names_a_smaller_one() {
+    // Node 5 is under node 2, with node 3 on the same root. Its child 7 may
+    // still name root 0, lost since, by a path through node 5.
+    for child in [false, true] {
+        let mut tree = make_tree_state(5, &[5]);
+        add_peer(&mut tree, 2, &[2, 1]);
+        add_peer(&mut tree, 3, &[3, 1]);
+        assert!(tick(&mut tree, &[], 1_000));
+        assert_eq!(
+            tree.unconfirmed_parent(),
+            Some((make_node_addr(2), 1_000)),
+            "precondition: node 2 is the parent and has sent nothing since"
+        );
+        if child {
+            add_peer(&mut tree, 7, &[7, 5, 9, 0]);
+        }
+
+        assert!(
+            abandon(&mut tree, &[], 16_000),
+            "defect: child {child}: the silent parent was kept beside a peer on its root"
+        );
+        assert_eq!(parent_of(&tree), make_node_addr(3));
+    }
+}
+
+#[test]
+fn a_silent_parent_alone_on_the_smallest_root_is_dropped_for_a_peer_on_a_larger_one() {
+    let mut tree = make_tree_state(5, &[5]);
+    add_peer(&mut tree, 2, &[2, 0]);
+    add_peer(&mut tree, 3, &[3, 1]);
+    assert!(tick(&mut tree, &[], 1_000));
+    assert_eq!(
+        tree.unconfirmed_parent(),
+        Some((make_node_addr(2), 1_000)),
+        "precondition: node 2 is the parent and has sent nothing since"
+    );
+
+    assert!(
+        abandon(&mut tree, &[], 16_000),
+        "the silent parent's own root counted, so no other peer could replace it"
+    );
+    assert_eq!(parent_of(&tree), make_node_addr(3));
+    assert_eq!(*tree.root(), make_node_addr(1));
+}
+
+#[test]
 fn a_parent_heard_from_before_the_deadline_is_never_dropped() {
     let (mut a, mut b) = silent_link_pair(0);
     form_loop(&mut a, &mut b);

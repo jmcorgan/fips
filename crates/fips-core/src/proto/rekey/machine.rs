@@ -15,7 +15,7 @@ use super::cycle::{Attempt, Cycle, Pend, PendI, PendR, Wait};
 use super::epoch::{Drain, Epoch, Final, Ids, Purpose, RecvHome, Role, Slot, Trial};
 use super::ladder::{Ladder, Schedule, later};
 use super::lease::{EpochTag, allocate};
-use super::params::Params;
+use super::params::{PUTOFF, PUTOFFS, Params};
 use super::profile::{
     DampenAt, DoneRead, FrameHint, InitiatorCutover, Leg, Msg1Read, Profile, ResponderCutover,
     Select, SessionKeys,
@@ -137,6 +137,12 @@ pub struct Rekey<P: Profile, C: Clock> {
     pub(super) cycle: Cycle<P, C::Instant>,
     cands: Candidates<P, C::Instant>,
     pub(super) record: Record,
+    /// The msg1s put off beside a rival answer, and when each first was. The
+    /// record holds them too, so one that leaves this list is a copy. The
+    /// pair a msg1 came from is not kept, so a party that copies the peer's
+    /// live msg1 and sends the copy from another address as its wait ends
+    /// takes the one answer, and the peer loses that dial.
+    putoff: Vec<(Digest, C::Instant)>,
     pub(super) mem: Memory<C::Instant>,
     clock: PhantomData<fn() -> C>,
 }
@@ -157,6 +163,9 @@ enum Change<'a, P: Profile> {
         reason: Reason,
         ephemeral: Option<Digest>,
     },
+    /// Refuse a msg1 for now, beside an answer to another msg1 of the peer
+    /// that the peer may hold: its ephemeral is recorded and put off.
+    PutOff(Digest),
     /// Ask the shell to apply the restart gates to a fresh msg1, recording
     /// its ephemeral when one is given.
     Replace {
@@ -383,6 +392,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             cycle: Cycle::Idle,
             cands: Candidates::new(),
             record: facts.record,
+            putoff: Vec::new(),
             mem,
             clock: PhantomData,
         };
@@ -450,6 +460,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             cycle: Cycle::Idle,
             cands: Candidates::new(),
             record: Record::new(),
+            putoff: Vec::new(),
             mem: Memory::new(now),
             clock: PhantomData,
         }
@@ -993,7 +1004,86 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         !arrival.on_link && covered && !refused
     }
 
-    /// An IK msg1 read as the peer: the eligibility and copy-kind rows.
+    /// Whether a msg1 in the record is judged by the restart gates again:
+    /// they put it off and say so, and the peering is still unheard. No such
+    /// msg1 is a redial ([`Rekey::redials`]), which needs a heard peering.
+    fn again(arrival: Arrival) -> bool {
+        if node_fault!(PutOffFinal) {
+            return false;
+        }
+        let outlives = node_fault!(PutOffOutlivesHeard);
+        arrival.again && (outlives || !arrival.heard)
+    }
+
+    /// How long a msg1 put off waits, and how young a rival answer puts one
+    /// off.
+    fn wait() -> Duration {
+        if node_fault!(RivalEarly) {
+            Duration::from_secs(1)
+        } else {
+            PUTOFF
+        }
+    }
+
+    /// Whether a msg1 is held back at `now`, `beside` a young rival answer or
+    /// not, having first been put off at `first` if it has been.
+    ///
+    /// One that has is held until its own wait is over, whatever becomes of
+    /// the rival meanwhile. Counted from its own first refusal the path's
+    /// delay cancels out, so its first resend never passes, even where the
+    /// rival is old by then and the frame that proves it is still on its way;
+    /// and a newer rival does not start the wait again.
+    fn held(beside: bool, first: Option<C::Instant>, now: C::Instant) -> bool {
+        let Some(at) = first else {
+            return beside;
+        };
+        if node_fault!(RivalWaitRestarts) {
+            return beside;
+        }
+        since(now, at) < Self::wait() && (beside || !node_fault!(RivalAgesOut))
+    }
+
+    /// When the msg1 with `ephemeral` was first put off, if it still waits at
+    /// `now`: a handshake timeout on, its dial has ended.
+    fn waits(&self, ephemeral: &Digest, now: C::Instant) -> Option<C::Instant> {
+        if node_fault!(PutOffFinal) {
+            return None;
+        }
+        self.putoff
+            .iter()
+            .find(|(e, _)| e == ephemeral)
+            .map(|(_, at)| *at)
+            .filter(|at| since(now, *at) < self.params.cfg.handshake)
+    }
+
+    /// What a msg1 held back ([`Rekey::held`]) draws: it is put off, or stays
+    /// so. With the list full it is refused and not recorded, so a later
+    /// resend finds room.
+    fn hold(&self, ephemeral: Digest, waits: bool, now: C::Instant) -> Change<'static, P> {
+        let reason = Reason::PendingHeld;
+        let timeout = self.params.cfg.handshake;
+        let live = self
+            .putoff
+            .iter()
+            .filter(|(_, at)| since(now, *at) < timeout);
+        if waits {
+            Change::Reject(reason)
+        } else if live.count() >= PUTOFFS {
+            let recorded = node_fault!(RivalFullRecorded).then_some(ephemeral);
+            Change::Refuse {
+                reason,
+                ephemeral: recorded,
+            }
+        } else {
+            Change::PutOff(ephemeral)
+        }
+    }
+
+    /// An IK msg1 read as the peer: the eligibility and copy-kind rows, and
+    /// before them the msg1 put off beside a rival answer. An answered rekey
+    /// or replacement and an answered redial of one peer hold each other
+    /// back, since this node cannot tell which answer the peer read and the
+    /// first frame under either ends the other.
     fn judge_msg1(
         &self,
         now: C::Instant,
@@ -1028,8 +1118,23 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         } else {
             Copied::Fresh
         };
-        let fresh = (copy == Copied::Fresh).then_some(key);
+        let first = self.waits(&key, now).filter(|_| copy == Copied::Seen);
+        let rival = arrival.rival && !node_fault!(RekeyBesideRedial);
+        let unseen = copy == Copied::Fresh || first.is_some();
+        if !eligible && unseen && !Self::redials(arrival) {
+            // A replacement beside an answered candidate peering.
+            if Self::held(rival, first, now) && !node_fault!(RivalYoungIgnored) {
+                return self.hold(key, first.is_some(), now);
+            }
+            if first.is_some() {
+                return Change::Replace {
+                    tok,
+                    ephemeral: None,
+                };
+            }
+        }
         if !eligible {
+            let fresh = (copy == Copied::Fresh).then_some(key);
             return match copy {
                 // The setup answer went out from the link setup on the
                 // connection that became the established link, and while the
@@ -1042,6 +1147,22 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                         route: Route::Established { fallback: true },
                     },
                     None => Change::Reject(Reason::AnsweredBefore),
+                },
+                // Test-only, since in a normal build the two never hold
+                // together: a msg1 put off at the unheard floor is answered
+                // after the peering is heard, as one the record never held.
+                Copied::Seen if Self::again(arrival) && Self::redials(arrival) => Change::Redial {
+                    tok,
+                    ephemeral: key,
+                },
+                // A resend of a msg1 the restart gates put off, with the
+                // peering still unheard: the peer may never have read the
+                // answer that set the peering up, so the gates judge it
+                // again. Only on this branch, so a msg1 put off at the floor
+                // never arms a pending.
+                Copied::Seen if Self::again(arrival) => Change::Replace {
+                    tok,
+                    ephemeral: None,
                 },
                 Copied::Armed | Copied::Seen => Change::Reject(Reason::AnsweredBefore),
                 // A fresh msg1 off the link, from a peer that may have lost
@@ -1058,7 +1179,31 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 },
             };
         }
-        if !arrival.on_link && arrival.reachable {
+        // One put off is judged as a msg1 not seen before from here on.
+        let copy = if first.is_some() { Copied::Fresh } else { copy };
+        let fresh = (copy == Copied::Fresh).then_some(key);
+        let off = !arrival.on_link && arrival.reachable;
+        let beside = match &self.cycle {
+            // A redial beside an answered rekey.
+            Cycle::PendR(p) => {
+                off && Self::redials(arrival)
+                    && since(now, p.ep.started) < Self::wait()
+                    && !(fault!(RedialBesideRekey) || node_fault!(RedialBesideRekey))
+            }
+            // A rekey beside an answered candidate peering.
+            Cycle::Idle | Cycle::Init(_) => !off && rival,
+            Cycle::PendI(_) => false,
+        };
+        if copy == Copied::Fresh && Self::held(beside, first, now) {
+            if node_fault!(RivalUnrecorded) && !off {
+                return Change::Refuse {
+                    reason: Reason::PendingHeld,
+                    ephemeral: None,
+                };
+            }
+            return self.hold(key, first.is_some(), now);
+        }
+        if off {
             if copy == Copied::Fresh && Self::redials(arrival) {
                 return Change::Redial {
                     tok,
@@ -1083,13 +1228,11 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 },
                 None => Change::Reject(Reason::AnsweredBefore),
             },
-            // A fresh msg1 under a responder pending the peer never adopted
-            // displaces it (FRC-1201 Section 5.7, rule 4.2): a peer that
-            // starts a new rekey has given up the cycle the pending holds,
-            // or never started it, as when the pending was armed by a
-            // stray msg1 the peer meant as a dial.
+            // Test-only: a fresh msg1 displaces the responder pending. The
+            // arm below refuses it, since a peer that has read the msg2
+            // already sent cuts over to that pending's session.
             (Cycle::PendR(_), Copied::Fresh)
-                if !fault!(UnadoptedRefuses) && !node_fault!(UnadoptedRefuses) =>
+                if fault!(FreshDisplaces) || node_fault!(FreshDisplaces) =>
             {
                 Change::Respond {
                     tok,
@@ -1305,9 +1448,16 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             Change::Resend { msg, kind, route } => out.push(Output::Send { msg, kind, route }),
             Change::Refuse { reason, ephemeral } => {
                 if let Some(e) = ephemeral.filter(|_| !fault!(RefusalUnrecorded)) {
-                    self.record.push(e);
+                    self.file(e);
                 }
                 out.push(Output::Reject(reason));
+            }
+            Change::PutOff(e) => {
+                let timeout = self.params.cfg.handshake;
+                self.putoff.retain(|(_, at)| since(now, *at) < timeout);
+                self.record.push(e);
+                self.putoff.push((e, now));
+                out.push(Output::Reject(Reason::PendingHeld));
             }
             Change::Replace { tok, ephemeral } => {
                 if let Some(e) = ephemeral {
@@ -1519,11 +1669,10 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         self.mem.due = false;
     }
 
-    /// Answer a fresh eligible IK msg1 into a responder pending, in place
-    /// of any responder pending held, which the peer never adopted. The
-    /// msg2 goes on the msg1's arrival path when arrival replies are on and
-    /// the msg1 arrived on the established link (`on_link`); otherwise, as
-    /// for a msg1 accepted off a link that cannot be reached, on the
+    /// Answer a fresh eligible IK msg1 into a responder pending. The msg2
+    /// goes on the msg1's arrival path when arrival replies are on and the
+    /// msg1 arrived on the established link (`on_link`); otherwise, as for
+    /// a msg1 accepted off a link that cannot be reached, on the
     /// established link with its fallback.
     fn respond(
         &mut self,
@@ -1568,16 +1717,17 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         if yield_own && let Cycle::Init(a) = core::mem::replace(&mut self.cycle, Cycle::Idle) {
             abandon(a, Abandon::Yielded, out);
         }
-        // The answer was written, so the responder pending it displaces
-        // ends here: its msg1 enters the record, so a copy is refused, and
-        // its epoch is retired. A failed answer above leaves it in place.
-        if matches!(self.cycle, Cycle::PendR(_))
+        // Test-only: end the pending the switch displaces, so its index is
+        // released and the switch shows its own fault, not a leak.
+        if (fault!(FreshDisplaces) || node_fault!(FreshDisplaces))
+            && matches!(self.cycle, Cycle::PendR(_))
             && let Cycle::PendR(p) = core::mem::replace(&mut self.cycle, Cycle::Idle)
         {
             let (ep, _) = p.end(&mut self.record);
             retire(ep, out);
-            out.push(Output::Abandoned(Abandon::Displaced));
+            out.push(Output::Abandoned(Abandon::Superseded));
         }
+        self.settled(&ephemeral);
         let tag = env.tags.draw();
         let ids = Ids {
             lease,
@@ -2229,6 +2379,11 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         let Some(mut old) = self.cur.take() else {
             return;
         };
+        // The peer has shown which answer it held, or this node's own rekey
+        // has ended the question: what was put off beside it is a copy.
+        if !node_fault!(PutOffOutlivesRekey) {
+            self.putoff.clear();
+        }
         if !pruned {
             match ev.kind {
                 EvidenceKind::Frame | EvidenceKind::Proof => {
@@ -2489,6 +2644,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                     }
                     Cycle::PendR(p) if p.ep.tag == tag => {
                         let (ep, _) = p.end(&mut self.record);
+                        self.putoff.clear();
                         retire(ep, out);
                         out.push(Output::Abandoned(Abandon::Unadopted));
                     }
@@ -3065,9 +3221,28 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     /// Record `ephemeral`, the ephemeral of a msg1 this machine asked to be
     /// answered as a redial (`Output::RedialRequested`), now that the shell
     /// has armed the redial: a copy of that msg1 is then a copy, refused
-    /// for as long as this link lives.
+    /// for as long as this link lives. It is no longer put off. A redial the
+    /// shell declined is never noted, so one put off keeps waiting and its
+    /// next resend is judged again.
     pub fn note_redial(&mut self, ephemeral: Digest) {
-        self.record.push(ephemeral);
+        self.file(ephemeral);
+    }
+
+    /// Record the ephemeral of a msg1 answered or refused for good, once, and
+    /// put it off no longer.
+    fn file(&mut self, ephemeral: Digest) {
+        self.settled(&ephemeral);
+        if !self.record.holds(&ephemeral) {
+            self.record.push(ephemeral);
+        }
+    }
+
+    /// The msg1 with `ephemeral` was answered, or refused for good: it is put
+    /// off no longer.
+    fn settled(&mut self, ephemeral: &Digest) {
+        if !node_fault!(RivalEntryKept) {
+            self.putoff.retain(|(e, _)| e != ephemeral);
+        }
     }
 
     /// End the machine: abandon the attempt, end a responder pending
@@ -3168,7 +3343,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             self.mem
         );
         if record {
-            d.push_str(&alloc::format!(" {:?}", self.record));
+            d.push_str(&alloc::format!(" {:?} {:?}", self.record, self.putoff));
         }
         d
     }
@@ -3178,8 +3353,15 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     pub(crate) fn state(&self, w: &mut dyn fmt::Write) -> fmt::Result {
         write!(
             w,
-            "{:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-            self.bond, self.cur, self.drain, self.cycle, self.cands, self.record, self.mem
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            self.bond,
+            self.cur,
+            self.drain,
+            self.cycle,
+            self.cands,
+            self.record,
+            self.putoff,
+            self.mem
         )
     }
 }
@@ -3197,6 +3379,7 @@ impl<P: Profile, C: Clock> fmt::Debug for Rekey<P, C> {
             .field("cycle", &self.cycle)
             .field("cands", &self.cands)
             .field("record", &self.record)
+            .field("putoff", &self.putoff)
             .field("mem", &self.mem)
             .finish()
     }

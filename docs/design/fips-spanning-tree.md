@@ -70,7 +70,9 @@ quality.
 
 ### Selection Criteria
 
-1. **Find the smallest root** visible across all peers' TreeAnnounce messages
+1. **Find the smallest root** among the peers whose advertised path does not
+   contain the local node. A path that does, as a child's, offers no way to
+   the root it ends at, so that root is not looked for on its account
 2. Compute **effective depth** for each candidate peer:
    `effective_depth = peer.depth + link_cost`, where
    `link_cost = etx * (1.0 + srtt_ms / 100.0)` using locally measured MMP
@@ -123,7 +125,10 @@ immediate parent reselection:
   permissionless network.
 - **Loop rejection**: Candidates whose advertised ancestry already contains
   the local node are skipped, preventing two nodes from selecting each
-  other as parent and entering an alternating coordinate loop.
+  other as parent and entering an alternating coordinate loop. They do not
+  count toward the smallest root either, so a node beside a peer on a
+  larger root takes that peer rather than standing as its own root while a
+  looping path names a smaller one.
 
 ### After Parent Change
 
@@ -135,7 +140,8 @@ When a node changes its parent:
 4. Announce to all peers
 5. Drop cached coordinates that route through this node (parent switch
    or ancestry change) or sit under another root (becoming root); both on
-   parent loss or loop detection. Other cached entries are kept.
+   parent loss, on loop detection, and on a switch that an announce makes to
+   a larger root. Other cached entries are kept.
 
 A new parent then stays unconfirmed until a frame from it arrives. A
 switch made on a peer's coordinate from before its link went silent can
@@ -147,7 +153,7 @@ chosen as on parent loss and taken as a mandatory switch, and keeps the
 silent peer out of parent candidacy until a frame from it arrives or the
 peer is removed. With no other candidate the node keeps the parent. A
 peer kept out is still taken when no other candidate reaches the smallest
-root the node sees, so a node never becomes root because of it. If the
+root offered to the node, so a node never becomes root because of it. If the
 silent peer is the only way to that root, the drop moves the node to a
 larger root and its next evaluation takes the peer back, once per
 deadline, until the peer is heard from or removed.
@@ -299,8 +305,9 @@ When two partitions rejoin:
 1. Nodes at the boundary exchange TreeAnnounce messages with new peers
 2. Both segments discover each other's root
 3. The globally-smaller root wins; the other segment's nodes switch parents
-4. Switching nodes drop cached coordinates that route through them or sit
-   under the losing root (stale cross-partition coordinates)
+4. Switching nodes drop cached coordinates that route through them. They
+   keep the others under the losing root, since the old parent may still
+   reach those destinations
 5. Bloom filters update within about one tick, 1 s, per hop (the 500 ms
    debounce is a floor, the tick sets the cadence), restoring reachability
    information

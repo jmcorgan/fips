@@ -73,10 +73,10 @@ pub struct ForwardingMetrics {
     pub warm_malformed_packets: Counter,
     pub warm_malformed_bytes: Counter,
     /// Coordinate-cache hint writes, from any write site, refused because the
-    /// coordinate names a root other than this node's. Such an entry can never
-    /// route — both selectors reject a foreign root — so a write of one is
-    /// either tree churn or a plant, and the counter is the only place the
-    /// difference shows.
+    /// coordinate names a root other than this node's. Greedy tree routing
+    /// finds no next hop for such an entry, and the bloom step only a peer
+    /// that itself names that root. A write of one is either tree churn or a
+    /// plant, and the counter is the only place the difference shows.
     pub coord_warm_foreign_root: Counter,
     /// Coordinate-cache warm writes whose coordinate does not name the address
     /// it is filed under. Counted, not refused. **This is not a security

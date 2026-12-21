@@ -19,12 +19,12 @@
 //!   smaller node holds it on a link old enough to rekey, so the smaller
 //!   node takes the dial for a rekey and arms a pending, which the larger
 //!   node never adopts, keeping its inbound session by the tie-break. The
-//!   two ends keep one session and no timer ends anything. The pending
-//!   blocks nothing: the larger node's own rekey, a fresh msg1, is answered
-//!   and displaces it, which its test asserts (`UnadoptedRefuses`, the
-//!   pending refusing the rekey as before, turns it red). Its control dials
-//!   on a link too young to rekey, and the larger node's later rekey is
-//!   answered.
+//!   two ends keep one session and no timer ends anything. While the
+//!   pending is held the smaller node refuses the larger node's own rekey,
+//!   and once its 120 s hold ends a rekey completes on one new session,
+//!   which its test asserts (`FreshDisplaces`, the rekey displacing the
+//!   pending, turns it red). Its control dials on a link too young to
+//!   rekey, and the larger node's later rekey is answered.
 
 use alloc::vec::Vec;
 
@@ -185,7 +185,7 @@ fn rekey_answered_after_a_second_dial(w: &mut World, aged: bool) -> bool {
 /// 15 s pass, before node 1 starts its rekey.
 #[cfg(feature = "slow-tests")]
 pub(super) fn aged_rekey_answered(frame_first: bool) -> bool {
-    aged_answered(off, frame_first)
+    rekey_answered_after(&mut aged_pair(off), true, frame_first)
 }
 
 /// Whether node 0, after node 1's dial on the aged link and node 1's frames
@@ -226,15 +226,15 @@ pub(super) fn aged_pending_adopted() -> bool {
     !held(&w)
 }
 
-/// Whether node 0 answers node 1's rekey after node 1's dial on the aged
-/// link, with nodes made by `mk`; `frame_first` as above.
-fn aged_answered(mk: Maker, frame_first: bool) -> bool {
-    let mut w = built(mk, 7, "aged link");
+/// The aged-link start's world with nodes made by `mk`, the pair up on
+/// node 0's dial.
+fn aged_pair(mk: Maker) -> World {
+    let w = built(mk, 7, "aged link");
     assert!(
         w.parties[0].held().len() == 1 && w.parties[1].held().len() == 1,
         "precondition: the pair is up on node 0's dial"
     );
-    rekey_answered_after(&mut w, true, frame_first)
+    w
 }
 
 fn rekey_answered_after(w: &mut World, aged: bool, frame_first: bool) -> bool {
@@ -293,13 +293,58 @@ fn rekey_answered_after(w: &mut World, aged: bool, frame_first: bool) -> bool {
 }
 
 #[test]
-fn after_a_dial_on_the_peers_aged_link_the_peer_answers_the_larger_nodes_rekey() {
-    let t = std::time::Instant::now();
-    let answered = aged_answered(off, false);
-    std::eprintln!("aged link: {} ms", t.elapsed().as_millis());
+fn after_a_dial_on_the_peers_aged_link_the_larger_nodes_rekey_is_refused_and_one_completes_once_the_pendings_hold_ends()
+ {
+    let mut w = aged_pair(off);
+    let both = |w: &World| (session(w, 0, 1), session(w, 1, 0));
+    let held = |w: &World| {
+        w.parties[0]
+            .view()
+            .peers
+            .first()
+            .and_then(|p| p.pending)
+            .map(|(hs, _)| hs)
+    };
+    let was = both(&w);
     assert!(
-        answered,
-        "defect: node 0 left node 1's rekey unanswered after node 1's dial on the aged link"
+        was.0.is_some() && was.0 == was.1,
+        "precondition: the pair is on one session: {was:?}"
+    );
+    let dialed = w.net.now;
+    let answered = rekey_answered_after(&mut w, true, false);
+    let stray = held(&w);
+    assert!(
+        !answered && stray.is_some() && both(&w) == was,
+        "defect: node 0 did not refuse node 1's rekey and keep the pending node 1's dial left: answered {answered}, pending {stray:?}, sessions {:?}",
+        both(&w)
+    );
+    // Nothing further is scripted: the nodes' own timers run, a second at a
+    // time. The sessions stay as they are while the pending is held, for
+    // its 120 s, and a rekey of either end completes within 5 s of its end.
+    while held(&w) == stray {
+        assert_eq!(
+            both(&w),
+            was,
+            "defect: the pair left its session while node 0 held the stray pending"
+        );
+        assert!(
+            w.net.now < dialed + 121_000,
+            "defect: the stray pending outlived its hold"
+        );
+        age(&mut w, 1_000);
+    }
+    let ended = w.net.now;
+    assert!(
+        ended >= dialed + 120_000,
+        "defect: the stray pending ended {} ms after the dial, before its hold",
+        ended - dialed
+    );
+    age(&mut w, 5_000);
+    let now = both(&w);
+    assert!(
+        now.0.is_some() && now.0 == now.1 && now.0 != was.0 && held(&w).is_none(),
+        "defect: no rekey completed on one session within 5 s of the hold's end: {now:?}, before {was:?}, pending {:?}",
+        held(&w)
     );
 }
 

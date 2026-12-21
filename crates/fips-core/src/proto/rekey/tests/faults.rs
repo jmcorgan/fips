@@ -135,10 +135,17 @@ const ROWS: &[Row] = &[
         ],
     ),
     (
-        &[Fault::UnadoptedRefuses],
+        &[Fault::FreshDisplaces],
         &[(
             FMP,
-            "a_fresh_eligible_msg1_displaces_an_unadopted_responder_pending",
+            "a_fresh_msg1_under_a_responder_pending_is_refused_and_a_peer_that_read_its_msg2_is_adopted",
+        )],
+    ),
+    (
+        &[Fault::RedialBesideRekey],
+        &[(
+            FMP,
+            "a_redial_beside_a_rekey_answered_moments_before_waits_from_its_own_first_refusal",
         )],
     ),
     (

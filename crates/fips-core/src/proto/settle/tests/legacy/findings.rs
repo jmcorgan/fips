@@ -2,9 +2,9 @@
 //! in the model of `master`, each on its named start and at each multipath
 //! setting: a late second dial answered in the other order splits the
 //! session, and a dial on the peer's aged link leaves a pending the peer
-//! cannot adopt, which the peer's next rekey displaces. If one of them is
-//! not found at its property, the world is weaker than the reproductions it
-//! stands for. Two that were defects are
+//! cannot adopt, which refuses the peer's own rekey until its hold ends. If
+//! one of them is not found at its property, the world is weaker than the
+//! reproductions it stands for. Two that were defects are
 //! gone from the node, and their tests say so: crossed dials no longer
 //! leave the smaller node on the wrong link, since a move holds the link
 //! the node dialed (FRC-1201 Section 5.6), and a forward wall step no
@@ -185,7 +185,7 @@ const AGED_DIAL: &[Do] = &[
 ];
 
 #[test]
-fn against_a_model_of_master_a_dial_on_the_peers_aged_link_leaves_a_pending_the_peers_rekey_displaces()
+fn against_a_model_of_master_a_dial_on_the_peers_aged_link_leaves_a_pending_the_peers_rekey_does_not_end()
  {
     for (setting, mk) in SETTINGS {
         let dialed = found(mk, 7, "aged link", Some(AGED_DIAL));
@@ -198,10 +198,10 @@ fn against_a_model_of_master_a_dial_on_the_peers_aged_link_leaves_a_pending_the_
         );
         let whole = found(mk, 7, "aged link", None);
         assert!(
-            !whole
+            whole
                 .iter()
                 .any(|b| b.oracle == Oracle::OneSession && b.what.starts_with("pending:")),
-            "multipath {setting}: node 1's rekey did not displace the pending:\n{}",
+            "multipath {setting}: the pending is still held after node 1's rekey:\n{}",
             listed(&whole)
         );
     }

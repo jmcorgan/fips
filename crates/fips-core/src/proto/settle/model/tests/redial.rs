@@ -77,16 +77,124 @@ fn a_fresh_msg1_off_the_link_of_an_unheard_peering_is_a_replacement_at_the_msg1_
 }
 
 #[test]
-fn a_second_redial_within_one_second_is_refused_and_a_later_one_replaces_it() {
+fn a_second_redial_or_restart_is_refused_beside_a_young_one_until_its_own_wait_ends() {
+    // `LocalRule::DeferredRedial`: refused first 999 ms after the candidate
+    // was answered, so held back until 2.5 s after that, for a redial and for
+    // a restart beside a pending restart.
+    for epoch in [E1, E2] {
+        let leg = |hs: u32, port| msg1(hs, hs * 10, epoch, hs, at(port), Binding::Connectionless);
+        let mut j = responder(SMALL, LARGE);
+        j.run(&[wait(AGED), leg(11, 8)]);
+        let early = last(&mut j, &[wait(999), leg(12, 7)]);
+        assert_eq!(early.refused, Some(Gate::Slot));
+        let inside = last(&mut j, &[wait(2_499), leg(12, 7)]);
+        assert_eq!(inside.refused, Some(Gate::Slot), "inside its own wait");
+        let late = last(&mut j, &[wait(1), leg(12, 7)]);
+        assert_eq!(late.refused, None);
+        assert_eq!(late.reply, Some(Reply::Msg2));
+        assert_eq!(j.redial.map(|r| r.leg.hs), Some(Hs(12)));
+        assert_eq!(j.step(frame(11, at(8))).change, None);
+    }
+}
+
+#[test]
+fn a_redial_that_first_arrives_beside_a_candidate_past_the_wait_replaces_it_at_once() {
+    // `LocalRule::DeferredRedial`: the candidate is 2.5 s old, so its answer
+    // has had its time.
     let mut j = responder(SMALL, LARGE);
     j.run(&[wait(AGED), redial(11)]);
-    let early = last(&mut j, &[wait(999), redial(12)]);
-    assert_eq!(early.refused, Some(Gate::Slot));
-    let late = last(&mut j, &[wait(1), redial(12)]);
-    assert_eq!(late.refused, None);
+    let mut early = j.clone();
+    let held = last(&mut early, &[wait(2_499), redial(12)]);
+    assert_eq!(held.refused, Some(Gate::Slot));
+    let late = last(&mut j, &[wait(2_500), redial(12)]);
     assert_eq!(late.reply, Some(Reply::Msg2));
     assert_eq!(j.redial.map(|r| r.leg.hs), Some(Hs(12)));
-    assert_eq!(j.step(frame(11, at(8))).change, None);
+}
+
+/// A fresh rekey or replacement msg1 of the peer's on the link, `at(9)`.
+fn onlink(hs: u32) -> Event {
+    msg1(hs, hs * 10, E1, 1, at(9), Binding::Connectionless)
+}
+
+#[test]
+fn a_redial_beside_an_answered_rekey_is_put_off_and_is_a_copy_once_the_rekey_is_adopted() {
+    // `LocalRule::DeferredRedial`: the peer may hold the rekey's answer.
+    let mut j = responder(SMALL, LARGE);
+    j.run(&[wait(AGED), onlink(11)]);
+    let s = last(&mut j, &[wait(100), redial(12)]);
+    assert_eq!(s.class, Some(Class::Pending));
+    assert_eq!(s.reply, Some(Reply::Silent));
+    assert_eq!(s.rule, Some(LocalRule::DeferredRedial));
+    assert!(j.redial.is_none());
+    let mut adopted = j.clone();
+    let early = last(&mut j, &[wait(2_499), redial(12)]);
+    assert_eq!(
+        early.class,
+        Some(Class::Pending),
+        "its own wait, not the rekey's age"
+    );
+    let late = last(&mut j, &[wait(1), redial(12)]);
+    assert_eq!(late.class, Some(Class::Redial));
+    assert_eq!(late.reply, Some(Reply::Msg2));
+    let copy = last(&mut adopted, &[frame(11, at(9)), wait(15_000), redial(12)]);
+    assert_eq!(copy.class, Some(Class::OffLink));
+    assert_eq!(copy.reply, Some(Reply::Silent));
+}
+
+#[test]
+fn a_rekey_or_replacement_beside_an_answered_candidate_is_put_off_until_its_own_wait_ends() {
+    // `LocalRule::CandidateFirst`, where FRC-1201 Section 5.7 answers it: on
+    // a link old enough to rekey and on one too young, the candidate renewed
+    // before the resend, so only the msg1's own wait lets it through.
+    for (idle, class) in [(AGED, Class::Rekey), (17_000, Class::Replacement)] {
+        let mut j = responder(SMALL, LARGE);
+        j.run(&[wait(idle), redial(12), wait(100)]);
+        let s = j.step(onlink(11));
+        assert_eq!(s.class, Some(Class::Pending));
+        assert_eq!(s.reply, Some(Reply::Silent));
+        assert_eq!(s.rule, Some(LocalRule::CandidateFirst));
+        let renewed = msg1(13, 130, E1, 13, at(7), Binding::Connectionless);
+        j.run(&[wait(2_499), renewed]);
+        assert_eq!(j.redial.map(|r| r.leg.hs), Some(Hs(13)), "a new candidate");
+        assert_eq!(j.step(onlink(11)).class, Some(Class::Pending));
+        let late = last(&mut j, &[wait(1), onlink(11)]);
+        assert_eq!(late.class, Some(class), "past its own wait");
+        assert_eq!(late.reply, Some(Reply::Msg2));
+    }
+}
+
+#[test]
+fn a_msg1_put_off_beside_a_candidate_waits_for_its_own_time_after_the_candidate_is_old() {
+    // `LocalRule::CandidateFirst`: at the msg1's first resend the candidate
+    // is old, and the frame that proves it may still be on its way.
+    for (idle, class) in [(AGED, Class::Rekey), (17_000, Class::Replacement)] {
+        let mut j = responder(SMALL, LARGE);
+        j.run(&[wait(idle), redial(12), wait(1_100)]);
+        assert_eq!(j.step(onlink(11)).class, Some(Class::Pending));
+        let early = last(&mut j, &[wait(2_499), onlink(11)]);
+        assert_eq!(early.class, Some(Class::Pending));
+        assert_eq!(early.rule, Some(LocalRule::CandidateFirst));
+        let late = last(&mut j, &[wait(1), onlink(11)]);
+        assert_eq!(late.class, Some(class));
+        assert_eq!(late.reply, Some(Reply::Msg2));
+    }
+}
+
+#[test]
+fn a_msg1_put_off_beside_a_candidate_is_a_copy_once_the_candidate_is_installed() {
+    // `LocalRule::CandidateFirst` and `LocalRule::RecordScope`: the peering
+    // that replaces the one the msg1 met takes it for a copy, before and
+    // after the dampener the install stamped has cleared.
+    for idle in [AGED, 17_000] {
+        let mut j = responder(SMALL, LARGE);
+        j.run(&[wait(idle), redial(12), wait(100), onlink(11)]);
+        assert_eq!(j.step(frame(12, at(8))).change, Some(Transition::Replace));
+        for later in [1_000, 14_000] {
+            let s = last(&mut j, &[wait(later), onlink(11)]);
+            assert_eq!(s.class, Some(Class::Copy));
+            assert_eq!(s.reply, Some(Reply::Silent));
+        }
+    }
 }
 
 #[test]

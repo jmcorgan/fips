@@ -9,7 +9,11 @@ value it asserts.
 - `mod.rs`: the module list and the history builders the tests share
   (`dial`, `msg1`, `msg2`, `frame`, `wait`, `last`, `responder`).
 - `classify.rs`: Section 5.7, one test per rule, 1 to 4.5, in order, with
-  rule 4.2's displacement of a responder pending by a fresh msg1, rule
+  the refusal of a fresh msg1 under a responder pending
+  (`PendingRefuses`, a departure from rule 4.2), the resend of a msg1 the
+  unheard floor refused, judged again after its wait and a copy before it
+  and once the peering is heard (`FloorPutsOff`, a departure from rule
+  3.3), rule
   4.4 resolved at both ends by Section 7.3, and Section 7.4's cutover of
   this node's own pending session at the peer's frame, and this node's
   own rekey ending with the peer it rekeyed (Section 6.4).
@@ -37,10 +41,13 @@ value it asserts.
   still needs.
 - `redial.rs`: Section 5.7's redial: a fresh msg1 off the link answered
   into a candidate peering and left until the peer's frame, young or
-  eligible; a peering not heard from, which is never redialed; the slot
-  and the dampener that refuse one, and the timeout that drops one (the
-  `DeferredRedial` local rule's values); the dampener stamped at the
-  swap of a heard peering; copies and resends of an armed redial; a
+  eligible; a redial beside an answered rekey, and a rekey or replacement
+  beside an answered candidate (`CandidateFirst`), each put off and judged
+  again after its own wait whatever the rival's age, and a copy in the
+  peering the candidate installs; a peering not heard from, which is never
+  redialed; the slot and the dampener that refuse one, and the timeout that
+  drops one (the `DeferredRedial` local rule's values); the dampener stamped at
+  the swap of a heard peering; copies and resends of an armed redial; a
   redial whose peering is lost first, installed at its frame or at the
   next send of its msg2; a candidate held when this node's own rekey msg2
   reveals a restart; and a redial on a second transport

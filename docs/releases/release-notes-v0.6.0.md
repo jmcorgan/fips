@@ -191,7 +191,7 @@ Cookie authentication uses SAFECOOKIE and never sends the cookie, a `control_aut
 
 #### Links, handshakes and sessions
 
-- **A captured msg1 from a peer's earlier run no longer ends a live peering when it is replayed.** A restart handshake is held beside the live peering and replaces it only once a frame under its session authenticates. v0.5.4 closes the same hole by re-peering a restarted peer only after the link-dead timeout; v0.6.0 re-peers a real restart as soon as its first frame arrives.
+- **A captured msg1 from a peer's earlier run no longer ends a live peering when it is replayed.** A restart handshake is held beside the live peering and replaces it only once a frame under its session authenticates, with one exception: when this node's own dial to the peer completes at the peer's new run while the restart is pending, and this node has the larger node address, the pending restart is taken at once, without a frame under it. The completed dial shows that the peer did restart, so a msg1 captured from an earlier run cannot take this path. v0.5.4 closes the same hole by re-peering a restarted peer only after the link-dead timeout; v0.6.0 re-peers a real restart as soon as its first frame arrives.
 - **A forged msg2 costs a dialing node one Diffie-Hellman operation instead of two** (also in v0.5.4), and at a link rekey, once 8 forged msg2s have been read and refused, only the peer's link is heard.
 - **A peer that completes msg1 and never sends an authenticated frame** can no longer make the node set up a new link for it on every msg1; after three silent links its msg1s are refused for a while.
 - **Inbound TCP connections are limited per source**, 8 per IPv4 address or IPv6 /64 by default (`transports.tcp.max_inbound_per_source`).
@@ -234,6 +234,7 @@ Ephemeral ports start from a random port, one peer's inbound flows are limited t
 - **A gateway with more than about 2340 distinct mapped mesh addresses installs all of them in its mesh-source set**, which was cut short or left empty, so the forged-source drop and the local masquerade covered only some of them (also in v0.5.4).
 - **TCP, Tor and Nym links no longer reset or drop on frames they should carry** between peers with different `mtu` values (also in v0.5.4).
 - **A UDP peer configured by hostname resolves in the socket's own address family**, so a node on an IPv6-only carrier links to an IPv4-only peer through 464XLAT ([#204](https://github.com/jmcorgan/fips/pull/204); also in v0.5.4).
+- **A node no longer stays its own root beside a peer that offers a path to a root.** A path that ran back through the node could name a smaller root no other peer reached, and the node then took none of them; the same wait delayed the move to the next root after the root left while a child's link was silent.
 - **Spanning tree and lookups** (also in v0.5.4): a smaller root is adopted through an unmeasured peer, a loop drop takes a loop-free parent instead of making the node root, a silent new parent is dropped, and the default lookup retries no longer fall inside the transits' forward interval.
 - **An app that stops a node and starts another in the same process no longer finds the old node's local sockets still answering.** The control, IPv6 adapter status and native API sockets now end with the node, so the new node can bind them. On the daemon the control and status sockets stop answering once the shutdown drain ends, so a `fipsctl` command in the last moment of a shutdown finds no socket ([#211](https://github.com/jmcorgan/fips/pull/211)).
 - **Packages**: on macOS a package upgrade no longer leaves the daemon without UDP ([#199](https://github.com/jmcorgan/fips/pull/199)) and the log no longer grows without bound; on Windows stopping the TUN no longer hangs; and (also in v0.5.4) on FreeBSD and Debian the upgrade defects described above are fixed.
@@ -268,6 +269,7 @@ Changes in what a node does with an older peer:
 - **On an IPv6-only network without 464XLAT**, a UDP transport bound to `0.0.0.0` cannot reach an IPv4-only peer; bind it to `[::]`.
 - **Where the narrow link is beyond the node's own transport**, oversized packets sent before its `MtuExceeded` arrives are still lost there; later ones are fragmented.
 - **A burst of many new `.fips` names at a gateway where `ip -6 neigh` is slow** gets `SERVFAIL` for names beyond about the first 30; a repeat query answers once their entries are in.
+- **A redial that reaches a node shortly before its link-dead timeout can be lost.** If a peer with two addresses, one of which carries nothing back, dials again when this node has heard nothing from it for about 18 to 30 s, the link-dead timeout can remove the link before that dial completes, and the peer connects at its next dial, about 40 to 75 s later in the cases traced.
 
 ## Removed
 
@@ -359,5 +361,6 @@ Thanks to everyone who contributed code, packaging work, bug reports, or reviews
 - [@jurraca](https://github.com/jurraca): the NixOS module brought level with the other Linux packages, with state in `/etc/fips`, declarative settings and identity, the systemd-resolved drop-in, the `fips0` firewall baseline, the CLI on `PATH` and a NixOS VM test ([#226](https://github.com/jmcorgan/fips/pull/226), landed as `f24024af` to `63ff6b19`).
 - [@mmalmi](https://github.com/mmalmi) (Martti Malmi): allocation-free transport address clones ([#173](https://github.com/jmcorgan/fips/pull/173), landed as `83cb0b49`) and reusing the identity context for tree declaration verification ([#196](https://github.com/jmcorgan/fips/pull/196), `f46f73d5`).
 - [@btcforplebs](https://github.com/btcforplebs) (Logen): reported that a peer with `auto_reconnect: false` was redialed forever ([#212](https://github.com/jmcorgan/fips/issues/212); also in v0.5.4), and gated two Linux-only test imports so clippy passes on macOS ([#223](https://github.com/jmcorgan/fips/pull/223), landed as `6e44e88b`).
+- [@Levi0804](https://github.com/Levi0804): aligned the UDP receive path's control message buffers ([#227](https://github.com/jmcorgan/fips/pull/227), landed as `fb6ce6a0`).
 
 <!-- markdownlint-disable-file MD013 -->

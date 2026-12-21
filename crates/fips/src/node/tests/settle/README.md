@@ -67,8 +67,11 @@ named for off. The other files run off, which is what they test.
 - `crossing.rs`: crossed dials and a dialer's second dial. Crossed TCP dials
   (one working session on one connection by the audit; the
   smaller node's link record, which is the link it dialed; a single-dial
-  redial control); a larger node's dial on the aged link after the smaller
-  node's own rekey, read inside the heard floor; two dials to one address
+  redial control); two msg1s of one node read before either answer, a
+  rekey's beside its own dial's and two dials' of a node that dropped the
+  peer, leaving both ends on one session; a larger node's dial on the aged
+  link after the smaller node's own rekey, read inside the heard floor; two
+  dials to one address
   with no peer held, the first reaped, leaving open the connection the
   second runs on, on loopback and on the BLE mock; a move at the dial's
   msg2: the address dialed with the msg2's pair a path of it, and the

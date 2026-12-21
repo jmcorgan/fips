@@ -218,6 +218,7 @@ test          next-rule  chartest_msg1_at_cap_with_pending_outbound_is_dropped_w
 test          next-rule  chartest_msg1_inbound_promote_defers_pending_outbound_to_same_identity  crates/fips/src/node/tests/establish_chartests.rs
 test          next-rule  a_crossing_msg1_in_the_connection_oriented_dial_window_is_rejected  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_genuine_msg1_meeting_a_phantom_promoted_just_before_it_is_refused_with_its_resend_and_its_next_dial_replaces_the_phantom  crates/fips/src/node/tests/handshake.rs
+test          next-rule  a_genuine_msg1_meeting_a_phantom_promoted_just_before_it_replaces_the_phantom_at_its_second_resend  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_genuine_msg1_replaces_a_phantom_promoted_by_a_replay  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_msg1_admitted_by_a_link_no_identity_owns_is_dropped_after_the_dh  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_msg1_from_a_link_whose_dial_expects_this_identity_is_admitted  crates/fips/src/node/tests/handshake.rs
@@ -245,10 +246,12 @@ test          next-rule  the_genuine_msg1_still_replaces_a_phantom_after_the_eph
 test          next-rule  two_msg1s_in_one_tick_from_the_larger_address_leave_a_working_peering  crates/fips/src/node/tests/handshake.rs
 test          next-rule  two_msg1s_in_one_tick_from_the_smaller_address_leave_a_working_peering  crates/fips/src/node/tests/handshake.rs
 test          next-rule  two_replayed_msg1s_do_not_stamp_the_restart_dampener  crates/fips/src/node/tests/handshake.rs
+test          next-rule  msg1s_refused_by_a_full_replay_memory_log_three_lines_then_one_notice_and_are_all_counted  crates/fips/src/node/tests/handshake_lines.rs
 test          next-rule  repeated_msg1s_from_a_peer_heard_within_the_interval_log_three_lines_then_one_notice  crates/fips/src/node/tests/handshake_lines.rs
 test          next-rule  a_failed_duplicate_resend_logs_the_msg1_path  crates/fips/src/node/tests/link_setup_diag.rs
 test          next-rule  a_failed_rekey_answer_logs_the_msg1_path  crates/fips/src/node/tests/link_setup_diag.rs
 test          next-rule  a_msg1_from_an_ended_rekey_cycle_logs_its_path  crates/fips/src/node/tests/link_setup_diag.rs
+test          next-rule  a_msg1_put_off_beside_a_redial_is_not_logged_as_meeting_a_pending_rekey  crates/fips/src/node/tests/link_setup_diag.rs
 test          next-rule  a_rekey_msg1_that_loses_the_dual_initiation_tie_break_logs_its_path  crates/fips/src/node/tests/link_setup_diag.rs
 test          next-rule  a_resent_rekey_msg1_logs_its_path  crates/fips/src/node/tests/link_setup_diag.rs
 test          next-rule  a_resent_setup_msg1_inside_the_rekey_age_is_answered_with_the_stored_msg2_and_a_fresh_one_is_not  crates/fips/src/node/tests/link_setup_diag.rs
@@ -303,12 +306,10 @@ test          next-rule  a_crossed_msg1_from_another_transport_read_past_the_hea
 test          next-rule  a_crossed_msg1_from_another_transport_read_past_the_heard_floor_leaves_one_session_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
 test          next-rule  a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_its_hold_retires  crates/fips/src/node/tests/settle/crossing.rs
 test          next-rule  a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_its_hold_retires_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
-test          next-rule  a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_that_blocks_nothing  crates/fips/src/node/tests/settle/crossing.rs
-test          next-rule  a_larger_dialers_dial_on_the_peers_aged_link_leaves_a_pending_that_blocks_nothing_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
-test          next-rule  a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered  crates/fips/src/node/tests/settle/crossing.rs
-test          next-rule  a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
-test          next-rule  a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered_and_cuts_over_to_one_session  crates/fips/src/node/tests/settle/crossing.rs
-test          next-rule  a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_answered_and_cuts_over_to_one_session_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
+test          next-rule  a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_refused_while_the_pending_is_held_and_traffic_passes  crates/fips/src/node/tests/settle/crossing.rs
+test          next-rule  a_larger_dialers_rekey_after_its_dial_on_the_peers_aged_link_is_refused_while_the_pending_is_held_and_traffic_passes_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
+test          next-rule  after_a_larger_dialers_dial_on_the_peers_aged_link_a_rekey_completes_on_one_session_once_the_pendings_hold_ends  crates/fips/src/node/tests/settle/crossing.rs
+test          next-rule  after_a_larger_dialers_dial_on_the_peers_aged_link_a_rekey_completes_on_one_session_once_the_pendings_hold_ends_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
 test          next-rule  a_second_dial_answered_after_a_crossing_ends_the_pin  crates/fips/src/node/tests/settle/crossing.rs
 test          next-rule  a_second_dial_answered_after_a_crossing_ends_the_pin_with_multipath_on  crates/fips/src/node/tests/settle/crossing.rs
 test          next-rule  a_second_msg1_more_than_1s_later_leaves_a_working_peering_larger_dialer  crates/fips/src/node/tests/settle/crossing.rs
@@ -707,7 +708,7 @@ test          no-site    a_frame_that_fails_to_open_under_a_pending_redial_chang
 test          no-site    a_fresh_msg1_from_the_address_of_a_sent_unpromoted_leg_is_classified_not_answered_with_its_stored_msg2  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_genuine_redial_refused_behind_a_capture_is_answered_at_a_later_resend_of_the_same_dial  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_pending_redial_promoted_by_a_msg2_resend_after_the_old_peering_was_removed_leaves_no_redial_entry_and_a_clean_audit  crates/fips/src/node/tests/roam_replay.rs
-test          no-site    a_redial_more_than_1_s_after_an_unproven_one_replaces_it_and_frees_its_index  crates/fips/src/node/tests/roam_replay.rs
+test          no-site    a_redial_more_than_2_5_s_after_an_unproven_one_replaces_it_and_frees_its_index  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_replayed_msg1_from_a_spoofed_address_leaves_the_old_session_up_and_delivering_and_its_pending_redial_expires_aged_multipath_off  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_replayed_msg1_from_a_spoofed_address_leaves_the_old_session_up_and_delivering_and_its_pending_redial_expires_aged_multipath_on  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_replayed_msg1_from_a_spoofed_address_leaves_the_old_session_up_and_delivering_and_its_pending_redial_expires_with_decrypt_workers  crates/fips/src/node/tests/roam_replay.rs
@@ -731,10 +732,11 @@ test          no-site    a_redial_proven_on_the_held_link_runs_the_moves_effects
 
 # Master's start 9 scripted by hand on real nodes: a rekey crossed by dials on a second
 # transport, with master's pending redial leg (the leg's link naming the held link's pair in
-# the index, crossed legs settled by the dial tie-break at each leg's first frame, and a resent
-# dial msg1 answered as a rekey into a responder pending the dialer never adopts, which blocks
-# nothing), the other arrival order of crossed dials, and a rekey msg1 at the pair a redial leg
-# shares with the held link. The file reads the leg and the redial memory, which next does not
+# the index, crossed legs settled by the dial tie-break at each leg's first frame, a dial msg1
+# put off beside the rekey just answered, and a resent dial msg1 answered as a rekey into a
+# responder pending the dialer never adopts, which holds back rekeys until its hold ends), the
+# other arrival order of crossed dials, and a rekey msg1 at the pair a redial leg shares with
+# the held link. The file reads the leg and the redial memory, which next does not
 # have, so crates/fips/src/node/tests/settle/rekey_cross.rs is not on next. It was removed rather than kept
 # under `#[cfg(any())]` as explore/ is, when its tests were ignored known defects, because
 # check-ignored-tests.py reads every source file whatever its cfg.
@@ -744,14 +746,102 @@ test          no-site    a_rekey_crossed_by_dials_on_a_second_transport_ends_on_
 test          no-site    a_rekey_crossed_by_dials_on_a_second_transport_ends_on_one_session_larger_first_with_multipath_on  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    a_rekey_crossed_by_dials_on_a_second_transport_ends_without_a_split_larger_first  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    a_rekey_crossed_by_dials_on_a_second_transport_ends_without_a_split_larger_first_with_multipath_on  crates/fips/src/node/tests/settle/rekey_cross.rs
-test          no-site    a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_blocks_nothing_larger_first  crates/fips/src/node/tests/settle/rekey_cross.rs
-test          no-site    a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_blocks_nothing_larger_first_with_multipath_on  crates/fips/src/node/tests/settle/rekey_cross.rs
+test          no-site    a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_holds_back_rekeys_until_its_hold_ends_larger_first  crates/fips/src/node/tests/settle/rekey_cross.rs
+test          no-site    a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_that_holds_back_rekeys_until_its_hold_ends_larger_first_with_multipath_on  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_its_hold_retires_larger_first  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    a_rekey_crossed_by_dials_whose_dial_msg1_is_lost_leaves_a_pending_its_hold_retires_larger_first_with_multipath_on  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    a_rekey_msg1_at_the_pair_a_redial_leg_shares_with_the_held_link_is_answered_on_the_held_link  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    a_rekey_msg1_at_the_pair_a_redial_leg_shares_with_the_held_link_is_answered_on_the_held_link_with_multipath_on  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    crossed_dials_answered_after_the_smaller_nodes_move_end_on_the_smaller_nodes_dial  crates/fips/src/node/tests/settle/rekey_cross.rs
 test          no-site    crossed_dials_answered_after_the_smaller_nodes_move_end_on_the_smaller_nodes_dial_with_multipath_on  crates/fips/src/node/tests/settle/rekey_cross.rs
+
+# Two msg1s of one peer close together on real nodes over delayed paths (master's settle/putoff.rs):
+# a msg1 the unheard floor refused put off and judged again from its pair 2.5 s after its first
+# refusal, an unheard peering replaced by its own dial's msg1 not counted as a silent session,
+# and a redial or restart put off beside a younger pending leg, or beside an answered rekey.
+# Each test drives master's msg1 promotion, unheard floor, pending redial and restart legs and
+# reads the redial memory (Node::redials) and the restart counters, none of which is on next: a
+# responder there installs at the msg3 and answers no msg1 as a redial or a restart leg. The
+# core's side of the rules comes with fips-core, with its switches and core tests in the
+# mutation manifest. The file is removed on next, as settle/rekey_cross.rs is.
+test          no-site    a_capture_put_off_at_the_floor_is_a_copy_on_every_link_once_the_peering_is_heard  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_capture_put_off_at_the_floor_is_a_copy_on_every_link_once_the_peering_is_heard_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_copy_of_the_live_msg1_from_another_address_does_not_spend_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_address_is_one_way_links_at_the_second_resend_of_the_other  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_address_is_one_way_links_at_the_second_resend_of_the_other_on_one_transport  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_address_is_one_way_links_at_the_second_resend_of_the_other_on_one_transport_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_address_is_one_way_links_at_the_second_resend_of_the_other_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_answer_is_lost_once_links_on_the_first_answer_at_10_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_answer_is_lost_once_links_on_the_first_answer_at_10_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_answer_is_lost_once_links_on_the_first_answer_at_250_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_first_answer_is_lost_once_links_on_the_first_answer_at_250_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_1200_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_1200_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_300_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_300_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_5_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_5_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_600_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_dial_whose_second_address_is_one_way_keeps_the_first_answers_session_at_600_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_healthy_dial_over_two_paths_keeps_one_peering_at_220_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_healthy_dial_over_two_paths_keeps_one_peering_at_220_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_healthy_dial_over_two_paths_keeps_one_peering_at_300_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_healthy_dial_over_two_paths_keeps_one_peering_at_300_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_healthy_dial_over_two_paths_keeps_one_peering_at_600_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_healthy_dial_over_two_paths_keeps_one_peering_at_600_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_behind_eight_captures_put_off_beside_a_pending_links_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_behind_legs_armed_from_captures_links_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_behind_twelve_captures_put_off_beside_a_pending_links_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_over_a_slow_path_is_held_at_its_first_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_over_a_slow_path_is_held_at_its_first_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_the_peer_moves_to_stays_a_copy  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_the_peer_moves_to_stays_a_copy_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_whose_answer_is_lost_links_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_whose_answer_is_lost_links_at_its_second_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_behind_redials_armed_from_captures_is_answered_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_beside_a_redial_over_a_slow_path_is_held_at_its_first_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_beside_a_redial_over_a_slow_path_is_held_at_its_first_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_beside_a_redial_the_peer_proves_stays_a_copy_on_the_new_link  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_beside_a_redial_the_peer_proves_stays_a_copy_on_the_new_link_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_replacement_put_off_beside_a_redial_over_a_slow_path_is_held_at_its_first_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_replacement_put_off_beside_a_redial_over_a_slow_path_is_held_at_its_first_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restart_behind_legs_armed_from_captures_links_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peer_behind_captures_of_its_earlier_run_links_within_two_dials  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_first_address_one_way_links_at_the_second_resend_of_the_other_at_1100_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_first_address_one_way_links_at_the_second_resend_of_the_other_at_1100_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_first_address_one_way_links_at_the_second_resend_of_the_other_at_700_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_first_address_one_way_links_at_the_second_resend_of_the_other_at_700_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_second_address_one_way_links_on_the_first_answer_at_1100_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_second_address_one_way_links_on_the_first_answer_at_1100_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_second_address_one_way_links_on_the_first_answer_at_700_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_restarted_peers_dial_with_its_second_address_one_way_links_on_the_first_answer_at_700_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    an_aged_link_redialled_with_its_first_address_one_way_links_at_the_dial_after_link_dead_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    dials_with_every_answer_lost_leave_one_silent_session_each_and_the_third_links  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    dials_with_every_answer_lost_leave_one_silent_session_each_and_the_third_links_on_one_transport  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    dials_with_every_answer_lost_leave_one_silent_session_each_and_the_third_links_on_one_transport_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    dials_with_every_answer_lost_leave_one_silent_session_each_and_the_third_links_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    one_capture_played_ahead_of_a_dial_holds_it_off_to_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    one_capture_played_every_15_s_through_a_pendings_hold_arms_one_redial  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    three_captures_played_around_a_dial_hold_it_off_to_its_fourth_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    three_dials_with_every_answer_lost_start_one_back_off_and_the_dial_after_it_links  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    three_dials_with_every_answer_lost_start_one_back_off_and_the_dial_after_it_links_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_captures_played_around_a_dial_hold_it_off_to_its_third_resend  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_a_young_silent_link_the_first_from_a_new_address_are_answered_once  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_a_young_silent_link_the_first_from_a_new_address_are_answered_once_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_a_young_silent_link_the_second_from_a_new_address_are_answered_once  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_a_young_silent_link_the_second_from_a_new_address_are_answered_once_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_an_aged_link_the_first_from_a_new_address_are_answered_once  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_an_aged_link_the_first_from_a_new_address_are_answered_once_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_an_aged_link_the_second_from_a_new_address_are_answered_once  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_on_an_aged_link_the_second_from_a_new_address_are_answered_once_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_whose_first_answer_is_lost_are_answered_once_at_their_resends  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_whose_first_answer_is_lost_are_answered_once_at_their_resends_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_whose_first_answer_is_lost_the_first_from_a_new_address_are_answered_once_at_their_resends  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_dials_whose_first_answer_is_lost_the_first_from_a_new_address_are_answered_once_at_their_resends_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_redials_from_new_addresses_the_second_one_way_settle_on_the_first_at_1100_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_redials_from_new_addresses_the_second_one_way_settle_on_the_first_at_1100_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_redials_from_new_addresses_the_second_one_way_settle_on_the_first_at_700_ms  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    two_redials_from_new_addresses_the_second_one_way_settle_on_the_first_at_700_ms_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
 
 # Master's restart held as a leg beside the live peering until a frame under it authenticates
 # (crates/fips/src/node/tests/restart_replay.rs, under `#[cfg(any())]` in crates/fips/src/node/tests/mod.rs so later

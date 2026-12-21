@@ -406,7 +406,33 @@ impl TreeState {
         }
     }
 
-    /// Smallest root_id visible across known peers.
+    /// The smallest root a peer offers this node: the smallest among the peers
+    /// whose stored path does not contain it.
+    ///
+    /// A path that contains this node ends at a root this node would have to
+    /// reach through itself, so it offers nothing. Counted, it can name a
+    /// root that no peer offers, and the node then passes over the roots its
+    /// peers do offer.
+    ///
+    /// `without` names a peer left out of the count, as if it were gone.
+    fn offered_root(&self, without: Option<&NodeAddr>) -> Option<NodeAddr> {
+        self.peer_ancestry
+            .iter()
+            .filter(|(peer, _)| without != Some(*peer))
+            .filter(|(_, c)| node_fault!(LoopingRootCounted) || !c.contains(&self.my_node_addr))
+            .map(|(_, c)| *c.root_id())
+            .min()
+    }
+
+    /// Smallest root_id visible across known peers, a peer whose path
+    /// contains this node included.
+    ///
+    /// Only `should_be_root` asks for it, once `evaluate_parent` has found no
+    /// parent to take. Counting the looping paths there never leaves a node
+    /// attached that should be root: with no peer to take instead, a parent
+    /// whose path contains this node is dropped as a loop, and a parent that
+    /// moves to a root larger than this node demotes it to root in
+    /// `recompute_coords`.
     pub fn smallest_visible_root(&self) -> Option<NodeAddr> {
         self.peer_ancestry.values().map(|c| *c.root_id()).min()
     }
@@ -543,6 +569,11 @@ impl TreeState {
 
     /// Evaluate whether to switch parents based on current peer tree state.
     ///
+    /// Looks for the smallest root among the peers whose stored path does not
+    /// contain this node, and for the best of those peers that reach it. A
+    /// path that contains this node can never be taken, so the root it ends
+    /// at is not looked for either.
+    ///
     /// Uses effective_depth (depth + link_cost) for parent comparison.
     /// `peer_costs` maps each peer's NodeAddr to its link cost (from local
     /// MMP measurements). Missing entries default to 1.0 (optimistic).
@@ -578,32 +609,13 @@ impl TreeState {
         peer_costs: &BTreeMap<NodeAddr, f64>,
         skip_peers: &BTreeSet<NodeAddr>,
     ) -> ParentEval {
-        if self.peer_ancestry.is_empty() {
+        // The smallest root a peer offers us. None when no peer has a path
+        // that avoids us, so there is no candidate.
+        let Some(smallest_root) = self.offered_root(None) else {
             return ParentEval::None;
-        }
-
-        // Find the smallest root visible across all peers
-        let mut smallest_root: Option<NodeAddr> = None;
-        for coords in self.peer_ancestry.values() {
-            let peer_root = coords.root_id();
-            smallest_root = Some(match smallest_root {
-                None => *peer_root,
-                Some(current) => {
-                    if *peer_root < current {
-                        *peer_root
-                    } else {
-                        current
-                    }
-                }
-            });
-        }
-
-        let smallest_root = match smallest_root {
-            Some(r) => r,
-            None => return ParentEval::None,
         };
 
-        // If our own NodeAddr is smaller than (or equal to) the smallest visible
+        // If our own NodeAddr is smaller than (or equal to) the smallest offered
         // root, we are the network's smallest node and must be root. Returning
         // `None` lets the caller promote us via `become_root` / `should_be_root`.
         // Picking any peer here would produce an invalid path, since prepending
@@ -876,9 +888,9 @@ impl TreeState {
     /// candidacy until a later frame arrives from it, so the coordinate that
     /// made it look like a parent cannot pick it again while the link carries
     /// nothing. The exception is [`evaluate_parent`](Self::evaluate_parent)'s:
-    /// a dropped parent that is the only candidate on the smallest root is
-    /// still taken, so a replacement on a larger root lasts until the next
-    /// evaluation.
+    /// a dropped parent that is the only candidate on the smallest root
+    /// offered is still taken, so a replacement on a larger root lasts until
+    /// the next evaluation.
     ///
     /// With no other candidate, peers already kept out included, the parent is
     /// kept, still unconfirmed, and `None` is returned: changing to another
@@ -896,12 +908,7 @@ impl TreeState {
         now_ms: u64,
     ) -> Option<ParentLoss> {
         let (parent, since) = self.unconfirmed_parent()?;
-        let root = self
-            .peer_ancestry
-            .iter()
-            .filter(|(peer, _)| **peer != parent)
-            .map(|(_, coords)| *coords.root_id())
-            .min()?;
+        let root = self.offered_root(Some(&parent))?;
         if self.my_node_addr <= root {
             return None;
         }

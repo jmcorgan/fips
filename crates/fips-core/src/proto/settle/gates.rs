@@ -28,6 +28,43 @@
 //!   an acceptance stamps it, so a sustained replay cannot keep a genuine
 //!   restart out.
 //!
+//! **A msg1 put off.** A replacement refused only by the unheard floor is
+//! not refused for good: this node cannot tell whether the peer read the
+//! answer that set the young peering up. The link's record takes the msg1
+//! as it takes every msg1 the gates are asked about, so its resends are
+//! copies, with one exemption held here ([`Gates::put_off`]): a resend from
+//! the same pair is judged again, by every gate, once [`Params::putoff`] has
+//! passed since the first refusal, while the peering is still unheard
+//! ([`Gates::again`]). The floor is asked before the dampener, so a msg1 it
+//! put off may be one the dampener would refuse too; the dampener is asked
+//! when the resend comes. A frame, a move that makes the peering heard and a
+//! bar end it.
+//!
+//! Every other refusal of a replacement is final for that msg1, and so costs
+//! the peer that dial: the heard floor's, the dampener's, the silent-session
+//! refusal, a replay memory that is full and the node's admission cap. The
+//! record takes the msg1 before any gate is asked, and no gate but the
+//! unheard floor leaves the exemption. A redial the gates refuse is not
+//! recorded, so its resend is judged afresh.
+//!
+//! A peering replaced by a msg1 put off in the first second of the dial that
+//! set it up is not counted as a silent session ([`Gates::spares`]), so a
+//! dial over several addresses leaves one however many of its msg1s were
+//! answered: at most [`Params::replays`] in a row go uncounted.
+//!
+//! A redial or a restart answered while an earlier one is pending abandons
+//! it, so one that meets a younger leg is put off in the same way
+//! ([`Gates::slot`]): refused while the leg is under [`Params::unheard`]
+//! old, and, if it first arrives while the leg is under [`Params::putoff`]
+//! old, until that time has passed since its own first refusal. This wait
+//! does not read the pair a msg1 came from, so a party that copies the
+//! peer's live msg1 and sends the copy from another address as the wait ends
+//! takes the one answer, and the peer loses that dial. It can also cost a
+//! restarted peer the last resend of its dial: where the heard floor refused
+//! every earlier one and the first address carries nothing back, a second
+//! address's last resend that arrives 1 to 2.5 s behind the first's is put
+//! off, and no later one comes.
+//!
 //! A redial (a fresh same-epoch msg1 off the established link of a held
 //! peering that has been heard from, FRC-1201 Section 5.7) is judged by
 //! the silent-session refusal, its own memory of the ephemerals that armed
@@ -46,10 +83,10 @@
 //!
 //! A new epoch in a msg2 is the reply to this node's own handshake, so
 //! neither msg2 source is refused or stamps the dampener. A frame that
-//! makes the peering heard forgets the peer's replay memory and silent
-//! sessions; the first frame of a peering already heard forgets its silent
-//! sessions alone, and a move that makes the peering heard its replay
-//! memory alone.
+//! makes the peering heard forgets the peer's replay memory, msg1s put off
+//! and silent sessions; the first frame of a peering already heard forgets
+//! its silent sessions alone, and a move that makes the peering heard its
+//! replay memory and msg1s put off.
 //!
 //! **The redial-loop bar.** A redial swap whose interval since the one
 //! before it showed a split session ([`Gates::split`]: none of the peer's
@@ -79,17 +116,17 @@
 //! The memory holds only identities with something live, as the node's
 //! replay memory, dampener and silent-session record each do: a question
 //! about an identity with no memory inserts none, and every call that
-//! takes an instant first drops each identity whose stamp, replays and
-//! silence have all lapsed, and whose chains and bar have too. A lapsed entry
-//! decides nothing, so dropping it
-//! changes no answer; it bounds the memory by the identities whose state
-//! still counts, where a sender minting identities would otherwise grow it
-//! by one entry per msg1.
+//! takes an instant first drops each identity whose stamp, replays, msg1s
+//! put off and silence have all lapsed, and whose chains and bar have too. A
+//! lapsed entry decides nothing, so dropping it changes no answer; it bounds
+//! the memory by the identities whose state still counts, where a sender
+//! minting identities would otherwise grow it by one entry per msg1.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::input::Seen;
+use super::links::Pair;
 use super::params::{Params, backoff, deadline};
 use crate::identity::NodeAddr;
 use crate::proto::fmp::EphemeralDigest;
@@ -333,6 +370,17 @@ struct Memory<I> {
     /// `replays`, which a frame forgets: the held peering a redial meets
     /// keeps sending frames.
     redials: Vec<(EphemeralDigest, I)>,
+    /// The msg1s the unheard floor put off: when it first refused each, and
+    /// the pair it came from. A resend from that pair is judged again
+    /// ([`Gates::again`]).
+    putoff: Vec<(EphemeralDigest, I, Pair)>,
+    /// The msg1s the slot rule put off beside a younger leg, and when it
+    /// first refused each ([`Gates::slot`]). Kept apart from `putoff`, so
+    /// captures that fill one cannot use up the other.
+    slots: Vec<(EphemeralDigest, I)>,
+    /// When the dial in progress began here: the install of an unheard
+    /// peering by a msg1 the floor had not put off.
+    dial: Option<I>,
     /// The split redial swaps in a row. No frame forgets it: the peering a
     /// looping peer holds keeps sending link frames.
     chain: Option<Chain<I>>,
@@ -350,6 +398,9 @@ impl<I> Default for Memory<I> {
             replays: Vec::new(),
             silence: None,
             redials: Vec::new(),
+            putoff: Vec::new(),
+            slots: Vec::new(),
+            dial: None,
             chain: None,
             flips: None,
             bar: None,
@@ -439,8 +490,13 @@ impl<I: Instant> Gates<I> {
     /// leg, for `peer` at `now`: the floors, the replay memory and the
     /// dampener as [`Gates::gate`] judges a restart, then the redial
     /// memory, which the leg's ephemeral joins when it is answered. An
-    /// acceptance stamps nothing; the swap at the leg's first frame does
-    /// ([`Gates::swapped`]), so a replayer, which sends no frame, cannot.
+    /// acceptance stamps nothing; the swap that puts the leg in the
+    /// peering's place does ([`Gates::swapped`]). The leg's first frame
+    /// brings that swap, and a replayer sends none. The one exception needs
+    /// no frame under the leg: when this node's own dial completes at the
+    /// leg's epoch and this node has the larger address, the leg wins the
+    /// dial tie-break (FRC-1201 Section 5.6) and is swapped in at that
+    /// dial's msg2.
     pub fn admit_leg(
         &mut self,
         peer: NodeAddr,
@@ -473,9 +529,9 @@ impl<I: Instant> Gates<I> {
         refusal
     }
 
-    /// Drop every identity whose stamp, replays, silence, redial memory,
-    /// chains and bar have all lapsed at `now`, the replays and the redial
-    /// memory read at `memory`, and the lapsed replays of the rest.
+    /// Drop every identity whose stamp, replays, msg1s put off, silence,
+    /// redial memory, chains and bar have all lapsed at `now`, the replays and
+    /// the redial memory read at `memory`, and the lapsed replays of the rest.
     fn lapse(&mut self, now: I, memory: I, params: &Params) {
         if kept() {
             return;
@@ -507,16 +563,161 @@ impl<I: Instant> Gates<I> {
         if mem.replays.len() > params.replays && !fault!(ReplayUnbounded) {
             mem.replays.remove(0);
         }
+        match mem.putoff.iter().position(|(e, _, _)| *e == ephemeral) {
+            Some(i) => {
+                mem.putoff.remove(i);
+            }
+            None => mem.dial = Some(now),
+        }
+    }
+
+    /// The unheard floor refused a replacement of `peer`'s peering by the
+    /// msg1 with `ephemeral` from `from` at `now`: put the msg1 off, so that
+    /// a resend of it is judged again ([`Gates::again`]). Only its first
+    /// refusal counts. Past [`Params::replays`] of them a msg1 is not put
+    /// off, and its resends stay copies.
+    pub fn put_off(
+        &mut self,
+        peer: NodeAddr,
+        ephemeral: EphemeralDigest,
+        from: Pair,
+        now: I,
+        params: &Params,
+    ) {
+        let mem = self.peers.entry(peer).or_default();
+        mem.putoff.retain(|(_, at, _)| waiting(*at, now, params));
+        let known = mem.putoff.iter().any(|(e, _, _)| *e == ephemeral);
+        if !known && mem.putoff.len() < params.replays {
+            mem.putoff.push((ephemeral, now, from));
+        }
+    }
+
+    /// Whether a resend from `from`, at `now`, of the msg1 with `ephemeral`
+    /// is judged again by every gate: the unheard floor put that msg1 off,
+    /// from the same pair, [`Params::putoff`] ago or more. Asked only while
+    /// the peering is unheard; once it is heard the resend is a copy.
+    pub fn again(
+        &self,
+        peer: &NodeAddr,
+        ephemeral: &EphemeralDigest,
+        from: &Pair,
+        now: I,
+        params: &Params,
+    ) -> bool {
+        if fault!(PutOffFinal) || node_fault!(PutOffFinal) {
+            return false;
+        }
+        let wait = if fault!(PutOffEarly) || node_fault!(PutOffEarly) {
+            params.unheard
+        } else {
+            params.putoff
+        };
+        let any = fault!(PutOffAnyPair) || node_fault!(PutOffAnyPair);
+        self.put(peer, ephemeral, now, params)
+            .is_some_and(|(at, at_pair)| {
+                (any || at_pair == from) && now.saturating_duration_since(at) >= wait
+            })
+    }
+
+    /// Whether a replacement of `peer`'s unheard peering by the msg1 with
+    /// `ephemeral` leaves that peering out of the count of silent sessions:
+    /// the msg1 is of the dial that set the peering up, which is so when
+    /// the floor first refused it within [`Params::unheard`] of the dial's
+    /// first install here. The entries such a dial can leave are bounded by
+    /// [`Params::replays`], so at most that many replacements in a row go
+    /// uncounted within one dial.
+    pub fn spares(
+        &self,
+        peer: &NodeAddr,
+        ephemeral: &EphemeralDigest,
+        now: I,
+        params: &Params,
+    ) -> bool {
+        if fault!(PutOffCounts) || node_fault!(PutOffCounts) {
+            return false;
+        }
+        let Some((at, _)) = self.put(peer, ephemeral, now, params) else {
+            return false;
+        };
+        let dial = self.peers.get(peer).and_then(|m| m.dial);
+        fault!(SpareUnbounded)
+            || node_fault!(SpareUnbounded)
+            || dial.is_some_and(|d| at >= d && at.saturating_duration_since(d) < params.unheard)
+    }
+
+    /// The slot rule: whether the msg1 of `peer` with `ephemeral`, a redial
+    /// or a restart, is held back at `now` beside the leg the identity has
+    /// pending, answered `age` ago. This node cannot tell which of the two
+    /// answers the peer read, and arming the second abandons the first.
+    ///
+    /// A leg under [`Params::unheard`] old holds every other msg1 back. One
+    /// under [`Params::putoff`] old holds back a msg1 that first arrives
+    /// beside it, and that msg1 is let through once the same time has passed
+    /// since its own first refusal. The wait is never counted from the leg's
+    /// age, which a party that keeps arming legs from captures would renew.
+    /// At most [`Params::replays`] msg1s are kept waiting; one past them is
+    /// judged by the leg's age alone. A msg1 that armed a leg itself is left
+    /// to the redial memory once the leg is past the first floor.
+    pub fn slot(
+        &mut self,
+        peer: NodeAddr,
+        ephemeral: EphemeralDigest,
+        age: Duration,
+        now: I,
+        params: &Params,
+    ) -> bool {
+        if fault!(SlotOneSecond) || node_fault!(SlotOneSecond) {
+            return age < params.unheard;
+        }
+        if fault!(SlotWaitRestarts) || node_fault!(SlotWaitRestarts) {
+            return age < params.putoff;
+        }
+        let mem = self.peers.entry(peer).or_default();
+        mem.slots.retain(|(_, at)| waiting(*at, now, params));
+        let armed = mem
+            .redials
+            .iter()
+            .any(|(e, at)| *e == ephemeral && recent(*at, now, params));
+        if armed && age >= params.unheard {
+            return false;
+        }
+        let first = mem.slots.iter().find(|(e, _)| *e == ephemeral);
+        let waits = first.map_or(age, |(_, at)| now.saturating_duration_since(*at));
+        let held = age < params.unheard || waits < params.putoff;
+        if held && first.is_none() && mem.slots.len() < params.replays {
+            mem.slots.push((ephemeral, now));
+        }
+        held
+    }
+
+    /// When the msg1 of `peer` with `ephemeral` was first put off at the
+    /// floor, and the pair it came from, if that still counts at `now`.
+    fn put(
+        &self,
+        peer: &NodeAddr,
+        ephemeral: &EphemeralDigest,
+        now: I,
+        params: &Params,
+    ) -> Option<(I, &Pair)> {
+        self.peers
+            .get(peer)?
+            .putoff
+            .iter()
+            .find(|(e, at, _)| e == ephemeral && waiting(*at, now, params))
+            .map(|(_, at, from)| (*at, from))
     }
 
     /// A frame from `peer` that makes its peering heard authenticated:
-    /// forget its replay memory and its silent sessions.
+    /// forget its replay memory, the msg1s put off and its silent sessions.
     pub fn heard(&mut self, peer: &NodeAddr) {
         if fault!(HeardKeepsMemory) {
             return;
         }
         if let Some(mem) = self.peers.get_mut(peer) {
             mem.replays.clear();
+            if !(fault!(PutOffOutlivesHeard) || node_fault!(PutOffOutlivesHeard)) {
+                mem.resume();
+            }
             mem.silence = None;
             if fault!(ChainLostOnHeard) {
                 mem.chain = None;
@@ -544,12 +745,13 @@ impl<I: Instant> Gates<I> {
         }
     }
 
-    /// A move made the peering of `peer` heard: forget its replay memory,
-    /// as its first authenticated frame would, and keep its silent
-    /// sessions, which a frame forgets and a move does not.
+    /// A move made the peering of `peer` heard: forget its replay memory
+    /// and the msg1s put off, as its first authenticated frame would, and
+    /// keep its silent sessions, which a frame forgets and a move does not.
     pub fn forget(&mut self, peer: &NodeAddr) {
         if let Some(mem) = self.peers.get_mut(peer) {
             mem.replays.clear();
+            mem.resume();
             if mem.idle() && !kept() {
                 self.peers.remove(peer);
             }
@@ -636,6 +838,7 @@ impl<I: Instant> Gates<I> {
             return;
         }
         let mem = self.peers.entry(peer).or_default();
+        mem.slots.retain(|(e, _)| *e != ephemeral);
         mem.redials.retain(|(_, at)| recent(*at, now, params));
         if !mem.redials.iter().any(|(e, _)| *e == ephemeral) {
             mem.redials.push((ephemeral, now));
@@ -824,8 +1027,8 @@ impl<I: Instant> Gates<I> {
 
     /// Bar `peer` at `now` after a redial loop: a bar of
     /// [`Params::barbase`], doubled for each earlier bar whose end is
-    /// within [`Params::barhorizon`], up to [`Params::barcap`]. Both chains
-    /// and the redial memory go. Returns the bar's length.
+    /// within [`Params::barhorizon`], up to [`Params::barcap`]. Both chains,
+    /// the redial memory and the msg1s put off go. Returns the bar's length.
     pub fn bar(&mut self, peer: NodeAddr, now: I, params: &Params) -> Duration {
         self.lapse(now, now, params);
         let mem = self.peers.entry(peer).or_default();
@@ -842,6 +1045,7 @@ impl<I: Instant> Gates<I> {
         mem.chain = None;
         mem.flips = None;
         mem.redials.clear();
+        mem.resume();
         length
     }
 
@@ -975,6 +1179,12 @@ impl<I: Instant> Gates<I> {
 }
 
 impl<I: Instant> Memory<I> {
+    /// Forget the msg1s put off at the floor and the dial they came in.
+    fn resume(&mut self) {
+        self.putoff.clear();
+        self.dial = None;
+    }
+
     /// The replay memory, floors and dampener, in the current node's order.
     fn judge(
         &self,
@@ -1082,12 +1292,18 @@ impl<I: Instant> Memory<I> {
 
     /// Whether anything here still counts at `now`: a stamp within the
     /// interval, a replay or a redial ephemeral within it at `memory`, a
+    /// msg1 put off within the handshake timeout, a
     /// silent-session record within its horizon, a chain, split or
     /// alternating, whose last swap is within the loop window, or a bar
     /// running or within its horizon. The chain and the bar are read at
     /// `now`, as the stamp and the silence are, never at `memory`.
     fn live(&self, now: I, memory: I, params: &Params) -> bool {
         self.stamp.is_some_and(|t| recent(t, now, params))
+            || self
+                .putoff
+                .iter()
+                .any(|(_, at, _)| waiting(*at, now, params))
+            || self.slots.iter().any(|(_, at)| waiting(*at, now, params))
             || self
                 .replays
                 .iter()
@@ -1111,9 +1327,12 @@ impl<I: Instant> Memory<I> {
 
     /// Whether nothing is held at all, at any age: what a frame or a move
     /// that forgets part of the memory asks before dropping the identity.
+    /// The start of a dial counts for nothing without a msg1 put off in it.
     fn idle(&self) -> bool {
         self.stamp.is_none()
             && self.replays.is_empty()
+            && self.putoff.is_empty()
+            && self.slots.is_empty()
             && self.silence.is_none()
             && (self.redials.is_empty() || fault!(RedialMemoryLapses))
             && self.chain.is_none()
@@ -1172,6 +1391,12 @@ fn kept() -> bool {
 /// Whether `at` is within the interval before `now`.
 fn recent<I: Instant>(at: I, now: I, params: &Params) -> bool {
     now.saturating_duration_since(at) < params.interval
+}
+
+/// Whether a msg1 first put off at `at` is still waiting at `now`: within
+/// the handshake timeout, past which its dial has ended.
+fn waiting<I: Instant>(at: I, now: I, params: &Params) -> bool {
+    now.saturating_duration_since(at) < params.handshake
 }
 
 /// Whether the replay memory still holds an entry taken at `at`: within the

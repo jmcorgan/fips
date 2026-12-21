@@ -28,18 +28,71 @@ pub struct Params {
     /// about one round trip of the first.
     ///
     /// A genuine msg1 that meets a phantom promoted inside this age is
-    /// refused, and the phantom's link records its ephemeral, as a link
-    /// records every msg1 it refuses, so the msg1's resends are refused too:
-    /// the peer's next dial, with a fresh msg1, replaces the phantom. A
-    /// parallel dial over a path whose first frame takes longer than this
-    /// can still be split. An attacker holding k distinct captures of a
-    /// peer, each timed to land just ahead of the peer's own msg1, holds
-    /// that peer's reconnect off for about k of its dials per interval. Each
-    /// replaced unheard peering also ends a session that never authenticated
-    /// a frame, which the silent-session record counts, so about four
-    /// distinct captures a second apart ([`Params::silent`] plus one) start
-    /// that back-off of the peer's same-epoch msg1s. No measured basis.
+    /// refused, and put off: a resend of it from the same pair is judged
+    /// again once [`Params::putoff`] has passed, by every gate, so the
+    /// peer's resend about three seconds into its dial replaces the phantom.
+    /// Until then, and once the peering is heard, its resends are copies.
+    /// A parallel dial over a path whose first frame takes longer than this
+    /// can still be split.
+    ///
+    /// What a party replaying captures of a peer's current epoch gains, the
+    /// longest found in simulation with the captures timed at will: one
+    /// capture keeps a connecting peer out for 4 s, two for 8 s, three for
+    /// 16 s, four for 165 s, eight for 19 minutes, and 24 for as long as they
+    /// were played in one run of eight. Each replaced unheard peering ends a
+    /// session that never authenticated a frame, which the silent-session
+    /// record counts unless a msg1 of the same dial replaced it
+    /// ([`super::gates::Gates::spares`]), so captures can also start that
+    /// back-off of the peer's same-epoch msg1s. A capture refused inside this
+    /// age is not spent by it: until it lapses, [`Params::handshake`] after
+    /// that refusal, it can replace an unheard peering, whose session the
+    /// record may count, so the same captures start the back-off at more
+    /// timings than if the refusal had made them copies. The fewest that
+    /// start it is the same. A peer that has itself just
+    /// restarted, against captures of its earlier run, was kept out for 43 s
+    /// at the longest, and for 17 s before msg1s of one dial went uncounted.
+    /// A party that can also copy the peer's live msg1 and deliver the copy
+    /// ahead of the genuine one costs the peer that dial. No measured basis.
     pub unheard: Duration,
+    /// How long after the unheard floor first refused a msg1 a resend of it
+    /// is judged again (2.5 s). The slot rule reads it too, for a redial or
+    /// a restart that meets a pending one, and the rekey machine holds the
+    /// same value for a rekey or a replacement that meets a pending redial,
+    /// and for a redial that meets an answered rekey
+    /// ([`Arrival::rival`](crate::proto::rekey::Arrival::rival)).
+    ///
+    /// When two msg1s of a peer arrive close together, this node cannot
+    /// tell which answer the peer read, or whether it read either. The
+    /// first floor keeps the first answer and puts the second msg1 off; if
+    /// no frame has come under the first answer by now, the peer may never
+    /// have read it, as when its path carries nothing back, and the second
+    /// msg1 is the peer's way in.
+    ///
+    /// The value lies between a dialer's first and second resends. A dialer
+    /// at the default settings resends at 1, 3, 7 and 15 s on a 1 s tick, so
+    /// its first resend leaves 1 to 2 s after the msg1 and its second 3 to
+    /// 4 s after. Counted from the msg1's own first refusal the path's delay
+    /// cancels out, so the first resend never qualifies and the second
+    /// always does, and a newer peering does not start the wait again.
+    ///
+    /// A peer that did read the first answer is heard within a round trip,
+    /// and from then on the resend is a copy. So the rule does no harm while
+    /// the round trip is under 3 s, for a second msg1 that first arrives
+    /// inside [`Params::unheard`]. One that first arrives later replaces an
+    /// unheard peering at once, and can part a pair whose second path is
+    /// much the slower. Over 3 s, or when two answers in a row on a healthy
+    /// first address are lost, or one is late by more than about 3 s, the
+    /// resend can part the pair, until the link-dead timeout: a dialer that
+    /// reads the late answer after the resend's moves back to a session this
+    /// node has dropped. In one dial the resends at 3, 7 and 15 s reach the
+    /// second, third and fourth address tried, so a peer whose first four
+    /// addresses all carry nothing back is not reached; nor is one whose
+    /// source address changes between a msg1 and its resend, in that dial.
+    /// A msg1 whose first copy was lost waits for the resend at 7 s. A peer
+    /// with a longer resend interval waits for whichever resend falls past
+    /// this. The value comes from the default schedule and simulation; it
+    /// has no field measurement.
+    pub putoff: Duration,
     /// The second floor, counted from a heard peering's last frame, and the
     /// dampener's ceiling, the least time between accepted restarts or
     /// replacements of one identity (15 s). It is also the replay memory's
@@ -82,10 +135,19 @@ pub struct Params {
     /// blocking the genuine peer's reconnect costs: the silent-session
     /// back-off starts after fewer captures (see [`Params::unheard`]). A
     /// genuine peer uses one or two (its first msg1 and, if that peering was
-    /// replaced before its first frame, its next). No measured basis.
+    /// replaced before its first frame, its next). It also bounds the msg1s
+    /// put off per peer at the unheard floor, and apart from them the redials
+    /// and restarts kept waiting beside a pending leg
+    /// ([`super::gates::Gates::slot`]): the next past the first is not put
+    /// off, and its resends stay copies, and the next past the second is
+    /// judged by the leg's age alone. No measured basis.
     pub replays: usize,
     /// Silent sessions in a row at one epoch before the peer's msg1s at
-    /// that epoch are refused (3).
+    /// that epoch are refused (3). An unheard peering replaced by a msg1 of
+    /// the dial that set it up is not counted, at most [`Params::replays`]
+    /// of them in a row within one dial; the last peering of a dial is. The
+    /// refusal does not bound a replayer in general: one that plays again a
+    /// msg1 already counted is not counted again, and so avoids it.
     pub silent: u32,
     /// The first silent-session refusal's length (30 s).
     pub silentbase: Duration,
@@ -98,7 +160,8 @@ pub struct Params {
     /// msg1's session is counted once (8).
     pub counted: usize,
     /// How long a handshake leg may take before it is reaped (30 s;
-    /// `crates/fips/src/config/node.rs:147`).
+    /// `crates/fips/src/config/node.rs:147`). A msg1 put off lapses at the
+    /// same age from its first refusal, its dial having ended by then.
     pub handshake: Duration,
     /// The first msg1 resend's delay, counted from the dial's msg1: one
     /// second whatever the configured resend interval, as the node has sent
@@ -193,6 +256,7 @@ impl Default for Params {
         };
         Self {
             unheard: Duration::from_secs(1),
+            putoff: Duration::from_millis(2_500),
             interval: Duration::from_secs(interval),
             replays: 8,
             silent: 3,

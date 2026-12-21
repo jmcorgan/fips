@@ -333,9 +333,9 @@ the one whose last failure is oldest, which clears its streak and cooldown.
 | `ancestry_invalid` | Announces whose ancestry is not well formed. |
 | `stale` | Announces no fresher than the one held for that peer. |
 | `accepted` | Announces stored. |
-| `loop_detected` | Times the parent's ancestry was found to contain this node, a loop, and the node dropped that parent. |
+| `loop_detected` | Times the parent's ancestry was found to contain this node, a loop, and the node became root for want of another parent. When that ancestry ends at this node itself and no peer names a smaller root, becoming root counts in `parent_switches` instead. |
 | `ancestry_changed` | Times the parent stayed the same and the path through it to the root changed. |
-| `parent_switches` | Times this node changed its parent, or made itself root, outside a loop drop or a parent loss. |
+| `parent_switches` | Times this node changed its parent, or made itself root, other than by a loop drop that `loop_detected` counts or by a parent loss. |
 | `parent_losses` | Times the parent was removed as a peer. |
 | `flap_dampened` | Times flap dampening started holding back discretionary parent changes. |
 | `sent` | Announces sent. |

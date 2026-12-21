@@ -259,6 +259,8 @@ fn with_arrival_on_an_off_link_msg1_accepted_while_unreachable_is_answered_on_th
             on_link,
             reachable: false,
             heard: true,
+            again: false,
+            rival: false,
         };
 
         let evs = b.recv_on(41_000, &m1, at);
@@ -338,6 +340,8 @@ fn every_ik_msg1_cell_takes_its_rows_action() {
                 on_link: false,
                 reachable: true,
                 heard: false,
+                again: false,
+                rival: false,
             }
         ),
         vec![Ev::Reject(Reason::OffLink)]
@@ -360,6 +364,8 @@ fn every_ik_msg1_cell_takes_its_rows_action() {
         on_link: false,
         reachable: false,
         heard: true,
+        again: false,
+        rival: false,
     };
     let evs = b.recv_on(41_000, &m1, unreachable);
     let m2 = bytes(&last(&mut b.wire, MsgKind::Msg2));
@@ -382,30 +388,14 @@ fn every_ik_msg1_cell_takes_its_rows_action() {
         assert_eq!(b.recv(42_000, copy), vec![Ev::Reject(Reason::PendingHeld)]);
     }
     assert_eq!(b.digest(), before);
-    // A fresh msg1 under the responder pending displaces it: the pending
-    // is ended and retired, and the msg1 is answered into a new one.
     let another = fresh(&a.local, &b.local);
-    let evs = b.recv(42_000, &another);
-    let m2b = bytes(&last(&mut b.wire, MsgKind::Msg2));
+    let before = view(&b);
     assert_eq!(
-        evs,
-        vec![
-            Ev::Unbind(1, 101),
-            Ev::Release(101),
-            Ev::Retired(tag(1)),
-            Ev::Abandoned(Abandon::Displaced),
-            Ev::Bind(1, 102, Some(tag(2)), Purpose::Pending),
-            Ev::Send(MsgKind::Msg2, m2b, ANSWER),
-        ],
-        "rule 4.2: a fresh msg1 displaces the responder pending"
-    );
-    let before = b.digest();
-    assert_eq!(
-        b.recv(42_000, &m1),
+        b.recv(42_000, &another),
         vec![Ev::Reject(Reason::PendingHeld)],
-        "the displaced pending's msg1 is a copy the record holds"
+        "a fresh msg1 waits for the responder pending too"
     );
-    assert_eq!(b.digest(), before);
+    assert_eq!(view(&b), before, "only the record changed");
 
     // A completed own attempt holds back every msg1 too.
     let (mut c, mut d) = link();
@@ -423,53 +413,49 @@ fn every_ik_msg1_cell_takes_its_rows_action() {
     conserved(&d);
 }
 
-/// Under a responder pending the peer never adopted, a fresh eligible msg1
-/// on the link is answered: the old pending is ended (its msg1 recorded)
-/// and retired, then the msg1 is answered into a new pending. A copy of
-/// the old pending's msg1 is refused, and once the new pending is gone it
-/// is refused as answered before.
+/// Under a responder pending, a fresh eligible msg1 on the link is refused
+/// and recorded, and the pending is left as it was: it keeps its index and
+/// the msg2 its arming msg1's resend draws. The peer may already have read
+/// that msg2, as here, and then cuts over to this session: its first frame
+/// is adopted, which a responder that had given the pending up could not
+/// read. A later copy of the refused msg1 is refused as answered before.
 #[test]
-fn a_fresh_eligible_msg1_displaces_an_unadopted_responder_pending() {
+fn a_fresh_msg1_under_a_responder_pending_is_refused_and_a_peer_that_read_its_msg2_is_adopted() {
     let (mut a, mut b) = link();
     a.poll(T);
     let m1 = last(&mut a.wire, MsgKind::Msg1);
     b.recv(T + 10, &m1);
-    let _lost = last(&mut b.wire, MsgKind::Msg2);
-    assert!(matches!(b.m().view().cycle, CycleView::PendR));
-    let next = fresh(&a.local, &b.local);
-    let evs = b.recv(T + 20, &next);
-    let m2 = b
-        .wire
-        .iter()
-        .rposition(|m| matches!(m, Msg::Hs(MsgKind::Msg2, _)))
-        .map(|i| bytes(&b.wire.remove(i)))
-        .unwrap_or_default();
+    let m2 = last(&mut b.wire, MsgKind::Msg2);
+    a.recv(T + 15, &m2);
+    let other = fresh(&a.local, &b.local);
+    let before = view(&b);
     assert_eq!(
-        evs,
-        vec![
-            Ev::Unbind(1, 101),
-            Ev::Release(101),
-            Ev::Retired(tag(1)),
-            Ev::Abandoned(Abandon::Displaced),
-            Ev::Bind(1, 102, Some(tag(2)), Purpose::Pending),
-            Ev::Send(MsgKind::Msg2, m2, ANSWER),
-        ],
-        "defect: a fresh eligible msg1 under an unadopted responder pending was not answered"
+        b.recv(T + 20, &other),
+        vec![Ev::Reject(Reason::PendingHeld)],
+        "defect: a fresh msg1 under a responder pending was not refused"
     );
+    assert_eq!(view(&b), before, "only the record changed");
     let before = b.digest();
     assert_eq!(
-        b.recv(T + 21, &m1),
-        vec![Ev::Reject(Reason::PendingHeld)],
-        "a copy of the displaced pending's msg1 never draws a msg2"
+        b.recv(T + 20, &m1),
+        vec![Ev::Send(MsgKind::Msg2, bytes(&m2), ANSWER)],
+        "the arming msg1's resend still draws the held msg2"
     );
     assert_eq!(b.digest(), before);
-    let evs = b.poll(T + 20 + 120_000);
-    assert!(evs.contains(&Ev::Abandoned(Abandon::Unadopted)), "{evs:?}");
+    a.poll(T + 21);
+    for f in frames(&mut a.wire) {
+        b.recv(T + 30, &f);
+    }
+    assert_eq!(a.m().view().current.expect("cur").tag, tag(1));
+    assert_eq!(b.m().view().current.expect("cur").tag, tag(1));
+    let before = b.digest();
     assert_eq!(
-        b.recv(T + 20 + 120_001, &m1),
+        b.recv(T + 30 + 10_000, &other),
         vec![Ev::Reject(Reason::AnsweredBefore)],
-        "the displaced pending's msg1 was recorded"
+        "the refused msg1 was recorded"
     );
+    assert_eq!(b.digest(), before);
+    conserved(&a);
     conserved(&b);
 }
 
@@ -508,31 +494,13 @@ fn larger_node_with_an_attempt_abandons_it_and_answers_a_fresh_eligible_msg1() {
     conserved(&b);
 }
 
-/// Poll `a` once a second from `from` until it sends a msg1 other than a
-/// copy of `m1`, its next attempt, and return that msg1 and its time.
-fn refire(a: &mut Node<Ik>, from: u64, m1: &[u8]) -> (Msg, u64) {
-    for t in (from..from + 120_000).step_by(1_000) {
-        a.poll(t);
-        let next = a
-            .wire
-            .iter()
-            .find(|m| matches!(m, Msg::Hs(MsgKind::Msg1, b) if b.as_slice() != m1))
-            .cloned();
-        a.wire.clear();
-        if let Some(next) = next {
-            return (next, t);
-        }
-    }
-    panic!("precondition: the attempt was abandoned and another started");
-}
-
 #[test]
 fn replay_with_a_rewritten_sender_idx_is_refused() {
     let (mut a, mut b) = link();
     a.poll(T);
     let m1 = bytes(&last(&mut a.wire, MsgKind::Msg1));
     b.recv(T + 10, &Msg::Hs(MsgKind::Msg1, m1.clone()));
-    let held = bytes(&last(&mut b.wire, MsgKind::Msg2));
+    let m2 = last(&mut b.wire, MsgKind::Msg2);
     let mut rewritten = m1.clone();
     rewritten[1] ^= 0xff;
     let rewritten = Msg::Hs(MsgKind::Msg1, rewritten);
@@ -544,32 +512,21 @@ fn replay_with_a_rewritten_sender_idx_is_refused() {
         vec![Ev::Reject(Reason::PendingHeld)]
     );
     assert_eq!(b.digest(), before);
-    // The held msg2 is lost, and `a` gives its attempt up. A different
-    // msg1, its next attempt, displaces the pending and never draws the
-    // held msg2: it draws a msg2 of its own.
-    let (next, at) = refire(&mut a, T + 1_000, &m1);
-    let evs = b.recv(at + 10, &next);
-    assert!(
-        evs.contains(&Ev::Abandoned(Abandon::Displaced)),
-        "defect: the next attempt's msg1 did not displace the unadopted pending: {evs:?}"
+    // A different msg1 never draws the held msg2 either.
+    assert_eq!(
+        b.recv(T + 12, &fresh(&a.local, &b.local)),
+        vec![Ev::Reject(Reason::PendingHeld)]
     );
-    let m2 = last(&mut b.wire, MsgKind::Msg2);
-    assert_ne!(
-        bytes(&m2),
-        held,
-        "a different msg1 never draws the held msg2"
-    );
-    // Once the displacing pending is adopted, the displaced pending's msg1
-    // is recorded, so the copy is refused from any header, and an exact
-    // copy as well.
-    a.recv(at + 20, &m2);
-    a.poll(at + 21);
+    // Once the pending is adopted its msg1 is recorded, so the copy is
+    // refused from any header, and an exact copy as well.
+    a.recv(T + 20, &m2);
+    a.poll(T + 21);
     for f in frames(&mut a.wire) {
-        b.recv(at + 30, &f);
+        b.recv(T + 30, &f);
     }
-    assert_eq!(b.m().view().current.expect("cur").tag, tag(2));
+    assert_eq!(b.m().view().current.expect("cur").tag, tag(1));
     let before = b.digest();
-    let late = at + 30 + 10_000;
+    let late = T + 30 + 10_000;
     assert_eq!(
         b.recv(late, &rewritten),
         vec![Ev::Reject(Reason::AnsweredBefore)]
@@ -1694,6 +1651,8 @@ const OFF: Arrival = Arrival {
     on_link: false,
     reachable: true,
     heard: true,
+    again: false,
+    rival: false,
 };
 
 #[test]
@@ -1716,6 +1675,52 @@ fn a_fresh_msg1_off_the_link_of_an_unheard_peering_keeps_the_replacement_or_the_
             evs, want,
             "defect: eligible {eligible}: an unheard peering's off-link msg1 was taken as a redial"
         );
+    }
+}
+
+#[test]
+fn a_msg1_the_gates_judge_again_asks_for_them_only_on_a_young_link_of_an_unheard_peering() {
+    // Every cell of: the link too young to rekey or not, the peering heard
+    // or not, the gates judging the msg1 again or not, and the msg1 in the
+    // record, refused there once as a replacement, or fresh.
+    for eligible in [false, true] {
+        for heard in [false, true] {
+            for again in [false, true] {
+                for recorded in [false, true] {
+                    let (a, mut b, t) = redial_link(eligible);
+                    let m1 = fresh(&a.local, &b.local);
+                    let on = Arrival {
+                        on_link: true,
+                        reachable: true,
+                        heard,
+                        again,
+                        rival: false,
+                    };
+                    if recorded {
+                        // Asked about at the gates and refused there, while
+                        // the link was too young: in the record.
+                        let first = Arrival { again: false, ..on };
+                        assert_eq!(
+                            b.recv_on(5_000, &m1, first),
+                            vec![Ev::Replace],
+                            "precondition: the gates are asked"
+                        );
+                    }
+                    let evs = b.recv_on(t.max(5_000) + 1, &m1, on);
+                    let answered = evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..)));
+                    let want = match (eligible, recorded) {
+                        (false, false) => evs == vec![Ev::Replace],
+                        (false, true) if again && !heard => evs == vec![Ev::Replace],
+                        (true, false) => answered,
+                        (false | true, true) => evs == vec![Ev::Reject(Reason::AnsweredBefore)],
+                    };
+                    assert!(
+                        want,
+                        "defect: eligible {eligible} heard {heard} again {again} recorded {recorded}: {evs:?}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1778,6 +1783,8 @@ fn a_copy_off_the_link_is_still_refused_as_off_link_and_a_fresh_msg1_on_it_is_st
             on_link: true,
             reachable: true,
             heard: true,
+            again: false,
+            rival: false,
         },
     );
     assert!(
@@ -1800,12 +1807,369 @@ fn a_copy_off_the_link_is_still_refused_as_off_link_and_a_fresh_msg1_on_it_is_st
             on_link: false,
             reachable: false,
             heard: true,
+            again: false,
+            rival: false,
         },
     );
     assert!(
         evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..))),
         "a fresh msg1 off a link that cannot be reached is answered as a rekey: {evs:?}"
     );
+}
+
+/// The arrival of a msg1 on the link of a heard peering, while a redial or a
+/// restart answered moments before is pending when `rival`.
+fn on(rival: bool) -> Arrival {
+    Arrival {
+        on_link: true,
+        rival,
+        ..OFF
+    }
+}
+
+/// `b`, on an aged link, with `a`'s rekey msg1 answered at `at` into a
+/// responder pending: the two nodes and that msg1.
+fn answered_at(at: u64) -> (Node<Ik>, Node<Ik>, Msg) {
+    let (a, mut b, _) = redial_link(true);
+    let m1 = fresh(&a.local, &b.local);
+    let evs = b.recv(at, &m1);
+    assert!(
+        evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..))),
+        "precondition: the rekey is answered: {evs:?}"
+    );
+    (a, b, m1)
+}
+
+/// The redial `msg` asks `b` for at `at`, noted as armed, as the shell does
+/// once it has answered it; whether it asked for one.
+fn redials(b: &mut Node<Ik>, msg: &Msg, at: u64) -> bool {
+    let evs = b.recv_on(at, msg, OFF);
+    let Some(Ev::Redial(e)) = evs.first() else {
+        return false;
+    };
+    b.m.as_mut()
+        .expect("the node has a machine")
+        .note_redial(*e);
+    true
+}
+
+const REKEYED: u64 = 40_000;
+
+#[test]
+fn a_redial_beside_a_rekey_answered_moments_before_waits_from_its_own_first_refusal() {
+    let (a, mut b, _) = answered_at(REKEYED);
+    let dial = fresh(&a.local, &b.local);
+    // The rekey's answer is 2.5 s old before the redial's own wait is over,
+    // and the frame that proves it can still be on its way.
+    for at in [100, 1_100, 2_499, 2_500, 2_599] {
+        assert_eq!(
+            b.recv_on(REKEYED + at, &dial, OFF),
+            vec![Ev::Reject(Reason::PendingHeld)],
+            "defect: a redial {at} ms after the rekey's answer is not put off"
+        );
+    }
+    assert_eq!(
+        b.m().view().cycle,
+        CycleView::PendR,
+        "the rekey's pending is kept"
+    );
+    assert!(
+        redials(&mut b, &dial, REKEYED + 2_600),
+        "defect: a redial is not answered once its own wait is over"
+    );
+    assert_eq!(
+        b.recv_on(REKEYED + 2_800, &dial, OFF),
+        vec![Ev::Reject(Reason::OffLink)],
+        "defect: a copy of an answered redial is not a copy"
+    );
+    // One that first arrives once the rekey's answer has had its time is
+    // answered at once.
+    let (a, mut b, _) = answered_at(REKEYED);
+    let late = fresh(&a.local, &b.local);
+    assert!(
+        redials(&mut b, &late, REKEYED + 2_500),
+        "defect: a redial beside a rekey answered 2.5 s before is put off"
+    );
+}
+
+#[test]
+fn a_rekey_or_replacement_beside_an_answered_redial_waits_from_its_own_first_refusal() {
+    for eligible in [true, false] {
+        // Either a young rival is pending throughout, as where a party arms a
+        // new one ahead of each resend, or the one rival is old by the first
+        // resend. The msg1's own wait decides in both.
+        for renewed in [true, false] {
+            let (a, mut b, t) = redial_link(eligible);
+            let m1 = fresh(&a.local, &b.local);
+            for (at, rival) in [(0, true), (1_000, renewed), (2_499, renewed)] {
+                assert_eq!(
+                    b.recv_on(t + at, &m1, on(rival)),
+                    vec![Ev::Reject(Reason::PendingHeld)],
+                    "defect: eligible {eligible}, renewed {renewed}: a msg1 on the link {at} ms in is not put off beside the redial"
+                );
+            }
+            let evs = b.recv_on(t + 2_500, &m1, on(renewed));
+            let judged = if eligible {
+                evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..)))
+            } else {
+                evs == vec![Ev::Replace]
+            };
+            assert!(
+                judged,
+                "defect: eligible {eligible}, renewed {renewed}: a msg1 past its own wait is not judged: {evs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rekey_beside_an_answered_redial_waits_while_this_nodes_own_rekey_is_in_flight() {
+    // Past the wait rule 4.4 decides: the larger node gives its own rekey up
+    // and answers, and the smaller keeps its own.
+    for larger in [true, false] {
+        let (mut a, mut b) = link();
+        a.poll(T);
+        b.poll(T);
+        let (n, peer) = if larger { (&mut b, &a) } else { (&mut a, &b) };
+        assert_eq!(
+            n.m().view().cycle,
+            CycleView::Init,
+            "precondition: its own rekey is in flight"
+        );
+        let m1 = fresh(&peer.local, &n.local);
+        for (at, rival) in [(10, true), (1_010, true), (2_509, false)] {
+            assert_eq!(
+                n.recv_on(T + at, &m1, on(rival)),
+                vec![Ev::Reject(Reason::PendingHeld)],
+                "defect: larger {larger}: a rekey {at} ms in is not put off beside the redial"
+            );
+        }
+        assert_eq!(
+            n.m().view().cycle,
+            CycleView::Init,
+            "defect: larger {larger}: a rekey put off ended this node's own"
+        );
+        let evs = n.recv_on(T + 2_510, &m1, on(false));
+        if larger {
+            assert!(
+                evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..))),
+                "defect: the larger node does not answer a rekey past its wait: {evs:?}"
+            );
+        } else {
+            assert_eq!(evs, vec![Ev::Reject(Reason::DualInitWon)]);
+        }
+    }
+}
+
+#[test]
+fn a_msg1_put_off_beside_a_rekey_is_a_copy_once_the_peer_has_moved_to_that_rekey() {
+    let (mut a, mut b) = link();
+    a.poll(T);
+    let m1 = last(&mut a.wire, MsgKind::Msg1);
+    b.recv(T + 10, &m1);
+    let m2 = last(&mut b.wire, MsgKind::Msg2);
+    let dial = fresh(&a.local, &b.local);
+    assert_eq!(
+        b.recv_on(T + 20, &dial, OFF),
+        vec![Ev::Reject(Reason::PendingHeld)],
+        "precondition: the dial is put off"
+    );
+    a.recv(T + 30, &m2);
+    a.poll(T + 31);
+    for f in frames(&mut a.wire) {
+        b.recv(T + 40, &f);
+    }
+    assert_eq!(
+        b.m().view().current.expect("cur").tag,
+        tag(1),
+        "precondition: the peer moved to the rekey"
+    );
+    // The dialer's last resend, once the new session is old enough for a
+    // msg1 to be judged as one on an aged link.
+    let evs = b.recv_on(T + 15_020, &dial, OFF);
+    assert_eq!(
+        evs,
+        vec![Ev::Reject(Reason::OffLink)],
+        "defect: a msg1 put off beside an adopted rekey is answered"
+    );
+    conserved(&a);
+    conserved(&b);
+}
+
+#[test]
+fn a_rekey_put_off_beside_a_redial_stays_refused_through_this_nodes_own_rekey_and_its_cutover() {
+    let (mut a, mut b) = link();
+    a.poll(T);
+    let own = last(&mut a.wire, MsgKind::Msg1);
+    b.recv(T + 10, &own);
+    let m2 = last(&mut b.wire, MsgKind::Msg2);
+    let m1 = fresh(&b.local, &a.local);
+    assert_eq!(
+        a.recv_on(T + 20, &m1, on(true)),
+        vec![Ev::Reject(Reason::PendingHeld)],
+        "precondition: the rekey is put off beside the redial"
+    );
+    a.recv(T + 1_000, &m2);
+    assert!(
+        matches!(a.m().view().cycle, CycleView::PendI(_)),
+        "precondition: this node's own rekey is complete and waits for its cutover"
+    );
+    // The peer's first resend, inside the msg1's own wait.
+    let before = a.digest();
+    assert_eq!(
+        a.recv_on(T + 1_020, &m1, on(true)),
+        vec![Ev::Reject(Reason::PendingHeld)],
+        "defect: a resend before the cutover is not refused"
+    );
+    assert!(
+        a.digest() == before,
+        "defect: a resend inside its wait is judged beside this node's own completed rekey"
+    );
+    a.poll(T + 1_030);
+    assert_eq!(
+        (a.m().view().cycle, a.m().view().current.map(|c| c.tag)),
+        (CycleView::Idle, Some(tag(1))),
+        "precondition: this node cut over to its own rekey"
+    );
+    // The later resends, past the msg1's wait: the first two on a session
+    // too young to rekey, the last on one old enough.
+    for at in [3_020, 7_020, 15_020] {
+        assert_eq!(
+            a.recv_on(T + at, &m1, on(false)),
+            vec![Ev::Reject(Reason::AnsweredBefore)],
+            "defect: a rekey put off before this node's own cutover is judged {at} ms in"
+        );
+    }
+    for f in frames(&mut a.wire) {
+        b.recv(T + 15_030, &f);
+    }
+    conserved(&a);
+    conserved(&b);
+}
+
+#[test]
+fn a_rekey_put_off_and_then_answered_gives_its_place_up_to_a_redial_beside_its_answer() {
+    let (a, mut b, t) = redial_link(true);
+    let held: Vec<Msg> = (0..8).map(|_| fresh(&a.local, &b.local)).collect();
+    for m in &held {
+        b.recv_on(t, m, on(true));
+    }
+    let evs = b.recv_on(t + 2_500, &held[0], on(false));
+    assert!(
+        evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..))),
+        "precondition: one of eight put off is answered at its own wait: {evs:?}"
+    );
+    let before = b.m().peek().record;
+    let dial = fresh(&a.local, &b.local);
+    assert_eq!(
+        b.recv_on(t + 2_600, &dial, OFF),
+        vec![Ev::Reject(Reason::PendingHeld)],
+        "precondition: the redial is refused beside the rekey just answered"
+    );
+    assert_eq!(
+        b.m().peek().record,
+        before + 1,
+        "defect: the answered msg1 keeps its place, so the redial is refused as one past the bound"
+    );
+}
+
+#[test]
+fn the_msg1s_put_off_are_bounded_and_one_past_the_bound_is_not_recorded() {
+    let (a, mut b, _) = answered_at(REKEYED);
+    let dials: Vec<Msg> = (0..9).map(|_| fresh(&a.local, &b.local)).collect();
+    let before = b.m().peek().record;
+    for dial in &dials {
+        assert_eq!(
+            b.recv_on(REKEYED + 100, dial, OFF),
+            vec![Ev::Reject(Reason::PendingHeld)]
+        );
+    }
+    assert_eq!(
+        b.m().peek().record,
+        before + super::super::PUTOFFS,
+        "defect: a msg1 refused with the list full is recorded, so captures use it up"
+    );
+    assert!(
+        redials(&mut b, &dials[8], REKEYED + 2_700),
+        "defect: the ninth msg1 is not answered once the rekey's answer has had its time"
+    );
+}
+
+#[test]
+fn msg1s_put_off_lapse_a_handshake_timeout_after_their_first_refusal_and_are_copies() {
+    let (a, mut b, t) = redial_link(true);
+    let held: Vec<Msg> = (0..8).map(|_| fresh(&a.local, &b.local)).collect();
+    for m in &held {
+        assert_eq!(
+            b.recv_on(t, m, on(true)),
+            vec![Ev::Reject(Reason::PendingHeld)],
+            "precondition: put off"
+        );
+    }
+    let at = t + 30_000;
+    let ninth = fresh(&a.local, &b.local);
+    assert_eq!(
+        b.recv_on(at, &ninth, on(true)),
+        vec![Ev::Reject(Reason::PendingHeld)]
+    );
+    let evs = b.recv_on(at + 2_500, &ninth, on(true));
+    assert!(
+        evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..))),
+        "defect: lapsed msg1s kept a later one from being put off and answered: {evs:?}"
+    );
+    let (a, mut b, t) = redial_link(true);
+    let m = fresh(&a.local, &b.local);
+    b.recv_on(t, &m, on(true));
+    assert_eq!(
+        b.recv_on(t + 30_000, &m, on(false)),
+        vec![Ev::Reject(Reason::AnsweredBefore)],
+        "defect: a msg1 put off outlives its dial"
+    );
+}
+
+#[test]
+fn one_capture_played_every_15_s_through_a_pendings_hold_asks_for_one_redial() {
+    let (a, mut b, _) = answered_at(REKEYED);
+    let capture = fresh(&a.local, &b.local);
+    let mut asked = 0;
+    for at in [100u64, 3_000]
+        .into_iter()
+        .chain((1..8).map(|n| 3_000 + n * 15_000))
+    {
+        asked += usize::from(redials(&mut b, &capture, REKEYED + at));
+    }
+    assert_eq!(
+        asked, 1,
+        "defect: one capture put off beside a pending is answered as a redial again and again"
+    );
+}
+
+#[test]
+fn a_msg1_put_off_beside_a_redial_goes_into_the_record_the_next_link_takes() {
+    let (a, mut b, t) = redial_link(true);
+    let m1 = fresh(&a.local, &b.local);
+    assert_eq!(
+        b.recv_on(t, &m1, on(true)),
+        vec![Ev::Reject(Reason::PendingHeld)],
+        "precondition: put off"
+    );
+    let (_, carry) = b.close(t + 100, Close::Disconnect);
+    let tok = read_msg1(&b.local, &bytes(&m1)).expect("the msg1 reads");
+    let held = carry.is_some_and(|c| c.record.holds(&tok.get().ephemeral()));
+    assert!(
+        held,
+        "defect: the link that replaces this one takes the msg1's resend for a fresh one"
+    );
+}
+
+/// The wait of a msg1 put off beside a rival answer is the settlement core's
+/// wait of one the unheard floor put off, for the reasons that parameter
+/// gives.
+#[test]
+fn the_machines_wait_is_the_settlement_cores() {
+    let params = crate::proto::settle::params::Params::default();
+    assert_eq!(super::super::PUTOFF, params.putoff);
+    assert_eq!(super::super::PUTOFFS, params.replays);
 }
 
 /// Refused replies `a` takes at most before it reads only those on the

@@ -30,19 +30,20 @@
 //!   off the established link, which the machine asks to have answered as
 //!   one, asks the gate as a redial and is answered by a responder leg on
 //!   its own link beside the held peer, which it leaves as it is. At most
-//!   one is pending per identity: a later one replaces it once it is as old
-//!   as the unheard floor, and is refused before, a decline Section 5.7
-//!   allows. Like any admitted msg1 it
-//!   is asked for its answer first, and its memory is noted and an older
-//!   pending redial abandoned only when the answer comes. Its answer, once sent,
-//!   installs nothing while the peer is held. The first frame that
-//!   authenticates under it (`LegHeard`) replaces the peering by the leg,
-//!   for a redial (`Why::Redial`), and the swap stamps the dampener if the
-//!   peering it replaced was heard. The leg is installed unheard, as an
-//!   answer's send installs one, and the frame's own `Heard` hears it. A
-//!   leg no frame proves is reaped at its deadline, and an operator
-//!   disconnect of the held peer abandons it. If the held peer is gone
-//!   before then, the leg's send installs it as any answer's does.
+//!   one is pending per identity, and a later one replaces it. One that
+//!   arrives while the pending one is young is held back first, until 2.5 s
+//!   after its own first refusal ([`Gates::slot`]), a decline Section 5.7
+//!   allows, since the peer may hold the answer already sent. Like any
+//!   admitted msg1 it is asked for its answer first, and its memory is noted
+//!   and an older pending redial abandoned only when the answer comes. Its
+//!   answer, once sent, installs nothing while the peer is held. The first
+//!   frame that authenticates under it (`LegHeard`) replaces the peering by
+//!   the leg, for a redial (`Why::Redial`), and the swap stamps the dampener
+//!   if the peering it replaced was heard. The leg is installed unheard, as an
+//!   answer's send installs one, and the frame's own `Heard` hears it. A leg
+//!   no frame proves is reaped at its deadline, and an operator disconnect of
+//!   the held peer abandons it. If the held peer is gone before then, the
+//!   leg's send installs it as any answer's does.
 //! - **A dial** opens its link when the node starts it: with its msg1
 //!   for a dial that opens no connection first, and before its msg1 for
 //!   one that does (`Input::Connecting`), whose leg starts when the msg1
@@ -821,10 +822,20 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             None => Source::NotHeld,
             Some(h) if h.epoch != read.epoch => Source::Restart,
             Some(h) => {
+                let outlives = fault!(PutOffOutlivesHeard) || node_fault!(PutOffOutlivesHeard);
+                let (ephemeral, from) = (&read.ephemeral, &read.from);
                 let arrival = Arrival {
-                    on_link: self.attributed(h, &read.from),
+                    on_link: self.attributed(h, from),
                     reachable,
                     heard: h.heard,
+                    again: (!h.heard || outlives)
+                        && self
+                            .gates
+                            .again(&read.peer, ephemeral, from, now, &self.params),
+                    rival: !fault!(RekeyBesideRedial)
+                        && self.redials.get(&read.peer).is_some_and(|(_, at)| {
+                            now.saturating_duration_since(*at) < self.params.putoff
+                        }),
                 };
                 out.push(Output::Rekey {
                     peer: read.peer,
@@ -880,6 +891,9 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             self.restart(read, live, now, out);
             return;
         }
+        // Read before the gate, which changes the memory it is read from.
+        let spared = source == Source::Replacement
+            && self.gates.spares(&peer, &read.ephemeral, now, &self.params);
         let refused = if self.full() {
             Some(Denial::Full)
         } else if source == Source::Replacement && fault!(ReplacementUngated) {
@@ -897,6 +911,15 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
                 .map(Denial::Gate)
         };
         if let Some(why) = refused {
+            if (why == Denial::Gate(super::gates::Refusal::Unheard)
+                || fault!(PutOffAnyRefusal)
+                || node_fault!(PutOffAnyRefusal))
+                && source == Source::Replacement
+            {
+                // Put off here, not in the gate, which knows no pair.
+                self.gates
+                    .put_off(peer, read.ephemeral, read.from, now, &self.params);
+            }
             out.push(Output::Reject {
                 peer: Some(peer),
                 source: Some(source),
@@ -916,7 +939,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             };
             #[cfg(test)]
             self.hold_replaced(peer, source, now, out);
-            self.remove(peer, why, now, out);
+            self.discard(peer, why, !spared, now, out);
         }
         self.ask(read, held.is_some(), false, out);
     }
@@ -929,7 +952,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         let peer = read.peer;
         let refused = if self.full() {
             Some(Denial::Full)
-        } else if self.slotted(&peer, now) {
+        } else if self.slotted(peer, read.ephemeral, now) {
             Some(Denial::Held)
         } else {
             let ask = Ask {
@@ -1345,7 +1368,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             // The defect's shape: no slot, memory or dampener holds the
             // redial back, and its answer replaces the peering at once.
             None
-        } else if self.slotted(&peer, now) {
+        } else if self.slotted(peer, read.ephemeral, now) {
             Some(Denial::Held)
         } else {
             let ask = Ask {
@@ -1376,13 +1399,18 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     }
 
     /// The slot rule: another leg of `peer`, a redial or a restart, is
-    /// pending and younger than the unheard floor at `now`, so a later one
-    /// is held back.
-    fn slotted(&self, peer: &NodeAddr, now: I) -> bool {
-        self.redials
-            .get(peer)
-            .is_some_and(|(_, at)| now.saturating_duration_since(*at) < self.params.unheard)
-            && !(fault!(RedialSlotIgnored) || node_fault!(RedialSlotIgnored))
+    /// pending and young enough at `now` to hold the msg1 with `ephemeral`
+    /// back ([`Gates::slot`]). The leg's age counts from its answer, and
+    /// answering a later msg1 abandons it ([`Table::arm`]).
+    fn slotted(&mut self, peer: NodeAddr, ephemeral: EphemeralDigest, now: I) -> bool {
+        if fault!(RedialSlotIgnored) || node_fault!(RedialSlotIgnored) {
+            return false;
+        }
+        let Some((_, at)) = self.redials.get(&peer) else {
+            return false;
+        };
+        let age = now.saturating_duration_since(*at);
+        self.gates.slot(peer, ephemeral, age, now, &self.params)
     }
 
     /// Whether the leg on `link` answers a restart held as a leg.
@@ -1391,7 +1419,8 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     }
 
     /// The answer to a redial's ask is coming: the identity's older pending
-    /// redial, which no frame proved, is abandoned, and the msg1's
+    /// redial, which no frame proved and which the slot rule no longer
+    /// protects ([`Table::slotted`]), is abandoned, and the msg1's
     /// ephemeral goes into the redial memory. Run after the shell's checks,
     /// as the node notes a redial only once the ACL has passed it.
     fn arm(
@@ -2271,6 +2300,21 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     /// replacement, an own-dial restart and a redial's swap, whose loss the
     /// node notes before the new session is promoted.
     fn remove(&mut self, peer: NodeAddr, why: Why, now: I, out: &mut Vec<Outs<I, F>>) {
+        self.discard(peer, why, true, now, out);
+    }
+
+    /// [`Table::remove`], a session that carried no frame counting as
+    /// silent only when `counts`: one replaced by a msg1 of the dial that
+    /// set it up does not ([`Gates::spares`]), since the dial then leaves
+    /// one silent session however many of its msg1s were answered.
+    fn discard(
+        &mut self,
+        peer: NodeAddr,
+        why: Why,
+        counts: bool,
+        now: I,
+        out: &mut Vec<Outs<I, F>>,
+    ) {
         let Some(h) = self.held.remove(&peer) else {
             return;
         };
@@ -2287,7 +2331,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         } else {
             h.last.is_none()
         };
-        if silent && F::silent(self, &h) {
+        if silent && counts && F::silent(self, &h) {
             self.gates
                 .ended(peer, Some(h.epoch), h.setup, now, None, &self.params);
         }

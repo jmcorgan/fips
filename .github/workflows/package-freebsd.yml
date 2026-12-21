@@ -219,12 +219,14 @@ jobs:
             # test short of done, with the binaries' tests and the doc-tests
             # still to run.
             #
-            # That build runs two jobs at a time, not one per CPU, as margin
-            # against the VM's memory limit. A four-job build of the
-            # development branch's tests in a test VM of this size held three
-            # rustc processes at 6.2 GiB together with free memory near zero
-            # for most of a minute, and one run of this job there had its
-            # build killed for want of memory.
+            # That build runs one job at a time, not one per CPU, because of
+            # the VM's memory limit. A four-job build of the development
+            # branch's tests in a test VM of this size held three rustc
+            # processes at 6.2 GiB together with free memory near zero for
+            # most of a minute, and one run of this job there had its build
+            # killed for want of memory. With two jobs, the rustc compiling
+            # fips-mesh's library tests was still killed (SIGKILL) in four
+            # runs in December 2026.
             #
             # The tests that need a TCP address whose SYNs go unanswered
             # (`testutil::Blackhole`) run in a second pass. FreeBSD resets a
@@ -248,7 +250,7 @@ jobs:
             JOINT_TESTS="proto::settle::tests::joint::"
             skips=""
             for t in $BLACKHOLE_TESTS $JOINT_TESTS; do skips="$skips --skip $t"; done
-            CARGO_BUILD_JOBS=2 cargo test --no-run
+            CARGO_BUILD_JOBS=1 cargo test --no-run
             if ! timeout -s KILL 900 cargo test -- $skips; then
               echo "FAIL: cargo test failed, or did not finish within its 900s bound." >&2
               echo "      If the output above stops mid-run, look for libtest's" >&2

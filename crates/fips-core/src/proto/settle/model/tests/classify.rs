@@ -3,7 +3,7 @@
 //! the peer's frame, and an own rekey ended with its peer (Section 6.4).
 
 use super::*;
-use crate::proto::settle::model::judge::{Class, Reply, Transition};
+use crate::proto::settle::model::judge::{Class, Gate, LocalRule, Reply, Transition};
 
 /// Long enough for the link and its session to be eligible as a rekey.
 const AGED: Ms = 30_000;
@@ -106,7 +106,8 @@ fn rule_3_3_any_other_msg1_on_a_young_link_replaces_the_peer() {
 
 #[test]
 fn rule_3_3_a_refused_replacement_is_recorded_so_its_resends_are_copies() {
-    // FRC-1201 Section 5.7, rule 3.3.
+    // FRC-1201 Section 5.7, rule 3.3, at the heard floor. At the unheard
+    // floor a resend is judged again by a local rule (the next test).
     let mut j = responder(SMALL, LARGE);
     let refused = last(
         &mut j,
@@ -128,6 +129,70 @@ fn rule_3_3_a_refused_replacement_is_recorded_so_its_resends_are_copies() {
     assert_eq!(resend.class, Some(Class::Copy));
     assert_eq!(resend.reply, Some(Reply::Silent));
     assert_eq!(j.settled(), Some((Hs(10), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_msg1_the_unheard_floor_refused_is_judged_again_after_its_wait_and_is_a_copy_before_it() {
+    // `LocalRule::FloorPutsOff`, where FRC-1201 Section 5.7, rule 3.3,
+    // makes every resend of a refused replacement a copy: the second msg1
+    // of a dial over two paths, whose first resend is a copy and whose
+    // second, 2.5 s or more after the refusal, replaces the peering still
+    // not heard from.
+    let second = |at| msg1(11, 110, E1, 2, at, Binding::Connectionless);
+    let mut j = judge(SMALL, LARGE);
+    let refused = last(
+        &mut j,
+        &[
+            msg1(10, 100, E1, 1, at(9), Binding::Connectionless),
+            wait(100),
+            second(at(8)),
+        ],
+    );
+    assert_eq!(refused.class, Some(Class::Replacement));
+    assert_eq!(refused.refused, Some(Gate::Unheard));
+    assert_eq!(refused.rule, Some(LocalRule::FloorPutsOff));
+    let first = last(&mut j, &[wait(2_499), second(at(8))]);
+    assert_eq!(first.class, Some(Class::Copy), "before its wait");
+    assert_eq!(first.reply, Some(Reply::Silent));
+    let elsewhere = last(&mut j, &[wait(1), second(at(7))]);
+    assert_eq!(elsewhere.class, Some(Class::Copy), "from another address");
+    let mut heard = j.clone();
+    let resend = j.step(second(at(8)));
+    assert_eq!(resend.class, Some(Class::Replacement));
+    assert_eq!(resend.reply, Some(Reply::Msg2));
+    assert_eq!(resend.change, Some(Transition::Replace));
+    assert_eq!(resend.rule, Some(LocalRule::FloorPutsOff));
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(2), at(8))));
+    // Once the peering is heard, the same resend is a copy.
+    let copy = last(&mut heard, &[frame(10, at(9)), second(at(8))]);
+    assert_eq!(copy.class, Some(Class::Copy));
+    assert_eq!(copy.reply, Some(Reply::Silent));
+    assert_eq!(heard.settled(), Some((Hs(10), LinkId(1), at(9))));
+}
+
+#[test]
+fn a_msg1_put_off_at_the_unheard_floor_keeps_its_wait_past_a_replacement_and_is_a_copy_in_it() {
+    // `LocalRule::FloorPutsOff` and `LocalRule::RecordScope`: two msg1s of a
+    // dial put off under one peering, the first of which replaces it. The
+    // second is in the new peering's record, and its wait still runs from
+    // its own first refusal.
+    let dial = |hs, at| msg1(hs, hs * 10, E1, hs, at, Binding::Connectionless);
+    let mut j = judge(SMALL, LARGE);
+    j.run(&[dial(10, at(9)), wait(100), dial(11, at(8))]);
+    j.run(&[wait(800), dial(12, at(7)), wait(1_700), dial(11, at(8))]);
+    assert_eq!(j.settled(), Some((Hs(11), LinkId(11), at(8))));
+    let early = last(&mut j, &[wait(799), dial(12, at(7))]);
+    assert_eq!(early.class, Some(Class::Copy), "before its own wait");
+    let floor = last(&mut j, &[wait(1), dial(12, at(7))]);
+    assert_eq!(
+        floor.class,
+        Some(Class::Replacement),
+        "its own wait is over"
+    );
+    assert_eq!(floor.refused, Some(Gate::Unheard), "every gate is asked");
+    let late = last(&mut j, &[wait(200), dial(12, at(7))]);
+    assert_eq!(late.change, Some(Transition::Replace));
+    assert_eq!(j.settled(), Some((Hs(12), LinkId(12), at(7))));
 }
 
 #[test]
@@ -170,10 +235,9 @@ fn rule_4_1_an_eligible_msg1_off_an_unreachable_link_goes_on_to_the_next_rule() 
 #[test]
 fn rule_4_2_while_a_pending_session_is_held_only_its_arming_msg1_is_answered() {
     // FRC-1201 Section 5.7, rule 4.2: the arming msg1's resend draws its
-    // msg2; a copy of it under another header is discarded, and so, under
-    // this node's own completed rekey, is any msg1. A fresh msg1 under a
-    // responder pending is answered as the peer's rekey instead (the next
-    // test).
+    // msg2; a copy of it under another header is discarded, and so is a
+    // fresh msg1, under a responder pending by a local rule (the next test)
+    // and under this node's own completed rekey by rule 4.2.
     let mut j = responder(SMALL, LARGE);
     j.run(&[
         wait(AGED),
@@ -185,6 +249,9 @@ fn rule_4_2_while_a_pending_session_is_held_only_its_arming_msg1_is_answered() {
     let copy = j.step(msg1(11, 111, E1, 1, at(9), Binding::Connectionless));
     assert_eq!(copy.class, Some(Class::Pending));
     assert_eq!(copy.reply, Some(Reply::Silent));
+    let fresh = j.step(msg1(12, 120, E1, 1, at(9), Binding::Connectionless));
+    assert_eq!(fresh.class, Some(Class::Pending));
+    assert_eq!(fresh.reply, Some(Reply::Silent));
     let mut own = responder(SMALL, LARGE);
     own.run(&[
         wait(AGED),
@@ -197,28 +264,35 @@ fn rule_4_2_while_a_pending_session_is_held_only_its_arming_msg1_is_answered() {
     let other = own.step(msg1(12, 120, E1, 1, at(9), Binding::Connectionless));
     assert_eq!(other.class, Some(Class::Pending));
     assert_eq!(other.reply, Some(Reply::Silent));
+    let p = own.peering.as_ref().expect("the peer is kept");
+    assert!(p.record.contains(&Hs(12)), "the refused msg1 is recorded");
 }
 
 #[test]
-fn a_fresh_msg1_under_a_responder_pending_displaces_it_as_the_peers_rekey() {
-    // FRC-1201 Section 5.7, rule 4.2: the fresh msg1 is answered as rule
-    // 4.5's rekey, its pending displaces the one held, and the displaced
-    // pending's msg1 stays in the record, so its resend is no longer
-    // answered.
+fn a_fresh_msg1_under_a_responder_pending_is_refused_and_recorded_and_the_pending_kept() {
+    // `LocalRule::PendingRefuses`, where FRC-1201 Section 5.7, rule 4.2,
+    // answers the msg1 as the peer's rekey: the pending is still the first
+    // handshake's, its arming msg1's resend still draws its msg2, and the
+    // refused msg1 is in the record.
     let mut j = responder(SMALL, LARGE);
     j.run(&[
         wait(AGED),
         msg1(11, 110, E1, 1, at(9), Binding::Connectionless),
     ]);
     let s = j.step(msg1(12, 120, E1, 1, at(9), Binding::Connectionless));
-    assert_eq!(s.class, Some(Class::Rekey));
-    assert_eq!(s.reply, Some(Reply::Msg2));
-    assert_eq!(s.rule, None, "an FRC rule, not a local one");
+    assert_eq!(s.class, Some(Class::Pending));
+    assert_eq!(s.reply, Some(Reply::Silent));
+    assert_eq!(s.rule, Some(LocalRule::PendingRefuses));
     let p = j.peering.as_ref().expect("the peer is kept");
-    assert_eq!(p.pending.map(|pd| pd.hs), Some(Hs(12)));
+    assert_eq!(p.pending.map(|pd| pd.hs), Some(Hs(11)));
+    assert!(p.record.contains(&Hs(12)), "the refused msg1 is recorded");
+    let copy = j.step(msg1(12, 120, E1, 1, at(9), Binding::Connectionless));
+    assert_eq!(copy.class, Some(Class::Pending));
+    assert_eq!(copy.reply, Some(Reply::Silent));
+    assert_eq!(copy.rule, None, "a copy is rule 4.2's to discard");
     let resend = j.step(msg1(11, 110, E1, 1, at(9), Binding::Connectionless));
     assert_eq!(resend.class, Some(Class::Pending));
-    assert_eq!(resend.reply, Some(Reply::Silent));
+    assert_eq!(resend.reply, Some(Reply::Stored));
 }
 
 #[test]

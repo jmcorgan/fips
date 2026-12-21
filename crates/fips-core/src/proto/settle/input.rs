@@ -143,7 +143,8 @@ pub enum Input<X = Infallible> {
         reachable: bool,
     },
     /// The rekey machine asked for this same-epoch msg1 to replace the
-    /// peering (rule 3.3).
+    /// peering (rule 3.3): a fresh msg1, or a resend of one the unheard
+    /// floor put off ([`super::gates::Gates::again`]).
     Replace(Read),
     /// The rekey machine asked for this fresh same-epoch msg1, which arrived
     /// off the held peer's established link, to be answered into a redial

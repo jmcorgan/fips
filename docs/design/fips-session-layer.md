@@ -542,8 +542,9 @@ transit, CP-flagged data packets, LookupResponse — write to the same cache.
 - **Invalidation on parent change**: When the local node's tree position
   changes, it drops cached coordinates that route through this node (parent
   switch or ancestry change) or sit under another root (becoming root); both
-  on parent loss or loop detection. Other entries are kept, since their
-  coordinates do not depend on this node's position.
+  on parent loss, on loop detection, and on a switch that an announce makes
+  to a larger root. Other entries are kept, since their coordinates do not
+  depend on this node's position.
 
 ### Timer Ordering
 

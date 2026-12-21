@@ -161,8 +161,15 @@ can rebuild any state by replaying the path that reached it.
 - `cmp.rs`: the core and the machines through the driver against a model
   `Judge` on every history of the model's table tests (restated, since
   those tests are private to the model), the gates' own-msg2 history one
-  second after a frame, and two histories the model's tests lack (a move's
-  new address, a roamed address), at both multipath settings. Class,
+  second after a frame, five of a msg1 the unheard floor put off (judged
+  again after its wait, a copy once the peering is heard or its dial has
+  ended, and its wait kept past a replacement of the peering), a second
+  redial and a second restart held to their own wait, a redial beside an
+  answered rekey and a rekey or replacement beside an answered redial (each
+  also at a resend the rival is old by and the msg1's own wait is not over
+  at, and the last two once the redial is installed), and two
+  histories the model's tests lack (a move's new address, a roamed
+  address), at both multipath settings. Class,
   refusal, reply, change and closes are compared with the named
   differences applied, and a copy of a held candidate's msg1 that the
   model discards and the core's memory of its ephemeral refuses is
@@ -182,9 +189,10 @@ can rebuild any state by replaying the path that reached it.
   handshake of its own (`TimerNever`, the timer that never fires, reds
   them); its control is the same dials answered in order. The larger
   node's dial on the smaller node's aged link, then its own rekey: the
-  pair keeps one session and no timer fires, and the smaller node answers
-  the larger node's rekey, which displaces the pending the dial left; its
-  control dials on a link too young to rekey. Beside them,
+  pair keeps one session and no timer fires, the smaller node refuses the
+  larger node's rekey while it holds the pending the dial left, and a rekey
+  completes on one new session once that pending's hold ends; its control
+  dials on a link too young to rekey. Beside them,
   one schedule per earlier settlement defect the core can see, each
   reaching the state that defect broke and asserting it holds: a removed
   link's index entries, a crossing over two transports, a crossing's move
@@ -261,7 +269,15 @@ can rebuild any state by replaying the path that reached it.
   never counted, this node's own-dial moves counted and a removal not
   restarting the count, a transport the held link keeps a live path on
   never alternating after a switch away from it while a probing path does
-  not count, and gaps up to seven minutes still joining.
+  not count, and gaps up to seven minutes still joining; and dials of two and
+  three addresses whose answers are lost, with the test playing the young
+  link's record: each msg1 replaces the one before at its resend after the
+  wait, and each dial leaves one silent session; a msg1 the dampener or
+  the silent-session back-off refused beside an unheard peering, a copy at
+  every resend, past the end of either too; and the slot rule: a second
+  redial or restart held to its own wait, the edges of that wait, and a
+  genuine msg1 answered at its second resend behind legs armed from
+  captures.
 - `links.rs`: the unit tests of `../links.rs`, attached from it with
   `#[path]` (so it is that module's child, not declared in `mod.rs`): the
   derived index, the close rule's cases with a link a leg holds, a
@@ -269,7 +285,10 @@ can rebuild any state by replaying the path that reached it.
   `Placement` answers, over a table of states, as the node answers it, and
   the transports a link is on (`LinkRec::on`).
 - `gates.rs`: the unit tests of `../gates.rs`, attached from it with
-  `#[path]`: each gate edge and source, the replay memory and its bound,
+  `#[path]`: each gate edge and source, the msg1s the unheard floor put off
+  (the wait from the first refusal, the pair, the bound, the lapse, what
+  forgets them, and which replacements they spare the silent count, at most
+  eight in a row within a dial), the replay memory and its bound,
   the silent-session refusal and its doubling, the frame that forgets
   both, the memory holding no entry once an identity's state has lapsed
   (ten thousand identities asked about, a hundred with live state, then
@@ -319,9 +338,9 @@ can rebuild any state by replaying the path that reached it.
   See its README.
 - `candidates.rs` (under `slow-tests`): the candidate rules for the late
   second dial and the dial on the peer's aged link (whose rekey the core's
-  own rules now answer), run on joint nodes at multipath off, which keep a
-  session the core holds as the peer's machines left receive-only beside
-  the ones built for its next session. Two scripted tests run the pins'
+  own rules refuse until the pending's hold ends), run on joint nodes at
+  multipath off, which keep a session the core holds as the peer's machines
+  left receive-only beside the ones built for its next session. Two scripted tests run the pins'
   schedules under each candidate. Comparing a candidate with the core's
   own rules across the starts, which the retired explorers did, is left
   to a later decision.
@@ -375,8 +394,8 @@ can rebuild any state by replaying the path that reached it.
   exempt: a split of other sessions, a pending, a configured peer not
   held. The two pinned shapes, `LaterDialFirst` (the accepted split
   that the link-dead timer and the redial end) and `DialAsRekey` (the
-  pending the dial on the aged link leaves, which the peer's next rekey
-  displaces) (`Shape::pinned`), no exemption spares: the tests that reach
+  pending the dial on the aged link leaves, held until its hold ends)
+  (`Shape::pinned`), no exemption spares: the tests that reach
   one (`shapes.rs`, `joint/party.rs`) assert the breach it leaves
   instead. Switch `ExemptByPath` puts back the old rule, any breach of
   convergence on a shaped path. Every shape and what it left is part of

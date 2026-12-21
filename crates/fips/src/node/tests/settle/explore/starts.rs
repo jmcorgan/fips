@@ -10,7 +10,7 @@
 //! [`Order::Larger`] runs it with nodes 0 and 1 exchanged, so the larger
 //! node does what the script gives node 0, as the core's `flipped` does.
 
-use super::explore::Path;
+use super::explore::{Path, Vary};
 use super::script::{Kind, Step};
 use super::world::Medium;
 #[cfg(unix)]
@@ -398,33 +398,32 @@ pub(super) fn starts() -> Vec<Start> {
             RESTARTED,
             5,
         ),
-        // Eleven paths: at step 3 node 0 holds two msg2s, its rekey's answer
-        // and node 1's answer to its transport 1 dial, which node 1 answers
-        // as a redial of the peering it holds, so a swap applies there too.
-        // In the larger order the crossed redials are settled by the dial
-        // tie-break at each leg's first frame: node 0, the smaller, retires
-        // node 1's leg and stays on its own dial, and node 1 swaps onto that
-        // dial. In the larger order, on every path, node 0 is left holding a
-        // responder pending of node 1's rekey that node 1 never adopts
-        // (`Unadoptable`); with node 0's dial msg1 lost at step 1, the
-        // resent msg1 is answered as a rekey into such a pending. That is
-        // accepted behaviour, pinned here so the oracle's clause still
-        // reports such a pending in any other start: the pending blocks
-        // nothing, since node 1's next fresh rekey displaces it, and with no
-        // rekey its 120 s hold retires it (`../rekey_cross.rs`). In the
-        // smaller order node 0's pending redial leg at its held link's pair
-        // names that pair in the index until it is reaped; the audit allows
-        // that, since a msg1 from the pair is still judged on the held link.
+        // Ten paths: node 1 puts node 0's dial on transport 1 off beside the
+        // rekey it has just answered, so at step 3 node 0 holds one msg2, its
+        // rekey's answer, and a swap applies only at step 0. In the larger
+        // order, on three paths, node 0 is left holding a responder pending
+        // of node 1's that node 1 never adopts (`Unadoptable`): the two that
+        // have it read node 1's dial msg1 without or before the rekey's, and
+        // the one that loses that dial msg1, whose resend it then answers as
+        // a rekey. That is accepted behaviour, pinned here on those paths so
+        // the oracle's clause still reports such a pending on any other path
+        // and in any other start: while it is held neither end rekeys the
+        // link, the pair's one session carries traffic, and its 120 s hold
+        // retires it (`../rekey_cross.rs`).
         Start {
             transports: 2,
-            pinned: &[(Order::Larger, None, Clause::Unadoptable)],
+            pinned: &[
+                (Order::Larger, Some((0, Vary::Drop)), Clause::Unadoptable),
+                (Order::Larger, Some((0, Vary::Swap)), Clause::Unadoptable),
+                (Order::Larger, Some((1, Vary::Drop)), Clause::Unadoptable),
+            ],
             ..s(
                 9,
                 "crossing during a rekey",
                 Medium::Loopback,
                 REKEYING,
                 CROSSING_REKEY,
-                11,
+                10,
             )
         },
         Start {

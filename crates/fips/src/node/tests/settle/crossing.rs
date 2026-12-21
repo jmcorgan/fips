@@ -5,6 +5,10 @@
 //!   session on one connection, by the audit; the smaller node's link
 //!   record, which is the link it dialed; and a control that redials after
 //!   a single dial.
+//! - Two msg1s of one node read before either answer: a rekey's beside the
+//!   node's own dial's, in both read orders, and two dials' of a node that
+//!   dropped the peer, with the answers read in reverse. Both ends are left
+//!   on one session, with a heartbeat each way.
 //! - A larger node's dial on the aged link after the smaller node's rekey,
 //!   read inside the heard floor: one session.
 //! - Two dials to one address with no peer held, the first reaped: the
@@ -314,6 +318,241 @@ async fn after_one_tcp_dial_a_send_from_the_dialer_redials_a_dropped_connection_
 // ---------------------------------------------------------------------------
 // A larger node's dial on a quiet peer's aged link
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Two msg1s of one node read before either answer
+// ---------------------------------------------------------------------------
+
+/// Hand over everything sent until the nodes are quiet.
+async fn quiet(nodes: &mut [TestNode]) {
+    for _ in 0..1000 {
+        if process_available_packets(nodes).await == 0 {
+            return;
+        }
+    }
+    panic!("precondition: the nodes went quiet within 1000 passes");
+}
+
+/// Which of a node's two msg1s the peer reads first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ahead {
+    /// Its dial's.
+    Dial,
+    /// Its rekey's.
+    Rekey,
+}
+
+/// Whether a heartbeat `nodes[d]` sends now reaches `nodes[p]`, and one
+/// back, with no frame lost first, and the two are then on one session. The
+/// first heartbeat may be the frame `nodes[p]` adopts its pending on.
+async fn works_at_once(nodes: &mut [TestNode], d: usize, p: usize) -> Result<(), String> {
+    let there = heartbeat_reaches(nodes, d, p).await;
+    let back = heartbeat_reaches(nodes, p, d).await;
+    let then = settled(nodes, d, p).await;
+    if there.is_ok() && back.is_ok() && then.is_ok() {
+        Ok(())
+    } else {
+        Err(format!(
+            "heartbeats {d} to {p}, back: {there:?}, {back:?}; then {then:?}"
+        ))
+    }
+}
+
+/// Two nodes with multipath set as `on`, peered and both aged past the rekey
+/// trigger, on the frozen test clock. Returns the indices of the node whose
+/// msg1s the test sends, the larger by address when `larger`, and of its
+/// peer, which dialed the link when `peer_dials`.
+async fn aged_pair(on: bool, larger: bool, peer_dials: bool) -> (Vec<TestNode>, usize, usize) {
+    crate::time::freeze();
+    let mut nodes = vec![
+        make_test_node_with_config(with_path(rekey_config(60), on), 1280).await,
+        make_test_node_with_config(with_path(rekey_config(60), on), 1280).await,
+    ];
+    let zero_smaller = nodes[0].node.node_addr() < nodes[1].node.node_addr();
+    let (d, p) = if zero_smaller == larger {
+        (1, 0)
+    } else {
+        (0, 1)
+    };
+    let (from, to) = if peer_dials { (p, d) } else { (d, p) };
+    initiate_handshake(&mut nodes, from, to).await;
+    drain_all_packets(&mut nodes, false).await;
+    age_link(&mut nodes, d, p, trigger_age());
+    (nodes, d, p)
+}
+
+/// A node starts its rekey and dials the peer again from its usual source,
+/// and the peer reads both msg1s, in the order `ahead` gives, before the
+/// node reads an answer. The peer arms a responder pending at the first.
+/// Were it to take the second in that pending's place, the node could have
+/// cut over on the first answer to a session the peer had retired. Asserts,
+/// marked `defect:`, that the pair ends on one session, with a heartbeat
+/// each way.
+async fn rekey_beside_dial(on: bool, larger: bool, ahead: Ahead) {
+    let (mut nodes, d, p) = aged_pair(on, larger, true).await;
+    let peer_addr = *nodes[p].node.node_addr();
+    let peer_npub = nodes[p].node.npub();
+    quieten(&mut nodes[d], &peer_addr);
+    let alternate = alias(&nodes[p].addr, nodes[p].transport_id);
+    if ahead == Ahead::Rekey {
+        nodes[d].node.poll_link_rekeys().await;
+    }
+    nodes[d]
+        .node
+        .api_connect(&peer_npub, &alternate.to_string(), "loopback")
+        .await
+        .expect("precondition: the dial beside the rekey starts");
+    if ahead == Ahead::Dial {
+        nodes[d].node.poll_link_rekeys().await;
+    }
+    assert!(
+        nodes[d]
+            .node
+            .get_peer(&peer_addr)
+            .is_some_and(|peer| peer.rekey_in_progress()),
+        "precondition: the node started its rekey"
+    );
+    assert_eq!(
+        deliver(&mut nodes[p]).await,
+        2,
+        "precondition: the peer reads both msg1s before either answer is read"
+    );
+    deliver(&mut nodes[d]).await;
+    nodes[d].node.poll_link_rekeys().await;
+    quiet(&mut nodes).await;
+    let works = works_at_once(&mut nodes, d, p).await;
+    cleanup_nodes(&mut nodes).await;
+    assert!(
+        works.is_ok(),
+        "defect: a rekey msg1 and a dial msg1 of one node, the {ahead:?}'s read first, left the pair split: {works:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, false, Ahead::Dial).await;
+}
+
+/// [`a_smaller_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session_with_multipath_on()
+{
+    rekey_beside_dial(true, false, Ahead::Dial).await;
+}
+
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, true, Ahead::Rekey).await;
+}
+
+/// [`a_larger_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session_with_multipath_on()
+ {
+    rekey_beside_dial(true, true, Ahead::Rekey).await;
+}
+
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, false, Ahead::Rekey).await;
+}
+
+/// [`a_smaller_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_smaller_nodes_rekey_msg1_read_ahead_of_its_dial_msg1_leaves_one_session_with_multipath_on()
+ {
+    rekey_beside_dial(true, false, Ahead::Rekey).await;
+}
+
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session() {
+    rekey_beside_dial(false, true, Ahead::Dial).await;
+}
+
+/// [`a_larger_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session`]
+/// with multipath on.
+#[tokio::test]
+async fn a_larger_nodes_rekey_msg1_read_behind_its_dial_msg1_leaves_one_session_with_multipath_on()
+{
+    rekey_beside_dial(true, true, Ahead::Dial).await;
+}
+
+/// A node that dropped the peer dials it at two addresses of its one
+/// socket, the peer still holding the node on the aged link. The peer
+/// reads both msg1s before the node reads an answer, and the node reads
+/// what answers come in reverse. The peer arms a responder pending at the
+/// first msg1. Were it to answer the second in that pending's place, the
+/// node, promoting on the second answer and then reading the first, could
+/// end on the session the peer had retired. Asserts, marked `defect:`,
+/// that the pair ends on one session, with a heartbeat each way.
+async fn two_dials_reversed(on: bool, larger: bool) {
+    let (mut nodes, d, p) = aged_pair(on, larger, false).await;
+    let peer_addr = *nodes[p].node.node_addr();
+    let id = PeerIdentity::from_pubkey_full(nodes[p].node.identity().pubkey_full());
+    let tid = nodes[p].transport_id;
+    let first = nodes[p].addr.clone();
+    let second = alias(&first, tid);
+    nodes[d].node.remove_active_peer(&peer_addr);
+    for at in [first, second] {
+        nodes[d]
+            .node
+            .initiate_connection(tid, at, Some(id))
+            .await
+            .expect("precondition: both dials start");
+    }
+    assert_eq!(
+        deliver(&mut nodes[p]).await,
+        2,
+        "precondition: the peer reads both msg1s before either answer is read"
+    );
+    let answers: Vec<ReceivedPacket> =
+        std::iter::from_fn(|| nodes[d].packet_rx.try_recv().ok()).collect();
+    assert!(
+        !answers.is_empty(),
+        "precondition: the peer answered a dial"
+    );
+    for packet in answers.into_iter().rev() {
+        hand(&mut nodes[d].node, packet).await;
+    }
+    quiet(&mut nodes).await;
+    let works = works_at_once(&mut nodes, d, p).await;
+    cleanup_nodes(&mut nodes).await;
+    assert!(
+        works.is_ok(),
+        "defect: two dials of a node that dropped the peer, their answers read in reverse, left the pair split: {works:?}"
+    );
+}
+
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_smaller_dialer()
+ {
+    two_dials_reversed(false, false).await;
+}
+
+/// [`two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_smaller_dialer`]
+/// with multipath on.
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_smaller_dialer_with_multipath_on()
+ {
+    two_dials_reversed(true, false).await;
+}
+
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_larger_dialer()
+ {
+    two_dials_reversed(false, true).await;
+}
+
+/// [`two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_larger_dialer`]
+/// with multipath on.
+#[tokio::test]
+async fn two_dials_of_a_node_that_dropped_the_peer_with_the_answers_read_in_reverse_leave_one_session_larger_dialer_with_multipath_on()
+ {
+    two_dials_reversed(true, true).await;
+}
 
 // ---------------------------------------------------------------------------
 // A crossed msg1 read past the heard floor

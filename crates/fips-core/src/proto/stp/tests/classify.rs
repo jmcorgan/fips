@@ -246,6 +246,130 @@ fn loop_drop_takes_a_loop_free_candidate_that_does_not_clear_the_hysteresis_marg
     );
 }
 
+// ===== A path that contains this node offers no root =====
+//
+// C is a peer whose stored path runs through X, as a child's does. It can
+// name a root that no other peer reaches.
+
+#[test]
+fn a_parent_that_loops_on_a_smaller_root_leaves_the_node_under_a_peer_on_a_larger_one() {
+    let q = make_node_addr(2);
+    for hold_down in [0, 30] {
+        let mut tree = under_parent(&[P, 0], &[(2, &[2, 1])], hold_down);
+        parent_reannounces(&mut tree, X, &[P, X, 9, 0]);
+
+        drive_announce(&mut tree, 1500);
+
+        assert!(
+            !tree.is_root(),
+            "defect: the node made itself root beside a peer that offers root 1"
+        );
+        assert_eq!(*tree.my_declaration().parent_id(), q);
+        assert_eq!(tree.root(), &make_node_addr(1));
+    }
+}
+
+#[test]
+fn a_root_beside_a_looping_path_to_a_smaller_root_takes_the_peer_that_offers_one() {
+    let q = make_node_addr(2);
+    let mut tree = make_tree_state(X, &[X]);
+    add_peer(&mut tree, 7, &[7, X, 9, 0]);
+    add_peer(&mut tree, 2, &[2, 1]);
+
+    let none = BTreeSet::new();
+    for suppressed in [false, true] {
+        let periodic = Stp::classify_periodic(&tree, &BTreeMap::new(), &none, suppressed);
+        assert!(
+            matches!(periodic, TreeDecision::Switch { new_parent, .. } if new_parent == q),
+            "defect: the periodic check left the node root beside a peer that offers root 1"
+        );
+    }
+    let announce = Stp::classify_announce(&tree, q, &BTreeMap::new(), &none, false);
+    assert!(matches!(announce, TreeDecision::Switch { new_parent, .. } if new_parent == q));
+}
+
+#[test]
+fn parent_loss_takes_a_peer_on_a_larger_root_while_a_child_still_names_the_lost_one() {
+    // Root 0 is gone with P, and node 2 has moved to root 1. A child, or a
+    // child's child that is also a direct peer, has not heard yet.
+    let below: [(u8, &[u8]); 2] = [(7, &[7, X, P, 0]), (8, &[8, 7, X, P, 0])];
+    for (peer, path) in below {
+        let mut tree = under_parent(&[P, 0], &[(peer, path), (2, &[2, 1])], 30);
+        tree.remove_peer(&make_node_addr(P));
+
+        assert!(tree.handle_parent_lost(&BTreeMap::new(), 3000, 1500));
+
+        assert!(
+            !tree.is_root(),
+            "defect: the lost root node {peer} still names kept the node from the root node 2 offers"
+        );
+        assert_eq!(*tree.my_declaration().parent_id(), make_node_addr(2));
+    }
+}
+
+#[test]
+fn parent_loss_with_only_children_left_makes_the_node_root() {
+    let mut tree = under_parent(&[P, 0], &[(7, &[7, X, P, 0]), (8, &[8, 7, X, P, 0])], 0);
+    tree.remove_peer(&make_node_addr(P));
+
+    assert!(tree.handle_parent_lost(&BTreeMap::new(), 3000, 1500));
+    assert!(tree.is_root());
+
+    let none = BTreeSet::new();
+    assert!(matches!(
+        Stp::classify_periodic(&tree, &BTreeMap::new(), &none, false),
+        TreeDecision::PeriodicRebroadcast
+    ));
+}
+
+#[test]
+fn a_peer_on_the_root_a_child_names_is_taken_before_a_peer_on_a_larger_root() {
+    // Same root as the looping path, and a smaller root than the other peer.
+    let mut tree = make_tree_state(X, &[X]);
+    add_peer(&mut tree, 7, &[7, X, 9, 0]);
+    add_peer(&mut tree, 2, &[2, 1]);
+    add_peer(&mut tree, 3, &[3, 8, 6, 0]);
+
+    assert!(matches!(evaluate(&tree), ParentEval::Mandatory(p) if p == make_node_addr(3)));
+}
+
+#[test]
+fn a_looping_path_does_not_draw_the_node_to_a_root_larger_than_itself() {
+    let mut tree = make_tree_state(X, &[X]);
+    add_peer(&mut tree, 7, &[7, X, 9, 0]);
+    add_peer(&mut tree, 8, &[8, 6]);
+
+    assert!(matches!(evaluate(&tree), ParentEval::None));
+}
+
+#[test]
+fn a_parent_moving_to_a_larger_root_than_the_node_makes_it_root_while_a_child_names_a_smaller_one()
+{
+    let mut tree = make_tree_state(X, &[X]);
+    add_peer(&mut tree, 9, &[9, 1]);
+    tree.set_parent(make_node_addr(9), 2, 1000, 1000);
+    tree.recompute_coords();
+    add_peer(&mut tree, 7, &[7, X, 9, 0]);
+    tree.update_peer(
+        ParentDeclaration::new(make_node_addr(9), make_node_addr(6), 2, 2000),
+        make_coords(&[9, 6]),
+    );
+
+    let decision = Stp::classify_announce(
+        &tree,
+        make_node_addr(9),
+        &BTreeMap::new(),
+        &BTreeSet::new(),
+        false,
+    );
+    let TreeDecision::AncestryUpdate { parent, new_seq } = decision else {
+        panic!("precondition: the parent's move is an ancestry update");
+    };
+    tree.set_parent(parent, new_seq, 3000, 3000);
+    tree.recompute_coords();
+    assert!(tree.is_root());
+}
+
 #[test]
 fn loop_drop_with_only_candidates_reached_through_this_node_still_becomes_root() {
     // R's stored path runs through X, so it is no candidate: with P looping

@@ -222,8 +222,8 @@ builds, and changes no line of the core, the machine or the bundle.
   two shapes on real machines (`OneSessionNoFresh`, `OneSessionNoPending`):
   start 6's split, the accepted behaviour the link-dead timer and the
   redial end, and start 7's pending after the dial on the aged link,
-  accepted behaviour too, which node 1's own rekey in the rest of the
-  script displaces.
+  accepted behaviour too, which is still held after node 1's own rekey in
+  the rest of the script, refused under it.
 - `oracle.rs`: the joint world's own oracles over what a joint node
   gives (`Facts`, from `Party::joint`), checked at every step by the
   settlement oracles' `every_step`: one view of each peer the core holds
@@ -385,7 +385,13 @@ builds, and changes no line of the core, the machine or the bundle.
   aged-link start in the flipped address order, a copy of a rekey msg1
   the smaller node answered, reaching it after it moved onto its dial's
   session, which the machine refuses as answered before
-  (`CloseSkipsRecord`).
+  (`CloseSkipsRecord`); and a dial of two addresses whose first carries
+  nothing back, settled by the second msg1's resend after its wait, at
+  both settings (`PutOffFinal`), and the same dial by a node that has
+  restarted and is still held (`SlotOneSecond`); and a node's rekey msg1
+  and dial msg1 read together, in either order, at both settings: the second
+  is put off and the pair ends on the first's session (the rekey machine's
+  `RedialBesideRekey`, and `RekeyBesideRedial`).
 - `parity.rs`: the shared schedules (`../../parity.rs`) run in the
   world, each step translated one for one into the world's events, and
   each end's mark read from the party after every step: on the model of

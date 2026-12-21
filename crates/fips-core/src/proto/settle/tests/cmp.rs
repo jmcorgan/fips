@@ -521,6 +521,134 @@ fn histories() -> Vec<History> {
             LARGE,
             with(u(), &[wait(999), replacement(11)])
         ),
+        // model/tests/classify.rs, the unheard floor's put-off msg1
+        (
+            "unheard floor, put off, a copy, then judged again",
+            SMALL,
+            LARGE,
+            with(
+                u(),
+                &[
+                    wait(100),
+                    replacement(11),
+                    wait(1_000),
+                    replacement(11),
+                    wait(1_499),
+                    replacement(11),
+                    wait(1),
+                    replacement(11),
+                ],
+            ),
+        ),
+        (
+            "unheard floor, put off, then a copy once the peering is heard",
+            SMALL,
+            LARGE,
+            with(
+                u(),
+                &[
+                    wait(100),
+                    replacement(11),
+                    frame(10, at(9)),
+                    wait(3_000),
+                    replacement(11),
+                ],
+            ),
+        ),
+        (
+            "unheard floor, two put off, the second's wait kept past a replacement by the first",
+            SMALL,
+            LARGE,
+            with(
+                u(),
+                &[
+                    wait(100),
+                    replacement(11),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                    wait(2_500),
+                    replacement(11),
+                    wait(500),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                    wait(600),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                ],
+            ),
+        ),
+        (
+            "unheard floor, put off late, a copy under the next peering until its own wait ends",
+            SMALL,
+            LARGE,
+            with(
+                u(),
+                &[
+                    wait(900),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                    wait(100),
+                    replacement(11),
+                    wait(1_100),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                    wait(1_300),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                ],
+            ),
+        ),
+        (
+            "unheard floor, put off, then a copy under the next peering once its dial has ended",
+            SMALL,
+            LARGE,
+            with(
+                u(),
+                &[
+                    wait(100),
+                    replacement(11),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                    wait(2_500),
+                    replacement(11),
+                    wait(27_500),
+                    msg1(12, 120, E1, 12, at(7), CL),
+                ],
+            ),
+        ),
+        // model/tests/redial.rs, a second redial or restart beside a young
+        // one
+        (
+            "a second redial beside a young one, held to its own wait",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(11, 110, E1, 2, at(8), CL),
+                    wait(999),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(2_499),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(1),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    frame(12, at(7)),
+                ],
+            ),
+        ),
+        (
+            "a second restart beside a young one, held to its own wait",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(20_000),
+                    msg1(11, 110, E2, 2, at(8), CL),
+                    wait(999),
+                    msg1(12, 120, E2, 3, at(7), CL),
+                    wait(2_499),
+                    msg1(12, 120, E2, 3, at(7), CL),
+                    wait(1),
+                    msg1(12, 120, E2, 3, at(7), CL),
+                    frame(12, at(7)),
+                ],
+            ),
+        ),
         (
             "unheard floor, at it",
             SMALL,
@@ -951,6 +1079,176 @@ fn histories() -> Vec<History> {
                 ],
             ),
         ),
+        // model/tests/redial.rs, a redial beside an answered rekey, and a
+        // rekey or a replacement beside an answered redial
+        (
+            "a redial beside an answered rekey, put off and then answered",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(100),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(1_000),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(2_000),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    frame(12, at(7)),
+                ],
+            ),
+        ),
+        (
+            "a redial beside an answered rekey, a copy once the rekey is adopted",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(100),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    frame(11, at(9)),
+                    wait(15_000),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                ],
+            ),
+        ),
+        (
+            "a rekey beside an answered redial, put off and then answered",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(100),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(1_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(2_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    frame(11, at(9)),
+                ],
+            ),
+        ),
+        (
+            "a replacement beside an answered redial on a young link",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(17_000),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(100),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(1_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(2_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                ],
+            ),
+        ),
+        // The same put-off msg1s at a resend their rival is old by and their
+        // own wait is not over at, and then past it.
+        (
+            "a redial beside an answered rekey, held past the rekey's answer to its own wait",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(1_000),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(1_600),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(900),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                ],
+            ),
+        ),
+        (
+            "a rekey beside an answered redial, held past the redial's answer to its own wait",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(1_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(1_600),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(900),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                ],
+            ),
+        ),
+        (
+            "a replacement beside an answered redial, held past the redial's answer to its own wait",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(17_000),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(1_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(1_600),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(900),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                ],
+            ),
+        ),
+        // A msg1 put off and the peering that replaces the one it met.
+        (
+            "a rekey beside an answered redial, a copy once the redial is installed",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(AGED),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(100),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    frame(12, at(7)),
+                    wait(1_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(14_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                ],
+            ),
+        ),
+        (
+            "a replacement beside an answered redial, a copy once the redial is installed",
+            SMALL,
+            LARGE,
+            with(
+                r(),
+                &[
+                    wait(17_000),
+                    msg1(12, 120, E1, 3, at(7), CL),
+                    wait(100),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    frame(12, at(7)),
+                    wait(1_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                    wait(14_000),
+                    msg1(11, 110, E1, 1, at(9), CL),
+                ],
+            ),
+        ),
         // Beyond the model's tests: a move's new address, and a msg1 from
         // the address a frame roamed to.
         (
@@ -1215,20 +1513,25 @@ fn a_held_peers_reachability_reads_the_bundles_active_path_not_the_cores_record(
 fn named() -> Vec<(History, usize, Named)> {
     // Each restart is held as a leg beside the unheard peering, replacing
     // the leg before it, and its ephemeral joins the redial memory, which
-    // the ninth finds full.
-    let mut restarts = alloc::vec![msg1(10, 100, E1, 1, at(9), CL)];
-    for n in 1..=9u32 {
-        restarts.push(wait(1_000));
+    // the ninth finds full. The eight after the first are put off beside its
+    // leg, and then resent a second apart, each past its own wait.
+    let restart = |n: u32| {
         let port = u16::try_from(20 + n).expect("a small port");
-        restarts.push(msg1(
-            10 + n,
-            (10 + n) * 10,
-            Epoch(1 + n),
-            1 + n,
-            at(port),
-            CL,
-        ));
+        msg1(10 + n, (10 + n) * 10, Epoch(1 + n), 1 + n, at(port), CL)
+    };
+    let mut restarts = alloc::vec![
+        msg1(10, 100, E1, 1, at(9), CL),
+        wait(1_000),
+        restart(1),
+        wait(100),
+    ];
+    restarts.extend((2..=9).map(restart));
+    restarts.push(wait(1_500));
+    for n in 2..=9u32 {
+        restarts.push(wait(1_000));
+        restarts.push(restart(n));
     }
+    let full = restarts.len() - 1;
     // Each a fresh dial on the link, which replaces the unheard peering;
     // from another address it would be a redial, which replaces nothing
     // until a frame proves it.
@@ -1261,7 +1564,7 @@ fn named() -> Vec<(History, usize, Named)> {
         ),
         (
             ("the replay memory full", SMALL, LARGE, restarts),
-            18,
+            full,
             Named::Replay
         ),
         (("silent sessions", SMALL, LARGE, silent), 8, Named::Silent),

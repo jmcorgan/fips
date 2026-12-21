@@ -34,7 +34,8 @@ pub struct Stp;
 pub enum TreeDecision {
     /// `evaluate_parent` picked a (different) parent: switch to it. Shell:
     /// `set_parent(new_parent, new_seq, ts)` -> flap_dampened; `recompute_coords`;
-    /// sign; `invalidate_via_node`; reset_backoff;
+    /// sign; `invalidate_via_node`, with `invalidate_other_roots` on an announce
+    /// that moves this node to a larger root; reset_backoff;
     /// metrics(parent_switches[, flap_dampened]); send_all;
     /// bloom.mark_all_updates_needed.
     Switch { new_parent: NodeAddr, new_seq: u64 },

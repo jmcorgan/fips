@@ -48,6 +48,19 @@ pub const DEPLOYED_SESSION_FLOOR: Duration = Duration::from_secs(30);
 /// longer has.
 pub const MAX_AFTER: u64 = u32::MAX as u64;
 
+/// How long a msg1 put off beside a rival answer waits from its own first
+/// refusal before a resend of it is judged, whatever the rival's age, and how
+/// young a rival answer must be to put one off (2.5 s). It is the settlement
+/// core's `Params::putoff`, which says why: the value lies between a dialer's
+/// first and second resends.
+pub(crate) const PUTOFF: Duration = Duration::from_millis(2_500);
+
+/// The most msg1s one machine keeps put off (8, the bound on the replay
+/// memory of unheard promotions). Past it a msg1 is refused without being
+/// recorded, so captures that fill the list cannot use up a genuine msg1. No
+/// measured basis.
+pub(crate) const PUTOFFS: usize = 8;
+
 /// The settings a profile's machines run with.
 ///
 /// The shell builds one from its configuration, or starts from

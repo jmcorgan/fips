@@ -59,7 +59,12 @@ oracles.
     were tried in.
 - `fmp.rs`: the two-message tables: trigger, the `trigger` hook held by
   each condition of a scheduled start, attempt and ladder, every
-  IK msg1 and msg2 cell, the cap on refused replies from off the link,
+  IK msg1 and msg2 cell, every cell of a msg1 the restart gates judge
+  again, a msg1 put off beside a rival answer (a redial beside a rekey, a
+  rekey or a replacement beside a redial, with this node's own rekey in
+  flight, complete and cut over, or with none, the wait, the bound and the
+  place an answered one gives up, the lapse, and what makes it a copy), the
+  cap on refused replies from off the link,
   the answer's route with arrival replies on and
   off (a msg1 accepted off an unreachable link is answered on the link,
   one on the link on its arrival path, and a resend follows the first

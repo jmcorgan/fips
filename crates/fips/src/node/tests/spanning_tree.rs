@@ -2162,6 +2162,197 @@ async fn a_loop_drop_to_self_root_marks_every_remaining_peer_for_a_filter_update
     cleanup_nodes(&mut nodes).await;
 }
 
+/// `nodes[i]`'s signed announce at sequence `seq`, with `above` the path over
+/// it, as a message body without its type byte.
+fn signed_announce(nodes: &[TestNode], i: usize, seq: u64, above: &[NodeAddr]) -> Vec<u8> {
+    let sender = *nodes[i].node.node_addr();
+    let mut decl = ParentDeclaration::new(sender, above[0], seq, 1000 + seq);
+    sign_declaration(&mut decl, nodes[i].node.identity()).unwrap();
+    let path = std::iter::once(sender).chain(above.iter().copied());
+    let coords = TreeCoordinate::from_addrs(path.collect()).unwrap();
+    TreeAnnounce::new(decl, coords).encode().unwrap()[1..].to_vec()
+}
+
+/// Deliver [`signed_announce`] of `nodes[from]` to `nodes[to]`'s handler.
+async fn announce_to(nodes: &mut [TestNode], to: usize, from: usize, seq: u64, above: &[NodeAddr]) {
+    let body = signed_announce(nodes, from, seq, above);
+    let sender = *nodes[from].node.node_addr();
+    nodes[to].node.handle_tree_announce(&sender, &body).await;
+}
+
+/// Cache at `nodes[at]` a destination under `root` by a path that avoids the
+/// node, and have the filter from its peer `via` name it. Returns the
+/// destination.
+fn cache_via(nodes: &mut [TestNode], at: usize, via: usize, root: NodeAddr) -> NodeAddr {
+    let dest = make_node_addr(77);
+    let via = *nodes[via].node.node_addr();
+    let coords = TreeCoordinate::from_addrs(vec![dest, make_node_addr(9), root]).unwrap();
+    let node = &mut nodes[at].node;
+    let _ = node
+        .coord_cache_mut()
+        .insert(dest, coords, Node::route_now());
+    let mut filter = crate::proto::bloom::BloomFilter::new();
+    filter.insert(&dest);
+    node.get_peer_mut(&via)
+        .unwrap()
+        .update_filter(filter, 1000, 50_000);
+    dest
+}
+
+/// V's parent P moves to the smallest root and then announces a path to it
+/// that runs through V. V must drop P and go back to Q, which offers a path
+/// to a larger root, rather than stand as its own root for as long as P's
+/// path names the smaller one.
+#[tokio::test]
+async fn a_parent_looping_on_a_smaller_root_sends_the_node_to_its_peer_on_a_larger_one() {
+    let mut nodes = run_tree_test(3, &[(0, 1), (0, 2)], false).await;
+    let (v, p, q) = (0, 1, 2);
+    let addr: Vec<NodeAddr> = nodes.iter().map(|n| *n.node.node_addr()).collect();
+    let mut one = [0u8; 16];
+    one[15] = 1;
+    let (small, large) = (make_node_addr(0), NodeAddr::from_bytes(one));
+
+    announce_to(&mut nodes, v, q, 1000, &[large]).await;
+    announce_to(&mut nodes, v, p, 1000, &[small]).await;
+    assert_eq!(
+        *nodes[v].node.tree_state().my_declaration().parent_id(),
+        addr[p],
+        "precondition: V moved to P on the smaller root"
+    );
+    announce_to(&mut nodes, v, p, 1001, &[addr[v], make_node_addr(9), small]).await;
+
+    for round in 0..3 {
+        let state = nodes[v].node.tree_state();
+        assert!(
+            !state.is_root(),
+            "defect: round {round}: V is its own root beside Q, which offers a root"
+        );
+        assert_eq!(*state.my_declaration().parent_id(), addr[q]);
+        assert_eq!(*state.root(), large);
+        nodes[v].node.last_parent_reeval = None;
+        nodes[v].node.check_tree_state().await;
+    }
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// V moves from a smaller root to a larger one while a peer still names the
+/// smaller one by a path through V, its filter naming a destination V has
+/// cached there. V must not route the destination to that peer, whose only
+/// path to the old root is V's, but find no next hop, so that a lookup starts.
+/// The peer is the parent P, left because its path came to run through V, or Z
+/// below V when P itself moved to a larger root.
+#[tokio::test]
+async fn a_move_to_a_larger_root_drops_the_coordinates_under_the_one_it_leaves() {
+    for looping in [true, false] {
+        let mut nodes = run_tree_test(4, &[(0, 1), (0, 2), (0, 3)], false).await;
+        let (v, p, q, z) = (0, 1, 2, 3);
+        let addr: Vec<NodeAddr> = nodes.iter().map(|n| *n.node.node_addr()).collect();
+        let low = |n: u8| NodeAddr::from_bytes(std::array::from_fn(|i| (i == 15) as u8 * n));
+        let (small, large, larger) = (low(0), low(1), low(2));
+
+        announce_to(&mut nodes, v, q, 1000, &[large]).await;
+        announce_to(&mut nodes, v, p, 1000, &[small]).await;
+        announce_to(&mut nodes, v, z, 1000, &[addr[v], addr[p], small]).await;
+        let via = if looping { p } else { z };
+        let dest = cache_via(&mut nodes, v, via, small);
+        assert_eq!(
+            *nodes[v].node.tree_state().root(),
+            small,
+            "precondition: V is on the smaller root"
+        );
+
+        let above = if looping {
+            vec![addr[v], make_node_addr(9), small]
+        } else {
+            vec![larger]
+        };
+        announce_to(&mut nodes, v, p, 1001, &above).await;
+        assert_eq!(
+            *nodes[v].node.tree_state().my_declaration().parent_id(),
+            addr[q],
+            "precondition: looping {looping}: V moved to Q on the larger root"
+        );
+
+        let hop = nodes[v].node.find_next_hop(&dest).map(|x| *x.node_addr());
+        assert!(
+            hop.is_none(),
+            "defect: looping {looping}: V routes by the root it left, to the peer naming it through V"
+        );
+        cleanup_nodes(&mut nodes).await;
+    }
+}
+
+/// V moves to a smaller root that P offers. Its old parent Q may still be on
+/// the old root and reach what is there, so V keeps the coordinates cached
+/// under it and goes on routing to Q until lookups replace them.
+#[tokio::test]
+async fn a_move_to_a_smaller_root_keeps_the_route_through_the_old_parent() {
+    let mut nodes = run_tree_test(3, &[(0, 1), (0, 2)], false).await;
+    let (v, p, q) = (0, 1, 2);
+    let addr: Vec<NodeAddr> = nodes.iter().map(|n| *n.node.node_addr()).collect();
+    let low = |n: u8| NodeAddr::from_bytes(std::array::from_fn(|i| (i == 15) as u8 * n));
+    let (small, large) = (low(0), low(1));
+
+    announce_to(&mut nodes, v, q, 1000, &[large]).await;
+    let dest = cache_via(&mut nodes, v, q, large);
+    assert_eq!(*nodes[v].node.tree_state().root(), large);
+    announce_to(&mut nodes, v, p, 1000, &[small]).await;
+    assert_eq!(
+        *nodes[v].node.tree_state().root(),
+        small,
+        "precondition: V moved to P on the smaller root"
+    );
+
+    let hop = nodes[v].node.find_next_hop(&dest).map(|x| *x.node_addr());
+    assert_eq!(
+        hop,
+        Some(addr[q]),
+        "V dropped a route its old parent still offers"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A hub loses the root while one of its leaves is out of reach and so still
+/// names that root through the hub. The hub must take the root another leaf
+/// offers now, not when the silent leaf's link is declared dead.
+#[tokio::test]
+async fn a_hub_that_loses_the_root_joins_the_next_one_while_a_silent_child_still_names_the_lost_one()
+ {
+    let mut config = crate::config::Config::new();
+    // The test's steps run tens of milliseconds apart.
+    config.node.tree.announce_min_interval_ms = 0;
+    let mut nodes = Vec::new();
+    for _ in 0..4 {
+        nodes.push(make_test_node_with_config(config.clone(), 1280).await);
+    }
+    nodes.sort_by_key(|n| *n.node.node_addr());
+    let (r, next, hub, child) = (0, 1, 2, 3);
+    let mut nodes = converge_nodes(nodes, &[(hub, r), (hub, next), (hub, child)]).await;
+    assert!(tree_reaches(&nodes, r), "precondition: converged on R");
+    let addr: Vec<NodeAddr> = nodes.iter().map(|n| *n.node.node_addr()).collect();
+
+    let _silent = silence_link(&nodes[hub], &nodes[child]);
+    nodes[hub].node.remove_active_peer(&addr[r]);
+    nodes[hub].node.check_tree_state().await;
+    settle_mesh(&mut nodes).await;
+
+    let state = nodes[hub].node.tree_state();
+    assert_eq!(
+        state.peer_coords(&addr[child]).map(|c| *c.root_id()),
+        Some(addr[r]),
+        "precondition: the hub still holds the child's path to the lost root"
+    );
+    assert!(
+        nodes[next].node.tree_state().is_root(),
+        "precondition: the next-smallest node made itself root"
+    );
+    assert!(
+        *state.root() == addr[next],
+        "defect: the hub did not join the next root"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
 // ===== The drain's own guards =====
 
 /// A drain that steps the test clock waits for no packet held back on tokio
