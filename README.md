@@ -3,7 +3,7 @@
 ![banner](https://github.com/jmcorgan/fips/raw/v0.6.0/docs/logos/fips_banner.png)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jmcorgan/fips/blob/v0.6.0/LICENSE)
 [![Rust](https://img.shields.io/badge/rust-orange.svg)](https://www.rust-lang.org/)
-[![Status](https://img.shields.io/badge/status-v0.6.0-green.svg)](#status--roadmap)
+[![Status](https://img.shields.io/badge/status-v0.7.0--dev-green.svg)](#status--roadmap)
 
 A self-organizing encrypted mesh network built on Nostr identities,
 capable of operating over arbitrary transports without central
@@ -380,34 +380,20 @@ testing/            Docker-based integration test harnesses + chaos
 
 ## Status & roadmap
 
-FIPS is at **v0.6.0** on the `master` branch, the first feature release
-since v0.5.0. Its theme is that a connection between two nodes now
-outlives the network underneath it. A link to a peer can hold several
-paths at once, over different transports and interfaces, and move
-between them inside one encrypted session; transports follow named
-interfaces as they appear and disappear; and the node notices when its
-network changes and moves its traffic to the new route. The release also
-adds packages for pfSense and for Fedora and RHEL, Bluetooth on macOS,
-Nostr discovery and NAT traversal that are safer by default, and
-`fips-core`, the protocol core as a `no_std` crate other projects can
-build on, published on crates.io beside `fips-mesh`. It carries every
-security and bug fix from the v0.5.x maintenance line. Operators moving
-a node from v0.5.x should read
-[docs/how-to/upgrade-a-node-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/upgrade-a-node-to-v0.6.md),
-and code that uses the library should read
-[docs/how-to/migrate-an-embedder-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/migrate-an-embedder-to-v0.6.md).
-A v0.5.x node ignores the new path messages, so a mesh can mix the two
-releases and nodes can be upgraded one at a time.
-
-[v0.5.0](https://github.com/jmcorgan/fips/releases/tag/v0.5.0) was the
-previous feature release. It added FreeBSD as a packaged platform, OpenWrt
-setup helpers for an 802.11s mesh backhaul and an open client SSID, an
-Android embedding interface, a native datagram API addressed by public
-key, and published node health with a bounded shutdown drain. The core
-protocol works end-to-end over UDP, TCP, Ethernet, Tor, Nym, and Bluetooth
-on a global, public test mesh of thousands of nodes. New wire-format work
-continues to be staged on the `next` branch for the subsequent release
-line.
+FIPS is at **v0.7.0-dev** on the `master` branch.
+[v0.6.0](https://github.com/jmcorgan/fips/releases/tag/v0.6.0) has
+shipped; this development line builds toward v0.7.0. The core protocol
+works end-to-end over UDP, TCP, Ethernet, Tor, Nym, and Bluetooth on a
+global, public test mesh of thousands of nodes. v0.6.0 added links that
+hold several paths to a peer and move between them inside one encrypted
+session, transports that follow named interfaces as they appear and
+disappear, detection of network changes, packages for pfSense and for
+Fedora and RHEL, Bluetooth on macOS, and `fips-core`, the protocol core
+as a `no_std` crate, published on crates.io beside `fips-mesh`. Operators
+moving a node from v0.5.x should read
+[docs/how-to/upgrade-a-node-to-v0.6.md](https://github.com/jmcorgan/fips/blob/v0.6.0/docs/how-to/upgrade-a-node-to-v0.6.md).
+New wire-format work continues to be staged on the `next` branch for the
+subsequent release line.
 
 ### What works today
 
