@@ -1210,6 +1210,170 @@ fn windows_installer_refuses_a_legacy_identity_key_with_none_in_the_config_dir()
     }
 }
 
+/// Guards how install-service.ps1 handles a service that is running.
+///
+/// Windows does not let a running `fips.exe` be replaced, and a stop request
+/// returns before the service has exited, which can take seconds or, for a
+/// v0.5.x service with a TUN, never happen. So the installer must stop the
+/// service, wait a bounded time for its process, end it if it is still there
+/// and refuse if even that fails, all before its first change to the disk; it
+/// must start the service again once it is registered; and a failure in
+/// between must start it again too, so a refused upgrade does not leave a
+/// running node down.
+#[test]
+fn windows_installer_stops_a_running_service_before_its_first_change_and_starts_it_again_even_when_it_fails()
+ {
+    let lines = ps_lines(&repo_file("packaging/windows/install-service.ps1"));
+    let first = |what: &str, pred: &dyn Fn(&str) -> bool| -> usize {
+        lines
+            .iter()
+            .position(|l| pred(l))
+            .unwrap_or_else(|| panic!("install-service.ps1: no line {what}"))
+    };
+
+    let running = first("testing whether the service is running", &|l| {
+        l == r#"if ($service -and $service.Status -ne "Stopped") {"#
+    });
+    let handle = first("opening the process's handle", &|l| {
+        l.contains("$process.Handle")
+    });
+    let armed = first("setting $restart to $true", &|l| l == "$restart = $true");
+    let stop = first("stopping the service", &|l| l.contains("$service.Stop()"));
+    let wait = first("waiting for the process", &|l| {
+        l.contains("$process.WaitForExit($StopTimeout * 1000)")
+    });
+    let end = first("ending the process", &|l| {
+        l.starts_with("Stop-Process -InputObject $process -Force")
+    });
+    let ended = first("waiting for the ended process", &|l| {
+        l == "if (-not $process.WaitForExit(10000)) {"
+    });
+    let settled = first("waiting for the Stopped state", &|l| {
+        l.contains(r#"$service.WaitForStatus("Stopped""#)
+    });
+    // Everything the script does to the disk, the environment or the service
+    // registration; the first of them bounds the stop.
+    let changes = [
+        "New-Item ",
+        "CreateDirectory(",
+        "& $icacls ",
+        "Set-Acl ",
+        "Copy-Item ",
+        "SetEnvironmentVariable(",
+        "--install-service",
+    ];
+    let change = first("changing anything", &|l| {
+        changes.iter().any(|c| l.contains(c))
+    });
+    let register = first("registering the service", &|l| {
+        l.contains("--install-service")
+    });
+    // The trap tests the same variable, so look only after the registration.
+    let again = lines
+        .iter()
+        .enumerate()
+        .skip(register)
+        .find(|(_, l)| *l == "if ($restart) {")
+        .map(|(i, _)| i)
+        .unwrap_or_else(|| {
+            panic!("install-service.ps1: nothing starts the service again after registering it")
+        });
+    let order = [
+        ("the test for a running service", running),
+        ("the process's handle", handle),
+        ("the restart being due", armed),
+        ("the stop", stop),
+        ("the wait for the process", wait),
+        ("the end of a process that outlasts the wait", end),
+        ("the wait for the ended process", ended),
+        ("the wait for the Stopped state", settled),
+        ("the first change", change),
+        ("the service registration", register),
+        ("the start at the end", again),
+    ];
+    for pair in order.windows(2) {
+        let [(a, ia), (b, ib)] = pair else {
+            unreachable!("windows(2) yields pairs")
+        };
+        assert!(
+            ia < ib,
+            "install-service.ps1: {a} (code line {ia}) must come before {b} (code line {ib})"
+        );
+    }
+    assert!(
+        settled < block_end(&lines, running),
+        "install-service.ps1: the stop runs outside the test for a running service"
+    );
+    assert!(
+        lines.contains(&"$StopTimeout = 30".to_string()),
+        "install-service.ps1: the documented wait for a running service is 30 seconds"
+    );
+    let refusal = &lines[ended + 1..block_end(&lines, ended)];
+    assert!(
+        refusal.iter().any(|l| l.starts_with("Write-Error ")) && refusal.contains(&"exit 1".into()),
+        "install-service.ps1: a process that cannot be ended does not stop the install: \
+         {refusal:?}"
+    );
+
+    let starts = |from: usize, to: usize| {
+        lines[from..to]
+            .iter()
+            .any(|l| l.contains(r#"Start-Service -Name "fips""#))
+    };
+    assert!(
+        starts(again, block_end(&lines, again)),
+        "install-service.ps1: the restart at the end does not start the service"
+    );
+    let trap = first("opening a trap", &|l| l == "trap {");
+    let trap_end = block_end(&lines, trap);
+    assert!(
+        lines[trap + 1] == "if ($restart) {"
+            && starts(trap, trap_end)
+            && lines[trap_end - 1] == "break",
+        "install-service.ps1: a failure must start a service that was running again and \
+         still fail the install: {:?}",
+        &lines[trap..=trap_end]
+    );
+}
+
+/// Guards that the Windows installer checks type the documented upgrade
+/// commands: each step file under `testing/windows/` holds the lines of the
+/// one PowerShell block of the text it is checked against, so changing the
+/// documented commands without the checks, or the reverse, fails here.
+#[test]
+fn windows_installer_checks_run_the_documented_upgrade_commands() {
+    let block = |doc: &str, start: &str| -> Vec<String> {
+        let text = repo_file(doc);
+        let from = text
+            .find(start)
+            .unwrap_or_else(|| panic!("{doc}: no {start:?}"));
+        text[from..]
+            .lines()
+            .skip_while(|l| *l != "```powershell")
+            .skip(1)
+            .take_while(|l| *l != "```")
+            .map(str::to_string)
+            .collect()
+    };
+    for (steps, doc, start) in [
+        (
+            "testing/windows/upgrade-steps.txt",
+            "docs/reference/packages.md",
+            "### Upgrading on Windows",
+        ),
+        (
+            "testing/windows/upgrade-steps-v0.6.0.txt",
+            "docs/releases/release-notes-v0.6.0.md",
+            "**Windows.** Move any files",
+        ),
+    ] {
+        let documented = block(doc, start);
+        assert!(!documented.is_empty(), "{doc}: no commands after {start:?}");
+        let run: Vec<String> = repo_file(steps).lines().map(str::to_string).collect();
+        assert_eq!(run, documented, "{steps} does not hold {doc}'s commands");
+    }
+}
+
 const COMMON_CONFIG: &str = "packaging/common/fips.yaml";
 const OPENWRT_CONFIG: &str = "packaging/openwrt-ipk/files/etc/fips/fips.yaml";
 

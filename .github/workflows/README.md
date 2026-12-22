@@ -50,6 +50,12 @@ call are in `../scripts/`.
   Release Signing workflow to run again
   (`packaging/signing/request-signing.sh`, which does nothing for a tag that
   is not signed).
+- `windows-installer-checks.yml` (Windows installer checks): installs and
+  upgrades the Windows zip on fresh runners, in Windows PowerShell 5.1 and
+  PowerShell 7. Started by hand only, with the new version (a release's tag, a
+  Windows Package run's ID, or a build of the ref) and the release to upgrade
+  from as inputs. It gates and publishes nothing.
+  `testing/windows/README.md` gives the commands and when to run it.
 - `rpm-images.yml` (RPM images): builds the RPM install suite's prebuilt
   runtime images and the packaging tools image from their recipes, runs the
   whole suite on the candidates, compares the RPM built in the tools

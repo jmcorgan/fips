@@ -15,7 +15,11 @@ beside `fips.exe`.
 - `build-zip.ps1`: builds (unless `-NoBuild`) and stages the zip. The
   text of the shipped `README.txt`, the user's install, upgrade and
   configuration notes, is a here-string in this script; edit it there.
-- `install-service.ps1`: run elevated from the unpacked zip. Creates
+- `install-service.ps1`: run elevated from the unpacked zip, to install or to
+  upgrade. Before its first change it stops a running service, waits up to 30 s
+  for its process and ends it if it is still there; it starts the service again
+  at the end, and also when a refusal or an error stops the installer in
+  between. A stopped service stays stopped. It then creates
   `C:\ProgramData\fips` with an ACL limited to SYSTEM and Administrators, or
   restricts an existing one, before writing anything into it, and refuses a
   link, a directory owned by another account, or a link or folder inside it; the
@@ -42,9 +46,16 @@ beside `fips.exe`.
   the order of its steps (the directory is restricted before any path
   inside it is used, and the refusals come before `--install-service`),
   the ACL's two well-known SIDs and owner, the `icacls` calls, the peer
-  ACL files and the legacy-file refusals, and that no refusal offers
-  `takeown` as the recovery. Read those tests before restructuring the
-  script.
+  ACL files and the legacy-file refusals, that no refusal offers
+  `takeown` as the recovery, and that a running service is stopped before
+  the first change and started again on success and on failure. Read those
+  tests before restructuring the script.
+- No CI job runs the installer over a running service. After changing
+  `install-service.ps1`, run the checks in `testing/windows/` on GitHub's
+  Windows runners by hand (`.github/workflows/windows-installer-checks.yml`).
+- The upgrade command is written in `docs/reference/packages.md` and in the
+  zip's `README.txt`; `testing/windows/upgrade-steps.txt` holds the first,
+  and a test in `packaging.rs` compares the two.
 - Use well-known SIDs, not account names, which are translated on
   non-English Windows.
 - A new file in the zip needs a line in `build-zip.ps1` and in the

@@ -379,10 +379,11 @@ those peer lists. If its only config was there, it may not start at all:
 with no config file it has no transport, and the start fails with
 `no operational transports`. It logs a warning at start naming each file
 left there. Move the files the node needs into `C:\ProgramData\fips`
-before you upgrade, then upgrade with the commands in
-[Upgrading on Windows](../reference/packages.md#upgrading-on-windows),
-which run `install-service.ps1` and also handle a v0.5.4 service that
-does not exit when it is stopped.
+before you upgrade, then upgrade as
+[Upgrading on Windows](../reference/packages.md#upgrading-on-windows)
+says. A v0.5.x service with a working TUN may not exit when it is
+stopped; the installer ends it after 30 seconds, except the one in the
+v0.6.0 zip, for which that section names the commands to use.
 
 ## OpenWrt routers
 

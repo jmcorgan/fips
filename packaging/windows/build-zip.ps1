@@ -83,12 +83,11 @@ Windows Service:
   # Install (requires Administrator)
   powershell -ExecutionPolicy Bypass -File install-service.ps1
 
-  # Upgrade: stop the service first, or the installer fails
-  # copying fips.exe after it has already changed the config
-  # directory. Then rerun the installer and start the service.
-  sc.exe stop fips
+  # Upgrade: run the new zip's installer. It stops a running
+  # service, ends it if it has not exited after 30 seconds, and
+  # starts it again at the end, or before it stops with an error.
+  # Close fipstop, and any fips.exe you started by hand, first.
   powershell -ExecutionPolicy Bypass -File install-service.ps1
-  sc.exe start fips
 
   # Manage
   sc.exe start fips

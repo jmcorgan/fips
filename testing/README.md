@@ -246,6 +246,17 @@ together, sharing a target volume, and checks that each package holds
 its own tree's code and revision. Run by hand when changing the package
 build; not part of `ci-local.sh` or GitHub CI.
 
+### [windows/](windows/) -- Windows Installer Checks
+
+Installs, upgrades and removes the Windows zip on throwaway GitHub-hosted
+Windows runners, in Windows PowerShell 5.1 and PowerShell 7: the installer
+over a running service, the refusals, the directory permissions, and the
+documented commands. Started by hand
+(`.github/workflows/windows-installer-checks.yml`), against a published
+release, a Windows Package run or a build of a branch; not part of
+`ci-local.sh` or of any run a push starts. [windows/README.md](windows/README.md)
+gives the commands.
+
 ## Shared helpers (`lib/`)
 
 The suites source shell helpers from [`lib/`](lib/). Among them,

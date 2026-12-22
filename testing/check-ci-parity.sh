@@ -49,6 +49,10 @@
 #                    requests, inside a FreeBSD VM that builds the pfSense
 #                    packages. The local host has no FreeBSD VM and builds no
 #                    pfSense package, and the step comparison covers ci.yml.
+#   testing/windows/ — run by windows-installer-checks.yml, by hand only:
+#                    each case installs the Windows service on a fresh Windows
+#                    host, which only a GitHub-hosted runner gives. No push,
+#                    pull request or tag starts it.
 #
 # Deliberately local-only, and outside this comparison altogether:
 #   cross-check    — with --cross-check, ci-local.sh's build stage compiles

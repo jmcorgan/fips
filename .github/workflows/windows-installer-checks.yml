@@ -1,0 +1,200 @@
+name: Windows installer checks
+
+# Host checks of the Windows service installer and its upgrade path on
+# disposable runners (testing/windows/). Each case installs a new version, most
+# of them over an old release, in Windows PowerShell 5.1 and in PowerShell 7.
+# Each job starts from a fresh runner, so the clean-host checks really are.
+#
+# Started by hand only: before a release, against the release candidate's
+# published zip, and after a change to the installer, against a zip that is not
+# released yet. It gates nothing and publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      new_source:
+        description: "Where the new version's zip comes from"
+        type: choice
+        options:
+          - release
+          - run
+          - build
+        default: release
+      new:
+        description: "release: its tag. run: the ID of a Windows Package run. build: leave empty; the ref above is built"
+        type: string
+        default: ""
+      old_tag:
+        description: "Tag of the release to upgrade from, such as v0.6.0"
+        type: string
+        required: true
+      expect_version:
+        description: "Leave empty. A wrong version here must fail the run, which shows the checks can fail"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  resolve:
+    name: Fetch and verify the zips
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      expect_version: ${{ steps.resolve.outputs.expect_version }}
+      old_version: ${{ steps.resolve.outputs.old_version }}
+      installer_stops: ${{ steps.resolve.outputs.installer_stops }}
+      old_stop_hangs: ${{ steps.resolve.outputs.old_stop_hangs }}
+      cases: ${{ steps.resolve.outputs.cases }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Fetch, verify and choose the cases
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_SOURCE: ${{ inputs.new_source }}
+          NEW: ${{ inputs.new }}
+          OLD_TAG: ${{ inputs.old_tag }}
+          EXPECT_VERSION: ${{ inputs.expect_version }}
+          ZIPS_DIR: ${{ runner.temp }}/zips
+        run: bash testing/windows/resolve.sh
+
+      - name: Upload the zips
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zips
+          path: ${{ runner.temp }}/zips
+          if-no-files-found: error
+          retention-days: 30
+
+  # The zip as package-windows.yml builds it, less its release checks.
+  build:
+    name: Build the new zip
+    needs: resolve
+    if: inputs.new_source == 'build'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
+        with:
+          cache: false
+          rustflags: ''
+
+      - name: Build release binaries
+        run: cargo build --release
+
+      - name: Build the zip
+        shell: pwsh
+        run: |
+          powershell -File packaging/windows/build-zip.ps1 -NoBuild
+          exit $LASTEXITCODE
+
+      - name: Upload the zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: built-zip
+          path: deploy/fips-*-windows-x86_64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  checks:
+    name: ${{ matrix.case.mode }} ${{ matrix.case.variant }} (${{ matrix.shell }})
+    needs: [resolve, build]
+    # The build is skipped unless it was asked for.
+    if: >-
+      !cancelled()
+      && needs.resolve.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+        case: ${{ fromJSON(needs.resolve.outputs.cases) }}
+    env:
+      MODE: ${{ matrix.case.mode }}
+      VARIANT: ${{ matrix.case.variant }}
+      NEW_VERSION: ${{ needs.resolve.outputs.expect_version }}
+      OLD_VERSION: ${{ needs.resolve.outputs.old_version }}
+      INSTALLER_STOPS: ${{ needs.resolve.outputs.installer_stops }}
+      OLD_STOP_HANGS: ${{ needs.resolve.outputs.old_stop_hangs }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Download the zips
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: zips
+          path: ${{ runner.temp }}/zips
+
+      - name: Download the built zip
+        if: inputs.new_source == 'build'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: built-zip
+          path: ${{ runner.temp }}/zips/new
+
+      - name: Unpack the zips
+        shell: pwsh
+        run: |
+          foreach ($which in 'new', 'old') {
+            $zips = @(Get-ChildItem -Path "$env:RUNNER_TEMP\zips\$which" -Filter 'fips-*-windows-x86_64.zip')
+            if ($zips.Count -ne 1) { throw "expected one $which zip, found $($zips.Count)" }
+            Write-Host "$which`: $($zips[0].Name) sha256 $((Get-FileHash $zips[0].FullName -Algorithm SHA256).Hash.ToLower())"
+            Expand-Archive -LiteralPath $zips[0].FullName -DestinationPath "$env:RUNNER_TEMP\$which"
+          }
+
+      # The driver the TUN needs, from its own project's release and checked
+      # against the hash that project publishes, as the zip does not ship it.
+      - name: Fetch and verify wintun.dll
+        if: matrix.case.mode == 'docs' || contains(fromJSON('["literal", "steps", "running"]'), matrix.case.variant)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\wintun-0.14.1.zip"
+          Invoke-WebRequest -Uri 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $zip
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($got -ne '07C256185D6EE3652E09FA55C0B673E2624B565E02C4B9091C79CA7D2F24EF51') { throw "wintun-0.14.1.zip is $got" }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP"
+
+      # The step's shell is the PowerShell the installer runs under; the
+      # script starts the installer with the same executable, except where a
+      # case types a documented command, which names powershell itself.
+      - name: Run the ${{ matrix.case.mode }} checks (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\testing\windows\installer-checks.ps1" -Mode $env:MODE -Variant $env:VARIANT `
+            -ZipDir "$env:RUNNER_TEMP\new" -OldZipDir "$env:RUNNER_TEMP\old" `
+            -WintunDll "$env:RUNNER_TEMP\wintun\bin\amd64\wintun.dll" `
+            -ExpectVersion $env:NEW_VERSION -OldVersion $env:OLD_VERSION `
+            -InstallerStops:($env:INSTALLER_STOPS -eq 'true') -OldStopHangs:($env:OLD_STOP_HANGS -eq 'true') `
+            -OutDir "$env:RUNNER_TEMP\out"
+          exit $LASTEXITCODE
+
+      - name: Run the ${{ matrix.case.mode }} checks (PowerShell 7)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\testing\windows\installer-checks.ps1" -Mode $env:MODE -Variant $env:VARIANT `
+            -ZipDir "$env:RUNNER_TEMP\new" -OldZipDir "$env:RUNNER_TEMP\old" `
+            -WintunDll "$env:RUNNER_TEMP\wintun\bin\amd64\wintun.dll" `
+            -ExpectVersion $env:NEW_VERSION -OldVersion $env:OLD_VERSION `
+            -InstallerStops:($env:INSTALLER_STOPS -eq 'true') -OldStopHangs:($env:OLD_STOP_HANGS -eq 'true') `
+            -OutDir "$env:RUNNER_TEMP\out"
+          exit $LASTEXITCODE
+
+      - name: Upload logs and transcripts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: win-checks-${{ matrix.case.mode }}-${{ matrix.case.variant }}-${{ matrix.shell }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+          retention-days: 30
