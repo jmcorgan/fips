@@ -37,9 +37,10 @@ then Ctrl-D, and edit `/etc/fips/fips.yaml`. The command needs the root
 shell, because an ordinary user cannot write the file.
 
 If a Debian or Ubuntu upgrade has already failed on this, or on any other
-setting the node refuses, apt's output says to fix the cause but does not
-name it. The reason is in `sudo journalctl -u fips`. The package is left
-half-configured, so after the fix finish the upgrade:
+setting the node refuses, the reason is in the log lines that apt's output
+shows for `fips.service`. The v0.6.0 package does not show them; read
+`sudo journalctl -u fips` there. The package is left half-configured, so
+after the fix finish the upgrade:
 
 ```sh
 sudo dpkg --configure -a

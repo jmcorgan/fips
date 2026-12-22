@@ -22,13 +22,22 @@ DNS_REMOVE_RECORD=/var/lib/fips/fips-dns.at-remove
 # end.
 start_failed=""
 
+# Print a unit's status and the last lines it logged since the given time, in
+# seconds since the epoch. The log carries the reason, such as a setting the
+# daemon refused, and it is read on its own because the status of a unit that
+# systemd is waiting to restart shows no log lines.
+show_unit() {
+    systemctl status --no-pager --lines=0 "$1" >&2 || true
+    journalctl --no-pager -u "$1" -n 15 --since "@$2" >&2 || true
+}
+
 # Queue a start (or restart) of a unit and wait, up to a bound, for it to become
 # active. Returns:
 #   0  the unit is active and no job for it is still queued;
 #   2  the unit was left inactive on purpose, because it is masked or because
 #      a Condition in it is not met, which is a skip, not a failure;
 #   1  the job could not be queued, the unit failed, or it did not become
-#      active in time, after printing the unit's status.
+#      active in time, after printing the unit's status and its log.
 #
 # Active has to hold on two consecutive polls with no job pending: fips.service
 # is Type=simple, so it reads active for an instant after the fork even when
@@ -50,6 +59,7 @@ unit_bounded() {
     # evaluated its conditions again, so remember when it last did.
     cond_before=$(systemctl show -p ConditionTimestampMonotonic --value "$unit" 2>/dev/null || true)
 
+    began=$(date +%s)
     if ! systemctl "$verb" --no-block "$unit"; then
         echo "fips: could not queue $verb of $unit" >&2
         return 1
@@ -73,7 +83,7 @@ unit_bounded() {
         state=$(systemctl show -p ActiveState --value "$unit" 2>/dev/null || true)
         if [ -z "$job" ] && [ "$state" = "failed" ]; then
             echo "fips: $unit failed to start" >&2
-            systemctl status --no-pager --lines=15 "$unit" >&2 || true
+            show_unit "$unit" "$began"
             return 1
         fi
         cond_now=$(systemctl show -p ConditionTimestampMonotonic --value "$unit" 2>/dev/null || true)
@@ -85,7 +95,7 @@ unit_bounded() {
     done
 
     echo "fips: $unit did not become active within ${limit}s" >&2
-    systemctl status --no-pager --lines=15 "$unit" >&2 || true
+    show_unit "$unit" "$began"
     return 1
 }
 
@@ -138,10 +148,10 @@ case "$1" in
 
             # On upgrade, restart services that were running before. Each
             # start is bounded, and a daemon or fips-dns that does not come up
-            # fails the install with its status printed, rather than holding
-            # apt. When the daemon does not come up the units that require it
-            # are not started: each would only wait out its own bound behind
-            # it. A daemon that was skipped (masked, or its condition not met)
+            # fails the install with its status and log printed, rather than
+            # holding apt. When the daemon does not come up the units that
+            # require it are not started: each would only wait out its own
+            # bound behind it. A daemon that was skipped (masked, or its condition not met)
             # is not a failure, but the units that require it are not started
             # either.
             if [ -n "$2" ]; then
@@ -176,8 +186,8 @@ case "$1" in
                 # restart rather than a start, so a gateway that an older
                 # prerm left running also moves onto the new binary. The
                 # gateway is an opt-in addition to a daemon that is running,
-                # so one that does not come up is reported, with its status,
-                # and does not fail the upgrade.
+                # so one that does not come up is reported, with its status
+                # and log, and does not fail the upgrade.
                 if [ "$daemon_rc" -eq 0 ] &&
                     systemctl is-enabled --quiet fips-gateway.service 2>/dev/null; then
                     gw_rc=0
