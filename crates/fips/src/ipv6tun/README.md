@@ -234,8 +234,8 @@ and from `fips-core`:
   `utils::onlink::read_system`, in `dns.rs` and `lifecycle.rs`.
 - **The status socket**: `config::ipv6tun_socket` for its path,
   `control::protocol::{Request, Response}` and `control::serve` for the
-  control socket's framing, and `utils::sockbind` to bind and remove it, in
-  `status.rs`.
+  control socket's framing, `utils::sockbind` to bind and remove it, and
+  `utils::accept` to accept on it, in `status.rs`.
 
 ## Invariants
 

@@ -264,8 +264,10 @@ The others:
   socket answers `show_status` with its four keys and an unknown command as
   unknown, the panel reads the configured TUN name while no TUN is up
   (including one other than `fips0`) and the name of the TUN that is up
-  over the configured one, a named TUN is rendered by its name, and on
-  Windows the listener binds on loopback. The status socket's own use of
+  over the configured one, a named TUN is rendered by its name, the socket's
+  accept loop waits between attempts while the process has no descriptor left
+  and answers once one is free (Unix), and on Windows the listener binds on
+  loopback. The status socket's own use of
   that name, and the startup warning about a table scoped to another
   interface, are covered end to end by case (f) of `testing/firewall`.
 - `status_fw4.rs` tests `../status.rs` as module `fw4_tests`: the

@@ -80,6 +80,7 @@ use super::{
 };
 use crate::config::BleConfig;
 use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
+use crate::utils::accept;
 use addr::BleAddr;
 use fips_core::identity::NodeAddr;
 use fips_core::transport::{TransportAddr, TransportId};
@@ -1806,6 +1807,10 @@ const INBOUND_HANDSHAKE_INFLIGHT: usize = 8;
 /// Accept loop: accepts inbound L2CAP connections and hands each to its own
 /// task for the pubkey exchange and pool insert.
 ///
+/// The loop ends only with the transport. An accept that fails is tried again,
+/// after a pause where the failure would recur, so a passing shortage of
+/// descriptors does not end inbound links until the next restart.
+///
 /// One iteration is bounded by `accept()` alone. Nothing a connecting peer
 /// chooses to do can delay the next accept: the handshake runs off the loop,
 /// and when the in-flight budget is full the oldest pending handshake is
@@ -1837,6 +1842,7 @@ async fn accept_loop<A>(
     let mut pending: std::collections::VecDeque<tokio::task::AbortHandle> =
         std::collections::VecDeque::new();
 
+    let what = format!("BLE {transport_id}");
     loop {
         // Reap anything finished. Neither call waits. `retain` rather than
         // popping the front run, so a handshake that completed out of order
@@ -1890,11 +1896,16 @@ async fn accept_loop<A>(
                 ));
                 pending.push_back(handle);
             }
-            Err(e) => {
-                warn!(error = %e, "BLE accept error");
-                break;
-            }
+            Err(e) => accept::failed(&what, &accept_error(e)).await,
         }
+    }
+}
+
+/// A failed BLE accept as the I/O error [`accept::failed`] judges.
+fn accept_error(error: TransportError) -> std::io::Error {
+    match error {
+        TransportError::Io(error) => error,
+        error => std::io::Error::other(error),
     }
 }
 
@@ -2616,6 +2627,10 @@ async fn scan_probe_loop<I: io::BleIo>(
 // ============================================================================
 // Tests
 // ============================================================================
+
+#[cfg(all(test, unix))]
+#[path = "tests/accept.rs"]
+mod accept_tests;
 
 #[cfg(test)]
 #[path = "tests/close.rs"]

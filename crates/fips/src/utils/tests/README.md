@@ -11,9 +11,10 @@ items.
   most one attempt per `ACCEPT_PAUSE`, where a retry with no pause makes
   millions, and it returns the connection once a descriptor comes free. The
   test lowers `RLIMIT_NOFILE`, so it re-runs itself in a child process to
-  keep the limit away from every other test. It tests the helper once; that
-  the native API's and the control socket's accept loops call it is checked
-  by reading.
+  keep the limit away from every other test. It tests the helper; the TCP,
+  Tor, BLE, IPv6 adapter status and gateway control loops each have a test
+  beside them. That the native API's and the control socket's accept loops
+  call the helper is checked by reading.
 - `onlink.rs`: the test of `read_system` in `onlink.rs`, attached from there
   with `#[cfg(test)] #[path = "tests/onlink.rs"] mod tests;` (names
   `utils::onlink::tests::...`): the system read holds every decodable up

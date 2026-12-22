@@ -17,97 +17,20 @@
 //! with no pause runs through the queue at once and exceeds the attempt bound,
 //! and a paused one finds a connection waiting when the shortage ends.
 //!
-//! The helper is tested once here. The native API's and the control socket's
-//! accept loops are checked by reading to call it.
+//! The helper is tested here. Each loop the shortage could otherwise spin has
+//! a test of its own beside it, through `testutil::shortage::starve`: the
+//! TCP and Tor transports', the IPv6 adapter status socket's and the gateway
+//! control socket's. The native API's and the control socket's accept loops
+//! are checked by reading to call the helper.
 
 use super::*;
+use crate::testutil::shortage::{WAITING, exhaust, run_in_child};
 use std::cell::Cell;
 use std::os::fd::AsRawFd;
 use std::time::Instant;
 
-/// The variable that tells a re-run of the test binary it is the child.
-const CHILD: &str = "FIPS_TEST_ACCEPT_CHILD";
-
 /// How long the child keeps the process out of descriptors.
 const SHORTAGE: Duration = Duration::from_millis(2500);
-
-/// How many connections wait on the listener when the shortage begins: more
-/// than a paused loop uses up on a kernel that drops the connection a failed
-/// accept could not hand over, and more than the attempt bound allows.
-const WAITING: usize = 16;
-
-/// How long the parent lets the child run.
-const BOUND: Duration = Duration::from_secs(20);
-
-/// Re-run this test binary on `test` alone, as the child, and require it to
-/// pass. Returns `false` in the child, which then runs the test body.
-fn run_in_child(test: &str) -> bool {
-    if std::env::var(CHILD).is_ok_and(|name| name == test) {
-        return false;
-    }
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture", "--test-threads", "1"])
-        .env(CHILD, test)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("re-run the test binary");
-    let deadline = Instant::now() + BOUND;
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("{test} did not finish within {BOUND:?} in its child process");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let output = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "{test} failed in its child process:\n{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-    );
-    // libtest exits 0 when the filter selects nothing.
-    assert!(
-        stdout.contains("1 passed"),
-        "the child did not run {test}:\n{stdout}"
-    );
-    true
-}
-
-/// Open descriptors until the process has none left, returning them.
-///
-/// The soft limit is lowered first so this takes a few hundred opens rather
-/// than as many as a raised limit allows.
-fn exhaust() -> Vec<std::fs::File> {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: `limit` is a valid rlimit for the call to fill in.
-    assert_eq!(
-        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
-        0,
-        "getrlimit"
-    );
-    limit.rlim_cur = limit.rlim_cur.min(256);
-    // SAFETY: `limit` is a valid rlimit, lowered from the current one.
-    assert_eq!(
-        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) },
-        0,
-        "setrlimit"
-    );
-
-    let mut held = Vec::new();
-    loop {
-        match std::fs::File::open("/dev/null") {
-            Ok(file) => held.push(file),
-            Err(error) if error.raw_os_error() == Some(libc::EMFILE) => return held,
-            Err(error) => panic!("filling the descriptor table failed otherwise: {error}"),
-        }
-    }
-}
 
 #[test]
 fn an_accept_out_of_descriptors_retries_at_the_pause_and_serves_once_one_frees() {
@@ -181,6 +104,7 @@ fn an_accept_out_of_descriptors_retries_at_the_pause_and_serves_once_one_frees()
 fn an_error_of_the_one_connection_is_retried_at_once_and_any_other_waits() {
     assert!(!pauses(&Error::from(ErrorKind::ConnectionAborted)));
     assert!(!pauses(&Error::from(ErrorKind::ConnectionReset)));
+    assert!(!pauses(&Error::from(ErrorKind::NotConnected)));
     assert!(pauses(&Error::from_raw_os_error(libc::EMFILE)));
     assert!(pauses(&Error::from_raw_os_error(libc::ENFILE)));
     assert!(pauses(&Error::from_raw_os_error(libc::ENOBUFS)));

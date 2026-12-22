@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use tokio::net::UnixListener;
 use tokio::sync::watch;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Socket path for the gateway control socket.
 ///
@@ -69,13 +69,9 @@ impl GatewayControlSocket {
     /// Run the accept loop, reading the latest snapshot from the watch channel.
     pub async fn accept_loop(self, snapshot_rx: watch::Receiver<Option<GatewaySnapshot>>) {
         loop {
-            let (stream, _addr) = match self.listener.accept().await {
-                Ok(conn) => conn,
-                Err(e) => {
-                    warn!(error = %e, "Gateway control socket accept failed");
-                    continue;
-                }
-            };
+            let (stream, _addr) =
+                crate::utils::accept::next("Gateway control socket", || self.listener.accept())
+                    .await;
 
             let rx = snapshot_rx.clone();
             tokio::spawn(async move {

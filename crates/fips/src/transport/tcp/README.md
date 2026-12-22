@@ -36,7 +36,9 @@ depths set here.
     address first (the pool key needs it), applies the inbound cap and the
     per-source cap, configures the socket, and spawns the receive task
     behind a readiness barrier so its cleanup cannot run before the pool
-    insert and counter increment.
+    insert and counter increment. It accepts through
+    `crate::utils::accept::next`, which waits a second after an error a
+    retry would meet again.
   - Per-connection loops: `tcp_send_loop`, the only place a TCP write is
     awaited, and `tcp_receive_loop`, which reads whole frames up to
     `RECV_CEILING` and delivers them to the node. Each loop logs one close
@@ -47,8 +49,9 @@ depths set here.
     `TCP_MAXSEG` on Linux for the logs only; it bounds nothing.
   - `stuck_writer` (test only) pools a connection whose writer never
     finishes, for the conformance suite's stop rule.
-  - It declares `mss_tests` (Linux only) and `lane_tests` from `tests/`,
-    and still carries an inline `mod tests` block.
+  - It declares `mss_tests` (Linux only), `lane_tests` and `accept_tests`
+    (Unix only) from `tests/`, and still carries an inline `mod tests`
+    block.
 - `pool.rs`: the pool types. `TcpConnection` holds a data queue
   (`SEND_QUEUE_DEPTH`, 64) and a path-message queue (`PATH_QUEUE_DEPTH`,
   8), the two task handles, the logged MTU, when it was established, its
@@ -64,7 +67,8 @@ depths set here.
   per-source reject, timeout and refusal counters, plus `PoolCounters`
   (from `../stats_common.rs`) for the inbound and outbound pool counts,
   and the snapshot `show_transports` reports.
-- `tests/`: the MSS receive-bound tests and the path-lane tests. Its
+- `tests/`: the MSS receive-bound tests, the path-lane tests and the
+  accept loop's descriptor-shortage test. Its
   README names each file.
 
 ## Inbound limits

@@ -29,6 +29,8 @@ use std::time::{Duration, Instant};
 use portable_atomic::AtomicU64;
 use tracing::{debug, info, warn};
 
+use crate::utils::accept;
+
 use super::super::io_radio::{BleRadio, BleRadioBridge, BleRadioSlot};
 use super::agent_proto::{Frame, MAX_HELLO_FRAME, VERSION, read_frame, read_frame_limited};
 
@@ -128,6 +130,9 @@ fn accept_loop(
             Ok(stream) => stream,
             Err(e) => {
                 warn!(error = %e, "BLE: agent accept failed");
+                if accept::pauses(&e) {
+                    std::thread::sleep(accept::ACCEPT_PAUSE);
+                }
                 continue;
             }
         };

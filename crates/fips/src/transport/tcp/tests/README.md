@@ -24,6 +24,11 @@ can reach its private items.
   socket buffers at both ends, and fills the data queue until the writer
   waits in `write_all`. Frames go through the transport handle's lane send,
   as the node's do.
+- `accept.rs`, declared from `mod.rs` as `mod accept_tests`, Unix only: the
+  accept loop in a process with no file descriptor left. It tries again once
+  a second rather than spinning on the connections waiting, and accepts once
+  a descriptor is free. The test re-runs itself in a child process, through
+  `crate::testutil::shortage`, so the lowered limit reaches no other test.
 
 The rules every connection-oriented transport keeps, among them the receive
 bound when the two ends are configured with different `mtu` values, are

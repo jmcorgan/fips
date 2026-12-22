@@ -16,11 +16,14 @@ operating system: entropy, `getifaddrs`, logging or a socket.
 - `mod.rs`: declares the submodules. `sockpeer` and `sockperm` are
   compiled on Unix only; `sockbind` compiles everywhere, but every item
   in it is `cfg(unix)`.
-- `accept.rs`: `next`, which the control socket's and the native API's
-  accept loops call: an error that belongs to the one connection being
+- `accept.rs`: what every accept loop in the daemon and the gateway does
+  after a failed accept: an error that belongs to the one connection being
   accepted is retried at once, any other after `ACCEPT_PAUSE` (1 s), so a
   descriptor shortage costs one warning a second rather than a busy loop.
-  Crate-private.
+  The control, native API, IPv6 adapter status and gateway control sockets
+  and the TCP and Tor transports call `next`; the BLE transport, whose
+  accept borrows its acceptor mutably, calls `failed`; the macOS BLE agent
+  server, which accepts on a thread, asks `pauses`. Crate-private.
 - `index.rs`: defines `IndexAllocator` as the core allocator drawing
   from `crate::identity::OsEntropy`. `SessionIndex` and `IndexError` are
   named by their `fips_core::utils::index` paths.
@@ -68,6 +71,10 @@ operating system: entropy, `getifaddrs`, logging or a socket.
 
 ## Rules for this level
 
+- **Every accept loop goes through `accept.rs`.** One that only logs and
+  retries takes a core while a connection waits and no descriptor is free.
+  Give a new loop a test beside it that runs it out of descriptors
+  (`crate::testutil::shortage::starve`).
 - **Nothing in `logfile.rs` may emit a tracing event.** Its writer runs
   inside the subscriber with the `SharedLog` lock held, so an event from
   there re-enters that lock on the same thread and deadlocks. A failed

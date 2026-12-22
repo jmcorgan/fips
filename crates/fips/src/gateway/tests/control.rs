@@ -166,3 +166,46 @@ fn show_mappings_carries_no_node_addr_padded_or_otherwise() {
         "show_mappings carries no node_addr: {mapping}"
     );
 }
+
+/// In a process with no file descriptor left the accept loop waits between
+/// attempts instead of spinning on the client it cannot take, and answers
+/// again once a descriptor is free.
+#[test]
+fn the_accept_loop_waits_between_attempts_while_out_of_descriptors_and_then_answers() {
+    use crate::testutil::shortage;
+    use std::os::unix::net::UnixStream;
+
+    const TEST: &str = "gateway::control::bound_tests::the_accept_loop_waits_between_attempts_while_out_of_descriptors_and_then_answers";
+    if shortage::run_in_child(TEST) {
+        return;
+    }
+    shortage::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gateway.sock");
+        let socket = GatewayControlSocket {
+            listener: UnixListener::bind(&path).unwrap(),
+            socket_path: path.clone(),
+        };
+        let (_snapshot_tx, snapshot_rx) = watch::channel(None);
+        let server = tokio::spawn(socket.accept_loop(snapshot_rx));
+
+        let clients = shortage::starve(|| UnixStream::connect(&path).unwrap()).await;
+        drop(clients);
+        let ask = async {
+            let client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            let mut client = BufReader::new(client);
+            client
+                .write_all(b"{\"command\":\"show_gateway\"}\n")
+                .await
+                .unwrap();
+            let mut reply = String::new();
+            client.read_line(&mut reply).await.unwrap();
+            reply
+        };
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(5), ask)
+            .await
+            .expect("the socket did not answer once a descriptor was free");
+        assert!(reply.contains("gateway not yet initialized"), "{reply}");
+        server.abort();
+    });
+}

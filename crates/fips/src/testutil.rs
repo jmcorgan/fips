@@ -487,6 +487,148 @@ pub(crate) fn closed_tcp_port() -> std::net::SocketAddr {
         .expect("an IP address")
 }
 
+/// A process out of file descriptors, for the tests of the accept loops.
+///
+/// Lowering the descriptor limit would reach every other test in the process,
+/// so a test that does it re-runs itself in a child process of its own first,
+/// with [`run_in_child`](shortage::run_in_child).
+#[cfg(unix)]
+pub(crate) mod shortage {
+    use super::capture_logs_scoped;
+    use crate::utils::accept::ACCEPT_PAUSE;
+    use std::fs::File;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// The variable that tells a re-run of the test binary it is the child.
+    const CHILD: &str = "FIPS_TEST_ACCEPT_CHILD";
+
+    /// How long the parent lets the child run.
+    const BOUND: Duration = Duration::from_secs(20);
+
+    /// How long [`starve`] keeps the process out of descriptors.
+    const SHORTAGE: Duration = Duration::from_millis(1500);
+
+    /// How many connections wait on the listener when the shortage begins: more
+    /// than a paused loop uses up on a kernel that drops the connection a failed
+    /// accept could not hand over, and more than the attempt bound allows.
+    pub(crate) const WAITING: usize = 16;
+
+    /// Re-run this test binary on `test` alone, as the child, and require it to
+    /// pass. Returns `false` in the child, which then runs the test body.
+    pub(crate) fn run_in_child(test: &str) -> bool {
+        if std::env::var(CHILD).is_ok_and(|name| name == test) {
+            return false;
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture", "--test-threads", "1"])
+            .env(CHILD, test)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("re-run the test binary");
+        let deadline = Instant::now() + BOUND;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("{test} did not finish within {BOUND:?} in its child process");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{test} failed in its child process:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        // libtest exits 0 when the filter selects nothing.
+        assert!(
+            stdout.contains("1 passed"),
+            "the child did not run {test}:\n{stdout}"
+        );
+        true
+    }
+
+    /// Open descriptors until the process has none left, returning them.
+    ///
+    /// The soft limit is lowered first so this takes a few hundred opens rather
+    /// than as many as a raised limit allows.
+    pub(crate) fn exhaust() -> Vec<File> {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a valid rlimit for the call to fill in.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+            0,
+            "getrlimit"
+        );
+        limit.rlim_cur = limit.rlim_cur.min(256);
+        // SAFETY: `limit` is a valid rlimit, lowered from the current one.
+        assert_eq!(
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) },
+            0,
+            "setrlimit"
+        );
+
+        let mut held = Vec::new();
+        loop {
+            match File::open("/dev/null") {
+                Ok(file) => held.push(file),
+                Err(error) if error.raw_os_error() == Some(libc::EMFILE) => return held,
+                Err(error) => panic!("filling the descriptor table failed otherwise: {error}"),
+            }
+        }
+    }
+
+    /// Leave [`WAITING`] connections made by `connect` waiting on an accept
+    /// loop while the process has no descriptor to give them, and require the
+    /// loop to try again at the pause and not at once. Returns the clients,
+    /// with descriptors free again.
+    ///
+    /// The loop must run on this test's own current-thread runtime, and have
+    /// bound its listener already. Its attempts are counted by the warnings it
+    /// logs, one for each.
+    pub(crate) async fn starve<C>(connect: impl Fn() -> C) -> Vec<C> {
+        let (logs, _guard) = capture_logs_scoped();
+        let clients: Vec<C> = (0..WAITING).map(|_| connect()).collect();
+        let filler = exhaust();
+        tokio::time::sleep(SHORTAGE).await;
+        drop(filler);
+
+        let refused = logs
+            .warnings()
+            .iter()
+            .filter(|line| line.contains("accept"))
+            .count();
+        assert!(
+            refused >= 1,
+            "accept never failed, so the shortage was not reached: {:?}",
+            logs.lines()
+        );
+        // One attempt at the start and one per pause, with one to spare.
+        let most = 1 + (SHORTAGE.as_millis() / ACCEPT_PAUSE.as_millis()) as usize + 1;
+        assert!(WAITING > most);
+        assert!(
+            refused <= most,
+            "{refused} accept attempts failed in {SHORTAGE:?} of shortage, more than {most}"
+        );
+        clients
+    }
+
+    /// A current-thread runtime to run `test` on.
+    pub(crate) fn block_on(test: impl Future<Output = ()>) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(test);
+    }
+}
+
 /// DNS messages written byte by byte, for the screening tests of the `.fips`
 /// responder, the gateway resolver and the shared message checks.
 ///
