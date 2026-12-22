@@ -54,7 +54,7 @@ set -uo pipefail
 TEST_GROUPS=(
     "18|node::tests::tun_warning:: ipv6tun::dns:: gateway::dns::mesh_tests::"
     "13|ipv6tun::tun::name_tests::"
-    "4|transport::ethernet::rebind_tests::"
+    "5|transport::ethernet::rebind_tests::"
     "4|transport::udp::binder::tests:: node::tests::udp_iface::"
 )
 

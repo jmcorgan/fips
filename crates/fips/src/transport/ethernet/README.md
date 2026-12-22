@@ -27,6 +27,10 @@ transport `Absent`. A binder task (`binder_loop`), alive for the
 transport's whole life, then waits for the interface, binds when it
 appears, tears the binding down when it goes, and rebinds when it
 returns. Start-time absence and a runtime detach are the same transition.
+An interface that goes away part-way through a bind is absent too: when the
+kernel says so (`ENODEV` or `ENXIO`) to the bind itself or to the reads of
+its MAC address and MTU that follow, they return `InterfaceUnavailable` and
+the binder waits. Any other error at the first bind fails the start.
 
 The mutable half of a bound interface (socket, effective MTU, local MAC,
 medium, device index and the receive and beacon tasks) lives in a
@@ -70,8 +74,9 @@ the interface is configured `optional`) and for its egress MTU floor.
   wrapper on Linux, and on macOS a dedicated reader thread doing blocking
   BPF reads into a channel. It also holds the interface queries the binder
   uses: `interface_present` (by `getifaddrs`, `IFF_UP` only),
-  `interface_index`, `interface_carrier`, and `send_frame`, the macOS
-  reader thread's channel send that wakes on shutdown.
+  `interface_index`, `interface_carrier`, `interface_error`, which tells an
+  interface that has gone from a fault for both backends, and `send_frame`,
+  the macOS reader thread's channel send that wakes on shutdown.
 - `io_linux.rs`: the `AF_PACKET` socket: open, bind by device index,
   interface MTU and MAC, the kernel drop counter, and the socket's bound
   index, read back to tell a replaced device. It declares its drop tests

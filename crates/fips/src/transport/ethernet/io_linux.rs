@@ -1,5 +1,6 @@
 //! AF_PACKET socket creation, binding, and ioctl helpers (Linux).
 
+use super::interface_error;
 use crate::transport::TransportError;
 use crate::transport::sockbuf::{self, Buffer};
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
@@ -11,6 +12,7 @@ use tracing::warn;
 /// methods used by the async wrappers via `AsyncFd`.
 pub struct PacketSocket {
     fd: RawFd,
+    interface: String,
     if_index: i32,
     ethertype: u16,
 }
@@ -63,18 +65,8 @@ impl PacketSocket {
         };
         if ret < 0 {
             let err = std::io::Error::last_os_error();
-            // The interface can disappear between the index lookup and the
-            // bind. That is absence arriving a few microseconds late, not a
-            // configuration fault, so it reports as absence.
-            if matches!(err.raw_os_error(), Some(libc::ENODEV) | Some(libc::ENXIO)) {
-                return Err(TransportError::InterfaceUnavailable {
-                    interface: interface.to_string(),
-                });
-            }
-            return Err(TransportError::StartFailed(format!(
-                "bind(AF_PACKET, {}) failed: {}",
-                interface, err
-            )));
+            let call = format!("bind(AF_PACKET, {interface})");
+            return Err(interface_error(interface, &call, err));
         }
 
         // Set non-blocking for async integration
@@ -97,6 +89,7 @@ impl PacketSocket {
 
         Ok(Self {
             fd: owned_fd.into_raw_fd(),
+            interface: interface.to_string(),
             if_index,
             ethertype,
         })
@@ -129,14 +122,16 @@ impl PacketSocket {
         sll.sll_ifindex
     }
 
-    /// Get the local MAC address of the bound interface.
+    /// Get the local MAC address of the bound interface, or
+    /// `InterfaceUnavailable` if it has gone since the bind.
     pub fn local_mac(&self) -> Result<[u8; 6], TransportError> {
-        get_mac_addr(self.fd, self.if_index)
+        get_mac_addr(self.fd, &self.interface, self.if_index)
     }
 
-    /// Get the interface MTU.
+    /// Get the interface MTU, or `InterfaceUnavailable` if the interface has
+    /// gone since the bind.
     pub fn interface_mtu(&self) -> Result<u16, TransportError> {
-        get_if_mtu(self.fd, self.if_index)
+        get_if_mtu(self.fd, &self.interface, self.if_index)
     }
 
     /// Set the socket receive buffer size.
@@ -289,8 +284,9 @@ fn get_if_index(_fd: RawFd, interface: &str) -> Result<i32, TransportError> {
     Ok(idx as i32)
 }
 
-/// Get the MAC address of an interface by its index.
-fn get_mac_addr(fd: RawFd, if_index: i32) -> Result<[u8; 6], TransportError> {
+/// Get the MAC address of an interface by its index. `interface` is the name
+/// it was bound by, for the error.
+fn get_mac_addr(fd: RawFd, interface: &str, if_index: i32) -> Result<[u8; 6], TransportError> {
     // First get the interface name from the index
     let mut ifr: libc::ifreq = unsafe { std::mem::zeroed() };
 
@@ -303,11 +299,9 @@ fn get_mac_addr(fd: RawFd, if_index: i32) -> Result<[u8; 6], TransportError> {
         )
     };
     if ret.is_null() {
-        return Err(TransportError::StartFailed(format!(
-            "if_indextoname({}) failed: {}",
-            if_index,
-            std::io::Error::last_os_error()
-        )));
+        let err = std::io::Error::last_os_error();
+        let call = format!("if_indextoname({if_index})");
+        return Err(interface_error(interface, &call, err));
     }
 
     // Copy name into ifreq
@@ -330,10 +324,8 @@ fn get_mac_addr(fd: RawFd, if_index: i32) -> Result<[u8; 6], TransportError> {
     let ioctl_req = libc::SIOCGIFHWADDR as libc::c_ulong;
     let ret = unsafe { libc::ioctl(fd, ioctl_req, &mut ifr) };
     if ret < 0 {
-        return Err(TransportError::StartFailed(format!(
-            "ioctl(SIOCGIFHWADDR) failed: {}",
-            std::io::Error::last_os_error()
-        )));
+        let err = std::io::Error::last_os_error();
+        return Err(interface_error(interface, "ioctl(SIOCGIFHWADDR)", err));
     }
 
     let mut mac = [0u8; 6];
@@ -347,8 +339,9 @@ fn get_mac_addr(fd: RawFd, if_index: i32) -> Result<[u8; 6], TransportError> {
     Ok(mac)
 }
 
-/// Get the MTU of an interface by its index.
-fn get_if_mtu(fd: RawFd, if_index: i32) -> Result<u16, TransportError> {
+/// Get the MTU of an interface by its index. `interface` is the name it was
+/// bound by, for the error.
+fn get_if_mtu(fd: RawFd, interface: &str, if_index: i32) -> Result<u16, TransportError> {
     let mut ifr: libc::ifreq = unsafe { std::mem::zeroed() };
 
     // Get the interface name from index
@@ -360,11 +353,9 @@ fn get_if_mtu(fd: RawFd, if_index: i32) -> Result<u16, TransportError> {
         )
     };
     if ret.is_null() {
-        return Err(TransportError::StartFailed(format!(
-            "if_indextoname({}) failed: {}",
-            if_index,
-            std::io::Error::last_os_error()
-        )));
+        let err = std::io::Error::last_os_error();
+        let call = format!("if_indextoname({if_index})");
+        return Err(interface_error(interface, &call, err));
     }
 
     let name_len = name_buf
@@ -386,10 +377,8 @@ fn get_if_mtu(fd: RawFd, if_index: i32) -> Result<u16, TransportError> {
     let ioctl_req = libc::SIOCGIFMTU as libc::c_ulong;
     let ret = unsafe { libc::ioctl(fd, ioctl_req, &mut ifr) };
     if ret < 0 {
-        return Err(TransportError::StartFailed(format!(
-            "ioctl(SIOCGIFMTU) failed: {}",
-            std::io::Error::last_os_error()
-        )));
+        let err = std::io::Error::last_os_error();
+        return Err(interface_error(interface, "ioctl(SIOCGIFMTU)", err));
     }
 
     let mtu = unsafe { ifr.ifr_ifru.ifru_mtu } as u16;

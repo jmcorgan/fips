@@ -1,5 +1,6 @@
 //! Tests for `../io_macos.rs`: the BPF ioctl request numbers, checked against
-//! the `<sys/ioccom.h>` encoding of their `<net/bpf.h>` definitions.
+//! the `<sys/ioccom.h>` encoding of their `<net/bpf.h>` definitions, and the
+//! interface reads of a start.
 
 use super::*;
 
@@ -27,3 +28,29 @@ const _: () = assert!(BIOCIMMEDIATE == iow(b'B', 112, UINT));
 const _: () = assert!(BIOCSHDRCMPLT == iow(b'B', 117, UINT));
 
 const _: () = assert!(BIOCSSEESENT == iow(b'B', 119, UINT));
+
+#[test]
+fn the_mac_address_read_reports_an_interface_that_is_gone_as_absent() {
+    let err = get_mac_addr("fips-absent-x0").unwrap_err();
+    assert!(
+        matches!(&err, TransportError::InterfaceUnavailable { interface }
+            if interface == "fips-absent-x0"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn the_mtu_read_reports_an_interface_whose_index_is_gone_as_absent() {
+    let err = get_if_mtu("bridge9", i32::MAX).unwrap_err();
+    assert!(
+        matches!(&err, TransportError::InterfaceUnavailable { interface } if interface == "bridge9"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn the_mac_address_and_mtu_reads_of_a_present_interface_succeed() {
+    let lo = get_if_index("lo0").unwrap();
+    assert!(get_mac_addr("lo0").is_ok());
+    assert!(get_if_mtu("lo0", lo).is_ok());
+}

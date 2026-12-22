@@ -123,6 +123,22 @@ fn interface_has_flags(interface: &str, wanted: u32) -> Option<bool> {
     Some(matched)
 }
 
+/// The error for a failed call on the named interface, or on its index.
+///
+/// The interface can disappear at any point between the first lookup and the
+/// last read of a start, and the kernel answers `ENODEV` or `ENXIO` from then
+/// on. That is absence arriving late, not a fault, so it reports as absence
+/// and the binder waits for the interface to return.
+#[cfg(unix)]
+fn interface_error(interface: &str, call: &str, err: std::io::Error) -> TransportError {
+    match err.raw_os_error() {
+        Some(libc::ENODEV | libc::ENXIO) => TransportError::InterfaceUnavailable {
+            interface: interface.to_string(),
+        },
+        _ => TransportError::StartFailed(format!("{call} failed: {err}")),
+    }
+}
+
 // Platform-specific PacketSocket implementation.
 #[cfg(target_os = "linux")]
 #[path = "io_linux.rs"]
@@ -540,6 +556,10 @@ pub struct AsyncPacketSocket;
 // =============================================================================
 // Tests
 // =============================================================================
+
+#[cfg(all(test, unix))]
+#[path = "tests/io.rs"]
+mod interface_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

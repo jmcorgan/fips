@@ -27,7 +27,7 @@ it, across an upgrade.
 | pfSense | `pkg install ./<file>.pkg`, not `pkg add`, which skips the package's upgrade steps | Stopped before its binary is replaced | Check `/usr/local/etc/rc.d/fips.sh status`, and start the daemon if it is not running |
 | macOS | `sudo installer -pkg fips-<version>-macos-<arch>.pkg -target /` | Stopped, with the BLE agent, before the files are replaced; the installer waits for each to exit, and kills one still running after 30 s. Both are then started again | Nothing |
 | OpenWrt 24.10 and earlier (`.ipk`) | `opkg install /tmp/fips_v<version>_<arch>.ipk` | `fips` and `fips-gateway` are stopped, without being disabled. Then `fips` is enabled and started, even if it was stopped or disabled before, and `fips-gateway` is started if it is enabled | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. An upgrade from 0.5.1 or earlier also enables `fips-gateway`, so disable it again if it was off. Do not use `--force-reinstall`, which leaves `fips-gateway` disabled |
-| OpenWrt 25 and later (`.apk`) | `apk add --allow-untrusted /tmp/fips_v<version>_<arch>.apk` | As for the `.ipk` | From v0.5.x, on a router that runs the gateway: once the LAN is back, run `/etc/init.d/fips restart` and check that `fipsctl show transports` lists the `lan` transport ([why](../how-to/upgrade-a-node-to-v0.6.md#restart-fips-after-upgrading-a-gateway-router)). If you had stopped or disabled `fips`, stop and disable it again |
+| OpenWrt 25 and later (`.apk`) | `apk add --allow-untrusted /tmp/fips_v<version>_<arch>.apk` | As for the `.ipk` | If you had stopped or disabled `fips`, stop and disable it again |
 | Windows (`.zip`) | The commands in [Upgrading on Windows](#upgrading-on-windows) | Must have exited first: with `fips.exe` still running, the installer fails copying `fips.exe` after it has already changed the configuration directory | Nothing |
 
 <!-- markdownlint-enable MD013 -->
@@ -66,9 +66,8 @@ merge in step 3 is `/etc/fips/fips.nft.dpkg-dist`.
 On OpenWrt, `packaging/openwrt-ipk/README.md` in the source tree covers
 the upgrade cases that need a step of their own: an older firewall
 setup, the 802.11s mesh's basic rates, transport blocks without
-`optional: true`, the gateway's old LAN prefix, and the restart a gateway
-router on 25.12 needs. On pfSense, `packaging/pfsense/README.md` covers
-firmware upgrades.
+`optional: true`, and the gateway's old LAN prefix. On pfSense,
+`packaging/pfsense/README.md` covers firmware upgrades.
 
 ### Upgrading on Windows
 

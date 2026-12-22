@@ -156,11 +156,6 @@ disabled, stop and disable it again afterwards. apk runs the incoming
 package's upgrade scripts, not the installed one's, so this holds from the
 first upgrade onto a package that carries them, whatever version is installed.
 
-On a router that runs the gateway, after an upgrade from 0.5.x wait until the
-LAN is back, then run `/etc/init.d/fips restart` and check that
-`fipsctl show transports` lists the `lan` transport; see
-[the `.ipk` README](../openwrt-ipk/README.md#upgrading-a-gateway-router-from-05x-restart-fips-on-2512).
-
 `/etc/fips/fips.yaml` is marked as a config file (via
 `/lib/apk/packages/fips.conffiles`), so apk preserves local edits across upgrades,
 and `/lib/upgrade/keep.d/fips` preserves `/etc/fips/` across `sysupgrade` — the
