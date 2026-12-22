@@ -244,8 +244,9 @@ FIPS publishes its own kind 10050 to its `dm_relays` on startup and
 every 24 hours after, so dialers can discover where to send traversal
 offers. When dialing a peer, FIPS fetches the peer's newest kind 10050
 no older than 30 days from its own `dm_relays` and `advert_relays`,
-not from the peer's. It falls back to the local `dm_relays` list when
-the fetch fails or the list is absent or empty.
+not from the peer's, and ignores an older list a relay sends anyway. It
+falls back to the local `dm_relays` list when the fetch fails or the
+list is absent or empty.
 
 ### Tags
 

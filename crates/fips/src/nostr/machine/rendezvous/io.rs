@@ -106,6 +106,16 @@ pub enum Outcome {
     TimedOut,
 }
 
+/// What a fetch found: the events that match its filter, the newest few of
+/// each relay.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fetched {
+    pub events: Vec<Event>,
+    /// Whether a relay sent an event the filter does not match, which was
+    /// left out of `events`.
+    pub unmatched: bool,
+}
+
 /// What the shell hands the machine.
 #[derive(Debug)]
 pub enum Input {
@@ -130,11 +140,11 @@ pub enum Input {
     ReopenDone { req: ReqId, outcome: Outcome },
     /// The publish `req` ended.
     PublishDone { req: ReqId, outcome: Outcome },
-    /// The fetch `req` ended: the events the relays returned, or the
-    /// client's error.
+    /// The fetch `req` ended: what the relays returned, or the client's
+    /// error.
     FetchDone {
         req: ReqId,
-        outcome: Result<Vec<Event>, String>,
+        outcome: Result<Fetched, String>,
     },
     /// A relay asked for NIP-42 authentication.
     AuthChallenge {
@@ -261,8 +271,8 @@ pub enum Action {
         event: Event,
         timeout: Option<Duration>,
     },
-    /// Fetch what `relays` hold that matches `filter`, waiting at most
-    /// `timeout`, and report `FetchDone`.
+    /// Fetch the newest few events each of `relays` holds that match
+    /// `filter`, waiting at most `timeout`, and report `FetchDone`.
     Fetch {
         req: ReqId,
         relays: Vec<String>,

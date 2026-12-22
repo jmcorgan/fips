@@ -49,7 +49,8 @@ the actions the machine queues.
   newer advert does not displace the genuine one in a fetch; the
   stale-advert refetch's outcomes, with the peer's failure streak reset in
   the step that replies, a forged newer advert not holding back a refresh,
-  and an answer of a forged advert alone evicting; open discovery after a
+  an answer of a forged advert alone evicting, and one that held only events
+  the fetch's filter left out changing nothing; open discovery after a
   prune; and results for operations the machine no longer expects.
 - `auth.rs`: a NIP-42 challenge is answered with a kind 22242 event signed
   by the node key at the step's time.

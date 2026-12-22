@@ -166,7 +166,8 @@ pub fn valid_until_ms(event: &Event, max_age_ms: u64, now_ms: u64) -> Option<u64
 /// events that are not [`authentic`] first. The relay pool does not check a
 /// reply against the REQ filter unless `verify_subscriptions` or
 /// `ban_relay_on_mismatch` is set, and neither is. A relay may therefore
-/// answer an author-filtered request with an event it signed itself, so
+/// answer an author-filtered request with an event it signed itself. The
+/// shell's fetch leaves such an event out, but this does not depend on it:
 /// the author test happens here, before the timestamp contest, not after:
 /// a future-dated foreign event must not be able to suppress the genuine
 /// one by winning `created_at`.

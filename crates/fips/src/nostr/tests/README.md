@@ -183,7 +183,10 @@ Tests of one file, each named `nostr::<file>::tests::...`:
   before a subscribe receives the relay's stored replay; and a send to a
   relay in the pool but not connected is accepted and counted as reaching
   none; a subscribe repeated under its id leaves the client one
-  subscription. The adapters here
+  subscription; a fetch from a relay that floods it, beside an honest one,
+  returns the flood's newest four matches and the honest relay's answer,
+  whether the flood ends or runs to the timeout; and each part of a fetch's
+  filter keeps an event out. The adapters here
   answer authentication with `SignerAuthenticator`, so these tests check the
   adapter's wiring; the pump's own answer is `pump.rs`'s.
 - `signal_route.rs`, of `signal_route.rs`: the admission policy takes a

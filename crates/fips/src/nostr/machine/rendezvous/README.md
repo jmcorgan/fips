@@ -48,7 +48,9 @@ the node key the Nostr code signs with.
     key only. The refetch drops every forged event before choosing the
     newest, counting each, so what is dropped is treated as if no relay had
     sent it: a forged newer advert does not hold back a genuine refresh,
-    and an answer of forged events alone evicts. A traversal's inbox
+    and an answer of forged events alone evicts. A fetch reports whether it
+    left out events its filter does not match; a refetch that found nothing
+    else is skipped, not taken as the advert's absence. A traversal's inbox
     lookup drops a forged inbox relay list the same way, counting each, so
     a forged newer list cannot choose the relays our signals go to.
   - Every step ends with a prune once the earliest entry is due to go, and

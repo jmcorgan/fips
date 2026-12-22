@@ -10,6 +10,7 @@
 
 use std::time::Instant;
 
+use nostr::types::RelayUrl;
 use tracing::{debug, info, trace, warn};
 
 use super::machine::rendezvous::log::{IngestPath, Log, Source};
@@ -698,6 +699,18 @@ pub(super) fn channel_closed(channel: Feed) {
         target: "fips::nostr::runtime",
         channel = ?channel,
         "nostr notification channel closed; notify loop exiting"
+    );
+}
+
+/// `relay` failed its part of a fetch, which goes on with the other relays.
+/// The error may be the relay's own text, so it is cut short and escaped.
+pub(super) fn fetch_failed(relay: &RelayUrl, error: &super::relay::Error) {
+    let error: String = error.to_string().chars().take(128).collect();
+    warn!(
+        target: "fips::nostr::runtime",
+        relay = %relay,
+        error = ?error,
+        "Nostr relay failed a fetch"
     );
 }
 

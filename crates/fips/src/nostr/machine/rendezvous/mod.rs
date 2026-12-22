@@ -58,8 +58,8 @@ use super::types::{
     OverlayEndpointAdvert, SIGNAL_KIND,
 };
 pub use io::{
-    Action, BindStage, ConnectId, Input, Interfaces, Outcome, PeerKey, Read, Reply, ReplyId, ReqId,
-    SocketId, SubId,
+    Action, BindStage, ConnectId, Fetched, Input, Interfaces, Outcome, PeerKey, Read, Reply,
+    ReplyId, ReqId, SocketId, SubId,
 };
 use log::{IngestPath, Log, Source};
 use status::Status;
@@ -1242,7 +1242,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         });
     }
 
-    fn fetch_done(&mut self, req: ReqId, outcome: Result<Vec<Event>, String>, now: Now<I>) {
+    fn fetch_done(&mut self, req: ReqId, outcome: Result<Fetched, String>, now: Now<I>) {
         match self.fetches.remove(&req) {
             Some(Fetching::Resolve { key, reply }) => {
                 let advert = self.fetched_advert(&key, outcome, now);
@@ -1265,10 +1265,10 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
     fn fetched_advert(
         &mut self,
         key: &PeerKey,
-        outcome: Result<Vec<Event>, String>,
+        outcome: Result<Fetched, String>,
         now: Now<I>,
     ) -> Result<OverlayAdvert, Error> {
-        let events = outcome.map_err(Error::Nostr)?;
+        let events = outcome.map_err(Error::Nostr)?.events;
         let max_age_ms = self.max_age_ms();
         let mut best: Option<ingest::Checked> = None;
         for event in &events {
@@ -1320,16 +1320,16 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
 
     /// The stale-advert refetch's outcome: absent on the relays evicts,
     /// older or equal is the same advert, newer and valid refreshes when
-    /// the cache keeps it. Foreign-only answers and errors change nothing.
-    /// A forged event counts as absent.
+    /// the cache keeps it. Answers holding nothing we asked for and errors
+    /// change nothing. A forged event counts as absent.
     fn refetched(
         &mut self,
         key: &PeerKey,
         cached_created_at: Option<u64>,
-        outcome: Result<Vec<Event>, String>,
+        outcome: Result<Fetched, String>,
         now: Now<I>,
     ) -> NostrRefetchOutcome {
-        let Ok(events) = outcome else {
+        let Ok(Fetched { events, unmatched }) = outcome else {
             return NostrRefetchOutcome::Skipped;
         };
         // A forged event is dropped before the contest, as if no relay had
@@ -1338,9 +1338,9 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         // chosen is checked again by `check` below; refetches are rare.
         let events = self.authentic_only(events);
         let Some(newest) = ingest::newest_by_author(events.iter(), key.pubkey) else {
-            if !events.is_empty() {
-                // The relays answered, but nothing they returned was signed
-                // by this peer. That is no evidence of absence.
+            if unmatched || !events.is_empty() {
+                // The relays answered, but nothing they returned was this
+                // peer's advert. That is no evidence of absence.
                 return NostrRefetchOutcome::Skipped;
             }
             self.cache.remove(&key.npub);

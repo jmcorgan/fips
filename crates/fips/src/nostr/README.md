@@ -39,6 +39,12 @@ subscription with a NOTICE alone is not noticed. The client answers a relay's
 NIP-42 challenge through `PumpAuthenticator`, which asks the pump, so the node
 key signs only in the machine.
 
+A fetch streams what the relays send, keeps the newest four of each relay's
+events that match its filter, and reads until every relay has finished or its
+timeout. So no relay can make the node hold more than a few events, end the
+fetch early, or hide what another relay holds. The client itself still keeps
+the id of every event it saw until the fetch ends.
+
 ## One task owning the machine
 
 All of rendezvous (the peer advert cache, this node's advert and the

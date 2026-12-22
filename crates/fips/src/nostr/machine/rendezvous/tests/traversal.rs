@@ -173,7 +173,7 @@ fn initiate_on(
     assert_eq!(inbox.len(), 1, "the inbox lookup: {actions:?}");
     let actions = h.input(Input::FetchDone {
         req: inbox[0].0,
-        outcome: Ok(Vec::new()),
+        outcome: Ok(Fetched::default()),
     });
     let socket = binds(&actions)[0];
     let actions = complete(h, socket, Some("198.51.100.20".parse().unwrap()));
@@ -485,7 +485,7 @@ fn end_with_a_refused_answer(h: &mut Harness, from: &str, actions: &[Action]) {
     assert_eq!(inbox.len(), 1, "the inbox lookup: {actions:?}");
     let actions = h.input(Input::FetchDone {
         req: inbox[0].0,
-        outcome: Ok(Vec::new()),
+        outcome: Ok(Fetched::default()),
     });
     let socket = binds(&actions)[0];
     let actions = complete(h, socket, None);
@@ -599,7 +599,7 @@ fn a_responder_whose_punch_fails_closes_its_socket() {
     let inbox = fetches(&actions);
     let actions = h.input(Input::FetchDone {
         req: inbox[0].0,
-        outcome: Ok(Vec::new()),
+        outcome: Ok(Fetched::default()),
     });
     let socket = binds(&actions)[0];
     let actions = complete(&mut h, socket, Some("198.51.100.20".parse().unwrap()));
@@ -905,7 +905,7 @@ fn a_forged_newer_inbox_list_does_not_redirect_an_offer() {
     assert_eq!(inbox.len(), 1, "the inbox lookup: {actions:?}");
     let actions = h.input(Input::FetchDone {
         req: inbox[0].0,
-        outcome: Ok(vec![genuine, forged.clone()]),
+        outcome: Ok(fetched(vec![genuine, forged.clone()])),
     });
     let forged_lines: Vec<Log> = logs(&actions)
         .into_iter()
@@ -1093,7 +1093,7 @@ fn run(node: &mut Node, mut actions: Vec<Action>) -> Vec<Effect> {
                 }
                 Action::Fetch { req, .. } => next.extend(node.h.input(Input::FetchDone {
                     req,
-                    outcome: Ok(Vec::new()),
+                    outcome: Ok(Fetched::default()),
                 })),
                 Action::Bind { socket } => next.extend(node.h.input(Input::SocketBound {
                     socket,

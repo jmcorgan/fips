@@ -50,7 +50,9 @@ use super::super::types::{
     FailureReply, NostrFailureDecision, OverlayAdvert, SIGNAL_KIND, TraversalAddress,
     TraversalAnswer, TraversalOffer,
 };
-use super::io::{Action, ConnectId, Interfaces, PeerKey, Read, Reply, ReplyId, ReqId, SocketId};
+use super::io::{
+    Action, ConnectId, Fetched, Interfaces, PeerKey, Read, Reply, ReplyId, ReqId, SocketId,
+};
 use super::log::{Log, Source};
 use super::{Now, Rendezvous};
 
@@ -667,7 +669,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
     pub(super) fn session_fetched(
         &mut self,
         req: ReqId,
-        outcome: Result<Vec<Event>, String>,
+        outcome: Result<Fetched, String>,
         now: Now<I>,
     ) {
         let Some(key) = self.sessions.by_req(req) else {
@@ -692,13 +694,13 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
     /// whose id or signature does not verify is counted and dropped, as if
     /// no relay had sent it, so a forged newer list cannot redirect the
     /// signals.
-    fn inbox_fetched(&mut self, key: Key, outcome: Result<Vec<Event>, String>) {
+    fn inbox_fetched(&mut self, key: Key, outcome: Result<Fetched, String>) {
         if let Err(error) = &outcome {
             self.log(Log::InboxFetchFailed {
                 error: error.clone(),
             });
         }
-        let outcome = outcome.map(|events| self.authentic_only(events));
+        let outcome = outcome.map(|fetched| self.authentic_only(fetched.events));
         let Some(session) = self.sessions.get(key) else {
             return;
         };

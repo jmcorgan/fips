@@ -183,8 +183,11 @@ When the node decides to dial a peer that is eligible for Nostr
 resolution (a `via_nostr` peer, or any peer under `policy: open`), it
 issues a Nostr REQ filtered by `author = peer_pubkey`, `kind = 37195`,
 `#d = fips-overlay-v1`. The fetch is time-bounded (~2 s) and runs
-against all configured `advert_relays` in parallel. The first valid
-advert wins; adverts whose `protocol` tag does not match the local
+against all configured `advert_relays` in parallel. The node keeps only
+events that match what it asked for, and of those the newest four from
+each relay, so a relay that sends more, or something else, can neither
+make the node hold it all nor hide another relay's answer. The newest
+valid advert wins; adverts whose `protocol` tag does not match the local
 `app` value are rejected at validation. So is an advert whose content
 is over 8 KiB, checked before it is parsed, or any of whose
 `endpoints`, `signalRelays` and `stunServers` lists has more than 32

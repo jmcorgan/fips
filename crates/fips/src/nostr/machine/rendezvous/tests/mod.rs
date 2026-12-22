@@ -201,6 +201,14 @@ pub(super) fn publishes(actions: &[Action]) -> Vec<(ReqId, Vec<String>, Event, O
         .collect()
 }
 
+/// A fetch that found `events`, and nothing its filter does not match.
+pub(super) fn fetched(events: Vec<Event>) -> Fetched {
+    Fetched {
+        events,
+        unmatched: false,
+    }
+}
+
 /// The fetches among `actions`.
 pub(super) fn fetches(actions: &[Action]) -> Vec<(ReqId, Vec<String>, nostr::filter::Filter)> {
     actions
