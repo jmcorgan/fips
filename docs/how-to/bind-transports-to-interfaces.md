@@ -75,10 +75,7 @@ OpenWrt ships `bind_addr: "[::]:2121"` instead, a dual-stack bind;
 keep it there, here and in Step 2. Phones on the access SSID learn
 the router's addresses from its mDNS advert and prefer the IPv6
 link-local one, and an IPv4-only `0.0.0.0` bind silently drops their
-first handshake message. An instance bound to `[::]` does not dial a
-peer address written as a plain IPv4 `ip:port`, so on OpenWrt write
-an IPv4 peer address in its IPv4-mapped form, as in
-`[::ffff:203.0.113.5]:2121` (Step 3).
+first handshake message. A dual-stack instance dials IPv4 peers too.
 
 ### Step 2: Give each NIC an instance of its own
 
@@ -133,7 +130,9 @@ instance's interface is missing the node reports `Degraded`.
 With named instances, write each peer address's transport as
 `udp/<instance>`. A bare `udp` is dialled on the first-created
 instance that holds a socket of the address's family, bound or not,
-and the configuration does not let you choose which that is. To reach
+and the configuration does not let you choose which that is. An IPv4
+address takes an instance on a dual-stack `[::]` only when none is on
+an IPv4 address. To reach
 one peer over both NICs, list its address once per instance:
 
 ```yaml
@@ -156,10 +155,13 @@ link holds a path over each instance; a peer without multipath keeps
 the link on one path. To rank the two, set `role` on the instances
 (see [Multipath](../reference/configuration.md#multipath-nodepath)).
 
-Write the address as a numeric `ip:port`. On an instance bound to
-`[::]`, as on OpenWrt, write an IPv4 address in its IPv4-mapped form,
-`[::ffff:203.0.113.5]:2121`: the node dials a plain IPv4 address only
-on an instance bound to an IPv4 address, and on any other it logs
+Write the address as a numeric `ip:port`. An instance bound to `[::]`,
+as on OpenWrt, dials an IPv4 address where its socket is dual-stack,
+the default on Linux and macOS; `fipsctl` then shows the peer at the
+IPv4-mapped form, `[::ffff:203.0.113.5]:2121`. Where the host makes
+such a socket IPv6-only (`net.ipv6.bindv6only=1` on Linux), or the
+instance is bound to a specific IPv6 address, an IPv4 address is not
+dialled on it, and the node logs
 `No compatible operational UDP transport for address` at `debug`.
 An instance-qualified address with a host name is not dialled at all;
 with no other address the daemon logs:

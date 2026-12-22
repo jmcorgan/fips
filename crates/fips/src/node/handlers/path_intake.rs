@@ -27,7 +27,7 @@ use fips_core::proto::path::{Input, Source};
 
 use crate::config::{PeerAddress, PeerConfig};
 use crate::node::Node;
-use crate::transport::TransportHandle;
+use crate::transport::{TransportHandle, udp_dial_addr};
 use fips_core::identity::{NodeAddr, PeerIdentity};
 use fips_core::transport::{TransportAddr, TransportId};
 
@@ -342,25 +342,30 @@ pub(in crate::node) struct UdpLane {
     pub(in crate::node) ifindex: Option<u32>,
     /// Its local address.
     pub(in crate::node) local: SocketAddr,
+    /// Whether its socket is IPv6 only (`IPV6_V6ONLY`).
+    pub(in crate::node) only_v6: bool,
 }
 
 /// The UDP transport an mDNS advert of `addr` that arrived on `interfaces`
-/// is a candidate on: among `lanes` of `addr`'s address family, the lowest
-/// id bound to one of those interfaces, or else the lowest id, the one a
-/// dial of the address takes. With two instances bound to two interfaces,
-/// the advert's own interface is the one its address is reachable on.
+/// is a candidate on, and the address it reaches it at: among the `lanes`
+/// that can send to `addr`, one bound to one of those interfaces, or else
+/// the one a dial of the address takes. Either way a lane of `addr`'s own
+/// address family comes before a dual-stack one, and then the lowest id.
+/// With two instances bound to two interfaces, the advert's own interface is
+/// the one its address is reachable on.
 pub(in crate::node) fn mdns_lane(
     lanes: &[UdpLane],
     addr: SocketAddr,
     interfaces: &[u32],
-) -> Option<TransportId> {
-    let family = lanes.iter().filter(|l| l.local.is_ipv4() == addr.is_ipv4());
-    family
-        .clone()
-        .filter(|l| l.ifindex.is_some_and(|i| interfaces.contains(&i)))
-        .map(|l| l.id)
-        .min_by_key(|id| id.as_u32())
-        .or_else(|| family.map(|l| l.id).min_by_key(|id| id.as_u32()))
+) -> Option<(TransportId, SocketAddr)> {
+    lanes
+        .iter()
+        .filter_map(|l| Some((l, udp_dial_addr(l.local, l.only_v6, addr)?)))
+        .min_by_key(|(l, dial)| {
+            let arrived = l.ifindex.is_some_and(|i| interfaces.contains(&i));
+            (!arrived, *dial != addr, l.id.as_u32())
+        })
+        .map(|(l, dial)| (l.id, dial))
 }
 
 /// The OS index of the interface the UDP transport `handle` is bound to,
@@ -402,6 +407,7 @@ impl Node {
                     id: *id,
                     ifindex: bound_index(handle),
                     local: handle.local_addr()?,
+                    only_v6: handle.only_v6(),
                 })
             })
             .collect()

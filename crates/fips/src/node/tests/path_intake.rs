@@ -189,13 +189,19 @@ fn a_whole_list_gives_candidates_for_new_pairs_and_unlisted_for_dropped_ones() {
 }
 
 /// A UDP lane numbered `id`, bound to interface `ifindex` if any, local at
-/// `local`.
+/// `local`, and dual-stack if that is the IPv6 wildcard.
 fn lane(id: u32, ifindex: Option<u32>, local: &str) -> UdpLane {
     UdpLane {
         id: TransportId::new(id),
         ifindex,
         local: local.parse().unwrap(),
+        only_v6: false,
     }
+}
+
+/// The lane numbered `id`, reaching the peer at `addr`.
+fn on(id: u32, addr: std::net::SocketAddr) -> Option<(TransportId, std::net::SocketAddr)> {
+    Some((TransportId::new(id), addr))
 }
 
 /// An mDNS advert is a candidate on the UDP instance bound to the interface
@@ -210,10 +216,10 @@ fn an_mdns_advert_is_attributed_to_the_instance_bound_to_its_interface() {
         lane(4, Some(3), "0.0.0.0:2123"),
     ];
     let v4: std::net::SocketAddr = "192.0.2.7:2121".parse().unwrap();
-    assert_eq!(mdns_lane(&lanes, v4, &[3]), Some(TransportId::new(2)));
-    assert_eq!(mdns_lane(&lanes, v4, &[9, 2]), Some(TransportId::new(1)));
+    assert_eq!(mdns_lane(&lanes, v4, &[3]), on(2, v4));
+    assert_eq!(mdns_lane(&lanes, v4, &[9, 2]), on(1, v4));
     let v6: std::net::SocketAddr = "[fe80::7%3]:2121".parse().unwrap();
-    assert_eq!(mdns_lane(&lanes, v6, &[3]), Some(TransportId::new(3)));
+    assert_eq!(mdns_lane(&lanes, v6, &[3]), on(3, v6));
 }
 
 /// An advert on no interface a lane is bound to falls back to the lowest
@@ -227,12 +233,33 @@ fn an_advert_on_no_bound_interface_falls_back_to_the_lowest_compatible_instance(
         lane(1, Some(4), "[::]:2121"),
     ];
     let v4: std::net::SocketAddr = "192.0.2.7:2121".parse().unwrap();
-    assert_eq!(mdns_lane(&lanes, v4, &[9]), Some(TransportId::new(3)));
-    assert_eq!(mdns_lane(&lanes, v4, &[]), Some(TransportId::new(3)));
+    assert_eq!(mdns_lane(&lanes, v4, &[9]), on(3, v4));
+    assert_eq!(mdns_lane(&lanes, v4, &[]), on(3, v4));
     assert_eq!(
         mdns_lane(&lanes[..2], "[fe80::7%4]:2121".parse().unwrap(), &[4]),
         None
     );
+}
+
+/// A dual-stack IPv6 instance takes an IPv4 advert, at the IPv4-mapped
+/// address, when it is the one bound to the advert's interface or when no
+/// IPv4 instance is up. An IPv6-only one never does.
+#[test]
+fn an_ipv4_advert_is_attributed_to_a_dual_stack_instance_on_its_interface_at_the_mapped_address() {
+    let v4: std::net::SocketAddr = "192.0.2.7:2121".parse().unwrap();
+    let mapped: std::net::SocketAddr = "[::ffff:192.0.2.7]:2121".parse().unwrap();
+    let four = lane(1, Some(2), "0.0.0.0:2121");
+    let dual = lane(2, Some(3), "[::]:2121");
+    assert_eq!(mdns_lane(&[four, dual], v4, &[3]), on(2, mapped));
+    assert_eq!(mdns_lane(&[four, dual], v4, &[9]), on(1, v4));
+    assert_eq!(mdns_lane(&[dual], v4, &[9]), on(2, mapped));
+
+    let only = UdpLane {
+        only_v6: true,
+        ..dual
+    };
+    assert_eq!(mdns_lane(&[four, only], v4, &[3]), on(1, v4));
+    assert_eq!(mdns_lane(&[only], v4, &[3]), None);
 }
 
 /// With multipath enabled, an mDNS advert of a peer the node holds a link

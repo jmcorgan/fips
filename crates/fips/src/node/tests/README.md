@@ -100,7 +100,9 @@ it holds the node to. In outline:
   stops, while the socket still answers),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
-  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_iface.rs` (a UDP
+  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
+  instance a numeric address is dialled on: a dual-stack `[::]` one takes an
+  IPv4 address where no IPv4 one is up), `udp_iface.rs` (a UDP
   instance whose interface is missing at start), `advert_dial.rs` (an
   open-discovery advert's host name dialed only at an address the advert
   endpoint rule admits, by the retry schedule and by the fallback after a

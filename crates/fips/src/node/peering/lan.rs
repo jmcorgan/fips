@@ -93,7 +93,8 @@ pub(in crate::node) struct PendingPair {
     pub identity: PeerIdentity,
     /// The UDP transport to dial over.
     pub transport_id: TransportId,
-    /// The advertised address.
+    /// The address to dial: the advertised one, or its IPv4-mapped form where
+    /// the transport is a dual-stack IPv6 one.
     pub addr: SocketAddr,
     /// OS indexes of the interfaces the advert's address record arrived on.
     pub interfaces: Vec<u32>,

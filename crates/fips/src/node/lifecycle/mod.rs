@@ -44,13 +44,6 @@ const OPEN_DISCOVERY_RETRY_LIFETIME_MULTIPLIER: u64 = 2;
 const MAX_PARALLEL_PATH_CANDIDATES_PER_PEER: usize = 4;
 const MAX_DISCOVERY_CONNECTS_PER_TICK: usize = 16;
 
-fn socket_addr_families_compatible(local: SocketAddr, remote: SocketAddr) -> bool {
-    matches!(
-        (local, remote),
-        (SocketAddr::V4(_), SocketAddr::V4(_)) | (SocketAddr::V6(_), SocketAddr::V6(_))
-    )
-}
-
 /// Why [`Node::pair_of`] found no operational transport for a peer address.
 pub(in crate::node) struct Unresolved {
     /// The debug line a dial of the address gives.
@@ -569,12 +562,17 @@ impl Node {
         })
     }
 
-    /// Find a UDP transport whose bound socket can send to `remote_addr`.
+    /// Find a UDP transport whose bound socket can send to `remote_addr`, and
+    /// the address it reaches it at.
     ///
     /// LAN discovery can surface both IPv4 and IPv6 addresses for the same
     /// service. A wildcard IPv4 socket cannot send to an IPv6 link-local
-    /// target, and vice versa, so callers must choose by socket family rather
-    /// than by transport type alone.
+    /// target, so callers must choose by socket family rather than by
+    /// transport type alone. A dual-stack `[::]` socket sends to an IPv4
+    /// target at its IPv4-mapped address, which is then the address returned,
+    /// but only where no IPv4 socket can: an IPv4 socket is preferred, so
+    /// adding a `[::]` instance does not move the IPv4 peers of one that is
+    /// already there.
     ///
     /// `instance` names a specific configured UDP instance
     /// ([`TransportSpec`](crate::config::TransportSpec)) and is the only way to
@@ -596,12 +594,8 @@ impl Node {
                     && handle.is_operational()
                     && !self.supervisor.nostr_rendezvous.is_bootstrap_transport(id)
             })
-            .filter_map(|(id, handle)| {
-                let local_addr = handle.local_addr()?;
-                socket_addr_families_compatible(local_addr, remote_addr)
-                    .then_some((*id, local_addr))
-            })
-            .min_by_key(|(id, _)| id.as_u32())
+            .filter_map(|(id, handle)| Some((*id, handle.udp_dial_addr(remote_addr)?)))
+            .min_by_key(|(id, dial)| (*dial != remote_addr, id.as_u32()))
     }
 
     /// Initiate a connection to a peer on a specific transport and address.
@@ -1584,7 +1578,7 @@ impl Node {
             let mut rng = rand::rng();
             for event in events {
                 let crate::mdns::LanEvent::Discovered(peer) = event;
-                let Some((transport_id, _local_addr)) =
+                let Some((transport_id, dial_addr)) =
                     self.find_udp_transport_for_remote_addr(peer.addr, None)
                 else {
                     debug!(
@@ -1632,19 +1626,19 @@ impl Node {
                 // instance on its interface (multipath v1 draft, Section
                 // 5.4, the note); its offer to the LAN set below stays.
                 if self.peers.contains_key(identity.node_addr())
-                    && let Some(lane) = mdns_lane(&lanes, peer.addr, &peer.interfaces)
+                    && let Some((lane, addr)) = mdns_lane(&lanes, peer.addr, &peer.interfaces)
                 {
                     linked.push((
                         *identity.node_addr(),
                         lane,
-                        TransportAddr::from_socket_addr(peer.addr),
+                        TransportAddr::from_socket_addr(addr),
                     ));
                 }
                 let pair = PendingPair {
                     node: *identity.node_addr(),
                     identity,
                     transport_id,
-                    addr: peer.addr,
+                    addr: dial_addr,
                     interfaces: peer.interfaces,
                     first_seen_ms: now_ms,
                 };
@@ -2854,11 +2848,15 @@ impl Node {
         let tid = if spec.kind == "udp"
             && let Ok(remote_socket_addr) = addr.addr.parse::<SocketAddr>()
         {
-            self.find_udp_transport_for_remote_addr(remote_socket_addr, spec.instance)
-                .map(|(id, _)| id)
+            let (id, dial) = self
+                .find_udp_transport_for_remote_addr(remote_socket_addr, spec.instance)
                 .ok_or(Unresolved::new(
                     "No compatible operational UDP transport for address",
-                ))?
+                ))?;
+            if dial != remote_socket_addr {
+                return Ok((id, TransportAddr::from_socket_addr(dial)));
+            }
+            id
         } else if spec.instance.is_some() {
             // Only the UDP resolver above can honour an instance name.
             // Matching any instance of the type here would be the silent
@@ -3661,7 +3659,8 @@ impl Node {
     /// The candidate is matched as a pair. Every transport its spec admits
     /// is tried, whether or not it is operational: the type must be equal,
     /// and so must the instance where the spec names one. On each, the
-    /// address is taken as its string, and the pair matches when the peer
+    /// address is taken as its string, or as the IPv4-mapped address a
+    /// dual-stack UDP socket reaches it at, and the pair matches when the peer
     /// holds it as its active path. An Ethernet address (`interface/mac`)
     /// therefore never matches the MAC its path holds, as the string
     /// comparison this replaces never matched it. Trying every admitted
@@ -3706,15 +3705,19 @@ impl Node {
         // every NDP callback — would re-dial a peer it is already connected to,
         // forever.
         let spec = candidate.spec();
+        let numeric = candidate.addr.parse::<SocketAddr>().ok();
         self.transports
             .iter()
             .filter(|(_, handle)| {
                 handle.transport_type().name == spec.kind
                     && spec.instance.is_none_or(|want| handle.name() == Some(want))
             })
-            .any(|(id, _)| {
+            .any(|(id, handle)| {
+                let mapped = numeric
+                    .and_then(|remote| handle.udp_dial_addr(remote).filter(|a| *a != remote))
+                    .map(TransportAddr::from_socket_addr);
                 matches!(
-                    peer.path_match(*id, &addr),
+                    peer.path_match(*id, mapped.as_ref().unwrap_or(&addr)),
                     fips_core::proto::path::Match::Proven { active: true, .. }
                 )
             })
