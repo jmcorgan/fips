@@ -35,6 +35,15 @@ the actions the machine queues.
   publish that reached no relay is logged and otherwise treated as sent; a
   learned address is observed again when it ages out, with no new
   snapshot; and the wildcard notes are logged once per assembly.
+- `reopen.rs`: a subscription a relay closed is logged and opened again on
+  that relay alone, with nothing published; the wait is 2 s, doubling to
+  60 s, per relay, and starts over once the subscription has stood a minute;
+  subscriptions closed together share one wait; a failed reopening is tried
+  again, and none runs beside another on one relay; a close for want of
+  authentication is neither logged nor acted on when the client gets the
+  subscription back, and is both when it does not; a relay that closes over
+  and over is logged once a wait, one we did not open the subscription on is
+  ignored, and a long reason is cut short in the log.
 - `queries.rs`: a peer's endpoints from the cache or the newest fetched
   advert by the peer, and `MissingAdvert` when there is none; a forged
   newer advert does not displace the genuine one in a fetch; the

@@ -190,6 +190,27 @@ impl RelayClient {
         Ok(output.success.len())
     }
 
+    /// Open the subscription `id` to `filter` again on the relay `url`,
+    /// which closed it. The client may still hold it there: it drops a
+    /// subscription closed with most reasons, but keeps one closed with
+    /// `rate-limited` or `auth-required` until the next connection, and
+    /// refuses a subscribe under an id it holds. So it is dropped first.
+    pub(super) async fn reopen(
+        &self,
+        url: &RelayUrl,
+        filter: Filter,
+        id: SubscriptionId,
+    ) -> Result<(), Error> {
+        let relay = self
+            .client
+            .relay(url)
+            .await?
+            .ok_or_else(|| Error::other("relay not found"))?;
+        relay.unsubscribe(&id).await?;
+        relay.subscribe(filter).with_id(id).await?;
+        Ok(())
+    }
+
     /// Close every relay connection and end the notification stream.
     pub(super) async fn shutdown(&self) {
         self.client.shutdown().await;

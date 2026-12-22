@@ -117,6 +117,17 @@ pub enum Input {
     RelayEvent { relay: RelayUrl, event: Box<Event> },
     /// The subscribe `req` ended.
     SubscribeDone { req: ReqId, outcome: Outcome },
+    /// `relay` ended our subscription `sub` with CLOSED, giving `reason`.
+    SubscriptionClosed {
+        relay: RelayUrl,
+        sub: SubId,
+        reason: String,
+    },
+    /// `relay` has sent every event it stored for `sub`, so it holds the
+    /// subscription.
+    SubscriptionHeld { relay: RelayUrl, sub: SubId },
+    /// The reopening `req` ended.
+    ReopenDone { req: ReqId, outcome: Outcome },
     /// The publish `req` ended.
     PublishDone { req: ReqId, outcome: Outcome },
     /// The fetch `req` ended: the events the relays returned, or the
@@ -231,6 +242,15 @@ pub enum Action {
     Subscribe {
         req: ReqId,
         subs: Vec<(SubId, Vec<String>, Filter)>,
+        timeout: Duration,
+    },
+    /// Drop each of `subs` on `relay` if the client still holds it there,
+    /// and open it on that relay again, under one deadline; report
+    /// `ReopenDone`: the first error, or `Ok`.
+    Reopen {
+        req: ReqId,
+        relay: RelayUrl,
+        subs: Vec<(SubId, Filter)>,
         timeout: Duration,
     },
     /// Send `event` to `relays`, within `timeout` if there is one, and

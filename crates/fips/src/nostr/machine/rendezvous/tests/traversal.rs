@@ -726,6 +726,31 @@ fn suppressing_a_peers_offer_resends_ours_once() {
 }
 
 #[test]
+fn an_offer_suppressed_while_our_resend_is_publishing_sends_no_second_copy() {
+    let peer = ordered_peer(true);
+    let (mut h, ours) = awaiting(peer);
+    let mut sent = Vec::new();
+    for session in ["their-session-1", "their-session-2"] {
+        let offer = offer_from(&h, peer, session);
+        let actions = deliver(&mut h, peer, &offer);
+        assert!(
+            logs(&actions)
+                .iter()
+                .any(|l| matches!(l, Log::ResponderSuppressed { .. })),
+            "precondition: the peer's offer is suppressed ({session}): {actions:?}"
+        );
+        for (_, body) in signals_to(&actions, peer) {
+            sent.push(serde_json::from_str::<TraversalOffer>(&body).unwrap());
+        }
+    }
+    assert_eq!(
+        sent,
+        vec![ours],
+        "one copy of our offer should be sent while its publish runs"
+    );
+}
+
+#[test]
 fn a_failed_resend_is_tried_again_on_the_next_suppression() {
     let peer = ordered_peer(true);
     let (mut h, ours) = awaiting(peer);

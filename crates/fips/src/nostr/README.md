@@ -31,7 +31,11 @@ channel, subscribing, fetching, sending, closing the connections at shutdown)
 goes through its `RelayClient`, one method per call, and each caller maps the
 client's error onto `BootstrapError`. Each of the machine's subscriptions is
 opened under an id the pump draws once and reuses on every retry, so a relay
-that already holds it is not given a second. The client answers a relay's
+that already holds it is not given a second. A relay's CLOSED for one of them
+goes from the notification stream to the machine, which opens that
+subscription again on that relay after a wait; the client may still hold it
+there, so `RelayClient::reopen` drops it first. A relay that refuses a
+subscription with a NOTICE alone is not noticed. The client answers a relay's
 NIP-42 challenge through `PumpAuthenticator`, which asks the pump, so the node
 key signs only in the machine.
 

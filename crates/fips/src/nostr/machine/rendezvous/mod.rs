@@ -45,7 +45,7 @@ use super::event::inbox::inbox_list;
 use super::inbox::{Lists, Purpose};
 use super::params::{ADVERT_FETCH_TIMEOUT, ADVERT_PUBLISH_TIMEOUT, Params, STARTUP_OP_TIMEOUT};
 use super::punch::refusal::RefusalWarnGate;
-use super::relays::Book;
+use super::relays::{Book, Reopens};
 use super::stun::client::{Observation, Out};
 use super::traversal::admission::Admission;
 use super::traversal::election::Election;
@@ -117,6 +117,13 @@ struct PublicObservation<I, E> {
     resolving: Option<ReqId>,
 }
 
+/// How much of a relay's reason for a CLOSED is logged, in characters: the
+/// relay chooses the text.
+const MAX_CLOSED_REASON_CHARS: usize = 128;
+
+/// How a CLOSED for want of authentication begins (NIP-42).
+const AUTH_REQUIRED: &str = "auth-required:";
+
 /// The advert publish in flight: its event and the endpoints it carries,
 /// for the line logged when it ends.
 #[derive(Debug)]
@@ -138,6 +145,8 @@ pub struct Rendezvous<I: Instant, E: EntropySource> {
     observation: Option<PublicObservation<I, E>>,
     publishing: Option<Publishing>,
     relays: Option<Book<I>>,
+    /// The subscriptions relays closed, waiting to be opened again.
+    reopens: Reopens<I>,
     inbox: Lists<I>,
     fetches: BTreeMap<ReqId, Fetching>,
     /// Each publish in flight: the event's kind, its id, and how many relays
@@ -241,6 +250,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
             cache,
             publishing: None,
             relays: None,
+            reopens: Reopens::new(),
             inbox: Lists::new(),
             fetches: BTreeMap::new(),
             sent: BTreeMap::new(),
@@ -268,6 +278,13 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
             Input::RelayEvent { event, .. } if Self::is_signal(&event) => self.signal(event, now),
             Input::RelayEvent { relay, event } => self.relay_event(relay, event, now),
             Input::SubscribeDone { req, outcome } => self.subscribe_done(req, outcome, now),
+            Input::SubscriptionClosed { relay, sub, reason } => {
+                self.subscription_closed(relay, sub, &reason, now);
+            }
+            Input::SubscriptionHeld { relay, sub } => {
+                self.reopens.held(&relay, sub, now.mono);
+            }
+            Input::ReopenDone { req, outcome } => self.reopen_done(req, outcome, now),
             Input::PublishDone { req, outcome } => self.publish_done(req, outcome, now),
             Input::FetchDone { req, outcome } => self.fetch_done(req, outcome, now),
             Input::AuthChallenge {
@@ -439,6 +456,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         {
             self.subscribe();
         }
+        self.reopen(now);
         if self.inbox.due(now.mono) {
             self.publish_inbox(Purpose::Republish, now);
         }
@@ -467,6 +485,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
     pub fn poll_timeout(&self) -> Option<I> {
         [
             self.relays.as_ref().and_then(Book::deadline),
+            self.reopens.deadline(),
             self.inbox.deadline(),
             self.schedule.deadline(),
             self.cache.bound_release_at(),
@@ -611,7 +630,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         let adverts = SubId(self.id());
         let req = ReqId(self.id());
         self.relays = Some(Book::new(signals, adverts, req));
-        self.push_subscribe(req, signals, adverts);
+        self.push_subscribe(req);
         self.schedule.start(now.mono);
     }
 
@@ -622,14 +641,17 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
             return;
         };
         relays.retrying(req);
-        let (signals, adverts) = (relays.signals, relays.adverts);
-        self.push_subscribe(req, signals, adverts);
+        self.push_subscribe(req);
     }
 
-    fn push_subscribe(&mut self, req: ReqId, signals: SubId, adverts: SubId) {
-        let subs = alloc::vec![
+    /// Our subscriptions, once started: each one's id, relays and filter.
+    fn subscriptions(&self) -> Vec<(SubId, Vec<String>, Filter)> {
+        let Some(relays) = self.relays.as_ref() else {
+            return Vec::new();
+        };
+        alloc::vec![
             (
-                signals,
+                relays.signals,
                 self.params.dm_relays.clone(),
                 Filter::new()
                     .kind(Kind::Custom(SIGNAL_KIND))
@@ -637,18 +659,95 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                     .limit(0),
             ),
             (
-                adverts,
+                relays.adverts,
                 self.params.advert_relays.clone(),
                 Filter::new()
                     .kind(Kind::Custom(ADVERT_KIND))
                     .identifier(ADVERT_IDENTIFIER),
             ),
-        ];
+        ]
+    }
+
+    fn push_subscribe(&mut self, req: ReqId) {
+        let subs = self.subscriptions();
         self.actions.push_back(Action::Subscribe {
             req,
             subs,
             timeout: STARTUP_OP_TIMEOUT,
         });
+    }
+
+    /// `relay` ended `sub` with CLOSED: open it there again after the
+    /// relay's wait. With `auth-required` a relay asks for the
+    /// authentication the client then gives, after which the client asks for
+    /// the subscription again itself, so that reason is logged only if the
+    /// wait ends first.
+    fn subscription_closed(&mut self, relay: RelayUrl, sub: SubId, reason: &str, now: Now<I>) {
+        let ours = self.subscriptions().iter().any(|(id, urls, _)| {
+            *id == sub
+                && urls
+                    .iter()
+                    .any(|url| RelayUrl::parse(url).is_ok_and(|url| url == relay))
+        });
+        if !ours {
+            return;
+        }
+        let reason: String = reason.chars().take(MAX_CLOSED_REASON_CHARS).collect();
+        if reason.starts_with(AUTH_REQUIRED) {
+            self.reopens.closed(&relay, sub, Some(reason), now.mono);
+        } else if let Some(wait) = self.reopens.closed(&relay, sub, None, now.mono) {
+            self.log_closed(&relay, sub, reason, wait);
+        }
+    }
+
+    fn log_closed(&mut self, relay: &RelayUrl, sub: SubId, reason: String, wait: Duration) {
+        let signals = self.relays.as_ref().is_some_and(|r| r.signals == sub);
+        self.log(Log::SubscriptionClosed {
+            relay: relay.to_string(),
+            subscription: if signals { "signals" } else { "adverts" },
+            reason,
+            wait_secs: wait.as_secs(),
+        });
+    }
+
+    /// Open the closed subscriptions of every relay whose wait is over.
+    fn reopen(&mut self, now: Now<I>) {
+        while let Some(relay) = self.reopens.due(now.mono) {
+            let req = ReqId(self.id());
+            let closed = self.reopens.reopening(&relay, req, now.mono);
+            let subs = self
+                .subscriptions()
+                .into_iter()
+                .filter(|(sub, _, _)| closed.contains_key(sub))
+                .map(|(sub, _, filter)| (sub, filter))
+                .collect();
+            for (sub, unlogged) in closed {
+                if let Some(reason) = unlogged {
+                    self.log_closed(&relay, sub, reason, Duration::ZERO);
+                }
+            }
+            self.actions.push_back(Action::Reopen {
+                req,
+                relay,
+                subs,
+                timeout: STARTUP_OP_TIMEOUT,
+            });
+        }
+    }
+
+    fn reopen_done(&mut self, req: ReqId, outcome: Outcome, now: Now<I>) {
+        let error = match outcome {
+            Outcome::Ok { .. } => return self.reopens.reopened(req),
+            Outcome::Err(error) => Error::Nostr(error).to_string(),
+            Outcome::TimedOut => "timed out".to_string(),
+        };
+        if let Some((relay, wait)) = self.reopens.failed(req, now.mono) {
+            self.log(Log::ReopenFailed {
+                relay: relay.to_string(),
+                error,
+                wait_secs: wait.as_secs(),
+            });
+        }
     }
 
     fn subscribe_done(&mut self, req: ReqId, outcome: Outcome, now: Now<I>) {

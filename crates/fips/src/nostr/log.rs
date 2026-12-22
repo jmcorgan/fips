@@ -94,6 +94,31 @@ pub(super) fn render(line: &Log) {
             timeout_ms = *timeout_ms,
             "Nostr discovery relay subscribe timed out"
         ),
+        // The reason is the relay's own text, so it is printed escaped.
+        Log::SubscriptionClosed {
+            relay,
+            subscription,
+            reason,
+            wait_secs,
+        } => warn!(
+            target: "fips::nostr::runtime",
+            relay = %relay,
+            subscription = *subscription,
+            reason = ?reason,
+            wait_secs = *wait_secs,
+            "Nostr relay closed a subscription; opening it again"
+        ),
+        Log::ReopenFailed {
+            relay,
+            error,
+            wait_secs,
+        } => debug!(
+            target: "fips::nostr::runtime",
+            relay = %relay,
+            error = %error,
+            wait_secs = *wait_secs,
+            "failed to open a closed Nostr subscription again; will retry"
+        ),
         Log::InboxFailed { error } => warn!(
             target: "fips::nostr::runtime",
             error = %error,

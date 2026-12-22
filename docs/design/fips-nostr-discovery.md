@@ -434,7 +434,17 @@ signal relays the recipient's advert names, and the local `dm_relays`
 list, kept to relays already in the node's own pool. The inbox list
 costs one extra NIP-17 fetch per offer.
 
-There is no per-relay rate limiting or health check. The relay model
+A relay can end a subscription with a CLOSED message. The node logs a
+warning with the relay's reason and opens that subscription again on that
+relay alone, on the same connection if it is still up: after 2 s, doubling
+to 60 s while the relay keeps closing it, and from 2 s again once it has
+stood for a minute. A relay that closes a subscription to ask for
+authentication (NIP-42) is given it, and is logged only if it has not
+taken the subscription back within the wait. A relay that refuses a
+subscription with only a NOTICE is not noticed: the node takes the
+subscription as open.
+
+There is no other per-relay rate limiting or health check. The relay model
 assumes that an operator chooses relays they trust to be best-effort
 available and that outright misbehavior is handled at the offer
 semaphore and replay-cache layers downstream.

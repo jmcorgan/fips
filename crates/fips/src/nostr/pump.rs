@@ -26,7 +26,7 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use futures::StreamExt;
 use nostr::event::{Event, Kind};
-use nostr::message::SubscriptionId;
+use nostr::message::{RelayMessage, SubscriptionId};
 use nostr::types::RelayUrl;
 use nostr_sdk::client::ClientNotification;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -310,24 +310,47 @@ impl Pump {
         }
     }
 
-    /// Hand an event a relay delivered to the machine: an advert, or a
-    /// traversal signal. A signal normally arrives on the signal router's
+    /// Hand the machine what a relay sent that concerns it: an advert, a
+    /// traversal signal, or the relay's CLOSED or EOSE for one of the
+    /// machine's subscriptions. A signal normally arrives on the signal router's
     /// channel; one that ever reached the client's stream is handed over
     /// the same way.
     fn dispatch(&mut self, note: ClientNotification) {
-        let ClientNotification::Event {
-            relay_url, event, ..
-        } = note
-        else {
-            return;
-        };
-        if event.kind == Kind::Custom(ADVERT_KIND) || event.kind == Kind::Custom(SIGNAL_KIND) {
-            let input = Input::RelayEvent {
-                relay: relay_url,
+        let input = match note {
+            ClientNotification::Event {
+                relay_url: relay,
                 event,
-            };
-            self.machine.handle(input, now());
-        }
+                ..
+            } if event.kind == Kind::Custom(ADVERT_KIND)
+                || event.kind == Kind::Custom(SIGNAL_KIND) =>
+            {
+                Input::RelayEvent { relay, event }
+            }
+            ClientNotification::Message {
+                relay_url: relay,
+                message,
+            } => match *message {
+                RelayMessage::Closed {
+                    subscription_id,
+                    message,
+                } => {
+                    let Some(sub) = self.sub_of(&subscription_id) else {
+                        return;
+                    };
+                    let reason = message.into_owned();
+                    Input::SubscriptionClosed { relay, sub, reason }
+                }
+                RelayMessage::EndOfStoredEvents(subscription_id) => {
+                    let Some(sub) = self.sub_of(&subscription_id) else {
+                        return;
+                    };
+                    Input::SubscriptionHeld { relay, sub }
+                }
+                _ => return,
+            },
+            _ => return,
+        };
+        self.machine.handle(input, now());
     }
 
     /// Keep `replier` for the machine's answer, under a fresh reply id.
@@ -464,6 +487,15 @@ impl Pump {
             .clone()
     }
 
+    /// The machine's subscription opened under `id`, if it is one of its own
+    /// and not a fetch's.
+    fn sub_of(&self, id: &SubscriptionId) -> Option<SubId> {
+        self.subscriptions
+            .iter()
+            .find(|(_, held)| *held == id)
+            .map(|(sub, _)| *sub)
+    }
+
     /// Run `operation` in a task of its own and post the input it gives.
     fn spawn(&mut self, operation: impl Future<Output = Input> + Send + 'static) {
         let inbox = self.inbox.clone();
@@ -501,6 +533,32 @@ impl Pump {
                         Err(_) => Outcome::TimedOut,
                     };
                     Input::SubscribeDone { req, outcome }
+                });
+            }
+            Action::Reopen {
+                req,
+                relay,
+                subs,
+                timeout,
+            } => {
+                let client = self.client.clone();
+                let subs: Vec<_> = subs
+                    .into_iter()
+                    .map(|(sub, filter)| (self.subscription_id(sub), filter))
+                    .collect();
+                self.spawn(async move {
+                    let reopen = async {
+                        for (id, filter) in subs {
+                            client.reopen(&relay, filter, id).await?;
+                        }
+                        Ok::<(), super::relay::Error>(())
+                    };
+                    let outcome = match tokio::time::timeout(timeout, reopen).await {
+                        Ok(Ok(())) => Outcome::Ok { reached: 1 },
+                        Ok(Err(e)) => Outcome::Err(e.to_string()),
+                        Err(_) => Outcome::TimedOut,
+                    };
+                    Input::ReopenDone { req, outcome }
                 });
             }
             Action::Publish {

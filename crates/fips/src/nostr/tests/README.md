@@ -82,6 +82,10 @@ Child modules of `mod.rs`:
   arriving after the reports is still adopted. A Windows-only test checks
   that a port-unreachable does not fail a receive on the traversal socket
   at all.
+- `scripted_relay.rs`: no tests, but the loopback relay the tests of
+  `pump.rs` and `relay.rs` script: it answers each client message with what
+  the test gives, sends what the test pushes (a CLOSED, an event nobody asked
+  for), and records what it was asked for on which connection.
 - `seen_session_cap.rs`: the seen-sessions memory
   (`Election::note_session_seen` in `machine/traversal/election.rs`) never
   forgets a session id whose offer can still be fresh. A full memory refuses
@@ -139,9 +143,10 @@ Tests of one file, each named `nostr::<file>::tests::...`:
   moved, the two lines added since for a peer event whose signature
   does not verify, and the two for an offer dropped because its sender is
   not a configured Nostr peer (warn once a minute with the count held back,
-  debug otherwise); and the protocol-mismatch warning, which keeps the
-  receive loop's target, text and fields now that the engine's handle logs
-  it, once per cooldown.
+  debug otherwise), and the two for a subscription a relay closed, whose
+  reason is printed escaped; and the protocol-mismatch warning, which keeps
+  the receive loop's target, text and fields now that the engine's handle
+  logs it, once per cooldown.
 - `pump.rs`, of `pump.rs`: the pump against nostr-sdk's in-process relay. It
   answers a relay that requires NIP-42 through the machine, and the stored
   advert the relay replays to the first subscribe is cached, which needs the
@@ -153,8 +158,13 @@ Tests of one file, each named `nostr::<file>::tests::...`:
   relay operation in flight; the start-up assembly waits for the public
   address the pump learns from a loopback STUN server; a retried subscribe
   reuses the first attempt's ids, so the client holds one subscription, not
-  two; and shutdown closes the relay connections. Three tests step a pump
-  built in the test without running it: a reply is sent only after the
+  two; and shutdown closes the relay connections. Against scripted relays, a
+  subscription closed with each kind of reason, those after which the relay
+  client forgets it and those after which it holds it, is asked for again on
+  the open connection and delivers, while the other relay is asked for
+  nothing and the inbox relay list is not published again; and a relay that
+  requires authentication is not reported as closing one. Three tests step a
+  pump built in the test without running it: a reply is sent only after the
   status it describes is stored; a socket the machine adopts reaches the
   node as an established link named `nostr-nat`, and its connect is
   forgotten; and a released connect is forgotten with no event sent.

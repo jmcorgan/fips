@@ -19,6 +19,12 @@ the node key the Nostr code signs with.
     to 60 s, and a successful one schedules the inbox relay list's daily
     republish. The advert is republished every `advert_refresh_secs` from
     start, not at start.
+  - `SubscriptionClosed`: a relay ended one of the two subscriptions. It is
+    logged at warn, once a wait, and opened again on that relay alone
+    (`Reopen`) when the relay's wait is over (`relays::Reopens`); the inbox
+    relay list is not published again. An `auth-required` close is logged
+    only if the wait ends before the client, having authenticated, has the
+    subscription back (`SubscriptionHeld`).
   - The advert publish: one at a time, plan, clamp, sign, send, with a
     request made during one coalesced into one more after it. A publish
     the client accepted but no relay took (the advert, or the inbox relay

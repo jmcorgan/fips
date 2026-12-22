@@ -17,6 +17,7 @@ use super::*;
 mod adverts;
 mod auth;
 mod queries;
+mod reopen;
 mod startup;
 mod traversal;
 
