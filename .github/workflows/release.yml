@@ -50,7 +50,12 @@ jobs:
             exit 0
           fi
 
-          args=(--repo "${GITHUB_REPOSITORY}" --title "FIPS ${TAG}")
+          # The tag's own commit, which is what is checked out here. Without a
+          # target the Release records the default branch, whatever branch the
+          # tag is on, and GITHUB_SHA is the dispatching branch's head on a
+          # manual run.
+          target=$(git rev-parse HEAD)
+          args=(--repo "${GITHUB_REPOSITORY}" --target "${target}" --title "FIPS ${TAG}")
 
           # A tag carrying a pre-release suffix (v0.5.0-rc1) is an RC: it is
           # marked as a pre-release and has no written notes of its own, since

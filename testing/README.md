@@ -553,7 +553,8 @@ it.
 No run makes a plain `cargo build --release` of its own. Where an integration
 suite that uses the package will run (tier 2 and above, a default run with
 no tier, or `--only` of `dns-resolver`, `deb-install` or `rpm-install`), the
-build stage starts building the `.deb` right after `nft-syntax`, in the
+build stage starts building the `.deb` right after `nft-syntax` and
+`lock-file`, in the
 pinned container (`packaging/debian/build-deb-container.sh`), and runs the
 lints beside it (below). It records the build as `deb-build` at the end of
 the stage and writes the package to `deploy/fips_<version>_<arch>.deb` in the

@@ -100,12 +100,12 @@ jobs:
       # It is keyed on the image tag the script computes, so any change that
       # would rebuild the image locally (base image, toolchain,
       # Dockerfile.build) also misses here and cannot pick up a stale image. Every run restores;
-      # only a push to maint, master or next saves, because the cache is
-      # scoped per ref and an entry saved by a pull request or a topic branch
-      # could be read by nothing else while it pushed the cargo caches toward
-      # the repository's size limit. Topic branches and pull requests read the
-      # default branch's entry. What this gives up: an image restored from the
-      # cache is not rebuilt, so, as on a developer's machine, apt and the
+      # only a push to master saves, because the cache is scoped per ref and an
+      # entry saved by any other ref could be read by nothing else while it
+      # pushed the cargo caches toward the repository's size limit. Every other
+      # ref reads master's entry, and builds the image on each run while its
+      # tag differs from master's. What this gives up: an image restored from
+      # the cache is not rebuilt, so, as on a developer's machine, apt and the
       # ubuntu:22.04 base are not refreshed until one of the tag's inputs
       # changes. The image carries build tools only, and the glibc floor and
       # Depends checks still run on every package.
@@ -198,7 +198,7 @@ jobs:
       - name: Save the builder image
         if: >-
           github.event_name == 'push'
-          && contains(fromJSON('["refs/heads/maint", "refs/heads/master", "refs/heads/next"]'), github.ref)
+          && github.ref == 'refs/heads/master'
           && steps.builder-restore.outputs.cache-hit != 'true'
           && steps.builder-archive.outputs.present == 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5

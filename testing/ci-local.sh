@@ -696,7 +696,7 @@ print_plan() {
     [[ -n "$PART" ]] && { print_part_plan; return 0; }
     echo "# ci-local.sh --tier $TIER: the results a green run records, in order"
     for g in "${GUARDS[@]}"; do echo "${g#* }"; done
-    echo nft-syntax
+    printf '%s\n' nft-syntax lock-file
     deb_early && echo deb-build
     printf '%s\n' clippy clippy-default-features nostr-ban \
         core-fence-lib core-fence core-fence-slow core-doc member-check release-lint
@@ -1349,6 +1349,20 @@ build_steps() {
         record "nft-syntax" 0
     else
         record "nft-syntax" 1
+        return 1
+    fi
+
+    # Before the lints, the first cargo commands that may rewrite Cargo.lock:
+    # an unlocked cargo brings a stale one up to date in the checkout, and
+    # every --locked build after it then passes on a lock the commit does not
+    # hold. cargo tree resolves the whole workspace and compiles nothing.
+    # Mirrored in .github/workflows/ci.yml; check-ci-parity.sh holds the two
+    # to each other.
+    info "cargo tree --workspace --locked (Cargo.lock matches the manifests)"
+    if cargo tree --workspace --locked >/dev/null; then
+        record "lock-file" 0
+    else
+        record "lock-file" 1
         return 1
     fi
 

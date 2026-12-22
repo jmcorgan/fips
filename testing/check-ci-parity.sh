@@ -481,6 +481,7 @@ STEPS = {
     },
     "fmt": {"cargo fmt --check": "fmt"},
     "clippy": {
+        "Check Cargo.lock matches the manifests": "lock-file",
         "cargo clippy --all-targets --all-features -- -D warnings": "clippy",
         "Clippy (default features)": "clippy-default-features",
         "Check the nostr clock and randomness ban against its fixture": "nostr-ban",
@@ -533,7 +534,7 @@ SETUP = {
     "Set SOURCE_DATE_EPOCH from git (Unix)", "Set SOURCE_DATE_EPOCH from git (Windows)",
     "Install Rust toolchain", "Install Rust toolchain (+ bare-metal targets)",
     "Remove the runner image's own Rust toolchains", "Cache Cargo dependencies",
-    "Cache Cargo registry + build", "Install llvm-ar", "Install cargo-nextest",
+    "Restore the cargo cache", "Save the cargo cache", "Install llvm-ar", "Install cargo-nextest",
     "Remove a cached nextest report", "SHA-256 hashes (Linux)", "SHA-256 hashes (macOS)",
     "SHA-256 hashes (Windows)", "Stage the native API examples beside the integration binaries",
     "Upload Linux binary", "Publish test report (Checks tab)", "Publish test report (run summary)",
@@ -656,6 +657,7 @@ CMDS = {
     ("ci-parity", "Check the Node struct declares no NodeContext field"):
         ["testing/check-node-context.sh"],
     ("fmt", "cargo fmt --check"): ["cargo fmt --check"],
+    ("clippy", "Check Cargo.lock matches the manifests"): ["cargo tree --workspace --locked"],
     ("clippy", "cargo clippy --all-targets --all-features -- -D warnings"):
         ["cargo clippy --all-targets --all-features -- -D warnings"],
     ("clippy", "Clippy (default features)"): ["cargo clippy --all-targets -- -D warnings"],

@@ -75,8 +75,11 @@ jobs:
           cache: false
           rustflags: ''
 
-      - name: Cache Cargo registry + build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      # Restored on every ref and saved only by a push to master, as ci.yml's
+      # header says of the Rust caches.
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry
@@ -88,6 +91,19 @@ jobs:
 
       - name: Build release binaries
         run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Save the cargo cache
+        if: >-
+          github.event_name == 'push'
+          && github.ref == 'refs/heads/master'
+          && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Build macOS package
         run: |
