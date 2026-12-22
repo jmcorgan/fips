@@ -243,7 +243,9 @@ fi
 # Goal: only FIPS transport traffic may leave/enter the pod via the physical
 # interface. All other pod-to-external traffic is dropped.  Traffic on the
 # fips0 TUN and loopback is unrestricted.  The app container sharing this
-# network namespace therefore can only communicate over the FIPS mesh.
+# network namespace is therefore reached only over the FIPS mesh.  The rules
+# match ports, not processes, so it may still dial the FIPS transport ports
+# on any host.
 #
 # Skip when FIPS_ISOLATE=false (e.g. already handled by a NetworkPolicy,
 # or when the operator wants unrestricted egress alongside mesh traffic).
@@ -261,18 +263,18 @@ if [ "$FIPS_ISOLATE" = "true" ]; then
     iptables -A OUTPUT -o "$IFACE" -p udp --dport "$UDP_PORT" -j ACCEPT
     iptables -A OUTPUT -o "$IFACE" -p udp --sport "$UDP_PORT" -j ACCEPT
     iptables -A INPUT  -i "$IFACE" -p udp --dport "$UDP_PORT" -j ACCEPT
-    iptables -A INPUT  -i "$IFACE" -p udp --sport "$UDP_PORT" -j ACCEPT
 
     # Allow TCP transport port when configured.
     if [ -n "$FIPS_TCP_BIND" ]; then
         TCP_PORT="${FIPS_TCP_BIND##*:}"
         iptables -A OUTPUT -o "$IFACE" -p tcp --dport "$TCP_PORT" -j ACCEPT
-        iptables -A INPUT  -i "$IFACE" -p tcp --sport "$TCP_PORT" -j ACCEPT
         iptables -A OUTPUT -o "$IFACE" -p tcp --sport "$TCP_PORT" -j ACCEPT
         iptables -A INPUT  -i "$IFACE" -p tcp --dport "$TCP_PORT" -j ACCEPT
     fi
 
-    # Allow established/related so existing connections aren't torn down mid-flight.
+    # Replies are admitted by connection state, never by their source port: a
+    # source-port rule would let any host that sends from that port reach every
+    # listener in the Pod. This also keeps connections that already exist.
     iptables -A INPUT  -i "$IFACE" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A OUTPUT -o "$IFACE" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 

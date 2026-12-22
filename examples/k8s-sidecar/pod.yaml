@@ -45,8 +45,9 @@ spec:
   # starts, use a readiness probe on the sidecar and a dependency in the app
   # (or use a startup init container that waits for fips0 to appear).
 
-  # net.ipv6.* sysctls are namespaced per-pod in Linux. Declaring them here
-  # allows the fips sidecar entrypoint to set them at runtime via sysctl(8).
+  # net.ipv6.* sysctls are namespaced per-pod in Linux. The kubelet applies
+  # the ones declared here before any container starts; the fips sidecar
+  # entrypoint sets none itself.
   # bindv6only=0 means apps listening on 0.0.0.0 will also receive IPv6
   # connections arriving via fips0, without needing to be rewritten.
   # These are "unsafe" sysctls and require the kubelet --allowed-unsafe-sysctls
@@ -75,7 +76,7 @@ spec:
     # FIPS sidecar — owns the network namespace setup
     # -----------------------------------------------------------------------
     - name: fips
-      image: your-registry.example.com/fips-sidecar:latest
+      image: registry.example.com/fips-k8s-sidecar:latest  # the image you pushed
       imagePullPolicy: Always
 
       securityContext:
@@ -132,8 +133,8 @@ spec:
         # --- Network isolation ---
         # "false" — fips0 is added alongside normal cluster networking. eth0
         # continues to work as usual (services, DNS, other pods all reachable).
-        # "true"  — eth0 is locked to FIPS transport only; app can only talk
-        #           via fips0. Use for high-security mesh-only deployments.
+        # "true"  — eth0 is locked to the FIPS transport ports, and the app is
+        #           reached only via fips0. Use for mesh-only deployments.
         - name: FIPS_ISOLATE
           value: "false"
         # Adjust if your CNI names the pod interface differently (e.g. ens3, net1).
@@ -190,8 +191,10 @@ spec:
       securityContext:
         runAsNonRoot: true
 
-      # The app sees: lo, eth0 (isolated by iptables), fips0 (mesh).
-      # All outbound traffic from the app flows through fips0.
+      # The app sees: lo, eth0 (the cluster network), fips0 (mesh).
+      # Traffic to mesh addresses (fd00::/8) flows through fips0 and the rest
+      # through eth0. With FIPS_ISOLATE "true", eth0 carries only the FIPS
+      # transport ports.
       # DNS resolution for <npub>.fips names works via dnsmasq on 127.0.0.1.
       command: ["sleep", "infinity"]  # replace with your actual workload command
 
