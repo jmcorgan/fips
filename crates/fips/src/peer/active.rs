@@ -1674,10 +1674,21 @@ impl ActivePeer {
 
     /// Update peer's inbound filter.
     pub fn update_filter(&mut self, filter: BloomFilter, sequence: u64, current_time_ms: u64) {
+        self.store_filter(filter, sequence, current_time_ms);
+        self.data.last_seen = current_time_ms;
+    }
+
+    /// Store the peer's inbound filter without marking the peer seen, for a
+    /// filter accepted some time after the frame that carried it.
+    pub(crate) fn store_filter(
+        &mut self,
+        filter: BloomFilter,
+        sequence: u64,
+        current_time_ms: u64,
+    ) {
         self.data.inbound_filter = Some(filter);
         self.data.filter_sequence = sequence;
         self.data.filter_received_at = current_time_ms;
-        self.data.last_seen = current_time_ms;
     }
 
     /// Clear peer's inbound filter.

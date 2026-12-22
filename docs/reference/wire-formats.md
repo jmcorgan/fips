@@ -323,9 +323,11 @@ and a sequence not greater than the last one kept from that peer. Two
 limits in the receiver's configuration also refuse a well-formed
 announce: a filter whose false-positive rate (its fill ratio to the
 fifth power) is above `node.bloom.max_inbound_fpr`, and a filter from a
-tree child that already has one kept which overlaps one of the last four
-distinct filters sent to that child by more than its own fill explains,
-past a margin set by `node.bloom.child_echo_threshold`.
+tree child that already has one kept which overlaps a filter recently
+sent to that child by more than its own fill explains, past a margin set
+by `node.bloom.child_echo_threshold`. The second kind is held and kept
+99 s or more later if no later announce has replaced it; a later
+announce must then have a sequence above the held one's.
 [configuration.md](configuration.md#bloom-filter-nodebloom) gives both.
 
 ### LookupRequest (0x30)

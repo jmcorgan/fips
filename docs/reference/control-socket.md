@@ -357,7 +357,7 @@ refused announce leaves the peer's stored filter and sequence as they were.
 | `unknown_peer` | Announces from a node that is not an active peer. |
 | `stale` | Announces whose sequence is not above the one held for the peer. |
 | `fill_exceeded` | Announces whose false-positive rate is above `node.bloom.max_inbound_fpr`. |
-| `child_role_rejected` | Announces from a tree child that return the filter this node last sent it, or one sent a few sends before, above `node.bloom.child_echo_threshold`. |
+| `child_role_rejected` | Announces from a tree child that return the filter this node last sent it, or one it replaced less than 99 s ago, above `node.bloom.child_echo_threshold`. One accepted later, after its wait, also counts in `accepted`. |
 | `accepted` | Announces stored. |
 | `sent` | Announces sent. |
 | `debounce_suppressed` | Send attempts the per-peer debounce turned away; a pending update goes on a later tick. |

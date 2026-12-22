@@ -177,7 +177,8 @@ impl Node {
             "Sent FilterAnnounce"
         );
         self.bloom_state.record_update_sent(*peer_addr, now_ms);
-        self.bloom_state.record_sent_filter(*peer_addr, sent_filter);
+        self.bloom_state
+            .record_sent_filter(*peer_addr, sent_filter, now_ms);
 
         Ok(())
     }
@@ -297,7 +298,9 @@ impl Node {
             }
         };
 
-        // Reject stale/replay
+        // Reject stale/replay. A filter held from this peer is its last word,
+        // so an announce that one overtook on the way is stale too.
+        let current_seq = current_seq.max(self.bloom_state.held_sequence(from).unwrap_or(0));
         if announce.sequence <= current_seq {
             self.metrics().bloom.record_reject(BloomReject::Stale);
             debug!(
@@ -339,8 +342,13 @@ impl Node {
         // Like the FPR cap, the rejection leaves the stored filter and
         // filter_sequence as they were. It applies only when there is a
         // stored filter to keep: with none, a false rejection would drop the
-        // child's subtree outright.
-        if let Some(echo) = self.child_echo(from, &announce.filter) {
+        // child's subtree outright. An honest child that moved can look the
+        // same, so the refused filter is held for `retest_held`.
+        //
+        // Monotonic: the history's ages, the warning interval and the hold
+        // each compare two reads.
+        let mono_ms = crate::time::mono_ms();
+        if let Some(echo) = self.child_echo(from, &announce.filter, mono_ms) {
             self.metrics().bloom.record_reject(BloomReject::ChildRole);
             macro_rules! log_echo {
                 ($level:ident) => {
@@ -360,19 +368,21 @@ impl Node {
             // Most peers that trip this are a child that changed parent and
             // whose TreeAnnounce has not reached us yet, and a lasting one
             // repeats it hundreds of times an hour, so only the first from a
-            // peer in each interval is a warning. Monotonic: the interval
-            // compares two reads.
-            if self.bloom_state.warn_echo(from, crate::time::mono_ms()) {
+            // peer in each interval is a warning.
+            if self.bloom_state.warn_echo(from, mono_ms) {
                 log_echo!(warn);
             } else {
                 log_echo!(debug);
             }
+            let again = echo.sends_ago == 0
+                && self.bloom_state.held_filter(from).is_some_and(|held| {
+                    self.child_echo(from, held, mono_ms)
+                        .is_some_and(|echo| echo.sends_ago == 0)
+                });
+            self.bloom_state
+                .hold_filter(from, announce.filter, announce.sequence, again, mono_ms);
             return;
         }
-
-        self.metrics().bloom.accepted.inc();
-
-        let now_ms = Self::now_ms();
 
         debug!(
             from = %self.peer_display_name(from),
@@ -390,15 +400,86 @@ impl Node {
             "Received FilterAnnounce"
         );
 
-        // Store on peer
+        self.accept_filter(from, announce.filter, announce.sequence);
+    }
+
+    /// Store `filter`, announced by `from` with `sequence`, as its inbound
+    /// filter. The frame that carried it marked the peer seen when it came,
+    /// which for a held filter is a while ago, so this does not. A filter
+    /// still held from `from` is an older one, and is dropped.
+    fn accept_filter(&mut self, from: &NodeAddr, filter: BloomFilter, sequence: u64) {
+        self.bloom_state.take_held(from);
+        self.metrics().bloom.accepted.inc();
+        let now_ms = Self::now_ms();
         if let Some(peer) = self.peers.get_mut(from) {
-            peer.update_filter(announce.filter, announce.sequence, now_ms);
+            peer.store_filter(filter, sequence, now_ms);
         }
 
         // Which peers' outgoing filters changed is decided once per send
         // pass (`flush_inbound_changes`), not per announce, so a peer cannot
         // force a full recompute with every announce it sends.
         self.bloom_state.note_inbound_change();
+    }
+
+    /// Test again each filter that was refused as an echo and that nothing
+    /// fresher from its sender has replaced, and store those that pass.
+    ///
+    /// An honest child whose region moved under it announces that once. The
+    /// refusal must therefore end here and not at its next announce, which
+    /// may never come. A filter passes once it has waited
+    /// [`ECHOAGE_MS`](crate::proto::bloom::ECHOAGE_MS) and matches no filter
+    /// that was replaced within that time, which a lagging child may still be
+    /// following. While it matches the newest filter sent, its wait starts
+    /// over, so that four quick sends after that one cannot push the match out
+    /// of the history and release a fresh echo.
+    ///
+    /// That lasts only until the filter was refused `ECHOAGE_MS` ago, and then
+    /// it is stored. The newest filter may match only because this refusal and
+    /// another one, here or at another node, each keep the filter the other
+    /// one matches from being replaced, and waiting longer would not end that.
+    /// A child that announces again meanwhile, and is refused for the same
+    /// standing filter, does not start that limit over. A child that is sent
+    /// a different filter and announces again does, as a lasting echo would.
+    /// So two such refusals can still last, for as long as what is sent to
+    /// each child and what each announces both change more often than every
+    /// `ECHOAGE_MS`.
+    fn retest_held(&mut self) {
+        let now_ms = crate::time::mono_ms();
+        for from in self.bloom_state.held_peers() {
+            let Some(held) = self.bloom_state.held_filter(&from) else {
+                continue;
+            };
+            let passes = match self.child_echo(&from, held, now_ms) {
+                Some(echo) if echo.sends_ago == 0 => !self.bloom_state.renew_held(&from, now_ms),
+                Some(_) => false,
+                None => self.bloom_state.held_due(&from, now_ms),
+            };
+            if passes {
+                self.release_held(&from);
+            }
+        }
+    }
+
+    /// Store the filter held from `from`, unless a fresher one is stored.
+    fn release_held(&mut self, from: &NodeAddr) {
+        let Some((filter, sequence)) = self.bloom_state.take_held(from) else {
+            return;
+        };
+        if self
+            .peers
+            .get(from)
+            .is_none_or(|peer| sequence <= peer.filter_sequence())
+        {
+            return;
+        }
+        debug!(
+            from = %self.peer_display_name(from),
+            seq = sequence,
+            set_bits = filter.count_ones(),
+            digest = %diag::filter_tag(&filter),
+            "Accepted a filter refused earlier as an echo"
+        );
+        self.accept_filter(from, filter, sequence);
     }
 
     /// The readings behind rejecting `got` from `from` as a return of a
@@ -410,8 +491,9 @@ impl Node {
     /// `node.bloom.child_echo_threshold`, against each filter in
     /// [`BloomState::sent_history`](crate::proto::bloom::BloomState::sent_history),
     /// newest first: a child whose view lags returns an earlier one, which
-    /// can overlap the latest less than the bound.
-    fn child_echo(&self, from: &NodeAddr, got: &BloomFilter) -> Option<ChildEcho> {
+    /// can overlap the latest less than the bound. `now_ms` is the monotonic
+    /// time the history's ages are read at.
+    fn child_echo(&self, from: &NodeAddr, got: &BloomFilter, now_ms: u64) -> Option<ChildEcho> {
         if self.tree_role(from) != diag::TreeRole::Child {
             return None;
         }
@@ -419,7 +501,7 @@ impl Node {
         let threshold = self.config().node.bloom.child_echo_threshold;
         let (sends_ago, sent) = self
             .bloom_state
-            .sent_history(from)
+            .sent_history(from, now_ms)
             .enumerate()
             .find(|(_, sent)| got.echoes(sent, threshold))?;
         Some(ChildEcho {
@@ -494,10 +576,12 @@ impl Node {
 
     /// Check bloom filter state on tick (called from event loop).
     ///
-    /// Marks peers whose last announce was not confirmed delivered, then sends
-    /// any pending debounced filter announces, so a resend goes out in the
-    /// same tick through the ordinary send path.
+    /// Tests held filters again and marks peers whose last announce was not
+    /// confirmed delivered, then sends any pending debounced filter announces,
+    /// so what either changed goes out in the same tick through the ordinary
+    /// send path.
     pub(super) async fn check_bloom_state(&mut self) {
+        self.retest_held();
         self.check_announces();
         self.send_pending_filter_announces().await;
     }

@@ -19,6 +19,7 @@ mod ble_queue;
 mod bloom;
 mod bloom_echo;
 mod bloom_hold;
+mod bloom_moved;
 mod bloom_mtu;
 mod bloom_pacing;
 mod bloom_poison;

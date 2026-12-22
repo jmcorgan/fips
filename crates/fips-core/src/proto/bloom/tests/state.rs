@@ -2,7 +2,7 @@
 
 use alloc::collections::BTreeMap;
 
-use crate::proto::bloom::{BloomFilter, BloomState, ECHO_WARN_MS, SENT_HISTORY};
+use crate::proto::bloom::{BloomFilter, BloomState, ECHO_WARN_MS, ECHOAGE_MS, SENT_HISTORY};
 use crate::testutil::make_node_addr;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -247,7 +247,7 @@ fn test_bloom_state_record_sent_filter() {
 
     // Record a sent filter, then mark_changed_peers should detect no change
     // when the outgoing filter matches what was recorded
-    state.record_sent_filter(peer, filter);
+    state.record_sent_filter(peer, filter, 0);
 
     // Compute what would be sent to peer (just our own node, no peer filters)
     let peer_filters = BTreeMap::new();
@@ -271,7 +271,7 @@ fn test_bloom_state_remove_peer_state() {
     state.record_update_sent(peer, 1000);
     state.mark_update_needed(peer); // re-mark after send
     let filter = BloomFilter::new();
-    state.record_sent_filter(peer, filter);
+    state.record_sent_filter(peer, filter, 0);
 
     assert!(state.needs_update(&peer));
 
@@ -325,8 +325,8 @@ fn test_bloom_state_mark_changed_peers_unchanged() {
     // Compute and record what would be sent to each peer
     let outgoing1 = state.compute_outgoing_filter(&peer1, &peer_filters);
     let outgoing2 = state.compute_outgoing_filter(&peer2, &peer_filters);
-    state.record_sent_filter(peer1, outgoing1);
-    state.record_sent_filter(peer2, outgoing2);
+    state.record_sent_filter(peer1, outgoing1, 0);
+    state.record_sent_filter(peer2, outgoing2, 0);
 
     // Nothing changed — no peers should be marked
     state.mark_changed_peers(&make_node_addr(99), &peer_addrs, &peer_filters);
@@ -348,8 +348,8 @@ fn test_bloom_state_mark_changed_peers_one_changed() {
     // Record current outgoing filters for both peers
     let outgoing1 = state.compute_outgoing_filter(&peer1, &peer_filters);
     let outgoing2 = state.compute_outgoing_filter(&peer2, &peer_filters);
-    state.record_sent_filter(peer1, outgoing1);
-    state.record_sent_filter(peer2, outgoing2);
+    state.record_sent_filter(peer1, outgoing1, 0);
+    state.record_sent_filter(peer2, outgoing2, 0);
 
     // Now peer1 sends us a filter with new entries
     let mut inbound_from_peer1 = BloomFilter::new();
@@ -453,7 +453,7 @@ impl Track {
         let filter = content(self.content);
         self.state
             .record_announce(self.peer, &filter, counter, &link, now_ms);
-        self.state.record_sent_filter(self.peer, filter);
+        self.state.record_sent_filter(self.peer, filter, now_ms);
         self.counter = counter;
     }
 
@@ -1106,9 +1106,14 @@ fn tagged(tag: u8) -> BloomFilter {
     filter
 }
 
-/// The filters kept for `peer`, newest first.
+/// The filters kept for `peer`, newest first, at the time they were sent.
 fn history(state: &BloomState, peer: &NodeAddr) -> Vec<BloomFilter> {
-    state.sent_history(peer).cloned().collect()
+    history_at(state, peer, 0)
+}
+
+/// The filters kept for `peer` that are not too old at `now_ms`, newest first.
+fn history_at(state: &BloomState, peer: &NodeAddr, now_ms: u64) -> Vec<BloomFilter> {
+    state.sent_history(peer, now_ms).cloned().collect()
 }
 
 #[test]
@@ -1119,7 +1124,7 @@ fn the_sent_history_keeps_the_last_four_distinct_filters_newest_first() {
     assert!(history(&state, &peer).is_empty(), "nothing sent yet");
 
     for tag in 10..16 {
-        state.record_sent_filter(peer, tagged(tag));
+        state.record_sent_filter(peer, tagged(tag), 0);
     }
 
     assert_eq!(
@@ -1135,17 +1140,17 @@ fn resending_a_kept_filter_moves_it_to_the_newest_place_without_dropping_another
     let mut state = BloomState::new(make_node_addr(0));
     let peer = make_node_addr(1);
     for tag in [10, 11, 12, 13] {
-        state.record_sent_filter(peer, tagged(tag));
+        state.record_sent_filter(peer, tagged(tag), 0);
     }
 
-    state.record_sent_filter(peer, tagged(13));
+    state.record_sent_filter(peer, tagged(13), 0);
     assert_eq!(
         history(&state, &peer),
         vec![tagged(13), tagged(12), tagged(11), tagged(10)],
         "a resend of the latest changes nothing"
     );
 
-    state.record_sent_filter(peer, tagged(11));
+    state.record_sent_filter(peer, tagged(11), 0);
     assert_eq!(
         history(&state, &peer),
         vec![tagged(11), tagged(13), tagged(12), tagged(10)],
@@ -1158,9 +1163,9 @@ fn resending_a_kept_filter_moves_it_to_the_newest_place_without_dropping_another
 fn the_sent_history_is_kept_per_peer() {
     let mut state = BloomState::new(make_node_addr(0));
     let (a, b) = (make_node_addr(1), make_node_addr(2));
-    state.record_sent_filter(a, tagged(10));
-    state.record_sent_filter(b, tagged(20));
-    state.record_sent_filter(a, tagged(11));
+    state.record_sent_filter(a, tagged(10), 0);
+    state.record_sent_filter(b, tagged(20), 0);
+    state.record_sent_filter(a, tagged(11), 0);
 
     assert_eq!(history(&state, &a), vec![tagged(11), tagged(10)]);
     assert_eq!(history(&state, &b), vec![tagged(20)]);
@@ -1171,9 +1176,9 @@ fn forgetting_a_restarted_peer_clears_its_whole_sent_history() {
     let mut state = BloomState::new(make_node_addr(0));
     let (peer, other) = (make_node_addr(1), make_node_addr(2));
     for tag in [10, 11, 12] {
-        state.record_sent_filter(peer, tagged(tag));
+        state.record_sent_filter(peer, tagged(tag), 0);
     }
-    state.record_sent_filter(other, tagged(20));
+    state.record_sent_filter(other, tagged(20), 0);
 
     state.forget_sent(&peer);
 
@@ -1181,7 +1186,7 @@ fn forgetting_a_restarted_peer_clears_its_whole_sent_history() {
     assert_eq!(state.last_sent_filter(&peer), None);
     assert_eq!(history(&state, &other), vec![tagged(20)], "others kept");
 
-    state.record_sent_filter(peer, tagged(13));
+    state.record_sent_filter(peer, tagged(13), 0);
     assert_eq!(
         history(&state, &peer),
         vec![tagged(13)],
@@ -1194,9 +1199,9 @@ fn removing_a_peer_clears_its_whole_sent_history() {
     let mut state = BloomState::new(make_node_addr(0));
     let (peer, other) = (make_node_addr(1), make_node_addr(2));
     for tag in [10, 11, 12] {
-        state.record_sent_filter(peer, tagged(tag));
+        state.record_sent_filter(peer, tagged(tag), 0);
     }
-    state.record_sent_filter(other, tagged(20));
+    state.record_sent_filter(other, tagged(20), 0);
 
     state.remove_peer_state(&peer);
 
@@ -1206,13 +1211,194 @@ fn removing_a_peer_clears_its_whole_sent_history() {
 }
 
 #[test]
+fn the_echo_age_limit_is_three_crossings_that_each_lose_an_announce_once() {
+    assert_eq!(ECHOAGE_MS, 3 * (FALLBACK_MS + 3_000));
+    assert_eq!(ECHOAGE_MS, 99_000);
+}
+
+#[test]
+fn an_earlier_sent_filter_leaves_the_history_at_the_age_limit_after_it_was_replaced() {
+    let mut state = BloomState::new(make_node_addr(0));
+    let peer = make_node_addr(1);
+    // The first stands for an hour, so its age must not run from its send.
+    state.record_sent_filter(peer, tagged(10), 1_000);
+    let replaced = 3_600_000;
+    state.record_sent_filter(peer, tagged(11), replaced);
+
+    let last = replaced + ECHOAGE_MS - 1;
+    assert_eq!(
+        history_at(&state, &peer, last),
+        vec![tagged(11), tagged(10)]
+    );
+    assert_eq!(history_at(&state, &peer, last + 1), vec![tagged(11)]);
+}
+
+#[test]
+fn the_newest_sent_filter_never_ages() {
+    let mut state = BloomState::new(make_node_addr(0));
+    let peer = make_node_addr(1);
+    state.record_sent_filter(peer, tagged(10), 0);
+    assert_eq!(history_at(&state, &peer, u64::MAX), vec![tagged(10)]);
+}
+
+#[test]
+fn a_filter_replaced_in_the_first_millisecond_still_ages() {
+    let mut state = BloomState::new(make_node_addr(0));
+    let peer = make_node_addr(1);
+    state.record_sent_filter(peer, tagged(10), 0);
+    state.record_sent_filter(peer, tagged(11), 0);
+    assert_eq!(history_at(&state, &peer, ECHOAGE_MS), vec![tagged(11)]);
+}
+
+#[test]
+fn a_resend_of_the_newest_filter_does_not_restart_an_earlier_filters_age() {
+    let mut state = BloomState::new(make_node_addr(0));
+    let peer = make_node_addr(1);
+    state.record_sent_filter(peer, tagged(10), 0);
+    state.record_sent_filter(peer, tagged(11), 0);
+    state.record_sent_filter(peer, tagged(11), 50_000);
+    assert_eq!(history_at(&state, &peer, ECHOAGE_MS), vec![tagged(11)]);
+}
+
+#[test]
+fn an_earlier_filter_sent_again_is_the_newest_and_does_not_age() {
+    let mut state = BloomState::new(make_node_addr(0));
+    let peer = make_node_addr(1);
+    state.record_sent_filter(peer, tagged(10), 0);
+    state.record_sent_filter(peer, tagged(11), 0);
+    state.record_sent_filter(peer, tagged(10), 50_000);
+    assert_eq!(
+        history_at(&state, &peer, 50_000 + ECHOAGE_MS),
+        vec![tagged(10)]
+    );
+}
+
+/// A state that sent `peer` one filter and holds one from it, refused at
+/// 1000 ms and announced with sequence 7.
+fn holding(peer: NodeAddr) -> BloomState {
+    let mut state = BloomState::new(make_node_addr(0));
+    state.record_sent_filter(peer, tagged(10), 0);
+    state.hold_filter(&peer, tagged(20), 7, false, 1_000);
+    state
+}
+
+#[test]
+fn a_held_filter_is_due_once_it_has_waited_the_age_limit() {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    assert_eq!(state.held_peers(), vec![peer]);
+    assert_eq!(state.held_filter(&peer), Some(&tagged(20)));
+    assert_eq!(state.held_sequence(&peer), Some(7));
+    assert!(!state.held_due(&peer, 1_000 + ECHOAGE_MS - 1));
+    assert!(state.held_due(&peer, 1_000 + ECHOAGE_MS));
+
+    assert!(state.renew_held(&peer, 2_000));
+    assert!(!state.held_due(&peer, 2_000 + ECHOAGE_MS - 1));
+    assert!(state.held_due(&peer, 2_000 + ECHOAGE_MS));
+
+    assert_eq!(state.take_held(&peer), Some((tagged(20), 7)));
+    assert_eq!(state.take_held(&peer), None, "taken once");
+    assert!(state.held_peers().is_empty());
+    assert!(!state.held_due(&peer, u64::MAX), "nothing left to be due");
+}
+
+#[test]
+fn the_wait_of_a_held_filter_starts_again_only_until_it_was_refused_the_age_limit_ago() {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    let last = 1_000 + ECHOAGE_MS - 1;
+    assert!(state.renew_held(&peer, last));
+    assert!(!state.renew_held(&peer, last + 1));
+    assert!(!state.held_due(&peer, last + ECHOAGE_MS - 1));
+    assert!(
+        state.held_due(&peer, last + ECHOAGE_MS),
+        "from the last one"
+    );
+
+    state.hold_filter(&peer, tagged(21), 8, false, last + 1);
+    assert!(
+        state.renew_held(&peer, last + 2),
+        "a new refusal counts anew"
+    );
+    state.take_held(&peer);
+    assert!(!state.renew_held(&peer, last + 3), "nothing is held");
+}
+
+#[test]
+fn a_filter_refused_for_the_same_standing_filter_as_the_held_one_keeps_the_limit_of_the_first_refusal()
+ {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    // A resend of the newest does not make it newer.
+    state.record_sent_filter(peer, tagged(10), 30_000);
+    state.hold_filter(&peer, tagged(21), 8, true, 60_000);
+    state.hold_filter(&peer, tagged(22), 9, true, 90_000);
+    assert_eq!(state.held_filter(&peer), Some(&tagged(22)));
+    assert!(state.renew_held(&peer, 1_000 + ECHOAGE_MS - 1));
+    assert!(!state.renew_held(&peer, 1_000 + ECHOAGE_MS));
+}
+
+#[test]
+fn the_limit_does_not_run_from_before_the_filter_that_both_refusals_match_became_the_newest() {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    state.record_sent_filter(peer, tagged(11), 40_000);
+    state.hold_filter(&peer, tagged(21), 8, true, 60_000);
+    assert!(state.renew_held(&peer, 40_000 + ECHOAGE_MS - 1));
+    assert!(!state.renew_held(&peer, 40_000 + ECHOAGE_MS));
+}
+
+#[test]
+fn a_different_filter_sent_makes_the_limit_run_from_the_last_refusal_not_the_first() {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    state.hold_filter(&peer, tagged(21), 8, true, 60_000);
+    state.record_sent_filter(peer, tagged(11), 70_000);
+    assert!(state.renew_held(&peer, 60_000 + ECHOAGE_MS - 1));
+    assert!(!state.renew_held(&peer, 60_000 + ECHOAGE_MS));
+}
+
+#[test]
+fn a_later_refusal_replaces_the_held_filter_and_starts_its_wait_again() {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    state.hold_filter(&peer, tagged(21), 8, false, 60_000);
+    assert!(!state.held_due(&peer, 1_000 + ECHOAGE_MS));
+    assert_eq!(state.take_held(&peer), Some((tagged(21), 8)));
+}
+
+#[test]
+fn nothing_is_held_for_a_peer_that_was_sent_nothing() {
+    let peer = make_node_addr(1);
+    let mut state = BloomState::new(make_node_addr(0));
+    state.hold_filter(&peer, tagged(20), 7, false, 1_000);
+    assert!(state.held_peers().is_empty());
+}
+
+#[test]
+fn forgetting_a_restarted_peer_drops_its_held_filter() {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    state.forget_sent(&peer);
+    assert_eq!(state.take_held(&peer), None);
+}
+
+#[test]
+fn removing_a_peer_drops_its_held_filter() {
+    let peer = make_node_addr(1);
+    let mut state = holding(peer);
+    state.remove_peer_state(&peer);
+    assert_eq!(state.take_held(&peer), None);
+}
+
+#[test]
 fn change_detection_compares_with_the_newest_sent_filter_only() {
     let mut state = BloomState::new(make_node_addr(0));
     let peer = make_node_addr(1);
     // What mark_changed computes for `peer` with no inbound filters.
     let own = state.base_filter();
-    state.record_sent_filter(peer, own.clone());
-    state.record_sent_filter(peer, tagged(10));
+    state.record_sent_filter(peer, own.clone(), 0);
+    state.record_sent_filter(peer, tagged(10), 0);
 
     state.mark_changed(&[peer], &BTreeMap::new());
     assert!(
@@ -1221,7 +1407,7 @@ fn change_detection_compares_with_the_newest_sent_filter_only() {
     );
 
     state.clear_pending_updates();
-    state.record_sent_filter(peer, own);
+    state.record_sent_filter(peer, own, 0);
     state.mark_changed(&[peer], &BTreeMap::new());
     assert!(!state.needs_update(&peer), "it equals the latest");
 }

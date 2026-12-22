@@ -112,7 +112,8 @@ pub enum BloomReject {
     /// `max_inbound_fpr` antipoison cap. Tracked via
     /// [`BloomMetrics::fill_exceeded`](crate::node::metrics::BloomMetrics).
     FillExceeded,
-    /// Announce from a tree child returns the filter we last sent it
+    /// Announce from a tree child returns a filter we recently sent it, and
+    /// is held to be tested again
     /// (`BloomFilter::echoes` above `node.bloom.child_echo_threshold`).
     /// Tracked via
     /// [`BloomMetrics::child_role_rejected`](crate::node::metrics::BloomMetrics).

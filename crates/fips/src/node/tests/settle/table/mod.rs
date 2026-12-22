@@ -562,7 +562,7 @@ fn read(
                 (
                     bloom.needs_update(peer),
                     bloom.last_update_sent(peer),
-                    bloom.sent_history(peer).count(),
+                    bloom.sent_history(peer, crate::time::mono_ms()).count(),
                     bloom.outstanding_counter(peer),
                 )
             )
@@ -962,8 +962,11 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         }
         Row::FilterSend => {
             node.bloom_state.record_update_sent(*peer, 4242);
-            node.bloom_state
-                .record_sent_filter(*peer, crate::proto::bloom::BloomFilter::new());
+            node.bloom_state.record_sent_filter(
+                *peer,
+                crate::proto::bloom::BloomFilter::new(),
+                4242,
+            );
         }
         Row::Tree => {
             let declaration = crate::proto::stp::ParentDeclaration::new(*peer, *peer, 4242, 4242);
