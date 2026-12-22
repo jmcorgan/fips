@@ -574,3 +574,193 @@ fn alternating_deliveries_from_a_held_and_an_unheld_peer_each_carry_their_own_so
         );
     }
 }
+
+/// Handles for a node at `us` that has a TUN queue up, the host's end of
+/// the queue, and a peer to deliver from.
+fn receiving() -> (
+    std::net::Ipv6Addr,
+    PeerKey,
+    Handles,
+    std::sync::mpsc::Receiver<Vec<u8>>,
+) {
+    let us = "fd00::1".parse().unwrap();
+    let (handles, rx, _) = queued(us);
+    (us, any_key(), handles, rx)
+}
+
+/// Whether the host reads anything when `peer` sends it a packet whose fixed
+/// header names `next` and is followed by `rest`.
+fn reaches_host(
+    handles: &mut Handles,
+    rx: &std::sync::mpsc::Receiver<Vec<u8>>,
+    peer: PeerKey,
+    next: u8,
+    rest: &[u8],
+) -> bool {
+    let blank = std::net::Ipv6Addr::UNSPECIFIED;
+    let mut packet = bare(blank, blank, 40 + rest.len());
+    packet[6] = next;
+    packet[40..].copy_from_slice(rest);
+    handles.deliver(crate::ipv6tun::link::Deliver {
+        peer,
+        payload: crate::ipv6tun::ipv6_shim::compress_ipv6(&packet).unwrap(),
+        ce: false,
+    });
+    rx.try_iter().count() == 1
+}
+
+/// An ICMPv6 message of type `kind` quoting `quote`.
+fn icmpv6(kind: u8, quote: &[u8]) -> Vec<u8> {
+    [&[kind, 0, 0, 0, 0, 0, 0, 0], quote].concat()
+}
+
+/// Each way an ICMPv6 message can follow the fixed header: what it is, the
+/// fixed header's next header value, and the extension headers in between.
+fn chains() -> Vec<(&'static str, u8, Vec<u8>)> {
+    let options = |next: u8| vec![next, 0, 1, 4, 0, 0, 0, 0];
+    let mut routing = vec![58, 2, 4, 0, 0, 0, 0, 0];
+    routing.extend_from_slice(&[0xfd; 16]);
+    let mut auth = vec![58, 4, 0, 0];
+    auth.extend_from_slice(&[0x11; 20]);
+    vec![
+        ("no extension header", 58, vec![]),
+        ("Hop-by-Hop", 0, options(58)),
+        ("Destination Options", 60, options(58)),
+        ("Routing", 43, routing),
+        ("Authentication", 51, auth),
+        ("first Fragment", 44, vec![58, 0, 0, 1, 0, 0, 0x12, 0x34]),
+        (
+            "Hop-by-Hop then Destination Options",
+            0,
+            [options(60), options(58)].concat(),
+        ),
+    ]
+}
+
+/// An ICMPv6 error (types 1 to 4) reaches the host only when the packet it
+/// quotes went from us to the node that sent the error, wherever its
+/// extension headers put it. One about our traffic with another node could
+/// otherwise have the host refuse a connection to that node or lower its
+/// path MTU.
+#[test]
+fn an_icmpv6_error_reaches_the_host_only_when_it_quotes_a_packet_from_us_to_its_sender() {
+    let (us, peer, mut handles, rx) = receiving();
+    let sender = peer.address().to_ipv6();
+    let other = any_key().address().to_ipv6();
+    let quotes = [
+        ("from us to the sender", us, sender, true),
+        ("from us to another node", us, other, false),
+        ("from another node to the sender", other, sender, false),
+        ("from the sender to us", sender, us, false),
+        ("between two other nodes", other, other, false),
+    ];
+    for (chain, next, headers) in chains() {
+        for kind in 1..=4 {
+            for (what, src, dst, delivered) in quotes {
+                let error = icmpv6(kind, &bare(src, dst, 48));
+                let rest = [headers.clone(), error].concat();
+                assert_eq!(
+                    reaches_host(&mut handles, &rx, peer, next, &rest),
+                    delivered,
+                    "type {kind} behind {chain}, quoting a packet {what}"
+                );
+            }
+        }
+    }
+}
+
+/// An ICMPv6 error whose quote ends before the quoted packet's destination
+/// does names no node it is about, so the host never sees it; one that ends
+/// straight after the addresses can be judged.
+#[test]
+fn an_icmpv6_error_too_short_to_name_both_addresses_does_not_reach_the_host() {
+    let (us, peer, mut handles, rx) = receiving();
+    let quote = bare(us, peer.address().to_ipv6(), 40);
+    for (chain, next, headers) in chains() {
+        for len in [0, 8, 24, 39, 40] {
+            let rest = [headers.clone(), icmpv6(2, &quote[..len])].concat();
+            assert_eq!(
+                reaches_host(&mut handles, &rx, peer, next, &rest),
+                len == 40,
+                "behind {chain}, quoting {len} bytes"
+            );
+        }
+    }
+}
+
+/// A packet whose headers are cut off before they show whether it is an
+/// ICMPv6 error does not reach the host. Sent as a first fragment, it would
+/// otherwise carry an error to the host in two pieces, neither of which
+/// shows what the error is about.
+#[test]
+fn a_first_fragment_that_hides_its_icmpv6_message_does_not_reach_the_host() {
+    let (_, peer, mut handles, rx) = receiving();
+    let cut_in_the_chain = [60, 0, 0, 1, 0, 0, 0x12, 0x34, 58, 1, 1, 4, 0, 0, 0, 0];
+    let cut_before_the_type = [58, 0, 0, 1, 0, 0, 0x12, 0x34];
+    for (what, rest) in [
+        ("inside an extension header", &cut_in_the_chain[..]),
+        ("before the message's type", &cut_before_the_type[..]),
+    ] {
+        assert!(
+            !reaches_host(&mut handles, &rx, peer, 44, rest),
+            "a first fragment that ends {what}"
+        );
+    }
+}
+
+/// Everything that is not an ICMPv6 error of types 1 to 4 reaches the host
+/// whatever it carries: the other ICMPv6 messages, a transport's packets,
+/// and a fragment after the first, which shows none of the message it is
+/// part of.
+#[test]
+fn packets_that_are_not_icmpv6_errors_and_later_fragments_reach_the_host() {
+    let (us, peer, mut handles, rx) = receiving();
+    let foreign = bare(us, any_key().address().to_ipv6(), 48);
+    for kind in [0, 5, 100, 127, 128, 129, 135, 136, 255] {
+        assert!(
+            reaches_host(&mut handles, &rx, peer, 58, &icmpv6(kind, &foreign)),
+            "ICMPv6 type {kind}"
+        );
+    }
+    for next in [6, 17, 50, 59] {
+        assert!(
+            reaches_host(&mut handles, &rx, peer, next, &icmpv6(1, &foreign)),
+            "protocol {next}"
+        );
+    }
+    let later = [vec![58, 0, 0, 0xb9, 0, 0, 0x12, 0x34], foreign].concat();
+    assert!(
+        reaches_host(&mut handles, &rx, peer, 44, &later),
+        "a fragment after the first"
+    );
+}
+
+/// The gateway sends a LAN client's flow into the mesh from our own address,
+/// so an error the mesh node returns quotes that address and reaches the
+/// host, whose connection tracking hands it to the client. The same holds
+/// for the replies of a port-forwarded LAN server. An error quoting the
+/// client's own LAN address is about a packet that never entered the mesh.
+#[test]
+fn an_icmpv6_error_about_a_flow_the_gateway_translated_reaches_the_host() {
+    let (us, peer, mut handles, rx) = receiving();
+    let node = peer.address().to_ipv6();
+    let client: std::net::Ipv6Addr = "fd02::20".parse().unwrap();
+    let udp = |src, dst, sport: u16, dport: u16| {
+        let mut packet = bare(src, dst, 48);
+        packet[6] = 17;
+        packet[40..42].copy_from_slice(&sport.to_be_bytes());
+        packet[42..44].copy_from_slice(&dport.to_be_bytes());
+        packet
+    };
+    for (what, quote, delivered) in [
+        ("a client's masqueraded flow", udp(us, node, 61234, 9), true),
+        ("a forward's reply", udp(us, node, 18081, 40000), true),
+        ("an untranslated flow", udp(client, node, 40000, 9), false),
+    ] {
+        assert_eq!(
+            reaches_host(&mut handles, &rx, peer, 58, &icmpv6(1, &quote)),
+            delivered,
+            "{what}"
+        );
+    }
+}

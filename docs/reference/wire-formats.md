@@ -866,7 +866,9 @@ from session context:
 The receiver reconstructs the full 40-byte IPv6 header from session context
 (source and destination addresses derived from session npubs, version = 6,
 payload length from outer packet length) plus the 6 bytes of residual fields,
-then delivers the complete IPv6 packet to the TUN interface.
+then delivers the complete IPv6 packet to the TUN interface, unless it is an
+ICMPv6 error that is not about a packet the receiver sent to the sender (see
+[ICMPv6 errors from the mesh](../design/fips-ipv6-adapter.md#icmpv6-errors-from-the-mesh)).
 
 **Format 0x01+**: Reserved for future use (e.g., full-header gateway traffic).
 

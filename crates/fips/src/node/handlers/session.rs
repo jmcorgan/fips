@@ -868,6 +868,13 @@ impl Node {
                                         "IPv6 shim decompression failed"
                                     );
                                 }
+                                Delivery::Stray => {
+                                    debug!(
+                                        src = %self.peer_display_name(src_addr),
+                                        len,
+                                        "Dropped an ICMPv6 error not about a packet we sent its sender"
+                                    );
+                                }
                             }
                         }
                     }

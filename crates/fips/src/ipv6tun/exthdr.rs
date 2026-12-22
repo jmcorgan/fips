@@ -2,8 +2,9 @@
 //! upper-layer header starts, past any extension headers between it and the
 //! fixed header.
 //!
-//! The ICMPv6 error checks use it to find an ICMPv6 message that is not
-//! straight after the fixed header, and the TCP MSS clamp to find a TCP
+//! The ICMPv6 error checks, on packets from the host and on packets for it,
+//! use it to find an ICMPv6 message that is not straight after the fixed
+//! header, and the TCP MSS clamp to find a TCP
 //! header that is not.
 
 /// Hop-by-Hop Options.

@@ -481,6 +481,7 @@ control socket, its config files and the native datagram API):
 | Address spoofing | Cryptographic authority, not address-based |
 | Session correlation | Index rotation on rekey |
 | Inbound exposure on the mesh interface | Default-deny nftables baseline (operator opt-in), scoped by its `fips_if` define; on OpenWrt, the fw4 `fips` zone (on by default) |
+| A mesh node sending an ICMPv6 error about this host's connection with another node | The IPv6 adapter delivers an ICMPv6 error (types 1 to 4) only when the packet it quotes went from this node to the error's sender. This holds with or without the nftables baseline, whose `related` rule would let the error through |
 | Sybil identities | Discretionary peering + handshake rate limiting + optional peer ACL |
 | Eclipse attack | Diverse peering across independent operators and transports |
 | Unauthorized peer admission | Optional `peers.allow` and `peers.deny` lists, applied after msg1's DH reveals the initiator and before the link is registered, given a session index or answered with msg2; the msg1 rate limit bounds what refused initiators cost. `peers.allow` alone refuses no one: the strict posture needs `ALL` in `peers.deny` (see [Peer ACL](#peer-acl)) |

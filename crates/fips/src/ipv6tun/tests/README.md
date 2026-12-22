@@ -297,7 +297,14 @@ The others:
   gone for the handles' answers. Datagrams delivered alternately from a peer
   whose key the handles hold and one whose key they do not each reach the
   host from their own sender's address (`attached_holding` attaches handles
-  that hold the given keys once the attach returns). On Windows, as
+  that hold the given keys once the attach returns). An ICMPv6 error of types
+  1 to 4 from a peer reaches the host only when it quotes a packet from us to
+  that peer, straight after the fixed header and behind each extension header
+  chain, and not when its quote is too short to hold both addresses or when a
+  first fragment is cut off before the message shows its type; other ICMPv6
+  types, other protocols and later fragments reach it whatever they carry; and
+  an error about a flow the gateway translated, which quotes our address,
+  reaches it. On Windows, as
   Administrator with `wintun.dll`, it stops a real Wintun adapter that has
   no host traffic and fails if the stop has not returned within 20 seconds,
   on a thread of its own so a hang fails the test and not the job. The test

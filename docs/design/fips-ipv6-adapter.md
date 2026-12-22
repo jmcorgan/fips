@@ -305,6 +305,27 @@ the node held for a destination it found no route to. It is one bucket
 rather than one per source because nearly every packet the host sends to
 the mesh comes from the node's own address.
 
+### ICMPv6 Errors From the Mesh
+
+A host acts on an ICMPv6 error by the packet the error quotes, not by who
+sent it: it can refuse a UDP flow or a TCP connection being opened, or lower
+a path MTU. A mesh node could quote a packet of a flow it has no part in, so
+the adapter delivers an ICMPv6 error (types 1 to 4) only when the quoted
+packet's source is the node's own address and its destination is the node the
+error came from. The session proves the second. The mesh has no routers that
+send ICMPv6 errors, so no other node has reason to send one.
+
+The adapter looks for the error behind any extension headers. It drops an
+error whose quote is too short to hold both addresses, and a packet cut off
+before it shows whether it is an error. A fragment after the first passes: it
+cannot be judged, and is useless to the host without the first. Every other
+packet passes without a look at its payload. A drop is logged at debug.
+
+An error about a flow that [`fips-gateway`](fips-gateway.md) translated
+passes, since the flow entered the mesh from the node's own address and the
+error quotes it so; the host's connection tracking then hands the error to
+the LAN host.
+
 ## TUN Interface
 
 The TUN device (`fips0`) is the mechanism that connects the adapter to the
@@ -361,7 +382,9 @@ with a Packet Too Big when it cannot (see
 A single writer thread services a bounded queue of outbound packets:
 
 - Inbound mesh traffic on port 256 (IPv6 header reconstructed from session
-  context + residual fields, then delivered as complete IPv6 packets)
+  context + residual fields, then delivered as complete IPv6 packets, except
+  [ICMPv6 errors](#icmpv6-errors-from-the-mesh) that are not about our traffic
+  with their sender)
 - ICMPv6 error responses (Packet Too Big, Destination Unreachable)
 - Self-addressed packets the reader hairpins back (macOS; see
   [Self-Addressed Packets](#self-addressed-packets))
@@ -512,6 +535,7 @@ DNS-specific one.
 | ICMPv6 Destination Unreachable | **Implemented** |
 | ICMPv6 Packet Too Big | **Implemented** |
 | ICMP rate limiting (per-source) | **Implemented** |
+| ICMPv6 errors from the mesh checked against their sender | **Implemented** |
 | TCP MSS clamping (SYN + SYN-ACK) | **Implemented** |
 | DNS service (.fips domain) | **Implemented** |
 | DNS responder mesh-interface filter | **Implemented** |
