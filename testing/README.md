@@ -371,7 +371,7 @@ The rest are run by the package builds, by other workflows, or by hand:
 | `check-deb-revision.sh` | Every binary in a `.deb` carries the commit and dirty flag of the tree it was packaged from. | `packaging/debian/build-in-container.sh` |
 | `check-rpm-floor.sh` | An RPM records no glibc requirement above the floor. | `packaging/rpm/build-rpm-container.sh` |
 | `check-pfsense-pkg.sh` | A built pfSense `.pkg` and the scripts in it. | `package-freebsd.yml` |
-| `repro-tarball-gate.sh` | Builds the systemd install tarball for a ref twice in throwaway worktrees and compares the two byte for byte. | by hand |
+| `repro-tarball-gate.sh` | Builds the systemd install tarball for a ref twice in throwaway worktrees, under two umasks, and compares the two byte for byte. | by hand |
 
 ### Tiers (`--tier`, `--plan`)
 
@@ -892,9 +892,7 @@ Ethernet and socket-buffer tests with `FIPS_TEST_PRIVILEGED=1`
 (`privileged-bind`), and [`root-tests/addrless-iface.sh`](root-tests/addrless-iface.sh),
 the address-less dummy interface and the test that reads it, against the
 glibc binary (`addrless-iface`) and, at tiers 2 and 3, the musl one
-(`addrless-iface-musl`). One privileged test, which reads
-`net.core.rmem_max` from the host's own network namespace, runs on GitHub
-only; the script names it. `--root-tests` without a tier runs
+(`addrless-iface-musl`). `--root-tests` without a tier runs
 `privileged.sh` under `sudo -n` too.
 
 Each filter group passes only when the binary exits 0 and libtest reports

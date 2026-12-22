@@ -1905,8 +1905,8 @@ run_root_tests() {
         root_container "$bin" bash /opt/fips/root-tests.sh "$bin" 2>&1 || rc=$?
         record "root-tests" "$rc"
         rc=0
-        info "testing/root-tests/privileged.sh $bin --netns in $ROOT_IMAGE"
-        root_container "$bin" sh /opt/fips/root-tests/privileged.sh "$bin" --netns 2>&1 || rc=$?
+        info "testing/root-tests/privileged.sh $bin in $ROOT_IMAGE"
+        root_container "$bin" sh /opt/fips/root-tests/privileged.sh "$bin" 2>&1 || rc=$?
         record "privileged-bind" "$rc"
         rc=0
         info "testing/root-tests/addrless-iface.sh $bin in $ROOT_IMAGE"

@@ -368,6 +368,7 @@ docker run --rm "${CI_LABELS[@]}" \
     -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
     -e FIPS_BUILD_ORIGIN="$(hostname):$REPO_PHYS" \
     -e FIPS_HOST_HEAD="$HOST_HEAD" \
+    -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
     -w /src \
     "$IMAGE_TAG" \
     bash packaging/debian/build-in-container.sh "${build_args[@]}" >&2

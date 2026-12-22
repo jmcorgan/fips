@@ -10,11 +10,9 @@ The container image the root-only unit tests run in under
   the `fips-mesh` library test binary is built on the host and mounted in
   read-only at its own path, with `root-tests.sh` at
   `/opt/fips/root-tests.sh` and this directory at `/opt/fips/root-tests`.
-- `privileged.sh <bin> [--netns]`: the Ethernet and socket-buffer tests with
+- `privileged.sh <bin>`: the Ethernet and socket-buffer tests with
   `FIPS_TEST_PRIVILEGED=1`, as GitHub's `test-root` job runs them, passing
-  only if at least one test passed. `--netns` leaves out the one test that
-  reads `net.core.rmem_max`, which the kernel shows only in the host's own
-  network namespace; the container never has it.
+  only if at least one test passed.
 - `addrless-iface.sh <bin>`: makes the address-less dummy interface GitHub's
   Linux and musl jobs make (`fips-probe0`, `addrgenmode none`, failing if it
   has an address anyway) and runs the one test that reads it, with

@@ -112,8 +112,6 @@
 #                    arm64, macOS and Windows legs. It must not run on
 #                    ubuntu-latest, which this check enforces: there the .deb
 #                    (deb-package, deb-build locally) is the release build.
-#                    Inside test-root's privileged step, one test runs on
-#                    GitHub only (testing/root-tests/privileged.sh says why).
 #                    The ci-parity job's test of
 #                    .github/scripts/ensure-ubuntu-archive.sh, the helper the
 #                    host apt steps of GitHub runners run; local CI runs no

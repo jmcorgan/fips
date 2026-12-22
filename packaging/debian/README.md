@@ -23,7 +23,8 @@ which differ in binary path.
   builds the image from `Dockerfile.build` on the floor image pinned in
   `../build-floor.env`, mounts the source read-only, runs
   `build-in-container.sh` inside, then runs `testing/check-glibc-floor.sh`
-  and `testing/check-deb-depends.sh` on the result. The image tag carries
+  and `testing/check-deb-depends.sh` on the result. The package belongs to
+  the user who ran the script, not to root. The image tag carries
   the floor image, the toolchain from `rust-toolchain.toml` and a hash of
   `Dockerfile.build`, so changing any of them builds a new image.
   `--print-image-tag` prints that tag without docker.
