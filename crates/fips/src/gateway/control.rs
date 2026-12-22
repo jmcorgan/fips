@@ -50,7 +50,8 @@ impl GatewayControlSocket {
     /// Bind the gateway control socket under the shared FIPS access policy.
     ///
     /// The policy creates the parent directory, removes a stale socket file,
-    /// and applies mode `0770` plus the `fips` group. It also applies `0750` to
+    /// and applies mode `0770` plus the `fips` group, or `0700` without that
+    /// group. It also applies `0750` to
     /// a parent it manages, which `/run/fips` is; systemd already creates that
     /// directory at `0750` for the daemon this service requires, so under the
     /// packaged deployment it is set to the value it already holds.

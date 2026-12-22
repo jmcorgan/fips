@@ -153,8 +153,9 @@ management. See the [`fipsctl` reference](cli-fipsctl.md) for the
 command list.
 
 On Unix, the control socket is a Unix domain socket with filesystem
-permissions (mode 0770, group `fips`). On Windows, it is a TCP listener
-on localhost. TCP does not provide filesystem-level ACLs, so any local
+permissions (mode 0770, group `fips`; mode 0700, for the daemon's own user
+and root alone, where there is no `fips` group). On Windows, it is a TCP
+listener on localhost. TCP does not provide filesystem-level ACLs, so any local
 user can connect to the control port.
 
 > **Security note (Windows):** The TCP control socket on Windows is a
@@ -812,10 +813,12 @@ way to hand a file descriptor to another process at all, while macOS has
 > can send datagrams under this node's identity to any peer it names, and can
 > hold a port and receive mesh traffic addressed to this node on it. There is
 > no per-client authentication, no capability check and no audit trail beyond
-> the daemon's own logs. On a node with the native API enabled, treat `fips`
-> group membership exactly as you would treat the node's private key. This is
-> why the API is disabled by default, and why enabling it is an explicit
-> operator decision rather than something a package turns on. See
+> the daemon's own logs. Where there is no `fips` group the mode is `0700`,
+> and only the daemon's own user and root can open the socket. On a node with
+> the native API enabled, treat `fips` group membership exactly as you would
+> treat the node's private key. This is why the API is disabled by default, and
+> why enabling it is an explicit operator decision rather than something a
+> package turns on. See
 > [security.md](security.md#native-datagram-api).
 
 A client may hold ports 1024 through 65535. Ports 0 through 255 are reserved

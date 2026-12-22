@@ -192,9 +192,12 @@ denied" or "No such file or directory".
 
 The socket is owned by root with mode `0770` (group `fips`). Either
 run `nc` as root (`sudo nc -U ...`) or add your user to the `fips`
-group and re-login. If the file does not exist at all, the gateway
-either failed to start (check `journalctl -u fips-gateway`) or
-failed to bind the socket and continued without it (the warning
+group and re-login. On a host with no `fips` group (OpenWrt, or a
+source build) the mode is `0700` and only root can open it: run `nc` as
+root, or create the group, add your user and restart the gateway. If
+the file does not exist at all, the gateway either failed to start
+(check `journalctl -u fips-gateway`) or failed to bind the socket and
+continued without it (the warning
 `Failed to bind gateway control socket — continuing without it` is
 in the journal in that case).
 

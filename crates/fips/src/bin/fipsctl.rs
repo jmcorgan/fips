@@ -284,7 +284,8 @@ fn send_request(socket_path: &Path, request_json: &str) -> Result<serde_json::Va
             format!(
                 "cannot connect to {}: {}\n\
                  Hint: add your user to the 'fips' group: sudo usermod -aG fips $USER\n\
-                 Then log out and back in for the change to take effect.",
+                 Then log out and back in for the change to take effect.\n\
+                 With no 'fips' group on the host, only root and the daemon's own user can connect.",
                 socket_path.display(),
                 e
             )

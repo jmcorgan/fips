@@ -465,7 +465,9 @@ so; `profile tick status` then reports `stopped_by_cap` until the next
 
 If you get `Permission denied` connecting to the socket on Linux,
 add your user to the `fips` group (`sudo usermod -aG fips $USER`)
-and log out and back in.
+and log out and back in. On a host with no `fips` group only root and
+the daemon's own user can connect: create the group first (`sudo groupadd
+--system fips`) and restart the daemon.
 
 Before sending a request, `fipsctl` checks which account is serving the
 socket, including a path given with `-s`. It talks only to a server running

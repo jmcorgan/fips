@@ -38,6 +38,13 @@ custom parents remain unchanged, so fallback locations such as `/tmp` retain
 their system ownership and mode. Members of the `fips` group can connect
 without root.
 
+On a host with no `fips` group, or where the daemon may not give the socket
+to it, the socket's mode is `0700` instead: only the daemon's own user and
+root can connect. The packages create the group, except on OpenWrt; a source
+build and `cargo install` do not. To let other users connect, create it
+(`sudo groupadd --system fips` on Linux), add them to it and restart the
+daemon.
+
 The path can be overridden at the daemon side via
 `node.control.socket_path` in the YAML config, and at the client side
 via `fipsctl -s PATH` or `fipstop -s PATH`.
@@ -573,15 +580,16 @@ no other file should be kept there.
 
 The daemon binds the socket only while `node.control.enabled` is true,
 when it binds the control socket, with the same mode (`0770`) and group
-(`fips`), and logs `IPv6 adapter status socket listening`. The
-adapter's path is 8 bytes longer than the control socket's, so a control
-socket path within 8 bytes of the Unix socket path limit (107 bytes on
-Linux) binds while the adapter's cannot: the daemon logs a warning and
-runs without the adapter's socket, and `fipsctl` and `fipstop` then show
-`disabled`, `-` and `0` for the TUN keys. A client given a symlink to the
-control socket follows it to the real socket before deriving the
-adapter's path (`fips::config::ipv6tun_client`), so it reaches the
-adapter beside the real socket.
+(`fips`), or mode `0700` without that group, and logs `IPv6 adapter
+status socket listening`. The adapter's path is 8 bytes longer than the
+control socket's, so a control socket path within 8 bytes of the Unix
+socket path limit (107 bytes on Linux) binds while the adapter's cannot:
+the daemon logs a warning and runs without the adapter's socket, and
+`fipsctl` and `fipstop` then show `disabled`, `-` and `0` for the TUN
+keys. A client given a symlink to the control socket follows it to the
+real socket before deriving the adapter's path
+(`fips::config::ipv6tun_client`), so it reaches the adapter beside the
+real socket.
 
 On Windows any local user can connect to `21212`, as to the control
 port. Two daemons on one Windows host need control ports that are not 2

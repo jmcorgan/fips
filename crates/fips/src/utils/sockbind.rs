@@ -3,7 +3,8 @@
 //! Every FIPS Unix socket needs the same four things before it can listen: a
 //! parent directory that exists and whose ownership is known, any stale socket
 //! file removed, a listener bound, and group access applied so members of the
-//! `fips` group can reach it.
+//! `fips` group can reach it. Without that group the socket stays its owner's
+//! alone.
 //!
 //! The policy lives in one place so a change to it reaches every socket rather
 //! than whichever copy an author happened to be looking at. All four sockets
@@ -26,9 +27,11 @@ use tracing::{debug, warn};
 /// structured field on the directory and stale-socket log lines. The caller
 /// emits its own "listening" line, so each socket keeps its own wording.
 ///
-/// Creates missing ancestors, removes a stale socket file, binds, then applies
-/// mode `0o770` to the socket and `0o750` to the parent when this bind owns the
-/// parent. An `AddrInUse` error means a live listener already holds the path.
+/// Creates missing ancestors, removes a stale socket file, binds, then gives
+/// the socket to the `fips` group with mode `0o770`, or leaves it at `0o700`
+/// when that cannot be done, and applies `0o750` to the parent when this bind
+/// owns the parent. An `AddrInUse` error means a live listener already holds
+/// the path.
 #[cfg(unix)]
 pub fn bind(path: &Path, what: &str) -> Result<UnixListener, std::io::Error> {
     // Creation is useful for diagnostics, but ownership is keyed to directory
@@ -50,10 +53,10 @@ pub fn bind(path: &Path, what: &str) -> Result<UnixListener, std::io::Error> {
     }
 
     // Bound through `sockperm` rather than `UnixListener::bind` directly:
-    // bind(2) creates the socket inode as `0777 & !umask`, so under a
-    // permissive umask it is world-accessible for the window between the
-    // bind and the `set_socket_access` chmod below. That chmod stays the
-    // authority on the final mode; this only closes the window.
+    // bind(2) creates the socket inode as `0777 & !umask`, so under an
+    // ordinary umask others could connect in the window between the bind and
+    // the `set_socket_access` chmod below. That chmod stays the authority on
+    // the final mode; this only closes the window.
     let listener = crate::utils::sockperm::bind(path)?;
 
     set_socket_access(path, managed_parent.as_deref(), chown_to_fips_group)?;
@@ -105,10 +108,13 @@ fn ensure_socket_parent(parent: &Path) -> Result<bool, std::io::Error> {
 
 /// Apply access policy to a newly bound socket.
 ///
-/// The socket is always group-owned. `managed_parent` is either a private
-/// directory this bind created or a canonical FIPS runtime directory. A shared
-/// or operator-owned existing parent is omitted so it retains its ownership and
-/// mode.
+/// The socket is opened to its group only once `chown_to_fips_group` reports
+/// that the group is `fips`. Until then, and for good when there is no such
+/// group or the change fails, it has the daemon's own group, and that group's
+/// members were never given control of the node. `managed_parent` is either a
+/// private directory this bind created or a canonical FIPS runtime directory. A
+/// shared or operator-owned existing parent is omitted so it retains its
+/// ownership and mode.
 ///
 /// `chown_to_fips_group` is a parameter so the policy can be tested without
 /// requiring the `fips` group to exist on the machine running the tests.
@@ -116,12 +122,14 @@ fn ensure_socket_parent(parent: &Path) -> Result<bool, std::io::Error> {
 fn set_socket_access(
     socket_path: &Path,
     managed_parent: Option<&Path>,
-    mut chown_to_fips_group: impl FnMut(&Path),
+    mut chown_to_fips_group: impl FnMut(&Path) -> bool,
 ) -> Result<(), std::io::Error> {
     use std::os::unix::fs::PermissionsExt;
 
-    std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o770))?;
-    chown_to_fips_group(socket_path);
+    std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o700))?;
+    if chown_to_fips_group(socket_path) {
+        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o770))?;
+    }
 
     if let Some(parent) = managed_parent {
         std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o750))?;
@@ -159,12 +167,13 @@ fn remove_stale_socket(path: &Path, what: &str) -> Result<(), std::io::Error> {
     }
 }
 
-/// Set group ownership of a path to the `fips` group (best-effort).
+/// Set group ownership of a path to the `fips` group (best-effort), and
+/// report whether the path now has that group.
 ///
 /// A missing group is not an error: a source build on a developer machine has
 /// no `fips` group, and the socket is still usable by its owner.
 #[cfg(unix)]
-fn chown_to_fips_group(path: &Path) {
+fn chown_to_fips_group(path: &Path) -> bool {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
@@ -173,12 +182,12 @@ fn chown_to_fips_group(path: &Path) {
             "'fips' group not found, skipping chown for {}",
             path.display()
         );
-        return;
+        return false;
     };
 
     let c_path = match CString::new(path.as_os_str().as_bytes()) {
         Ok(p) => p,
-        Err(_) => return,
+        Err(_) => return false,
     };
     let ret = unsafe { libc::chown(c_path.as_ptr(), u32::MAX, gid) };
     if ret != 0 {
@@ -188,6 +197,7 @@ fn chown_to_fips_group(path: &Path) {
             "Failed to chown socket to 'fips' group"
         );
     }
+    ret == 0
 }
 
 /// The largest buffer [`fips_group_id`] grows to for one group entry.
@@ -320,7 +330,11 @@ mod tests {
         std::fs::File::create(&socket).unwrap();
 
         let mut chowned = Vec::new();
-        set_socket_access(&socket, None, |path| chowned.push(path.to_path_buf())).unwrap();
+        set_socket_access(&socket, None, |path| {
+            chowned.push(path.to_path_buf());
+            true
+        })
+        .unwrap();
 
         assert_eq!(chowned, vec![socket.clone()]);
         assert_eq!(
@@ -343,7 +357,8 @@ mod tests {
 
         let mut chowned = Vec::new();
         set_socket_access(&socket, Some(&parent), |path| {
-            chowned.push(path.to_path_buf())
+            chowned.push(path.to_path_buf());
+            true
         })
         .unwrap();
 
@@ -365,7 +380,8 @@ mod tests {
 
         let mut chowned = Vec::new();
         set_socket_access(&socket, Some(&parent), |path| {
-            chowned.push(path.to_path_buf())
+            chowned.push(path.to_path_buf());
+            true
         })
         .unwrap();
 
