@@ -280,6 +280,11 @@ fn session_params_take_the_configured_timers_and_thresholds_and_fall_back_only_w
             Duration::from_secs(secs),
             "a {secs} s handshake timeout must reach the machine"
         );
+        assert_eq!(
+            params.config().backoff,
+            Some(Duration::from_secs(8)),
+            "a long timeout raises the pending hold, not the backoff cap"
+        );
     }
     node.rate_limit.handshake_timeout_secs = 3;
     assert_eq!(

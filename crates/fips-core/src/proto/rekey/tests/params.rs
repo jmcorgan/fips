@@ -75,6 +75,10 @@ fn params_reject_settings_under_which_a_timer_fires_on_every_poll_or_never() {
         fmp(|c| c.hold = Duration::from_secs(31)),
         Err(ParamsError::HoldTooShort)
     );
+    assert_eq!(
+        fmp(|c| c.backoff = Some(Duration::ZERO)),
+        Err(ParamsError::Zero("the backoff cap"))
+    );
     assert_eq!(fmp(|c| c.soft = c.hard), Err(ParamsError::SoftNotBelowHard));
 }
 
@@ -99,8 +103,13 @@ fn derived_values_match_their_derivations_at_the_defaults() {
     assert_eq!(p.backoff(3), Duration::from_secs(4));
     assert_eq!(
         p.backoff(200),
+        Duration::from_secs(8),
+        "a session's backoff has a cap of its own"
+    );
+    assert_eq!(
+        Params::fmp().backoff(200),
         Duration::from_secs(120),
-        "capped at the pending hold"
+        "a link's is capped at the pending hold"
     );
     let short = Params::new(Config {
         resends: 3,

@@ -145,6 +145,9 @@ files run off, which is what they test.
   initiator's msg3 resends end and the repair rekey it then starts
   completes, an accepted ceiling the test asserts (32 s at the defaults,
   counted on a frozen clock); a sooner recovery passes too.
+  Also a peer that was away for eight unanswered rekey attempts and
+  restarts just after the last one's last resend: data reaches it again
+  within the wait a session's backoff cap allows (39 s).
 - `putoff.rs`: two msg1s of one peer that arrive close together, on two
   nodes joined by one or two paths with a delay each way, either of which
   may lose what is sent on it. Its rig taps both ends of each path, moves the

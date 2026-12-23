@@ -648,8 +648,8 @@ rekey setup that has had no answer, first after twice the measured round
 trip (at least 1 second, at most a third of the handshake timeout less one
 tick), then at doubling intervals, and gives the rekey up if no answer came
 within the handshake timeout; the next waits a backoff of one tick, doubled
-for each rekey given up in a row (at most 120 seconds at the defaults),
-plus up to 15 seconds. A session also starts a rekey, under the same holds
+for each rekey given up in a row (at most 8 seconds), plus up to 15
+seconds. A session also starts a rekey, under the same holds
 and whatever the thresholds, once it has sent data and heard nothing from
 the peer under the current keys for 30 seconds, doubling that wait while
 the silence lasts, up to `node.rekey.after_secs`; this finds a peer that

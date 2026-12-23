@@ -123,7 +123,8 @@ deployed releases, and runs the session and link nodes this release ships
   shell's silence bounds allow for. `PUTOFF` and `PUTOFFS` are the wait and
   the bound of the msg1s put off beside a rival answer (below); a test ties
   them to the settlement core's parameters. The abandon backoff is
-  `time::backoff` over the check interval, capped at the pending hold.
+  `time::backoff` over the check interval, capped at the pending hold for a
+  link and at `Config::backoff`, 8 s, for a session.
 - `lease.rs`: `IndexLease` (a linear session index), `allocate`, the
   leak counter, `EpochTag`, `TagSource` and `Tags`, the capability
   `Env::tags` lends, through which a shell can lock a node-wide source for
