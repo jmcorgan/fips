@@ -2172,6 +2172,90 @@ async fn a_peer_holding_fifteen_units_places_a_depth_sixteen_key_in_probation() 
 }
 
 #[tokio::test]
+async fn a_destination_its_own_frame_routes_to_is_not_moved_into_main_unpaid() {
+    // 3-node chain: 0 -- 1 -- 2. Node 1 is the transit under test, and every
+    // destination is behind node 2.
+    let edges = vec![(0, 1), (1, 2)];
+    let mut nodes = run_tree_test(3, &edges, false).await;
+    verify_tree_convergence(&nodes);
+    let node0 = *nodes[0].node.node_addr();
+    let node2_coords = nodes[2].node.tree_state().my_coords().clone();
+    let root = *nodes[1].node.tree_state().my_coords().root_id();
+
+    // Node 0 can pay for four destinations and earns no more.
+    let (paid, sent) = (4u32, 40u32);
+    let node = &mut nodes[1].node;
+    let weight = fips_core::cache::ADDRS_PER_ENTRY as u32;
+    node.coord_hint_budget = PeerBudget::with_initial(0, 4_096, paid * weight);
+    let src = make_node_addr(0x66);
+    let src_coords = coords_of_len(src, root, 2);
+    let _ = node
+        .coord_cache_mut()
+        .insert(src, src_coords.clone(), route_now());
+
+    let forwarded = node.metrics().forwarding.forwarded_packets.get();
+    for i in 0..sent {
+        let dest = minted_dest(i);
+        let mut path = vec![dest];
+        path.extend(node2_coords.node_addrs().copied());
+        let dest_coords = TreeCoordinate::from_addrs(path).unwrap();
+        let frame = setup_frame(src, src_coords.clone(), dest, dest_coords, 64);
+        node.handle_session_datagram(&node0, &frame, false).await;
+    }
+    assert_eq!(
+        node.metrics().forwarding.forwarded_packets.get() - forwarded,
+        u64::from(sent),
+        "precondition: each frame routes by the coordinates it brought"
+    );
+    assert_eq!(
+        placements(node, 0, sent),
+        (u64::from(paid), u64::from(sent - paid)),
+        "only the destinations node 0 paid for are in main"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
+#[tokio::test]
+async fn a_departed_link_peers_hint_budget_is_dropped_by_another_peers_hint_and_a_present_peers_is_kept()
+ {
+    // 3-node chain: 0 -- 1 -- 2. Node 1 holds a budget for each end.
+    let edges = vec![(0, 1), (1, 2)];
+    let mut nodes = run_tree_test(3, &edges, false).await;
+    verify_tree_convergence(&nodes);
+    let gone = *nodes[0].node.node_addr();
+    let stays = *nodes[2].node.node_addr();
+    let node = &mut nodes[1].node;
+    node.coord_hint_budget = PeerBudget::coord_hints();
+    send_fresh_sources(node, &gone, 0, 1, 2).await;
+    send_fresh_sources(node, &stays, 1, 1, 2).await;
+    assert_eq!(
+        node.coord_hint_budget.len(),
+        2,
+        "precondition: each link peer's hint opened a budget"
+    );
+
+    // Past the budget's sweep interval of 30 s, with both peers still held.
+    crate::time::advance(Duration::from_secs(31));
+    send_fresh_sources(node, &stays, 2, 1, 2).await;
+    assert_eq!(
+        node.coord_hint_budget.len(),
+        2,
+        "a quiet peer still in the peer table keeps its budget"
+    );
+
+    node.remove_active_peer(&gone);
+    assert!(node.get_peer(&gone).is_none(), "precondition: it has left");
+    crate::time::advance(Duration::from_secs(31));
+    send_fresh_sources(node, &stays, 3, 1, 2).await;
+    assert_eq!(
+        node.coord_hint_budget.len(),
+        1,
+        "the departed peer's budget is dropped"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
+#[tokio::test]
 async fn a_second_link_peer_is_still_paid_for() {
     let mut node = node_with_cached_dest();
     node.coord_hint_budget = PeerBudget::with_initial(0, 4_096, 64);
@@ -2480,13 +2564,74 @@ async fn a_paid_shallow_write_cannot_promote_a_deep_destination_past_its_honest_
     );
 }
 
+#[tokio::test]
+async fn an_unpaid_shallow_rewrite_does_not_make_a_deep_destination_cheap_for_another_peer_to_promote()
+ {
+    let mut node = make_node();
+    // Every link peer starts with 16 units and never refills.
+    node.coord_hint_budget = PeerBudget::with_initial(0, 4_096, 16);
+    let honest = make_node_addr(0xAA);
+    let (drained, funded) = (make_node_addr(0xBB), make_node_addr(0xCC));
+    let root = *node.tree_state.my_coords().root_id();
+    let sink = make_node_addr(0x02);
+    let sink_coords = coords_of_len(sink, root, 2);
+    let _ = node
+        .coord_cache_mut()
+        .insert(sink, sink_coords.clone(), route_now());
+
+    // Two of the three spend their 16 units on one new destination each.
+    send_fresh_sources(&mut node, &honest, 1, 1, 2).await;
+    send_fresh_sources(&mut node, &drained, 2, 1, 2).await;
+    assert_eq!(
+        placements(&node, 1, 2),
+        (2, 0),
+        "precondition: both were paid for"
+    );
+
+    // d, twenty addresses deep, first appears through the drained hub.
+    let d = make_node_addr(0x42);
+    let real = coords_of_len(d, root, 20);
+    let honest_frame = setup_frame(d, real.clone(), sink, sink_coords.clone(), 1);
+    node.handle_session_datagram(&honest, &honest_frame, false)
+        .await;
+
+    // The peer with nothing left rewrites it shallow, then the one holding
+    // 16 units, the price of a shallow destination, writes it again.
+    let forged = coords_of_len(d, root, 3);
+    let frame = setup_frame(d, forged.clone(), sink, sink_coords.clone(), 1);
+    node.handle_session_datagram(&drained, &frame, false).await;
+    assert_eq!(
+        node.coord_cache().get(&d, route_now()),
+        Some(&forged),
+        "precondition: the unpaid rewrite of an entry in probation is stored"
+    );
+    node.handle_session_datagram(&funded, &frame, false).await;
+    assert_eq!(
+        node.coord_cache().segment_of(&d),
+        Some(fips_core::cache::Segment::Probation),
+        "16 units do not promote a destination that has been twenty addresses deep"
+    );
+
+    // d's own traffic carries its real coordinates through the hub again.
+    node.handle_session_datagram(&honest, &honest_frame, false)
+        .await;
+    assert_eq!(
+        node.coord_cache().get(&d, route_now()),
+        Some(&real),
+        "the honest rewrite did not replace the forged coordinates"
+    );
+}
+
 /// Node 1 holds an expired entry for a destination behind node 2, more than
 /// sixteen addresses deep. A SessionSetup for it arrives over node 0, whose
 /// coordinate budget is empty, carrying coordinates one level deeper when
 /// `deepen` is set, or at the same depth. The setup carries the only route to
 /// the destination, so node 1 must forward it either way. Returns the frames
-/// forwarded and the frames dropped for want of a route.
-async fn setup_for_an_expired_destination(deepen: bool) -> (u64, u64) {
+/// forwarded, the frames dropped for want of a route, and the segment the
+/// destination is in afterwards: an update in place would leave it in main.
+async fn setup_for_an_expired_destination(
+    deepen: bool,
+) -> (u64, u64, Option<fips_core::cache::Segment>) {
     let edges = vec![(0, 1), (1, 2)];
     let mut nodes = run_tree_test(3, &edges, false).await;
     verify_tree_convergence(&nodes);
@@ -2541,22 +2686,28 @@ async fn setup_for_an_expired_destination(deepen: bool) -> (u64, u64) {
     let result = (
         fwd.forwarded_packets.get() - forwarded,
         fwd.drop_no_route_packets.get() - no_route,
+        nodes[1].node.coord_cache().segment_of(&dest),
     );
     cleanup_nodes(&mut nodes).await;
     result
 }
 
 #[tokio::test]
-async fn a_drained_peers_setup_for_an_expired_destination_at_the_same_depth_is_forwarded() {
-    assert_eq!(setup_for_an_expired_destination(false).await, (1, 0));
+async fn a_drained_peers_setup_for_an_expired_destination_at_the_same_depth_is_forwarded_and_placed_as_new()
+ {
+    assert_eq!(
+        setup_for_an_expired_destination(false).await,
+        (1, 0, Some(fips_core::cache::Segment::Probation))
+    );
 }
 
 #[tokio::test]
-async fn a_drained_peers_setup_for_an_expired_destination_one_level_deeper_is_forwarded() {
+async fn a_drained_peers_setup_for_an_expired_destination_one_level_deeper_is_forwarded_and_placed_as_new()
+ {
     assert_eq!(
         setup_for_an_expired_destination(true).await,
-        (1, 0),
-        "the setup was dropped for want of a route"
+        (1, 0, Some(fips_core::cache::Segment::Probation)),
+        "the setup was dropped for want of a route, or updated an expired entry"
     );
 }
 

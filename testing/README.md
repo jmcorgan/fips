@@ -401,8 +401,9 @@ self-hosted CI runner runs for each kind of commit:
   `churn-mixed-10` and `congestion-stress`, which no tier 1 or tier 2 run
   and no GitHub job takes), and the long scenarios no other run takes
   (`dead-grace-long`, `maelstrom`, `maelstrom-sparse`). `--with-tor` adds
-  the Tor suites. The parity check lists the nightly-only scenarios as an
-  exception, since GitHub CI has no nightly run.
+  the Tor suites. The parity check lists the nightly-only scenarios, the long
+  ones included, as exceptions with a reason each, since GitHub CI has no
+  nightly run.
 
 Tier 1, which every branch push runs, runs no explorer and no
 `build-profiling`: its `--all-features` clippy type-checks the profiling code

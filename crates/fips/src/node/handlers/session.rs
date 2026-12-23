@@ -659,7 +659,9 @@ impl Node {
                 );
                 self.stats_mut()
                     .record_reject(RejectReason::Session(SessionReject::BadState));
-                self.note_session(src_addr, link_peer, false);
+                if !node_fault!(SplitSkipsUnestablished) {
+                    self.note_session(src_addr, link_peer, false);
+                }
                 return;
             }
         }

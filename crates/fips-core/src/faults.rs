@@ -841,6 +841,10 @@ faults! {
     /// The node never counts a held peer's unreadable end-to-end frames,
     /// so no redial swap shows a split.
     SplitUnmeasured,
+    /// A held peer's end-to-end frame that arrives before its session is
+    /// established is not counted as unreadable, while one of an unknown
+    /// session and one no key opens still are.
+    SplitSkipsUnestablished,
     /// The peering reconciler dials a barred peer as it would any other.
     BarredRetried,
     /// An unreadable end-to-end frame a transit peer relays counts as one

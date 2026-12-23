@@ -1182,6 +1182,12 @@ def load_scenario(path: str) -> Scenario:
                 f"got {err_total}"
             )
         s.assertions.max_errors = MaxErrorsAssertion(max_total=err_total)
+    else:
+        # Default-on. See MaxErrorsAssertion for why this one assertion is
+        # applied without being asked for: it is the floor on what a green
+        # run means, and a scenario that has to opt in is a scenario that
+        # can forget to.
+        s.assertions.max_errors = MaxErrorsAssertion()
 
     if "min_traffic" in asrt:
         mt = asrt["min_traffic"]
@@ -1203,12 +1209,6 @@ def load_scenario(path: str) -> Scenario:
         s.assertions.min_traffic = MinTrafficAssertion(
             min_sessions_ok=sessions, min_bytes_total=min_bytes,
         )
-    else:
-        # Default-on. See MaxErrorsAssertion for why this one assertion is
-        # applied without being asked for: it is the floor on what a green
-        # run means, and a scenario that has to opt in is a scenario that
-        # can forget to.
-        s.assertions.max_errors = MaxErrorsAssertion()
     if "congestion_signals" in asrt:
         cs = asrt["congestion_signals"]
         _reject_unknown(

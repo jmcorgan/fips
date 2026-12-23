@@ -525,6 +525,25 @@ impl Looping {
         self.deliver(frame).await;
     }
 
+    /// B opens an end-to-end session to A unless it holds one opening
+    /// already; the emulated A never answers it.
+    async fn hold_opening(&mut self) {
+        let a = self.pair.a_addr();
+        let a_key = self.pair.nodes[0].node.identity().pubkey_full();
+        self.b()
+            .initiate_session(a, a_key)
+            .await
+            .expect("precondition: B opens a session to A");
+        self.settle().await;
+        assert!(
+            self.b()
+                .sessions
+                .get(&a)
+                .is_some_and(|s| !s.is_established()),
+            "precondition: B's session to A is not established"
+        );
+    }
+
     /// One end-to-end session frame claiming A as its source that B cannot
     /// read, relayed over T's link.
     async fn relayed(&mut self) {
@@ -547,6 +566,10 @@ impl Looping {
         for s in 0..secs {
             match talk {
                 Talk::Unreadable => self.unreadable().await,
+                Talk::UnreadableOpening => {
+                    self.hold_opening().await;
+                    self.unreadable().await;
+                }
                 Talk::FirstOnly if s == 0 => self.unreadable().await,
                 Talk::FirstOnly | Talk::Heartbeats => self.heartbeat().await,
                 Talk::Relayed => {
@@ -589,6 +612,9 @@ impl Looping {
 enum Talk {
     /// A session frame B cannot read, once a second.
     Unreadable,
+    /// The same, with B holding a session to A it has opened and A has not
+    /// answered as each frame arrives.
+    UnreadableOpening,
     /// One such frame just after the swap, then heartbeats only.
     FirstOnly,
     /// Heartbeats only, no session frame.
@@ -656,6 +682,46 @@ async fn a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unrea
     assert!(
         matches!(&dial, Err(NodeError::AccessDenied(m)) if m.contains("barred after a redial loop for")),
         "defect: B's own dial to a barred peer is refused: {dial:?}"
+    );
+    cleanup_nodes(&mut l.pair.nodes).await;
+}
+
+/// The loop again, with B holding a session to A that A has not answered
+/// for the whole run: a frame that arrives before the session is established
+/// is as unreadable as one of an unknown session, and counts toward the
+/// split.
+#[tokio::test]
+async fn a_peer_whose_session_frames_reach_a_session_not_yet_established_after_each_redial_swap_is_barred_at_the_fourth()
+ {
+    let mut l = Looping::new(false, Multipath::Off).await;
+    let was = counters(&l.pair);
+    let session = |l: &Looping| {
+        let s = l.pair.nodes[1].node.stats().session.snapshot();
+        (s.bad_state, s.unknown_session)
+    };
+    let (unanswered, unknown) = session(&l);
+    l.rounds(3, 20, Talk::UnreadableOpening, Hop::Alternate)
+        .await;
+    assert_eq!(
+        session(&l),
+        (unanswered + 60, unknown),
+        "precondition: every frame met B's unanswered session"
+    );
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 3 && l.pair.b_holds_a(),
+        "precondition: three swaps ran: {r:?}"
+    );
+    l.rounds(1, 20, Talk::UnreadableOpening, Hop::Alternate)
+        .await;
+    let r = since(&counters(&l.pair), &was);
+    assert!(
+        r.redials_proven == 3
+            && r.redial_loops == 1
+            && r.split_loops == 1
+            && r.alternating_loops == 0
+            && !l.pair.b_holds_a(),
+        "defect: the fourth swap is refused as a split loop: {r:?}"
     );
     cleanup_nodes(&mut l.pair.nodes).await;
 }

@@ -340,14 +340,41 @@ fresh && plant .github/workflows/ci.yml \
 expect_red "the known-defect lane under continue-on-error" \
     "test-core: mapped step 'Run the known-defect lane' cannot fail its run"
 
-# The nightly-only chaos scenarios: each needs its reason in the check, and
-# must stay out of tier 2 and GitHub and in tier 3's batch.
+# The nightly-only chaos scenarios, batched and long: each needs its reason in
+# the check, and must stay out of tier 2 and GitHub and in tier 3's chaos part.
 fresh && plant testing/check-ci-parity.sh \
     '    "congestion-stress": "176 recorded runs met none of its criteria, cause "
         "unknown",' \
     ''
 expect_red "a nightly-only scenario's exception removed" \
     "congestion-stress is in ci-local.sh's NIGHTLY_CHAOS but has no entry in NIGHTLY_ONLY"
+
+fresh && plant testing/ci-local.sh \
+    '    "maelstrom-sparse maelstrom-sparse"' \
+    '    "maelstrom-sparse maelstrom-sparse"
+    "bloom-storm bloom-storm"'
+expect_red "a long nightly scenario added without a reason" \
+    "bloom-storm is in ci-local.sh's NIGHTLY_LONG but has no entry in NIGHTLY_ONLY"
+
+fresh && plant testing/ci-local.sh \
+    '    "dead-grace-long dead-grace-long"
+' ''
+expect_red "a reason for a scenario neither nightly list holds" \
+    "NIGHTLY_ONLY names dead-grace-long, which neither NIGHTLY_CHAOS nor NIGHTLY_LONG"
+
+fresh && plant testing/ci-local.sh \
+    '    "tcp-mesh tcp-mesh"' \
+    '    "tcp-mesh tcp-mesh"
+    "maelstrom maelstrom"'
+expect_red "a long nightly scenario back in tier 2" \
+    "maelstrom is in both NIGHTLY_LONG and CHAOS_SUITES"
+
+# shellcheck disable=SC2016  # the plant is ci-local.sh's text, not this shell's
+fresh && plant testing/ci-local.sh \
+    '    (( ${#NIGHTLY_LONG[@]} )) && printf' \
+    '    false && printf'
+expect_red "the long scenarios dropped from tier 3's chaos part" \
+    "dead-grace-long is nightly-only but tier 3's chaos part does not run it"
 
 fresh && plant .github/workflows/ci.yml \
     "          - suite: tcp-mesh" \

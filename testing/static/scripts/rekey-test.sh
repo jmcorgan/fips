@@ -2,8 +2,9 @@
 # Integration test for Noise rekey (periodic key rotation).
 #
 # Verifies that FMP link rekey and FSP session rekey complete without
-# disrupting connectivity. Uses aggressive rekey timers (35s) so that
-# multiple rekey cycles complete within CI time budgets.
+# disrupting connectivity. Uses aggressive rekey timers (45s, the shortest
+# interval a link rekey honours) so that multiple rekeys complete within a
+# short run.
 #
 # Tested failure modes:
 #   - Cross-connection msg1 misidentified as rekey (session age guard)
@@ -45,8 +46,11 @@ REKEY_ACCEPT_OFF_NODES="${REKEY_ACCEPT_OFF_NODES:-}"
 # check misses.
 REKEY_OUTBOUND_ONLY_NODES="${REKEY_OUTBOUND_ONLY_NODES:-}"
 
-# Rekey timing configuration
-REKEY_AFTER_SECS=35
+# Rekey timing configuration. 45 s is the least the daemon uses for a link:
+# the rekey jitter (15 s) plus the link age at which a peer answers a rekey
+# (30 s). It raises a lower setting to that for links, with a warning, but not
+# for sessions, so a lower one here would not be the interval the links run at.
+REKEY_AFTER_SECS=45
 
 # ── inject-config subcommand ──────────────────────────────────────────
 # Inject rekey config into generated node configs. Called separately
@@ -160,8 +164,8 @@ BASELINE_CONVERGENCE_TIMEOUT=65
 # pair that only fell into the hold in the last few seconds.
 BASELINE_NEAR_CONVERGED_ACCEPT=10
 REKEY_SETTLE=12        # > DRAIN_WINDOW_SECS (10) so post-rekey samples are off the old session
-# First FMP rekey should follow shortly after the 35s interval once the mesh is
-# fully converged. Keep this bounded to preserve a meaningful scheduling check
+# The first FMP rekey is due 30 to 60 s after its link comes up: the interval
+# with up to 15 s of jitter either way. Keep this bounded to preserve a meaningful scheduling check
 # while still allowing for log visibility at the timeout edge.
 FIRST_REKEY_TIMEOUT=$((REKEY_AFTER_SECS + 15))
 SECOND_REKEY_WAIT=40   # upper bound for observing the second rekey cutover
@@ -317,7 +321,7 @@ phase_result() {
 #
 # A node whose logs cannot be read makes the whole count unusable rather than
 # contributing 0. The previous form ended each read `| grep -c "$pat" || true`,
-# so a failed `docker logs` yielded 0 for that node and the six assert_zero_count
+# so a failed `docker logs` yielded 0 for that node and the assert_zero_count
 # callers below read a clean result from a node that was never consulted — one
 # unreadable node silently weakened the assertion instead of voiding it.
 #
@@ -384,11 +388,25 @@ assert_min_count() {
     fi
 }
 
-# Check that a pattern appears zero times across all logs
+# Check that a pattern appears zero times across all logs.
+#
+# A line the daemon logs at debug needs a witness: another debug line of the
+# same module that every healthy node writes. A node without it has that
+# module's debug lines off, so its zero shows nothing.
 assert_zero_count() {
     local pattern="$1"
     local description="$2"
-    local count
+    local witness="${3:-}"
+    local count node
+    if [ -n "$witness" ]; then
+        for node in $NODES; do
+            if ! grep -q "$witness" <<<"$(docker logs "fips-node-${node}${FIPS_CI_NAME_SUFFIX:-}" 2>&1)"; then
+                echo "  ✗ $description: node-$node logged no '$witness', zero not established"
+                FAILED=$((FAILED + 1))
+                return
+            fi
+        done
+    fi
     count=$(count_log_pattern "$pattern") || {
         echo "  ✗ $description: node logs unreadable ($count), zero not established"
         FAILED=$((FAILED + 1))
@@ -399,6 +417,63 @@ assert_zero_count() {
         PASSED=$((PASSED + 1))
     else
         echo "  ✗ $description: $count (expected 0)"
+        FAILED=$((FAILED + 1))
+    fi
+}
+
+# Check that a session rekey explains every session decrypt failure.
+#
+# A node that completes a session rekey sends an empty probe right behind its
+# last handshake message, and a peer that reads the probe first cannot open it
+# and logs the failure, so a healthy mesh can have some. The interop harness's
+# judge has the rule (testing/interop/README.md). A node it gives no verdict
+# on, such as one whose session handler does not log at debug, fails the check.
+assert_refusals_explained() {
+    local description="$1"
+    local judge="$SCRIPT_DIR/../../interop/fsp-refusals.py"
+    local i node ids="" npubs="" logs lines report rc explained=0 bad=0
+    if ! report=$(python3 "$judge" --self-test 2>&1); then
+        echo "  ✗ $description: the judge failed its self-test, not established"
+        echo "$report"
+        FAILED=$((FAILED + 1))
+        return
+    fi
+    for i in "${!NPUBS[@]}"; do
+        ids+=" node-${LABELS[$i],,}"
+        npubs+=" node-${LABELS[$i],,}:${NPUBS[$i]}"
+    done
+    for node in $NODES; do
+        if ! logs=$(docker logs "fips-node-${node}${FIPS_CI_NAME_SUFFIX:-}" 2>&1); then
+            echo "  ✗ $description: node-$node's logs are unreadable, not established"
+            FAILED=$((FAILED + 1))
+            return
+        fi
+        lines=$(grep -c "Session AEAD decryption failed" <<<"$logs" || true)
+        rc=0
+        report=$(python3 "$judge" \
+            <(printf 'INTEROP_NODE_IDS="%s"\nINTEROP_NODE_NPUBS="%s"\n' "$ids" "$npubs") \
+            "node-$node" <<<"$logs" 2>&1) || rc=$?
+        # 0 and 3 are the judge's two verdicts, and each must account for
+        # every line grep counts.
+        if ! [[ "${report%%$'\n'*}" =~ ^explained=([0-9]+)\ unexplained=([0-9]+)$ ]] \
+            || [ "$((BASH_REMATCH[1] + BASH_REMATCH[2]))" -ne "$lines" ] \
+            || [ "$rc" -ne "$((BASH_REMATCH[2] > 0 ? 3 : 0))" ]; then
+            echo "  ✗ $description: node-$node not judged (exit $rc, $lines lines): ${report##*$'\n'}"
+            FAILED=$((FAILED + 1))
+            return
+        fi
+        explained=$((explained + BASH_REMATCH[1]))
+        if [ "${BASH_REMATCH[2]}" -gt 0 ]; then
+            bad=$((bad + BASH_REMATCH[2]))
+            echo "    node-$node:"
+            echo "${report#*$'\n'}"
+        fi
+    done
+    if [ "$bad" -eq 0 ]; then
+        echo "  ✓ $description: 0 ($explained explained by a rekey)"
+        PASSED=$((PASSED + 1))
+    else
+        echo "  ✗ $description: $bad (expected 0; $explained more explained by a rekey)"
         FAILED=$((FAILED + 1))
     fi
 }
@@ -553,12 +628,11 @@ assert_min_count "FSP rekey cutover complete (responder)" 1 \
 # Negative checks: no bad things happened
 assert_zero_count "PANIC\|panicked" "Panics"
 assert_zero_count "ERROR" "Errors"
-assert_zero_count "MMP link teardown" "Spurious link teardowns"
+assert_zero_count "MMP link teardown" "Spurious link teardowns" "MMP link metrics"
 assert_zero_count "Excessive decryption failures" \
     "Decryption failure threshold crossings"
 assert_zero_count "Rekey msg2 processing failed" "Rekey msg2 failures"
-assert_zero_count "Session AEAD decryption failed" \
-    "FSP decryption failures during rekey"
+assert_refusals_explained "FSP decryption failures no rekey explains"
 
 # Variant-specific: when one or more nodes have udp.accept_connections=false,
 # verify the dual-init carve-out keeps the "we win, dropping their msg1"

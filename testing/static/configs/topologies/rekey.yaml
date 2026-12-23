@@ -1,7 +1,7 @@
 # Rekey Integration Test Topology
 #
 # Same sparse mesh as mesh.yaml but configs are post-processed to use
-# aggressive rekey timers (35s) for CI testing. The rekey-test.sh script
+# aggressive rekey timers (45s) for CI testing. The rekey-test.sh script
 # handles the config injection and multi-phase verification.
 
 nodes:
