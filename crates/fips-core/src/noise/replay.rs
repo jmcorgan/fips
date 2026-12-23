@@ -1,6 +1,11 @@
 use super::REPLAY_WINDOW_SIZE;
 use core::fmt;
 
+/// The window's size in the counters' own type. A distance is compared with
+/// it before it is narrowed to an index: `usize` is 32 bits on some targets,
+/// where a distance of 2^32 or more would wrap to a small one.
+const WINDOW: u64 = REPLAY_WINDOW_SIZE as u64;
+
 /// Sliding window for replay protection.
 ///
 /// Tracks which packet counters have been received within a window of
@@ -47,7 +52,7 @@ impl ReplayWindow {
 
         // Counter is <= highest, check if it's within the window
         let diff = self.highest - counter;
-        if diff as usize >= REPLAY_WINDOW_SIZE {
+        if diff >= WINDOW {
             // Too old (outside window)
             return false;
         }
@@ -68,7 +73,7 @@ impl ReplayWindow {
         if counter > self.highest {
             // Shift the window
             let shift = counter - self.highest;
-            if shift as usize >= REPLAY_WINDOW_SIZE {
+            if shift >= WINDOW {
                 // Complete reset
                 self.bitmap = [0; REPLAY_WINDOW_SIZE / 64];
             } else {
@@ -81,7 +86,7 @@ impl ReplayWindow {
         } else {
             // Mark the counter as seen
             let diff = self.highest - counter;
-            if diff as usize >= REPLAY_WINDOW_SIZE {
+            if diff >= WINDOW {
                 // Outside the window: `check` refuses it; leave the window.
                 return;
             }
