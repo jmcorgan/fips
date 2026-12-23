@@ -103,6 +103,7 @@ const NODE: &[(&str, Held)] = &[
     ("index_budget", Exempt(LATCH)),
     ("version_budget", Exempt(LATCH)),
     ("length_budget", Exempt(LATCH)),
+    ("handshake_budget", Exempt(LATCH)),
     ("msgtype_budget", Exempt(LATCH)),
     ("redials", Table),
     (

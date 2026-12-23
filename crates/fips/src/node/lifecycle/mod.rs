@@ -51,6 +51,29 @@ fn socket_addr_families_compatible(local: SocketAddr, remote: SocketAddr) -> boo
     )
 }
 
+/// Why [`Node::pair_of`] found no operational transport for a peer address.
+pub(in crate::node) struct Unresolved {
+    /// The debug line a dial of the address gives.
+    why: &'static str,
+    /// The resolver's own error, where it has one.
+    error: Option<NodeError>,
+}
+
+impl Unresolved {
+    /// `why`, from a resolver with no error of its own.
+    fn new(why: &'static str) -> Self {
+        Self { why, error: None }
+    }
+
+    /// `why`, from a resolver that gave `error`.
+    fn from_error(why: &'static str, error: NodeError) -> Self {
+        Self {
+            why,
+            error: Some(error),
+        }
+    }
+}
+
 /// What [`Node::try_active_peer_alternative_addresses`] did for a held peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AltDial {
@@ -2784,92 +2807,72 @@ impl Node {
 
     /// The transport and address a configured peer address dials to, or
     /// `None` (logged at debug) if no operational transport can carry it.
+    /// For a caller about to dial; [`Node::pair_of`] is the same without the
+    /// line.
+    pub(in crate::node) fn resolve_peer_address(
+        &self,
+        addr: &PeerAddress,
+    ) -> Option<(TransportId, TransportAddr)> {
+        self.pair_of(addr)
+            .inspect_err(|unresolved| {
+                debug!(
+                    transport = %addr.transport,
+                    addr = %addr.addr,
+                    error = unresolved.error.as_ref().map(tracing::field::display),
+                    "{}",
+                    unresolved.why
+                );
+            })
+            .ok()
+    }
+
+    /// The transport and address a configured peer address dials to, or why
+    /// no operational transport can carry it.
     ///
     /// The transport field may name a specific instance (`"udp/aware"`):
     /// the type half picks the resolver, the instance half is handed to
     /// whichever resolver can honour it, and only the UDP one can. The
     /// `"nat"` pseudo-address is not resolved here; callers handle it.
-    pub(in crate::node) fn resolve_peer_address(
+    pub(in crate::node) fn pair_of(
         &self,
         addr: &PeerAddress,
-    ) -> Option<(TransportId, TransportAddr)> {
+    ) -> Result<(TransportId, TransportAddr), Unresolved> {
         let spec = addr.spec();
         if addr.transport == "ethernet" {
-            return match self.resolve_ethernet_addr(&addr.addr) {
-                Ok(result) => Some(result),
-                Err(e) => {
-                    debug!(
-                        transport = %addr.transport,
-                        addr = %addr.addr,
-                        error = %e,
-                        "Failed to resolve Ethernet address"
-                    );
-                    None
-                }
-            };
+            return self
+                .resolve_ethernet_addr(&addr.addr)
+                .map_err(|e| Unresolved::from_error("Failed to resolve Ethernet address", e));
         }
         if addr.transport == "ble" {
             #[cfg(ble_available)]
-            {
-                return match self.resolve_ble_addr(&addr.addr) {
-                    Ok(result) => Some(result),
-                    Err(e) => {
-                        debug!(
-                            transport = %addr.transport,
-                            addr = %addr.addr,
-                            error = %e,
-                            "Failed to resolve BLE address"
-                        );
-                        None
-                    }
-                };
-            }
+            return self
+                .resolve_ble_addr(&addr.addr)
+                .map_err(|e| Unresolved::from_error("Failed to resolve BLE address", e));
             #[cfg(not(ble_available))]
-            {
-                debug!(transport = %addr.transport, "BLE transport not available on this build");
-                return None;
-            }
+            return Err(Unresolved::new("BLE transport not available on this build"));
         }
         let tid = if spec.kind == "udp"
             && let Ok(remote_socket_addr) = addr.addr.parse::<SocketAddr>()
         {
-            match self.find_udp_transport_for_remote_addr(remote_socket_addr, spec.instance) {
-                Some((id, _)) => id,
-                None => {
-                    debug!(
-                        transport = %addr.transport,
-                        addr = %addr.addr,
-                        "No compatible operational UDP transport for address"
-                    );
-                    return None;
-                }
-            }
+            self.find_udp_transport_for_remote_addr(remote_socket_addr, spec.instance)
+                .map(|(id, _)| id)
+                .ok_or(Unresolved::new(
+                    "No compatible operational UDP transport for address",
+                ))?
         } else if spec.instance.is_some() {
             // Only the UDP resolver above can honour an instance name.
             // Matching any instance of the type here would be the silent
             // wrong-lane substitution this whole mechanism exists to
             // prevent, so refuse instead.
-            debug!(
-                transport = %addr.transport,
-                addr = %addr.addr,
+            return Err(Unresolved::new(
                 "Instance-qualified address for a transport type that \
-                 does not support instance selection"
-            );
-            return None;
+                 does not support instance selection",
+            ));
         } else {
-            match self.find_transport_for_type(spec.kind) {
-                Some(id) => id,
-                None => {
-                    debug!(
-                        transport = %addr.transport,
-                        addr = %addr.addr,
-                        "No operational transport for address type"
-                    );
-                    return None;
-                }
-            }
+            self.find_transport_for_type(spec.kind)
+                .ok_or(Unresolved::new("No operational transport for address type"))?
         };
-        Some((tid, TransportAddr::from_string(&addr.addr)))
+        Ok((tid, TransportAddr::from_string(&addr.addr)))
     }
 
     async fn attempt_peer_address_list(

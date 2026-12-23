@@ -519,12 +519,15 @@ impl Node {
         {
             Ok(slot) => slot,
             Err(reason) => {
-                debug!(
-                    transport_id = %packet.transport_id,
-                    remote_addr = %packet.remote_addr,
-                    refused_by = %reason,
-                    "Msg1 rate limited"
-                );
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(
+                        transport_id = %packet.transport_id,
+                        remote_addr = %packet.remote_addr,
+                        refused_by = %reason,
+                        suppressed,
+                        "Msg1 rate limited"
+                    );
+                }
                 return;
             }
         };
@@ -1930,6 +1933,20 @@ impl Node {
         }
     }
 
+    /// Admit one line about a link datagram nothing in which has
+    /// authenticated: `None` when debug logging is off or the node-wide
+    /// budget is spent, else how many lines were withheld since the last.
+    /// For this module's own lines only: the level is asked of this module's
+    /// log target, and a filter can set another module's differently.
+    fn handshake_line(&mut self) -> Option<u64> {
+        // Raw clock on purpose: this budget gates only log lines, and its
+        // constructor stamps raw too, so a test clock hook cannot change an
+        // outcome.
+        tracing::enabled!(tracing::Level::DEBUG)
+            .then(|| self.handshake_budget.admit(std::time::Instant::now()))
+            .flatten()
+    }
+
     /// Handle handshake message 2 (phase 0x2).
     ///
     /// This completes an outbound handshake we initiated.
@@ -1947,7 +1964,9 @@ impl Node {
         let header = match Msg2Header::parse(&packet.data) {
             Some(h) => h,
             None => {
-                debug!("Invalid msg2 header");
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(suppressed, "Invalid msg2 header");
+                }
                 self.stats_mut()
                     .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
                 return;
@@ -1989,12 +2008,15 @@ impl Node {
                     self.msg2_to_link(&peer, &packet).await;
                     return;
                 }
-                debug!(
-                    receiver_idx = %header.receiver_idx,
-                    transport_id = %packet.transport_id,
-                    remote_addr = %packet.remote_addr,
-                    "No pending outbound handshake for index"
-                );
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(
+                        receiver_idx = %header.receiver_idx,
+                        transport_id = %packet.transport_id,
+                        remote_addr = %packet.remote_addr,
+                        suppressed,
+                        "No pending outbound handshake for index"
+                    );
+                }
                 // A dial's leg whose connection no longer carries a
                 // handshake is stale: a state-machine inconsistency, not a
                 // fresh lookup miss.
@@ -2032,14 +2054,17 @@ impl Node {
                 // the attempt, its dispatch entry, its resend schedule and its
                 // deadline, so the genuine msg2 can still complete it. If no
                 // readable msg2 ever arrives, the handshake timeout ends the
-                // attempt as it would for a lost one. Logged at debug because
-                // a forger can send one per datagram.
+                // attempt as it would for a lost one. Logged at debug and on
+                // a budget because a forger can send one per datagram.
                 if entry.leg().is_some_and(|leg| leg.noise_handshake.is_some()) {
-                    debug!(
-                        link_id = %link_id,
-                        error = %e,
-                        "msg2 did not authenticate, keeping the handshake attempt"
-                    );
+                    if let Some(suppressed) = self.handshake_line() {
+                        debug!(
+                            link_id = %link_id,
+                            error = %e,
+                            suppressed,
+                            "msg2 did not authenticate, keeping the handshake attempt"
+                        );
+                    }
                     if node_fault!(ForgetDialOnRefusedMsg2) {
                         self.drop_leg(link_id);
                     }

@@ -796,6 +796,11 @@ pub struct Node {
     /// Budget for the line logged for a frame whose payload length disagrees
     /// with its size; its sender is not authenticated.
     length_budget: diag::LogBudget,
+    /// Budget shared by the lines logged for a link handshake datagram dropped
+    /// before anything in it authenticates (a msg1 over the rate limit; a msg2
+    /// that is malformed, names no attempt or does not authenticate on a
+    /// first dial) and for a frame of unknown phase.
+    handshake_budget: diag::LogBudget,
     /// Budget for the line logged for an unknown link message type. One
     /// node-wide budget rather than one per peer, so it adds no per-peer state.
     msgtype_budget: diag::LogBudget,
@@ -1188,6 +1193,7 @@ impl Node {
             index_budget: diag::LogBudget::new(std::time::Instant::now()),
             version_budget: diag::LogBudget::new(std::time::Instant::now()),
             length_budget: diag::LogBudget::new(std::time::Instant::now()),
+            handshake_budget: diag::LogBudget::new(std::time::Instant::now()),
             msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
             core: settle::Core::new(node_addr, settle::leg_params(&config.node)),
             redials: Default::default(),

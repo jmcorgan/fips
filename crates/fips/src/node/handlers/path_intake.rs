@@ -524,10 +524,10 @@ impl Node {
         peer: &NodeAddr,
         address: &PeerAddress,
     ) -> Option<bool> {
-        let (transport, addr) = self
-            .pairs_of(std::slice::from_ref(address))
-            .into_iter()
-            .next()?;
+        if !names_endpoint(address) {
+            return None;
+        }
+        let (transport, addr) = self.resolve_peer_address(address)?;
         let held = self.peers.get(peer)?;
         let capable = held.bundle().is_some_and(|b| b.capable());
         let path = !matches!(
@@ -590,21 +590,27 @@ impl Node {
     }
 
     /// The pairs `addresses` resolve to as the dialler resolves them, in
-    /// order. Left out: the `nat` pseudo-address, which names a NAT
-    /// traversal rather than an endpoint (a node discards a traversal to a
-    /// peer it is already linked with, FRC-1601 Section 6.4), and a UDP or
-    /// TCP address that is a host name rather than a socket address, which
-    /// would name a pair the link never holds (its paths hold the numeric
-    /// address the peer is heard from) and so open a second path to the
-    /// same endpoint.
+    /// order. Left out: an address that does not name one ([`names_endpoint`]),
+    /// and one no transport here can carry. The second is left out without a
+    /// line, since every linked peer's addresses are resolved again on each
+    /// discovery tick.
     fn pairs_of(&self, addresses: &[PeerAddress]) -> Vec<(TransportId, TransportAddr)> {
         addresses
             .iter()
-            .filter(|addr| {
-                let kind = addr.spec().kind;
-                !(kind == "udp" || kind == "tcp") || addr.addr.parse::<SocketAddr>().is_ok()
-            })
-            .filter_map(|addr| self.resolve_peer_address(addr))
+            .filter(|addr| names_endpoint(addr))
+            .filter_map(|addr| self.pair_of(addr).ok())
             .collect()
     }
+}
+
+/// Whether `addr` can name a pair of a peer's link. Two kinds cannot: the
+/// `nat` pseudo-address, which names a NAT traversal rather than an endpoint
+/// (a node discards a traversal to a peer it is already linked with,
+/// FRC-1601 Section 6.4), and a UDP or TCP address that is a host name rather
+/// than a socket address, which would name a pair the link never holds (its
+/// paths hold the numeric address the peer is heard from) and so open a
+/// second path to the same endpoint.
+fn names_endpoint(addr: &PeerAddress) -> bool {
+    let kind = addr.spec().kind;
+    !(kind == "udp" || kind == "tcp") || addr.addr.parse::<SocketAddr>().is_ok()
 }

@@ -34,7 +34,8 @@ pub(crate) fn with_lf(text: &str) -> String {
 /// process. It records nothing, but it answers "sometimes", so the callsite
 /// is checked again on every event and the capturing thread's subscriber
 /// gets to say yes. Lib tests must not set a tracing global default of their
-/// own; use [`capture_logs`] or [`capture_logs_scoped`].
+/// own; use [`capture_logs`], [`capture_logs_scoped`] or
+/// [`capture_logs_filtered`].
 ///
 /// One case is still open: a thread that began registering a callsite before
 /// the quiet default was installed can store "never" after the first capture
@@ -233,6 +234,23 @@ pub(crate) fn capture_logs_scoped() -> (LogCapture, tracing::subscriber::Default
     install_quiet_default();
     let capture = LogCapture::default();
     let subscriber = tracing_subscriber::registry().with(capture.clone());
+    let guard = tracing::subscriber::set_default(subscriber);
+    (capture, guard)
+}
+
+/// [`capture_logs_scoped`], capturing only what the `RUST_LOG` value
+/// `directives` lets through.
+pub(crate) fn capture_logs_filtered(
+    directives: &str,
+) -> (LogCapture, tracing::subscriber::DefaultGuard) {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    install_quiet_default();
+    let filter = tracing_subscriber::EnvFilter::try_new(directives).expect("valid directives");
+    let capture = LogCapture::default();
+    let subscriber = tracing_subscriber::registry()
+        .with(filter)
+        .with(capture.clone());
     let guard = tracing::subscriber::set_default(subscriber);
     (capture, guard)
 }

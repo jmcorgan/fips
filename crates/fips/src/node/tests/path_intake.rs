@@ -1,8 +1,9 @@
 //! Path candidate intake (`handlers/path_intake.rs`): which reports of a
 //! linked peer's pairs become `Candidate` and `Unlisted` inputs, which UDP
-//! instance an mDNS advert is a candidate on, and a linked peer's advert
-//! reaching its link. The last test opens a UDP socket, so this module is
-//! in the `node-synthetic` group.
+//! instance an mDNS advert is a candidate on, a linked peer's advert
+//! reaching its link, and which of these resolve an address without logging.
+//! One test opens a UDP socket, so this module is in the `node-synthetic`
+//! group.
 
 use crate::node::handlers::path_intake::{
     BEACON_SILENCE, Feed, LISTED_MAX, Listings, UdpLane, mdns_lane,
@@ -654,4 +655,127 @@ async fn a_configured_candidate_refused_while_the_acl_denied_the_peer_is_admitte
     );
     assert_eq!(refused_lines(&logs), 1, "no refusal since");
     cleanup_nodes(&mut nodes).await;
+}
+
+/// The debug lines in `logs` saying no running transport carries an address.
+fn uncarried_lines(logs: &crate::testutil::LogCapture) -> Vec<String> {
+    logs.lines_with("No operational transport for address type")
+}
+
+/// A linked peer's advert lists a Tor address and this node runs no Tor
+/// transport: the address is read again on every discovery tick, and none of
+/// those reads writes a line.
+#[tokio::test]
+async fn a_linked_peers_advert_of_an_address_no_transport_carries_is_read_every_tick_without_a_line()
+ {
+    use super::paths::enabled;
+    use super::rekey_parity::linked_pair;
+    use super::spanning_tree::cleanup_nodes;
+    use crate::config::PeerConfig;
+    use crate::node::Node;
+    use crate::nostr::{NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind};
+    use std::time::Duration;
+
+    let mut config = enabled();
+    config.node.rendezvous.nostr.enabled = true;
+    let mut nodes = linked_pair(config, enabled()).await;
+    let npub = nodes[1].node.npub();
+    let engine = std::sync::Arc::new(NostrRendezvous::new_for_test());
+    let endpoint = OverlayEndpointAdvert {
+        transport: OverlayTransportKind::Tor,
+        addr: "abcdefghijklmnop.onion:443".to_string(),
+    };
+    let advert =
+        NostrRendezvous::cached_advert_for_test(npub.clone(), endpoint, Node::now_ms() / 1000);
+    engine.insert_advert_for_test(npub.clone(), advert).await;
+    let node = &mut nodes[0].node;
+    node.supervisor.nostr_rendezvous.set_engine(engine);
+    let peer = PeerConfig {
+        npub,
+        via_nostr: true,
+        ..PeerConfig::default()
+    };
+    node.update_peers(vec![peer.clone()])
+        .await
+        .expect("precondition: B is configured");
+    let listed = node
+        .supervisor
+        .nostr_rendezvous
+        .cached_addresses(
+            &peer,
+            &[],
+            &node.config().node.rendezvous.nostr,
+            Node::now_ms(),
+        )
+        .await;
+    assert!(
+        listed.len() == 1 && node.pair_of(&listed[0]).is_err(),
+        "precondition: the advert gives one address and no transport carries it: {listed:?}"
+    );
+
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    for _ in 0..5 {
+        crate::time::advance(Duration::from_secs(1));
+        node.poll_transport_discovery().await;
+    }
+    drop(guard);
+    cleanup_nodes(&mut nodes).await;
+    assert_eq!(uncarried_lines(&logs), Vec::<String>::new());
+}
+
+/// A dial of an address no running transport carries still says so, once.
+#[tokio::test]
+async fn a_dial_of_an_address_no_transport_carries_logs_the_address_once() {
+    use super::paths::enabled;
+    use super::spanning_tree::{cleanup_nodes, make_test_node_with_config};
+    use crate::config::PeerConfig;
+
+    let mut nodes = vec![make_test_node_with_config(enabled(), 1280).await];
+    let stranger = crate::Identity::generate().npub();
+    let peer = PeerConfig::new(stranger, "tor", "abcdefghijklmnop.onion:443");
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    nodes[0]
+        .node
+        .update_peers(vec![peer])
+        .await
+        .expect("the peer list is taken");
+    drop(guard);
+    cleanup_nodes(&mut nodes).await;
+    let lines = uncarried_lines(&logs);
+    assert!(
+        lines.len() == 1
+            && lines[0].contains(" transport=tor")
+            && lines[0].contains(" addr=abcdefghijklmnop.onion:443"),
+        "{lines:?}"
+    );
+}
+
+/// An operator's `connect` of an address no running transport carries, to a
+/// peer whose link is live, is answered "peer live, not dialled": the line
+/// is the only word on the address.
+#[tokio::test]
+async fn a_connect_of_an_address_no_transport_carries_to_a_live_peer_logs_the_address_once() {
+    use super::paths::enabled;
+    use super::rekey_parity::linked_pair;
+    use super::spanning_tree::cleanup_nodes;
+
+    let mut nodes = linked_pair(enabled(), enabled()).await;
+    let npub = nodes[1].node.npub();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    let reply = nodes[0]
+        .node
+        .api_connect(&npub, "abcdefghijklmnop.onion:443", "tor")
+        .await
+        .expect("the request is taken");
+    drop(guard);
+    cleanup_nodes(&mut nodes).await;
+    assert_eq!(
+        reply["refreshed"], false,
+        "precondition: not dialled: {reply}"
+    );
+    let lines = uncarried_lines(&logs);
+    assert!(
+        lines.len() == 1 && lines[0].contains(" addr=abcdefghijklmnop.onion:443"),
+        "{lines:?}"
+    );
 }
