@@ -102,8 +102,9 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   (`path_message`), the executor of the machine's decisions (`step_path`,
   `release_path`, `drain_closes`), the path tick, which runs only while
   some link has work (`armed`), and the local transport events the
-  machines hear (carrier, interface presence, transport removal, an
-  unreachable send). With multipath disabled nothing is armed and no
+  machines hear (carrier, interface presence, transport removal, and
+  through `send_failed` an unreachable send or one that found its
+  connection gone). With multipath disabled nothing is armed and no
   carrier watcher is opened.
 - `path_intake.rs`: turns what the node's sources say about a linked
   peer's addresses (beacons, configuration, Nostr adverts, mDNS) into the

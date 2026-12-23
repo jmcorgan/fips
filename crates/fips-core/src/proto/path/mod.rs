@@ -276,6 +276,15 @@ pub enum Input {
         /// The peer's address on it.
         addr: TransportAddr,
     },
+    /// A send on (`transport`, `addr`) failed because the transport, a
+    /// connection-oriented one, no longer has a connection there. The
+    /// address is not unreachable: a new connection may reach it.
+    Dropped {
+        /// The local transport.
+        transport: TransportId,
+        /// The peer's address on it.
+        addr: TransportAddr,
+    },
     /// The interface the local transport `transport` is bound to left
     /// (`present` false) or came back (`present` true). Leaving discards
     /// the transport's paths and lifts a pin of it as its removal does,
@@ -353,6 +362,8 @@ pub enum Why {
     Carrier,
     /// A send on the path failed because the address is unreachable.
     Unreachable,
+    /// A send on the path failed because its connection has gone.
+    Dropped,
     /// The path's transport regained carrier.
     Returned,
     /// The path's pair was reported afresh as a candidate, or local
@@ -368,8 +379,9 @@ pub enum Why {
     /// `AUTH_FAIL_LIMIT` frames in a row failed to authenticate on the
     /// path while another path was Live or acked Suspect.
     AuthLimit,
-    /// `MAX_DISCOVERY_PROBES` connections in a row to a Probing path's
-    /// address failed to open, each counted as an unanswered probe.
+    /// A connection to the path's address failed to open, and counted as an
+    /// unanswered probe was the last its state allows: a Probing path's
+    /// `MAX_DISCOVERY_PROBES`, or a Suspect one's `PATH_SUSPECT_RETIRE`.
     Connect,
     /// The link started again at the pair FMP v1 moved it to: every path
     /// of the old link ends, and the new link's original path begins.

@@ -41,7 +41,10 @@ second channel.
   mid-rebind, whose state is worth keeping. `is_unreachable()` is true for
   `Unreachable` and for I/O errors of kind `NetworkUnreachable`,
   `HostUnreachable` or `NetworkDown`, which a link's path machine treats
-  as an unreachable path; `NotConnected` is not unreachable.
+  as an unreachable path. `NotConnected`, which TCP, Tor, Nym and BLE
+  give for a send with no connection to the address, is not unreachable:
+  the path machine takes it as a connection gone, and may ask for
+  another.
 - `Lane`: which of a connection's send queues a frame joins. The node
   marks path messages (probes, acks, closes) `Path`; a queuing transport
   sends them before data. Transports that send at once ignore it.

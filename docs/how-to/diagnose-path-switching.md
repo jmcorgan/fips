@@ -95,7 +95,7 @@ What to read first:
 | `capable` | Whether the peer has sent a path message. `false` means it runs v0.5.x, has multipath off, or has not been probed or not answered yet; the link then has one path. |
 | `active` | The path this node sends on. One path at a time. |
 | `remote_active` | The path the peer last said it sends on. The two ends choose separately, so `active` and `remote_active` can sit on different paths. |
-| `state` | `probing` (not yet proven), `live`, `suspect` (recent probes unanswered, carrier lost, or a send failed as unreachable) or `dead` (given up on, still listed). |
+| `state` | `probing` (not yet proven), `live`, `suspect` (recent probes unanswered, carrier lost, or a send failed because the address was unreachable or the path's connection had gone) or `dead` (given up on, still listed). |
 | `acked` | Whether this node has proved the path, by the handshake or by an answered probe. Only an acked path carries the link. |
 | `unanswered` | Probes in a row with no answer since the path's state last changed. Three on a Live path make it Suspect, ten more make it Dead, and eight on a Probing path make it Dead. |
 | `heard_ms_ago` | How long since an authenticated frame arrived on the path. A standby is probed about once a second, so a few hundred milliseconds is normal there. |
@@ -144,7 +144,7 @@ sudo journalctl -u fips -f | grep -E 'handlers::path|exec::paths'
 | `Peer did not answer capability probes; link held not capable` | debug | The first three capability probes, spread over 30 seconds, went unanswered. Probing goes on at longer gaps. |
 | `Path proven size changed` | debug | A path proved it carries a different size. |
 | `Removing peer: <why>` | debug | The link's active path was discarded with no original or acked path left to take its place, so the node removes the peer. `<why>` is `its interface went away`, `its transport was removed` or `no original or acked path left`. |
-| `Path message not sent` | debug | A path message could not be sent; `error` says why. |
+| `Path message not sent` | debug | A path message could not be sent; `error` says why. `not connected` on a TCP, Tor, Nym or Bluetooth path means its connection had gone. |
 | `Path message dropped: it does not decode` | debug | A path message from the peer was malformed and was ignored. |
 | `Path connection not started` | debug | A connection for a path on a connection-oriented transport, such as TCP, could not be opened; `error` says why. |
 | `Closed a connection that opened for a path no longer held` | debug | The link gave up the path while its connection was opening, so the connection was closed. |
@@ -200,13 +200,14 @@ Its `why`:
 | `Exhausted` | Eight probes in a row went unanswered on a Probing path. |
 | `Carrier` | The path's transport lost carrier. Read on a link of more than one path, on a transport that reads carrier, such as Ethernet; a UDP instance bound to an interface does not. |
 | `Unreachable` | A send on the path failed because the address was unreachable. |
+| `Dropped` | A send on the path found its connection gone, on a transport that uses connections: TCP, Tor, Nym or Bluetooth. The node opens another if the address is configured, advertised, discovered or given with `fipsctl connect`, and otherwise waits for the peer to. |
 | `Returned` | The path's transport regained carrier. |
 | `Found` | A source reported the path's address again, or local discovery found the peer again on its transport. |
 | `Grace` | The path had been Dead for 600 seconds, and was never acked or another path is Live; it is discarded. |
 | `Evicted` | The path was discarded to make room for a new one. |
 | `Removed` | The path's transport was removed, or its interface went away. |
 | `AuthLimit` | Twenty frames in a row failed to authenticate on the path while another path was usable. |
-| `Connect` | Eight connections in a row to a Probing path's address failed to open, on a connection-oriented transport such as TCP. |
+| `Connect` | Connections to the path's address failed to open, on a connection-oriented transport such as TCP: eight in a row on a Probing path, or ten on a Suspect one whose connection had gone. An unanswered probe among them counts too. |
 | `Renewed` | The link started again after a new handshake; its old paths end and the new link's first path begins. |
 
 ## A candidate that never becomes a path
@@ -230,7 +231,7 @@ Find the case that matches:
 | `why=Rule(Dial)` | The peer ACL denies the peer. | Fix the ACL. |
 | `why=Table` or `why=Full` | The link already holds eight candidates, or its path limits (eight per link, four per transport) are full with nothing that may be discarded. | Remove addresses the peer no longer has. |
 | The path appears as `probing` and goes `dead` with `why=Exhausted` | Eight probes went unanswered. The address is wrong or blocked, or the peer refuses the path: it logs `Path input refused` with `why=Rule(Accept)` when its transport would refuse this node's handshake (`accept_connections: false`, the default on Ethernet, `outbound_only: true` or its ACL) and it holds no path at this node's address of its own, or `why=Rule(Kind)` when it has `mix_kinds: false`. | Check the port and firewall at both ends, and read the peer's log. |
-| A path that was dead is gone after a while and is not tried again | A Dead path that is not active is discarded after 600 seconds when another path is Live or it was never acked, and its address is then held back until a source reports it afresh. A configured address is not reported again while the configuration is unchanged. | Once the path has been discarded, run `fipsctl connect <peer> <address> <transport>`, which always reports it afresh; while a TCP, Tor, Nym or Bluetooth path whose connection closed is still listed in `fipsctl path show`, the command opens no new connection for it. Carrier returning on the transport, its interface coming back, or local discovery finding the peer again on it releases the address too. |
+| A path that was dead is gone after a while and is not tried again | A Dead path that is not active is discarded after 600 seconds when another path is Live or it was never acked, and its address is then held back until a source reports it afresh. A configured address is not reported again while the configuration is unchanged. | Once the path has been discarded, run `fipsctl connect <peer> <address> <transport>`, which always reports it afresh. Carrier returning on the transport, its interface coming back, or local discovery finding the peer again on it releases the address too. |
 
 ## A pin that is not in force
 

@@ -2074,7 +2074,7 @@ pub const ROWS: &[Row] = &[
             ),
             (
                 JOINT_EXPLORE,
-                "each_breach_the_pins_hold_is_exempted_by_its_own_cause_and_a_settled_pair_by_none",
+                "a_breach_of_the_models_missing_timer_is_exempted_by_that_cause_and_a_settled_pair_has_none",
             ),
         ],
     ),
@@ -2388,7 +2388,7 @@ pub const CHARACTERISATION: &[(&str, &str)] = &[
     ),
     (
         "a_proven_path_whose_connection_failed_is_not_counted_in_use_without_a_connection",
-        "a known defect, red today and ignored; the known-defect lane checks that it still fails at its defect line",
+        "its guard sits in the path machine, where no settlement switch reaches: `DroppedStaysLinked`, a path whose connection is gone not marked as needing one, turns it red, and the mutation lane runs it so (testing/mutations/manifest.txt)",
     ),
     (
         "the_named_start_numbers_are_the_settlement_tests_starts",

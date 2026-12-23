@@ -214,19 +214,15 @@ enum Spared {
     /// A split on a path that showed a known shape other than the two
     /// late-dial shapes (`by_shape`).
     Shape,
-    /// [`lapsed`].
-    Lapsed,
     /// [`untimed`].
     Untimed,
 }
 
 /// The exemption of the joint party, and its cause: the first of
-/// `by_shape`, [`lapsed`] and [`untimed`] that names `b`.
+/// `by_shape` and [`untimed`] that names `b`.
 fn spared(w: &World, b: &Breach) -> Option<Spared> {
     if by_shape(w, b) {
         Some(Spared::Shape)
-    } else if lapsed(w, b) {
-        Some(Spared::Lapsed)
     } else if untimed(w, b) {
         Some(Spared::Untimed)
     } else {
@@ -263,57 +259,9 @@ pub fn untimed(w: &World, b: &Breach) -> bool {
     }
 }
 
-/// A pair a node's link counts in use while its connection is closed,
-/// where the node's bundle holds the pair as an acknowledged path that is
-/// not Live. The bundle asks for a connection only for a path it admitted
-/// from a candidate or whose connect failed, never after a failed send,
-/// so a proven path whose connection failed is not connected again and
-/// stays acknowledged, and counted, until its Dead grace ends. A finding
-/// about the bundle, pinned in `pins.rs`.
-pub fn lapsed(w: &World, b: &Breach) -> bool {
-    b.oracle == Oracle::ConnectionsInUse
-        && w.parties[b.node]
-            .lapsed()
-            .iter()
-            .any(|at| b.what == format!("{at:?} in use, its connection closed"))
-}
-
 #[test]
-fn each_breach_the_pins_hold_is_exempted_by_its_own_cause_and_a_settled_pair_by_none() {
-    use super::super::oracle::{every_step, heal, healed};
-    use Act::{Connect, Deliver, Fail, Leap};
-    let on = super::starts::on();
-    let start = |n: u8| on.iter().find(|s| s.number == n).expect("the start");
-    let cases: [(u8, &[Act], Spared); 1] = [(
-        2,
-        &[
-            Deliver(0),
-            Deliver(1),
-            Deliver(2),
-            Deliver(5),
-            Connect(0, true),
-            Leap,
-            Fail(0, 0),
-        ],
-        Spared::Lapsed,
-    )];
-    for (n, path, cause) in cases {
-        let mut w = replay(start(n), path);
-        heal(&mut w);
-        let found: Vec<Breach> = every_step(&w).into_iter().chain(healed(&w)).collect();
-        assert!(
-            !found.is_empty(),
-            "start {n}, {path:?}: the pinned breaches are found"
-        );
-        for b in &found {
-            let got = spared(&w, b);
-            assert_eq!(
-                got,
-                Some(cause),
-                "start {n}, {path:?}: {b:?} is exempted by its own cause"
-            );
-        }
-    }
+fn a_breach_of_the_models_missing_timer_is_exempted_by_that_cause_and_a_settled_pair_has_none() {
+    use super::super::oracle::{heal, healed};
     // The model at node 0 and a joint node at node 1, whose configuration
     // names the model's TCP home, and which dials the model once at its UDP
     // home: the dial completes, the frames are lost for the link-dead
@@ -358,18 +306,18 @@ fn each_breach_the_pins_hold_is_exempted_by_its_own_cause_and_a_settled_pair_by_
         );
     }
     // Start 2's script settles both ends, capable, and then holds for a
-    // heal: the cause names nothing there.
-    let st = start(2);
+    // heal: nothing is left there to exempt.
+    let on = super::starts::on();
+    let st = on.iter().find(|s| s.number == 2).expect("the start");
     let mut scratch = replay(st, &[]);
     let script = (st.script)(&mut scratch);
     let mut w = replay(st, &script);
     heal(&mut w);
-    for x in 0..w.parties.len() {
-        assert!(
-            w.parties[x].lapsed().is_empty(),
-            "node {x} holds no lapsed path once settled"
-        );
-    }
+    let found = healed(&w);
+    assert!(
+        found.is_empty(),
+        "a settled pair leaves no breach: {found:?}"
+    );
 }
 
 /// The model at node 0, and a joint node at multipath off elsewhere.

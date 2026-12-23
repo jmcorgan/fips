@@ -3,7 +3,8 @@
 //! Tests that the TCP transport works end-to-end at the node level:
 //! handshake, spanning tree convergence, mixed-transport routing,
 //! MMP link-dead detection, reconnection after link death, a TCP
-//! path joining a multipath link made on loopback, the close of a
+//! path joining a multipath link made on loopback, that path's connection
+//! opened again after it is lost, the close of a
 //! connection whose msg1 is refused after the answer was asked for or whose
 //! dial is refused at the peer cap, and a
 //! pending redial's connection kept for the later redial that replaces it
@@ -820,6 +821,89 @@ fn path_on(
         .iter()
         .find(|p| p.transport_id() == transport)
         .map(|p| (p.addr().clone(), p.state()))
+}
+
+/// Run both nodes for `ms` of path time, in steps of a fifth of a second,
+/// with real time between them for the frames that cross TCP.
+async fn run_paths(nodes: &mut [TestNode], ms: u64) {
+    for _ in 0..ms / 200 {
+        crate::time::advance(Duration::from_millis(200));
+        for _ in 0..3 {
+            for tn in nodes.iter_mut() {
+                tn.node.path_tick().await;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            process_available_packets(nodes).await;
+        }
+    }
+}
+
+/// A link running on another transport opens the connection of its TCP
+/// backup path again after losing it, whichever end lost it, and the path is
+/// Live again at both ends: at the end that dialled at the peer's listener,
+/// and at the other, which dials nothing, at the new connection's source
+/// port, still under the identifier it had.
+#[tokio::test]
+async fn a_tcp_backup_path_whose_connection_drops_is_opened_again_and_live_at_both_ends() {
+    use super::paths::{active_of, enabled, exchange, t2};
+    use fips_core::proto::path::PathState;
+
+    crate::time::freeze();
+    let mut nodes = super::rekey_parity::linked_pair(enabled(), enabled()).await;
+    let (a, b) = (*nodes[0].node.node_addr(), *nodes[1].node.node_addr());
+    let a_tcp = second_tcp(&mut nodes[0]).await;
+    let b_tcp = second_tcp(&mut nodes[1]).await;
+    nodes[0].node.offer_path(&b, t2(), b_tcp.clone()).await;
+    exchange(&mut nodes).await;
+    // B's identifier for its path to A over TCP, with its address and state.
+    let far = |nodes: &[TestNode]| {
+        let paths = nodes[1].node.get_peer(&a)?.bundle()?.paths();
+        paths
+            .paths()
+            .iter()
+            .find(|p| p.transport_id() == t2())
+            .map(|p| (p.path_id(), p.addr().clone(), p.state()))
+    };
+    let near = |nodes: &[TestNode]| path_on(&nodes[0], &b, t2());
+    let live = Some((b_tcp.clone(), PathState::Live));
+    run_paths(&mut nodes, 40_000).await;
+    assert_eq!(near(&nodes), live, "precondition: A's backup is Live");
+    let (id, mut port, state) = far(&nodes).expect("precondition: B's path");
+    assert_eq!(state, PathState::Live, "precondition: B's too");
+    assert_ne!(port, a_tcp, "precondition: B's is at a source port");
+
+    for end in [1, 0] {
+        // The connection goes at one end, as at a reset or a lost NAT
+        // mapping, while B's listener stays up.
+        let at = if end == 1 { &port } else { &b_tcp };
+        let tcp = nodes[end].node.transports.get(&t2()).unwrap();
+        assert!(tcp.has_connection(at).await, "precondition: end {end}");
+        tcp.close_connection(at).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        run_paths(&mut nodes, 5_000).await;
+
+        assert_eq!(
+            near(&nodes),
+            live,
+            "defect: A's backup is not opened again after end {end} lost its connection"
+        );
+        let (again, now, state) = far(&nodes).expect("B still holds its path");
+        assert_eq!((again, state), (id, PathState::Live), "end {end}");
+        assert_ne!(now, port, "B's path moved to the new connection");
+        let tcp = nodes[1].node.transports.get(&t2()).unwrap();
+        assert_eq!(
+            tcp.connection_state(&port),
+            ConnectionState::None,
+            "B dials no source port"
+        );
+        assert_eq!(active_of(&nodes[0], &b).0, nodes[0].transport_id);
+        port = now;
+        // Past the time a connection has to last for its loss to be the
+        // first of a run.
+        run_paths(&mut nodes, 31_000).await;
+        assert_eq!(near(&nodes), live, "and it lasts");
+    }
+    cleanup_nodes(&mut nodes).await;
 }
 
 /// A path candidate on TCP, a connection-oriented transport, is connected

@@ -881,3 +881,8 @@ TripLegUnnoticed	red	fips-mesh	node::tests::redial_loop::a_peer_whose_redials_re
 TripHeldUnnoticed	red	fips-mesh	node::tests::redial_loop::a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unreadable_is_disconnected_and_refused_at_the_fourth	Disconnect on the link B held A on
 FloorDialsBarred	red	fips-mesh	node::peering::reconcile::claim_tests::the_config_floor_does_not_dial_a_barred_auto_connect_peer
 BarredMsg2AsRestart	red	fips-mesh	node::tests::redial_loop::a_msg2_answering_our_dial_of_a_peer_barred_while_the_dial_was_in_flight_is_refused_as_barred
+DroppedStaysLinked	red	fips-core	proto::path::tests::connect::a_proven_path_whose_connection_is_gone_is_connected_again_at_once_and_live_once_probed
+DroppedStaysLinked	red	fips-core	proto::settle::tests::joint::pins::a_proven_path_whose_connection_failed_is_not_counted_in_use_without_a_connection
+DroppedStaysLinked	red	fips-mesh	node::tests::tcp::a_tcp_backup_path_whose_connection_drops_is_opened_again_and_live_at_both_ends
+ReopenUnbounded	red	fips-core	proto::path::tests::connect::a_connection_that_opens_and_drops_is_opened_again_at_a_growing_gap
+SourcePortDialled	red	fips-core	proto::path::tests::connect::a_path_whose_address_only_the_peer_sent_from_is_not_dialled_and_moves_to_its_next_connection

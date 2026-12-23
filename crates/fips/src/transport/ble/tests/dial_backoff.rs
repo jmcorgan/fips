@@ -45,6 +45,22 @@ async fn send(t: &BleTransport<MockBleIo>) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_send_that_finds_no_connection_says_so_and_starts_a_dial() {
+    // The error is the one the other connection-oriented transports give,
+    // so a link's path machine is told its connection has gone.
+    let (t, dials, _) = transport();
+    let sent = t.send_async(&at(), b"probe").await;
+    assert!(
+        matches!(sent, Err(TransportError::NotConnected)),
+        "{sent:?}"
+    );
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(dials.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_refusing_peer_is_not_dialled_on_every_send() {
     let (t, dials, _) = transport();
     // A handshake retried every second for two minutes.

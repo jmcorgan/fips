@@ -622,7 +622,9 @@ impl<I: BleIo> BleTransport<I> {
     /// If no connection exists, triggers a background connect and fails
     /// fast. The next send retry (typically 1s later for handshake msg1)
     /// will find the connection established. This avoids blocking the
-    /// event loop on L2CAP connect (up to 10s).
+    /// event loop on L2CAP connect (up to 10s). The error is
+    /// [`TransportError::NotConnected`], as on the other
+    /// connection-oriented transports.
     pub async fn send_async(
         &self,
         addr: &TransportAddr,
@@ -658,7 +660,7 @@ impl<I: BleIo> BleTransport<I> {
             None => {
                 // Fire-and-forget: connect_async spawns a background task
                 let _ = self.connect_async(addr).await;
-                return Err(TransportError::SendFailed("not connected".into()));
+                return Err(TransportError::NotConnected);
             }
         };
 

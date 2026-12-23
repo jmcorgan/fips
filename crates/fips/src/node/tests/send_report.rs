@@ -1,7 +1,8 @@
 //! The encrypt workers' reports of sends to unreachable addresses
 //! (`encrypt_worker.rs`) and the node's handling of them
 //! (`handlers/path.rs`): which failures a worker reports, and that a report
-//! reaches the path it names. Loopback nodes only.
+//! reaches the path it names. And which failures of the node's own sends its
+//! path machines are told of, and as what. Loopback nodes only.
 
 use super::paths::{
     active_of, exchange, prepared_pair, second_transport, state_at, t2, transport_at,
@@ -44,6 +45,39 @@ fn a_worker_reports_only_an_unreachable_destination() {
     assert!(rx.try_recv().is_ok() && rx.try_recv().is_ok());
     assert!(rx.try_recv().is_err(), "the third report was dropped");
     report_failure(None, transport, dest, &unreachable);
+}
+
+/// A send that finds no connection is reported to the path machine as a
+/// connection gone, not as an address unreachable, and a failure that says
+/// nothing of the path is not reported.
+#[test]
+fn a_failed_send_reports_an_unreachable_address_and_a_lost_connection_apart() {
+    use crate::node::path_failure;
+    use crate::transport::TransportError;
+    use fips_core::proto::path::Input;
+    let (transport, addr) = (t2(), TransportAddr::from_string("198.51.100.9:2121"));
+    let told = |e: TransportError| path_failure(&e, transport, &addr);
+    assert_eq!(
+        told(TransportError::Unreachable("no route".into())),
+        Some(Input::SendFailed {
+            transport,
+            addr: addr.clone()
+        })
+    );
+    assert_eq!(
+        told(TransportError::NotConnected),
+        Some(Input::Dropped {
+            transport,
+            addr: addr.clone()
+        })
+    );
+    for e in [
+        TransportError::SendFailed("outbound queue full".into()),
+        TransportError::NotStarted,
+        TransportError::Timeout,
+    ] {
+        assert_eq!(told(e), None);
+    }
 }
 
 /// Two linked nodes with multipath enabled, A (0) dialling B (1) at B's

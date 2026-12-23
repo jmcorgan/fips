@@ -44,9 +44,10 @@ can reach that file's private items.
   `connection_state_sync`): held-off dials, the first retry after a
   refusal, the doubling waits and their cap, clearing on a completed dial,
   the bounded book, timeouts and stalled key exchanges, and the `Failed`
-  state the node reads while a dial is held off. It also checks that every
-  dial takes its own entry out of `connecting` when it ends: one that fails
-  at once, and one whose key exchange completes but whose link is declined,
+  state the node reads while a dial is held off. A send with no
+  connection fails as `NotConnected` and starts a dial. It also checks
+  that every dial takes its own entry out of `connecting` when it ends:
+  one that fails at once, and one whose key exchange completes but whose link is declined,
   refused at an address another node's link holds, or refused by a full
   pool. Declared from `mod.rs` as `mod dial_backoff_tests`.
 - `mtu.rs`: tests for the link MTU the transport reports (`link_mtu` in

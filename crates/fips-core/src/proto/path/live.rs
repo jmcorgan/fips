@@ -59,6 +59,10 @@
 //! from there. The machine decides when a path stops and which probes
 //! count.
 //!
+//! On a connection-oriented transport a path also holds whether it has the
+//! connection its probes need, and, for one that keeps opening and
+//! dropping, the instant from which another may be asked for.
+//!
 //! Sans-IO, with no allocation: the probe ring, the record of timed-out
 //! probes and the round-trip samples are fixed arrays. Every accessor is
 //! read-only; every method that changes a `Liveness` is visible only inside
@@ -69,7 +73,7 @@ use super::params::{
 };
 use super::wire::PATH_PROBE_MIN_SIZE;
 use crate::proto::mmp::EWMA_LONG_ALPHA;
-use crate::time::{Duration, Instant, deadline};
+use crate::time::{Duration, Instant, backoff, deadline};
 
 /// Round-trip samples a path keeps for its minimum.
 const SAMPLES: usize = 32;
@@ -244,6 +248,22 @@ enum Link {
     Pending,
 }
 
+/// The bound on reopening a path's connection that opens and drops
+/// repeatedly: a connection that lasted less than
+/// `PATH_DEAD_PROBE_INTERVAL_MAX` is not opened again until a gap after it
+/// opened, `PATH_DEAD_PROBE_INTERVAL_MIN` the first time and doubling with
+/// each such connection up to `PATH_DEAD_PROBE_INTERVAL_MAX`. One that
+/// lasted longer ends the run. An answered probe does not end it, since a
+/// connection can carry one and drop each time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Reopen<I> {
+    /// When the latest connection opened for the path did; `None` for one
+    /// the path came with.
+    since: Option<I>,
+    /// The connections in a row that dropped too soon, saturating.
+    run: u8,
+}
+
 /// Whether `a` comes after `b` in a `probe_id` sequence, modulo 2^32.
 fn after(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) > 0
@@ -315,6 +335,8 @@ pub struct Liveness<I> {
     trip: Option<I>,
     /// Whether the path has the connection its probes need.
     connect: Link,
+    /// What bounds reopening that connection.
+    reopen: Reopen<I>,
     /// The send instant of the earliest probe since the latest matching
     /// answer: the path's silence clock.
     quiet: Option<I>,
@@ -363,6 +385,10 @@ impl<I: Instant> Liveness<I> {
             fails: 0,
             trip: None,
             connect: Link::Up,
+            reopen: Reopen {
+                since: None,
+                run: 0,
+            },
             quiet: None,
             stop: None,
             epoch: None,
@@ -1090,16 +1116,57 @@ impl<I: Instant> Liveness<I> {
         self.connect = Link::Pending;
     }
 
-    /// Record how the connection being opened settled: `ok`, the path has
-    /// it; otherwise it needs another, and the failure counts as one
-    /// unanswered probe. Returns whether a connection was being opened;
+    /// Record that the path's connection was found gone at `at`: it needs
+    /// another opened before it is probed, no sooner than its bound allows
+    /// ([`Self::barred`]). Returns whether it had one; one being opened, or
+    /// already known to be needed, is left as it is.
+    pub(super) fn sever(&mut self, at: I) -> bool {
+        if self.connect != Link::Up {
+            return false;
+        }
+        self.connect = Link::Down;
+        let lasted = self
+            .reopen
+            .since
+            .is_none_or(|t| at.saturating_duration_since(t) >= PATH_DEAD_PROBE_INTERVAL_MAX);
+        self.reopen.run = if lasted || node_fault!(ReopenUnbounded) {
+            0
+        } else {
+            self.reopen.run.saturating_add(1)
+        };
+        true
+    }
+
+    /// The instant from which the connection the path needs may be asked
+    /// for, while its bound holds one back.
+    pub(super) fn barred(&self) -> Option<I> {
+        let drops = self.reopen.run.checked_sub(1).filter(|_| self.unlinked())?;
+        let gap = backoff(
+            u32::from(drops),
+            PATH_DEAD_PROBE_INTERVAL_MIN,
+            PATH_DEAD_PROBE_INTERVAL_MAX,
+        );
+        self.reopen.since.map(|t| deadline(t, gap))
+    }
+
+    /// Record that the path has a connection nobody opened for it, as one
+    /// the peer has just been heard on at the address the path moved to.
+    pub(super) fn link(&mut self) {
+        self.connect = Link::Up;
+        self.reopen.since = None;
+    }
+
+    /// Record how the connection being opened settled at `at`: `ok`, the
+    /// path has it; otherwise it needs another, and the failure counts as
+    /// one unanswered probe. Returns whether a connection was being opened;
     /// when none was, nothing changes.
-    pub(super) fn settle(&mut self, ok: bool) -> bool {
+    pub(super) fn settle(&mut self, at: I, ok: bool) -> bool {
         if self.connect != Link::Pending {
             return false;
         }
         if ok {
             self.connect = Link::Up;
+            self.reopen.since = Some(at);
         } else {
             self.connect = Link::Down;
             self.misses = self.misses.saturating_add(1);

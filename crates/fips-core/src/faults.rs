@@ -349,6 +349,15 @@ faults! {
     /// holds is stepped into the bundle and left open, though no link
     /// uses it.
     ConnectLeftOpen,
+    /// A path whose connection the host finds gone is not marked as needing
+    /// one, so no other is ever opened for it.
+    DroppedStaysLinked,
+    /// A path's connection that opens and drops repeatedly is opened again
+    /// at once each time.
+    ReopenUnbounded,
+    /// A path whose connection is gone is dialled again at whatever address
+    /// it has, the source port of a connection the peer opened included.
+    SourcePortDialled,
     /// A connection that opens for a pair is closed when no other link
     /// uses it, even when the link's own bundle still holds the pair.
     ConnectClosesHeld,

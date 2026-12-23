@@ -259,7 +259,8 @@ pub enum TransportError {
 
     /// No connection to the address exists, and the send did not open one.
     /// The connection a reply was meant for has gone; the remote's next
-    /// attempt arrives on a new one.
+    /// attempt arrives on a new one. A link's path machine is told of it as
+    /// a connection gone, apart from an unreachable address.
     #[error("not connected")]
     NotConnected,
 

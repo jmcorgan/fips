@@ -275,7 +275,7 @@ Path `state`:
 | ------- | ------- |
 | `probing` | Created, or brought back from Dead by the peer's probe, its carrier's return or its rediscovery, and not yet proven in this node's direction by an answered probe since. |
 | `live` | Proven in this node's direction, and able to carry the link. |
-| `suspect` | Was Live; its recent probes have gone unanswered, its transport lost carrier, or, on a link of more than one path, a send on it failed because the address was unreachable. |
+| `suspect` | Was Live; its recent probes have gone unanswered, its transport lost carrier, or, on a link of more than one path, a send on it failed because the address was unreachable or the path's connection had gone. |
 | `dead` | Given up on. It is still held, and still counts toward the path limits, until it is discarded to make room or its grace ends. |
 
 Path `role`:

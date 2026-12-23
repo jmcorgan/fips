@@ -40,7 +40,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use crate::identity::NodeAddr;
-use crate::proto::path::{Input as PathInput, PathState, Source};
+use crate::proto::path::{Input as PathInput, Source};
 use crate::proto::rekey::tests::stub::{Hs as Attempt, Ik, Kid, Msg1, hint, kid, read_msg1};
 use crate::proto::rekey::{
     self, Completed, CycleView, EpochTag, Msg1Read, Profile, Record, RecordStore, Role as Side,
@@ -2234,8 +2234,9 @@ impl JointParty {
     /// path whose active path it was is dead at once: the node leaves it to
     /// its liveness timer, which removes the peer the same way within the
     /// link-dead timeout, and the world takes the close as that removal,
-    /// earlier. A link of several paths is told through its bundle, as a
-    /// failed send tells it, and its liveness timer decides the rest.
+    /// earlier. A link of several paths is told through its bundle, as the
+    /// node's next send there tells it when it finds no connection, and its
+    /// liveness timer decides the rest.
     fn lost(&mut self, net: &mut Net, peer: Node, at: Addr) {
         let now = net.now;
         let Some(p) = self.s.peers.get(&peer.0) else {
@@ -2265,7 +2266,7 @@ impl JointParty {
             let events = p.machines.path(
                 &mut self.s.kit,
                 now,
-                crate::proto::path::Input::SendFailed {
+                crate::proto::path::Input::Dropped {
                     transport: q.transport,
                     addr: q.addr,
                 },
@@ -2897,18 +2898,6 @@ impl Party for JointParty {
 
     fn heard(&self, peer: Node) -> Option<bool> {
         self.s.table.held(&key(peer)).map(|h| h.heard)
-    }
-
-    fn lapsed(&self) -> Vec<Addr> {
-        let mut out = Vec::new();
-        for p in self.s.peers.values() {
-            for q in p.machines.bundle().paths().paths() {
-                if q.acked() && q.state() != PathState::Live {
-                    out.push(super::facts::addr(q.transport_id(), q.addr()));
-                }
-            }
-        }
-        out
     }
 
     fn joint(&self) -> Option<super::oracle::Facts> {
