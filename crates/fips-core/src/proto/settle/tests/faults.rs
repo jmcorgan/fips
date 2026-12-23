@@ -2313,6 +2313,10 @@ pub const CHARACTERISATION: &[(&str, &str)] = &[
     ),
     ("a_stop_files_what_the_rekey_machine_carried", JOIN_HAND),
     (
+        "only_a_dead_or_pathless_link_closes_its_rekey_machine_as_link_dead",
+        JOIN_HAND,
+    ),
+    (
         "against_a_model_of_master_a_forward_wall_step_does_not_let_a_msg1_replace_a_peering_heard_just_now",
         HAND,
     ),

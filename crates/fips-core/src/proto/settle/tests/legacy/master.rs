@@ -106,7 +106,7 @@ struct Dial {
 struct Answered {
     done: Completed<Ik>,
     msg2: Vec<u8>,
-    record: Record,
+    record: Record<crate::testutil::TestInstant>,
     lease: IndexLease,
 }
 
@@ -204,7 +204,7 @@ struct State {
     /// The node's capabilities its machines borrow.
     kit: Kit,
     /// The replay records of closed links.
-    store: RecordStore,
+    store: RecordStore<crate::testutil::TestInstant>,
     /// Handshake names and the sessions they made.
     names: names::Names,
     /// Which peer each bound index routes to.

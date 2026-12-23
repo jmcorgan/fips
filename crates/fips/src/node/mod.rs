@@ -830,7 +830,7 @@ pub struct Node {
     /// The replay record of each closed link, under the peer's address and
     /// startup epoch, handed to the next link with that peer at that epoch.
     /// Held here because closing a link destroys its peer entry.
-    link_records: fips_core::proto::rekey::RecordStore,
+    link_records: fips_core::proto::rekey::RecordStore<crate::peer::PeerInstant>,
     /// The node's side of the links' path machines: the connections a
     /// machine asked for and the connections left to close.
     paths: handlers::path::PathDriver,

@@ -168,7 +168,9 @@ files run off, which is what they test.
   on a young one gone silent, in every order they and their answers can be
   read in, answered once; a redial put off beside a rekey whose answer is
   lost, or that the peer moves to, and a rekey put off beside a redial the
-  peer proves; the same two put off over paths of 1.4 s each way, whose first
+  peer proves; each of the two still put off when the link-dead timeout
+  removes the peering, answered on the next link within its dial, and the
+  rekey a copy there once the peer proves the redial; the same two put off over paths of 1.4 s each way, whose first
   resend arrives between the rival's 2.5 s and the frame that proves it, and
   is still put off; and a rekey and a redial behind captures played to put them
   off for longer.

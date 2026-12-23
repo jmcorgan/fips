@@ -192,6 +192,10 @@ pub enum Close {
     Disconnect,
     /// The link was declared dead.
     LinkDead,
+    /// A later msg1 of the peer replaced the link.
+    Replaced,
+    /// The machine of an established link asked to be torn down.
+    Ended,
     /// The session was idle too long.
     IdlePurge,
     /// An operator removed the peer.

@@ -167,7 +167,9 @@ can rebuild any state by replaying the path that reached it.
   redial and a second restart held to their own wait, a redial beside an
   answered rekey and a rekey or replacement beside an answered redial (each
   also at a resend the rival is old by and the msg1's own wait is not over
-  at, and the last two once the redial is installed), and two
+  at, the last two once the redial is installed, and the first two still
+  waiting when the peer is lost, the first also lapsed by then, met by a
+  heard peering, or held to its own wait), and two
   histories the model's tests lack (a move's new address, a roamed
   address), at both multipath settings. Class,
   refusal, reply, change and closes are compared with the named

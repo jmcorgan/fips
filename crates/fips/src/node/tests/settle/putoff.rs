@@ -1512,6 +1512,127 @@ async fn a_redial_put_off_beside_a_rekey_whose_answer_is_lost_links_at_its_secon
     rekey_answer_lost(true).await;
 }
 
+/// Nothing of the dialer has arrived for 28.5 s when it dials, the address
+/// `away` first or second and the first dialled one-way, so the link-dead
+/// timeout removes the peering while the other msg1 is put off beside the
+/// first's answer. The first msg1's resend then sets a peering up whose
+/// answer is lost again. The other msg1 is no copy there: it is put off under
+/// that peering in its turn, and its resend about 7 s in is answered.
+async fn dies_waiting(on: bool, away: Away) {
+    let mut rig = Rig::new(both(on, 10)).await;
+    rig.aged().await;
+    rig.paths[0].there = None;
+    rig.run(28_500).await;
+    rig.drop_peer();
+    let (first, second) = match away {
+        Away::First => (1, 0),
+        Away::Second => (0, 1),
+    };
+    (rig.paths[first].there, rig.paths[first].back) = (Some(5), None);
+    rig.paths[second].there = Some(10);
+    let (d, was) = (rig.addr(D), rig.counters());
+    let link = |rig: &Rig| rig.nodes[P].node.get_peer(&d).map(|p| p.link_id());
+    let old = link(&rig);
+    rig.dial(&[first, second]).await;
+    rig.run(500).await;
+    assert!(
+        old.is_some() && link(&rig) == old && since(&rig.counters(), &was).rekey_pending == 1,
+        "precondition: the second msg1 is put off on the held link: {}",
+        rig.state()
+    );
+    rig.run(2_000).await;
+    assert!(
+        link(&rig) != old && !rig.one(),
+        "precondition: the link-dead timeout removed the peering while the msg1 waited: {}",
+        rig.state()
+    );
+    rig.run(8_100 - 2_500).await;
+    assert!(
+        rig.works().await,
+        "defect: a msg1 put off when the link-dead timeout removed the peering is a copy on the next link, and the dial is lost: {}",
+        rig.state()
+    );
+    cleanup_nodes(&mut rig.nodes).await;
+}
+
+#[tokio::test]
+async fn a_redial_put_off_beside_a_rekey_when_the_link_is_declared_dead_links_within_its_dial() {
+    dies_waiting(false, Away::Second).await;
+}
+
+/// [`a_redial_put_off_beside_a_rekey_when_the_link_is_declared_dead_links_within_its_dial`] with multipath on.
+#[tokio::test]
+async fn a_redial_put_off_beside_a_rekey_when_the_link_is_declared_dead_links_within_its_dial_with_multipath_on()
+ {
+    dies_waiting(true, Away::Second).await;
+}
+
+#[tokio::test]
+async fn a_rekey_put_off_beside_a_redial_when_the_link_is_declared_dead_links_within_its_dial() {
+    dies_waiting(false, Away::First).await;
+}
+
+/// [`a_rekey_put_off_beside_a_redial_when_the_link_is_declared_dead_links_within_its_dial`] with multipath on.
+#[tokio::test]
+async fn a_rekey_put_off_beside_a_redial_when_the_link_is_declared_dead_links_within_its_dial_with_multipath_on()
+ {
+    dies_waiting(true, Away::First).await;
+}
+
+/// Both paths work, with about a second each way. The link-dead timeout
+/// removes the peering while the msg1 on the link is put off beside the
+/// answered redial of the other, whose leg outlives it, and the dialer's
+/// frame then proves that redial. It read that answer, so every later resend
+/// of the other msg1 is a copy: there is no second swap.
+async fn dies_then_proven(on: bool) {
+    let mut rig = Rig::new(both(on, 10)).await;
+    rig.aged().await;
+    rig.paths[0].there = None;
+    rig.run(28_500).await;
+    rig.drop_peer();
+    for path in rig.paths.iter_mut() {
+        (path.there, path.back) = (Some(1_000), Some(1_000));
+    }
+    rig.paths[1].there = Some(900);
+    let was = rig.counters();
+    let from = rig.t;
+    rig.dial(&[0, 1]).await;
+    rig.run(2_600).await;
+    let (d, c) = (rig.addr(D), since(&rig.counters(), &was));
+    assert!(
+        c.redials == 1
+            && c.redials_proven == 0
+            && c.rekey_pending == 1
+            && rig.nodes[P].node.get_peer(&d).is_none(),
+        "precondition: the link-dead timeout removed the peering while the rekey waited: {}",
+        rig.state()
+    );
+    rig.run(20_000).await;
+    let c = since(&rig.counters(), &was);
+    assert!(
+        c.redials == 1 && c.redials_proven == 1 && rig.held.len() == 2 && rig.works().await,
+        "defect: a rekey put off when the link-dead timeout removed the peering is answered beside the redial the peer proved: {}",
+        rig.state()
+    );
+    // Checked last: a dialer moved to a second session stops resending.
+    let resends = rig.msg1s(0, from).len();
+    assert_eq!(resends, 5, "precondition: the msg1 and its four resends");
+    cleanup_nodes(&mut rig.nodes).await;
+}
+
+#[tokio::test]
+async fn a_rekey_put_off_when_the_link_is_declared_dead_is_a_copy_once_the_peer_proves_the_redial()
+{
+    dies_then_proven(false).await;
+}
+
+/// [`a_rekey_put_off_when_the_link_is_declared_dead_is_a_copy_once_the_peer_proves_the_redial`] with multipath on.
+#[tokio::test]
+async fn a_rekey_put_off_when_the_link_is_declared_dead_is_a_copy_once_the_peer_proves_the_redial_with_multipath_on()
+ {
+    dies_then_proven(true).await;
+}
+
 /// Both paths work, with about 1.4 s each way, and the dialer's second msg1
 /// leaves 1.1 s behind its first, one on the link and the other off it. The
 /// second is put off beside the first's answer. Its first resend arrives once

@@ -107,7 +107,7 @@ struct Run {
     /// The completed handshake, until an install takes it.
     done: Option<Completed<Ik>>,
     /// The setup record a responder notes at its install.
-    record: Option<Record>,
+    record: Option<Record<TestInstant>>,
     /// The index of the lease the leg holds.
     index: u32,
 }
@@ -187,7 +187,7 @@ struct State {
     /// The node's capabilities its machines borrow.
     kit: Kit,
     /// The replay records of closed links.
-    store: RecordStore,
+    store: RecordStore<TestInstant>,
     /// Handshake names and the sessions they made.
     names: Names,
     /// Which peer each bound index routes to.
@@ -266,7 +266,7 @@ fn at(a: Addr) -> (u8, u16) {
 
 /// The node's record store, sized as `link_records` sizes it at the
 /// default `max_peers` of 128.
-pub fn store() -> RecordStore {
+pub fn store() -> RecordStore<TestInstant> {
     RecordStore::new(256)
 }
 
@@ -989,7 +989,7 @@ impl JointParty {
                     let kept = fault!(ReplaceKeepsMachine)
                         && matches!(why, Why::Replacement | Why::Restart);
                     if let Some(n) = who(&peer).filter(|_| !kept) {
-                        self.remove(net, n);
+                        self.remove(net, n, why);
                         if self.s.configured.iter().any(|c| c.peer == n) {
                             self.s.retry.insert(n.0, net.now + RETRY);
                         }
@@ -1061,7 +1061,7 @@ impl JointParty {
     }
 
     /// The core removed `peer`: close its machines, file the record.
-    fn remove(&mut self, net: &mut Net, peer: Node) {
+    fn remove(&mut self, net: &mut Net, peer: Node, why: Why) {
         if fault!(CloseSkipped) {
             // The defect's shape: the machines left in the map.
             return;
@@ -1071,7 +1071,7 @@ impl JointParty {
         };
         self.s.connecting.retain(|(k, _)| *k != peer.0);
         let now = net.now;
-        self.dropped(now, peer, p);
+        self.dropped(now, peer, p, why.into());
     }
 
     /// A candidate rule keeps the session of `link`, the one `peer` is held
@@ -1102,7 +1102,7 @@ impl JointParty {
                 "a hold of {link:?} for {peer:?} over the kept {:?}",
                 old.link
             ));
-            self.dropped(now, peer, old);
+            self.dropped(now, peer, old, rekey::Close::CrossConnectionMove);
         }
     }
 
@@ -1120,11 +1120,11 @@ impl JointParty {
         }
         if back {
             if let Some(cur) = self.s.peers.remove(&peer.0) {
-                self.dropped(now, peer, cur);
+                self.dropped(now, peer, cur, rekey::Close::CrossConnectionMove);
             }
             self.s.peers.insert(peer.0, k);
         } else {
-            self.dropped(now, peer, k);
+            self.dropped(now, peer, k, rekey::Close::CrossConnectionMove);
         }
     }
 
@@ -1132,8 +1132,8 @@ impl JointParty {
     /// removal: what the bundle releases goes with the link, whose closes
     /// the core's retire holds; the indices are unbound and the record is
     /// filed.
-    fn dropped(&mut self, now: Ms, peer: Node, p: Held) {
-        let (events, carry) = p.machines.close(&mut self.s.kit, now, rekey::Close::Admin);
+    fn dropped(&mut self, now: Ms, peer: Node, p: Held, why: rekey::Close) {
+        let (events, carry) = p.machines.close(&mut self.s.kit, now, why);
         for e in events {
             if let Ev::Rekey(rekey::Output::Unbind { index, .. }) = e
                 && self.s.bound.remove(&index).is_none()
@@ -1243,7 +1243,7 @@ impl JointParty {
                         "{peer:?}: a {rebuilt:?} install over machines no removal closed"
                     ));
                     self.s.peers.insert(peer.0, old);
-                    self.remove(net, peer);
+                    self.remove(net, peer, Why::Ended);
                 }
                 let filed = self.s.store.take(&key(peer), epoch);
                 let record = match noted {

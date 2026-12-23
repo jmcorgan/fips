@@ -108,7 +108,9 @@ follows a named rule (`judge::LocalRule`). Each says what it decides:
   resend is judged again once 2.5 s have passed since it was first put off,
   whatever candidate is held then, and not before, though the candidate may be
   older than that by then; it is a copy once the candidate is installed, in the
-  new peering's record too. FRC-1201 Section 5.7 answers such a msg1. The model
+  new peering's record too. If the link is declared dead while the msg1 waits,
+  it waits on under the next peering, which judges it once, after its own 2.5 s,
+  while that peering is unheard, and takes it for a copy from then on. FRC-1201 Section 5.7 answers such a msg1. The model
   departs from this because the peer may have read the candidate's answer, and
   the first frame under either answer discards the other. The step's class is
   `Pending`, which the node's refusal reports.

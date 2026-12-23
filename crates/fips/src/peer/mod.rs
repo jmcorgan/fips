@@ -177,7 +177,7 @@ pub(crate) struct LinkCaps<'a> {
     /// epoch left, empty when there was none; the machine takes it. A
     /// cross-connection move does not read it: the moved machine takes the
     /// record of the machine it replaces.
-    pub(crate) record: Record,
+    pub(crate) record: Record<PeerInstant>,
     /// Whether a decrypt-worker pool runs, to which the new machine offers
     /// its first session at once. False at a promotion, which offers it once
     /// the peer is in the node's table.

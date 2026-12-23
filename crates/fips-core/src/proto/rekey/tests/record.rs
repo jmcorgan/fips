@@ -1,6 +1,10 @@
 //! Tests of `record.rs`.
 
 use super::*;
+use crate::testutil::TestInstant;
+
+type Record = super::Record<TestInstant>;
+type RecordStore = super::RecordStore<TestInstant>;
 
 /// A distinct digest per number.
 fn d(n: u32) -> Digest {

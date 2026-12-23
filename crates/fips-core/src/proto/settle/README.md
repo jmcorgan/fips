@@ -244,7 +244,8 @@ or are compiled for the unit tests alone.
   new link (the rekey machine first, so a setup of another key builds
   neither), moves them across a cross-connection move (close, build from
   what the machine carried, then renew the bundle only if it was built)
-  and closes them at a removal (the bundle first), taking the slots where
+  and closes them at a removal (the bundle first, then the rekey machine
+  with the `Close` the removal's `Why` converts to), taking the slots where
   the shell keeps them. Its result says front to back what the shell is to
   carry out: a restart report and a teardown are core inputs, a
   replacement or redial request goes to the core's gates, every bundle

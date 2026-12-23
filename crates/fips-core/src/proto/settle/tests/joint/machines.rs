@@ -224,7 +224,7 @@ impl Machines {
         peer: Node,
         mode: Mode,
         setup: Setup,
-        record: Record,
+        record: Record<TestInstant>,
         at: Addr,
         from: Addr,
     ) -> (Self, Vec<Event>) {
@@ -242,7 +242,7 @@ impl Machines {
         peer: Node,
         mode: Mode,
         setup: Setup,
-        record: Record,
+        record: Record<TestInstant>,
         at: Addr,
         from: Addr,
         link: Option<LinkNo>,
@@ -537,6 +537,7 @@ impl Machines {
         let stop = join::Event::Stop {
             rekey: &mut rekey,
             bundle: &mut bundle,
+            now: TestInstant(now),
             why,
         };
         let mut joined = join::<Ik, TestClock, Draw, Slot>(addr(peer), stop)
@@ -1140,7 +1141,7 @@ pub(super) fn kits() -> (Kit, Kit) {
 }
 
 /// One end's half of a completed handshake: its setup and replay record.
-pub(super) type Half = (Setup, Record);
+pub(super) type Half = (Setup, Record<TestInstant>);
 
 /// Handshake `hs` from `x` to `y`, each end's index drawn from its kit,
 /// completed at both ends: the initiator's half, the responder's, and the

@@ -279,18 +279,28 @@ the peer moves to the first answer, the other msg1's resends are copies. The
 second dial is then answered only if the first answer was lost, at its resend
 about three seconds in.
 
-This has two limits of its own. If the node's link-dead timeout removes the
-peering while a msg1 waits, or after a msg1 that waited has been answered as a
-rekey and before the peer's first frame under that answer, the peer loses the
-dial where the first answer was lost too. A msg1 that still waits stays in the
-memory the next link takes, and its resends are copies there; the session of a
-rekey already answered ends with the peering, and the peer, which may have moved
-to it, dials again only after its own link-dead timeout. A redial already
-answered is not lost this way, since its leg outlives the peering. And if two
-answers in a row to the first msg1 are lost on an address that otherwise works,
-both msg1s are answered at their resends about three seconds in. The peer can
-then be on one session and the node on the other until the link-dead timeout and
-a redial.
+If the node's link-dead timeout removes the peering while a msg1 waits, the
+msg1 waits on under the next peering with the peer. Once its own 2.5 seconds are
+over, a resend is judged there like any other msg1, as long as nothing has been
+heard on that peering: it can be put off once more under the unheard floor's
+rule, and a later resend is then answered. An old capture that was waiting is
+judged there too. Once the next peering is heard, the peer has shown which
+answer it read, and the msg1's resends are copies. They are copies at once after
+a removal for any other cause, such as a Disconnect or a replacement.
+
+This has three limits of its own. If the link-dead timeout removes the peering
+after a msg1 has been answered as a rekey and before the peer's first frame
+under that answer, the peer can lose the dial: the session of the rekey ends
+with the peering, and the peer, which may have moved to it, dials again only
+after its own link-dead timeout. A redial already answered is not lost this way,
+since its leg outlives the peering. If both addresses are on the link, the
+second msg1 is a rekey like the first, and is refused for good while the node
+holds the first's answer, not put off. It is a copy on the next link too, so
+where that answer and the next link's are lost, the peer waits for its next
+dial. And if two answers in a row to the first msg1 are lost on an address that
+otherwise works, both msg1s are answered at their resends about three seconds
+in. The peer can then be on one session and the node on the other until the
+link-dead timeout and a redial.
 
 The two waits beside a pending leg or an answered rekey do not check the
 address a msg1 came from, as the wait beside a new peering does. A party that

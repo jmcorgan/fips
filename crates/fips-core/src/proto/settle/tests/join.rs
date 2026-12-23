@@ -713,7 +713,7 @@ type Called = Joined<Ik, (), crate::testutil::TestInstant>;
 /// A handshake `me` opened to `peer`, completed at `me`'s end: the setup
 /// `me`'s rekey machine is built on, its index bound on transport 1, and
 /// the replay record of the handshake.
-fn handshake(me: &mut Node, peer: &mut Node) -> (Setup<Ik>, Record) {
+fn handshake(me: &mut Node, peer: &mut Node) -> (Setup<Ik>, Record<crate::testutil::TestInstant>) {
     let ours = rekey::allocate(&mut me.pool).expect("an index");
     let theirs = rekey::allocate(&mut peer.pool).expect("an index");
     let (state, m1) =
@@ -743,7 +743,7 @@ fn handshake(me: &mut Node, peer: &mut Node) -> (Setup<Ik>, Record) {
 fn started(
     me: &mut Node,
     peer: &Node,
-    (setup, record): (Setup<Ik>, Record),
+    (setup, record): (Setup<Ik>, Record<crate::testutil::TestInstant>),
     slots: (&mut Option<Machine>, &mut Option<Paths>),
     link: Option<LinkNo>,
 ) -> Vec<Seen> {
@@ -860,6 +860,7 @@ fn a_start_mirrors_the_original_path_as_live() {
         let stop = Event::Stop {
             rekey: &mut slot,
             bundle: &mut paths,
+            now: crate::testutil::TestInstant(5_000),
             why: Close::Admin,
         };
         let closed: Called = match join(b.local.addr(), stop) {
@@ -869,6 +870,28 @@ fn a_start_mirrors_the_original_path_as_live() {
         returned(&mut me, closed.collect());
     }
     assert!(me.pool.used.is_empty(), "every index goes back to the pool");
+}
+
+/// The rekey machine is told of a dead link where the link died or its
+/// bundle has no path left, and of no other removal: only a dead link's
+/// record leaves the msg1s still put off for the next link to judge.
+#[test]
+fn only_a_dead_or_pathless_link_closes_its_rekey_machine_as_link_dead() {
+    use crate::proto::settle::output::Why as Cause;
+    let dead = |why: Cause| Close::from(why) == Close::LinkDead;
+    assert!(dead(Cause::Dead) && dead(Cause::Orphaned));
+    for why in [
+        Cause::Restart,
+        Cause::Replacement,
+        Cause::Redial,
+        Cause::OwnRestart,
+        Cause::Ended,
+        Cause::Disconnect,
+        Cause::Admin,
+        Cause::Closed,
+    ] {
+        assert!(!dead(why), "{why:?} closes the machine as a dead link");
+    }
 }
 
 /// A move onto a setup that authenticated another key than the one the
@@ -963,6 +986,7 @@ fn a_stop_files_what_the_rekey_machine_carried() {
     let stop = Event::Stop {
         rekey: &mut rekey,
         bundle: &mut bundle,
+        now: crate::testutil::TestInstant(5_000),
         why: Close::Admin,
     };
     let mut stopped: Called = match join(b.local.addr(), stop) {

@@ -2162,6 +2162,147 @@ fn a_msg1_put_off_beside_a_redial_goes_into_the_record_the_next_link_takes() {
     );
 }
 
+/// Close `b` at `at` for `why`: what it hands on, and whether each of `msgs`,
+/// all of them on record, is left waiting for the next link.
+fn left(
+    b: &mut Node<Ik>,
+    at: u64,
+    why: Close,
+    msgs: &[&Msg],
+) -> (super::super::Carry<TestInstant>, Vec<bool>) {
+    let (_, carry) = b.close(at, why);
+    let carry = carry.expect("a closed link hands its record on");
+    let waits = msgs
+        .iter()
+        .map(|m| {
+            let tok = read_msg1(&b.local, &bytes(m)).expect("the msg1 reads");
+            let key = tok.get().ephemeral();
+            assert!(
+                carry.record.holds(&key),
+                "a msg1 seen on the closed link is on record"
+            );
+            carry.record.left(&key).is_some()
+        })
+        .collect();
+    (carry, waits)
+}
+
+#[test]
+fn a_msg1_still_put_off_when_the_link_is_declared_dead_is_left_waiting_for_the_next_link() {
+    // A rekey beside an answered redial.
+    let (a, mut b, t) = redial_link(true);
+    let m1 = fresh(&a.local, &b.local);
+    b.recv_on(t, &m1, on(true));
+    assert_eq!(
+        left(&mut b, t + 29_999, Close::LinkDead, &[&m1]).1,
+        [true],
+        "defect: the next link takes the resend of a rekey still put off for a copy"
+    );
+    // A redial beside an answered rekey, whose own msg1 was answered.
+    let (a, mut b, m1) = answered_at(REKEYED);
+    let dial = fresh(&a.local, &b.local);
+    b.recv_on(REKEYED + 100, &dial, OFF);
+    assert_eq!(
+        left(&mut b, REKEYED + 200, Close::LinkDead, &[&dial, &m1]).1,
+        [true, false],
+        "defect: the next link takes a redial still put off for a copy, or judges an answered rekey again"
+    );
+}
+
+#[test]
+fn a_msg1_answered_or_lapsed_since_it_was_put_off_is_a_copy_on_the_link_after_a_dead_one() {
+    let (a, mut b, t) = redial_link(true);
+    let (answered, lapsed) = (fresh(&a.local, &b.local), fresh(&a.local, &b.local));
+    b.recv_on(t, &lapsed, on(true));
+    b.recv_on(t + 27_000, &answered, on(true));
+    let evs = b.recv_on(t + 29_500, &answered, on(false));
+    assert!(
+        evs.iter().any(|e| matches!(e, Ev::Send(MsgKind::Msg2, ..))),
+        "precondition: the later one is answered after its wait: {evs:?}"
+    );
+    assert_eq!(
+        left(&mut b, t + 30_000, Close::LinkDead, &[&answered, &lapsed]).1,
+        [false, false],
+        "defect: the next link judges again a msg1 answered, or one whose dial has ended"
+    );
+}
+
+#[test]
+fn a_msg1_put_off_is_a_copy_on_the_link_after_one_closed_for_any_cause_but_its_death() {
+    for why in [
+        Close::Restart,
+        Close::Disconnect,
+        Close::Replaced,
+        Close::Ended,
+        Close::IdlePurge,
+        Close::Admin,
+        Close::CrossConnectionMove,
+        Close::OpeningTeardown,
+        Close::Shutdown,
+    ] {
+        let (a, mut b, t) = redial_link(true);
+        let m1 = fresh(&a.local, &b.local);
+        b.recv_on(t, &m1, on(true));
+        assert_eq!(
+            left(&mut b, t + 100, why, &[&m1]).1,
+            [false],
+            "defect: the link after one closed for {why:?} judges a msg1 put off again"
+        );
+    }
+}
+
+/// `b` on the link after one declared dead a second after it put `m1` off,
+/// `m1`, and when it did; the new link is past both eligibility floors when
+/// `eligible`.
+fn next_link(eligible: bool) -> (Node<Ik>, Msg, u64) {
+    let (a, mut b, t) = redial_link(true);
+    let m1 = fresh(&a.local, &b.local);
+    b.recv_on(t, &m1, on(true));
+    let (mut carry, _) = left(&mut b, t + 1_000, Close::LinkDead, &[&m1]);
+    if !eligible {
+        carry.link_since = TestInstant(t + 1_100);
+        carry.started = TestInstant(t + 1_100);
+    }
+    super::stub::rebuild(&mut b, &a.local, carry, t + 1_100, fmp());
+    (b, m1, t)
+}
+
+#[test]
+fn a_msg1_a_dead_link_left_waiting_is_judged_once_on_the_next_link_and_only_after_its_own_wait() {
+    let unheard = Arrival {
+        heard: false,
+        ..OFF
+    };
+    let (mut b, m1, t) = next_link(false);
+    assert_eq!(
+        b.recv_on(t + 2_499, &m1, unheard),
+        vec![Ev::Reject(Reason::PendingHeld)],
+        "defect: the next link judges a msg1 put off before its own wait is over"
+    );
+    assert_eq!(
+        b.recv_on(t + 2_500, &m1, unheard),
+        vec![Ev::Replace],
+        "defect: the next link takes the resend of a msg1 put off for a copy"
+    );
+    assert_eq!(
+        b.recv_on(t + 7_000, &m1, unheard),
+        vec![Ev::Reject(Reason::AnsweredBefore)],
+        "defect: the next link judges a msg1 left waiting more than once"
+    );
+}
+
+#[test]
+fn a_msg1_a_dead_link_left_waiting_is_a_copy_once_the_next_peering_is_heard() {
+    for (eligible, why) in [(false, Reason::AnsweredBefore), (true, Reason::OffLink)] {
+        let (mut b, m1, t) = next_link(eligible);
+        assert_eq!(
+            b.recv_on(t + 2_500, &m1, OFF),
+            vec![Ev::Reject(why)],
+            "defect: eligible {eligible}: a msg1 left waiting is answered after the peer showed which answer it read"
+        );
+    }
+}
+
 /// The wait of a msg1 put off beside a rival answer is the settlement core's
 /// wait of one the unheard floor put off, for the reasons that parameter
 /// gives.

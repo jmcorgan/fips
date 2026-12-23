@@ -144,7 +144,7 @@ pub fn proven(m: &Machines, p: &PathRef) -> Proven {
 /// A msg1's answer, built once the core asked for it: the completed
 /// handshake, the setup record it would note, and the index of the lease
 /// the answer's leg holds.
-pub type Built = (Completed<Ik>, Record, u32);
+pub type Built = (Completed<Ik>, Record<TestInstant>, u32);
 
 /// The ephemeral digest the core keeps for a msg1, from the stub's.
 fn ephemeral(tok: &Msg1) -> EphemeralDigest {

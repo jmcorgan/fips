@@ -198,6 +198,54 @@ fn a_msg1_put_off_beside_a_candidate_is_a_copy_once_the_candidate_is_installed()
 }
 
 #[test]
+fn a_msg1_still_put_off_when_the_link_is_declared_dead_is_no_copy_on_the_next_peering_until_it_is_heard()
+ {
+    // `LocalRule::CandidateFirst` and `LocalRule::DeferredRedial`: the next
+    // peering's first floor puts the msg1 off in its turn, and a resend is
+    // answered. One whose dial has ended is a copy there.
+    for (first, second) in [(onlink(11), redial(12)), (redial(12), onlink(11))] {
+        for (waited, class, reply) in [
+            (29_999, Class::Replacement, Reply::Msg2),
+            (30_000, Class::Copy, Reply::Silent),
+        ] {
+            let mut j = responder(SMALL, LARGE);
+            j.run(&[wait(AGED), first, second]);
+            j.run(&[wait(waited), Event::Lost, redial(13)]);
+            let s = last(&mut j, &[second, wait(2_500), second]);
+            assert_eq!((s.class, s.reply), (Some(class), Some(reply)), "{second:?}");
+        }
+        // Its own wait goes on under a peering past the first floor.
+        let mut j = responder(SMALL, LARGE);
+        j.run(&[
+            wait(AGED),
+            first,
+            second,
+            wait(500),
+            Event::Lost,
+            redial(13),
+        ]);
+        let early = last(&mut j, &[wait(1_999), second]);
+        assert_eq!(
+            (early.class, early.reply),
+            (Some(Class::Pending), Some(Reply::Silent))
+        );
+        let late = last(&mut j, &[wait(1), second]);
+        assert_eq!(
+            (late.class, late.reply),
+            (Some(Class::Replacement), Some(Reply::Msg2))
+        );
+        // The peer's frame shows which answer it read.
+        let mut j = responder(SMALL, LARGE);
+        j.run(&[wait(AGED), first, second, wait(1_000), Event::Lost]);
+        j.run(&[redial(13), frame(13, at(8))]);
+        for later in [0, 14_000] {
+            let s = last(&mut j, &[wait(later), second]);
+            assert_eq!((s.class, s.reply), (Some(Class::Copy), Some(Reply::Silent)));
+        }
+    }
+}
+
+#[test]
 fn the_swap_of_a_heard_peering_stamps_the_dampener_and_an_answered_redial_does_not() {
     let mut j = responder(SMALL, LARGE);
     j.run(&[wait(AGED), redial(11)]);
