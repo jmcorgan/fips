@@ -1,6 +1,6 @@
 //! AF_PACKET socket creation, binding, and ioctl helpers (Linux).
 
-use super::interface_error;
+use super::{interface_error, saturate_mtu};
 use crate::transport::TransportError;
 use crate::transport::sockbuf::{self, Buffer};
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
@@ -381,8 +381,8 @@ fn get_if_mtu(fd: RawFd, interface: &str, if_index: i32) -> Result<u16, Transpor
         return Err(interface_error(interface, "ioctl(SIOCGIFMTU)", err));
     }
 
-    let mtu = unsafe { ifr.ifr_ifru.ifru_mtu } as u16;
-    Ok(mtu)
+    let mtu = unsafe { ifr.ifr_ifru.ifru_mtu };
+    Ok(saturate_mtu(mtu))
 }
 
 #[cfg(test)]

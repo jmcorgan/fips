@@ -61,5 +61,6 @@ fn the_mac_address_and_mtu_reads_of_a_present_interface_succeed() {
     let any = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let lo = get_if_index(any.as_raw_fd(), "lo").unwrap();
     assert_eq!(get_mac_addr(any.as_raw_fd(), "lo", lo).unwrap(), [0; 6]);
-    assert!(get_if_mtu(any.as_raw_fd(), "lo", lo).is_ok());
+    // Loopback's default MTU is 65536, one more than a u16 holds.
+    assert_ne!(get_if_mtu(any.as_raw_fd(), "lo", lo).unwrap(), 0);
 }

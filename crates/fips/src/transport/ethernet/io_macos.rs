@@ -9,7 +9,7 @@
 //! - BPF reads may return multiple frames in one buffer (chained `bpf_hdr`).
 //! - MAC address is obtained via `getifaddrs()` with `AF_LINK`.
 
-use super::interface_error;
+use super::{interface_error, saturate_mtu};
 use crate::transport::TransportError;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::sync::Mutex;
@@ -1131,6 +1131,6 @@ fn get_if_mtu(interface: &str, if_index: i32) -> Result<u16, TransportError> {
         return Err(interface_error(interface, "ioctl(SIOCGIFMTU)", err));
     }
 
-    let mtu = unsafe { ifr.ifr_ifru.ifru_mtu } as u16;
-    Ok(mtu)
+    let mtu = unsafe { ifr.ifr_ifru.ifru_mtu };
+    Ok(saturate_mtu(mtu))
 }
