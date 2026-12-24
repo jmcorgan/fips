@@ -117,6 +117,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed accept, which lasted until the next restart. It logs the failure
   and accepts again.
 
+- An Ethernet transport on an interface whose MTU is above 65535, such as
+  Linux loopback at 65536, now uses 65535 as the interface MTU. Before, the
+  value wrapped, to 0 for loopback, and the transport refused every frame it
+  was given to send.
+
 - On Linux, the Ethernet transport's reads of an interface's MAC address and
   MTU no longer have the kernel write through a shared reference, which is
   undefined behavior in Rust. No wrong value has been seen from it.
