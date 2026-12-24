@@ -1272,6 +1272,18 @@ _upgrade_not_opted_in() {
         cleanup_container "$name"
         return 0
     fi
+    # Have the running daemon's stop log more lines than postinst prints, once,
+    # so the reason shows only if those are the last lines and not the first.
+    if ! cexec "$name" bash -c '
+        mkdir -p /etc/systemd/system/fips.service.d
+        printf "[Service]\nExecStopPost=/bin/sh -c \"rm /run/fips-noisy-stop && seq -f stopped-%%%%g 20 || true\"\n" \
+            > /etc/systemd/system/fips.service.d/noisy-stop.conf
+        touch /run/fips-noisy-stop
+        systemctl daemon-reload'; then
+        fail "refused config: could not add the noisy stop"
+        cleanup_container "$name"
+        return 0
+    fi
     run_apt "$name" "$DEAD_DAEMON_APT_TIMEOUT" install --reinstall -y ./next.deb
     echo "  reinstall with a refused configuration took ${APT_SECS}s (exit $APT_RC)"
     if [ "$APT_RC" -ne 0 ] && [ "$APT_RC" -ne 124 ] &&
@@ -1280,6 +1292,11 @@ _upgrade_not_opted_in() {
     else
         fail "refused config: apt exited $APT_RC (want a failure that names node.identity.nsec; 124 is the harness bound)"
         echo "$APT_OUT" | tail -30
+    fi
+    if cexec "$name" test -e /run/fips-noisy-stop; then
+        fail "refused config: the daemon's stop logged no extra lines, so the check above proves less"
+    else
+        pass "refused config: the daemon's stop logged more lines than are printed"
     fi
     if grep -qF "$key" <<<"$APT_OUT"; then
         fail "refused config: apt's output prints the key in the configuration"
