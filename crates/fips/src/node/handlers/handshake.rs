@@ -776,12 +776,16 @@ impl Node {
                 // answer it. The machine keeps the attempt for the peer's own
                 // msg2, and the current session is untouched. Counted apart
                 // from routine noise: a sustained rate means an on-path party
-                // is forging rekey msg2.
+                // is forging rekey msg2. Logged on a budget: that party can
+                // send one of these per datagram.
                 Reason::ReplyUnauthenticated if mismatch => {
-                    warn!(
-                        peer = %self.peer_display_name(peer),
-                        "rekey-msg2 initiator: learned static is not the established peer, keeping current session"
-                    );
+                    if let Some(suppressed) = self.handshake_warning() {
+                        warn!(
+                            peer = %self.peer_display_name(peer),
+                            suppressed,
+                            "rekey-msg2 initiator: learned static is not the established peer, keeping current session"
+                        );
+                    }
                     self.stats_mut().record_reject(RejectReason::Handshake(
                         HandshakeReject::RekeyStaticMismatch,
                     ));
@@ -932,6 +936,14 @@ impl Node {
         // constructor stamps raw too, so a test clock hook cannot change an
         // outcome.
         tracing::enabled!(tracing::Level::DEBUG)
+            .then(|| self.handshake_budget.admit(std::time::Instant::now()))
+            .flatten()
+    }
+
+    /// As [`Self::handshake_line`], on the same budget, for a line logged as a
+    /// warning: `None` when warnings are off or the budget is spent.
+    fn handshake_warning(&mut self) -> Option<u64> {
+        tracing::enabled!(tracing::Level::WARN)
             .then(|| self.handshake_budget.admit(std::time::Instant::now()))
             .flatten()
     }

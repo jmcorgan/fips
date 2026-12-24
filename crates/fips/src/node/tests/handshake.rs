@@ -2611,18 +2611,10 @@ async fn test_anonymous_self_connect_drop_disposes_machine() {
 // continuity gate is what stops that session from taking the peer's slot.
 // ===========================================================================
 
-/// The forged rekey msg2 is charged to `rekey_static_mismatch`, not to the
-/// undifferentiated `bad_state` bucket.
-///
-/// This counter is the only machine-readable indicator that the continuity
-/// gate is firing. `bad_state` is shared with header parse failures, ACL
-/// denials, allocator pressure and admission drops, so an operator alerting on
-/// it cannot tell an on-path attacker forging rekey msg2 from routine
-/// handshake noise. The `bad_state == 0` limb is what makes this test
-/// discriminating: recording the old catch-all variant from the reject arm
-/// fails both assertions, not neither.
-#[tokio::test]
-async fn test_forged_rekey_msg2_is_counted_as_rekey_static_mismatch_not_bad_state() {
+/// An initiator with a link rekey of its session to a responder in flight, the
+/// two nodes, a third that answered the rekey's cleartext msg1 under a key of
+/// its own, and that answer, not yet delivered.
+async fn impostor_rekey_msg2() -> (HsNode, HsNode, HsNode, ReceivedPacket) {
     let mut rekey_config = Config::new();
     rekey_config.node.rekey.after_secs = 30;
 
@@ -2670,6 +2662,26 @@ async fn test_forged_rekey_msg2_is_counted_as_rekey_static_mismatch_not_bad_stat
     let rekey_msg1 = recv_phase(&mut responder.packet_rx, 1, "rekey msg1").await;
     attacker.node.handle_msg1(rekey_msg1).await;
     let forged_msg2 = recv_phase(&mut initiator.packet_rx, 2, "forged rekey msg2").await;
+    (initiator, responder, attacker, forged_msg2)
+}
+
+/// The forged rekey msg2 is charged to `rekey_static_mismatch`, not to the
+/// undifferentiated `bad_state` bucket.
+///
+/// This counter is the only machine-readable indicator that the continuity
+/// gate is firing. `bad_state` is shared with header parse failures, ACL
+/// denials, allocator pressure and admission drops, so an operator alerting on
+/// it cannot tell an on-path attacker forging rekey msg2 from routine
+/// handshake noise. The `bad_state == 0` limb is what makes this test
+/// discriminating: recording the old catch-all variant from the reject arm
+/// fails both assertions, not neither.
+#[tokio::test]
+async fn test_forged_rekey_msg2_is_counted_as_rekey_static_mismatch_not_bad_state() {
+    let (mut initiator, mut responder, mut attacker, forged_msg2) = impostor_rekey_msg2().await;
+
+    let responder_addr =
+        *PeerIdentity::from_pubkey_full(responder.node.identity().pubkey_full()).node_addr();
+
     initiator.node.handle_msg2(forged_msg2).await;
 
     // Arm identity: the reject really happened, rather than the msg2 being
@@ -2693,6 +2705,43 @@ async fn test_forged_rekey_msg2_is_counted_as_rekey_static_mismatch_not_bad_stat
         initiator.node.stats().handshake.bad_state,
         0,
         "and is no longer hidden in the undifferentiated bucket"
+    );
+
+    stop_hs(&mut initiator).await;
+    stop_hs(&mut responder).await;
+    stop_hs(&mut attacker).await;
+}
+
+/// Any keyed node that saw the cleartext rekey msg1 can answer it, and the
+/// attempt is kept, so each copy of one such answer is read again.
+#[tokio::test]
+async fn a_flood_of_impostor_rekey_msg2s_logs_a_bounded_number_of_warnings() {
+    let start = std::time::Instant::now();
+    let (mut initiator, mut responder, mut attacker, forged) = impostor_rekey_msg2().await;
+
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    for _ in 0..200 {
+        initiator.node.handle_msg2(forged.clone()).await;
+    }
+    drop(guard);
+    let lines = logs.lines_with(
+        "rekey-msg2 initiator: learned static is not the established peer, keeping current session",
+    );
+    let ceiling = 10 + start.elapsed().as_secs_f64().ceil() as usize;
+    assert!(
+        (10..=ceiling).contains(&lines.len()),
+        "200 forged rekey msg2s logged {} lines; the budget is a burst of 10, then one a second \
+         (at most {ceiling} here)",
+        lines.len()
+    );
+    assert!(
+        lines.iter().all(|line| line.starts_with("WARN")),
+        "{lines:#?}"
+    );
+    assert_eq!(
+        initiator.node.stats().handshake.rekey_static_mismatch,
+        200,
+        "every one is counted"
     );
 
     stop_hs(&mut initiator).await;

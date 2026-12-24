@@ -826,8 +826,9 @@ pub struct Node {
     /// before anything in it authenticates (a msg1 over the rate limit; a msg2
     /// that is malformed, names no attempt or does not authenticate on a
     /// first dial; a msg3 that is malformed, names no pending answer or cannot
-    /// be read), for a msg2 under a key other than the one dialled, which any
-    /// node can make, and for a frame of unknown phase.
+    /// be read), for a msg2 under a key other than the one dialled or, at a
+    /// link rekey, the peer's, which any node can make, and for a frame of
+    /// unknown phase.
     handshake_budget: diag::LogBudget,
     /// Budget for the line logged for an unknown link message type. One
     /// node-wide budget rather than one per peer, so it adds no per-peer state.

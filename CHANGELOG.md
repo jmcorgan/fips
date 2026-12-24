@@ -566,6 +566,12 @@ with v0.6.x or earlier peers.
   saw the msg1 can make, and a msg3 that is malformed, names no pending
   handshake or cannot be read.
 
+- On the Noise XX line, the warning "rekey-msg2 initiator: learned static is
+  not the established peer, keeping current session" is on that budget too,
+  and says how many handshake lines were withheld before it (`suppressed`).
+  Before, a node that saw a link rekey's msg1 could have one written for
+  every datagram it sent, at the default log level.
+
 - With debug logging on, a node no longer writes "No operational transport
   for address type" every second for a linked peer that lists an address of
   a transport the node does not run, such as a Tor address in its advert. A
