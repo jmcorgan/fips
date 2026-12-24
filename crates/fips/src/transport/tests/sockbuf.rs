@@ -65,11 +65,13 @@ fn a_descriptor_that_is_not_a_socket_is_an_error() {
 #[cfg(target_os = "linux")]
 #[test]
 fn with_cap_net_admin_a_buffer_is_granted_past_the_kernel_ceiling() {
-    let ceiling: usize = std::fs::read_to_string("/proc/sys/net/core/rmem_max")
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    // Read as what the plain option is capped at, which the kernel shows in
+    // every network namespace; /proc/sys/net/core/rmem_max is missing in
+    // all but the first on some kernels.
+    let socket = udp_socket();
+    setsockopt_int(socket.as_raw_fd(), libc::SO_RCVBUF, libc::c_int::MAX).unwrap();
+    // Linux reports twice what it accepted.
+    let ceiling = getsockopt_int(socket.as_raw_fd(), libc::SO_RCVBUF).unwrap() as usize / 2;
     let ask = 4 * ceiling;
     let socket = udp_socket();
     let probe = setsockopt_int(socket.as_raw_fd(), libc::SO_RCVBUFFORCE, ask as libc::c_int);

@@ -5,12 +5,16 @@
 //! arrived marked Congestion Experienced. The adapter rebuilds the packet
 //! with the sender's address as its source and ours as its destination,
 //! marks it CE when the datagram was, so the host's transport sees the
-//! congestion the mesh signalled, and queues it for the host.
+//! congestion the mesh signalled, and queues it for the host, unless it is an
+//! ICMPv6 error about traffic that is none of the sender's.
 //!
-//! [`rebuild`] and [`mark_ce`] are the synchronous decisions; they read only
-//! what they are given. [`with_room`] is how the node copies a payload into
-//! a [`Deliver`], with room for the header to grow back in place.
+//! [`rebuild`], [`mark_ce`] and [`stray_error`] are the synchronous
+//! decisions; they read only what they are given. [`with_room`] is how the
+//! node copies a payload into a [`Deliver`], with room for the header to grow
+//! back in place.
 
+use super::exthdr::{Chain, upper};
+use super::icmp::IPPROTO_ICMPV6;
 use super::ipv6_shim::{HEADER_SAVING, decompress_owned};
 use super::link::Deliver;
 
@@ -26,6 +30,46 @@ pub(crate) fn rebuild(deliver: Deliver, source: [u8; 16], dest: [u8; 16]) -> Opt
         mark_ce(&mut packet);
     }
     Some(packet)
+}
+
+/// Where an ICMPv6 error's quoted packet starts, from the ICMPv6 header.
+const QUOTE: usize = 8;
+
+/// Whether the rebuilt `packet` is an ICMPv6 error (types 1 to 4) that does
+/// not show it is about a packet the host sent to the error's sender, so the
+/// host must not see it.
+///
+/// The host takes an error's word for the flow its quote names, and a peer
+/// can quote anything: an error about our traffic with another node would
+/// have the host refuse a connection to that node or lower its path MTU. The
+/// quote's source must be the packet's own destination, which is us, and its
+/// destination the packet's own source, which the session proves. A quote too
+/// short to hold both shows nothing.
+///
+/// The ICMPv6 header is looked for past any extension headers. A packet cut
+/// off before it, or before the type, is refused too: sent as a first
+/// fragment, it would leave the error to a later one. A later fragment is let
+/// through, since it shows nothing of the message it belongs to and the host
+/// cannot use it without the first.
+pub(crate) fn stray_error(packet: &[u8]) -> bool {
+    let at = match upper(packet) {
+        Chain::Upper {
+            proto: IPPROTO_ICMPV6,
+            at,
+            ..
+        } => at,
+        Chain::Upper { .. } | Chain::LaterFragment { .. } => return false,
+        Chain::Truncated => return true,
+    };
+    let message = &packet[at..];
+    match message.first() {
+        None => true,
+        Some(1..=4) => {
+            message.get(QUOTE + 8..QUOTE + 24) != Some(&packet[24..40])
+                || message.get(QUOTE + 24..QUOTE + 40) != Some(&packet[8..24])
+        }
+        Some(_) => false,
+    }
 }
 
 /// A copy of `payload` for a [`Deliver`], with room for [`rebuild`] to

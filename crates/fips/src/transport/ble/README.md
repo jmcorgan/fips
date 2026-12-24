@@ -60,7 +60,10 @@ that adds its backend and its arm in the cascade.
     `Failed` meanwhile. `settle_link` passes the node's verdict on
     which direction to keep to the pool. `mark_verified` and
     `clear_verified` record which address an active peer uses.
-  - `accept_loop`: accepts channels and offers each to the pool.
+  - `accept_loop`: accepts channels and offers each to the pool. A failed
+    accept is logged and tried again through
+    `crate::utils::accept::failed`, so the loop outlives a descriptor
+    shortage.
   - `scan_probe_loop`: probes each advertiser at once unless it is
     pooled or in cooldown, offers a successful probe's channel straight
     to the pool, and reports a newly linked address to the neighbor buffer
@@ -70,9 +73,10 @@ that adds its backend and its arm in the cascade.
     exists because BlueZ reports an address once per discovery session.
   - `send_loop` and `receive_loop`: the per-connection writer and the
     framed reader. Each removes only its own channel, by id.
-  - It declares `close_tests`, `lane_tests`, `retry_tests`,
-    `connection_tests`, `dial_backoff_tests` and `mtu_tests` from `tests/`,
-    and still carries an inline `mod tests` block.
+  - It declares `accept_tests` (Unix only), `close_tests`, `lane_tests`,
+    `retry_tests`, `connection_tests`, `dial_backoff_tests` and
+    `mtu_tests` from `tests/`, and still carries an inline `mod tests`
+    block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),
   `BleStream`, `BleAcceptor`, `BleScanner` and `ScanAdvert`, and the

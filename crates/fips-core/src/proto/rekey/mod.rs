@@ -460,7 +460,7 @@ pub struct SetupFacts<I> {
     /// move.
     pub last_rx: Option<I>,
     /// The replay record.
-    pub record: Record,
+    pub record: Record<I>,
 }
 
 /// What [`Rekey::close`] hands back for the node's replay store and a
@@ -480,7 +480,7 @@ pub struct Carry<I> {
     /// The last authenticated frame from the peer under any epoch, if any.
     pub last_rx: Option<I>,
     /// The replay record.
-    pub record: Record,
+    pub record: Record<I>,
 }
 
 impl<I> From<Carry<I>> for SetupFacts<I> {

@@ -43,7 +43,10 @@ second channel.
   mid-rebind, whose state is worth keeping. `is_unreachable()` is true for
   `Unreachable` and for I/O errors of kind `NetworkUnreachable`,
   `HostUnreachable` or `NetworkDown`, which a link's path machine treats
-  as an unreachable path; `NotConnected` is not unreachable.
+  as an unreachable path. `NotConnected`, which TCP, Tor, Nym and BLE
+  give for a send with no connection to the address, is not unreachable:
+  the path machine takes it as a connection gone, and may ask for
+  another.
 - `Lane`: which of a connection's send queues a frame joins. The node
   marks path messages (probes, acks, closes) `Path`; a queuing transport
   sends them before data. Transports that send at once ignore it.
@@ -54,6 +57,10 @@ second channel.
 - `resolve_socket_addr_for` and `resolve_socket_addrs`: name resolution
   for the IP transports, preferring an answer in the local socket's family
   because a DNS64 resolver sorts a synthesized IPv6 answer first.
+- `udp_dial_addr`: the address a UDP socket reaches a remote at, `None` where
+  it cannot send to that family. A dual-stack `[::]` socket reaches an IPv4
+  remote at its IPv4-mapped address. The node chooses the instance for a
+  numeric address with it.
 
 ## Files
 

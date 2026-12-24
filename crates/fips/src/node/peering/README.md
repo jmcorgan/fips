@@ -55,10 +55,11 @@ and the held LAN candidates (`lan`).
   connection, because each redial makes a fresh connection and the backoff
   count must survive it. `MAX_RETRY_CONNECTIONS_PER_TICK` is here.
 - `lan.rs`: `PendingLan`, mDNS candidates held between ticks as (node,
-  address) pairs, with the bounds that keep a sender on the link from
-  starting unbounded handshakes under fresh keys: at most 64 pairs, 4
-  addresses per node, a 10 minute age limit, 8 unconfigured LAN handshakes
-  in flight and 2 per IP address. `lan_target_on_link` accepts an
+  address) pairs, the address as its transport dials it, with the bounds
+  that keep a sender on the link from starting unbounded handshakes under
+  fresh keys: at most 64 pairs, 4 addresses per node, a 10 minute age limit,
+  8 unconfigured LAN handshakes in flight and 2 per IP address.
+  `lan_target_on_link` accepts an
   advertised address only if it lies on the link its record arrived on;
   `KnownLabels` refuses an advert whose host label belongs to a known peer
   under another npub. Each constant's doc says why it has its value and

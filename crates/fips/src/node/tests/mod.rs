@@ -18,6 +18,7 @@ mod ble_queue;
 mod bloom;
 mod bloom_echo;
 mod bloom_hold;
+mod bloom_moved;
 mod bloom_mtu;
 mod bloom_pacing;
 mod bloom_poison;
@@ -118,6 +119,7 @@ mod tree_send_failure;
 #[cfg(target_os = "linux")]
 mod tun_warning;
 mod udp_dns;
+mod udp_family;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod udp_iface;
 mod unit;

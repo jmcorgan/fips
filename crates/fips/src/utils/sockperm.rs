@@ -22,13 +22,14 @@ const SOCKET_DIR_MODE: u32 = 0o750;
 
 /// umask held across the socket bind.
 ///
-/// `bind(2)` creates the socket inode with `0777 & !umask`, so under a
-/// permissive umask the socket is world-accessible until the chmod that
-/// follows it. Masking the "other" bits makes the inode 0770 at creation,
-/// which is the mode the caller applies a moment later anyway. Changing
-/// this changes the mode the socket is created with, not the mode it ends
-/// up with.
-const BIND_UMASK: libc::mode_t = 0o007;
+/// `bind(2)` creates the socket inode with `0777 & !umask`, so under an
+/// ordinary umask others can connect until the chmod that follows it, and a
+/// connection made then outlasts the chmod. Masking the group and "other"
+/// bits makes the inode 0700 at creation: its group is still the daemon's
+/// own, and only the caller knows whether it becomes `fips`. Changing this
+/// changes the mode the socket is created with, not the mode it ends up
+/// with.
+const BIND_UMASK: libc::mode_t = 0o077;
 
 /// Restores the process umask when dropped.
 struct UmaskGuard(libc::mode_t);
@@ -66,7 +67,7 @@ pub fn make_parent(parent: &Path) -> Result<(), std::io::Error> {
         .create(parent)
 }
 
-/// Bind a Unix listener whose inode is never world-accessible.
+/// Bind a Unix listener whose inode only its owner can open.
 ///
 /// The umask is process-global, so it is held across the bind alone. It
 /// only clears bits, so anything else created inside that window comes out
@@ -112,7 +113,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn socket_is_created_without_other_access_under_a_permissive_umask() {
+    async fn socket_is_created_for_its_owner_alone_under_a_permissive_umask() {
         let _lock = umask_lock();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.sock");
@@ -121,7 +122,7 @@ mod tests {
         let listener = bind(&path).unwrap();
         drop(restore);
 
-        assert_eq!(mode_of(&path) & 0o007, 0);
+        assert_eq!(mode_of(&path) & 0o077, 0);
         drop(listener);
     }
 

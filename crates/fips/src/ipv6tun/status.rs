@@ -152,13 +152,10 @@ pub(crate) async fn serve(control: String, responder: Responder) {
         }
     };
     loop {
-        let stream = match listener.accept().await {
-            Ok(Some(stream)) => stream,
-            Ok(None) => continue,
-            Err(e) => {
-                warn!(error = %e, "IPv6 adapter status socket accept failed");
-                continue;
-            }
+        let accepted =
+            crate::utils::accept::next("IPv6 adapter status socket", || listener.accept()).await;
+        let Some(stream) = accepted else {
+            continue;
         };
         let responder = responder.clone();
         tokio::spawn(async move {

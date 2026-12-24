@@ -122,12 +122,12 @@ impl JitterSource for ThreadJitter {
 /// never reads the IK msg1 eligibility rule the link-age setting serves, so
 /// that setting is zero and the time trigger is bounded below only by the
 /// jitter, as the configuration's own validation bounds it. A session responder
-/// holds no pending epoch, so the pending hold is read only as the cap on
-/// the abandon backoff; it is raised above the confirmation window when a
-/// long handshake timeout would otherwise put it below, which the machine
-/// refuses. Timers the machine still refuses (a handshake timeout under
-/// 4 s, the tick plus 3 s) fall back to the session defaults, with a
-/// warning the first time.
+/// holds no pending epoch, so the pending hold bounds nothing here (the
+/// abandon backoff has a cap of its own); it is still raised above the
+/// confirmation window when a long handshake timeout would otherwise put it
+/// below, which the machine refuses. Timers the machine still refuses (a
+/// handshake timeout under 4 s, the tick plus 3 s) fall back to the session
+/// defaults, with a warning the first time.
 pub(crate) fn session_params(node: &crate::config::NodeConfig) -> Params {
     static TIMERS_WARNED: AtomicBool = AtomicBool::new(false);
     let base = Config {

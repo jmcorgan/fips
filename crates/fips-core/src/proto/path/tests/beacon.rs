@@ -261,6 +261,73 @@ fn a_beacon_at_an_unconnected_probing_path_asks_for_its_connection_now() {
     );
 }
 
+/// A capable node whose candidate q, on a connection-oriented transport, was
+/// listed at 0 ms by a beacon of the peer, as the node files one, and had its
+/// connection opened at 20 ms. Returns the node, its log and what that sent.
+fn listed_by_a_beacon(seed: u64) -> (Node, Log, Vec<Out>) {
+    let mut n = Node::capable(seed).with(Stub::default().oriented(t(2)));
+    let mut log = Log::default();
+    let found = Input::Candidate {
+        transport: t(2),
+        addr: addr(2),
+        source: Source::Discovery,
+    };
+    let out = at(&mut n, &mut log, 0, found);
+    assert_eq!(asked(&out), [q()], "precondition: the connection asked for");
+    let opened = Input::Connected {
+        transport: t(2),
+        addr: addr(2),
+        ok: true,
+    };
+    let out = at(&mut n, &mut log, 20, opened);
+    assert_eq!(on_q(&out), 1, "precondition: q probed: {out:?}");
+    (n, log, out)
+}
+
+/// A send on q found its connection gone.
+fn dropped() -> Input {
+    Input::Dropped {
+        transport: t(2),
+        addr: addr(2),
+    }
+}
+
+#[test]
+fn a_path_a_beacon_listed_is_connected_again_when_its_connection_drops() {
+    let (mut n, mut log, out) = listed_by_a_beacon(8);
+    let answer = Input::Ack {
+        transport: t(2),
+        addr: addr(2),
+        msg: ack_for(&probe_on(&out, &q()), peer(&q())),
+    };
+    at(&mut n, &mut log, 25, answer);
+    run(&mut n, &mut log, 60_000, &mut all);
+    assert_eq!(state(&n, &q()), PathState::Live, "precondition: proven");
+    let out = at(&mut n, &mut log, 60_100, dropped());
+    assert_eq!(state(&n, &q()), PathState::Suspect);
+    assert_eq!(asked(&out), [q()], "no other connection is asked for");
+}
+
+#[test]
+fn a_beacon_opens_no_connection_sooner_than_the_gap_after_one_that_dropped_soon() {
+    let (mut n, mut log, _) = listed_by_a_beacon(9);
+    let out = at(&mut n, &mut log, 40, dropped());
+    assert!(
+        asked(&out).is_empty(),
+        "precondition: held to the gap: {out:?}"
+    );
+    run(&mut n, &mut log, 500, &mut only_p);
+    assert_window(&n, 500);
+    let out = beacon_at(&mut n, &mut log, 500, &q());
+    assert!(
+        asked(&out).is_empty(),
+        "the beacon skipped the gap: {out:?}"
+    );
+    run(&mut n, &mut log, 1_500, &mut only_p);
+    let asks: Vec<u64> = log.connects.iter().map(|(at, _)| *at).collect();
+    assert_eq!(asks, [0, 1_020], "asked for a second after the opening");
+}
+
 #[test]
 fn a_beacon_at_a_live_suspect_dead_acked_or_unheld_pair_changes_nothing() {
     /// Step a beacon from `to` at `n`'s instant, after every wake up to it

@@ -136,7 +136,7 @@ pub struct Rekey<P: Profile, C: Clock> {
     pub(super) drain: Option<Drain<P, C::Instant>>,
     pub(super) cycle: Cycle<P, C::Instant>,
     cands: Candidates<P, C::Instant>,
-    pub(super) record: Record,
+    pub(super) record: Record<C::Instant>,
     /// The msg1s put off beside a rival answer, and when each first was. The
     /// record holds them too, so one that leaves this list is a copy. The
     /// pair a msg1 came from is not kept, so a party that copies the peer's
@@ -1044,8 +1044,10 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     }
 
     /// When the msg1 with `ephemeral` was first put off, if it still waits at
-    /// `now`: a handshake timeout on, its dial has ended.
-    fn waits(&self, ephemeral: &Digest, now: C::Instant) -> Option<C::Instant> {
+    /// `now`: a handshake timeout on, its dial has ended. One the last link
+    /// left waiting does so only while this peering is not `heard`: the
+    /// peer's first frame shows which answer it read.
+    fn waits(&self, ephemeral: &Digest, heard: bool, now: C::Instant) -> Option<C::Instant> {
         if node_fault!(PutOffFinal) {
             return None;
         }
@@ -1053,6 +1055,10 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             .iter()
             .find(|(e, _)| e == ephemeral)
             .map(|(_, at)| *at)
+            .or_else(|| {
+                let left = !heard || node_fault!(DeadPutOffOutlivesHeard);
+                left.then(|| self.record.left(ephemeral)).flatten()
+            })
             .filter(|at| since(now, *at) < self.params.cfg.handshake)
     }
 
@@ -1118,7 +1124,9 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         } else {
             Copied::Fresh
         };
-        let first = self.waits(&key, now).filter(|_| copy == Copied::Seen);
+        let first = self
+            .waits(&key, arrival.heard, now)
+            .filter(|_| copy == Copied::Seen);
         let rival = arrival.rival && !node_fault!(RekeyBesideRedial);
         let unseen = copy == Copied::Fresh || first.is_some();
         if !eligible && unseen && !Self::redials(arrival) {
@@ -1460,6 +1468,9 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                 out.push(Output::Reject(Reason::PendingHeld));
             }
             Change::Replace { tok, ephemeral } => {
+                // The restart gates' own list says from here on whether one
+                // the last link left waiting is judged again.
+                self.record.judged(&tok.get().ephemeral());
                 if let Some(e) = ephemeral {
                     self.record.push(e);
                 }
@@ -3242,13 +3253,21 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     fn settled(&mut self, ephemeral: &Digest) {
         if !node_fault!(RivalEntryKept) {
             self.putoff.retain(|(e, _)| e != ephemeral);
+            self.record.judged(ephemeral);
         }
     }
 
     /// End the machine: abandon the attempt, end a responder pending
     /// (recording the msg1 that armed it), retire every epoch, drop the
     /// candidates, and hand back what the node keeps.
-    pub fn close(mut self, why: Close) -> (Outputs<P>, Option<Carry<C::Instant>>) {
+    ///
+    /// A msg1 still put off when the link is declared dead goes on waiting in
+    /// the record: the peer showed no answer it had read and this node refused
+    /// the msg1 only for the time being, so the next link judges its resend
+    /// once its own wait is over, while that peering is unheard. After any
+    /// other close it is a copy there. One whose dial has ended is a copy
+    /// either way.
+    pub fn close(mut self, now: C::Instant, why: Close) -> (Outputs<P>, Option<Carry<C::Instant>>) {
         let mut out = Outputs::new();
         match core::mem::replace(&mut self.cycle, Cycle::Idle) {
             Cycle::Idle => {}
@@ -3264,7 +3283,12 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             retire(d.ep, &mut out);
         }
         self.cands.retain(|_| false);
-        let record = core::mem::take(&mut self.record);
+        let mut record = core::mem::take(&mut self.record);
+        let dead = why == Close::LinkDead && !node_fault!(DeadKeepsPutOff);
+        let timeout = self.params.cfg.handshake;
+        self.putoff
+            .retain(|(_, at)| dead && since(now, *at) < timeout);
+        record.leave(core::mem::take(&mut self.putoff));
         let carry = self.cur.take().map(|cur| {
             let carry = Carry {
                 peer_epoch: self.mem.peer_epoch,

@@ -11,9 +11,10 @@ items.
   most one attempt per `ACCEPT_PAUSE`, where a retry with no pause makes
   millions, and it returns the connection once a descriptor comes free. The
   test lowers `RLIMIT_NOFILE`, so it re-runs itself in a child process to
-  keep the limit away from every other test. It tests the helper once; that
-  the native API's and the control socket's accept loops call it is checked
-  by reading.
+  keep the limit away from every other test. It tests the helper; the TCP,
+  Tor, BLE, IPv6 adapter status and gateway control loops each have a test
+  beside them. That the native API's and the control socket's accept loops
+  call the helper is checked by reading.
 - `onlink.rs`: the test of `read_system` in `onlink.rs`, attached from there
   with `#[cfg(test)] #[path = "tests/onlink.rs"] mod tests;` (names
   `utils::onlink::tests::...`): the system read holds every decodable up
@@ -29,7 +30,10 @@ items.
 - `sockbind.rs`: the `fips` group lookup that every Unix socket bind makes,
   run from many threads at once. On musl a lookup through libc's static
   buffers corrupts the heap under that load, so a regression there crashes the
-  test binary.
+  test binary. Also who may open a bound socket: its group only when that is
+  `fips`, on the host's own groups through `bind`, and, with the group change
+  replaced by one that succeeds or fails, 0770 after a success, 0700 after a
+  failure and 0700 while the change is made.
 - `sockpeer.rs`: the control clients' check of who serves a socket. The trust
   table accepts a server running as root, as the client's own uid or as the
   `fips` account, and refuses any other uid, including a member of group

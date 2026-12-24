@@ -22,6 +22,7 @@ use super::super::relay::aux;
 use super::super::runtime::NostrRendezvous;
 use super::super::signal_route::SignalRouter;
 use super::super::tests::SignerAuthenticator;
+use super::super::tests::scripted_relay::{self, ScriptedRelay};
 use super::super::types::{
     ADVERT_IDENTIFIER, ADVERT_VERSION, BootstrapError, OverlayAdvert, OverlayTransportKind,
 };
@@ -56,6 +57,30 @@ async fn relay(auth: bool) -> (LocalRelay, String) {
     (relay, url)
 }
 
+/// Node B's advert, created now.
+fn b_advert() -> Event {
+    let body = OverlayAdvert {
+        identifier: ADVERT_IDENTIFIER.to_string(),
+        version: ADVERT_VERSION,
+        endpoints: vec![super::super::types::OverlayEndpointAdvert {
+            transport: OverlayTransportKind::Tcp,
+            addr: "8.8.8.8:443".to_string(),
+        }],
+        signal_relays: None,
+        stun_servers: None,
+    };
+    advert_event(
+        &signer(NODE_B_SECRET),
+        serde_json::to_string(&body).unwrap(),
+        ADVERT_IDENTIFIER,
+        &crate::config::NostrRendezvousConfig::default().app,
+        600,
+        now_ms(),
+        aux(),
+    )
+    .unwrap()
+}
+
 /// Node B's advert, created now, stored on `url` through a client that
 /// answers authentication itself.
 async fn store_b_advert(url: &str) {
@@ -68,36 +93,23 @@ async fn store_b_advert(url: &str) {
     );
     b.add_relays([url]).await.unwrap();
     b.connect().await;
-    let body = OverlayAdvert {
-        identifier: ADVERT_IDENTIFIER.to_string(),
-        version: ADVERT_VERSION,
-        endpoints: vec![super::super::types::OverlayEndpointAdvert {
-            transport: OverlayTransportKind::Tcp,
-            addr: "8.8.8.8:443".to_string(),
-        }],
-        signal_relays: None,
-        stun_servers: None,
-    };
-    let event = advert_event(
-        &signer(NODE_B_SECRET),
-        serde_json::to_string(&body).unwrap(),
-        ADVERT_IDENTIFIER,
-        &crate::config::NostrRendezvousConfig::default().app,
-        600,
-        now_ms(),
-        aux(),
-    )
-    .unwrap();
-    b.send(&[url.to_string()], &event).await.unwrap();
+    b.send(&[url.to_string()], &b_advert()).await.unwrap();
 }
 
 /// A running engine for a fresh identity with `url` as its only relay,
 /// built by `NostrRendezvous::start`.
 async fn started(url: &str) -> Arc<NostrRendezvous> {
+    started_on(&[url]).await
+}
+
+/// A running engine for a fresh identity, with every one of `urls` as an
+/// advert and a DM relay.
+async fn started_on(urls: &[&str]) -> Arc<NostrRendezvous> {
+    let relays: Vec<String> = urls.iter().map(|url| url.to_string()).collect();
     let config = crate::config::NostrRendezvousConfig {
         enabled: true,
-        advert_relays: vec![url.to_string()],
-        dm_relays: vec![url.to_string()],
+        advert_relays: relays.clone(),
+        dm_relays: relays,
         stun_servers: Vec::new(),
         ..Default::default()
     };
@@ -639,4 +651,127 @@ async fn shutdown_closes_the_relay_connections() {
         "a relay connection outlived shutdown: {:?}",
         relays.iter().map(|r| r.status()).collect::<Vec<_>>()
     );
+}
+
+/// The kind of an inbox relay list.
+const INBOX_LIST_KIND: u16 = 10_050;
+
+/// An engine on `closing` and an honest relay; `closing` ends both of its
+/// subscriptions, giving `reason`, and leaves the connection up. Checks that
+/// the engine asks `closing` for both again on that connection, under the
+/// same ids, and then hears an advert there; and that it asks the honest
+/// relay for nothing and publishes its inbox relay list to neither again.
+async fn reopens_after_a_close_giving(reason: &str) {
+    let closing = ScriptedRelay::plain().await;
+    let honest = ScriptedRelay::plain().await;
+    let engine = started_on(&[&closing.url, &honest.url]).await;
+    let up = crate::testutil::wait_until(
+        || {
+            [&closing, &honest]
+                .iter()
+                .all(|r| r.requests().len() == 2 && r.published(INBOX_LIST_KIND) == 1)
+        },
+        SOON,
+    )
+    .await;
+    assert!(
+        up,
+        "setup: both relays took both subscriptions and the list"
+    );
+
+    let first = closing.requests();
+    for (_, id) in &first {
+        closing.push(scripted_relay::closed(id, reason));
+    }
+    assert!(
+        closing.requested(4, SOON).await,
+        "closed with {reason:?}, the subscriptions were not asked for again"
+    );
+    let mut again = closing.requests().split_off(2);
+    let mut expected = first.clone();
+    again.sort();
+    expected.sort();
+    assert_eq!(again, expected, "the same ids, on the same connection");
+
+    // The advert subscription is the second one opened.
+    closing.push(scripted_relay::delivered(&first[1].1, &b_advert()));
+    assert!(b_cached(&engine).await, "the reopened subscription is deaf");
+    assert_eq!(
+        honest.requests().len(),
+        2,
+        "the other relay was asked again"
+    );
+    for relay in [&closing, &honest] {
+        assert_eq!(relay.published(INBOX_LIST_KIND), 1, "the list was resent");
+    }
+    engine.shutdown().await.unwrap();
+}
+
+/// The relay client forgets a subscription closed for most reasons, so not
+/// even a new connection would ask for it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscription_closed_with_an_error_is_opened_again_on_the_open_connection() {
+    reopens_after_a_close_giving("error: shutting down idle subscription").await;
+}
+
+/// A close that gives no reason is forgotten the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscription_closed_without_a_reason_is_opened_again_on_the_open_connection() {
+    reopens_after_a_close_giving("").await;
+}
+
+/// The relay client keeps a subscription closed for this reason, refuses
+/// another under its id, and asks for it again only on a new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscription_closed_as_rate_limited_is_opened_again_on_the_open_connection() {
+    reopens_after_a_close_giving("rate-limited: slow down").await;
+}
+
+/// The relay client keeps this one too, to ask again once it has
+/// authenticated, but this relay sends no challenge to answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscription_closed_as_auth_required_is_opened_again_on_the_open_connection() {
+    reopens_after_a_close_giving("auth-required: we only serve members").await;
+}
+
+/// A relay that asks for authentication closes each subscription first, and
+/// the relay client asks again once it has authenticated. That is not a
+/// fault: nothing is logged, and the pump does not ask a third time.
+#[tokio::test]
+async fn a_relay_that_requires_authentication_is_not_reported_as_closing_a_subscription() {
+    let (capture, _guard) = crate::testutil::capture_logs_scoped();
+    let relay = ScriptedRelay::start({
+        let refused = std::sync::atomic::AtomicUsize::new(0);
+        move |message| {
+            let count = &refused;
+            if message[0] == "REQ" && count.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let id = message[1].as_str().unwrap();
+                let mut frames = vec![scripted_relay::closed(id, "auth-required: sign in")];
+                if count.load(std::sync::atomic::Ordering::SeqCst) == 2 {
+                    frames.push(r#"["AUTH","challenge"]"#.to_string());
+                }
+                return frames;
+            }
+            if message[0] == "AUTH" {
+                let ok = serde_json::json!(["OK", message[1]["id"], true, ""]);
+                return vec![ok.to_string()];
+            }
+            scripted_relay::accept(message)
+        }
+    })
+    .await;
+    let engine = started(&relay.url).await;
+    assert!(
+        relay.requested(4, SOON).await,
+        "setup: the client asked again once authenticated"
+    );
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        relay.requests().len(),
+        4,
+        "asked again after the client had"
+    );
+    assert!(capture.line("closed a subscription").is_none());
+    engine.shutdown().await.unwrap();
 }

@@ -36,7 +36,8 @@ automatically.
 - `veth-host-test.sh` and `veth-host-test/`: tests of the veth host
   commands against a stand-in docker, below.
 - `sim-assert-test.py`, `sim-links-test.py`, `sim-allowance-test.py`:
-  hermetic tests of the path-line assertions, of how a link down cuts
+  hermetic tests of the path-line assertions and of the error ceiling a
+  scenario loads with, of how a link down cuts
   both directions at once, and of the switch ceiling's allowance for the
   probe timeout. Both CI runners run the three as one guard
   (`sim-assertions` in local CI).

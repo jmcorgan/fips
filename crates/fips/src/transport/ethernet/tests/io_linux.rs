@@ -1,4 +1,4 @@
-//! The packet socket's kernel drop count.
+//! The packet socket's kernel drop count, and its interface reads.
 
 use super::*;
 
@@ -31,4 +31,35 @@ fn frames_a_full_receive_buffer_turns_away_are_counted_and_the_count_resets_when
         "200 frames into a buffer of a few: only {drops} counted as dropped"
     );
     assert_eq!(socket.take_drops().unwrap(), 0, "the read must reset it");
+}
+
+/// An index no interface has, as a deleted interface's becomes.
+const GONE: i32 = i32::MAX;
+
+#[test]
+fn the_mac_address_read_reports_an_interface_whose_index_is_gone_as_absent() {
+    let any = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let err = get_mac_addr(any.as_raw_fd(), "br9", GONE).unwrap_err();
+    assert!(
+        matches!(&err, TransportError::InterfaceUnavailable { interface } if interface == "br9"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn the_mtu_read_reports_an_interface_whose_index_is_gone_as_absent() {
+    let any = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let err = get_if_mtu(any.as_raw_fd(), "br9", GONE).unwrap_err();
+    assert!(
+        matches!(&err, TransportError::InterfaceUnavailable { interface } if interface == "br9"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn the_mac_address_and_mtu_reads_of_a_present_interface_succeed() {
+    let any = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let lo = get_if_index(any.as_raw_fd(), "lo").unwrap();
+    assert_eq!(get_mac_addr(any.as_raw_fd(), "lo", lo).unwrap(), [0; 6]);
+    assert!(get_if_mtu(any.as_raw_fd(), "lo", lo).is_ok());
 }

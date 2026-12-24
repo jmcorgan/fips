@@ -100,6 +100,9 @@ named for off. The other files run off, which is what they test.
   initiator's msg3 resends end and the repair rekey it then starts
   completes, an accepted ceiling the test asserts (32 s at the defaults,
   counted on a frozen clock); a sooner recovery passes too.
+  Also a peer that was away for eight unanswered rekey attempts and
+  restarts just after the last one's last resend: data reaches it again
+  within the wait a session's backoff cap allows (39 s).
 - `readings.rs`: what a move or a restart does with multipath on to state
   outside the peer's record. A connect still out when a move releases its
   path is closed as it opens, unless another live link uses the pair, and a

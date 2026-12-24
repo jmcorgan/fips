@@ -15,8 +15,9 @@ unpacks it and runs `install.sh`.
   It copies each file by name, so a file added here is not shipped until
   it is added to the copy list. The archive is reproducible: timestamps
   from `SOURCE_DATE_EPOCH` (the last commit's time when unset), sorted
-  names, and numeric root ownership under GNU tar.
-  `testing/repro-tarball-gate.sh` builds it twice and compares the bytes.
+  names, and, under GNU tar, numeric root ownership and modes that do not
+  depend on the builder's umask. `testing/repro-tarball-gate.sh` builds it
+  under two umasks and compares the bytes.
 - `install.sh`: run as root from the unpacked directory. Creates the
   `fips` group; installs the binaries to `/usr/local/bin`; installs
   `fips.yaml` (0600), `hosts` and `fips.nft` to `/etc/fips/`, keeping any

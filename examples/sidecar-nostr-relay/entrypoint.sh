@@ -69,8 +69,13 @@ fi
 # Goal: only FIPS transport traffic (UDP 2121, outbound TCP 443 to any
 # host, and the local TCP listener) may use eth0.
 # All other eth0 traffic is dropped. fips0 and loopback are unrestricted.
-# This ensures the app container (sharing this network namespace) can only
-# communicate over the FIPS mesh.
+#
+# The app container shares this network namespace, so it is reached only over
+# the FIPS mesh. The rules match ports, not processes: what the daemon may
+# dial from eth0, the app may too, TCP 443 on any host included.
+#
+# The rules that match a source port admit replies only. Without the state
+# match, any host that sends from that port would reach every listener here.
 
 # IPv4: allow only FIPS transport on eth0
 iptables -A OUTPUT -o lo -j ACCEPT
@@ -78,9 +83,9 @@ iptables -A INPUT  -i lo -j ACCEPT
 iptables -A OUTPUT -o eth0 -p udp --dport 2121 -j ACCEPT
 iptables -A OUTPUT -o eth0 -p udp --sport 2121 -j ACCEPT
 iptables -A INPUT  -i eth0 -p udp --dport 2121 -j ACCEPT
-iptables -A INPUT  -i eth0 -p udp --sport 2121 -j ACCEPT
+iptables -A INPUT  -i eth0 -p udp --sport 2121 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -o eth0 -p tcp --dport 443 -j ACCEPT
-iptables -A INPUT  -i eth0 -p tcp --sport 443 -j ACCEPT
+iptables -A INPUT  -i eth0 -p tcp --sport 443 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A INPUT  -i eth0 -p tcp --dport "${FIPS_TCP_BIND##*:}" -j ACCEPT
 iptables -A OUTPUT -o eth0 -p tcp --sport "${FIPS_TCP_BIND##*:}" -j ACCEPT
 iptables -A OUTPUT -o eth0 -j DROP

@@ -36,7 +36,7 @@ fn refetched(h: &mut Harness, hex: &str, events: Vec<Event>) -> (Vec<Action>, Re
     (
         h.input(Input::FetchDone {
             req,
-            outcome: Ok(events),
+            outcome: Ok(fetched(events)),
         }),
         reply,
     )
@@ -127,7 +127,7 @@ fn endpoints_on_a_cache_miss_come_from_the_newest_fetched_advert_by_the_peer() {
     ];
     let actions = h.input(Input::FetchDone {
         req: fetch[0].0,
-        outcome: Ok(events),
+        outcome: Ok(fetched(events)),
     });
     assert_eq!(
         logs(&actions),
@@ -156,7 +156,7 @@ fn a_fetch_that_finds_no_advert_by_the_peer_answers_missing_advert() {
     let foreign = advert_by(NODE_C_SECRET, h.unix_secs(), &body("8.8.8.3:443"));
     let actions = h.input(Input::FetchDone {
         req,
-        outcome: Ok(vec![foreign]),
+        outcome: Ok(fetched(vec![foreign])),
     });
     assert!(matches!(
         reply_to(actions, reply),
@@ -202,7 +202,7 @@ fn a_forged_newer_advert_does_not_displace_the_genuine_one_in_a_fetch() {
     );
     let actions = h.input(Input::FetchDone {
         req,
-        outcome: Ok(vec![genuine, forged]),
+        outcome: Ok(fetched(vec![genuine, forged])),
     });
     let lines = logs(&actions);
     assert!(matches!(
@@ -286,6 +286,27 @@ fn a_refetch_with_only_foreign_answers_is_skipped() {
     let foreign = advert_by(NODE_C_SECRET, h.unix_secs() + 10, &body("8.8.8.3:443"));
     let (actions, reply, reset) = refetched_after_failures(&mut h, NODE_B_SECRET, vec![foreign]);
     assert!(reset.is_empty());
+    assert_eq!(
+        refetch_outcome(actions, reply).1,
+        NostrRefetchOutcome::Skipped
+    );
+    assert!(inspect(&mut h, &npub(NODE_B_SECRET)).created_at.is_some());
+}
+
+/// The fetch leaves out what its filter does not match, and says so.
+#[test]
+fn a_refetch_whose_answers_all_failed_its_filter_is_skipped() {
+    let mut h = Harness::new(params(10));
+    let event = advert_by(NODE_B_SECRET, h.unix_secs(), &body("8.8.8.8:443"));
+    insert(&mut h, &event);
+    let (req, reply) = refetch(&mut h, NODE_B_SECRET);
+    let actions = h.input(Input::FetchDone {
+        req,
+        outcome: Ok(Fetched {
+            events: Vec::new(),
+            unmatched: true,
+        }),
+    });
     assert_eq!(
         refetch_outcome(actions, reply).1,
         NostrRefetchOutcome::Skipped
@@ -394,7 +415,7 @@ fn a_result_for_an_operation_the_machine_no_longer_expects_is_ignored() {
         },
         Input::FetchDone {
             req: stray,
-            outcome: Ok(Vec::new()),
+            outcome: Ok(Fetched::default()),
         },
         Input::SocketBound {
             socket: SocketId(9_999),

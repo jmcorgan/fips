@@ -134,7 +134,8 @@ masquerade when any forward is present.
 ### Control Socket
 
 `fips-gateway` exposes a Unix-domain control socket at
-`/run/fips/gateway.sock` (`root:fips`, mode `0770`) with two
+`/run/fips/gateway.sock` (`root:fips`, mode `0770`; mode `0700`, for
+root alone, where there is no `fips` group) with two
 commands: `show_gateway` and `show_mappings`. The protocol is the
 same line-delimited JSON used by the daemon's control socket. The
 shapes are documented in the

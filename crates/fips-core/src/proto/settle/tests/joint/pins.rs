@@ -74,8 +74,11 @@ fn on(number: u8) -> super::super::starts::Start {
         .expect("the start")
 }
 
+/// A proven path whose connection fails while the link lives on another is
+/// connected again, so no node counts it with no connection;
+/// `DroppedStaysLinked`, a switch of the mutation lane, puts back the path
+/// machine that never asked for another.
 #[test]
-#[ignore = "known defect: the bundle asks for a connection only for a path it admitted from a candidate or whose connect failed, never after a failed send, so a proven path whose connection fails is not connected again and stays acknowledged and counted, with no connection, until its Dead grace ends"]
 fn a_proven_path_whose_connection_failed_is_not_counted_in_use_without_a_connection() {
     // The crossing over two transports, multipath on at both ends. Node 1
     // holds node 0 on UDP, turns capable, and asks for a connection to node

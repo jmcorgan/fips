@@ -43,7 +43,8 @@ string fails the start.
   - Sending, background connects and their polling work as on the Nym
     transport, through `../socks5/`.
   - `tor_accept_loop` accepts onion-service connections under
-    `max_inbound_connections` (default 64) and hands each receive loop the
+    `max_inbound_connections` (default 64), through
+    `crate::utils::accept::next`, and hands each receive loop the
     first-frame and idle deadlines; `tor_receive_loop` wraps the shared
     receive loop, applies those deadlines to inbound connections only, and
     keeps the inbound and outbound pool counts through the pool entry's
@@ -58,8 +59,9 @@ string fails the start.
     connection to an address, without promoting a finished background
     connect; the conformance rules and the settlement audit read the pool
     through it.
-  - It declares `connection_tests` and `monitoring_tests` from `tests/`
-    and still carries an inline `mod tests` block.
+  - It declares `connection_tests`, `monitoring_tests` and `accept_tests`
+    (Unix only) from `tests/` and still carries an inline `mod tests`
+    block.
 - `control.rs`: `TorControlClient`, a minimal async client for the Tor
   control protocol over TCP or, on Unix, a Unix socket: `AUTHENTICATE`
   (with `AUTHCHALLENGE` for cookies) and the `GETINFO` queries behind
@@ -73,8 +75,9 @@ string fails the start.
 - `mock_control.rs` (test only): a control port that speaks enough of the
   protocol, `AUTHCHALLENGE` included, for the tests to authenticate and
   query against.
-- `tests/`: the control-client tests, the `has_connection` test and the
-  monitoring-task test. Its README describes what each checks.
+- `tests/`: the control-client tests, the `has_connection` test, the
+  monitoring-task test and the accept loop's descriptor-shortage test.
+  Its README describes what each checks.
 
 ## Rules for this level
 

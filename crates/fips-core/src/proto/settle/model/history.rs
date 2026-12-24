@@ -162,8 +162,9 @@ pub enum Event {
         /// The connection's address.
         at: Addr,
     },
-    /// The peer is lost: its link is declared dead or it sent a
-    /// `Disconnect`.
+    /// The peer is lost: its link is declared dead. No history has the peer
+    /// send a `Disconnect`, which ends the peering in the same way but leaves
+    /// a msg1 put off a copy.
     Lost,
     /// An end-to-end session frame of the peer reached this node: one that
     /// authenticated under a session to the peer (`readable`), or one that

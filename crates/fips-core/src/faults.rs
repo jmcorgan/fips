@@ -234,6 +234,18 @@ faults! {
     /// A msg1 put off and then answered stays on the list, so a copy of it is
     /// answered again.
     RivalEntryKept,
+    /// A msg1 still put off beside a rival answer when the link is declared
+    /// dead stays in the record, so its resends are copies on the next link
+    /// and its dial is lost.
+    DeadKeepsPutOff,
+    /// A msg1 still put off when the link is declared dead leaves the record,
+    /// so the next link takes it for one not seen before, without its wait,
+    /// and answers it even after the peer showed which answer it read.
+    DeadForgetsPutOff,
+    /// A msg1 a dead link left waiting is still judged again once the next
+    /// peering is heard, so it is answered after the peer showed which answer
+    /// it read.
+    DeadPutOffOutlivesHeard,
     /// A peer restart the link rekey machine reports is not acted on at
     /// the node, so what is held about the peer's previous run stays.
     RestartNotRouted,
@@ -293,6 +305,15 @@ faults! {
     /// holds is stepped into the bundle and left open, though no link
     /// uses it.
     ConnectLeftOpen,
+    /// A path whose connection the host finds gone is not marked as needing
+    /// one, so no other is ever opened for it.
+    DroppedStaysLinked,
+    /// A path's connection that opens and drops repeatedly is opened again
+    /// at once each time.
+    ReopenUnbounded,
+    /// A path whose connection is gone is dialled again at whatever address
+    /// it has, the source port of a connection the peer opened included.
+    SourcePortDialled,
     /// A connection that opens for a pair is closed when no other link
     /// uses it, even when the link's own bundle still holds the pair.
     ConnectClosesHeld,

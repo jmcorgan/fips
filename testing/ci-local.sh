@@ -735,7 +735,7 @@ print_plan() {
     [[ -n "$PART" ]] && { print_part_plan; return 0; }
     echo "# ci-local.sh --tier $TIER: the results a green run records, in order"
     for g in "${GUARDS[@]}"; do echo "${g#* }"; done
-    echo nft-syntax
+    printf '%s\n' nft-syntax lock-file
     deb_early && echo deb-build
     printf '%s\n' clippy clippy-default-features nostr-ban \
         core-fence-lib core-fence core-fence-slow core-doc member-check release-lint
@@ -1393,6 +1393,20 @@ build_steps() {
         return 1
     fi
 
+    # Before the lints, the first cargo commands that may rewrite Cargo.lock:
+    # an unlocked cargo brings a stale one up to date in the checkout, and
+    # every --locked build after it then passes on a lock the commit does not
+    # hold. cargo tree resolves the whole workspace and compiles nothing.
+    # Mirrored in .github/workflows/ci.yml; check-ci-parity.sh holds the two
+    # to each other.
+    info "cargo tree --workspace --locked (Cargo.lock matches the manifests)"
+    if cargo tree --workspace --locked >/dev/null; then
+        record "lock-file" 0
+    else
+        record "lock-file" 1
+        return 1
+    fi
+
     # The release build: the .deb, built once here in the pinned container,
     # written to deploy/ and shared by every later stage that needs it
     # (dns-resolver, deb-install, rpm-install, the mutation lane's fence),
@@ -1949,8 +1963,8 @@ run_root_tests() {
         root_container "$bin" bash /opt/fips/root-tests.sh "$bin" 2>&1 || rc=$?
         record "root-tests" "$rc"
         rc=0
-        info "testing/root-tests/privileged.sh $bin --netns in $ROOT_IMAGE"
-        root_container "$bin" sh /opt/fips/root-tests/privileged.sh "$bin" --netns 2>&1 || rc=$?
+        info "testing/root-tests/privileged.sh $bin in $ROOT_IMAGE"
+        root_container "$bin" sh /opt/fips/root-tests/privileged.sh "$bin" 2>&1 || rc=$?
         record "privileged-bind" "$rc"
         rc=0
         info "testing/root-tests/addrless-iface.sh $bin in $ROOT_IMAGE"

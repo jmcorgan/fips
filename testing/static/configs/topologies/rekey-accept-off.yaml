@@ -1,7 +1,7 @@
 # Rekey Integration Test Topology — accept_connections: false variant.
 #
 # Same sparse mesh as rekey.yaml. Configs are post-processed to use
-# aggressive rekey timers (35s, same as the parent) AND to set
+# aggressive rekey timers (45s, same as the parent) AND to set
 # `transports.udp.accept_connections: false` on node b — the single-peer
 # node, auto-connected to c. That auto_connect-initiator-with-accept-
 # off shape is what produced the pre-fix master deadlock: msg1 from c

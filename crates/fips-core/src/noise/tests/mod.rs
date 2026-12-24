@@ -686,6 +686,30 @@ fn accept_marks_the_oldest_counter_inside_the_window() {
     assert!(!window.check(oldest), "accept marks it as seen");
 }
 
+/// The distance between two counters is 64-bit and an index into the window
+/// is `usize`, so a distance of 2^32 or more must be refused before it is
+/// narrowed. Only a target whose `usize` is 32 bits can fail this.
+#[test]
+fn a_counter_2_to_the_32_or_more_behind_the_highest_is_outside_the_window() {
+    let far = 1u64 << 32;
+    let mut window = ReplayWindow::new();
+    window.accept(99);
+    window.accept(far + 100);
+    for old in [98, 99, 100] {
+        assert!(!window.check(old), "counter {old} is far too old");
+    }
+
+    window.accept(98);
+    assert!(
+        window.check(far + 98),
+        "an ignored old counter marks nothing inside the window"
+    );
+    assert!(
+        window.check(far + 99),
+        "a jump of 2^32 or more clears the window rather than shifting it"
+    );
+}
+
 #[test]
 fn test_session_replay_protection() {
     let keypair1 = generate_keypair();

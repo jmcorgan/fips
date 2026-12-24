@@ -84,13 +84,14 @@ The sidecar pattern limits the app container's network access:
 - **IPv4 limited to the FIPS ports**: iptables blocks all eth0 traffic
   except the FIPS UDP transport (port 2121), the local FIPS TCP listener
   (port 8443), and outbound TCP to peers' published endpoints (port 443).
-  The rules match ports, not processes, so the app container can also open
-  TCP connections to port 443 on any host; apart from that and the FIPS
-  ports it cannot reach the Docker bridge, the host network, or other IPv4
-  addresses. The rule that admits replies from port 443 does not track
-  connections, so an IPv4 host that connects from TCP source port 443
-  reaches any listener in the namespace over eth0, the relay on port 80
-  included.
+  Inbound, only the FIPS ports accept new traffic; replies to outbound
+  connections are admitted by connection state, so no IPv4 host reaches the
+  relay on port 80 over eth0, whatever source port it uses.
+- **The app keeps outbound TCP 443**: the rules match ports, not processes,
+  so the app container can also open TCP connections to port 443 on any
+  host, and send UDP to port 2121. Apart from those ports it cannot open a
+  connection to the Docker bridge, the host network, or other IPv4
+  addresses.
 - **No IPv6 on eth0**: ip6tables blocks all IPv6 traffic on eth0. The app
   container cannot use link-local or any Docker-assigned IPv6 addresses.
 - **FIPS mesh for everything else**: Apart from the eth0 ports above, the
@@ -139,8 +140,9 @@ before launching the FIPS daemon:
 **IPv4 rules** (iptables):
 
 - ACCEPT on `lo` (both directions)
-- ACCEPT UDP sport/dport 2121 on `eth0` (FIPS UDP transport)
-- ACCEPT TCP dport 443 / sport 443 on `eth0` (outbound to peers' TCP endpoints)
+- ACCEPT UDP to and from the local port 2121 on `eth0` (FIPS UDP transport)
+- ACCEPT outbound UDP to port 2121 and outbound TCP to port 443 on `eth0`
+  (peers' endpoints), and the replies to them by connection state
 - ACCEPT TCP dport/sport 8443 on `eth0` (local FIPS TCP listener, `FIPS_TCP_BIND`)
 - DROP everything else on `eth0`
 

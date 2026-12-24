@@ -1,8 +1,9 @@
 //! Path candidate intake (`handlers/path_intake.rs`): which reports of a
 //! linked peer's pairs become `Candidate` and `Unlisted` inputs, which UDP
-//! instance an mDNS advert is a candidate on, and a linked peer's advert
-//! reaching its link. The last test opens a UDP socket, so this module is
-//! in the `node-synthetic` group.
+//! instance an mDNS advert is a candidate on, a linked peer's advert
+//! reaching its link, and which of these resolve an address without logging.
+//! One test opens a UDP socket, so this module is in the `node-synthetic`
+//! group.
 
 use crate::node::handlers::path_intake::{
     BEACON_SILENCE, Feed, LISTED_MAX, Listings, UdpLane, mdns_lane,
@@ -188,13 +189,19 @@ fn a_whole_list_gives_candidates_for_new_pairs_and_unlisted_for_dropped_ones() {
 }
 
 /// A UDP lane numbered `id`, bound to interface `ifindex` if any, local at
-/// `local`.
+/// `local`, and dual-stack if that is the IPv6 wildcard.
 fn lane(id: u32, ifindex: Option<u32>, local: &str) -> UdpLane {
     UdpLane {
         id: TransportId::new(id),
         ifindex,
         local: local.parse().unwrap(),
+        only_v6: false,
     }
+}
+
+/// The lane numbered `id`, reaching the peer at `addr`.
+fn on(id: u32, addr: std::net::SocketAddr) -> Option<(TransportId, std::net::SocketAddr)> {
+    Some((TransportId::new(id), addr))
 }
 
 /// An mDNS advert is a candidate on the UDP instance bound to the interface
@@ -209,10 +216,10 @@ fn an_mdns_advert_is_attributed_to_the_instance_bound_to_its_interface() {
         lane(4, Some(3), "0.0.0.0:2123"),
     ];
     let v4: std::net::SocketAddr = "192.0.2.7:2121".parse().unwrap();
-    assert_eq!(mdns_lane(&lanes, v4, &[3]), Some(TransportId::new(2)));
-    assert_eq!(mdns_lane(&lanes, v4, &[9, 2]), Some(TransportId::new(1)));
+    assert_eq!(mdns_lane(&lanes, v4, &[3]), on(2, v4));
+    assert_eq!(mdns_lane(&lanes, v4, &[9, 2]), on(1, v4));
     let v6: std::net::SocketAddr = "[fe80::7%3]:2121".parse().unwrap();
-    assert_eq!(mdns_lane(&lanes, v6, &[3]), Some(TransportId::new(3)));
+    assert_eq!(mdns_lane(&lanes, v6, &[3]), on(3, v6));
 }
 
 /// An advert on no interface a lane is bound to falls back to the lowest
@@ -226,12 +233,33 @@ fn an_advert_on_no_bound_interface_falls_back_to_the_lowest_compatible_instance(
         lane(1, Some(4), "[::]:2121"),
     ];
     let v4: std::net::SocketAddr = "192.0.2.7:2121".parse().unwrap();
-    assert_eq!(mdns_lane(&lanes, v4, &[9]), Some(TransportId::new(3)));
-    assert_eq!(mdns_lane(&lanes, v4, &[]), Some(TransportId::new(3)));
+    assert_eq!(mdns_lane(&lanes, v4, &[9]), on(3, v4));
+    assert_eq!(mdns_lane(&lanes, v4, &[]), on(3, v4));
     assert_eq!(
         mdns_lane(&lanes[..2], "[fe80::7%4]:2121".parse().unwrap(), &[4]),
         None
     );
+}
+
+/// A dual-stack IPv6 instance takes an IPv4 advert, at the IPv4-mapped
+/// address, when it is the one bound to the advert's interface or when no
+/// IPv4 instance is up. An IPv6-only one never does.
+#[test]
+fn an_ipv4_advert_is_attributed_to_a_dual_stack_instance_on_its_interface_at_the_mapped_address() {
+    let v4: std::net::SocketAddr = "192.0.2.7:2121".parse().unwrap();
+    let mapped: std::net::SocketAddr = "[::ffff:192.0.2.7]:2121".parse().unwrap();
+    let four = lane(1, Some(2), "0.0.0.0:2121");
+    let dual = lane(2, Some(3), "[::]:2121");
+    assert_eq!(mdns_lane(&[four, dual], v4, &[3]), on(2, mapped));
+    assert_eq!(mdns_lane(&[four, dual], v4, &[9]), on(1, v4));
+    assert_eq!(mdns_lane(&[dual], v4, &[9]), on(2, mapped));
+
+    let only = UdpLane {
+        only_v6: true,
+        ..dual
+    };
+    assert_eq!(mdns_lane(&[four, only], v4, &[3]), on(1, v4));
+    assert_eq!(mdns_lane(&[only], v4, &[3]), None);
 }
 
 /// With multipath enabled, an mDNS advert of a peer the node holds a link
@@ -654,4 +682,127 @@ async fn a_configured_candidate_refused_while_the_acl_denied_the_peer_is_admitte
     );
     assert_eq!(refused_lines(&logs), 1, "no refusal since");
     cleanup_nodes(&mut nodes).await;
+}
+
+/// The debug lines in `logs` saying no running transport carries an address.
+fn uncarried_lines(logs: &crate::testutil::LogCapture) -> Vec<String> {
+    logs.lines_with("No operational transport for address type")
+}
+
+/// A linked peer's advert lists a Tor address and this node runs no Tor
+/// transport: the address is read again on every discovery tick, and none of
+/// those reads writes a line.
+#[tokio::test]
+async fn a_linked_peers_advert_of_an_address_no_transport_carries_is_read_every_tick_without_a_line()
+ {
+    use super::paths::enabled;
+    use super::rekey_parity::linked_pair;
+    use super::spanning_tree::cleanup_nodes;
+    use crate::config::PeerConfig;
+    use crate::node::Node;
+    use crate::nostr::{NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind};
+    use std::time::Duration;
+
+    let mut config = enabled();
+    config.node.rendezvous.nostr.enabled = true;
+    let mut nodes = linked_pair(config, enabled()).await;
+    let npub = nodes[1].node.npub();
+    let engine = std::sync::Arc::new(NostrRendezvous::new_for_test());
+    let endpoint = OverlayEndpointAdvert {
+        transport: OverlayTransportKind::Tor,
+        addr: "abcdefghijklmnop.onion:443".to_string(),
+    };
+    let advert =
+        NostrRendezvous::cached_advert_for_test(npub.clone(), endpoint, Node::now_ms() / 1000);
+    engine.insert_advert_for_test(npub.clone(), advert).await;
+    let node = &mut nodes[0].node;
+    node.supervisor.nostr_rendezvous.set_engine(engine);
+    let peer = PeerConfig {
+        npub,
+        via_nostr: true,
+        ..PeerConfig::default()
+    };
+    node.update_peers(vec![peer.clone()])
+        .await
+        .expect("precondition: B is configured");
+    let listed = node
+        .supervisor
+        .nostr_rendezvous
+        .cached_addresses(
+            &peer,
+            &[],
+            &node.config().node.rendezvous.nostr,
+            Node::now_ms(),
+        )
+        .await;
+    assert!(
+        listed.len() == 1 && node.pair_of(&listed[0]).is_err(),
+        "precondition: the advert gives one address and no transport carries it: {listed:?}"
+    );
+
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    for _ in 0..5 {
+        crate::time::advance(Duration::from_secs(1));
+        node.poll_transport_discovery().await;
+    }
+    drop(guard);
+    cleanup_nodes(&mut nodes).await;
+    assert_eq!(uncarried_lines(&logs), Vec::<String>::new());
+}
+
+/// A dial of an address no running transport carries still says so, once.
+#[tokio::test]
+async fn a_dial_of_an_address_no_transport_carries_logs_the_address_once() {
+    use super::paths::enabled;
+    use super::spanning_tree::{cleanup_nodes, make_test_node_with_config};
+    use crate::config::PeerConfig;
+
+    let mut nodes = vec![make_test_node_with_config(enabled(), 1280).await];
+    let stranger = crate::Identity::generate().npub();
+    let peer = PeerConfig::new(stranger, "tor", "abcdefghijklmnop.onion:443");
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    nodes[0]
+        .node
+        .update_peers(vec![peer])
+        .await
+        .expect("the peer list is taken");
+    drop(guard);
+    cleanup_nodes(&mut nodes).await;
+    let lines = uncarried_lines(&logs);
+    assert!(
+        lines.len() == 1
+            && lines[0].contains(" transport=tor")
+            && lines[0].contains(" addr=abcdefghijklmnop.onion:443"),
+        "{lines:?}"
+    );
+}
+
+/// An operator's `connect` of an address no running transport carries, to a
+/// peer whose link is live, is answered "peer live, not dialled": the line
+/// is the only word on the address.
+#[tokio::test]
+async fn a_connect_of_an_address_no_transport_carries_to_a_live_peer_logs_the_address_once() {
+    use super::paths::enabled;
+    use super::rekey_parity::linked_pair;
+    use super::spanning_tree::cleanup_nodes;
+
+    let mut nodes = linked_pair(enabled(), enabled()).await;
+    let npub = nodes[1].node.npub();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    let reply = nodes[0]
+        .node
+        .api_connect(&npub, "abcdefghijklmnop.onion:443", "tor")
+        .await
+        .expect("the request is taken");
+    drop(guard);
+    cleanup_nodes(&mut nodes).await;
+    assert_eq!(
+        reply["refreshed"], false,
+        "precondition: not dialled: {reply}"
+    );
+    let lines = uncarried_lines(&logs);
+    assert!(
+        lines.len() == 1 && lines[0].contains(" addr=abcdefghijklmnop.onion:443"),
+        "{lines:?}"
+    );
 }

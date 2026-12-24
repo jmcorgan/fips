@@ -97,6 +97,10 @@ A few lines carry a target other than their module's:
 - `Peer promoted to active` logs as `fips::node::handlers::handshake`.
 - `profile capture stopped: write error on the sink` logs as
   `fips::instr`.
+- A line ending in `accept failed` logs as `fips::utils::accept`, for
+  the TCP, Tor and Bluetooth transports and for the control, adapter
+  status, gateway control and native API sockets. The macOS line
+  `BLE: agent accept failed` keeps its module's target.
 
 The IPv6 adapter (the TUN device, its DNS responder and the ICMPv6
 replies it makes) and the hosts file log under these targets:
@@ -111,7 +115,7 @@ replies it makes) and the hosts file log under these targets:
 | `fips::ipv6tun::queue` | `Host not reading; dropping packets toward it`, with the count dropped, at the first drop and at each doubling of the count. |
 | `fips::ipv6tun::lifecycle` | TUN and DNS responder start and stop: the `TUN device active:` block with the device's name, address and MTU, the effective MTU, the largest TCP MSS (debug), `Failed to initialize TUN, continuing without it`, `Shutting down TUN interface`, `Failed to shutdown TUN interface`, the DNS responder's bind address or the reason it did not start, `Mesh interface index unresolved; DNS mesh filter falls back to` the destination address (Unix) or the mesh source address (Windows) when the responder starts but cannot find the TUN's interface index, and `DNS responder stopped`. On Windows, `Failed to shut down the Wintun session`. Also `Supervised child panicked; reporting its exit` for an IPv6 adapter task or thread that panicked, and `IPv6 adapter link task ended abnormally` (debug). |
 | `fips::ipv6tun::dns` | The DNS responder's queries (debug and trace): a datagram dropped and why, a query refused with its rcode, a `.fips` name resolved, a reply to a mesh source withheld, and receive and send errors. |
-| `fips::ipv6tun::status` | The IPv6 adapter status socket: where it listens, a control socket path that gives no status socket path, a failure to bind or accept, a refused connection from outside localhost, and a connection's errors (debug). |
+| `fips::ipv6tun::status` | The IPv6 adapter status socket: where it listens, a control socket path that gives no status socket path, a failure to bind, a refused connection from outside localhost, and a connection's errors (debug). |
 | `fips::ipv6tun::config` | A `dns.ttl` above 2147483647 and the value used instead. |
 | `fips::ipv6tun::outbound` | A packet from the host whose source is not this node's address, refused (debug). |
 | `fips::hosts` | The hosts file: loaded or reloaded with its entry count, the number of names taken from peer aliases in the configuration (debug), absent (debug), unreadable (the names last read are kept), read again after a failure, a line that is not `hostname npub`, an invalid entry, and an invalid peer alias. |

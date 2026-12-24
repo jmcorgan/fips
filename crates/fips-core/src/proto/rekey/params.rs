@@ -84,6 +84,9 @@ pub struct Config {
     pub retention: Duration,
     /// How long a responder pending waits for the frame that adopts it.
     pub hold: Duration,
+    /// The longest the abandon backoff grows to, before its random term;
+    /// `None` caps it at the pending hold.
+    pub backoff: Option<Duration>,
     /// How long a reverted epoch waits for evidence.
     pub revert: Duration,
     /// How long after answering (IK) or completing (XK) a peer's rekey no
@@ -142,6 +145,7 @@ impl Config {
             drain: Duration::from_secs(10),
             retention: Duration::from_secs(120),
             hold: Duration::from_secs(120),
+            backoff: None,
             revert: Duration::from_secs(10),
             dampening: Duration::from_secs(30),
             ttl: Duration::from_secs(40),
@@ -161,9 +165,15 @@ impl Config {
         }
     }
 
-    /// The defaults for an end-to-end session (FSP).
+    /// The defaults for an end-to-end session (FSP). A restarted peer sends
+    /// nothing back for the session it lost, so traffic to it is dropped
+    /// until an attempt reaches it. The 8 s backoff cap keeps the longest
+    /// wait it can meet, from an attempt's last resend, 15 s before that
+    /// attempt ends, to the next attempt, at 38 s with the jitter once the
+    /// doubling silence interval no longer holds the next attempt back.
     pub const fn fsp() -> Self {
         Self {
+            backoff: Some(Duration::from_secs(8)),
             floor_link: Duration::ZERO,
             floor_session: Duration::ZERO,
             floor_cutover: Duration::from_secs(10),
@@ -354,7 +364,8 @@ impl Params {
             (cfg.ttl, "the candidate lifetime"),
             (cfg.silence, "the silence interval"),
         ];
-        for (value, name) in positive {
+        let backoff = cfg.backoff.map(|b| (b, "the backoff cap"));
+        for (value, name) in positive.into_iter().chain(backoff) {
             if value.is_zero() {
                 return Err(ParamsError::Zero(name));
             }
@@ -389,10 +400,12 @@ impl Params {
     }
 
     /// The abandon backoff after `n` abandoned attempts, before its random
-    /// term: one check doubled per abandon, capped at the pending hold.
+    /// term: one check doubled per abandon, capped at the configured backoff
+    /// cap, or at the pending hold when there is none.
     pub(crate) fn backoff(&self, n: u8) -> Duration {
         let exponent = u32::from(n.saturating_sub(1));
-        crate::time::backoff(exponent, self.cfg.check, self.cfg.hold)
+        let cap = self.cfg.backoff.unwrap_or(self.cfg.hold);
+        crate::time::backoff(exponent, self.cfg.check, cap)
     }
 }
 

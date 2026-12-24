@@ -1232,6 +1232,7 @@ fn a_removal_closes_the_paths_before_the_rekey_machine_in_its_outputs() {
         Event::Stop {
             rekey: &mut b.peer.rekey,
             bundle: &mut b.peer.send.bundle,
+            now: peer_now(),
             why: Close::Admin,
         },
     )

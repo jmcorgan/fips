@@ -366,6 +366,15 @@ RivalUnrecorded	red	fips-core	proto::rekey::tests::fmp::a_msg1_put_off_beside_a_
 RivalFullRecorded	red	fips-core	proto::rekey::tests::fmp::the_msg1s_put_off_are_bounded_and_one_past_the_bound_is_not_recorded
 RivalEntryKept	red	fips-core	proto::rekey::tests::fmp::one_capture_played_every_15_s_through_a_pendings_hold_asks_for_one_redial
 RivalEntryKept	red	fips-core	proto::rekey::tests::fmp::a_rekey_put_off_and_then_answered_gives_its_place_up_to_a_redial_beside_its_answer
+DeadKeepsPutOff	red	fips-core	proto::rekey::tests::fmp::a_msg1_still_put_off_when_the_link_is_declared_dead_is_left_waiting_for_the_next_link
+DeadKeepsPutOff	red	fips-core	proto::rekey::tests::fmp::a_msg1_a_dead_link_left_waiting_is_judged_once_on_the_next_link_and_only_after_its_own_wait
+DeadKeepsPutOff	pass	fips-core	proto::rekey::tests::fmp::a_msg1_put_off_is_a_copy_on_the_link_after_one_closed_for_any_cause_but_its_death
+# No node test of next's puts a msg1 off, so the forgotten record is caught where the core's
+# test of the next link looks for the msg1 in it, before its own assertion.
+DeadForgetsPutOff	red	fips-core	proto::rekey::tests::fmp::a_msg1_a_dead_link_left_waiting_is_a_copy_once_the_next_peering_is_heard	a msg1 seen on the closed link is on record
+DeadForgetsPutOff	pass	fips-core	proto::rekey::tests::fmp::a_msg1_put_off_is_a_copy_on_the_link_after_one_closed_for_any_cause_but_its_death
+DeadPutOffOutlivesHeard	red	fips-core	proto::rekey::tests::fmp::a_msg1_a_dead_link_left_waiting_is_a_copy_once_the_next_peering_is_heard
+DeadPutOffOutlivesHeard	pass	fips-core	proto::rekey::tests::fmp::a_msg1_a_dead_link_left_waiting_is_judged_once_on_the_next_link_and_only_after_its_own_wait
 RedialCoversUnheard	red	fips-core	proto::rekey::tests::fmp::a_fresh_msg1_off_the_link_of_an_unheard_peering_keeps_the_replacement_or_the_off_link_refusal
 RedialRecordsAtJudge	red	fips-core	proto::rekey::tests::fmp::a_fresh_msg1_off_an_aged_reachable_link_asks_for_a_redial_and_records_nothing_until_noted
 IgnoreOwnDial	red	fips-core	proto::settle::table::tests::a_second_dial_to_a_peer_held_on_this_nodes_own_dial_moves_the_peer_onto_it
@@ -538,3 +547,8 @@ UnbarIgnored	red	fips-core	proto::settle::table::tests::the_unbar_input_clears_a
 BarredAdmitted	red	fips-core	proto::settle::gates::tests::gate_refuses_every_source_from_a_barred_identity
 BarredAdmitted	red	fips-core	proto::settle::table::tests::a_barred_identitys_msg1_is_refused_before_any_ask
 BarredConnecting	red	fips-core	proto::settle::table::tests::connecting_to_a_barred_identity_is_refused_and_opens_no_link
+DroppedStaysLinked	red	fips-core	proto::path::tests::connect::a_proven_path_whose_connection_is_gone_is_connected_again_at_once_and_live_once_probed
+DroppedStaysLinked	red	fips-core	proto::settle::tests::joint::pins::a_proven_path_whose_connection_failed_is_not_counted_in_use_without_a_connection
+DroppedStaysLinked	red	fips-mesh	node::tests::tcp::a_tcp_backup_path_whose_connection_drops_is_opened_again_and_live_at_both_ends
+ReopenUnbounded	red	fips-core	proto::path::tests::connect::a_connection_that_opens_and_drops_is_opened_again_at_a_growing_gap
+SourcePortDialled	red	fips-core	proto::path::tests::connect::a_path_whose_address_only_the_peer_sent_from_is_not_dialled_and_moves_to_its_next_connection

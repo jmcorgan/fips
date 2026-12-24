@@ -137,14 +137,20 @@ jobs:
 
       - name: Install Rust toolchain (nightly, Tier 3)
         if: matrix.rust_channel == 'nightly'
-        uses: dtolnay/rust-toolchain@be39649afda95dbf70f87cce95f68b8d5797b296 # nightly
+        # A commit of the action's master branch. Its nightly branch is rebuilt
+        # as one commit on top of master, so a pin there ends up on no branch
+        # and GitHub may drop it. `toolchain:` picks the channel.
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
           components: rust-src
 
-      - name: Cache Cargo registry + build
+      # Restored on every ref and saved only by a push to master, as ci.yml's
+      # header says of the Rust caches.
+      - name: Restore the cargo cache
+        id: cargo-cache
         if: ${{ env.ACT != 'true' }}
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry
@@ -265,6 +271,20 @@ jobs:
             cp "$RELEASE_DIR/$b" "out/$b"
           done
           ls -lh out/
+
+      - name: Save the cargo cache
+        if: >-
+          github.event_name == 'push'
+          && github.ref == 'refs/heads/master'
+          && steps.cargo-cache.outputs.cache-hit != 'true'
+          && env.ACT != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/${{ matrix.rust_target }}
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Upload binaries artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

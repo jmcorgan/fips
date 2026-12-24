@@ -60,7 +60,10 @@
 //! removed or loses carrier, the input phase tells the peer of each path
 //! on it with a `PathClose` (Section 5.8). A candidate on a
 //! connection-oriented transport has a connection opened before it is
-//! probed, with [`Output::Connect`]. [`Bundle::next_wake`] names the
+//! probed, with [`Output::Connect`]. So has a path whose connection the
+//! host finds gone ([`Input::Dropped`]), where a source lists its address
+//! as one the peer may be dialled at, with a growing gap while its
+//! connections open and drop. [`Bundle::next_wake`] names the
 //! earliest instant a poll has work, which after every step lies ahead of
 //! the step's instant.
 //!
@@ -164,9 +167,10 @@ fn contends<I: Instant, D: Default>(path: &PeerPath<I, D>) -> bool {
 }
 
 /// Whether `input` exists only for multipath: a candidate or its
-/// unlisting, a path message from the peer, a connection report or a
-/// beacon. A bundle with multipath disabled discards them (draft Section
-/// 8.2); every other input concerns a link of one path too.
+/// unlisting, a path message from the peer, a report of a connection opened,
+/// failed or gone, or a beacon. A bundle with multipath disabled discards
+/// them (draft Section 8.2); every other input concerns a link of one path
+/// too.
 fn multipath(input: &Input) -> bool {
     match input {
         Input::Candidate { .. }
@@ -174,6 +178,7 @@ fn multipath(input: &Input) -> bool {
         | Input::Probe { .. }
         | Input::Ack { .. }
         | Input::Close { .. }
+        | Input::Dropped { .. }
         | Input::Connected { .. }
         | Input::Beacon { .. } => true,
         Input::Poll
@@ -199,6 +204,7 @@ fn heard(input: &Input) -> bool {
         | Input::Unlisted { .. }
         | Input::Carrier { .. }
         | Input::SendFailed { .. }
+        | Input::Dropped { .. }
         | Input::Present { .. }
         | Input::Removed { .. }
         | Input::Connected { .. }
@@ -576,6 +582,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
             Input::Carrier { transport, up } => self.carrier(now, transport, up, env, &mut out),
             Input::SendFailed { transport, addr } => {
                 self.unreachable(now, PathRef { transport, addr }, &mut out);
+            }
+            Input::Dropped { transport, addr } => {
+                self.dropped(now, PathRef { transport, addr }, env, &mut out);
             }
             Input::Present {
                 transport,
@@ -1514,25 +1523,64 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
+    /// A send on `to`, on a connection-oriented transport, found its
+    /// connection gone. The path carries nothing until another opens, so a
+    /// Live one becomes Suspect at once.
+    ///
+    /// The path is marked as needing a connection when the peer may be
+    /// dialled there, which it may not be at the source port of a
+    /// connection it opened ([`Candidates::dialable`]), and path policy
+    /// lets this node probe the path ([`Self::again`]). It is asked for in
+    /// this step, unless the last ones opened and dropped too quickly
+    /// (`Liveness::barred`), or the path has stopped answering, whose floor
+    /// holds the request as it holds the probe it stands for
+    /// ([`Self::sends`]). Otherwise the peer has to open one, and its probe
+    /// over it moves the path to the new address; until then this node's
+    /// probes go unanswered.
+    ///
+    /// Every send that fails reports it, so a report while a connection is
+    /// being opened, or is known to be needed, changes nothing.
+    fn dropped(&mut self, now: C::Instant, to: PathRef, env: &Env<'_>, out: &mut Outputs<D>) {
+        let Some(i) = self.set.find(to.transport, &to.addr) else {
+            return;
+        };
+        if !env.facts.oriented(to.transport) || self.set.get(i).is_some_and(|p| p.live().pending())
+        {
+            return;
+        }
+        if self.state(i) == Some(PathState::Live) {
+            self.shift(i, PathState::Suspect, now, Why::Dropped, None, out);
+        }
+        let home = self.table.dialable(to.transport, &to.addr) || node_fault!(SourcePortDialled);
+        if !home || self.again(i, env).is_err() || node_fault!(DroppedStaysLinked) {
+            return;
+        }
+        if let Some(p) = self.set.path_mut(i)
+            && p.live_mut().sever(now)
+            && !p.live().stopped()
+        {
+            p.live_mut().urge();
+        }
+    }
+
     /// The connection asked for to `to` settled (`ok`). Only a path whose
     /// connection was being opened takes the report; for any other it
     /// changes nothing. An opened connection has the path probed at once.
     /// On a path that has stopped answering, a connection asked for on a
     /// slot of its own cadence counted that slot; once it opens, the next
     /// probe on the cadence waits at least the gap that slot used, from
-    /// the opening. A failed one counts as one unanswered discovery probe:
-    /// the next connection is asked for a discovery interval on, and with
-    /// `discovery` failures in a row the Probing path becomes Dead.
+    /// the opening. A failed one counts as one unanswered probe: the next
+    /// connection is asked for an interval of the path's cadence on, and
+    /// the path changes state where that many unanswered probes change it
+    /// ([`Self::worn`]).
     fn connected(&mut self, now: C::Instant, to: PathRef, ok: bool, out: &mut Outputs<D>) {
         let Some(i) = self.set.find(to.transport, &to.addr) else {
             return;
         };
-        let discovery = u32::from(self.params.cfg.discovery);
-        let probing = self.state(i) == Some(PathState::Probing);
         let Some(live) = self.set.path_mut(i).map(PeerPath::live_mut) else {
             return;
         };
-        if !live.settle(ok) {
+        if !live.settle(now, ok) {
             return;
         }
         live.rebase(now, ok);
@@ -1540,9 +1588,11 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
             live.urge();
             return;
         }
-        if probing && live.misses() >= discovery {
-            self.shift(i, PathState::Dead, now, Why::Connect, None, out);
-            return;
+        if let Some((next, _)) = self.worn(i) {
+            self.shift(i, next, now, Why::Connect, None, out);
+            if next == PathState::Dead {
+                return;
+            }
         }
         let interval = self.interval(i);
         if let Some(p) = self.set.path_mut(i) {
@@ -1990,22 +2040,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
                 if state == PathState::Live {
                     live.fold(false);
                 }
-                let misses = live.misses();
-                let next = match state {
-                    PathState::Live if misses >= u32::from(cfg.suspect) => {
-                        Some((PathState::Suspect, Why::Timeout))
-                    }
-                    PathState::Suspect if misses >= u32::from(cfg.retire) => {
-                        Some((PathState::Dead, Why::Retired))
-                    }
-                    PathState::Probing if misses >= u32::from(cfg.discovery) => {
-                        Some((PathState::Dead, Why::Exhausted))
-                    }
-                    PathState::Probing | PathState::Live | PathState::Suspect | PathState::Dead => {
-                        None
-                    }
-                };
-                if let Some((next, why)) = next {
+                if let Some((next, why)) = self.worn(i) {
                     self.shift(i, next, now, why, Some(wait), out);
                 }
             }
@@ -2016,6 +2051,22 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
                 out.push(Output::NotCapable);
             }
         }
+    }
+
+    /// The state path `i`'s count of unanswered probes takes it to (draft
+    /// Section 5.6), and why, when it has reached its state's limit:
+    /// `suspect` for a Live path, `retire` for a Suspect one and
+    /// `discovery` for a Probing one. A Dead path's count changes no state.
+    fn worn(&self, i: usize) -> Option<(PathState, Why)> {
+        let cfg = &self.params.cfg;
+        let path = self.set.get(i)?;
+        let (limit, next, why) = match path.state() {
+            PathState::Live => (cfg.suspect, PathState::Suspect, Why::Timeout),
+            PathState::Suspect => (cfg.retire, PathState::Dead, Why::Retired),
+            PathState::Probing => (cfg.discovery, PathState::Dead, Why::Exhausted),
+            PathState::Dead => return None,
+        };
+        (path.live().misses() >= u32::from(limit)).then_some((next, why))
     }
 
     /// Discard each Dead path whose grace has ended (draft Section 5.6):
@@ -2046,7 +2097,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// cadence of a path that has stopped answering, or the connection
     /// asked for in its place, waits for the floor's instant and is
     /// counted there; one asked for at once is neither held nor counted. A
-    /// Probing path sends nothing once it has sent `discovery` probes
+    /// connection its bound holds back (`Liveness::barred`) waits however
+    /// it was asked for. A Probing path sends nothing once it has sent `discovery` probes
     /// ([`Self::spent`]); one asked for at once then is dropped, and the
     /// path becomes Dead when the last times out. No probed path's next
     /// probe is left further off than one interval of its cadence, or the
@@ -2092,6 +2144,12 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
                         live.schedule(Some(deadline(now, interval)));
                     }
                 }
+                continue;
+            }
+            if let Some(p) = self.set.path_mut(i)
+                && let Some(free) = p.live().barred().filter(|free| now < *free)
+            {
+                p.live_mut().schedule(Some(free));
                 continue;
             }
             if self.set.get(i).is_some_and(|p| p.live().unlinked()) {
@@ -2170,12 +2228,14 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// marked `ACTIVE` by the peer) is probed at its new cadence from now
     /// on, not when the old interval ends (draft Section 5.6). A path that
     /// has stopped answering is not brought earlier than the floor's
-    /// instant ([`Self::stopped`]).
+    /// instant ([`Self::stopped`]), nor one whose connection is held back
+    /// earlier than its bound's (`Liveness::barred`).
     fn pace(&mut self, i: usize, now: C::Instant) {
         let by = deadline(now, self.interval(i));
         let by = self.stopped(i, now).map_or(by, |free| by.max(free));
         if let Some(p) = self.set.path_mut(i) {
             let live = p.live_mut();
+            let by = live.barred().map_or(by, |free| by.max(free));
             if live.next_at().is_some_and(|at| at > by) {
                 live.schedule(Some(by));
             }
@@ -2277,6 +2337,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// path is probed there. The original path is never refused. While the
     /// link's only path is its original path no path message moves it,
     /// since FMP v1's address rule governs that path (Section 5.3). The
+    /// path has the connection the message came on, so one it needed or
+    /// waited for at the old address is waited for no longer. The
     /// slot that aimed at the old address goes back to the host.
     fn follow(
         &mut self,
@@ -2303,6 +2365,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         let Some(path) = self.set.path_mut(i) else {
             return Ok(());
         };
+        path.live_mut().link();
         out.push(Output::Moved {
             from: PathRef {
                 transport: to.transport,

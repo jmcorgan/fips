@@ -63,7 +63,8 @@ oracles.
   again, a msg1 put off beside a rival answer (a redial beside a rekey, a
   rekey or a replacement beside a redial, with this node's own rekey in
   flight, complete and cut over, or with none, the wait, the bound and the
-  place an answered one gives up, the lapse, and what makes it a copy), the
+  place an answered one gives up, the lapse, what makes it a copy, and what
+  the record keeps of it at each `Close`), the
   cap on refused replies from off the link,
   the answer's route with arrival replies on and
   off (a msg1 accepted off an unreachable link is answered on the link,

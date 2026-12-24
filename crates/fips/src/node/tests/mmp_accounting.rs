@@ -1,9 +1,9 @@
 //! What a link's MMP metrics take from the peer's ReceiverReports: a report
 //! claiming link counters this node has not yet sent is refused, so it
 //! neither moves the metrics nor becomes the reference later reports are
-//! judged against; and a counter this node used for a frame that never left
-//! it is not read as path loss, while a record of one from a link session
-//! already replaced is dropped. Loopback nodes only.
+//! judged against, and its line names the peer; and a counter this node used
+//! for a frame that never left it is not read as path loss, while a record of
+//! one from a link session already replaced is dropped. Loopback nodes only.
 
 use super::bloom::{arm_rekeys, cutover, mmp_between};
 use super::rekey_parity::linked_pair;
@@ -78,10 +78,18 @@ async fn a_link_report_claiming_counters_never_sent_is_refused() {
         .metrics
         .etx;
 
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
     nodes[0]
         .node
         .handle_receiver_report(&b, &report(used + 1_000_000, used - 1))
         .await;
+    drop(guard);
+    let lines = logs.lines_with("Ignoring MMP ReceiverReport claiming counters not yet sent");
+    let from = format!(" from={}", nodes[0].node.peer_display_name(&b));
+    assert!(
+        lines.len() == 1 && lines[0].contains(&from),
+        "the refusal's line names the peer that sent the report: {lines:?}"
+    );
     let metrics = &nodes[0].node.get_peer(&b).unwrap().mmp().unwrap().metrics;
     assert_eq!(
         reference(&nodes, &b),

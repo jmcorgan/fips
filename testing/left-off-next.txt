@@ -758,7 +758,8 @@ test          no-site    crossed_dials_answered_after_the_smaller_nodes_move_end
 # Two msg1s of one peer close together on real nodes over delayed paths (master's settle/putoff.rs):
 # a msg1 the unheard floor refused put off and judged again from its pair 2.5 s after its first
 # refusal, an unheard peering replaced by its own dial's msg1 not counted as a silent session,
-# and a redial or restart put off beside a younger pending leg, or beside an answered rekey.
+# and a redial or restart put off beside a younger pending leg, or beside an answered rekey,
+# the last still waiting when the link-dead timeout removes the peering included.
 # Each test drives master's msg1 promotion, unheard floor, pending redial and restart legs and
 # reads the redial memory (Node::redials) and the restart counters, none of which is on next: a
 # responder there installs at the msg3 and answers no msg1 as a redial or a restart leg. The
@@ -796,6 +797,8 @@ test          no-site    a_redial_put_off_beside_a_rekey_over_a_slow_path_is_hel
 test          no-site    a_redial_put_off_beside_a_rekey_over_a_slow_path_is_held_at_its_first_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_redial_put_off_beside_a_rekey_the_peer_moves_to_stays_a_copy  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_redial_put_off_beside_a_rekey_the_peer_moves_to_stays_a_copy_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_when_the_link_is_declared_dead_links_within_its_dial  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_redial_put_off_beside_a_rekey_when_the_link_is_declared_dead_links_within_its_dial_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_redial_put_off_beside_a_rekey_whose_answer_is_lost_links_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_redial_put_off_beside_a_rekey_whose_answer_is_lost_links_at_its_second_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_rekey_behind_redials_armed_from_captures_is_answered_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
@@ -803,6 +806,10 @@ test          no-site    a_rekey_put_off_beside_a_redial_over_a_slow_path_is_hel
 test          no-site    a_rekey_put_off_beside_a_redial_over_a_slow_path_is_held_at_its_first_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_rekey_put_off_beside_a_redial_the_peer_proves_stays_a_copy_on_the_new_link  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_rekey_put_off_beside_a_redial_the_peer_proves_stays_a_copy_on_the_new_link_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_beside_a_redial_when_the_link_is_declared_dead_links_within_its_dial  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_beside_a_redial_when_the_link_is_declared_dead_links_within_its_dial_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_when_the_link_is_declared_dead_is_a_copy_once_the_peer_proves_the_redial  crates/fips/src/node/tests/settle/putoff.rs
+test          no-site    a_rekey_put_off_when_the_link_is_declared_dead_is_a_copy_once_the_peer_proves_the_redial_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_replacement_put_off_beside_a_redial_over_a_slow_path_is_held_at_its_first_resend  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_replacement_put_off_beside_a_redial_over_a_slow_path_is_held_at_its_first_resend_with_multipath_on  crates/fips/src/node/tests/settle/putoff.rs
 test          no-site    a_restart_behind_legs_armed_from_captures_links_at_its_second_resend  crates/fips/src/node/tests/settle/putoff.rs
@@ -920,6 +927,7 @@ test          no-site    a_peer_whose_only_frames_after_each_redial_swap_on_one_
 test          no-site    a_peer_whose_redials_alternate_transports_every_twenty_seconds_with_no_session_traffic_is_disconnected_and_barred_at_the_sixth  crates/fips/src/node/tests/redial_loop.rs
 test          no-site    a_peer_whose_redials_alternate_transports_every_twenty_seconds_with_no_session_traffic_is_disconnected_and_barred_at_the_sixth_with_multipath_on_at_b  crates/fips/src/node/tests/redial_loop.rs
 test          no-site    a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unreadable_is_disconnected_and_refused_at_the_fourth  crates/fips/src/node/tests/redial_loop.rs
+test          no-site    a_peer_whose_session_frames_reach_a_session_not_yet_established_after_each_redial_swap_is_barred_at_the_fourth  crates/fips/src/node/tests/redial_loop.rs
 test          no-site    a_redial_adopted_onto_the_held_link_between_alternating_swaps_starts_the_count_again  crates/fips/src/node/tests/redial_loop.rs
 test          no-site    a_same_transport_redial_swap_between_alternating_ones_starts_the_count_again  crates/fips/src/node/tests/redial_loop.rs
 test          no-site    a_transport_neighbour_claim_of_a_barred_key_is_not_dialled  crates/fips/src/node/peering/tests/reconcile.rs
@@ -943,6 +951,7 @@ switch        no-site    BarredMsg2AsRestart  crates/fips-core/src/faults.rs
 switch        no-site    BarredRetried  crates/fips-core/src/faults.rs
 switch        no-site    FloorDialsBarred  crates/fips-core/src/faults.rs
 switch        no-site    RelayedCountsAsOwn  crates/fips-core/src/faults.rs
+switch        no-site    SplitSkipsUnestablished  crates/fips-core/src/faults.rs
 switch        no-site    SplitUnmeasured  crates/fips-core/src/faults.rs
 switch        no-site    TripHeldUnnoticed  crates/fips-core/src/faults.rs
 switch        no-site    TripLegUnnoticed  crates/fips-core/src/faults.rs

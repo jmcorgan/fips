@@ -88,7 +88,7 @@ Linux host) and
 | Path | Purpose |
 | ---- | ------- |
 | `/etc/fips/fips.yaml` | Gateway configuration (top-level `gateway:` block). Same file the daemon reads. |
-| `/run/fips/gateway.sock` | Gateway control socket. Hardcoded path; chowned to group `fips` (mode `0770`) at startup so members of that group can query without sudo. |
+| `/run/fips/gateway.sock` | Gateway control socket. Hardcoded path; chowned to group `fips` (mode `0770`) at startup so members of that group can query without sudo. With no `fips` group its mode is `0700`, and only root can query. |
 | `inet fips_gateway` (nftables) | NAT table the gateway installs and tears down. View with `nft list table inet fips_gateway`. |
 
 The gateway also adds and removes a `local <pool-cidr> dev lo` route

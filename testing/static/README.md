@@ -96,7 +96,7 @@ the mesh name `gateway-test`.
 ### Rekey
 
 Same sparse mesh as the mesh topology (5 nodes, 6 links). Configs are
-post-processed to use aggressive rekey timers (35s) for CI testing. The
+post-processed to use aggressive rekey timers (45s) for CI testing. The
 `rekey-test.sh` script handles config injection and multi-phase verification.
 
 ### Rekey-Accept-Off

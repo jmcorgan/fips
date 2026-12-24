@@ -46,8 +46,8 @@
 #   node-spec   space-separated slot letters, default `a b c`.
 #
 # Environment:
-#   REKEY_AFTER_SECS       FSP/FMP rekey interval (default 35, matching
-#                          the static rekey suite).
+#   REKEY_AFTER_SECS       FSP/FMP rekey interval (default 35). From v0.6.0
+#                          a link waits at least 45 s whatever is set here.
 #   FIPS_INTEROP_EDGES     Optional undirected edge list (space/comma
 #                          separated `nid-nid` tokens, e.g.
 #                          "a1-b1 a1-c1 b1-a2"). Unset ⇒ full mesh. When

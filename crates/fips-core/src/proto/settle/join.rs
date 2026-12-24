@@ -115,6 +115,8 @@ pub enum Event<'a, 'c, 'e, P: Profile, C: Clock, E: EntropySource, D: Default> {
         rekey: &'a mut Option<Rekey<P, C>>,
         /// The bundle's slot, emptied.
         bundle: &'a mut Option<Bundle<C, E, D>>,
+        /// When it is closed.
+        now: C::Instant,
         /// Why the rekey machine is closed.
         why: Close,
     },
@@ -290,10 +292,15 @@ where
             j.built = built;
             j
         }
-        Event::Stop { rekey, bundle, why } => {
+        Event::Stop {
+            rekey,
+            bundle,
+            now,
+            why,
+        } => {
             let paths = bundle.take().map(Bundle::close).unwrap_or_default();
             let (out, carry) = match rekey.take() {
-                Some(r) => r.close(why),
+                Some(r) => r.close(now, why),
                 None => (rekey::Outputs::new(), None),
             };
             let mut j = Joined::new(
@@ -405,7 +412,8 @@ where
         *slot = Some(old);
         return refused(rekey::Outputs::new(), setup.lease);
     };
-    let (mut out, carry): (_, Option<Carry<C::Instant>>) = old.close(Close::CrossConnectionMove);
+    let (mut out, carry): (_, Option<Carry<C::Instant>>) =
+        old.close(caps.now, Close::CrossConnectionMove);
     let Some(carry) = carry else {
         return refused(out, setup.lease);
     };

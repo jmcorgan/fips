@@ -67,6 +67,21 @@ pub enum Log {
     SubscribeFailed { error: String },
     /// The subscribe timed out (warn).
     SubscribeTimedOut { timeout_ms: u64 },
+    /// A relay ended one of our subscriptions; it is opened there again
+    /// after `wait_secs` (warn). `reason` is the relay's text, cut short.
+    SubscriptionClosed {
+        relay: String,
+        subscription: &'static str,
+        reason: String,
+        wait_secs: u64,
+    },
+    /// Opening a relay's closed subscriptions again failed, and is tried
+    /// again after `wait_secs` (debug).
+    ReopenFailed {
+        relay: String,
+        error: String,
+        wait_secs: u64,
+    },
     /// The inbox relay list was not published (warn).
     InboxFailed { error: String },
     /// The inbox relay list publish timed out (warn).

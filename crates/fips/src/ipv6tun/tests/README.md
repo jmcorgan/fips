@@ -264,8 +264,10 @@ The others:
   socket answers `show_status` with its four keys and an unknown command as
   unknown, the panel reads the configured TUN name while no TUN is up
   (including one other than `fips0`) and the name of the TUN that is up
-  over the configured one, a named TUN is rendered by its name, and on
-  Windows the listener binds on loopback. The status socket's own use of
+  over the configured one, a named TUN is rendered by its name, the socket's
+  accept loop waits between attempts while the process has no descriptor left
+  and answers once one is free (Unix), and on Windows the listener binds on
+  loopback. The status socket's own use of
   that name, and the startup warning about a table scoped to another
   interface, are covered end to end by case (f) of `testing/firewall`.
 - `status_fw4.rs` tests `../status.rs` as module `fw4_tests`: the
@@ -295,7 +297,14 @@ The others:
   gone for the handles' answers. Datagrams delivered alternately from a peer
   whose key the handles hold and one whose key they do not each reach the
   host from their own sender's address (`attached_holding` attaches handles
-  that hold the given keys once the attach returns). On Windows, as
+  that hold the given keys once the attach returns). An ICMPv6 error of types
+  1 to 4 from a peer reaches the host only when it quotes a packet from us to
+  that peer, straight after the fixed header and behind each extension header
+  chain, and not when its quote is too short to hold both addresses or when a
+  first fragment is cut off before the message shows its type; other ICMPv6
+  types, other protocols and later fragments reach it whatever they carry; and
+  an error about a flow the gateway translated, which quotes our address,
+  reaches it. On Windows, as
   Administrator with `wintun.dll`, it stops a real Wintun adapter that has
   no host traffic and fails if the stop has not returned within 20 seconds,
   on a thread of its own so a hang fails the test and not the job. The test

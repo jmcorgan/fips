@@ -16,11 +16,14 @@ operating system: entropy, `getifaddrs`, logging or a socket.
 - `mod.rs`: declares the submodules. `sockpeer` and `sockperm` are
   compiled on Unix only; `sockbind` compiles everywhere, but every item
   in it is `cfg(unix)`.
-- `accept.rs`: `next`, which the control socket's and the native API's
-  accept loops call: an error that belongs to the one connection being
+- `accept.rs`: what every accept loop in the daemon and the gateway does
+  after a failed accept: an error that belongs to the one connection being
   accepted is retried at once, any other after `ACCEPT_PAUSE` (1 s), so a
   descriptor shortage costs one warning a second rather than a busy loop.
-  Crate-private.
+  The control, native API, IPv6 adapter status and gateway control sockets
+  and the TCP and Tor transports call `next`; the BLE transport, whose
+  accept borrows its acceptor mutably, calls `failed`; the macOS BLE agent
+  server, which accepts on a thread, asks `pauses`. Crate-private.
 - `index.rs`: defines `IndexAllocator` as the core allocator drawing
   from `crate::identity::OsEntropy`. `SessionIndex` and `IndexError` are
   named by their `fips_core::utils::index` paths.
@@ -44,12 +47,13 @@ operating system: entropy, `getifaddrs`, logging or a socket.
   policy lives, and `cleanup`, which removes a socket file at teardown.
   `bind` creates a missing parent at 0750, removes a stale socket file
   that no one is listening on (a live listener yields `AddrInUse`),
-  binds through `sockperm`, and applies 0770 to the socket and 0750 to a
-  parent it owns, with group ownership set to `fips` when the group
-  exists. All the FIPS sockets use it: the control socket
-  (`../control/mod.rs`), the IPv6 adapter's status socket, the gateway
-  control socket (`../gateway/control.rs`), the native datagram API
-  socket (`../native/mod.rs`) and the macOS BLE agent server. It also
+  binds through `sockperm`, gives the socket to group `fips` with mode
+  0770, and applies the same group and 0750 to a parent it owns. When there
+  is no `fips` group, or the change fails, the socket stays 0700, for the
+  daemon's own user and root alone. All the FIPS sockets use it: the
+  control socket (`../control/mod.rs`), the IPv6 adapter's status socket,
+  the gateway control socket (`../gateway/control.rs`), the native datagram
+  API socket (`../native/mod.rs`) and the macOS BLE agent server. It also
   holds `fips_user_id`, the `fips` account lookup `sockpeer` uses.
 - `sockpeer.rs`: the control clients' check of who serves a socket.
   `peer_ids` reads the uid and gid of the process at the other end of a
@@ -59,15 +63,20 @@ operating system: entropy, `getifaddrs`, logging or a socket.
   `fips` account. `fipsctl` (`../bin/fipsctl.rs`) and `fipstop`
   (`../bin/fipstop/client.rs`) call it before sending anything.
 - `sockperm.rs`: the permission-safe primitives under `sockbind`:
-  `bind`, which holds the process umask at 0007 across `bind(2)` so the
-  socket inode is never world-accessible, and `make_parent`, which
-  creates a socket directory and its ancestors at 0750. Only `sockbind`
-  calls `bind`; `make_parent` has no caller outside this file's tests.
+  `bind`, which holds the process umask at 0077 across `bind(2)` so only
+  the owner can open the socket until `sockbind` has set its group, and
+  `make_parent`, which creates a socket directory and its ancestors at
+  0750. Only `sockbind` calls `bind`; `make_parent` has no caller outside
+  this file's tests.
 - `tests/`: unit tests for `accept.rs`, `onlink.rs`, `sockbind.rs` and
   `sockpeer.rs`; its README describes each.
 
 ## Rules for this level
 
+- **Every accept loop goes through `accept.rs`.** One that only logs and
+  retries takes a core while a connection waits and no descriptor is free.
+  Give a new loop a test beside it that runs it out of descriptors
+  (`crate::testutil::shortage::starve`).
 - **Nothing in `logfile.rs` may emit a tracing event.** Its writer runs
   inside the subscriber with the `SharedLog` lock held, so an event from
   there re-enters that lock on the same thread and deadlocks. A failed

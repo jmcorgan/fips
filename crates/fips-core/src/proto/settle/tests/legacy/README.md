@@ -63,7 +63,7 @@ that the rest of the transcription stands.
 | `node/dataplane/dispatch.rs`, `remove_active_peer` | `:176` | `close` |
 | `node/dataplane/encrypted.rs`, `handle_encrypted_frame`, `account_authentic` | `:99`, `:440` | `frame`: a frame of any slot is heard, the bundle follows or does not follow it, the heard feed |
 | `node/handlers/rekey.rs`, `poll_link_rekeys`, `run_link_step`, `reset_restarted`, `send_link_msg1`, `send_link_prompt` | `:209`, `:258`, `:353`, `:413`, `:456` | `wake`, `carry`, the restart arm of `carry`, `sends` |
-| `node/handlers/path.rs`, `poll_connects`, `run_outputs`, `run_renewed`, `switched`, `release_path`, `drain_closes`, `send_unreachable`, `forget_connects` | `:461`, `:487`, `:619`, `:647`, `:698`, `:725`, `:853`, `:909` | `connects`, `carry`, `release`, `drain`, `closed`, `close` |
+| `node/handlers/path.rs`, `poll_connects`, `run_outputs`, `run_renewed`, `switched`, `release_path`, `drain_closes`, `send_unreachable` (now `send_failed`, told apart from an unreachable address when the connection has gone), `forget_connects` | `:461`, `:487`, `:619`, `:647`, `:698`, `:725`, `:853`, `:909` | `connects`, `carry`, `release`, `drain`, `closed`, `close` |
 | `node/handlers/path_intake.rs`, `intake`, `paths_renewed`, `connect_candidate` | `:436`, `:478`, `:521` | `offer`, `renewed`, `dial`'s first arm |
 | `node/lifecycle/mod.rs`, `active_peer_link_is_live`, its capable clause | `:3448` | `feeds::dials` |
 | `node/handlers/mmp.rs`, `check_link_heartbeats` | `:517` | the timer in `wake`, `party::deadline` |

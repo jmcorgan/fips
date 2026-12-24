@@ -95,15 +95,16 @@ fn heartbeat_due(
 /// These log points used to live inside `MmpMetrics::process_receiver_report`;
 /// the sans-IO migration returns the outcome as an [`RrLog`] and re-emits it
 /// here, shell-side, preserving the original field set, content, and (relative
-/// to the surrounding handler logs) ordering. The original traces carried no
-/// peer identifier, so none is added here.
-pub(super) fn log_rr_outcome(rr: &ReceiverReport, our_timestamp_ms: u32, log: RrLog) {
+/// to the surrounding handler logs) ordering. `from` is the display name of
+/// the peer that sent the report, at the link or the session layer.
+pub(super) fn log_rr_outcome(from: &str, rr: &ReceiverReport, our_timestamp_ms: u32, log: RrLog) {
     match log {
         RrLog::Stale {
             prev_highest,
             prev_packets,
             prev_bytes,
         } => trace!(
+            from = %from,
             highest_counter = rr.highest_counter,
             prev_highest_counter = prev_highest,
             cumulative_packets_recv = rr.cumulative_packets_recv,
@@ -113,6 +114,7 @@ pub(super) fn log_rr_outcome(rr: &ReceiverReport, our_timestamp_ms: u32, log: Rr
             "Ignoring stale MMP ReceiverReport"
         ),
         RrLog::RttSample { rtt_ms, srtt_ms } => trace!(
+            from = %from,
             our_ts = our_timestamp_ms,
             echo = rr.timestamp_echo,
             dwell = u32::from(rr.dwell_time),
@@ -121,12 +123,14 @@ pub(super) fn log_rr_outcome(rr: &ReceiverReport, our_timestamp_ms: u32, log: Rr
             "RTT sample from timestamp echo"
         ),
         RrLog::InvalidRtt => trace!(
+            from = %from,
             our_ts = our_timestamp_ms,
             echo = rr.timestamp_echo,
             dwell = u32::from(rr.dwell_time),
             "Ignoring invalid MMP RTT sample"
         ),
         RrLog::Overclaim { sent } => debug!(
+            from = %from,
             highest_counter = rr.highest_counter,
             next_send_counter = sent,
             "Ignoring MMP ReceiverReport claiming counters not yet sent"
@@ -285,7 +289,7 @@ impl Node {
                 .process_receiver_report(&rr, sent, our_timestamp_ms, now_ms);
         let applied = !rr_log.refused();
         // Re-emit the operator trace the core used to log mid-decision.
-        log_rr_outcome(&rr, our_timestamp_ms, rr_log);
+        log_rr_outcome(&peer_name, &rr, our_timestamp_ms, rr_log);
 
         // Feed SRTT back to sender/receiver report interval tuning
         if let Some(srtt_ms) = mmp.metrics.srtt_ms() {

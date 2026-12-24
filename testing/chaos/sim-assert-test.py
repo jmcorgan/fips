@@ -2,7 +2,7 @@
 """Hermetic tests of the chaos assertions that read path lines, of the
 Ethernet kernel drop ceiling, which reads the final congestion snapshot, and
 of the edge agreement, which reads both ends' peer rows and the crossing
-lines.
+lines; and of the error ceiling a scenario loads with.
 
 Each case feeds an evaluator planted log lines, flap stamps or iperf3
 results and checks its verdict, so every assertion is shown able to fail
@@ -4431,6 +4431,27 @@ def _():
         _transport_scenario("  algorithm: chain\n")
         + "peer_churn: {enabled: true, interval_secs: {min: 30, max: 60}}\n"
     )
+
+
+# --- max_errors --------------------------------------------------------------
+
+_CEILINGS = {
+    "neither max_errors nor min_traffic": ("{}", 0),
+    "min_traffic alone": ("{min_traffic: {min_sessions_ok: 1}}", 0),
+    "max_errors 7 alone": ("{max_errors: {max_total: 7}}", 7),
+    "max_errors 7 and min_traffic":
+        ("{max_errors: {max_total: 7}, min_traffic: {min_sessions_ok: 1}}", 7),
+}
+
+for _what, (_asserts, _ceiling) in _CEILINGS.items():
+    @case(f"a scenario with {_what} loads with an error ceiling of {_ceiling}", True)
+    def _(asserts=_asserts, ceiling=_ceiling):
+        cfg = _scenario(
+            "scenario: {name: ceiling, duration_secs: 60}\n"
+            "topology: {num_nodes: 2, algorithm: chain}\n"
+            f"assertions: {asserts}\n"
+        ).assertions.max_errors
+        return cfg == S.MaxErrorsAssertion(max_total=ceiling)
 
 
 def main() -> int:

@@ -1,0 +1,6 @@
+sc.exe stop fips
+Wait-Process -Name fips -Timeout 30 -ErrorAction SilentlyContinue
+Stop-Process -Name fips -Force -ErrorAction SilentlyContinue
+Wait-Process -Name fips -Timeout 10 -ErrorAction SilentlyContinue
+powershell -ExecutionPolicy Bypass -File .\install-service.ps1
+sc.exe start fips

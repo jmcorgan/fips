@@ -1011,21 +1011,18 @@ impl Node {
         }
     }
 
-    /// A send of `node_addr`'s link to `to` failed because the address is
-    /// unreachable: tell the link's path machine (draft Section 5.6), when
-    /// the link holds more than one path. A link of one path is left to the
-    /// FMP heartbeat.
-    pub(in crate::node) async fn send_unreachable(&mut self, node_addr: &NodeAddr, to: PathRef) {
+    /// A send of `node_addr`'s link failed in a way that says something of
+    /// the path it went on, as `input` reports it (`path_failure`): tell the
+    /// link's path machine (draft Section 5.6), when the link holds more
+    /// than one path. A link of one path is left to the FMP heartbeat, and
+    /// its connection to the send itself (`Node::may_dial`).
+    pub(in crate::node) async fn send_failed(&mut self, node_addr: &NodeAddr, input: Input) {
         let several = self
             .peers
             .get(node_addr)
             .and_then(|p| p.bundle())
             .is_some_and(|b| b.paths().len() > 1);
         if several {
-            let input = Input::SendFailed {
-                transport: to.transport,
-                addr: to.addr,
-            };
             self.step_path(node_addr, input).await;
         }
     }
@@ -1061,11 +1058,11 @@ impl Node {
             );
         }
         for node_addr in held {
-            let to = PathRef {
+            let input = Input::SendFailed {
                 transport,
                 addr: addr.clone(),
             };
-            self.send_unreachable(&node_addr, to).await;
+            self.send_failed(&node_addr, input).await;
         }
     }
 

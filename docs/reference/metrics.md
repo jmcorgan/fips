@@ -200,7 +200,7 @@ filters. The settings named here are in
 | `unknown_peer` | Received announces from a node this node does not hold as a peer, dropped | Announces racing a peer's removal |
 | `stale` | Received announces whose sequence number is not newer than the one held, dropped | Replayed or reordered announces |
 | `fill_exceeded` | Received announces whose false-positive rate is above `node.bloom.max_inbound_fpr`, dropped and logged at WARN. The peer's previous filter is kept | A peer whose filter is saturated or poisoned |
-| `child_role_rejected` | Received announces from a tree child that return the filter this node sent it, dropped; the child's previous filter is kept (`node.bloom.child_echo_threshold`) | Most often a child that changed parent whose new TreeAnnounce has not arrived yet. A lasting rate is logged at WARN once per interval |
+| `child_role_rejected` | Received announces from a tree child that return a filter this node recently sent it; the child's previous filter stays in use, and the refused one is accepted 99 to about 200 s later if no later announce has replaced it (`node.bloom.child_echo_threshold`) | Most often a child that changed parent whose new TreeAnnounce has not arrived yet, or one that a large part of the mesh just moved under. A lasting rate is logged at WARN once per interval |
 | `accepted` | Received announces stored as the peer's filter | Filter changes reaching this node |
 | `sent` | FilterAnnounces sent | Changes in what this node can reach |
 | `debounce_suppressed` | Announces held back by the per-peer debounce at the moment of sending. Stays at zero in practice, because the send pass already skips a peer whose debounce has not expired | — |

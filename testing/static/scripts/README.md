@@ -50,7 +50,7 @@ Assertions run by hand (retired from CI as redundant; the header of
 `testing/ci-local.sh` names the unit and in-process tests that cover each):
 
 - `rekey-test.sh`: FMP link and FSP session rekeys complete without breaking
-  connectivity, under 35 s rekey timers, across several cycles and multi-hop
+  connectivity, under 45 s rekey timers, across several cycles and multi-hop
   sessions. `inject-config` writes the timers, and the `accept_connections`
   or `outbound_only` overrides named in `REKEY_ACCEPT_OFF_NODES` and
   `REKEY_OUTBOUND_ONLY_NODES`, into the generated configs; `REKEY_TOPOLOGY`

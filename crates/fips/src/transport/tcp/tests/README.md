@@ -31,6 +31,11 @@ can reach its private items.
   connecting map unpromoted, but a pooled connection whose queue is full or
   whose writer has gone. It takes `make_config`, `make_outbound_config` and
   `wait_connect_finished` from `mod.rs`'s inline `mod tests` block.
+- `accept.rs`, declared from `mod.rs` as `mod accept_tests`, Unix only: the
+  accept loop in a process with no file descriptor left. It tries again once
+  a second rather than spinning on the connections waiting, and accepts once
+  a descriptor is free. The test re-runs itself in a child process, through
+  `crate::testutil::shortage`, so the lowered limit reaches no other test.
 
 The rules every connection-oriented transport keeps, among them the receive
 bound when the two ends are configured with different `mtu` values, are

@@ -294,12 +294,15 @@ impl Node {
         {
             Ok(slot) => slot,
             Err(reason) => {
-                debug!(
-                    transport_id = %packet.transport_id,
-                    remote_addr = %packet.remote_addr,
-                    refused_by = %reason,
-                    "Msg1 rate limited"
-                );
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(
+                        transport_id = %packet.transport_id,
+                        remote_addr = %packet.remote_addr,
+                        refused_by = %reason,
+                        suppressed,
+                        "Msg1 rate limited"
+                    );
+                }
                 return;
             }
         };
@@ -918,6 +921,21 @@ impl Node {
         None
     }
 
+    /// Admit one line about a link datagram nothing in which has
+    /// authenticated, or whose sender proved only a key it chose itself:
+    /// `None` when debug logging is off or the node-wide budget is spent,
+    /// else how many lines were withheld since the last. For this module's
+    /// own lines only: the level is asked of this module's log target, and a
+    /// filter can set another module's differently.
+    fn handshake_line(&mut self) -> Option<u64> {
+        // Raw clock on purpose: this budget gates only log lines, and its
+        // constructor stamps raw too, so a test clock hook cannot change an
+        // outcome.
+        tracing::enabled!(tracing::Level::DEBUG)
+            .then(|| self.handshake_budget.admit(std::time::Instant::now()))
+            .flatten()
+    }
+
     /// Handle handshake message 2 (phase 0x2).
     ///
     /// With Noise XX, processing msg2 learns the responder's identity and
@@ -943,7 +961,9 @@ impl Node {
         let header = match Msg2Header::parse(&packet.data) {
             Some(h) => h,
             None => {
-                debug!("Invalid msg2 header");
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(suppressed, "Invalid msg2 header");
+                }
                 self.stats_mut()
                     .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
                 return;
@@ -984,12 +1004,15 @@ impl Node {
                     self.msg2_to_link(&peer, &packet).await;
                     return;
                 }
-                debug!(
-                    receiver_idx = %header.receiver_idx,
-                    transport_id = %packet.transport_id,
-                    remote_addr = %packet.remote_addr,
-                    "No pending outbound handshake for index"
-                );
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(
+                        receiver_idx = %header.receiver_idx,
+                        transport_id = %packet.transport_id,
+                        remote_addr = %packet.remote_addr,
+                        suppressed,
+                        "No pending outbound handshake for index"
+                    );
+                }
                 // A `pending_outbound` entry whose connection no longer
                 // carries a handshake is stale: a state-machine
                 // inconsistency, not a fresh lookup miss.
@@ -1071,13 +1094,16 @@ impl Node {
                     // the carrier untouched, so keep the attempt with its
                     // dispatch entry, resend schedule and deadline for the
                     // genuine msg2. If none arrives, the handshake timeout ends
-                    // the attempt as it would for a lost one. Logged at debug: a
-                    // forger can send one of these per datagram.
-                    debug!(
-                        link_id = %link_id,
-                        error = %e,
-                        "msg2 did not authenticate, keeping the handshake attempt"
-                    );
+                    // the attempt as it would for a lost one. Logged at debug and
+                    // on a budget: a forger can send one of these per datagram.
+                    if let Some(suppressed) = self.handshake_line() {
+                        debug!(
+                            link_id = %link_id,
+                            error = %e,
+                            suppressed,
+                            "msg2 did not authenticate, keeping the handshake attempt"
+                        );
+                    }
                     if node_fault!(ForgetDialOnRefusedMsg2) {
                         self.pending_outbound.forget(&key);
                     }
@@ -1097,14 +1123,18 @@ impl Node {
                     // identity at the dialed peer, so the attempt is kept as it
                     // was for the dialed peer's own msg2; if none arrives, the
                     // handshake timeout ends it and reschedules the dial against
-                    // the dialed peer. Logged at debug: any keyed node that sees
-                    // the msg1 can produce one of these per datagram.
-                    debug!(
-                        link_id = %link_id,
-                        dialed = ?dialed_peer,
-                        learned = %learned_peer,
-                        "msg2 answered by a different static than the one dialed, keeping the handshake attempt"
-                    );
+                    // the dialed peer. Logged at debug and on a budget: any keyed
+                    // node that sees the msg1 can produce one of these per
+                    // datagram.
+                    if let Some(suppressed) = self.handshake_line() {
+                        debug!(
+                            link_id = %link_id,
+                            dialed = ?dialed_peer,
+                            learned = %learned_peer,
+                            suppressed,
+                            "msg2 answered by a different static than the one dialed, keeping the handshake attempt"
+                        );
+                    }
                     self.stats_mut()
                         .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
                     return;
@@ -1816,7 +1846,9 @@ impl Node {
         let header = match Msg3Header::parse(&packet.data) {
             Some(h) => h,
             None => {
-                debug!("Invalid msg3 header");
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(suppressed, "Invalid msg3 header");
+                }
                 self.stats_mut()
                     .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
                 return;
@@ -1850,10 +1882,13 @@ impl Node {
                     return;
                 }
                 // No pending inbound handshake matches this msg3.
-                debug!(
-                    receiver_idx = %header.receiver_idx,
-                    "No pending inbound or rekey state for msg3"
-                );
+                if let Some(suppressed) = self.handshake_line() {
+                    debug!(
+                        receiver_idx = %header.receiver_idx,
+                        suppressed,
+                        "No pending inbound or rekey state for msg3"
+                    );
+                }
                 self.stats_mut()
                     .record_reject(RejectReason::Handshake(HandshakeReject::UnknownConnection));
                 return;
@@ -1913,9 +1948,16 @@ impl Node {
                 Err(Msg3Error::Unreadable) => {
                     // The leg and its lease are untouched; put its
                     // pending-inbound entry back so the genuine msg3, or the
-                    // initiator's resend, still finds it. Debug, not warn:
-                    // anyone who saw msg2's cleartext header can send these.
-                    debug!(link_id = %link_id, "Unreadable msg3, keeping the pending leg");
+                    // initiator's resend, still finds it. Debug, not warn,
+                    // and on a budget: anyone who saw msg2's cleartext header
+                    // can send these.
+                    if let Some(suppressed) = self.handshake_line() {
+                        debug!(
+                            link_id = %link_id,
+                            suppressed,
+                            "Unreadable msg3, keeping the pending leg"
+                        );
+                    }
                     self.pending_inbound.note(key, link_id, leg.rekey_of);
                     self.stats_mut()
                         .record_reject(RejectReason::Handshake(HandshakeReject::BadState));

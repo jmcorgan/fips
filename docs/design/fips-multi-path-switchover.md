@@ -201,10 +201,24 @@ answered but do not decide this node's view.
   neither end sees as a carrier change, it is found again within about a
   second of the outage's end. On a connection-oriented transport those
   probes go at the size the path proved, so none closes the connection.
-  If the connection closes for another reason, the node does not open it
-  again for that path: the path stays Dead until it is discarded, and only
-  a later report of its address dials it again. A path never acked is not
-  probed.
+  A path never acked is not probed.
+
+On a connection-oriented transport a path also needs its connection. When a
+send finds it gone, a Live path becomes Suspect at once, and the node opens
+another if its configuration, an advert, local discovery or the operator
+gives the address as one the peer may be dialled at. An address the node
+only heard the peer from is the source port of a connection the peer
+opened, where nothing listens, so there the node waits: the peer opens the
+new connection, and its probe over it moves the path to the new port. The
+first reconnection is made at once. A connection that opened less than 30
+seconds before it dropped is not replaced until a gap after it opened, one
+second at first and doubling to 30 seconds, whether or not a probe was
+answered on it. A connection that fails to open counts as an unanswered
+probe, and once the path is Dead another is asked for in place of each probe
+of the Dead cadence. A connection that broke without a close or reset is
+found only when the operating system gives it up; until then the path's
+probes go unanswered. Bluetooth differs in one thing: a send that finds no
+connection starts one itself, whatever the address.
 
 A probe goes unanswered at the largest of 400 ms, three times the latest
 round trip, and three times the largest round trip in the path's window,
@@ -238,16 +252,17 @@ path message where it builds one; the transport sees only ciphertext.
 Transports that send at once, with no queue of their own, are unaffected.
 
 The other inputs are faster than timeouts where the node has them. On
-interface-bound transports the node reads carrier for the links of more
-than one path that use them. A loss makes each Live path on that transport
+interface-bound transports the node reads carrier for the links of more than
+one path that use them. A loss makes each Live path on that transport
 Suspect and tells the peer with a `PathClose` on another path, and a return
-brings Dead paths back to Probing. An unreachable error on a send makes a
-Live path Suspect. A link of one path ignores both and is left to the
-heartbeat. A carrier reading is kept per link and transport, because the
-rule it serves is about a link: a link that gains its second path after
-another link saw the loss still sees it. A first reading of carrier is not
-a return, so a pair held back on a link that took no reading of the loss
-stays held until its source reports it again.
+brings Dead paths back to Probing. An unreachable error on a send, or one
+saying the path's connection has gone, makes a Live path Suspect. A link of
+one path ignores all of these and is left to the heartbeat. A carrier
+reading is kept per link and transport, because the rule it serves is about
+a link: a link that gains its second path after another link saw the loss
+still sees it. A first reading of carrier is not a return, so a pair held
+back on a link that took no reading of the loss stays held until its source
+reports it again.
 
 Authentication failures are counted per path, on the original path or an
 acked one only, and an authentic frame on that path clears the count. Twenty

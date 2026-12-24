@@ -84,7 +84,8 @@ Each directory has its own README.
 - `testutil.rs` (tests only): crate-wide test helpers: node addresses
   from one byte, log capture (`capture_logs`, `LogCapture`), a TCP
   address whose SYNs go unanswered, the network namespace helpers
-  (`run_ok`, `in_netns`) the root-only tests use, and `write_script`,
+  (`run_ok`, `in_netns`) the root-only tests use, `shortage`, which runs a
+  test in a child process that has no file descriptor left, and `write_script`,
   which writes a stand-in for a system program from a child process so
   that no fork in the test process can hold it open for writing.
 

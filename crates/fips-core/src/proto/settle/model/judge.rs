@@ -265,7 +265,9 @@ pub enum LocalRule {
     /// put off: it joins the record, and a resend is judged again once that
     /// long has passed since it was first put off, whatever candidate is
     /// held then, and not before; it is a copy once the candidate is
-    /// installed, in the new peering's record too. FRC-1201
+    /// installed, in the new peering's record too. If the link is declared
+    /// dead while it waits, it waits on under the next peering until that one
+    /// is heard, and is a copy from then on ([`Judge::handed`]). FRC-1201
     /// Section 5.7 answers it. The model departs from this because the peer
     /// may have read the candidate's answer, and the first frame under either
     /// answer discards the other.
@@ -493,6 +495,11 @@ pub struct Judge {
     /// its epoch: the record of each later peering at that epoch holds it
     /// too ([`LocalRule::RecordScope`]).
     pub deferred: Vec<(Epoch, Hs)>,
+    /// Those of [`Judge::deferred`] that waited beside a rival answer when the
+    /// link was declared dead, and when each first was put off: they wait on
+    /// while the next peering is unheard, until that one judges them
+    /// ([`LocalRule::CandidateFirst`]).
+    pub handed: Vec<(Epoch, Hs, Ms)>,
     /// This node's own rekey in flight.
     pub rekey: Option<Hs>,
     /// The dampener: when a restart or replacement of the identity was
@@ -534,6 +541,7 @@ impl Judge {
             slots: Vec::new(),
             putoff: Vec::new(),
             deferred: Vec::new(),
+            handed: Vec::new(),
             rekey: None,
             stamp: None,
             closed: Vec::new(),
@@ -637,7 +645,12 @@ impl Judge {
                 // its first frame or at the first successful send of its
                 // msg2 after the loss ([`Judge::sent`]).
                 self.left();
-                let change = self.peering.take().map(|_| Transition::Remove);
+                let change = self.peering.take().map(|p| {
+                    let (now, timeout) = (self.now, self.params.handshake);
+                    let waits = p.rivals.iter().filter(|(_, at)| now - at < timeout);
+                    self.handed = waits.map(|(hs, at)| (p.epoch, *hs, *at)).collect();
+                    Transition::Remove
+                });
                 Step {
                     change,
                     ..Step::default()
@@ -658,6 +671,15 @@ impl Judge {
     /// ([`LocalRule::RecordScope`]).
     fn recorded(&self, p: &Peering, hs: Hs) -> bool {
         p.record.contains(&hs) || self.deferred.contains(&(p.epoch, hs))
+    }
+
+    /// When the msg1 `hs`, still waiting under peering `p` since the link
+    /// before it was declared dead, was first put off ([`Judge::handed`]).
+    fn waits(&self, p: &Peering, hs: Hs) -> Option<Ms> {
+        let mut handed = self.handed.iter().filter(|_| !p.heard);
+        handed
+            .find(|(e, h, _)| (*e, *h) == (p.epoch, hs))
+            .map(|(.., at)| *at)
     }
 
     /// Whether the identity is barred now ([`LocalRule::RedialLoop`]).
@@ -771,8 +793,10 @@ impl Judge {
         let first = p
             .rivals
             .iter()
-            .find(|(hs, at)| *hs == leg.hs && self.now - at < self.params.handshake)
-            .map(|(_, at)| *at);
+            .find(|(hs, _)| *hs == leg.hs)
+            .map(|(_, at)| *at)
+            .or_else(|| self.waits(p, leg.hs))
+            .filter(|at| self.now - at < self.params.handshake);
         let wait = self.params.putoff;
         let held = |beside: bool| first.map_or(beside, |at| self.now - at < wait);
         let unseen = !self.recorded(p, leg.hs) || first.is_some();
@@ -873,7 +897,11 @@ impl Judge {
     /// model does not.
     fn defer(&mut self, hs: Hs, rule: LocalRule) -> Step {
         let (now, timeout) = (self.now, self.params.handshake);
-        if let Some(p) = self.peering.as_mut() {
+        let left = self
+            .peering
+            .as_ref()
+            .is_some_and(|p| self.waits(p, hs).is_some());
+        if let Some(p) = self.peering.as_mut().filter(|_| !left) {
             p.rivals.retain(|(_, at)| now - at < timeout);
             if !p.rivals.iter().any(|(h, _)| *h == hs) {
                 p.record.push(hs);
@@ -889,6 +917,7 @@ impl Judge {
     /// The msg1 `hs` is answered, or refused for good: it is in the record,
     /// and put off no longer.
     fn file(&mut self, hs: Hs) {
+        self.handed.retain(|(_, h, _)| *h != hs);
         if let Some(p) = self.peering.as_mut() {
             p.rivals.retain(|(h, _)| *h != hs);
             if !p.record.contains(&hs) {
@@ -1141,6 +1170,7 @@ impl Judge {
     /// ([`LocalRule::RedialLoop`]).
     fn bar(&mut self, leg: Leg) -> Step {
         let p = self.peering.take().expect("a bar removes a held peer");
+        self.handed.clear();
         self.rekey = None; // removed with the peer (Section 6.4)
         let mut closes = self.close(p.link, p.setup, p.binding);
         closes.extend(self.close(leg.link, leg.from, leg.binding));
@@ -1194,6 +1224,7 @@ impl Judge {
             .as_mut()
             .expect("replace runs only for a held peer");
         let gate = gated(p, self.stamp, self.now, &self.params);
+        self.handed.retain(|(_, h, _)| *h != leg.hs); // judged
         let (now, timeout) = (self.now, self.params.handshake);
         self.putoff.retain(|(_, at, _)| now - at < timeout);
         if let Some(gate) = gate {
@@ -1218,6 +1249,7 @@ impl Judge {
         }
         self.putoff.retain(|(hs, ..)| *hs != leg.hs); // answered
         self.peering = None;
+        self.handed.clear();
         self.rekey = None; // rule 3.3: torn down "as on a restart" (Section 5.5)
         self.left();
         let mut step = self.install(class, leg, sent);

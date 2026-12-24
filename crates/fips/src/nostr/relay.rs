@@ -10,6 +10,7 @@
 //! the 0.44 client FIPS ran before, the setting that keeps the 0.44 value is
 //! made here, with both values beside it.
 
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
@@ -17,9 +18,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use nostr::event::Event;
-use nostr::filter::Filter;
+use nostr::filter::{Filter, MatchEventOptions};
 use nostr::message::SubscriptionId;
 use nostr::types::RelayUrl;
 use nostr_sdk::authenticator::Authenticator;
@@ -27,6 +28,8 @@ use nostr_sdk::client::{Client, ClientBuilder, ClientNotification, ReqTarget};
 #[cfg(test)]
 use nostr_sdk::policy::AdmitPolicy;
 
+use super::log;
+use super::machine::rendezvous::Fetched;
 use super::pump::{Inbox, Msg, ask};
 use super::signal_route::SignalRouter;
 
@@ -54,6 +57,54 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 /// `client/api/send_event.rs`); 0.44 waited 7 s (`relay/constants.rs`), which
 /// this keeps.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(7);
+
+/// How many events a fetch keeps from one relay, the newest. Each fetch asks
+/// for one replaceable record of one author, of which an honest relay holds
+/// one; the rest is room for a newest one the machine refuses.
+const FETCH_KEPT: usize = 4;
+
+/// What a fetch has kept so far: of each relay's events, the newest
+/// [`FETCH_KEPT`] that match the filter. The newest and not the first, so a
+/// relay sending many old records cannot hide a newer one.
+struct Gathered {
+    filter: Filter,
+    /// Each relay's events, newest first, as `Event` orders them.
+    kept: HashMap<RelayUrl, BTreeSet<Event>>,
+    unmatched: bool,
+}
+
+impl Gathered {
+    /// Nothing kept, for a fetch of `filter`.
+    fn new(filter: Filter) -> Self {
+        Self {
+            filter,
+            kept: HashMap::new(),
+            unmatched: false,
+        }
+    }
+
+    /// Take `event`, which `relay` sent.
+    fn take(&mut self, relay: RelayUrl, event: Event) {
+        if !self.filter.match_event(&event, MatchEventOptions::new()) {
+            self.unmatched = true;
+            return;
+        }
+        let kept = self.kept.entry(relay).or_default();
+        kept.insert(event);
+        if kept.len() > FETCH_KEPT {
+            kept.pop_last();
+        }
+    }
+
+    /// Every relay's events together, newest first.
+    fn finish(self) -> Fetched {
+        let events: BTreeSet<Event> = self.kept.into_values().flatten().collect();
+        Fetched {
+            events: events.into_iter().collect(),
+            unmatched: self.unmatched,
+        }
+    }
+}
 
 /// The client's NIP-42 authenticator: it posts a relay's challenge to the
 /// pump, whose machine answers it with an authentication event signed by
@@ -124,8 +175,11 @@ impl RelayClient {
     /// nothing until [`Self::connect`].
     ///
     /// `verify_subscriptions` and `ban_relay_on_mismatch` stay off, their
-    /// default in both nostr-sdk 0.44 and 0.45: the callers check what a
-    /// relay returns themselves.
+    /// default in both nostr-sdk 0.44 and 0.45: [`Self::fetch`] holds a
+    /// relay's answer to its filter, and the callers check what is left.
+    /// `verify_subscriptions` would also drop the traversal signals a relay
+    /// delivers before its EOSE, because their subscription asks for no
+    /// stored event (`limit` 0).
     pub(super) fn build(authenticator: impl Authenticator + 'static, router: SignalRouter) -> Self {
         let builder = ClientBuilder::new()
             .admit_policy(router)
@@ -190,6 +244,27 @@ impl RelayClient {
         Ok(output.success.len())
     }
 
+    /// Open the subscription `id` to `filter` again on the relay `url`,
+    /// which closed it. The client may still hold it there: it drops a
+    /// subscription closed with most reasons, but keeps one closed with
+    /// `rate-limited` or `auth-required` until the next connection, and
+    /// refuses a subscribe under an id it holds. So it is dropped first.
+    pub(super) async fn reopen(
+        &self,
+        url: &RelayUrl,
+        filter: Filter,
+        id: SubscriptionId,
+    ) -> Result<(), Error> {
+        let relay = self
+            .client
+            .relay(url)
+            .await?
+            .ok_or_else(|| Error::other("relay not found"))?;
+        relay.unsubscribe(&id).await?;
+        relay.subscribe(filter).with_id(id).await?;
+        Ok(())
+    }
+
     /// Close every relay connection and end the notification stream.
     pub(super) async fn shutdown(&self) {
         self.client.shutdown().await;
@@ -208,30 +283,37 @@ impl RelayClient {
         self.client.subscriptions().await.len()
     }
 
-    /// The events `urls` hold that match `filter`, collected until every
-    /// relay has said it has sent them all or `timeout` has passed, newest
-    /// first.
+    /// The events `urls` hold that match `filter`, the newest
+    /// [`FETCH_KEPT`] of each relay, newest first. It reads until every
+    /// relay has said it has sent them all or `timeout` has passed, whatever
+    /// any one of them sends. A relay that fails is logged and passed over.
     ///
-    /// nostr-sdk 0.45 refuses a fetch past 10,000 events by default
-    /// (`DEFAULT_FETCH_EVENTS_LIMIT`, `relay/constants.rs`); 0.44 had no such
-    /// limit, which `max_events(usize::MAX)` keeps.
+    /// The filter is applied here because the client does not hold a relay's
+    /// answer to it (see [`Self::build`]), and the events are streamed
+    /// because the client's own fetch fails as a whole at its cap.
     pub(super) async fn fetch(
         &self,
         urls: Vec<String>,
         filter: Filter,
         timeout: Duration,
-    ) -> Result<Vec<Event>, Error> {
+    ) -> Result<Fetched, Error> {
         let targets: Vec<(String, Vec<Filter>)> = urls
             .into_iter()
             .map(|url| (url, vec![filter.clone()]))
             .collect();
-        let events = self
+        let mut stream = self
             .client
-            .fetch_events(ReqTarget::manual(targets))
+            .stream_events(ReqTarget::manual(targets))
             .timeout(timeout)
-            .max_events(usize::MAX)
             .await?;
-        Ok(events.into_iter().collect())
+        let mut gathered = Gathered::new(filter);
+        while let Some((relay, item)) = stream.next().await {
+            match item {
+                Ok(event) => gathered.take(relay, event),
+                Err(error) => log::fetch_failed(&relay, &error),
+            }
+        }
+        Ok(gathered.finish())
     }
 
     /// Send `event` to `urls`, returning how many relays accepted it. An

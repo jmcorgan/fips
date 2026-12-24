@@ -163,7 +163,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     /// record: what a cross-connection move carries that `view` does not
     /// show.
     #[doc(hidden)]
-    pub fn memory(&self) -> (Option<bool>, &super::Record) {
+    pub fn memory(&self) -> (Option<bool>, &super::Record<C::Instant>) {
         (self.mem.peer_k, &self.record)
     }
 

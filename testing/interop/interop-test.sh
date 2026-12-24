@@ -737,6 +737,8 @@ check_links_round() {
 # testing/interop/check-log-levels.py fails when one is not. "handshake
 # failed" is an error's Display text, which callers log at more than one
 # level; that check names it with the reason.
+# "Session AEAD decryption failed" is the one whose lines are not simply
+# counted: judge_refusals sets aside those a session rekey explains.
 declare -A GLOBAL_PATTERNS=(
     ["PANIC|panicked"]="panics"
     ["ERROR"]="error-level log lines"
@@ -748,10 +750,84 @@ declare -A GLOBAL_PATTERNS=(
     ["handshake failed"]="handshake failures"
 )
 
+# judge_refusals <node>: judge the node's "Session AEAD decryption failed"
+# lines with fsp-refusals.py, which has the rule. Prints
+# `<explained> <unexplained>`, then each unexplained line after its reason,
+# and returns 0. When there is no verdict (the logs, a rekey line or the node
+# names could not be read, the judge did not run, or it did not account for
+# every such line) it prints why and returns 1; no count may then be assumed.
+judge_refusals() {
+    local node="$1" logs lines report rc=0 ok bad
+    if ! logs=$(docker logs "${CONTAINER[$node]:-}" 2>&1); then
+        echo "unreadable:${CONTAINER[$node]:-$node}"
+        return 1
+    fi
+    lines=$(grep -c "Session AEAD decryption failed" <<<"$logs" || true)
+    report="$(python3 "$SCRIPT_DIR/fsp-refusals.py" "$NODES_ENV" "$node" <<<"$logs" 2>&1)" || rc=$?
+    if ! [[ "${report%%$'\n'*}" =~ ^explained=([0-9]+)\ unexplained=([0-9]+)$ ]]; then
+        echo "$node: judge exit $rc, ${report##*$'\n'}"
+        return 1
+    fi
+    ok="${BASH_REMATCH[1]}"
+    bad="${BASH_REMATCH[2]}"
+    # 0 and 3 are the judge's two verdicts.
+    if [ "$((ok + bad))" != "$lines" ] || [ "$rc" -ne "$((bad > 0 ? 3 : 0))" ]; then
+        echo "$node: judge exit $rc with $ok explained and $bad unexplained of $lines lines"
+        return 1
+    fi
+    echo "$ok $bad"
+    [ "$bad" -eq 0 ] || printf '%s\n' "${report#*$'\n'}"
+    return 0
+}
+
+# scan_refusals <description>: the Phase 8 check of those lines. Fails on
+# any unexplained line, and on any node with no verdict.
+scan_refusals() {
+    local desc="$1" n s u why report ok bad failed=0
+    local -a judged=()
+    if ! why="$(python3 "$SCRIPT_DIR/fsp-refusals.py" --self-test 2>&1)"; then
+        echo "    FAIL  $desc: the judge failed its self-test, not established"
+        printf '%s\n' "$why" | sed 's/^/          /'
+        FAILED=$((FAILED + 1))
+        INTEROP_FAILURES+=("[log] $desc: the judge failed its self-test")
+        return 0
+    fi
+    for n in "${NODES[@]}"; do
+        s="${SLOT_OF[$n]}"
+        u="$(echo "$s" | tr '[:lower:]' '[:upper:]')"
+        if ! report="$(judge_refusals "$n")"; then
+            failed=1
+            judged+=("$n [$u ${SLOT_REF[$s]}@${SLOT_SHA[$s]}]: NOT JUDGED ($report)")
+            INTEROP_FAILURES+=("[log] node $n ($u ${SLOT_REF[$s]}@${SLOT_SHA[$s]}): '$desc' not judged ($report)")
+            continue
+        fi
+        read -r ok bad <<<"${report%%$'\n'*}"
+        judged+=("$n [$u ${SLOT_REF[$s]}@${SLOT_SHA[$s]}]: $ok explained by a rekey, $bad unexplained")
+        if [ "$bad" -gt 0 ]; then
+            failed=1
+            judged+=("${report#*$'\n'}")
+            INTEROP_FAILURES+=("[log] node $n ($u ${SLOT_REF[$s]}@${SLOT_SHA[$s]}): $bad unexplained x '$desc'")
+        fi
+    done
+    if [ "$failed" -eq 0 ] && [ "${#judged[@]}" -gt 0 ]; then
+        echo "    PASS  $desc: 0 unexplained"
+        PASSED=$((PASSED + 1))
+    else
+        echo "    FAIL  $desc: unexplained or not judged (expected 0 unexplained at every node)"
+        FAILED=$((FAILED + 1))
+    fi
+    [ "${#judged[@]}" -eq 0 ] || printf '%s\n' "${judged[@]}" | sed 's/^/          /'
+    return 0
+}
+
 scan_global_patterns() {
     local pat desc total n c s u
     for pat in "${!GLOBAL_PATTERNS[@]}"; do
         desc="${GLOBAL_PATTERNS[$pat]}"
+        if [ "$pat" = "Session AEAD decryption failed" ]; then
+            scan_refusals "$desc"
+            continue
+        fi
         if ! total="$(count_log_pattern "$pat")"; then
             echo "    FAIL  $desc: node logs unreadable ($total), zero not established"
             FAILED=$((FAILED + 1))
@@ -1230,6 +1306,26 @@ mp_sampler() {
     MP_SAMPLER_PID=$!
 }
 
+# mp_delta_count <pattern>: the count Phase 8 expects to be zero, over
+# every node: the unexplained lines for the session decrypt failures, every
+# matching line for the rest. Prints why instead when it has no count.
+mp_delta_count() {
+    local n report bad total=0
+    if [ "$1" != "Session AEAD decryption failed" ]; then
+        count_log_pattern "$1"
+        return
+    fi
+    for n in "${NODES[@]}"; do
+        if ! report="$(judge_refusals "$n")"; then
+            echo "$report"
+            return 1
+        fi
+        read -r _ bad <<<"${report%%$'\n'*}"
+        total=$((total + bad))
+    done
+    echo "$total"
+}
+
 # mp_delta_patterns: GLOBAL_PATTERNS counts at every node, as
 # `pattern<TAB>count` lines, for the deltas over a window. MMP link
 # teardown is left out: the kill makes one by design.
@@ -1237,7 +1333,7 @@ mp_delta_patterns() {
     local pat
     for pat in "${!GLOBAL_PATTERNS[@]}"; do
         [ "$pat" = "MMP link teardown" ] && continue
-        printf '%s\t%s\n' "$pat" "$(count_log_pattern "$pat")"
+        printf '%s\t%s\n' "$pat" "$(mp_delta_count "$pat")"
     done
 }
 
@@ -1246,7 +1342,7 @@ mp_delta_check() {
     local label="$1" before="$2" pat was now
     while IFS=$'\t' read -r pat was; do
         [ -n "$pat" ] || continue
-        now="$(count_log_pattern "$pat")"
+        now="$(mp_delta_count "$pat")"
         if is_count "$was" && is_count "$now"; then
             chk_range "$((now - was))" 0 0
         else

@@ -103,6 +103,7 @@ const NODE: &[(&str, Held)] = &[
     ("peers_by_index", Table),
     ("index_budget", Exempt(LATCH)),
     ("version_budget", Exempt(LATCH)),
+    ("handshake_budget", Exempt(LATCH)),
     ("msgtype_budget", Exempt(LATCH)),
     ("pending_outbound", Table),
     ("pending_inbound", Table),

@@ -153,8 +153,9 @@ management. See the [`fipsctl` reference](cli-fipsctl.md) for the
 command list.
 
 On Unix, the control socket is a Unix domain socket with filesystem
-permissions (mode 0770, group `fips`). On Windows, it is a TCP listener
-on localhost. TCP does not provide filesystem-level ACLs, so any local
+permissions (mode 0770, group `fips`; mode 0700, for the daemon's own user
+and root alone, where there is no `fips` group). On Windows, it is a TCP
+listener on localhost. TCP does not provide filesystem-level ACLs, so any local
 user can connect to the control port.
 
 > **Security note (Windows):** The TCP control socket on Windows is a
@@ -612,7 +613,7 @@ Controls tree construction and parent selection.
 |-----------|------|---------|-------------|
 | `node.bloom.update_debounce_ms` | u64 | `500` | Least interval between two filter updates to one peer. At least 500: a smaller value is raised to 500, with a warning at start naming the key, the configured value and the value used |
 | `node.bloom.max_inbound_fpr` | f64 | `0.20` | Antipoison cap: reject inbound `FilterAnnounce` frames whose advertised false-positive rate exceeds this value. A value below `0.20`, at or above `1.0`, or NaN runs as `0.20`, with a warning at start naming the key, the configured value and the value used. The default `0.20` corresponds to fill 0.7248 at k=5 (≈2,114 entries on the 1 KB filter); a saturated/poisoned filter is still ~100% FPR and rejected. Senders send their outgoing filter whatever its false-positive rate, so this cap alone decides whether a filter is kept |
-| `node.bloom.child_echo_threshold` | f64 | `0.8` | Child echo guard: reject a `FilterAnnounce` from a tree child, keeping its previous filter, when the filter contains more than this share of any of the last four distinct filters sent to that child beyond what its own fill explains by chance (overlap above `fill + threshold × (1 − fill)`). Applies only when the child already has a stored filter, and to each of those sent filters only when it has at least 128 set bits; an echo of a filter older than the last four passes. Meaningful in `[0.0, 1.0)`: `1.0` or above disables the guard, a value below `0.0` rejects any child filter overlapping what was sent above chance, and NaN never rejects. Rejections are counted in `bloom.child_role_rejected` |
+| `node.bloom.child_echo_threshold` | f64 | `0.8` | Child echo guard: refuse a `FilterAnnounce` from a tree child, keeping its previous filter, when the filter contains more than this share of a filter recently sent to that child (the latest, or one of the three distinct ones before it that was replaced less than 99 s ago) beyond what its own fill explains by chance (overlap above `fill + threshold × (1 − fill)`). Applies only when the child already has a stored filter, and to each of those sent filters only when it has at least 128 set bits; an echo of an older filter passes. A refused filter is held, one per child, and accepted 99 s later, or 99 s after the filter it matched was replaced if that came during the wait, so an honest child whose subtree looks like an echo is merged late: usually within about 200 s of its first refusal. A later announce that is accepted, or refused by this guard, replaces the held one; if it is refused, it waits in turn, but no longer than 99 s from the first refusal while the latest filter sent to the child, which it matches, stays the same. Two children whose subtrees trade places after two links are lost can stay refused for longer, while the filter sent to each and the one each announces all change more often than every 99 s. Meaningful in `[0.0, 1.0)`: `1.0` or above disables the guard, a value below `0.0` rejects any child filter overlapping what was sent above chance, and NaN never rejects. Rejections are counted in `bloom.child_role_rejected` |
 
 Bloom filter size (1 KB), hash count (5), and size classes are protocol
 constants and not configurable.
@@ -656,8 +657,8 @@ rekey setup that has had no answer, first after twice the measured round
 trip (at least 1 second, at most a third of the handshake timeout less one
 tick), then at doubling intervals, and gives the rekey up if no answer came
 within the handshake timeout; the next waits a backoff of one tick, doubled
-for each rekey given up in a row (at most 120 seconds at the defaults),
-plus up to 15 seconds. A session also starts a rekey, under the same holds
+for each rekey given up in a row (at most 8 seconds), plus up to 15
+seconds. A session also starts a rekey, under the same holds
 and whatever the thresholds, once it has sent data and heard nothing from
 the peer under the current keys for 30 seconds, doubling that wait while
 the silence lasts, up to `node.rekey.after_secs`; this finds a peer that
@@ -823,10 +824,12 @@ way to hand a file descriptor to another process at all, while macOS has
 > can send datagrams under this node's identity to any peer it names, and can
 > hold a port and receive mesh traffic addressed to this node on it. There is
 > no per-client authentication, no capability check and no audit trail beyond
-> the daemon's own logs. On a node with the native API enabled, treat `fips`
-> group membership exactly as you would treat the node's private key. This is
-> why the API is disabled by default, and why enabling it is an explicit
-> operator decision rather than something a package turns on. See
+> the daemon's own logs. Where there is no `fips` group the mode is `0700`,
+> and only the daemon's own user and root can open the socket. On a node with
+> the native API enabled, treat `fips` group membership exactly as you would
+> treat the node's private key. This is why the API is disabled by default, and
+> why enabling it is an explicit operator decision rather than something a
+> package turns on. See
 > [security.md](security.md#native-datagram-api).
 
 A client may hold ports 1024 through 65535. Ports 0 through 255 are reserved
@@ -943,7 +946,7 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). |
+| `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). `"[::]:2121"` carries IPv4 as well as IPv6 where the socket is dual-stack, the default on Linux and macOS; it dials an IPv4 peer only when no other UDP instance is bound to an IPv4 address, or when the peer's address names the instance. |
 | `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused |
 | `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value, and the daemon warns when clamped. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
 | `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value, and the daemon warns when clamped. |

@@ -38,6 +38,13 @@ custom parents remain unchanged, so fallback locations such as `/tmp` retain
 their system ownership and mode. Members of the `fips` group can connect
 without root.
 
+On a host with no `fips` group, or where the daemon may not give the socket
+to it, the socket's mode is `0700` instead: only the daemon's own user and
+root can connect. The packages create the group, except on OpenWrt; a source
+build and `cargo install` do not. To let other users connect, create it
+(`sudo groupadd --system fips` on Linux), add them to it and restart the
+daemon.
+
 The path can be overridden at the daemon side via
 `node.control.socket_path` in the YAML config, and at the client side
 via `fipsctl -s PATH` or `fipstop -s PATH`.
@@ -275,7 +282,7 @@ Path `state`:
 | ------- | ------- |
 | `probing` | Created, or brought back from Dead by the peer's probe, its carrier's return or its rediscovery, and not yet proven in this node's direction by an answered probe since. |
 | `live` | Proven in this node's direction, and able to carry the link. |
-| `suspect` | Was Live; its recent probes have gone unanswered, its transport lost carrier, or, on a link of more than one path, a send on it failed because the address was unreachable. |
+| `suspect` | Was Live; its recent probes have gone unanswered, its transport lost carrier, or, on a link of more than one path, a send on it failed because the address was unreachable or the path's connection had gone. |
 | `dead` | Given up on. It is still held, and still counts toward the path limits, until it is discarded to make room or its grace ends. |
 
 Path `role`:
@@ -357,7 +364,7 @@ refused announce leaves the peer's stored filter and sequence as they were.
 | `unknown_peer` | Announces from a node that is not an active peer. |
 | `stale` | Announces whose sequence is not above the one held for the peer. |
 | `fill_exceeded` | Announces whose false-positive rate is above `node.bloom.max_inbound_fpr`. |
-| `child_role_rejected` | Announces from a tree child that return the filter this node last sent it, or one sent a few sends before, above `node.bloom.child_echo_threshold`. |
+| `child_role_rejected` | Announces from a tree child that return the filter this node last sent it, or one it replaced less than 99 s ago, above `node.bloom.child_echo_threshold`. One accepted later, after its wait, also counts in `accepted`. |
 | `accepted` | Announces stored. |
 | `sent` | Announces sent. |
 | `debounce_suppressed` | Send attempts the per-peer debounce turned away; a pending update goes on a later tick. |
@@ -411,7 +418,7 @@ not reproduced here to avoid duplicating the source.
 
 | Command | Required params | Behaviour |
 | ------- | --------------- | --------- |
-| `connect` | `npub` (bech32), `address` (transport endpoint), `transport` (`udp`, `tcp`, `tor`, `nym`, `ethernet`, or `udp/<instance>`) | Asks the node to dial the peer over the named transport. A bare type is dialled on a running transport of that type; `udp/<instance>` only on the UDP instance configured under that name, running with a socket of the address's family, and with a numeric `ip:port` address. Only `udp` takes an instance. When the type is not `udp`, or the named instance cannot carry the address, the address is not dialled and no other instance is used in its place: the command fails, or succeeds without dialling, with `detail` `peer live, not dialled` for a peer whose link is live and with `refreshed` `false` and no `detail`, as a new dial reports, while a dial to the peer is already in flight. The rule and the error text are in [`fipsctl connect`](cli-fipsctl.md#connect-peer-address-transport). Returns the API result on success or an error string on failure. |
+| `connect` | `npub` (bech32), `address` (transport endpoint), `transport` (`udp`, `tcp`, `tor`, `nym`, `ethernet`, or `udp/<instance>`) | Asks the node to dial the peer over the named transport. A bare type is dialled on a running transport of that type; `udp/<instance>` only on the UDP instance configured under that name, running with a socket of the address's family (a dual-stack `[::]` socket also takes an IPv4 address), and with a numeric `ip:port` address. Only `udp` takes an instance. When the type is not `udp`, or the named instance cannot carry the address, the address is not dialled and no other instance is used in its place: the command fails, or succeeds without dialling, with `detail` `peer live, not dialled` for a peer whose link is live and with `refreshed` `false` and no `detail`, as a new dial reports, while a dial to the peer is already in flight. The rule and the error text are in [`fipsctl connect`](cli-fipsctl.md#connect-peer-address-transport). Returns the API result on success or an error string on failure. |
 | `disconnect` | `npub` (bech32) | Asks the node to drop the link to the named peer. |
 | `path_show` | `npub` (bech32) | A peer's paths at this instant: a read, served here because it needs the path machines. `data`: `peer`, `enabled`, `capable`, `link_cost`, `link_cost_held`, `pin` (`null`, or `transport_id`, `transport`, `addr` and `in_force`), and `paths[]`, each a `show_peers` path with `path_id`, `acked`, `heard_ms_ago`, `unanswered`, `mtu`, `rx_frames`, `rx_bytes` and `auth_failures`. |
 | `path_pin` | `npub` (bech32), `transport` (instance name or numeric id); optional `address` | Pins the link to the transport, or with `address` to one path on it. `data`: `pinned`, the pin as the node holds it after the request, read the same way as `path_show`'s `pin`: `transport_id`, `transport` (the instance name, `null` for an unnamed instance), `addr` (`null` for a pin of the whole transport) and `in_force` (`true` while a Live, acknowledged path the pin names is held; `false` while the pin is kept but suspended). `pinned` is `null` only for a link that has no path machine yet, or one whose last path the node has just given up and is about to close. A pin that is not in force is still a success. Refused with multipath disabled. How long a pin lasts is in [`fipsctl path`](cli-fipsctl.md#path-what). |
@@ -549,15 +556,16 @@ no other file should be kept there.
 
 The daemon binds the socket only while `node.control.enabled` is true,
 when it binds the control socket, with the same mode (`0770`) and group
-(`fips`), and logs `IPv6 adapter status socket listening`. The
-adapter's path is 8 bytes longer than the control socket's, so a control
-socket path within 8 bytes of the Unix socket path limit (107 bytes on
-Linux) binds while the adapter's cannot: the daemon logs a warning and
-runs without the adapter's socket, and `fipsctl` and `fipstop` then show
-`disabled`, `-` and `0` for the TUN keys. A client given a symlink to the
-control socket follows it to the real socket before deriving the
-adapter's path (`fips::config::ipv6tun_client`), so it reaches the
-adapter beside the real socket.
+(`fips`), or mode `0700` without that group, and logs `IPv6 adapter
+status socket listening`. The adapter's path is 8 bytes longer than the
+control socket's, so a control socket path within 8 bytes of the Unix
+socket path limit (107 bytes on Linux) binds while the adapter's cannot:
+the daemon logs a warning and runs without the adapter's socket, and
+`fipsctl` and `fipstop` then show `disabled`, `-` and `0` for the TUN
+keys. A client given a symlink to the control socket follows it to the
+real socket before deriving the adapter's path
+(`fips::config::ipv6tun_client`), so it reaches the adapter beside the
+real socket.
 
 On Windows any local user can connect to `21212`, as to the control
 port. Two daemons on one Windows host need control ports that are not 2

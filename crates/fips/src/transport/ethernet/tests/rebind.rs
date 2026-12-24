@@ -377,3 +377,37 @@ fn a_socket_reports_its_bound_index_until_the_interface_is_unregistered() {
         drop(away);
     });
 }
+
+/// An interface can go away after the socket is bound and before its MAC
+/// address and MTU are read, as `br-lan` does when a network reload meets
+/// the daemon's start. Either read then reports the interface absent, which
+/// the binder waits out, and goes on doing so once a new interface has taken
+/// the name, since the socket is not bound to that one.
+#[test]
+#[ignore = "needs root: creates network namespaces"]
+fn a_bound_socket_whose_interface_was_deleted_or_replaced_reads_as_absent() {
+    BridgeNetns::new().run(|ns| async move {
+        let socket = PacketSocket::open(NODE_IF, 0x88b5).expect("open (needs root)");
+        assert_eq!(socket.local_mac().unwrap(), ns.mac(NODE_IF));
+        assert_eq!(socket.interface_mtu().unwrap(), 1500);
+
+        let absent = |when: &str| {
+            let mac = socket.local_mac();
+            assert!(
+                matches!(&mac, Err(TransportError::InterfaceUnavailable { interface })
+                    if interface == NODE_IF),
+                "the MAC address read of a {when} interface: {mac:?}"
+            );
+            let mtu = socket.interface_mtu();
+            assert!(
+                matches!(&mtu, Err(TransportError::InterfaceUnavailable { interface })
+                    if interface == NODE_IF),
+                "the MTU read of a {when} interface: {mtu:?}"
+            );
+        };
+        ns.ip(&["link", "del", NODE_IF]);
+        absent("deleted");
+        ns.veth(NODE_IF);
+        absent("replaced");
+    });
+}

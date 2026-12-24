@@ -36,6 +36,7 @@ use crate::transport::socks5::{
 };
 use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
 use crate::transport::tcp::{INBOUND_FIRST_FRAME_TIMEOUT, INBOUND_IDLE_TIMEOUT, InboundDeadline};
+use crate::utils::accept;
 use control::{ControlAuth, TorControlClient, TorMonitoringInfo};
 use fips_core::transport::{TransportAddr, TransportId};
 use stats::TorStats;
@@ -1402,18 +1403,9 @@ async fn tor_accept_loop(
         "Onion service accept loop starting"
     );
 
+    let what = format!("Onion service {transport_id}");
     loop {
-        let (stream, peer_addr) = match listener.accept().await {
-            Ok(result) => result,
-            Err(e) => {
-                warn!(
-                    transport_id = %transport_id,
-                    error = %e,
-                    "Onion service accept error"
-                );
-                continue;
-            }
-        };
+        let (stream, peer_addr) = accept::next(&what, || listener.accept()).await;
 
         // Check inbound connection cap. Counts only inbound (accepted)
         // connections currently held in the pool; outbound (SOCKS5-connect)
@@ -1598,6 +1590,10 @@ mod connection_tests;
 #[cfg(test)]
 #[path = "tests/monitoring.rs"]
 mod monitoring_tests;
+
+#[cfg(all(test, unix))]
+#[path = "tests/accept.rs"]
+mod accept_tests;
 
 #[cfg(test)]
 mod tests {

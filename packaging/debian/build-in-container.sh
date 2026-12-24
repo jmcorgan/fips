@@ -6,6 +6,8 @@
 # Usage: build-in-container.sh --version V --output-dir DIR --name-file PATH
 #                              [--features LIST]
 #
+# HOST_UID and HOST_GID, when both are set, own the finished package.
+#
 # The target volume is shared by every checkout on the host. Cargo decides
 # whether a workspace crate is up to date from file modification times, and a
 # crate's artifacts carry no trace of which tree they came from, because every
@@ -200,6 +202,10 @@ else
 fi
 packaging/debian/build-deb.sh "${deb_args[@]}" >&2
 PACKAGE="$DEST_DIR/$(head -n 1 "$NAME_FILE")"
+# This runs as root, and the output directory is the caller's.
+if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
+    chown "$HOST_UID:$HOST_GID" "$PACKAGE"
+fi
 
 PACKAGED_HASHES=$(uplift_hashes) || {
     say "a binary the package needs was removed from $CARGO_TARGET_DIR/release during packaging"

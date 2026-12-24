@@ -181,10 +181,8 @@ builds, and changes no line of the core, the machine or the bundle.
   the record) and when its own rekey started. A start's acts
   of a transport losing or regaining carrier and being removed go to
   every held peer's bundle.
-  It names, for the exemption in `explore.rs`, the pairs its bundles hold as
-  acknowledged paths that are not Live (`Party::lapsed`), and for the
-  shared schedules whether the core counts a held peer heard
-  (`Party::heard`).
+  It names, for the shared schedules, whether the core counts a held peer
+  heard (`Party::heard`).
   Under a candidate rule (`../candidates.rs`) the core may keep the
   session a peer is held on beside its next one: the shell then keeps
   that peer's machines and what it holds for it in a kept slot,
@@ -321,31 +319,29 @@ builds, and changes no line of the core, the machine or the bundle.
   only inside a machine, in a field neither `view` nor `bindings` shows,
   has its own key and its own successors (`KeyFromView`,
   `KeyOmitsBundle`). And the exemption of a healed leaf's breaches: a
-  split a known shape left (`oracle::by_shape`), the breach `pins.rs`
-  holds of a connection-closed pair the node's bundle holds as an
-  acknowledged path that is not Live (`lapsed`), and what the model's
+  split a known shape left (`oracle::by_shape`), and what the model's
   missing link-dead timer leaves beside a joint node (`untimed`): the
   model still holds a joint node whose timer removed it after the link's
   frames were lost, and refuses every redial (one off the link of a
   peering it has not heard from, while that link can be reached), so the
   joint node holds a configured peer it cannot reach and the model keeps
   the refused redial's connection open. A node runs the timer too; two
-  joint nodes never reach it. A test shows the pinned breach exempted by
-  its cause and a settled, capable pair not, and builds the model's case
+  joint nodes never reach it. A test builds that case
   by hand, the model answering one dial on UDP from a joint node
   configured with its TCP home, showing the exemption spares that world's
-  two breaches and nothing else in it. The reaches and sweeps of every
+  two breaches and nothing else in it, and that a settled, capable pair
+  leaves no breach at all. The reaches and sweeps of every
   start at each pairing, and the core's own explorer on joint nodes, were
   retired.
 - `pins.rs`: pins of what the joint world found. A known-defect pin is
   ignored, listed in `testing/ignored-tests.txt` and run by the
   known-defect lane, which reds when one passes; the fix that turns one
   green un-ignores it in the same change, and it then runs in every
-  build. Ignored today, one: a proven second path
-  whose connection fails: the bundle asks for a connection only for a
-  path it admitted or whose connect failed, so the path stays
-  acknowledged with no connection until its Dead grace ends, and the link
-  counts a pair it cannot reach (start 2 at On with On). And one for each
+  build. Ignored today, none. One was: a proven second path
+  whose connection fails is connected again by the end that dialled it,
+  so no link counts a pair it cannot reach (start 2 at On with On;
+  `DroppedStaysLinked`, a switch of the mutation lane, puts the defect
+  back). And one for each
   pinned clause of the joint world's
   oracles, in the unwired core, each now met by the core and run in every
   build: a frame from another transport leaves the core's record of where

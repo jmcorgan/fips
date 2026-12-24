@@ -259,7 +259,8 @@ pub enum TransportError {
 
     /// No connection to the address exists, and the send did not open one.
     /// The connection a reply was meant for has gone; the remote's next
-    /// attempt arrives on a new one.
+    /// attempt arrives on a new one. A link's path machine is told of it as
+    /// a connection gone, apart from an unreachable address.
     #[error("not connected")]
     NotConnected,
 
@@ -1207,6 +1208,19 @@ impl TransportHandle {
         }
     }
 
+    /// The address the UDP socket held now sends to in order to reach
+    /// `remote` (see [`udp_dial_addr`]). `None` when it cannot, when no
+    /// socket is held, and for other transports.
+    pub(crate) fn udp_dial_addr(
+        &self,
+        remote: std::net::SocketAddr,
+    ) -> Option<std::net::SocketAddr> {
+        match self {
+            TransportHandle::Udp(t) => udp_dial_addr(t.local_addr()?, t.only_v6(), remote),
+            _ => None,
+        }
+    }
+
     /// Whether the bound socket is IPv6 and receives IPv6 only (UDP only,
     /// returns false for other transports).
     pub fn only_v6(&self) -> bool {
@@ -1714,6 +1728,32 @@ fn pick_for_family(results: &[SocketAddr], local: Option<SocketAddr>) -> Option<
                 .find(|r| r.is_ipv4() == local.is_ipv4())
         })
         .or_else(|| results.first().copied())
+}
+
+/// The address a UDP socket bound at `local` sends to in order to reach
+/// `remote`, or `None` when it cannot send to that family. `only_v6` is the
+/// socket's `IPV6_V6ONLY`.
+///
+/// A socket on the IPv6 wildcard without `IPV6_V6ONLY` is dual-stack: it
+/// reaches an IPv4 peer at the IPv4-mapped form of its address, which is also
+/// what its receive side names the peer by.
+pub(crate) fn udp_dial_addr(
+    local: SocketAddr,
+    only_v6: bool,
+    remote: SocketAddr,
+) -> Option<SocketAddr> {
+    match (local, remote) {
+        (SocketAddr::V4(_), SocketAddr::V4(_)) | (SocketAddr::V6(_), SocketAddr::V6(_)) => {
+            Some(remote)
+        }
+        (SocketAddr::V6(local), SocketAddr::V4(remote))
+            if local.ip().is_unspecified() && !only_v6 =>
+        {
+            let mapped = remote.ip().to_ipv6_mapped();
+            Some(SocketAddr::new(mapped.into(), remote.port()))
+        }
+        _ => None,
+    }
 }
 
 /// "IPv4" / "IPv6", for messages.

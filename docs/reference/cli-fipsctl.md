@@ -142,7 +142,7 @@ and `detail` fields.
 | -------- | ----------- |
 | `peer` | npub (bech32) or hostname from `/etc/fips/hosts`. |
 | `address` | Transport endpoint, e.g. `192.168.1.10:2121`, `[2001:db8::1]:2121`, or a Tor onion. FIPS-mesh ULAs (`fd00::/8`) are rejected when the transport is a bare `udp`, `tcp` or `ethernet`; the `udp/<instance>` form is not checked. |
-| `transport` | One of `udp`, `tcp`, `tor`, `nym`, `ethernet`, or `udp/<instance>`, the form a peer's configured address takes ([configuration.md](configuration.md#peers-peers)). A bare type is dialled on a running transport of that type. `udp/<instance>`, for example `udp/wired`, is dialled only on the UDP instance configured under that name, which must be running with a socket of the address's family; write the address as a numeric `ip:port`. Only `udp` takes an instance. When the type is not `udp`, or the named instance cannot carry the address, the address is not dialled and no other instance is used in its place. The command then either fails, normally with `no transport available for type: no operational transport for any of <npub>'s addresses` (a node with no outbound slot free fails earlier, with `no transport available for type: no outbound slots available for <npub>`), or succeeds without dialling: for a peer whose link is live with `detail` `peer live, not dialled`, and while a dial to the peer is already in flight with `refreshed` `false` and no `detail`, the same reply a new dial gives. |
+| `transport` | One of `udp`, `tcp`, `tor`, `nym`, `ethernet`, or `udp/<instance>`, the form a peer's configured address takes ([configuration.md](configuration.md#peers-peers)). A bare type is dialled on a running transport of that type. `udp/<instance>`, for example `udp/wired`, is dialled only on the UDP instance configured under that name, which must be running with a socket of the address's family (a dual-stack `[::]` socket also takes an IPv4 address); write the address as a numeric `ip:port`. Only `udp` takes an instance. When the type is not `udp`, or the named instance cannot carry the address, the address is not dialled and no other instance is used in its place. The command then either fails, normally with `no transport available for type: no operational transport for any of <npub>'s addresses` (a node with no outbound slot free fails earlier, with `no transport available for type: no outbound slots available for <npub>`), or succeeds without dialling: for a peer whose link is live with `detail` `peer live, not dialled`, and while a dial to the peer is already in flight with `refreshed` `false` and no `detail`, the same reply a new dial gives. |
 
 ### `disconnect <peer>`
 
@@ -446,6 +446,11 @@ so; `profile tick status` then reports `stopped_by_cap` until the next
 | `1` | An argument value `fipsctl` itself rejects (a `connect` address, an unknown host name), control-socket connection failure, daemon returned `{"status":"error",...}`, or local I/O failure (keygen). The error message is printed to stderr. |
 | `2` | A usage error the argument parser catches: an unknown command or option, or a missing or malformed argument. The usage message is printed to stderr. `--help` and `--version` exit `0`. |
 
+When the program reading its output closes the pipe early, as
+`fipsctl show status | head -1` may, `fipsctl` prints nothing more and
+finishes with the status the command itself earned. A `probe` therefore
+still runs to its verdict.
+
 ## Environment
 
 | Variable | Description |
@@ -464,7 +469,9 @@ so; `profile tick status` then reports `stopped_by_cap` until the next
 
 If you get `Permission denied` connecting to the socket on Linux,
 add your user to the `fips` group (`sudo usermod -aG fips $USER`)
-and log out and back in.
+and log out and back in. On a host with no `fips` group only root and
+the daemon's own user can connect: create the group first (`sudo groupadd
+--system fips`) and restart the daemon.
 
 Before sending a request, `fipsctl` checks which account is serving the
 socket, including a path given with `-s`. It talks only to a server running

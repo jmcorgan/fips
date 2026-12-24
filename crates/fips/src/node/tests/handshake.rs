@@ -4589,6 +4589,33 @@ async fn an_unreadable_msg3_leaves_the_pending_leg_for_the_genuine_msg3() {
     stop_hs(&mut responder).await;
 }
 
+#[tokio::test]
+async fn a_flood_of_unreadable_msg3s_logs_a_bounded_number_of_lines() {
+    let start = std::time::Instant::now();
+    let mut initiator = make_hs_node(Config::new()).await;
+    let mut responder = make_hs_node(Config::new()).await;
+    let msg3 = drive_to_msg3(&mut initiator, &mut responder, 1000).await;
+    let forged = unreadable_msg3(&msg3);
+
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    for _ in 0..200 {
+        responder.node.handle_msg3(forged.clone()).await;
+    }
+    drop(guard);
+    let lines = logs
+        .lines_with("Unreadable msg3, keeping the pending leg")
+        .len() as u64;
+    let ceiling = 10 + start.elapsed().as_secs_f64().ceil() as u64;
+    assert!(
+        (10..=ceiling).contains(&lines),
+        "200 unreadable msg3s logged {lines} lines; the budget is a burst of 10, then one a \
+         second (at most {ceiling} here)"
+    );
+
+    stop_hs(&mut initiator).await;
+    stop_hs(&mut responder).await;
+}
+
 // ===========================================================================
 // A msg1 that differs from the one a pending inbound leg answered gets its own
 // leg. XX msg2 is bound to the initiator's ephemeral in msg1, so answering a

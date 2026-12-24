@@ -138,7 +138,9 @@ cp "${SCRIPT_DIR}/README.install.md" "${STAGING_DIR}/"
 
 chmod +x "${STAGING_DIR}/install.sh" "${STAGING_DIR}/uninstall.sh"
 
-# Create tarball (reproducible: normalize timestamps, ownership, and sort order)
+# Create tarball (reproducible: normalize timestamps, ownership, modes, and
+# sort order). The staged files' modes follow the builder's umask, and the
+# directory takes setgid from a shared group directory.
 cd "${DEPLOY_DIR}"
 
 # Default SOURCE_DATE_EPOCH to git commit timestamp if not set
@@ -149,7 +151,7 @@ fi
 
 TAR_REPRO_FLAGS="--mtime=@${SOURCE_DATE_EPOCH} --sort=name"
 if tar --version 2>/dev/null | grep -q 'GNU tar'; then
-    TAR_REPRO_FLAGS="${TAR_REPRO_FLAGS} --numeric-owner --owner=0 --group=0"
+    TAR_REPRO_FLAGS="${TAR_REPRO_FLAGS} --numeric-owner --owner=0 --group=0 --mode=u+rwX,go+rX,go-w,ug-s"
 fi
 COPYFILE_DISABLE=1 tar ${TAR_REPRO_FLAGS} -czf "${TARBALL_NAME}.tar.gz" "${TARBALL_NAME}/"
 rm -rf "${STAGING_DIR}"

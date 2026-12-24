@@ -43,6 +43,14 @@ fn settled(to: &PathRef, ok: bool) -> Input {
     }
 }
 
+/// A send on `to` found its connection gone.
+fn dropped(to: &PathRef) -> Input {
+    Input::Dropped {
+        transport: to.transport,
+        addr: to.addr.clone(),
+    }
+}
+
 /// The peer's probe from its path `path_id`, `len` bytes long, on `to`.
 fn probed(to: &PathRef, path_id: u32, len: usize) -> Input {
     Input::Probe {
@@ -75,8 +83,8 @@ fn closing(to: &PathRef, ours: u32) -> Input {
 /// implement it would give them to a node whose original path is ours,
 /// with transport 2 connection-oriented: the peer's probes on the original
 /// pair and two new ones, candidates on both kinds of transport, an ack
-/// and a close naming the original path, and both reports of a
-/// connection.
+/// and a close naming the original path, both reports of a connection
+/// asked for, and one of a connection gone.
 fn offered(ours: u32) -> Vec<Input> {
     let far = pair(t(2), addr(6));
     Vec::from([
@@ -89,6 +97,7 @@ fn offered(ours: u32) -> Vec<Input> {
         closing(&p(), ours),
         settled(&far, true),
         settled(&far, false),
+        dropped(&far),
     ])
 }
 
@@ -148,7 +157,7 @@ fn a_disabled_bundle_discards_path_messages_and_changes_nothing() {
     // It holds no candidate and takes no report of a connection, where an
     // enabled bundle, once capable, connects, probes and admits.
     let far = pair(t(2), addr(6));
-    let inputs = [found(&far), found(&r()), settled(&far, true)];
+    let inputs = [found(&far), found(&r()), settled(&far, true), dropped(&far)];
     let mut n = Node::disabled(113).with(Stub::default().oriented(t(2)));
     for (k, input) in inputs.iter().enumerate() {
         assert!(!stirs(&mut n, 10 * k as u64, input.clone()), "{input:?}");

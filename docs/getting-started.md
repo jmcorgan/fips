@@ -232,6 +232,8 @@ nix develop               # dev shell with the toolchain + build deps
 
 This path produces binaries only — it does not run the installer, so
 there are no systemd units, no `fips` group, and no default `fips.yaml`.
+Without the group, only the daemon's own user and root can run `fipsctl`
+and `fipstop` against it.
 On NixOS, wire the daemon in through your system configuration using the
 flake's `nixosModules.default` output instead: import it and set
 `services.fips.enable = true`. See

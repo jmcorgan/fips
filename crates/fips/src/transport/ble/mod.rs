@@ -76,6 +76,7 @@ use super::{
     TransportState, TransportType,
 };
 use crate::config::BleConfig;
+use crate::utils::accept;
 use addr::BleAddr;
 use fips_core::identity::NodeAddr;
 use fips_core::transport::{TransportAddr, TransportId};
@@ -728,7 +729,9 @@ impl<I: BleIo> BleTransport<I> {
     /// If no connection exists, triggers a background connect and fails
     /// fast. The next send retry (typically 1s later for handshake msg1)
     /// will find the connection established. This avoids blocking the
-    /// event loop on L2CAP connect (up to 10s).
+    /// event loop on L2CAP connect (up to 10s). The error is
+    /// [`TransportError::NotConnected`], as on the other
+    /// connection-oriented transports.
     pub async fn send_async(
         &self,
         addr: &TransportAddr,
@@ -764,7 +767,7 @@ impl<I: BleIo> BleTransport<I> {
             None => {
                 // Fire-and-forget: connect_async spawns a background task
                 let _ = self.connect_async(addr).await;
-                return Err(TransportError::SendFailed("not connected".into()));
+                return Err(TransportError::NotConnected);
             }
         };
 
@@ -1150,6 +1153,10 @@ impl<I: BleIo> Transport for BleTransport<I> {
 /// An inbound at an address that already has a channel is not dropped: the
 /// pool decides, and holds it if the peer dialled while we did (see
 /// [`pool::admit`]). Only a newly linked address is reported to the node.
+///
+/// The loop ends only with the transport. An accept that fails is tried again,
+/// after a pause where the failure would recur, so a passing shortage of
+/// descriptors does not end inbound links until the next restart.
 async fn accept_loop<A>(
     mut acceptor: A,
     channels: Channels<A::Stream>,
@@ -1158,6 +1165,7 @@ async fn accept_loop<A>(
     A: io::BleAcceptor,
     A::Stream: 'static,
 {
+    let what = format!("BLE {}", channels.transport_id);
     loop {
         match acceptor.accept().await {
             Ok(stream) => {
@@ -1170,11 +1178,16 @@ async fn accept_loop<A>(
                     Ok(_) | Err(_) => {}
                 }
             }
-            Err(e) => {
-                warn!(error = %e, "BLE accept error");
-                break;
-            }
+            Err(e) => accept::failed(&what, &accept_error(e)).await,
         }
+    }
+}
+
+/// A failed BLE accept as the I/O error [`accept::failed`] judges.
+fn accept_error(error: TransportError) -> std::io::Error {
+    match error {
+        TransportError::Io(error) => error,
+        error => std::io::Error::other(error),
     }
 }
 
@@ -1602,6 +1615,10 @@ async fn scan_probe_loop<I: io::BleIo>(
 // ============================================================================
 // Tests
 // ============================================================================
+
+#[cfg(all(test, unix))]
+#[path = "tests/accept.rs"]
+mod accept_tests;
 
 #[cfg(test)]
 #[path = "tests/close.rs"]

@@ -12,15 +12,17 @@ decode announcements, call `BloomState`, and send what it returns.
   `BloomFilter`, `FilterAnnounce`, the filter size, hash count, v1 size
   class and acceptance cap are documented and stable. The `BloomState`
   re-export and the echo-check constants (`ECHO_MIN_BITS`,
-  `ECHO_WARN_MS` and `SENT_HISTORY`) are `#[doc(hidden)]`: a driver
+  `ECHO_WARN_MS`, `ECHOAGE_MS` and `SENT_HISTORY`) are `#[doc(hidden)]`: a driver
   needs them, but their shape may still change, so they are outside the
   crate's semver promise.
 - `core.rs`: `BloomFilter`, the bit array with its insert, merge and
   query operations and its fill ratio and false-positive estimate.
 - `state.rs`: `BloomState`, the per-peer inbound filters, the outgoing
-  filter computation, the decision of when to send an update, and the
-  history of filters sent to each peer.
-- `limits.rs`: the filter size, the v1 size class and the hash count.
+  filter computation, the decision of when to send an update, the
+  history of filters sent to each peer, and the filter the echo check
+  holds from each.
+- `limits.rs`: the filter size, the v1 size class, the hash count and the
+  child echo check's limits.
 - `wire.rs`: `FilterAnnounce` and its codec.
 - `tests/`: the unit tests; its README describes it.
 
@@ -52,11 +54,13 @@ to each peer, oldest dropped first; sending a kept filter again moves it
 to the newest place rather than keeping it twice. `last_sent_filter`
 returns the newest, and every reader that wants "what the peer was last
 sent" (change detection, the announce delivery record, the control API
-and the status snapshot) reads only that. `sent_history` returns all of
-them, newest first, and only fips-mesh's child echo check reads it.
-`forget_sent` (the peer restarted) and `remove_peer_state` (the peer was
-removed) clear the whole history, so it is cleared wherever the newest
-filter is, and by no other path.
+and the status snapshot) reads only that. `sent_history` returns them
+newest first, without those replaced `ECHOAGE_MS` (99 s) ago or longer,
+and only fips-mesh's child echo check reads it. `forget_sent` (the peer
+restarted) and `remove_peer_state` (the peer was removed) clear the whole
+record, history and held filter together, so both are cleared wherever the
+newest filter is. A redial's swap, which keeps the peer's identity, clears
+neither.
 
 The child echo check refuses a tree child's announce that returns a
 filter this node sent it (`BloomFilter::echoes`, at
@@ -64,9 +68,60 @@ filter this node sent it (`BloomFilter::echoes`, at
 kept filter with the same bound, because a child whose view lags can
 return an earlier filter, which may overlap the latest by less than the
 bound. An echo of a filter older than the history still passes and is
-stored, and because a refusal leaves the stored filter as it was
-(FRC-1402 Section 4.6.2), it is kept until the child's next accepted
-filter.
+stored, and it is kept until the child's next accepted filter.
+
+An honest child can look the same. When a region this node reached another
+way moves under the child, the child's filter returns most of what it was
+sent, and a child with nothing new to say announces that only once. Two
+things keep that refusal from lasting:
+
+- **The age limit.** A filter that was replaced `ECHOAGE_MS` ago is no
+  longer tested against. The age runs from the replacement and not from the
+  send, because a child builds on a filter for as long as it is the newest;
+  the newest therefore never ages. `limits.rs` derives the 99 s from the
+  longest a real echo is expected to lag.
+- **The held filter.** A refused filter is kept, one per peer
+  (`hold_filter`), whichever sent filter it matched, and fips-mesh tests it
+  again on every tick. It is stored once it has waited `ECHOAGE_MS` and
+  matches no earlier filter in the history. The wait runs from the refusal,
+  and starts over (`renew_held`) while the filter still matches the newest
+  one sent, so a run of quick sends that pushes the match out of the history
+  does not release a fresh echo early. That ends `ECHOAGE_MS` after the
+  refusal, when a filter that still matches the newest is stored. A fresher
+  announce from the peer that is accepted, or refused as an echo, replaces
+  the held filter; one refused for another reason leaves it. One with a
+  lower sequence than the held filter's is stale. When the held filter and
+  the one replacing it both match the newest sent, the `ECHOAGE_MS` limit
+  runs on from the earlier refusal, or from when that newest filter was sent
+  if that came later, so a child that goes on announcing small changes does
+  not put its own acceptance off. Once a different filter is sent, the limit
+  runs from the last refusal.
+
+The end to starting over matters because a refusal keeps the child's old
+filter in what this node sends on. When two regions trade places between two
+children and the far ends of the lost links notice first, each child's new
+filter matches the newest one it was sent, and only accepting the other
+child's would replace that one. The two children can hang off different
+nodes, where neither node can see the other's refusal, so only time ends it.
+
+A region is therefore missing upward for about 99 s after the filter it
+matched was replaced or its last announce was refused, whichever is later;
+up to about 200 s when that filter is replaced late in the wait or the child
+announces again during it, and longer where nodes on the way up refuse it
+one after another.
+
+A filter that keeps matching the newest one sent is thus stored once 99 s
+pass in which its child is not refused again, or in which the child is
+refused but sent nothing different. An echo and a moved region cannot be
+told apart there, which leaves one case on each side:
+
+- A real echo is stored after 99 s when it is the child's last word, or when
+  the child repeats it while the filter it returns stands. A lasting echo of
+  filters that change more often than that is not stored, as long as it
+  follows them as often.
+- Two regions that trade places stay refused for as long as the filter sent
+  to each child and the one each announces both change more often than every
+  99 s. The refusals end when one of these four pauses for that long.
 
 An independent filter crosses one comparison by chance with some
 probability `p`; across the history the chance is at most `4p` (union

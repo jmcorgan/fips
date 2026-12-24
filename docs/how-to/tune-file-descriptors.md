@@ -47,8 +47,19 @@ descriptors, every syscall that allocates one — `socket()`, `accept()`,
 `open()`, `pipe()` — fails with `EMFILE`, which surfaces as:
 
 - failed peer admission (new peers cannot be accepted),
-- failed handshakes (the daemon cannot open the per-peer socket), and
-- dropped discovery (relay or probe sockets cannot be created).
+- failed handshakes (the daemon cannot open the per-peer socket),
+- dropped discovery (relay or probe sockets cannot be created), and
+- a warning every second from each listener a connection is waiting on:
+  the control and status sockets, and the TCP, Tor and Bluetooth
+  transports. The line ends in `accept failed`, as in
+  `TCP transport:2 accept failed error=Too many open files (os error 24)`.
+
+Up to v0.6.0 the TCP, Tor and IPv6 adapter status listeners, and the
+control socket of `fips-gateway`, retried at once instead of waiting a
+second. There, one waiting connection keeps a CPU core busy and floods the
+log for as long as the shortage lasts, and on a log file that rolls by
+size the flood pushes out the older history. The Bluetooth transport
+stopped accepting connections until the next restart.
 
 These symptoms appear only under load, once the node has accumulated
 enough peers to cross the ceiling, so they can be easy to misattribute.
@@ -122,16 +133,6 @@ the limit bump would only delay the wall. The current data plane has
 been audited as leak-free (every per-peer descriptor has a guaranteed
 close on every teardown path), so a climbing ratio at fixed peer count
 would be a regression worth investigating.
-
-## A note on deployment lines
-
-The per-peer connected-UDP socket — the amplifier behind the
-`3·P` term — is present on the master and next data planes. It is **not
-yet present on the maintenance line**. On maintenance-only deployments
-the 3-descriptor-per-peer term does not apply, and FD pressure comes
-only from the fixed consumers listed above. Raising `LimitNOFILE` there
-is still worthwhile as forward-looking headroom, and harmless where the
-amplifier is absent.
 
 ## See also
 

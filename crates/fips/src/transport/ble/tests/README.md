@@ -11,6 +11,10 @@ items.
 - `recall.rs`: tests for `recall.rs`, the probe loop's bounded memory of
   link addresses: the bound on non-live addresses, eviction order, the age
   limit, and that live addresses are never dropped.
+- `accept.rs`, declared from `mod.rs` as `mod accept_tests`, Unix only: the
+  accept loop, given an acceptor whose first accepts fail for want of a
+  descriptor, waits between attempts and takes the link waiting when the
+  shortage ends. It runs on tokio's paused clock.
 - `close.rs`, declared from `mod.rs` as `mod close_tests`: what a channel's
   writer may do to the pool when its write fails. It removes its own channel
   and leaves the other channel at the address pooled. The file builds pool
@@ -39,7 +43,8 @@ items.
   `connection_state_sync`): held-off dials, the first retry after a
   refusal, the doubling waits and their cap, clearing on a completed dial,
   the bounded book, timeouts, and the `Failed` state the node reads while a
-  dial is held off. It also checks that every dial takes its own entry out
+  dial is held off. A send with no connection fails as `NotConnected` and
+  starts a dial. It also checks that every dial takes its own entry out
   of `connecting` when it ends: one that fails at once, and one whose
   connect completes and whose link is pooled, held beside the channel the
   peer dialled to us, or refused by a full pool. Declared from `mod.rs` as

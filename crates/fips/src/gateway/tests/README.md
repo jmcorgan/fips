@@ -28,8 +28,9 @@ declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod
   with request bytes unread. It also checks that `show_mappings`, given a
   mapping keyed as a `.fips` answer keys it, carries no `node_addr`, and
   never the padded pool key: a mesh address carries only 15 bytes of the
-  node address, so the reply names the node by `mesh_addr`. Runs without
-  root.
+  node address, so the reply names the node by `mesh_addr`. The accept loop,
+  in a process with no descriptor left (`crate::testutil::shortage`), waits
+  between attempts and answers once one is free. Runs without root.
 - `dns.rs` tests `../dns.rs` as module `mesh_tests`: the gateway forwards
   only names whose last wire label is `fips` and refuses the rest, a single
   label holding a dot among them; and the gateway DNS

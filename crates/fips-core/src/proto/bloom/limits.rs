@@ -1,4 +1,7 @@
-//! v1 bloom filter sizing constants (the tunables).
+//! v1 bloom filter sizing constants and the child echo check's limits (the
+//! tunables).
+
+use crate::proto::mmp::delivery::FALLBACK_MS;
 
 /// Default filter size in bits (1KB = 8,192 bits).
 ///
@@ -42,10 +45,29 @@ pub const ECHO_MIN_BITS: usize = 128;
 /// rather than the latest, so an announce is tested against each kept filter
 /// with the same bound. Each comparison keeps its own false-cross chance, so
 /// across the history the chance is at most this many times one comparison's
-/// (`crates/fips-core/src/proto/bloom/README.md` gives the figures). An echo of a filter
-/// older than the history still passes. Costs one filter (1 KB) per kept
-/// filter per peer.
+/// (`crates/fips-core/src/proto/bloom/README.md` gives the figures). An echo
+/// of a filter older than the history, or replaced [`ECHOAGE_MS`] ago, still
+/// passes. Costs one filter (1 KB) per kept filter per peer.
 pub const SENT_HISTORY: usize = 4;
+
+/// How long after a filter sent to a peer was replaced the child echo check
+/// still tests against it, and how long a filter it refused is held before it
+/// can be accepted, in milliseconds: 99 s.
+///
+/// An honest child whose subtree this node used to reach another way returns
+/// most of what it was sent, exactly as an echo does. Time tells them apart:
+/// an echo follows the filters it is built from, so a real one soon returns
+/// the newest instead. The age runs from when the filter was replaced and not
+/// from when it was sent, because a child builds on it for as long as it is
+/// the newest.
+///
+/// A filter reaches a child's own announce over at least three crossings:
+/// this node to the child, the child to another node, and that node back to
+/// the child. One crossing takes at most about 33 s when its announce is lost
+/// once: [`FALLBACK_MS`] until the resend falls due, a tick (1 s) to send it,
+/// a tick and the 500 ms debounce before the receiver sends on, and 500 ms of
+/// link delay.
+pub const ECHOAGE_MS: u64 = 3 * (FALLBACK_MS + 3_000);
 
 /// How long after a child echo refusal from a peer is logged at WARN the
 /// later refusals from that peer are logged at DEBUG, in milliseconds.

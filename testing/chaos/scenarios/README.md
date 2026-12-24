@@ -69,7 +69,8 @@ bound. That block is the place to look before changing a threshold.
 - `testing/check-ci-parity.sh` compares the chaos legs of the two CI
   runners by scenario name and flags, not this directory, so adding a file
   here runs it nowhere until it is added to `CHAOS_SUITES` and the GitHub
-  matrix together, or to `NIGHTLY_CHAOS` with a reason in that script.
+  matrix together, or to `NIGHTLY_CHAOS` or `NIGHTLY_LONG` with a reason in
+  that script.
 
 ## Rules for changing them
 

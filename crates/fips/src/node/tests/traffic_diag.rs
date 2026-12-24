@@ -1,5 +1,6 @@
-//! Unknown FMP versions, unknown link types, filter announces and forwarded lookups
-//! carry the fields that say where they came from and what they carried.
+//! Unknown FMP versions, unknown link types, malformed session setups,
+//! refused receiver reports, filter announces and forwarded lookups carry
+//! the fields that say where they came from and what they carried.
 //!
 //! Each test drives the condition a line reports through the real handler,
 //! finds the line by its exact message, and checks the discriminating fields
@@ -13,9 +14,13 @@ use super::link_setup_diag::{expect_line, field};
 use super::spanning_tree::{TestNode, cleanup_nodes, run_tree_test};
 use super::*;
 use crate::proto::bloom::{BloomFilter, FilterAnnounce};
+use crate::proto::fmp::wire::{
+    FMP_VERSION, MSG1_WIRE_SIZE, MSG2_WIRE_SIZE, MSG3_WIRE_SIZE, PHASE_MSG1, PHASE_MSG2,
+    PHASE_MSG3, build_msg2, build_msg3,
+};
 use crate::proto::lookup::{LookupRequest, LookupResponse};
 use crate::proto::stp::TreeCoordinate;
-use crate::testutil::{LogCapture, capture_logs_scoped, log_field};
+use crate::testutil::{LogCapture, capture_logs_filtered, capture_logs_scoped, log_field};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
@@ -182,6 +187,124 @@ async fn a_flood_of_bad_version_frames_from_many_sources_logs_a_bounded_number_o
     assert_eq!(map_sizes(&node), sizes, "the flood stored nothing");
 }
 
+/// Flood a new node with copies of `frame` from many sources, and check that
+/// the line `message` it draws is logged a bounded number of times and
+/// nothing is stored. `unlogged` of the copies draw another line first.
+async fn flood_logs_a_bounded_number_of_lines(frame: Vec<u8>, message: &str, unlogged: u64) {
+    const FRAMES: u64 = 2_000;
+    let start = Instant::now();
+    let mut node = make_node();
+    let sizes = map_sizes(&node);
+
+    let (logs, guard) = capture_logs_scoped();
+    for i in 0..FRAMES + unlogged {
+        node.process_packet(packet_from(&flood_source(i), frame.clone()))
+            .await;
+    }
+    tokio::time::sleep(REFILL).await;
+    // The msg1 limiter has refilled by some copies too, so more than one is
+    // sent before the last line is read.
+    for i in 0..=unlogged {
+        node.process_packet(packet_from(&flood_source(i), frame.clone()))
+            .await;
+    }
+    drop(guard);
+
+    assert_bounded(&logs, message, FRAMES + 2 * unlogged + 1, start);
+    assert_eq!(map_sizes(&node), sizes, "the flood stored nothing");
+}
+
+/// A link handshake frame of `phase` and `len` bytes whose body is not a
+/// handshake.
+fn hollow_handshake(phase: u8, len: usize) -> Vec<u8> {
+    let mut frame = vec![0xFF; len];
+    frame[0] = (FMP_VERSION << 4) | phase;
+    frame[1] = 0;
+    frame
+}
+
+/// A phase no handshake message or established frame has.
+const UNASSIGNED_PHASE: u8 = 0x0F;
+
+#[tokio::test]
+async fn a_flood_of_frames_of_unknown_phase_logs_a_bounded_number_of_lines() {
+    let frame = hollow_handshake(UNASSIGNED_PHASE, 40);
+    flood_logs_a_bounded_number_of_lines(frame, "Unknown FMP phase, dropping", 0).await;
+}
+
+#[tokio::test]
+async fn a_flood_of_malformed_msg2s_logs_a_bounded_number_of_lines() {
+    let frame = hollow_handshake(PHASE_MSG2, MSG2_WIRE_SIZE - 1);
+    flood_logs_a_bounded_number_of_lines(frame, "Invalid msg2 header", 0).await;
+}
+
+#[tokio::test]
+async fn a_flood_of_malformed_msg3s_logs_a_bounded_number_of_lines() {
+    let frame = hollow_handshake(PHASE_MSG3, MSG3_WIRE_SIZE - 1);
+    flood_logs_a_bounded_number_of_lines(frame, "Invalid msg3 header", 0).await;
+}
+
+#[tokio::test]
+async fn a_flood_of_msg2s_naming_no_attempt_logs_a_bounded_number_of_lines() {
+    let unknown = SessionIndex::new(0xDEAD_BEEF);
+    let noise = [0xA5; fips_core::noise::HANDSHAKE_MSG2_SIZE];
+    let frame = build_msg2(SessionIndex::new(1), unknown, &noise);
+    flood_logs_a_bounded_number_of_lines(frame, "No pending outbound handshake for index", 0).await;
+}
+
+#[tokio::test]
+async fn a_flood_of_msg3s_naming_no_answer_logs_a_bounded_number_of_lines() {
+    let unknown = SessionIndex::new(0xDEAD_BEEF);
+    let noise = [0xA5; fips_core::noise::HANDSHAKE_MSG3_SIZE];
+    let frame = build_msg3(SessionIndex::new(1), unknown, &noise);
+    let line = "No pending inbound or rekey state for msg3";
+    flood_logs_a_bounded_number_of_lines(frame, line, 0).await;
+}
+
+/// The first msg1s, up to the limiter's burst, are read and refused.
+#[tokio::test]
+async fn a_flood_of_msg1s_over_the_rate_limit_logs_a_bounded_number_of_lines() {
+    let frame = hollow_handshake(PHASE_MSG1, MSG1_WIRE_SIZE);
+    flood_logs_a_bounded_number_of_lines(frame, "Msg1 rate limited", 200).await;
+}
+
+/// Send a new node 20 frames of unknown phase and then a malformed msg2, with
+/// the `RUST_LOG` value `directives`, and return what it logged.
+async fn unknown_phases_then_a_malformed_msg2(directives: &str) -> LogCapture {
+    let mut node = make_node();
+    let (logs, guard) = capture_logs_filtered(directives);
+    for i in 0..20 {
+        let frame = hollow_handshake(UNASSIGNED_PHASE, 40);
+        node.process_packet(packet_from(&flood_source(i), frame))
+            .await;
+    }
+    let malformed = hollow_handshake(PHASE_MSG2, MSG2_WIRE_SIZE - 1);
+    node.process_packet(packet_from(&flood_source(20), malformed))
+        .await;
+    drop(guard);
+    logs
+}
+
+#[tokio::test]
+async fn a_frame_of_unknown_phase_is_logged_with_debug_on_for_the_dataplane_alone() {
+    let logs = unknown_phases_then_a_malformed_msg2("info,fips::node::dataplane=debug").await;
+    let lines = lines_with(&logs, "Unknown FMP phase, dropping");
+    assert!(lines.len() >= 10, "the burst must be logged: {lines:#?}");
+}
+
+#[tokio::test]
+async fn frames_of_unknown_phase_do_not_use_up_the_handshake_lines_when_their_own_line_is_filtered_out()
+ {
+    let logs = unknown_phases_then_a_malformed_msg2("info,fips::node::handlers=debug").await;
+    let unknown = lines_with(&logs, "Unknown FMP phase, dropping");
+    assert!(
+        unknown.is_empty(),
+        "precondition: filtered out: {unknown:#?}"
+    );
+    let line = expect_line(&logs, "Invalid msg2 header");
+    assert_eq!(field(&line, "suppressed"), "0", "{line}");
+}
+
 /// A link message type no specification assigns.
 const UNASSIGNED_TYPE: u8 = 0x7F;
 
@@ -245,6 +368,27 @@ async fn an_unknown_link_message_type_names_the_peer_that_sent_it() {
         "{line}"
     );
     assert_eq!(field(&line, "suppressed"), "0", "{line}");
+}
+
+#[tokio::test]
+async fn a_malformed_session_setup_names_its_claimed_source_and_the_link_peer_it_came_over() {
+    use crate::proto::fsp::wire::{FSP_PHASE_MSG1, build_fsp_handshake_prefix};
+    let mut node = make_node();
+    let (src, link_peer) = (make_node_addr(0x43), make_node_addr(0x42));
+    let mut payload = build_fsp_handshake_prefix(FSP_PHASE_MSG1, 1).to_vec();
+    payload.push(0);
+    let (logs, guard) = capture_logs_scoped();
+    node.handle_session_payload(&src, &link_peer, &payload, 1280, false)
+        .await;
+    drop(guard);
+
+    let line = expect_line(&logs, "Malformed SessionSetup");
+    assert_eq!(field(&line, "src"), node.peer_display_name(&src), "{line}");
+    assert_eq!(
+        field(&line, "link_peer"),
+        node.peer_display_name(&link_peer),
+        "{line}"
+    );
 }
 
 /// Each peer's tree role at `node`, as `show_peers` reports it: `parent`,

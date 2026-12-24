@@ -560,6 +560,7 @@ STUB
 cat >"$STUB_CI/bin/cargo" <<'STUB'
 #!/bin/bash
 case "$*" in
+    "tree --workspace --locked") exec "$STUB_CI/step" lock-file - ;;
     "clippy --all-targets --all-features -- -D warnings") exec "$STUB_CI/step" clippy clippy-default-features ;;
     "clippy --all-targets -- -D warnings") exec "$STUB_CI/step" clippy-default-features clippy ;;
     "clippy -p fips-core --lib -- -D warnings") exec "$STUB_CI/step" core-fence-lib - ;;
@@ -893,7 +894,7 @@ done
 
 # ── (r) ci-local.sh's build stage over the stand-ins ───────────────────────
 
-R_ALL="nft-syntax clippy clippy-default-features nostr-ban core-fence-lib core-fence core-fence-slow core-doc member-check release-lint build-profiling"
+R_ALL="nft-syntax lock-file clippy clippy-default-features nostr-ban core-fence-lib core-fence core-fence-slow core-doc member-check release-lint build-profiling"
 # partner_of <step>: the step run beside it.
 partner_of() {
     case "$1" in
@@ -905,6 +906,7 @@ partner_of() {
 }
 start_parent r-green STUB_LOG="$ROOT/r-green" CARGO_TARGET_DIR=
 start_parent r-env STUB_LOG="$ROOT/r-env" CARGO_TARGET_DIR="$ROOT/r-env/tgt"
+start_parent r-red-lock STUB_LOG="$ROOT/r-red-lock" CARGO_TARGET_DIR= STUB_FAIL=lock-file
 for st in clippy clippy-default-features core-fence core-fence-slow; do
     start_parent "r-red-$st" STUB_LOG="$ROOT/r-red-$st" CARGO_TARGET_DIR= STUB_FAIL="$st"
 done
@@ -931,6 +933,11 @@ check "r-env: the nested target directories follow CARGO_TARGET_DIR" \
         && grep -qxF "core-fence-slow $T/core-fence-slow" "$ROOT/r-env/calls" \
         && grep -qxF "clippy-default-features $T" "$ROOT/r-env/calls" && echo 0 || echo 1)" \
     "rc=$rc: $(tr '\n' ',' <"$ROOT/r-env/calls")"
+rc=0; case_status r-red-lock || rc=$?
+check "r-red-lock: a stale Cargo.lock reds the stage before any lint can rewrite it" \
+    "$([ "$rc" -eq 1 ] && grep -qx 'BUILD 1' "$ROOT/r-red-lock/out" && [ "$(result_of r-red-lock lock-file)" = 1 ] \
+        && [ "$(tail -n 1 "$ROOT/r-red-lock/calls")" = "lock-file " ] && echo 0 || echo 1)" \
+    "rc=$rc: $(tr '\n' ',' <"$ROOT/r-red-lock/calls")"
 for st in clippy clippy-default-features core-fence core-fence-slow; do
     c="r-red-$st"
     p="$(partner_of "$st")"

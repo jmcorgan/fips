@@ -206,7 +206,10 @@ fn new_bundle(transport_id: TransportId, addr: TransportAddr, caps: &PathCaps<'_
 /// session and the link starting now, nothing seen from the peer yet, the
 /// peer's startup epoch `peer_epoch`, if the setup carried one, and the
 /// replay record `record` an earlier link with the peer at that epoch left.
-fn setup_facts(peer_epoch: Option<[u8; 8]>, record: Record) -> SetupFacts<PeerInstant> {
+fn setup_facts(
+    peer_epoch: Option<[u8; 8]>,
+    record: Record<PeerInstant>,
+) -> SetupFacts<PeerInstant> {
     let now = peer_now();
     SetupFacts {
         peer_epoch,
@@ -253,7 +256,7 @@ pub(crate) struct LinkAnchors {
     /// The key-epoch bit last seen on the peer's frames.
     pub(crate) peer_k: Option<bool>,
     /// The replay record.
-    pub(crate) record: Record,
+    pub(crate) record: Record<PeerInstant>,
 }
 
 /// Published active-send-state for a peer (the two-tier boundary).
@@ -1663,10 +1666,21 @@ impl ActivePeer {
 
     /// Update peer's inbound filter.
     pub fn update_filter(&mut self, filter: BloomFilter, sequence: u64, current_time_ms: u64) {
+        self.store_filter(filter, sequence, current_time_ms);
+        self.data.last_seen = current_time_ms;
+    }
+
+    /// Store the peer's inbound filter without marking the peer seen, for a
+    /// filter accepted some time after the frame that carried it.
+    pub(crate) fn store_filter(
+        &mut self,
+        filter: BloomFilter,
+        sequence: u64,
+        current_time_ms: u64,
+    ) {
         self.data.inbound_filter = Some(filter);
         self.data.filter_sequence = sequence;
         self.data.filter_received_at = current_time_ms;
-        self.data.last_seen = current_time_ms;
     }
 
     /// Clear peer's inbound filter.
@@ -1833,7 +1847,7 @@ impl ActivePeer {
     /// the setup it was built from, as a machine holding a setup record would.
     /// A no-op for a peer without a session.
     #[cfg(test)]
-    pub(crate) fn test_note_setup(&mut self, record: Record) {
+    pub(crate) fn test_note_setup(&mut self, record: Record<PeerInstant>) {
         if let Some(rekey) = self.rekey.as_mut() {
             rekey.note_setup(record);
         }
@@ -2142,16 +2156,15 @@ impl ActivePeer {
     /// settlement core's join: the path machine, then the rekey machine.
     /// Returns every path's driver slot to release (draft Section 5.8), and
     /// the outputs that unbind, revoke and release every index the rekey
-    /// machine held (its sessions' and its own rekey handshake's). A peer
-    /// without a session gives empty outputs. The peer then holds no path
-    /// and no machine.
-    pub(crate) fn stop(&mut self) -> Stopped {
-        // The reason only labels an own rekey handshake the machine
-        // abandons, which the node counts nowhere.
+    /// machine held (its sessions' and its own rekey handshake's). `why`
+    /// tells the machine what ended the link. A peer without a session gives
+    /// empty outputs. The peer then holds no path and no machine.
+    pub(crate) fn stop(&mut self, why: Close) -> Stopped {
         let event = Event::Stop {
             rekey: &mut self.rekey,
             bundle: &mut self.send.bundle,
-            why: Close::Admin,
+            now: peer_now(),
+            why,
         };
         match join(*self.identity.node_addr(), event) {
             Ok(joined) => {

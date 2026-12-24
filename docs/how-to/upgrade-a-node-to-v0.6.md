@@ -37,9 +37,10 @@ then Ctrl-D, and edit `/etc/fips/fips.yaml`. The command needs the root
 shell, because an ordinary user cannot write the file.
 
 If a Debian or Ubuntu upgrade has already failed on this, or on any other
-setting the node refuses, apt's output says to fix the cause but does not
-name it. The reason is in `sudo journalctl -u fips`. The package is left
-half-configured, so after the fix finish the upgrade:
+setting the node refuses, the reason is in the log lines that apt's output
+shows for `fips.service`. The v0.6.0 package does not show them; read
+`sudo journalctl -u fips` there. The package is left half-configured, so
+after the fix finish the upgrade:
 
 ```sh
 sudo dpkg --configure -a
@@ -378,33 +379,27 @@ those peer lists. If its only config was there, it may not start at all:
 with no config file it has no transport, and the start fails with
 `no operational transports`. It logs a warning at start naming each file
 left there. Move the files the node needs into `C:\ProgramData\fips`
-before you upgrade, then upgrade with the commands in
-[Upgrading on Windows](../reference/packages.md#upgrading-on-windows),
-which run `install-service.ps1` and also handle a v0.5.4 service that
-does not exit when it is stopped.
+before you upgrade, then upgrade as
+[Upgrading on Windows](../reference/packages.md#upgrading-on-windows)
+says. A v0.5.x service with a working TUN may not exit when it is
+stopped; the installer ends it after 30 seconds, except the one in the
+v0.6.0 zip, for which that section names the commands to use.
 
 ## OpenWrt routers
 
-### Restart FIPS after upgrading a gateway router
+### Restart FIPS after upgrading a gateway router to v0.6.0
+
+This step is for v0.6.0 only. Later versions bind the LAN port again by
+themselves.
 
 On OpenWrt 25.12, a router that runs `fips-gateway` can come up from the
-upgrade without FIPS on its LAN Ethernet port. The gateway's first start
-removes the old LAN prefix and reloads the network, which recreates
-`br-lan`. If `br-lan` goes away at the moment the new daemon is binding
-it, the `lan` transport fails to start and is not tried again. Peers
-reached over raw Ethernet on the LAN are affected; peers over UDP and TCP
-are not. It happened in 10 of 32 measured upgrades from v0.5.4 on 25.12,
-and in none of 22 on 24.10. A fix is planned for the next maintenance
-release.
-
-After the upgrade, wait until the LAN is back, then restart the daemon
-and check that the transport list includes `lan`, or the name your config
-gives the transport on `br-lan`:
-
-```sh
-/etc/init.d/fips restart
-fipsctl show transports
-```
+upgrade to v0.6.0 without FIPS on its LAN Ethernet port. The gateway's
+first start removes the old LAN prefix and reloads the network, which
+recreates `br-lan`, and if `br-lan` goes away at the moment the new daemon
+is binding it, v0.6.0 does not try the `lan` transport again. Once the LAN
+is back, run `/etc/init.d/fips restart` and check that
+`fipsctl show transports` lists `lan`, or the name your config gives the
+transport on `br-lan`.
 
 ### Kept transport blocks need `optional: true`
 

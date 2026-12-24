@@ -10,6 +10,10 @@
 //! rekey X then starts completes. That is accepted behaviour, and the test
 //! asserts it as a ceiling: a sooner recovery passes too. The thread's clock
 //! is frozen, so the seconds counted are the session clock's.
+//!
+//! The last test is a peer that was away for minutes and restarted: the node
+//! that kept the session sends all the while, and reaches the peer again at
+//! its next rekey attempt.
 
 use super::super::spanning_tree::{
     TestNode, cleanup_nodes, populate_all_coord_caches, process_available_packets,
@@ -17,6 +21,7 @@ use super::super::spanning_tree::{
 };
 use super::super::*;
 use super::{pump, with_path};
+use crate::testutil::{LogCapture, capture_logs_scoped, log_field};
 
 /// A routable two-node pair, converged, with coordinates cached.
 async fn routable_pair() -> Vec<TestNode> {
@@ -201,5 +206,97 @@ async fn a_restarted_smaller_responder_carries_data_within_one_exchange() {
     assert!(
         at_once,
         "defect: the restarted smaller responder's setup does not establish a session within one exchange (recovered at {recovered:?} s)"
+    );
+}
+
+/// How many attempts go unanswered before the peer comes back: enough that
+/// the abandon backoff is at its cap.
+const UNANSWERED: usize = 8;
+
+/// The longest wait, in seconds, from the last resend of an unanswered rekey
+/// attempt to the next attempt, once the backoff is at its cap: the attempt
+/// ends 15 s after that resend, the backoff is 8 s and its random term at
+/// most 15 s. One more step lets the poll that starts the attempt come late.
+const LONGEST_WAIT: u64 = 15 + 8 + 15 + 1;
+
+/// The session setups in `logs`, copies counted.
+fn setups_sent(logs: &LogCapture) -> usize {
+    logs.lines_with("Sent FSP handshake message")
+        .iter()
+        .filter(|line| log_field(line, "kind") == Some("Setup"))
+        .count()
+}
+
+/// Move the clock on by 1 s, in which `x` sends one data frame to `peer` and
+/// is polled. Returns how many session setups it sent.
+async fn send_for_one_second(x: &mut TestNode, peer: &NodeAddr) -> usize {
+    crate::time::advance(Duration::from_secs(1));
+    let (logs, guard) = capture_logs_scoped();
+    let _ = x.node.send_session_data(peer, 0, 0, b"still sending").await;
+    x.node.poll_session_rekeys(Node::session_now()).await;
+    drop(guard);
+    setups_sent(&logs)
+}
+
+#[tokio::test]
+async fn a_peer_restarted_after_minutes_away_receives_data_again_within_39_s_of_the_senders_last_unanswered_setup()
+ {
+    let mut nodes = routable_pair().await;
+    crate::time::freeze();
+    let (x, y) = (0, 1);
+    let x_addr = *nodes[x].node.node_addr();
+    let y_addr = *nodes[y].node.node_addr();
+    let y_pk = nodes[y].node.identity().pubkey_full();
+    nodes[x]
+        .node
+        .initiate_session(y_addr, y_pk)
+        .await
+        .expect("precondition: the initiation starts");
+    pump(&mut nodes).await;
+    assert!(
+        carries_both_ways(&mut nodes, x, y).await,
+        "precondition: the session carries data both ways"
+    );
+
+    // Y is away: whatever X sends is lost. An attempt's copies are at
+    // most 8 s apart, and attempts at least 15 s.
+    let mut attempts: Vec<Vec<u64>> = Vec::new();
+    let mut second = 0;
+    while attempts.len() < UNANSWERED || attempts[UNANSWERED - 1].len() < 5 {
+        second += 1;
+        assert!(second < 3_600, "X stopped trying: {attempts:?}");
+        let sent = send_for_one_second(&mut nodes[x], &y_addr).await;
+        let _ = lose(&mut nodes[y]).await;
+        for _ in 0..sent {
+            match attempts.last_mut() {
+                Some(copies) if second - copies[copies.len() - 1] < 9 => copies.push(second),
+                _ => attempts.push(vec![second]),
+            }
+        }
+    }
+
+    // Y comes back just after the attempt's last resend, the worst moment,
+    // with no session and a new startup epoch, and sends nothing itself.
+    nodes[y].node.remove_session(&x_addr);
+    nodes[y]
+        .node
+        .replace_context(|ctx| ctx.startup_epoch = [0x5A; 8]);
+    let mut waited = 0;
+    let received = |n: &TestNode| {
+        n.node
+            .get_session(&x_addr)
+            .map_or(0, |e| e.traffic_counters().1)
+    };
+    while received(&nodes[y]) == 0 && waited < 300 {
+        waited += 1;
+        send_for_one_second(&mut nodes[x], &y_addr).await;
+        pump(&mut nodes).await;
+    }
+    cleanup_nodes(&mut nodes).await;
+    assert!(
+        waited <= LONGEST_WAIT,
+        "defect: a restarted peer received nothing for {waited} s after the last resend of the \
+         sender's attempt {UNANSWERED}, past the {LONGEST_WAIT} s a session's backoff allows \
+         (attempts at {attempts:?})"
     );
 }

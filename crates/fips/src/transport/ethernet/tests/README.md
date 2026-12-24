@@ -17,7 +17,9 @@ source file's private items.
   that the node is rebound all the same. A fourth checks what that rebind
   reads: a packet socket reports the index it was bound to until its
   interface is unregistered, and -1 after, even once the interface returns
-  with the same index.
+  with the same index. A fifth deletes the interface under a bound socket and
+  then puts another in its place: reading the MAC address or the MTU reports
+  the interface absent both times.
 - `detach.rs` tests `../mod.rs` as module `detach_tests`: a beacon buffered
   before the interface detaches is dropped with the binding, not left for
   the next discovery tick to drain. It needs no root and runs in the normal
@@ -36,12 +38,18 @@ source file's private items.
 - `stats.rs` tests `../stats.rs` as its `tests` module: kernel drop readings
   add up to a running total, and the total appears under `kernel_drops` in
   the stats JSON that `show_transports` serves and the chaos harness reads.
+- `io.rs` tests `../io.rs` as module `interface_tests`, beside that file's
+  older inline `tests` block: `ENODEV` and `ENXIO` from a call on an
+  interface report it absent, and any other error is a start failure naming
+  the call.
 - `io_linux.rs` tests `../io_linux.rs` as module `drop_tests`, beside that
   file's older inline `tests` block: frames turned away by a full receive
   buffer are counted by `take_drops`, and reading the count resets it. It
   opens a packet socket on `lo`, so it needs `CAP_NET_RAW`; unprivileged it
   returns early, and fails instead when `FIPS_TEST_PRIVILEGED` is set. Run
-  it by hand under `sudo` with that variable set.
+  it by hand under `sudo` with that variable set. Its other tests need no
+  privilege: the MAC address and MTU reads each report an index no interface
+  has as absence, and both read `lo`.
 - `frames.rs` tests `../mod.rs` as module `frame_tests`: the per-frame
   receive rules in `dispatch_frame` and the destination check in
   `parse_mac_addr`, with no socket. A beacon or data frame from a group
@@ -54,7 +62,9 @@ source file's private items.
   `<net/bpf.h>` definition. The checks are `const` assertions, evaluated when
   the test target compiles, so the macOS cross-check on Linux fails on a wrong
   number. The encoder is also checked against two requests already in use on
-  a Mac, so it is not only agreeing with itself.
+  a Mac, so it is not only agreeing with itself. Its run-time tests, which
+  only a Mac runs, need no root: the MAC address and MTU reads each report an
+  interface that is gone as absent, and both read `lo0`.
 
 ## Rules
 

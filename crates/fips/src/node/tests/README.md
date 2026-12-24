@@ -98,7 +98,9 @@ it holds the node to. In outline:
   stops, while the socket still answers),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
-  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_iface.rs` (a UDP
+  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
+  instance a numeric address is dialled on: a dual-stack `[::]` one takes an
+  IPv4 address where no IPv4 one is up), `udp_iface.rs` (a UDP
   instance whose interface is missing at start), `advert_dial.rs` (an
   open-discovery advert's host name dialed only at an address the advert
   endpoint rule admits, by the retry schedule and by the fallback after a
@@ -136,7 +138,12 @@ it holds the node to. In outline:
   `tree_gate.rs`, `tree_send_failure.rs`, `tree_mtu.rs` (TreeAnnounce
   sends the link refuses as too large), `tree_distance_json.rs`
   (`show_tree`'s distances readable by an `i64` JSON reader), `bloom.rs`,
-  `bloom_echo.rs`,
+  `bloom_echo.rs` (the child echo guard at one node), `bloom_moved.rs`
+  (whole meshes ticked for at least 250 simulated seconds after a link is
+  lost, or 400 after two are and two regions trade places, with and without
+  further changes behind the refused children: every node can be looked up
+  again although the guard refused a moved region's filter; the random
+  meshes, the trades and the one-hop moves are ignored as long-running),
   `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
   `bloom_send.rs`, `routing.rs`, `forwarding.rs`, `coord_forgery.rs`,
   `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs` and

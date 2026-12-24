@@ -263,6 +263,51 @@ async fn an_impostor_initial_msg2_leaves_the_resend_schedule_as_it_was() {
     forged_msg2_leaves_the_resend_schedule(Forge::Impostor).await;
 }
 
+/// Deliver one forged msg2 200 times to an unanswered dial, and check that
+/// `line` is logged a bounded number of times and the attempt is kept.
+async fn a_flood_of_a_forged_msg2_logs_a_bounded_number_of(line: &str, forge: Forge) {
+    let start = std::time::Instant::now();
+    let (mut nodes, link, msg1, observed) = dial_unanswered().await;
+    let forged = forge_msg2(&mut nodes, forge, &msg1, observed).await;
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    for _ in 0..200 {
+        nodes[0].node.handle_msg2(forged.clone()).await;
+    }
+    drop(guard);
+    let lines = logs.lines_with(line).len() as u64;
+    let ceiling = 10 + start.elapsed().as_secs_f64().ceil() as u64;
+    assert!(
+        (10..=ceiling).contains(&lines),
+        "200 forged msg2s logged {lines} lines; the budget is a burst of 10, then one a second \
+         (at most {ceiling} here)"
+    );
+    assert!(
+        nodes[0].node.handshakes.contains_key(&link),
+        "the forged msg2s must not end the attempt"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
+#[tokio::test]
+async fn a_flood_of_forged_initial_msg2s_logs_a_bounded_number_of_lines() {
+    a_flood_of_a_forged_msg2_logs_a_bounded_number_of(
+        "msg2 did not authenticate, keeping the handshake attempt",
+        Forge::Garbage,
+    )
+    .await;
+}
+
+/// Any keyed node that saw the msg1 can answer it, so a msg2 that reads under
+/// a key other than the one dialed is as cheap to flood as garbage.
+#[tokio::test]
+async fn a_flood_of_impostor_initial_msg2s_logs_a_bounded_number_of_lines() {
+    a_flood_of_a_forged_msg2_logs_a_bounded_number_of(
+        "msg2 answered by a different static than the one dialed, keeping the handshake attempt",
+        Forge::Impostor,
+    )
+    .await;
+}
+
 /// Returns whether the dial is still in progress just at its handshake
 /// timeout and just after it, measured from the dial's last activity before
 /// any forgery, on the interval clock the timeout reads.

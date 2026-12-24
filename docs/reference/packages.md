@@ -18,7 +18,7 @@ it, across an upgrade.
 <!-- markdownlint-disable MD013 -->
 | Format | Upgrade with | The running daemon | Afterwards |
 | ------ | ------------ | ------------------ | ---------- |
-| `.deb` (Debian, Ubuntu) | `sudo apt install ./fips_<version>_<arch>.deb` | Stopped before the files are replaced, then enabled and started, even if it was stopped or disabled before, unless the unit is masked. `fips-dns` is started again if it is enabled, `fips-gateway` is restarted if it is enabled, and a running `fips-firewall` is reloaded in place | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. A daemon or `fips-dns` that does not come up within 60 s fails the upgrade, which prints the unit's status but not the reason: read `sudo journalctl -u fips`, or `-u fips-dns`, fix the cause, then run `sudo dpkg --configure -a`. An upgrade without a terminal stops at dpkg's question about an edited `fips.nft`, with the services stopped; [the upgrade guide](../how-to/upgrade-a-node-to-v0.6.md#debian-and-ubuntu-an-edited-fipsnft) gives the options that answer it |
+| `.deb` (Debian, Ubuntu) | `sudo apt install ./fips_<version>_<arch>.deb` | Stopped before the files are replaced, then enabled and started, even if it was stopped or disabled before, unless the unit is masked. `fips-dns` is started again if it is enabled, `fips-gateway` is restarted if it is enabled, and a running `fips-firewall` is reloaded in place | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. A daemon or `fips-dns` that does not come up within 60 s fails the upgrade, which prints the unit's status and its last log lines: fix the cause they name, then run `sudo dpkg --configure -a`. An upgrade without a terminal stops at dpkg's question about an edited `fips.nft`, with the services stopped; [the upgrade guide](../how-to/upgrade-a-node-to-v0.6.md#debian-and-ubuntu-an-edited-fipsnft) gives the options that answer it |
 | RPM (Fedora, RHEL) | `sudo dnf install ./fips-mesh-<version>-<release>.<arch>.rpm` | `fips`, `fips-dns` and `fips-gateway` are restarted after the upgrade if they were running, and a running `fips-firewall` is reloaded in place. The restart is queued, so the upgrade does not wait for it | Check `systemctl status fips` |
 | Arch (AUR) | `yay -S fips`, or `yay -Syu`. The first v0.6.0 build of the `fips` package needs the FIPS release key in your keyring: run `gpg --import keys/pgp/*.asc` in the package directory, or accept your AUR helper's offer to import it, and see [verify-downloads.md](../how-to/verify-downloads.md#6-arch-linux-aur) to check its fingerprint. The `fips-git` package does not need it | Keeps running the old binary | `sudo systemctl restart fips.service`, as the package prints, and `sudo systemctl restart fips-gateway.service` if you run the gateway |
 | Linux tarball | `sudo ./fips-<version>-linux-<arch>/install.sh`, from the new tarball | `install.sh` installs the binaries, stops `fips`, `fips-dns` and `fips-gateway` if they are running, installs the units, and starts again the ones that were | Nothing, except that `install.sh` enables `fips.service` and `fips-dns.service` on every run: disable `fips-dns` again if you had turned it off |
@@ -27,8 +27,8 @@ it, across an upgrade.
 | pfSense | `pkg install ./<file>.pkg`, not `pkg add`, which skips the package's upgrade steps | Stopped before its binary is replaced | Check `/usr/local/etc/rc.d/fips.sh status`, and start the daemon if it is not running |
 | macOS | `sudo installer -pkg fips-<version>-macos-<arch>.pkg -target /` | Stopped, with the BLE agent, before the files are replaced; the installer waits for each to exit, and kills one still running after 30 s. Both are then started again | Nothing |
 | OpenWrt 24.10 and earlier (`.ipk`) | `opkg install /tmp/fips_v<version>_<arch>.ipk` | `fips` and `fips-gateway` are stopped, without being disabled. Then `fips` is enabled and started, even if it was stopped or disabled before, and `fips-gateway` is started if it is enabled | Nothing, unless you had stopped or disabled `fips`: stop and disable it again. An upgrade from 0.5.1 or earlier also enables `fips-gateway`, so disable it again if it was off. Do not use `--force-reinstall`, which leaves `fips-gateway` disabled |
-| OpenWrt 25 and later (`.apk`) | `apk add --allow-untrusted /tmp/fips_v<version>_<arch>.apk` | As for the `.ipk` | From v0.5.x, on a router that runs the gateway: once the LAN is back, run `/etc/init.d/fips restart` and check that `fipsctl show transports` lists the `lan` transport ([why](../how-to/upgrade-a-node-to-v0.6.md#restart-fips-after-upgrading-a-gateway-router)). If you had stopped or disabled `fips`, stop and disable it again |
-| Windows (`.zip`) | The commands in [Upgrading on Windows](#upgrading-on-windows) | Must have exited first: with `fips.exe` still running, the installer fails copying `fips.exe` after it has already changed the configuration directory | Nothing |
+| OpenWrt 25 and later (`.apk`) | `apk add --allow-untrusted /tmp/fips_v<version>_<arch>.apk` | As for the `.ipk` | If you had stopped or disabled `fips`, stop and disable it again |
+| Windows (`.zip`) | `install-service.ps1` from the new zip, as [Upgrading on Windows](#upgrading-on-windows) shows | Stopped before anything is changed, and its process ended if it has not exited after 30 s, then started again. A stopped service stays stopped | Nothing |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -66,36 +66,37 @@ merge in step 3 is `/etc/fips/fips.nft.dpkg-dist`.
 On OpenWrt, `packaging/openwrt-ipk/README.md` in the source tree covers
 the upgrade cases that need a step of their own: an older firewall
 setup, the 802.11s mesh's basic rates, transport blocks without
-`optional: true`, the gateway's old LAN prefix, and the restart a gateway
-router on 25.12 needs. On pfSense, `packaging/pfsense/README.md` covers
-firmware upgrades.
+`optional: true`, and the gateway's old LAN prefix. On pfSense,
+`packaging/pfsense/README.md` covers firmware upgrades.
 
 ### Upgrading on Windows
 
 In an elevated PowerShell, from the folder of the unpacked new zip:
 
 ```powershell
-sc.exe stop fips
-Wait-Process -Name fips -Timeout 30 -ErrorAction SilentlyContinue
-Stop-Process -Name fips -Force -ErrorAction SilentlyContinue
-Wait-Process -Name fips -Timeout 10 -ErrorAction SilentlyContinue
 powershell -ExecutionPolicy Bypass -File .\install-service.ps1
-sc.exe start fips
 ```
 
-`sc.exe stop` returns before the service has stopped. The service can
-take a few seconds more to exit, and a v0.5.4 service with a working TUN
-may never exit, while the installer cannot replace `fips.exe` as long as
-it runs. The next three commands therefore wait up to 30 seconds for
-`fips.exe` to exit, end it if it has not, and wait for it to be gone.
-They act on every running `fips.exe`, including one you started by hand.
-When the process is ended this way, Windows marks the service stopped
-and does not start the old binary again, because the service is
-registered with no recovery actions. The `README.txt` in the v0.6.0 zip
-gives a shorter sequence without the wait, which can fail; use this one.
+If the `fips` service is running, the installer stops it before it
+changes anything, because Windows does not let a running `fips.exe` be
+replaced. It waits up to 30 seconds for the service to exit and ends its
+process if it has not: a v0.5.x service with a working TUN may never exit
+by itself. When the new version is in place it starts the service again.
+A service that was stopped stays stopped.
 
-If the installer stops with an error, fix what it names and run all the
-commands again.
+The installer acts on the service only. Close `fipstop`, and any
+`fips.exe` you started by hand from `C:\Program Files\fips`, before you
+run it: a program still running from that folder cannot be replaced, and
+the installer stops with an error when it reaches it.
+
+If the installer stops with an error, a service it had stopped is started
+again first, unless the error says that its process could not be ended.
+Fix what the error names and run the installer again.
+
+The installers in the v0.6.0 zip and earlier ones do not stop the service.
+To install one of those over a running node, use the commands in its
+release notes, which for v0.6.0 are in
+[release-notes-v0.6.0.md](../releases/release-notes-v0.6.0.md).
 
 ## Release files
 

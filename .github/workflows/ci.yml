@@ -75,9 +75,8 @@ env:
 # Cargo cache
 #
 # Every job that compiles Rust caches its dependencies with Swatinem/rust-cache,
-# configured identically in each, except three with entries of their own:
-# core-baremetal and test-musl use actions/cache, which saves on any ref whose
-# key it did not hit, and deb-package saves only on a push to a trunk. The
+# configured identically in each, except core-baremetal, test-musl and
+# deb-package, which keep entries of their own with actions/cache. The
 # rust-cache entry holds the registry, git checkouts and the dependency
 # artifacts under target/; the action deletes the workspace crates' artifacts
 # and every loose file (binaries, nextest reports) before it saves, so the
@@ -93,11 +92,12 @@ env:
 # recompiled every dependency on an exact hit. A Windows unit-test run
 # compiled 285 crates against the release build's entry.
 #
-# Only a push to master saves a rust-cache entry. Every other branch, pull
-# request and trunk restores master's entry, by exact key or, when its own
-# lock differs, by the key without the lock hash, and compiles the
-# dependencies that differ. One writer keeps the repository's cache within
-# its size limit, which per-ref entries from every branch had pushed it past.
+# Only a push to master saves an entry, here and in the package workflows.
+# Every other branch, pull request and trunk restores master's entry, by exact
+# key or, when its own lock differs, by the key without the lock hash, and
+# compiles the dependencies that differ. One writer keeps the repository's
+# cache within its size limit, which per-ref entries from every branch had
+# pushed it past.
 #
 # cache-bin is off: the tools installed into ~/.cargo/bin (cargo-nextest,
 # cargo-ndk) come from their own install steps, not from a cache.
@@ -322,6 +322,11 @@ jobs:
         with:
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+      # Before any cargo command that may rewrite a stale Cargo.lock, which
+      # would let the --locked builds after it pass. Mirrored in
+      # testing/ci-local.sh; check-ci-parity.sh holds the two to each other.
+      - name: Check Cargo.lock matches the manifests
+        run: cargo tree --workspace --locked > /dev/null
       - run: cargo clippy --all-targets --all-features -- -D warnings
       # An optional feature means two source trees, and --all-features lints
       # only one of them. The default build is what ships, so lint it
@@ -405,8 +410,9 @@ jobs:
           target: thumbv7em-none-eabihf,riscv32imac-unknown-none-elf
           cache: false
           rustflags: ''
-      - name: Cache Cargo registry + build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry
@@ -421,6 +427,18 @@ jobs:
             ${{ runner.os }}-baremetal-cargo-
       - name: Build the no_std core for bare-metal targets
         run: testing/build-core-baremetal.sh
+      - name: Save the cargo cache
+        if: >-
+          github.event_name == 'push'
+          && github.ref == 'refs/heads/master'
+          && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # ───────────────────────────────────────────────────────────────────────────
   # Android cross-check
@@ -750,7 +768,7 @@ jobs:
           fail-on-error: false
 
       - name: Publish test report (run summary)
-        uses: mikepenz/action-junit-report@db71d41eb79864e25ab0337e395c352e84523afe # v4
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
         if: always()
         with:
           report_paths: target/nextest/ci/junit.xml
@@ -1287,8 +1305,9 @@ jobs:
           rustflags: ''
           target: x86_64-unknown-linux-musl
 
-      - name: Cache Cargo registry + build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry
@@ -1300,6 +1319,19 @@ jobs:
 
       - name: Run library tests
         run: cargo test --lib --target x86_64-unknown-linux-musl
+
+      - name: Save the cargo cache
+        if: >-
+          github.event_name == 'push'
+          && github.ref == 'refs/heads/master'
+          && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Job 2c – Unit tests (Windows)
@@ -1927,12 +1959,12 @@ jobs:
       # keyed on the image tag the script computes, so any change that would
       # rebuild the image locally (base image, toolchain, Dockerfile.build)
       # also misses here and cannot pick up a stale image. Every run restores;
-      # only a push to maint, master or next saves, because the cache is
-      # scoped per ref and an entry saved by a pull request or a topic branch
-      # could be read by nothing else while it pushed the cargo caches toward
-      # the repository's size limit. Topic branches and pull requests read the
-      # default branch's entry. What this gives up: an image restored from the
-      # cache is not rebuilt, so, as on a developer's machine, apt and the
+      # only a push to master saves, because the cache is scoped per ref and an
+      # entry saved by any other ref could be read by nothing else while it
+      # pushed the cargo caches toward the repository's size limit. Every other
+      # ref reads master's entry, and builds the image on each run while its
+      # tag differs from master's. What this gives up: an image restored from
+      # the cache is not rebuilt, so, as on a developer's machine, apt and the
       # ubuntu:22.04 base are not refreshed until one of the tag's inputs
       # changes. The image carries build tools only, and the glibc floor and
       # Depends checks still run on every package.
@@ -1955,7 +1987,7 @@ jobs:
       # The container build's cargo target and registry, carried between
       # runners like the builder image: keyed on the builder image (base,
       # toolchain, Dockerfile) and Cargo.lock, falling back to the newest entry
-      # for the same image, and saved only by a push to a trunk. The workflow
+      # for the same image, and saved only by a push to master. The workflow
       # has no tag trigger, so no release build restores it. It is saved with
       # the workspace crates dropped (below), so it holds dependencies only;
       # build-in-container.sh also cleans the workspace crates and rejects one
@@ -2007,7 +2039,7 @@ jobs:
       - name: Save the builder image
         if: >-
           github.event_name == 'push'
-          && contains(fromJSON('["refs/heads/maint", "refs/heads/master", "refs/heads/next"]'), github.ref)
+          && github.ref == 'refs/heads/master'
           && steps.builder-restore.outputs.cache-hit != 'true'
           && steps.builder-archive.outputs.present == 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -2019,7 +2051,7 @@ jobs:
       - name: Make the .deb dependency cache readable
         if: >-
           github.event_name == 'push'
-          && contains(fromJSON('["refs/heads/maint", "refs/heads/master", "refs/heads/next"]'), github.ref)
+          && github.ref == 'refs/heads/master'
           && steps.deb-deps.outputs.cache-hit != 'true'
         run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/deb-target" "$RUNNER_TEMP/deb-registry"
 
@@ -2032,7 +2064,7 @@ jobs:
       - name: Drop the workspace crates from the .deb dependency cache
         if: >-
           github.event_name == 'push'
-          && contains(fromJSON('["refs/heads/maint", "refs/heads/master", "refs/heads/next"]'), github.ref)
+          && github.ref == 'refs/heads/master'
           && steps.deb-deps.outputs.cache-hit != 'true'
         shell: bash
         run: |
@@ -2047,7 +2079,7 @@ jobs:
       - name: Save the .deb build's dependency cache
         if: >-
           github.event_name == 'push'
-          && contains(fromJSON('["refs/heads/maint", "refs/heads/master", "refs/heads/next"]'), github.ref)
+          && github.ref == 'refs/heads/master'
           && steps.deb-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:

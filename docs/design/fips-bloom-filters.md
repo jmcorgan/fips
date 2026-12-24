@@ -446,32 +446,66 @@ A tree child's inbound filter is merged into every outgoing filter,
 including the one sent to the parent. A child that returns the filter
 it was sent would make that upward filter claim everything the node
 already knows. Each `FilterAnnounce` from a tree child is therefore
-compared with each of the last four distinct filters sent to that
-child, newest first, since a child whose view lags can return an
-earlier filter rather than the latest. Against each, the overlap is the
-share of the sent filter's set bits that the announced filter also
-sets. An unrelated filter overlaps at about its own fill ratio, and a
-returned one at 1.0. The announce is rejected when its overlap with any
-of the four exceeds `fill + δ × (1 − fill)`, with δ =
-`node.bloom.child_echo_threshold` (default `0.8`, `1.0` disables it).
-The scaled form rejects a full return at any fill below the FPR cap
-while still merging a subtree that holds no more than the bound's share
-of any of those filters, as happens when a peer with descendants
-becomes a child. An honest child whose subtree holds more than that
-share of one of the last four filters sent to it is refused like an
-echo, and stays unmerged until the filter leaves the history and the
-child announces again. An echo of a filter older than the last four
-still passes.
+compared with the latest filter sent to that child and with each of the
+three distinct filters before it that was replaced less than 99 seconds
+ago, since a child whose view lags can return an earlier filter rather
+than the latest. Against each, the overlap is the share of the sent
+filter's set bits that the announced filter also sets. An unrelated
+filter overlaps at about its own fill ratio, and a returned one at 1.0.
+The announce is rejected when its overlap with any of them exceeds
+`fill + δ × (1 − fill)`, with δ = `node.bloom.child_echo_threshold`
+(default `0.8`, `1.0` disables it). The scaled form rejects a full
+return at any fill below the FPR cap while still merging a subtree that
+holds no more than the bound's share of any of those filters, as
+happens when a peer with descendants becomes a child. An echo of a
+filter older than those still passes.
+
+An honest child can also announce more than that share. When a link
+near the root is lost and most of the mesh moves under another child,
+that child's new subtree is most of what the node had been sending it.
+Nothing in the filter tells this from an echo, but time does: a real
+echo follows the filters it is built from, and the 99 seconds are three
+hops with an announce lost and resent on each. A rejected filter is
+therefore held, one per child, and tested again on every tick. It is
+accepted once it has waited 99 seconds, counted from the rejection or
+from when the filter it matched was replaced, whichever is later. A
+fresher announce from the child replaces it.
+
+A rejected filter that still matches the latest filter sent is accepted
+99 seconds after the rejection too, because the rejections themselves
+can keep that match standing. When two regions trade places between two
+children, each child's old filter stays in what the other one is sent
+for as long as its new one is rejected, at one node or at two different
+ones. Neither rejection would then end on its own. If the child announces
+again during that wait and its filter still matches the same latest
+filter, the 99 seconds keep running from the first of these rejections.
+Once a different filter is sent to the child, they run from the last
+rejection instead, because an echo that lasts follows each filter it is
+sent and has to stay rejected.
+
+The moved region is missing from this node's other filters until the
+filter is accepted: about 99 seconds, or up to about 200 when the filter
+it matched is replaced late in the wait or the child announces again
+during it, and longer where nodes on the way up refuse it one after
+another. There is no limit in one case: two regions have traded places,
+and the filter sent to each child and the filter each announces all keep
+changing, each more often than every 99 seconds. The rejections then
+last until one of them has not changed for 99 seconds. In exchange, a
+real echo that is the last thing a child announces, or that it repeats
+while the filter it returns is still the latest, is accepted after the
+same wait.
 
 A sent filter is tested only when it has at least 128 set bits (below
 that an honest child can match it by chance), and the guard applies
-only when the child already has a stored filter. Like the FPR cap,
-a rejection is silent on the wire and leaves the stored filter and
-its sequence untouched, so the previous filter is kept. Every
-rejection is counted in `bloom.child_role_rejected` and logged with
-the overlap, the bound, and the digests of both filters: the first
-from a peer in each five minutes at WARN, the rest at DEBUG. Parents
-and non-tree peers are not checked.
+only when the child already has a stored filter. Like the FPR cap, a
+rejection is silent on the wire and leaves the stored filter and its
+sequence untouched, so the previous filter stays in use until the held
+one is accepted or a later announce is. Every rejection is counted in
+`bloom.child_role_rejected` and logged with the overlap, the bound, and
+the digests of both filters: the first from a peer in each five minutes
+at WARN, the rest at DEBUG. A held filter that is accepted is also
+counted in `bloom.accepted`. Parents and non-tree peers are not
+checked.
 
 ## Implementation Status
 

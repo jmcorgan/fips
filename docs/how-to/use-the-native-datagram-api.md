@@ -34,7 +34,9 @@ it is the whole of the access control.
 ## Before you start: what enabling this grants
 
 The API socket is mode `0770` owned by group `fips`, the same group as
-the control socket, and that is the entire authorization model.
+the control socket, and that is the entire authorization model. On a
+host with no `fips` group its mode is `0700`, and only the daemon's own
+user and root can open it.
 
 **Any user in the `fips` group can impersonate the node on the mesh.**
 A process that can open the socket can send datagrams under this

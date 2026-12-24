@@ -53,8 +53,15 @@ can reach its private items.
   Declared from `mod.rs` as
   `#[cfg(test)] #[path = "tests/monitoring.rs"] mod monitoring_tests;`.
 
+- `accept.rs`, Unix only: the onion-service accept loop in a process with no
+  file descriptor left. It tries again once a second rather than spinning on
+  the connections waiting, and accepts once a descriptor is free. The test
+  re-runs itself in a child process, through `crate::testutil::shortage`, so
+  the lowered limit reaches no other test. Declared from `mod.rs` as
+  `mod accept_tests`.
+
 `mod.rs` and `control.rs` still carry inline `mod tests` blocks. Those blocks
 predate the rule that unit tests live in this directory; a new test for
 either file belongs here. The modules declared from this directory take
-topic names (`connection_tests`, `control_tests`, `monitoring_tests`) so they
-sit beside the inline `tests` module.
+topic names (`connection_tests`, `control_tests`, `monitoring_tests`,
+`accept_tests`) so they sit beside the inline `tests` module.

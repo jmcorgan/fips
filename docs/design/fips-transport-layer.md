@@ -1515,12 +1515,14 @@ Where it differs:
   with them. On macOS each instance needs a port of its own.
 - **Choosing the instance.** A peer address names one as `udp/<instance>`
   with a numeric `ip:port`. A bare `udp` takes the first-created instance
-  that holds a socket whose address family fits, bound or not. A peer first
+  that holds a socket whose address family fits, bound or not. A dual-stack
+  `[::]` socket fits an IPv4 address too, and sends to its IPv4-mapped form,
+  but an instance on an IPv4 socket is preferred for it. A peer first
   found by mDNS is dialled the same way, whatever interface its advert
   arrived on. Only for a peer already linked, and only with multipath on,
   does an advert add a path candidate on the instance bound to the interface
-  it arrived on, or on the first-created instance of its address family when
-  none is bound there.
+  it arrived on, or, when none is bound there, on the instance a dial of the
+  address takes.
 
 The [binding how-to](../how-to/bind-transports-to-interfaces.md) has the
 configuration for both transports and how to check the result.

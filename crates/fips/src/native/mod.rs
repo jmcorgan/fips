@@ -184,8 +184,9 @@ mod unix_impl {
     impl NativeApi {
         /// Bind the native API socket under the shared FIPS access policy.
         ///
-        /// The socket is mode `0o770` and group `fips`, which is the whole of
-        /// the authorization model: any process that can open it can send as
+        /// The socket is mode `0o770` and group `fips` (or `0o700`, its owner's
+        /// alone, without that group), which is the whole of the authorization
+        /// model: any process that can open it can send as
         /// this node's identity. That is why the feature is off by default.
         pub fn bind(config: &NativeApiConfig) -> Result<Self, std::io::Error> {
             let socket_path = PathBuf::from(&config.socket_path);

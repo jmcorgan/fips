@@ -10,6 +10,7 @@
 
 use std::time::Instant;
 
+use nostr::types::RelayUrl;
 use tracing::{debug, info, trace, warn};
 
 use super::machine::rendezvous::log::{IngestPath, Log, Source};
@@ -93,6 +94,31 @@ pub(super) fn render(line: &Log) {
             target: "fips::nostr::runtime",
             timeout_ms = *timeout_ms,
             "Nostr discovery relay subscribe timed out"
+        ),
+        // The reason is the relay's own text, so it is printed escaped.
+        Log::SubscriptionClosed {
+            relay,
+            subscription,
+            reason,
+            wait_secs,
+        } => warn!(
+            target: "fips::nostr::runtime",
+            relay = %relay,
+            subscription = *subscription,
+            reason = ?reason,
+            wait_secs = *wait_secs,
+            "Nostr relay closed a subscription; opening it again"
+        ),
+        Log::ReopenFailed {
+            relay,
+            error,
+            wait_secs,
+        } => debug!(
+            target: "fips::nostr::runtime",
+            relay = %relay,
+            error = %error,
+            wait_secs = *wait_secs,
+            "failed to open a closed Nostr subscription again; will retry"
         ),
         Log::InboxFailed { error } => warn!(
             target: "fips::nostr::runtime",
@@ -673,6 +699,18 @@ pub(super) fn channel_closed(channel: Feed) {
         target: "fips::nostr::runtime",
         channel = ?channel,
         "nostr notification channel closed; notify loop exiting"
+    );
+}
+
+/// `relay` failed its part of a fetch, which goes on with the other relays.
+/// The error may be the relay's own text, so it is cut short and escaped.
+pub(super) fn fetch_failed(relay: &RelayUrl, error: &super::relay::Error) {
+    let error: String = error.to_string().chars().take(128).collect();
+    warn!(
+        target: "fips::nostr::runtime",
+        relay = %relay,
+        error = ?error,
+        "Nostr relay failed a fetch"
     );
 }
 

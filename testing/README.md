@@ -247,6 +247,17 @@ together, sharing a target volume, and checks that each package holds
 its own tree's code and revision. Run by hand when changing the package
 build; not part of `ci-local.sh` or GitHub CI.
 
+### [windows/](windows/) -- Windows Installer Checks
+
+Installs, upgrades and removes the Windows zip on throwaway GitHub-hosted
+Windows runners, in Windows PowerShell 5.1 and PowerShell 7: the installer
+over a running service, the refusals, the directory permissions, and the
+documented commands. Started by hand
+(`.github/workflows/windows-installer-checks.yml`), against a published
+release, a Windows Package run or a build of a branch; not part of
+`ci-local.sh` or of any run a push starts. [windows/README.md](windows/README.md)
+gives the commands.
+
 ## Shared helpers (`lib/`)
 
 The suites source shell helpers from [`lib/`](lib/). Among them,
@@ -373,7 +384,7 @@ The rest are run by the package builds, by other workflows, or by hand:
 | `check-deb-revision.sh` | Every binary in a `.deb` carries the commit and dirty flag of the tree it was packaged from. | `packaging/debian/build-in-container.sh` |
 | `check-rpm-floor.sh` | An RPM records no glibc requirement above the floor. | `packaging/rpm/build-rpm-container.sh` |
 | `check-pfsense-pkg.sh` | A built pfSense `.pkg` and the scripts in it. | `package-freebsd.yml` |
-| `repro-tarball-gate.sh` | Builds the systemd install tarball for a ref twice in throwaway worktrees and compares the two byte for byte. | by hand |
+| `repro-tarball-gate.sh` | Builds the systemd install tarball for a ref twice in throwaway worktrees, under two umasks, and compares the two byte for byte. | by hand |
 
 ### Tiers (`--tier`, `--plan`)
 
@@ -404,8 +415,9 @@ self-hosted CI runner runs for each kind of commit:
   `churn-mixed-10` and `congestion-stress`, which no tier 1 or tier 2 run
   and no GitHub job takes), and the long scenarios no other run takes
   (`dead-grace-long`, `maelstrom`, `maelstrom-sparse`). `--with-tor` adds
-  the Tor suites. The parity check lists the nightly-only scenarios as an
-  exception, since GitHub CI has no nightly run.
+  the Tor suites. The parity check lists the nightly-only scenarios, the long
+  ones included, as exceptions with a reason each, since GitHub CI has no
+  nightly run.
 
 Tier 1, which every branch push runs, runs no explorer and no
 `build-profiling`: its `--all-features` clippy type-checks the profiling code
@@ -557,7 +569,8 @@ it.
 No run makes a plain `cargo build --release` of its own. Where an integration
 suite that uses the package will run (tier 2 and above, a default run with
 no tier, or `--only` of `dns-resolver`, `deb-install` or `rpm-install`), the
-build stage starts building the `.deb` right after `nft-syntax`, in the
+build stage starts building the `.deb` right after `nft-syntax` and
+`lock-file`, in the
 pinned container (`packaging/debian/build-deb-container.sh`), and runs the
 lints beside it (below). It records the build as `deb-build` at the end of
 the stage and writes the package to `deploy/fips_<version>_<arch>.deb` in the
@@ -950,9 +963,7 @@ Ethernet and socket-buffer tests with `FIPS_TEST_PRIVILEGED=1`
 (`privileged-bind`), and [`root-tests/addrless-iface.sh`](root-tests/addrless-iface.sh),
 the address-less dummy interface and the test that reads it, against the
 glibc binary (`addrless-iface`) and, at tiers 2 and 3, the musl one
-(`addrless-iface-musl`). One privileged test, which reads
-`net.core.rmem_max` from the host's own network namespace, runs on GitHub
-only; the script names it. `--root-tests` without a tier runs
+(`addrless-iface-musl`). `--root-tests` without a tier runs
 `privileged.sh` under `sudo -n` too.
 
 Each filter group passes only when the binary exits 0 and libtest reports

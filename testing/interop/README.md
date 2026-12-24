@@ -104,6 +104,7 @@ loss-induced instability with no version variable at all.
 | `checks.sh`             | Log and capture readers, multipath checks and their controls.  |
 | `capture-entry.sh`      | Multipath mode: start packet captures, then the entrypoint.    |
 | `check-log-levels.py`   | Guard: Phase 8 patterns are logged at levels RUST_LOG enables.  |
+| `fsp-refusals.py`       | Judge: which session decrypt failures a session rekey explains. |
 | `README.md`             | This document.                                                 |
 
 Generated at runtime: `generated-configs/` (per-node configs and the
@@ -444,10 +445,50 @@ would leave it off, or when no macro logs the text at all. `handshake
 failed` is the one exception it names: it is the Display text of
 `NodeError::HandshakeFailed`, which callers log at more than one level,
 and the check fails if that variant's `#[error(...)]` attribute no longer
-carries the text or no non-test code constructs the variant.
+carries the text or no non-test code constructs the variant. It checks the
+other lines `fsp-refusals.py` reads in the same way, since without the ones
+that end a rekey the judge would excuse too much.
 Both local CI (`log-levels`) and GitHub CI's `ci-parity` job run it. It
 reads only the checked-out source; when the pattern table or the RUST_LOG
 line changes, read the older refs' log sites by hand.
+
+For the session decrypt failures the zero is of *unexplained* lines. A node
+that completes a session rekey as initiator sends an empty probe under the
+new keys right behind its last handshake message and behind each resend of it
+(FRC-1501 Section 4.3.4). When the probe arrives first, the message was lost,
+or two rekeys crossed and the receiver kept its own, the receiver cannot open
+the probe and logs `Session AEAD decryption failed`. The probe carries no
+application data, and the initiator keeps sealing data under the old keys
+until the peer answers under the new ones, so nothing is lost. v0.5.x sends
+no probe, but logs the line when it receives one. `fsp-refusals.py` reads
+each node's log and explains a line for sender X and counter N only when all
+of these hold:
+
+- the node logged that it answered X's rekey setup at most 41 s earlier;
+- it has not since logged that it completed that rekey as responder, that the
+  answer expired, that it established a new session with X, or that it
+  started again, and if it cut over as initiator instead, the line is within
+  1 s of the first such cutover;
+- N is 0 to 4, and the line comes no earlier after the answer than that probe
+  is sent: 0, 1, 3, 7 or 15 s, less 0.05 s;
+- it is the first refusal of that counter from X since the answer.
+
+Phase 8 prints the explained and unexplained counts of every node, then each
+unexplained line with the condition it broke, and fails on any. It fails too
+when a node has no verdict: its log cannot be read or holds no debug line of
+the session handler (at info the daemon never writes the refusals), a rekey
+line in it has no time or names no node of the mesh, `nodes.env` does
+not give every node an npub of its own, or the judge does not run or does not
+account for every line `grep` counts. Before it judges a run, the judge
+must give the expected verdict on a set of planted logs
+(`fsp-refusals.py --self-test`). The multipath mode's checks over a window
+count the same unexplained lines. To judge a saved log:
+
+```bash
+python3 testing/interop/fsp-refusals.py <nodes.env> <node-id> < <node log>
+```
+
+`testing/static/scripts/rekey-test.sh` judges its nodes' logs with it too.
 
 The final verdict lists every failure attributed to a specific
 `x[ref@sha] <-> y[ref@sha]` pair or build, then states the attribution:
