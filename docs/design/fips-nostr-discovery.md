@@ -183,8 +183,11 @@ When the node decides to dial a peer that is eligible for Nostr
 resolution (a `via_nostr` peer, or any peer under `policy: open`), it
 issues a Nostr REQ filtered by `author = peer_pubkey`, `kind = 37195`,
 `#d = fips-overlay-v1`. The fetch is time-bounded (~2 s) and runs
-against all configured `advert_relays` in parallel. The first valid
-advert wins; adverts whose `protocol` tag does not match the local
+against all configured `advert_relays` in parallel. The node keeps only
+events that match what it asked for, and of those the newest four from
+each relay, so a relay that sends more, or something else, can neither
+make the node hold it all nor hide another relay's answer. The newest
+valid advert wins; adverts whose `protocol` tag does not match the local
 `app` value are rejected at validation. So is an advert whose content
 is over 8 KiB, checked before it is parsed, or any of whose
 `endpoints`, `signalRelays` and `stunServers` lists has more than 32
@@ -434,7 +437,17 @@ signal relays the recipient's advert names, and the local `dm_relays`
 list, kept to relays already in the node's own pool. The inbox list
 costs one extra NIP-17 fetch per offer.
 
-There is no per-relay rate limiting or health check. The relay model
+A relay can end a subscription with a CLOSED message. The node logs a
+warning with the relay's reason and opens that subscription again on that
+relay alone, on the same connection if it is still up: after 2 s, doubling
+to 60 s while the relay keeps closing it, and from 2 s again once it has
+stood for a minute. A relay that closes a subscription to ask for
+authentication (NIP-42) is given it, and is logged only if it has not
+taken the subscription back within the wait. A relay that refuses a
+subscription with only a NOTICE is not noticed: the node takes the
+subscription as open.
+
+There is no other per-relay rate limiting or health check. The relay model
 assumes that an operator chooses relays they trust to be best-effort
 available and that outright misbehavior is handled at the offer
 semaphore and replay-cache layers downstream.
@@ -601,10 +614,11 @@ The TXT record carries three keys (the `TXT_KEY_*` constants in
 Once per node tick, the node drains browser events and acts on them in
 `poll_lan_rendezvous()` (in `crates/fips/src/node/lifecycle/mod.rs`, called
 from the node's tick in `crates/fips/src/node/dataplane/rx_loop.rs`). For
-each discovered peer it finds a UDP transport whose family matches the peer
-address, parses the `npub` into a `PeerIdentity`, skips peers it is already
-connected to or currently connecting to, and otherwise initiates a
-connection.
+each discovered peer it finds a UDP transport whose socket can send to the
+peer address (one of the address's own family, or else, for an IPv4 address, a
+dual-stack `[::]` one), parses the `npub` into a `PeerIdentity`, skips peers
+it is already connected to or currently connecting to, and otherwise initiates
+a connection.
 
 ### Handshake: Noise IK
 

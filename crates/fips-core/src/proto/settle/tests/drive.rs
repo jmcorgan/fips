@@ -108,7 +108,7 @@ struct Run {
     /// The completed handshake, until an install takes it.
     done: Option<Completed<Ik>>,
     /// The setup record a responder notes at its install.
-    record: Option<Record>,
+    record: Option<Record<TestInstant>>,
 }
 
 /// What the peer seals a session's frames from: the messages of the
@@ -168,7 +168,7 @@ pub struct Drive {
     /// The node's capabilities its machines borrow.
     kit: Kit,
     /// The replay records of closed links.
-    store: RecordStore,
+    store: RecordStore<TestInstant>,
     /// Handshake names and the sessions they made.
     names: names::Names,
     /// Which peer each bound index routes to.
@@ -183,7 +183,7 @@ pub struct Drive {
 }
 
 /// The node's record store, as a joint node sizes it.
-fn store() -> RecordStore {
+fn store() -> RecordStore<TestInstant> {
     RecordStore::new(256)
 }
 
@@ -855,9 +855,9 @@ impl Drive {
             match o {
                 Output::Free { lease } => self.kit.pool.free(lease.release()),
                 Output::Install(i) => self.install(i, did),
-                Output::Remove { .. } => {
+                Output::Remove { why, .. } => {
                     removed = true;
-                    self.close(rekey::Close::Admin);
+                    self.close(why.into());
                 }
                 Output::Retire { closes, .. }
                 | Output::Release { closes, .. }

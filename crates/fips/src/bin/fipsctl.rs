@@ -18,6 +18,48 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
+/// The standard `println!` with [`to_stdout`] under it, for every print in this
+/// file: the standard one panics when the program reading the output has gone.
+macro_rules! println {
+    () => { to_stdout(format_args!("\n")) };
+    ($($arg:tt)*) => { to_stdout(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+/// The standard `print!`, as `println!` above.
+macro_rules! print {
+    ($($arg:tt)*) => { to_stdout(format_args!($($arg)*)) };
+}
+
+/// The standard `eprintln!`, as `println!` above. An error writing here is
+/// dropped, since there is nowhere left to report it.
+macro_rules! eprintln {
+    () => { eprintln!("") };
+    ($($arg:tt)*) => {{
+        let _ = write_out(&mut std::io::stderr(), format_args!("{}\n", format_args!($($arg)*)));
+    }};
+}
+
+/// Write `text` to stdout, ending the program on an error a reader's early
+/// exit does not explain.
+fn to_stdout(text: std::fmt::Arguments) {
+    if let Err(e) = write_out(&mut std::io::stdout(), text) {
+        eprintln!("error: cannot write to stdout: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// Write `text` to `out`, dropping it when `out` is a pipe whose reader has
+/// gone.
+///
+/// The command still runs to its end, so its exit status says what it did
+/// rather than how much of its output was read.
+fn write_out(out: &mut impl Write, text: std::fmt::Arguments) -> std::io::Result<()> {
+    match out.write_fmt(text) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
 /// FIPS control client
 #[derive(Parser, Debug)]
 #[command(
@@ -284,7 +326,8 @@ fn send_request(socket_path: &Path, request_json: &str) -> Result<serde_json::Va
             format!(
                 "cannot connect to {}: {}\n\
                  Hint: add your user to the 'fips' group: sudo usermod -aG fips $USER\n\
-                 Then log out and back in for the change to take effect.",
+                 Then log out and back in for the change to take effect.\n\
+                 With no 'fips' group on the host, only root and the daemon's own user can connect.",
                 socket_path.display(),
                 e
             )
@@ -1929,6 +1972,10 @@ mod socket_tests;
 #[cfg(test)]
 #[path = "tests/fipsctl_acl.rs"]
 mod acl_tests;
+
+#[cfg(test)]
+#[path = "tests/fipsctl_pipe.rs"]
+mod pipe_tests;
 
 #[cfg(test)]
 mod tests {

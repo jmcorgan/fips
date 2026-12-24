@@ -13,12 +13,13 @@ compiled for this crate's unit tests only. Test names are
   `nftables` the firewall unit runs; the FreeBSD log rotation signals the
   daemon's supervisor; the `.deb` removal and the tarball uninstall undo
   everything `fips-dns-setup` does; the Windows installer's ordering, ACLs,
-  refusals and `icacls` calls; the shipped configurations name only cargo
-  features fips-mesh defines, and the OpenWrt one offers no BLE block; the
-  DNS setup script's hint names no package manager; the OpenWrt services
-  respawn without limit and the systemd units back off between restarts;
-  and the packaged `fips.nft` scopes its forward chain and includes its
-  drop-ins first. Files are read at run time, so a missing one is a named
+  refusals, `icacls` calls and handling of a running service; the upgrade
+  commands the Windows checks type are the documented ones; the shipped
+  configurations name only cargo features fips-mesh defines, and the OpenWrt
+  one offers no BLE block; the DNS setup script's hint names no package
+  manager; the OpenWrt services respawn without limit and the systemd units
+  back off between restarts; and the packaged `fips.nft` scopes its forward
+  chain and includes its drop-ins first. Files are read at run time, so a missing one is a named
   failure. The `.deb` metadata and the features are read from
   `crates/fips/Cargo.toml`.
 - `openwrt_config.rs`: the configuration the OpenWrt package ships parses

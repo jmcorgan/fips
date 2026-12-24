@@ -1470,7 +1470,7 @@ impl<P: Stub> Node<P> {
             .map(|e| e.tag)
             .collect();
         let attempt = v.cycle == CycleView::Init;
-        let (out, carry) = m.close(why);
+        let (out, carry) = m.close(TestInstant(now), why);
         let evs = self.run(now, out, None);
         for tag in held {
             assert!(

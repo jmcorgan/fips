@@ -721,13 +721,15 @@ make_next_package() {
     rm -rf "$next_dir"
     mkdir -p "$next_dir" "$bin_dir"
 
+    # rpm, rpm2cpio and cpio are in the packaging tools image; the host may
+    # have none of them.
+    local tools="${IMAGE_REF[tools]:-}"
+    if [ -z "$tools" ]; then
+        fail "the packaging tools image was not fetched, so $(basename "$RPM_PATH") cannot be read"
+        return 1
+    fi
+
     if [ ! -x "$bin_dir/fips" ]; then
-        # rpm2cpio and cpio are in the packaging tools image.
-        local tools="${IMAGE_REF[tools]:-}"
-        if [ -z "$tools" ]; then
-            fail "the packaging tools image was not fetched, so $(basename "$RPM_PATH") cannot be unpacked"
-            return 1
-        fi
         if ! docker run --rm "${CI_LABELS[@]}" \
             -v "$(dirname "$RPM_PATH")":/rpm:ro -v "$bin_dir":/bin-out \
             -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
@@ -744,11 +746,17 @@ make_next_package() {
         fi
     fi
 
-    # Release 999 sorts above any dev Release (0.dev...) and any tag's 1.
-    local version
-    version=$(rpm -qp --queryformat '%{VERSION}' "$RPM_PATH" 2>/dev/null \
-        || awk -F'"' '/^version = /{print $2; exit}' "$REPO_ROOT/Cargo.toml" | sed 's/-dev$//')
-    local rc=0
+    # The version comes from the package: a release candidate's Cargo.toml
+    # version holds a "-", which rpm takes as the start of the Release.
+    # Release 999 sorts above any dev Release (0.dev...), any release
+    # candidate's (rc...) and any tag's 1.
+    local version rc=0
+    version=$(docker run --rm "${CI_LABELS[@]}" -v "$(dirname "$RPM_PATH")":/rpm:ro "$tools" \
+        rpm -qp --queryformat '%{VERSION}' "/rpm/$(basename "$RPM_PATH")") || rc=$?
+    if [ "$rc" -ne 0 ] || [ -z "$version" ]; then
+        fail "could not read the version of $(basename "$RPM_PATH") (exit $rc)"
+        return 1
+    fi
     NEXT_RPM=$("$REPO_ROOT/packaging/rpm/build-rpm-container.sh" \
         --no-build --bin-dir "$bin_dir" --version "${version}-999" \
         --output-dir "$next_dir") || rc=$?

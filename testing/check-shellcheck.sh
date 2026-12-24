@@ -32,7 +32,9 @@
 # tests (packaging/signing/*.sh), which the Release Signing workflow runs,
 # with the guard that checks the published release key
 # (testing/check-release-key.sh) and the AUR jobs' source signature helper
-# and its tests (packaging/aur/source-signature.sh), and over the
+# and its tests (packaging/aur/source-signature.sh), over the script that
+# fetches and checks the zips for the Windows installer checks
+# (testing/windows/resolve.sh), and over the
 # WireGuard example's container entrypoint
 # (examples/wireguard-sidecar-macos/entrypoint-sidecar.sh).
 #
@@ -74,7 +76,8 @@
 #     testing/lib/tool-hint.sh, testing/lib/proc-tree.sh, lanes.sh, steps.sh
 #     and ci-lanes-test.sh in testing/lib/, every packaging/signing/*.sh,
 #     testing/check-release-key.sh, packaging/aur/source-signature.sh,
-#     packaging/aur/test-source-signature.sh and the WireGuard
+#     packaging/aur/test-source-signature.sh,
+#     testing/windows/resolve.sh and the WireGuard
 #     example's entrypoint-sidecar.sh as bash, with no exclusions, following
 #     what each sources (-x, --external-sources), so a sourced helper's
 #     variables and functions are checked as the script uses them.
@@ -174,6 +177,7 @@ BASH_TARGETS=(
     "testing/check-release-key.sh"
     "packaging/aur/source-signature.sh"
     "packaging/aur/test-source-signature.sh"
+    "testing/windows/resolve.sh"
     "examples/wireguard-sidecar-macos/entrypoint-sidecar.sh"
 )
 

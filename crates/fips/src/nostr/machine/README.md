@@ -99,7 +99,9 @@ host, under the `#[cfg(test)]` the guard requires, and may use `std`.
   without waiting in `status.rs`.
 - `relays.rs`: `relays::Book`, the two subscriptions opened at start and the
   retry of a failed subscribe, 2 s doubling to 60 s, under the same
-  subscriptions.
+  subscriptions; and `relays::Reopens`, the subscriptions a relay closed and
+  each relay's wait before they are opened there again, on the same waits,
+  starting over once what the relay took has stood for a minute.
 - `inbox.rs`: `inbox::Lists`, this node's inbox relay list's daily republish
   and the publish in flight.
 - `tests/`: the unit tests of the files above, and helpers the machine's

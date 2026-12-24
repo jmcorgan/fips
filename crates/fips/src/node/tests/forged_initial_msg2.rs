@@ -214,6 +214,31 @@ async fn a_forged_initial_msg2_leaves_the_resend_schedule_as_it_was() {
     cleanup_nodes(&mut nodes).await;
 }
 
+#[tokio::test]
+async fn a_flood_of_forged_initial_msg2s_logs_a_bounded_number_of_lines() {
+    const LINE: &str = "msg2 did not authenticate, keeping the handshake attempt";
+    let start = std::time::Instant::now();
+    let (mut nodes, link, _msg1, observed) = dial_unanswered().await;
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    for _ in 0..200 {
+        let forged = forged_msg2(&nodes[0], &nodes[2], observed, &garbage_msg2());
+        nodes[0].node.handle_msg2(forged).await;
+    }
+    drop(guard);
+    let lines = logs.lines_with(LINE).len() as u64;
+    let ceiling = 10 + start.elapsed().as_secs_f64().ceil() as u64;
+    assert!(
+        (10..=ceiling).contains(&lines),
+        "200 forged msg2s logged {lines} lines; the budget is a burst of 10, then one a second \
+         (at most {ceiling} here)"
+    );
+    assert!(
+        nodes[0].node.handshakes.contains_key(&link),
+        "the forged msg2s must not end the attempt"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
 /// Returns whether the dial is still in progress just at its handshake
 /// timeout and just after it, measured from the dial's last activity before
 /// any forgery, on the interval clock the timeout reads.

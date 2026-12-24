@@ -305,3 +305,46 @@ async fn the_status_listener_binds_on_loopback() {
     let addr = listener.inner.local_addr().unwrap();
     assert!(addr.ip().is_loopback(), "bound at {addr}");
 }
+
+/// In a process with no file descriptor left the socket's accept loop waits
+/// between attempts instead of spinning on the client it cannot take, and
+/// answers again once a descriptor is free.
+#[cfg(unix)]
+#[test]
+fn the_status_socket_waits_between_accepts_while_out_of_descriptors_and_then_answers() {
+    use crate::testutil::{shortage, wait_until};
+    use std::os::unix::net::UnixStream;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const TEST: &str = "ipv6tun::status::tests::the_status_socket_waits_between_accepts_while_out_of_descriptors_and_then_answers";
+    if shortage::run_in_child(TEST) {
+        return;
+    }
+    shortage::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let control = dir.path().join("control.sock");
+        let path = crate::config::ipv6tun_socket(&control).unwrap();
+        let control = control.to_string_lossy().into_owned();
+        let server = tokio::spawn(serve(control, disabled_responder()));
+        let bound = || UnixStream::connect(&path).is_ok();
+        assert!(wait_until(bound, std::time::Duration::from_secs(5)).await);
+
+        let clients = shortage::starve(|| UnixStream::connect(&path).unwrap()).await;
+        drop(clients);
+        let ask = async {
+            let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            client
+                .write_all(b"{\"command\":\"show_status\"}\n")
+                .await
+                .unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).await.unwrap();
+            reply
+        };
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(5), ask)
+            .await
+            .expect("the socket did not answer once a descriptor was free");
+        assert!(reply.contains("tun_state"), "{reply}");
+        server.abort();
+    });
+}

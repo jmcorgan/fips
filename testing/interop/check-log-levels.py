@@ -10,6 +10,11 @@ file enables debug for the event's target. A pattern whose line is logged at a
 level that RUST_LOG leaves off reads zero in every run, and its check passes
 whatever happened.
 
+The session decrypt failures among them are judged by `fsp-refusals.py`, which
+sets aside those that the rekey lines around them explain. The lines it reads
+for that (its CURRENT_LINES) are checked the same way: without those that end
+a rekey, the judge would excuse more than it should.
+
 `testing/check-log-strings.py` already requires each pattern's text to occur
 somewhere in the crate sources. This check adds the level. For each
 alternation branch of each GLOBAL_PATTERNS key it finds the tracing macros
@@ -64,6 +69,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DRIVER = HERE / "interop-test.sh"
 GENERATOR = HERE / "generate-configs.sh"
+JUDGE = HERE / "fsp-refusals.py"
 
 # Error Display texts a pattern may match, each with the `Enum::Variant` whose
 # Display it is and where that error is logged. Keep this short: a pattern
@@ -102,10 +108,9 @@ LEVELS = {"trace": 5, "debug": 4, "info": 3, "warn": 2, "error": 1, "off": 0}
 MACROS = {"trace", "debug", "info", "warn", "error"}
 
 
-def load_log_strings():
-    """The pattern helpers and allow-list of testing/check-log-strings.py."""
-    path = REPO / "testing" / "check-log-strings.py"
-    spec = importlib.util.spec_from_file_location("check_log_strings", path)
+def load_script(path: Path):
+    """A script loaded as a module, for a file name `import` cannot take."""
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -682,7 +687,9 @@ def all_sites() -> tuple[list[Site], list[tuple[str, str]], set[str]]:
 
 def main() -> int:
     verbose = "--verbose" in sys.argv
-    strings = load_log_strings()
+    # check-log-strings.py has the pattern helpers and the allow-list.
+    strings = load_script(REPO / "testing" / "check-log-strings.py")
+    judge_lines = load_script(JUDGE).CURRENT_LINES
     try:
         patterns = global_patterns()
         value = rust_log()
@@ -693,13 +700,22 @@ def main() -> int:
     if not patterns:
         print(f"log-level check: no GLOBAL_PATTERNS table in {DRIVER.relative_to(REPO)}")
         return 2
+    if not judge_lines:
+        print(f"log-level check: no CURRENT_LINES in {JUDGE.relative_to(REPO)}")
+        return 2
+    checked = [
+        (f"{DRIVER.relative_to(REPO)}:{n} {pattern!r}", pattern)
+        for n, pattern in patterns
+    ] + [
+        (f"{JUDGE.relative_to(REPO)} {text!r}", re.escape(text))
+        for text in judge_lines
+    ]
     sites, displays, built = all_sites()
     if verbose:
         print(f"  RUST_LOG={value}")
 
     problems, used_display = [], set()
-    for lineno, pattern in patterns:
-        where = f"{DRIVER.relative_to(REPO)}:{lineno} {pattern!r}"
+    for where, pattern in checked:
         for anchor in strings.literal_anchors(pattern):
             if anchor in strings.ALLOWED:
                 if verbose:
@@ -746,7 +762,7 @@ def main() -> int:
             ))
 
     print(
-        f"log-level check: {len(patterns)} patterns against "
+        f"log-level check: {len(checked)} patterns against "
         f"{len(sites)} tracing macros, {len(problems)} problems"
     )
     if problems:

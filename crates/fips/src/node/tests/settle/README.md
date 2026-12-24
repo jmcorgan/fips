@@ -145,6 +145,9 @@ files run off, which is what they test.
   initiator's msg3 resends end and the repair rekey it then starts
   completes, an accepted ceiling the test asserts (32 s at the defaults,
   counted on a frozen clock); a sooner recovery passes too.
+  Also a peer that was away for eight unanswered rekey attempts and
+  restarts just after the last one's last resend: data reaches it again
+  within the wait a session's backoff cap allows (39 s).
 - `putoff.rs`: two msg1s of one peer that arrive close together, on two
   nodes joined by one or two paths with a delay each way, either of which
   may lose what is sent on it. Its rig taps both ends of each path, moves the
@@ -168,7 +171,9 @@ files run off, which is what they test.
   on a young one gone silent, in every order they and their answers can be
   read in, answered once; a redial put off beside a rekey whose answer is
   lost, or that the peer moves to, and a rekey put off beside a redial the
-  peer proves; the same two put off over paths of 1.4 s each way, whose first
+  peer proves; each of the two still put off when the link-dead timeout
+  removes the peering, answered on the next link within its dial, and the
+  rekey a copy there once the peer proves the redial; the same two put off over paths of 1.4 s each way, whose first
   resend arrives between the rival's 2.5 s and the frame that proves it, and
   is still put off; and a rekey and a redial behind captures played to put them
   off for longer.

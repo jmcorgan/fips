@@ -796,6 +796,11 @@ pub struct Node {
     /// Budget for the line logged for a frame whose payload length disagrees
     /// with its size; its sender is not authenticated.
     length_budget: diag::LogBudget,
+    /// Budget shared by the lines logged for a link handshake datagram dropped
+    /// before anything in it authenticates (a msg1 over the rate limit; a msg2
+    /// that is malformed, names no attempt or does not authenticate on a
+    /// first dial) and for a frame of unknown phase.
+    handshake_budget: diag::LogBudget,
     /// Budget for the line logged for an unknown link message type. One
     /// node-wide budget rather than one per peer, so it adds no per-peer state.
     msgtype_budget: diag::LogBudget,
@@ -830,7 +835,7 @@ pub struct Node {
     /// The replay record of each closed link, under the peer's address and
     /// startup epoch, handed to the next link with that peer at that epoch.
     /// Held here because closing a link destroys its peer entry.
-    link_records: fips_core::proto::rekey::RecordStore,
+    link_records: fips_core::proto::rekey::RecordStore<crate::peer::PeerInstant>,
     /// The node's side of the links' path machines: the connections a
     /// machine asked for and the connections left to close.
     paths: handlers::path::PathDriver,
@@ -1188,6 +1193,7 @@ impl Node {
             index_budget: diag::LogBudget::new(std::time::Instant::now()),
             version_budget: diag::LogBudget::new(std::time::Instant::now()),
             length_budget: diag::LogBudget::new(std::time::Instant::now()),
+            handshake_budget: diag::LogBudget::new(std::time::Instant::now()),
             msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
             core: settle::Core::new(node_addr, settle::leg_params(&config.node)),
             redials: Default::default(),
@@ -4677,8 +4683,9 @@ impl Node {
     /// statistics and MMP sender state, whichever path carries it. The
     /// peer's connected UDP socket is used only when the frame goes on the
     /// active path, the one it was opened for. A send that fails because
-    /// its address is unreachable tells the link's path machine so, when
-    /// the link holds more than one path, before the error is returned.
+    /// its address is unreachable, or because its connection has gone, tells
+    /// the link's path machine so, when the link holds more than one path,
+    /// before the error is returned.
     pub(in crate::node) async fn send_via(
         &mut self,
         node_addr: &NodeAddr,
@@ -4716,16 +4723,16 @@ impl Node {
         let sent = self
             .send_frame(lane, node_addr, plaintext, ce_flag, via, &mut failed)
             .await;
-        if let Some(to) = failed {
+        if let Some(input) = failed {
             // Boxed: the step may send path messages through here again.
-            Box::pin(self.send_unreachable(node_addr, to)).await;
+            Box::pin(self.send_failed(node_addr, input)).await;
         }
         sent
     }
 
     /// The send of [`Self::send_via`], in the transport's send queue for
-    /// `lane` where it has one. A transport error that says the address is
-    /// unreachable leaves the pair the frame went to in `failed`.
+    /// `lane` where it has one. A transport error the link's path machine
+    /// acts on leaves the input that reports it in `failed`.
     async fn send_frame(
         &mut self,
         lane: Lane,
@@ -4733,7 +4740,7 @@ impl Node {
         plaintext: &[u8],
         ce_flag: bool,
         via: Option<&fips_core::proto::path::PathRef>,
-        failed: &mut Option<fips_core::proto::path::PathRef>,
+        failed: &mut Option<fips_core::proto::path::Input>,
     ) -> Result<(), NodeError> {
         let peer = self
             .peers
@@ -4761,15 +4768,10 @@ impl Node {
             Some(_) | None => (transport_id, remote_addr),
         };
         let link_id = peer.link_id();
-        // A transport error is the link's, and one that says the address is
-        // unreachable also names the pair it was sent to.
+        // A transport error is the link's, and one that says something of
+        // the path it was sent on is also the path machine's.
         let mut send_err = |e: TransportError| {
-            if e.is_unreachable() {
-                *failed = Some(fips_core::proto::path::PathRef {
-                    transport: transport_id,
-                    addr: remote_addr.clone(),
-                });
-            }
+            *failed = path_failure(&e, transport_id, &remote_addr);
             link_send_error(*node_addr, e)
         };
 
@@ -5105,6 +5107,23 @@ pub(crate) fn link_seal_error(
             got: "no session".to_string(),
         },
     }
+}
+
+/// What a failed send on (`transport`, `addr`) tells the link's path
+/// machine: the address is unreachable, or the connection there has gone,
+/// which are different events, since only the second is mended by opening a
+/// connection. Any other failure says nothing of the path.
+fn path_failure(
+    e: &TransportError,
+    transport: TransportId,
+    addr: &TransportAddr,
+) -> Option<fips_core::proto::path::Input> {
+    use fips_core::proto::path::Input;
+    let addr = addr.clone();
+    if e.is_unreachable() {
+        return Some(Input::SendFailed { transport, addr });
+    }
+    matches!(e, TransportError::NotConnected).then_some(Input::Dropped { transport, addr })
 }
 
 /// Map a transport's refusal of an encrypted link frame to `node_addr` onto

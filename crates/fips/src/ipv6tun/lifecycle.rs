@@ -23,7 +23,7 @@ use super::config::{Alias, Settings};
 use super::core::{Applied, MeshState, PathMtuReplica};
 use super::dns::{MeshSide, bind_dns_socket, lookup_mesh_ifindex, run_responder};
 use super::icmp_rate_limit::IcmpRateLimiter;
-use super::inbound::rebuild;
+use super::inbound::{rebuild, stray_error};
 use super::link::{
     Attach, Datagram, Deliver, Feeds, FromMesh, IPV6_PORT, Learned, MeshLink, PeerKey, Refusal,
 };
@@ -406,12 +406,16 @@ impl Handles {
 
     /// Hand the host a datagram a peer sent to the IPv6 port: rebuild the
     /// packet from the sender to us, mark it CE if the datagram was, and
-    /// queue it, dropping it if the host has left no room.
+    /// queue it, dropping it if it is an ICMPv6 error about traffic that is
+    /// none of the sender's or if the host has left no room.
     pub(crate) fn deliver(&mut self, deliver: Deliver) -> Delivery {
         let source = self.source(&deliver.peer);
         let Some(packet) = rebuild(deliver, source, self.our_addr.octets()) else {
             return Delivery::Malformed;
         };
+        if stray_error(&packet) {
+            return Delivery::Stray;
+        }
         match &self.tun_tx {
             Some(tun_tx) => match tun_tx.send(packet) {
                 Ok(()) => Delivery::Delivered,
@@ -1049,6 +1053,9 @@ pub(crate) enum Delivery {
     Delivered,
     /// The payload is not a compressed IPv6 packet.
     Malformed,
+    /// An ICMPv6 error that does not quote a packet we sent to its sender,
+    /// or a packet cut off before it shows whether it is one.
+    Stray,
     /// No TUN is up to hand it to.
     NoDevice,
     /// The TUN writer or the embedder has gone.

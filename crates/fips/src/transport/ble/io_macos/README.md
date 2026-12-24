@@ -70,7 +70,8 @@ replaced. Only one radio ever feeds a slot.
   time: a second that says hello while one is live is answered
   `Frame::Busy` and dropped. Plain threads: one accepting, one reading
   each connection, one writing its control frames, and one pulling each
-  open channel's outbound bytes.
+  open channel's outbound bytes. The accepting thread waits a second after
+  an accept error a retry would meet again (`crate::utils::accept`).
 - `tests/`: the unit tests for the files here; its README describes it.
 
 ## Rules for this level

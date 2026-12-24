@@ -481,8 +481,7 @@ fn shell(w: &World, x: usize) -> super::oracle::Shell {
 
 /// Run `st`'s script from its build, checking every step; then heal and
 /// check again. Returns the world after the script, before the heal, and
-/// every breach found on the way and after the heal, but the pinned
-/// breach of a lapsed path ([`super::explore::lapsed`]).
+/// every breach found on the way and after the heal.
 fn scripted(st: &Start) -> (World, Vec<Breach>) {
     let mut scratch = replay(st, &[]);
     let script = (st.script)(&mut scratch);
@@ -496,9 +495,6 @@ fn scripted(st: &Start) -> (World, Vec<Breach>) {
     heal(&mut w);
     found.extend(every_step(&w));
     found.extend(healed(&w));
-    // The pinned finding, exempt: a pair a bundle holds acknowledged and
-    // not Live, counted in use with its connection gone.
-    found.retain(|b| !super::explore::lapsed(&w, b));
     (after, found)
 }
 

@@ -11,6 +11,10 @@ can reach that file's private items.
 - `recall.rs`: tests for `recall.rs`, the probe loop's bounded memory of
   link addresses: the bound on non-live addresses, eviction order, the age
   limit, and that live addresses are never dropped.
+- `accept.rs`, declared from `mod.rs` as `mod accept_tests`, Unix only: the
+  accept loop, given an acceptor whose first accepts fail for want of a
+  descriptor, waits between attempts and takes the link waiting when the
+  shortage ends. It runs on tokio's paused clock.
 - `close.rs`, declared from `mod.rs` as `mod close_tests`: what a
   connection's writer may do to the pool once its entry has gone. A writer
   whose write fails removes the pool entry only if it is still its own, so a
@@ -44,9 +48,10 @@ can reach that file's private items.
   `connection_state_sync`): held-off dials, the first retry after a
   refusal, the doubling waits and their cap, clearing on a completed dial,
   the bounded book, timeouts and stalled key exchanges, and the `Failed`
-  state the node reads while a dial is held off. It also checks that every
-  dial takes its own entry out of `connecting` when it ends: one that fails
-  at once, and one whose key exchange completes but whose link is declined,
+  state the node reads while a dial is held off. A send with no
+  connection fails as `NotConnected` and starts a dial. It also checks
+  that every dial takes its own entry out of `connecting` when it ends:
+  one that fails at once, and one whose key exchange completes but whose link is declined,
   refused at an address another node's link holds, or refused by a full
   pool. Declared from `mod.rs` as `mod dial_backoff_tests`.
 - `mtu.rs`: tests for the link MTU the transport reports (`link_mtu` in

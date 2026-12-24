@@ -2,6 +2,9 @@
 #
 # Usage: powershell -ExecutionPolicy Bypass -File install-service.ps1
 # Requires: Administrator privileges
+#
+# Run it again from a newer release's folder to upgrade. A running service is
+# stopped first and started again at the end; a stopped one stays stopped.
 
 $ErrorActionPreference = "Stop"
 
@@ -18,6 +21,61 @@ $InstallDir = "$env:ProgramFiles\fips"
 $ConfigDir = "$env:ProgramData\fips"
 
 Write-Host "Installing FIPS service..."
+
+# A refusal or an error below must not leave a node down that was running, so
+# a service this script stopped is started again before the script fails.
+$restart = $false
+trap {
+    if ($restart) {
+        Write-Host "  The installation did not finish. Starting the service again, since it was running..."
+        try {
+            Start-Service -Name "fips"
+        } catch {
+            Write-Host "  The service did not start: $($_.Exception.Message)"
+        }
+    }
+    break
+}
+
+# Windows does not let a running fips.exe be replaced, so stop the service
+# before changing anything. A stop request returns at once, while the service
+# can take a few seconds to exit, and a v0.5.x service with a working TUN may
+# never exit, so wait for the process and end it if it outlasts the wait.
+$StopTimeout = 30
+$service = Get-Service -Name "fips" -ErrorAction SilentlyContinue
+if ($service -and $service.Status -ne "Stopped") {
+    $servicePid = (Get-CimInstance -ClassName Win32_Service -Filter "Name='fips'").ProcessId
+    $process = $null
+    if ($servicePid) {
+        $process = Get-Process -Id $servicePid -ErrorAction SilentlyContinue
+    }
+    # An open handle keeps the process ID from being reused, so what is waited
+    # for, and perhaps ended, below is the service and nothing else.
+    if ($process) {
+        [void]$process.Handle
+    }
+
+    Write-Host "  Stopping the running service..."
+    $restart = $true
+    try {
+        $service.Stop()
+    } catch {
+        # It may have stopped by itself since; the wait below decides.
+        Write-Host "  The stop request failed: $($_.Exception.Message)"
+    }
+    if ($process -and -not $process.WaitForExit($StopTimeout * 1000)) {
+        Write-Host "  The service did not exit within $StopTimeout seconds. Ending its process..."
+        Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
+        if (-not $process.WaitForExit(10000)) {
+            $restart = $false
+            Write-Error "The service's process ($servicePid) is still running and could not be ended, so fips.exe cannot be replaced. Nothing was changed. Restart Windows, then run install-service.ps1 again."
+            exit 1
+        }
+    }
+    # Windows marks the service stopped shortly after its process is gone.
+    $service.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(10))
+    Write-Host "  Stopped the service"
+}
 
 # Create the install directory
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
@@ -218,6 +276,17 @@ Pop-Location
 if ($exitCode -ne 0) {
     Write-Error "Failed to install service"
     exit 1
+}
+
+if ($restart) {
+    $restart = $false
+    Write-Host "  Starting the service again, since it was running..."
+    try {
+        Start-Service -Name "fips"
+    } catch {
+        Write-Error "FIPS was installed, but the service did not start: $($_.Exception.Message) $ConfigDir\fips.log may say why. Once that is fixed, start it with: sc.exe start fips"
+        exit 1
+    }
 }
 
 Write-Host ""

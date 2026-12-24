@@ -2703,6 +2703,7 @@ mod notify_channels;
 mod npub_spelling;
 mod offer_policy;
 mod punch_recv_error;
+pub(super) mod scripted_relay;
 mod seen_session_cap;
 mod seen_session_floor;
 mod signal_bounds;

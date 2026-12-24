@@ -50,6 +50,11 @@ The tests run with `cargo test -p fips-mesh --bins`.
 - `fipsctl_acl.rs` tests `../fipsctl.rs` as module `acl_tests`: `fipsctl
   acl unbar <peer>` parses and asks the daemon's `unbar` command for the
   peer's npub.
+- `fipsctl_pipe.rs` tests `../fipsctl.rs` as module `pipe_tests`: the writer
+  under every print of `fipsctl` (`write_out`). Output to a pipe whose reader
+  has gone is dropped without an error, any other write error is reported,
+  and output that is read arrives unchanged. One test runs the test binary
+  again with stderr in such a pipe: an error reply still exits 1.
 - `fipsctl_npub.rs` tests `../fipsctl.rs` as module `npub_tests`: an npub
   given in any letter case. An argument in upper or mixed case is read as an
   npub rather than looked up as a host name (`resolve_peer`), its mesh

@@ -170,6 +170,29 @@ fn machine_cases() -> Vec<(Log, &'static str, &'static str, &'static str, &'stat
             "timeout_ms=5000",
         ),
         (
+            Log::SubscriptionClosed {
+                relay: "wss://relay.example/".to_string(),
+                subscription: "signals",
+                reason: "error: idle\nWARN forged".to_string(),
+                wait_secs: 2,
+            },
+            RUNTIME,
+            "WARN",
+            "Nostr relay closed a subscription; opening it again",
+            "relay=wss://relay.example/ subscription=\"signals\" reason=\"error: idle\\nWARN forged\" wait_secs=2",
+        ),
+        (
+            Log::ReopenFailed {
+                relay: "wss://relay.example/".to_string(),
+                error: "nostr error: relay not connected".to_string(),
+                wait_secs: 4,
+            },
+            RUNTIME,
+            "DEBUG",
+            "failed to open a closed Nostr subscription again; will retry",
+            "relay=wss://relay.example/ error=nostr error: relay not connected wait_secs=4",
+        ),
+        (
             Log::InboxFailed {
                 error: "nostr error: relay not found".to_string(),
             },

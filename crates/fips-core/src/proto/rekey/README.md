@@ -123,15 +123,17 @@ deployed releases, and runs the session and link nodes this release ships
   shell's silence bounds allow for. `PUTOFF` and `PUTOFFS` are the wait and
   the bound of the msg1s put off beside a rival answer (below); a test ties
   them to the settlement core's parameters. The abandon backoff is
-  `time::backoff` over the check interval, capped at the pending hold.
+  `time::backoff` over the check interval, capped at the pending hold for a
+  link and at `Config::backoff`, 8 s, for a session.
 - `lease.rs`: `IndexLease` (a linear session index), `allocate`, the
   leak counter, `EpochTag`, `TagSource` and `Tags`, the capability
   `Env::tags` lends, through which a shell can lock a node-wide source for
   each draw instead of for a whole step. `IndexLease::for_test`, a
   lease no allocator handed out, exists only for tests and behind
   `test-hooks`.
-- `record.rs`: the IK replay record, the answer a responder pending
-  holds, and `RecordStore`, the bounded store in which the link shell
+- `record.rs`: the IK replay record, with the msg1s a dead link left
+  waiting for the next one to judge, the answer a responder pending holds,
+  and `RecordStore`, the bounded store in which the link shell
   files the ephemerals of a closed machine's record under the peer's
   address and startup epoch and from which it hands them to the next
   machine built for the peer at that epoch. The setup msg1 and its msg2
@@ -288,12 +290,16 @@ at `next_wake` produces.
   An entry goes when its msg1 is answered or refused for good, or a
   handshake timeout after the first refusal, and all go at a cutover and
   when a pending ends unadopted; from then on the record makes the msg1 a
-  copy. So does closing the machine, whatever closed it: a msg1 still
-  waiting when the link is declared dead is a copy on the next link, and its
-  dial is lost. So is the dial of a rekey answered after its wait, where the
-  link is declared dead before the peer's first frame under that answer: the
-  pending ends with the machine. A redial the shell declines is never noted,
-  so it keeps waiting.
+  copy. So does closing the machine, unless the link was declared dead or had
+  no path left (`Close::LinkDead`): `close` then leaves each msg1 still waiting,
+  with the instant of its first refusal, in the record it hands back. The next
+  link holds it until its own wait is over and then asks the restart gates
+  about it, once and only while that peering is unheard; from then on it is a
+  copy, unless those gates put it off themselves. The dial of an answered rekey,
+  one that waited or not, can still be lost where the link is declared dead
+  before the peer's first frame under that answer: the pending ends with the
+  machine and its msg1 is recorded. A redial the shell declines is never noted, so it
+  keeps waiting.
 - **Reply.** An index-bearing reply naming no held index, or one held by
   an epoch rather than the attempt, is refused. A reply that does not
   read on the attempt's fork, or reads as another static, changes

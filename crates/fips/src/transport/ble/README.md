@@ -52,7 +52,9 @@ that adds its backend and its arm in the cascade.
   - `accept_loop`: accepts channels and runs each exchange and admission
     in its own task in a `JoinSet`, at most 8 at once
     (`INBOUND_HANDSHAKE_INFLIGHT`), aborting the oldest to make room. A
-    peer that never answers delays nobody.
+    peer that never answers delays nobody. A failed accept is logged and
+    tried again through `crate::utils::accept::failed`, so the loop outlives
+    a descriptor shortage.
   - `scan_probe_loop`: probes each advertiser at once unless it is
     pooled or in cooldown, promotes a successful probe's channel straight
     into the pool, and reports the peer to the neighbor buffer for the
@@ -66,8 +68,9 @@ that adds its backend and its arm in the cascade.
     sets no timer of its own.
   - `send_loop` and `receive_loop`: the per-connection writer and the
     framed reader.
-  - It declares `close_tests`, `lane_tests`, `admission_tests`,
-    `retry_tests`, `dial_backoff_tests` and `mtu_tests` from `tests/`, and
+  - It declares `accept_tests` (Unix only), `close_tests`, `lane_tests`,
+    `admission_tests`, `retry_tests`, `dial_backoff_tests` and `mtu_tests`
+    from `tests/`, and
     still carries an inline `mod tests` block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),

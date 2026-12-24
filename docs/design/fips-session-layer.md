@@ -166,7 +166,14 @@ to IKEv2's INITIAL_CONTACT notification for peer restart detection (RFC
 7296 §2.4). A restarted peer that sends nothing is found by the silence
 rule: a node that has sent data and heard nothing from the peer under the
 session's current keys for 30 seconds starts a rekey, which the restarted
-peer answers as a new session.
+peer answers as a new session. While the peer stays away the attempts go on
+as long as the node has a route to it and data to send: each is given up at
+the handshake timeout, and the next waits a backoff of 1, 2, 4 and then at
+most 8 seconds plus up to 15 seconds at random. The third attempt can wait
+longer, until the peer has been unheard for the rekey interval or the
+session's keys are due for their ordinary rekey, whichever comes first. At
+the defaults a peer that comes back just after an attempt's last resend is
+therefore reached within about 38 seconds, or 44 before the third attempt.
 
 Packets that trigger session establishment are queued (with bounded buffer)
 while a session or a coordinate lookup is in progress for the destination,

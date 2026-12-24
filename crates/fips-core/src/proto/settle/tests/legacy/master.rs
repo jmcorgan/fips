@@ -106,7 +106,7 @@ struct Dial {
 struct Answered {
     done: Completed<Ik>,
     msg2: Vec<u8>,
-    record: Record,
+    record: Record<crate::testutil::TestInstant>,
     lease: IndexLease,
 }
 
@@ -204,7 +204,7 @@ struct State {
     /// The node's capabilities its machines borrow.
     kit: Kit,
     /// The replay records of closed links.
-    store: RecordStore,
+    store: RecordStore<crate::testutil::TestInstant>,
     /// Handshake names and the sessions they made.
     names: names::Names,
     /// Which peer each bound index routes to.
@@ -1957,8 +1957,8 @@ impl MasterParty {
 
     /// A connection this node sees at `at` closed. The node removes no
     /// peer for it; the liveness timer does, later. A link of several paths
-    /// that holds a path there is told through its bundle, as a failed send
-    /// tells it (`send_unreachable`), unless its bundle asked for the
+    /// that holds a path there is told through its bundle, as a send there
+    /// tells it when it finds no connection (`send_failed`), unless its bundle asked for the
     /// connection and it has not settled, which is reported when it does.
     fn closed(&mut self, net: &mut Net, at: Addr) {
         let now = net.now;
@@ -1972,7 +1972,7 @@ impl MasterParty {
                 });
                 if told {
                     let q = super::super::joint::facts::pair(at);
-                    let input = PathInput::SendFailed {
+                    let input = PathInput::Dropped {
                         transport: q.transport,
                         addr: q.addr,
                     };
@@ -2406,18 +2406,6 @@ impl Party for MasterParty {
 
     fn expired(&mut self) -> Vec<(Node, Hs, Hs)> {
         core::mem::take(&mut self.s.expired)
-    }
-
-    fn lapsed(&self) -> Vec<Addr> {
-        let mut out = Vec::new();
-        for p in self.s.peers.values() {
-            for q in p.machines.bundle().paths().paths() {
-                if q.acked() && q.state() != PathState::Live {
-                    out.push(super::super::joint::facts::addr(q.transport_id(), q.addr()));
-                }
-            }
-        }
-        out
     }
 
     fn digest(&self) -> String {

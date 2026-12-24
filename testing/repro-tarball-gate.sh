@@ -2,14 +2,15 @@
 # Gate 11: build the systemd install tarball twice and compare the two byte for byte.
 #
 # packaging/systemd/build-tarball.sh already carries the tar-level determinism work
-# (SOURCE_DATE_EPOCH, --mtime, --sort=name, --numeric-owner --owner=0 --group=0).
+# (SOURCE_DATE_EPOCH, --mtime, --sort=name, --numeric-owner --owner=0 --group=0, --mode).
 # What has never existed at any FIPS release is a wrapper that actually builds twice
 # and compares, so this supplies only that.
 #
 # Builds run in throwaway worktrees, never in a working checkout, so no existing
 # target/ cache is destroyed and no checkout is left dirty.
 #
-#   A and B  same path, built twice  -- this is the gate
+#   A and B  same path, built twice, under umask 0002 and 0077, since two builders
+#            need not share one  -- this is the gate
 #   C        a different path        -- probe only, never gating: there is no
 #            [profile.release], no .cargo/config.toml and no --remap-path-prefix,
 #            so an absolute build path can reach the binaries
@@ -46,12 +47,13 @@ echo "SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH}"
 echo "work             ${WORK}"
 echo
 
-# Build one tarball in a fresh worktree at $1, leaving it at $2.
+# Build one tarball in a fresh worktree at $1, checked out and built under
+# umask $4, leaving it at $2.
 build() {
-    local dir="$1" dest="$2" label="$3"
-    echo "=== ${label}: ${dir}"
-    git -C "${SRC_REPO}" worktree add --detach --quiet "${dir}" "${SHA}"
-    ( cd "${dir}" && ./packaging/systemd/build-tarball.sh ) >"${OUT_DIR}/${label}.log" 2>&1 || {
+    local dir="$1" dest="$2" label="$3" mask="$4"
+    echo "=== ${label}: ${dir} (umask ${mask})"
+    ( umask "${mask}" && git -C "${SRC_REPO}" worktree add --detach --quiet "${dir}" "${SHA}" )
+    ( umask "${mask}" && cd "${dir}" && ./packaging/systemd/build-tarball.sh ) >"${OUT_DIR}/${label}.log" 2>&1 || {
         echo "${label}: build failed, see ${OUT_DIR}/${label}.log" >&2
         tail -20 "${OUT_DIR}/${label}.log" >&2
         exit 2
@@ -65,9 +67,9 @@ build() {
 
 # A and B share one path, so the second reuses nothing: the worktree is removed
 # and recreated between them, which is what makes this a real rebuild.
-build "${WORK}/same"  "${OUT_DIR}/A.tar.gz" A
-build "${WORK}/same"  "${OUT_DIR}/B.tar.gz" B
-build "${WORK}/other-path-for-the-probe" "${OUT_DIR}/C.tar.gz" C
+build "${WORK}/same"  "${OUT_DIR}/A.tar.gz" A 0002
+build "${WORK}/same"  "${OUT_DIR}/B.tar.gz" B 0077
+build "${WORK}/other-path-for-the-probe" "${OUT_DIR}/C.tar.gz" C 0002
 
 echo
 rc=0
@@ -84,7 +86,8 @@ else
     echo "PROBE: a different build path changes the tarball (not gating)"
 fi
 
-# Localize any difference to the file level, for both the gate and the probe.
+# Localize any difference to the file level, for both the gate and the probe:
+# the content of each file, then each member's mode, owner, size and time.
 for pair in A:B A:C; do
     l="${pair%%:*}"; r="${pair##*:}"
     cmp -s "${OUT_DIR}/${l}.tar.gz" "${OUT_DIR}/${r}.tar.gz" && continue
@@ -94,8 +97,11 @@ for pair in A:B A:C; do
         rm -rf "${WORK}/x-${s}"; mkdir -p "${WORK}/x-${s}"
         tar -xzf "${OUT_DIR}/${s}.tar.gz" -C "${WORK}/x-${s}"
         ( cd "${WORK}/x-${s}" && find . -type f | sort | xargs sha256sum ) >"${WORK}/d-${s}.txt"
+        tar --numeric-owner --full-time -tvzf "${OUT_DIR}/${s}.tar.gz" >"${WORK}/m-${s}.txt"
     done
     diff "${WORK}/d-${l}.txt" "${WORK}/d-${r}.txt" || true
+    echo "--- per-member modes, owners, sizes and times, ${l} vs ${r}"
+    diff "${WORK}/m-${l}.txt" "${WORK}/m-${r}.txt" || true
 done
 
 exit "${rc}"

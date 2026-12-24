@@ -17,6 +17,7 @@ use super::*;
 mod adverts;
 mod auth;
 mod queries;
+mod reopen;
 mod startup;
 mod traversal;
 
@@ -198,6 +199,14 @@ pub(super) fn publishes(actions: &[Action]) -> Vec<(ReqId, Vec<String>, Event, O
             _ => None,
         })
         .collect()
+}
+
+/// A fetch that found `events`, and nothing its filter does not match.
+pub(super) fn fetched(events: Vec<Event>) -> Fetched {
+    Fetched {
+        events,
+        unmatched: false,
+    }
 }
 
 /// The fetches among `actions`.

@@ -14,7 +14,9 @@
 //! while, so a lapsed or lost exemption falls back to a copy. The restart
 //! gates hold the list of msg1s put off at the unheard floor, and say so in
 //! the msg1's `Arrival::again`; the machine holds the list of those put off
-//! beside an answer to another of the peer's msg1s.
+//! beside an answer to another of the peer's msg1s. Where the link is declared
+//! dead, the record itself carries those still waiting to the next link, which
+//! lets them wait on until its peering is heard.
 //!
 //! The record outlives a machine: `close` hands it back in the `Carry`, the
 //! shell files its ephemerals under the peer's identity and epoch, and a
@@ -24,6 +26,7 @@
 //! answered before, whichever side dialled either link.
 
 use alloc::collections::VecDeque;
+use alloc::vec::Vec;
 
 use super::{Route, Wire};
 use crate::identity::NodeAddr;
@@ -36,8 +39,8 @@ pub const RECORD_BOUND: usize = 256;
 pub struct Digest(pub [u8; 32]);
 
 /// What an IK machine remembers of the msg1s it has seen.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Record {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record<I> {
     /// The whole link-setup msg1, for its byte-identical resends.
     setup: Option<Digest>,
     /// The link-setup msg1's ephemeral, kept outside the bound.
@@ -47,9 +50,25 @@ pub struct Record {
     answer: Option<Wire>,
     /// Ephemerals of the msg1s answered or refused since, oldest first.
     seen: VecDeque<Digest>,
+    /// Those of `seen` still put off when the last link was declared dead, and
+    /// when each first was: the peer had shown no answer it read, so this
+    /// link judges them again, once each, while its peering is unheard.
+    waiting: Vec<(Digest, I)>,
 }
 
-impl Record {
+impl<I> Default for Record<I> {
+    fn default() -> Self {
+        Self {
+            setup: None,
+            origin: None,
+            answer: None,
+            seen: VecDeque::new(),
+            waiting: Vec::new(),
+        }
+    }
+}
+
+impl<I: Copy> Record<I> {
     /// An empty record.
     pub fn new() -> Self {
         Self::default()
@@ -64,16 +83,19 @@ impl Record {
             origin: Some(ephemeral),
             answer: msg2,
             seen: VecDeque::new(),
+            waiting: Vec::new(),
         }
     }
 
     /// Add the ephemerals of an older record of the same peer epoch, kept
-    /// by the node across a re-peering, ahead of this record's own.
-    pub fn absorb(&mut self, older: Record) {
+    /// by the node across a re-peering, ahead of this record's own, with the
+    /// msg1s it left waiting.
+    pub fn absorb(&mut self, older: Record<I>) {
         let mut seen = older.seen;
         if let Some(origin) = older.origin {
             seen.push_back(origin);
         }
+        self.waiting.extend(older.waiting);
         seen.extend(self.seen.drain(..));
         while seen.len() > RECORD_BOUND {
             seen.pop_front();
@@ -93,6 +115,25 @@ impl Record {
     /// Whether a msg1 with this ephemeral was seen before.
     pub(crate) fn holds(&self, ephemeral: &Digest) -> bool {
         self.origin.as_ref() == Some(ephemeral) || self.seen.contains(ephemeral)
+    }
+
+    /// Leave `waiting` to the next link, in place of what the last one left.
+    pub(super) fn leave(&mut self, waiting: Vec<(Digest, I)>) {
+        if node_fault!(DeadForgetsPutOff) {
+            self.seen.retain(|s| waiting.iter().all(|(e, _)| e != s));
+        }
+        self.waiting = waiting;
+    }
+
+    /// When a msg1 the last link left waiting was first put off.
+    pub(super) fn left(&self, ephemeral: &Digest) -> Option<I> {
+        let mut waiting = self.waiting.iter();
+        waiting.find(|(e, _)| e == ephemeral).map(|(_, at)| *at)
+    }
+
+    /// This link has judged a msg1 the last one left waiting.
+    pub(super) fn judged(&mut self, ephemeral: &Digest) {
+        self.waiting.retain(|(e, _)| e != ephemeral);
     }
 
     /// Whether `msg1` is byte for byte the link-setup msg1.
@@ -125,14 +166,14 @@ impl Record {
 /// filed going first. An entry evicted before its peer is linked again
 /// leaves that peering's msg1s unrecognised by the next link.
 #[derive(Clone, Debug, Default)]
-pub struct RecordStore {
+pub struct RecordStore<I> {
     /// How many records the store keeps.
     bound: usize,
     /// The records filed, least recently filed first.
-    entries: VecDeque<(NodeAddr, [u8; 8], Record)>,
+    entries: VecDeque<(NodeAddr, [u8; 8], Record<I>)>,
 }
 
-impl RecordStore {
+impl<I: Copy> RecordStore<I> {
     /// An empty store keeping at most `bound` records.
     pub fn new(bound: usize) -> Self {
         Self {
@@ -146,7 +187,7 @@ impl RecordStore {
     /// dropping the least recently filed record past the bound. The setup
     /// msg1 and the msg2 that answered it are not filed, and a record with
     /// no ephemeral is not filed at all.
-    pub fn file(&mut self, peer: NodeAddr, epoch: [u8; 8], record: Record) {
+    pub fn file(&mut self, peer: NodeAddr, epoch: [u8; 8], record: Record<I>) {
         let mut kept = Record::new();
         kept.absorb(record);
         if kept.is_empty() {
@@ -160,7 +201,7 @@ impl RecordStore {
     }
 
     /// Take the record filed under `peer` at `epoch`, or an empty one.
-    pub fn take(&mut self, peer: &NodeAddr, epoch: [u8; 8]) -> Record {
+    pub fn take(&mut self, peer: &NodeAddr, epoch: [u8; 8]) -> Record<I> {
         self.entries
             .iter()
             .position(|(p, e, _)| p == peer && *e == epoch)

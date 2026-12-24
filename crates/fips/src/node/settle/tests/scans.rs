@@ -614,8 +614,8 @@ const SITES: &[(&str, &str, &str, &str)] = &[
 
 /// Each call in the code of `source` of the active peer's functions that
 /// ask the join for a change of machines, as `(line, function, callee)`:
-/// `with_session(`, `adopt_dial(`, and a `.stop()` that is not awaited,
-/// which the node's and the transports' own stops are.
+/// `with_session(`, `adopt_dial(`, and a `.stop(` given the cause, which the
+/// node's and the transports' own stops are not.
 fn change_calls(source: &str) -> Vec<(usize, String, String)> {
     let toks = tokens(source);
     let fns = within(&toks);
@@ -626,8 +626,8 @@ fn change_calls(source: &str) -> Vec<(usize, String, String)> {
             (t == "with_session" || t == "adopt_dial") && reads(&toks, i + 1, &["("]) && !after_fn;
         let stopped = t == "stop"
             && after(&toks, i, ".")
-            && reads(&toks, i + 1, &["(", ")"])
-            && !reads(&toks, i + 3, &[".", "await"]);
+            && reads(&toks, i + 1, &["("])
+            && !reads(&toks, i + 2, &[")"]);
         if called || stopped {
             found.push((*n, fns[i].clone(), t.clone()));
         }
@@ -652,7 +652,7 @@ fn only_active_calls_join_for_a_change_of_machines() {
                    \x20       let _ = join(addr, event);\n\
                    \x20   }\n\
                    \x20   fn closing(&mut self, addr: NodeAddr) {\n\
-                   \x20       let _ = join::<P, C, E, D>(addr, Event::Stop { rekey, bundle, why });\n\
+                   \x20       let _ = join::<P, C, E, D>(addr, Event::Stop { rekey, bundle, now, why });\n\
                    \x20   }\n\
                    \x20   fn supervise(&mut self) {\n\
                    \x20       let _ = self.supervisor.fsm.step(Event::Stop);\n\
@@ -660,7 +660,7 @@ fn only_active_calls_join_for_a_change_of_machines() {
                    \x20   }\n\
                    \x20   fn bring_up(&mut self) {\n\
                    \x20       let peer = ActivePeer::with_session(identity, link, caps);\n\
-                   \x20       peer.stop();\n\
+                   \x20       peer.stop(why.into());\n\
                    \x20       self.stop().await;\n\
                    \x20   }\n\
                    }\n";
@@ -677,8 +677,8 @@ fn only_active_calls_join_for_a_change_of_machines() {
             at(15, "bring_up", "with_session"),
             at(16, "bring_up", "stop")
         ],
-        "the scan finds a planted build and close of a peer's machines, and not an \
-         awaited stop"
+        "the scan finds a planted build and close of a peer's machines, and not a \
+         stop given no cause"
     );
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

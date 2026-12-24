@@ -107,7 +107,7 @@ impl Node {
         // Close the peer's machines, then end its record. Closing changes
         // nothing outside the peer: what it returns is carried out below,
         // after the session and path MTU cleanup, as it always was.
-        let (paths, out, carried) = peer.stop();
+        let (paths, out, carried) = peer.stop(why.into());
         let departed = peer.depart();
 
         match by {

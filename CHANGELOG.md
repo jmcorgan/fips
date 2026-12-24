@@ -7,6 +7,265 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+#### Control tools
+
+- On a host with no `fips` group, only the daemon's own user and root can
+  now open the local sockets. The control, IPv6 adapter status, gateway,
+  native API and macOS BLE agent sockets are created with mode `0700`, and
+  get `0770` only once their group is `fips`. Before, they had `0770` under
+  the daemon's own primary group where there was no `fips` group or it could
+  not be set, so that group's members could control the node. The packages
+  create the group, except on OpenWrt. After `cargo install`, a source build
+  or `nix build`, to run `fipsctl` as another user, create the group
+  (`sudo groupadd --system fips` on Linux), add the user to it, log in again
+  and restart the daemon.
+
+#### Logging
+
+- The accept warnings of the TCP, Tor and Bluetooth transports now read
+  `TCP transport:N accept failed`, `Onion service transport:N accept failed`
+  and `BLE transport:N accept failed`, in place of `TCP accept error`,
+  `Onion service accept error` and `BLE accept error`. The TCP and Tor lines
+  no longer have a `transport_id` field, since the message names the
+  transport. These lines, and the `accept failed` lines of the IPv6 adapter
+  status socket and the `fips-gateway` control socket, now have the log
+  target `fips::utils::accept` in place of their own module's. Update any log
+  filter that matches the old texts or targets.
+
+### Fixed
+
+#### Multipath
+
+- A backup path over TCP, Tor or Nym is opened again after its connection
+  closes. Before, the node went on probing the closed connection: the path
+  went Dead, was discarded after ten minutes, and the link had no backup
+  from then on. If its other path then failed, the link came back only by
+  the link-dead timeout and a redial, about 37 s. The node now marks the
+  path Suspect and opens a new connection at once, where the address is
+  configured, advertised, discovered or was given with `fipsctl connect`. A
+  connection that keeps dropping soon after it opens is retried at gaps of
+  one second, doubling to 30 s. A connection the peer opened is left for the
+  peer to open again. One that breaks without being closed is found only
+  when the operating system gives it up. Bluetooth paths, whose sends
+  already opened a new connection, now wait for it instead of probing
+  without one. `Path state changed` lines have a new `why=Dropped` for a
+  path whose connection was gone, and `why=Connect` now also covers a
+  Suspect path whose new connections failed.
+
+#### Peer and link state
+
+- A peer's dial that is waiting when the link-dead timeout removes its old
+  link is lost less often. A node that has answered one handshake message of
+  a peer holds a second one back until the peer shows which answer it read.
+  If the old link timed out in that time, the next link took the waiting
+  message for a copy and refused it, so a peer whose first address carried
+  nothing back waited for its next dial, usually 35 to 45 s after it began.
+  The next link now judges the message itself. Such a dial can still be lost
+  in two cases: where the node had already answered it as a rekey of the old
+  link, and where both of the peer's addresses were on the old link. Nothing
+  on the wire changes.
+
+#### Sessions and rekey
+
+- A session to a peer that was away and restarted carries data again within
+  about 38 s of the peer being reachable again, or 44 s at worst, at the
+  default settings. Before, it could stay dead for more than two minutes. A
+  session rekey attempt that follows an unanswered one now waits a backoff
+  of at most 8 s, plus up to 15 s at random, where the backoff grew to
+  120 s. A node with data for an absent peer therefore sends it session
+  setups more often. A link's rekey attempts are unchanged. (reported in
+  [#229](https://github.com/jmcorgan/fips/issues/229) by
+  [@Origami74](https://github.com/Origami74))
+
+- On 32-bit builds, the replay window no longer accepts a frame counter 2^32
+  or more behind the newest one. Keys are replaced long before that many
+  frames are sent, so nothing reached this in ordinary use.
+
+#### Transports
+
+- A UDP transport bound to `[::]`, as OpenWrt ships it, now dials a peer
+  address written as a numeric IPv4 `ip:port`. Before, the address was not
+  dialed unless it was written in its IPv4-mapped form,
+  `[::ffff:203.0.113.5]:2121`. That form still works, and is how `fipsctl`
+  shows such a peer. This needs a dual-stack socket, the default on Linux
+  and macOS; where the host makes `[::]` sockets IPv6-only
+  (`net.ipv6.bindv6only=1` on Linux), bind an instance to an IPv4 address
+  instead. A node that also has a UDP instance on an IPv4 address keeps
+  dialing IPv4 peers from that one, unless the peer's address names the
+  `[::]` instance as `udp/<instance>`. With multipath on, an IPv4 mDNS
+  advert from a peer already linked can now add a path on a `[::]` instance
+  bound to the interface it arrived on; before, it was offered only to an
+  instance on an IPv4 address.
+
+- An Ethernet transport whose interface goes away while the daemon is
+  binding it now waits for the interface and binds when it returns. Before,
+  the transport failed to start and stayed down until the daemon was
+  restarted. On OpenWrt 25.12 this could leave a router that runs the
+  gateway without FIPS on its LAN Ethernet port after an upgrade from
+  v0.5.x, so the restart that v0.6.0 asked for after that upgrade is no
+  longer needed.
+
+- When the process is out of file descriptors and a connection is waiting,
+  the TCP and Tor transports, the IPv6 adapter's status socket and the
+  `fips-gateway` control socket no longer take a CPU core and flood the log.
+  Each logs one `accept failed` warning a second and accepts again once a
+  descriptor is free, as the control and native API sockets already did.
+
+- The Bluetooth transport no longer stops accepting inbound links after one
+  failed accept, which lasted until the next restart. It logs the failure
+  and accepts again.
+
+- On Linux, the Ethernet transport's reads of an interface's MAC address and
+  MTU no longer have the kernel write through a shared reference, which is
+  undefined behavior in Rust. No wrong value has been seen from it.
+  ([#228](https://github.com/jmcorgan/fips/pull/228),
+  [@Levi0804](https://github.com/Levi0804))
+
+#### Routing and discovery
+
+- A node no longer refuses an honest tree child's bloom filter for good when
+  part of the mesh moves under that child. After a link near the root was
+  lost, the check added in v0.6.0 against a child returning a filter this
+  node sent it could take the child's filter for such an echo. The node and
+  its other children then could not look up nodes in the moved region until
+  the mesh changed again. A refused filter is now held and accepted after
+  99 s, counted from the refusal or from when the filter it matched was
+  replaced, whichever is later. Lookups into the region can still fail for
+  that long, or longer if the child or a node above it is refused again
+  meanwhile. Where two large regions trade places between two children, both
+  can stay refused for as long as the filters sent to them and the ones they
+  announce all keep changing more often than every 99 s. In exchange, a real
+  echo that is the last filter a child announces, or that it repeats while
+  the filter it returns is still the latest sent, is accepted after the same
+  wait. A filter replaced 99 s ago or longer is no longer compared.
+  `node.bloom.child_echo_threshold` keeps its default of 0.8; a node that
+  set it to 1.0 to avoid these refusals can remove the setting.
+
+- A Nostr relay that ends one of the node's subscriptions with a CLOSED
+  message no longer goes unheard until the daemon restarts. The node logs a
+  warning with the relay's reason and subscribes again on that relay alone,
+  after 2 s, doubling to 60 s while the relay keeps closing it. A relay that
+  goes on refusing repeats the warning about once a minute; remove it from
+  `advert_relays` or `dm_relays`. A relay that refuses a subscription with
+  only a NOTICE is still not noticed.
+
+#### Control tools
+
+- `fipsctl` no longer panics when the program reading its output closes the
+  pipe early, as `fipsctl show status | grep -m1 version` may, with or
+  without `2>&1`. It finishes with the exit status the command itself
+  earned. Before, it exited 101, which failed a script that sets `pipefail`
+  after correct output, and `keygen` could report failure after writing its
+  keys.
+
+#### Logging
+
+- With debug logging on, a flood of handshake datagrams from an
+  unauthenticated sender no longer writes one line per datagram for a msg1
+  over the rate limit, a malformed msg2, a msg2 that names no attempt or
+  does not authenticate on a first dial, or a frame of unknown phase. These
+  lines share one budget for the node, ten at once and then one a second,
+  and each says how many were withheld before it (`suppressed`).
+
+- With debug logging on, a node no longer writes "No operational transport
+  for address type" every second for a linked peer that lists an address of
+  a transport the node does not run, such as a Tor address in its advert. A
+  dial or a `fipsctl connect` to such an address still logs it.
+
+- The debug lines "Malformed SessionSetup" and "Invalid handshake payload
+  size in SessionSetup" now name the claimed source and the link peer the
+  frame came over (`src`, `link_peer`), and "Ignoring MMP ReceiverReport
+  claiming counters not yet sent" names the peer that sent the report
+  (`from`).
+
+#### Linux packages
+
+- A `.deb` upgrade in which a unit does not come up now prints that unit's
+  last log lines with its status, so apt's output shows the reason, such as
+  a setting the daemon refused. Before, the reason was only in the journal.
+  The recovery is the same: fix the cause, then run
+  `sudo dpkg --configure -a`.
+
+#### Windows
+
+- `install-service.ps1` now stops a running `fips` service before it changes
+  anything, ends its process if it has not exited after 30 seconds, and
+  starts it again once the new version is in place, so an upgrade needs no
+  separate stop and start commands. Before, an upgrade could fail copying
+  `fips.exe` because the old service was still running: the steps in the
+  ZIP's `README.txt` did not wait for it to exit, and a v0.5.x service with
+  a working TUN may never exit when stopped. A service that was stopped
+  stays stopped. If the installer fails after stopping the service, it
+  starts it again, unless the old process could not be ended. Close
+  `fipstop`, and any `fips.exe` started by hand from the install folder,
+  before running it.
+
+#### Package builds
+
+- The library's unit tests no longer fail in a container with its own
+  network on a kernel that hides `net.core.rmem_max` there, which stopped
+  the `fips` AUR package's build in its test step.
+
+- The file modes in the systemd install tarball no longer depend on the
+  builder's umask or on a setgid checkout directory, so builders with
+  different ones get the same tarball from one commit. This applies where
+  the tarball is made with GNU tar.
+
+- `make deb` leaves the package owned by the user who ran it instead of
+  root.
+
+#### Examples
+
+- The Nostr mixnet relay example blocks the direct TCP route to its peer
+  when the peer is on port 443, as the shipped one is, so a working link
+  shows that its traffic crossed the mixnet. Before, an earlier rule let
+  that route through. Take the new `entrypoint.sh` and rebuild the image.
+
+#### Documentation
+
+- The file-descriptor guide describes the `accept failed` warnings, and no
+  longer says that maintenance releases open no UDP socket per peer. This
+  one does, so the guide's descriptor count per peer applies to it.
+
+### Security
+
+#### IPv6 adapter
+
+- An ICMPv6 error from a mesh node now reaches the host only when it is
+  about the host's own traffic with that node. Before, the adapter delivered
+  every error, and the packaged mesh firewall let it through, so a node that
+  knew or guessed the addresses and ports of a flow could make this host
+  refuse a UDP flow or an opening TCP connection with another node, or lower
+  the path MTU toward it. An error (types 1 to 4) is now dropped unless the
+  packet it quotes went from this node to the error's sender, as is a packet
+  cut off before it shows whether it is an error. Errors for LAN clients
+  behind `fips-gateway` still arrive. Nothing on the wire changes.
+
+#### Routing and discovery
+
+- With Nostr rendezvous enabled, a relay in the node's list can no longer
+  make the node hold every event it sends during a lookup of a peer's advert
+  or inbox relay list, which could fill the node's memory. The node keeps
+  only events that match what it asked for, and the newest four from each
+  relay, and still waits for the other relays' answers. A relay that fails
+  its part of a lookup is now logged at warn, as
+  `Nostr relay failed a fetch`, in place of the Nostr library's error line.
+
+#### Examples
+
+- The firewall rules of the Nostr relay, Nostr mixnet relay and Kubernetes
+  examples now admit replies by connection state. Before, they went by
+  source port alone, so an IPv4 host that sent from the FIPS port, or in the
+  two relay examples from TCP port 443, reached listeners the rules are
+  there to block. The Kubernetes example was affected only with
+  `FIPS_ISOLATE=true`. If you run a container made from one of these, take
+  the new `entrypoint.sh` and rebuild the image. The relay examples' READMEs
+  now also say which outbound connections the relay can still make: TCP to
+  port 443 on any host, or to any port in the mixnet example's default mode,
+  and UDP to port 2121.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

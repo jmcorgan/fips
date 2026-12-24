@@ -16,7 +16,7 @@ use core::convert::Infallible;
 use super::gates::{Refusal, Source};
 use super::links::{Dir, LinkNo, Pair};
 use crate::identity::NodeAddr;
-use crate::proto::rekey::{Arrival, IndexLease};
+use crate::proto::rekey::{self, Arrival, IndexLease};
 
 /// How the peer's rekey machine is built at an install.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +73,22 @@ pub enum Why {
     Admin,
     /// The core was closed.
     Closed,
+}
+
+/// Why the peer's rekey machine is closed at the removal. A bundle with no
+/// path left is a dead link to it: nothing the peer sent ended the link.
+impl From<Why> for rekey::Close {
+    fn from(why: Why) -> Self {
+        match why {
+            Why::Restart | Why::OwnRestart => Self::Restart,
+            Why::Replacement | Why::Redial => Self::Replaced,
+            Why::Ended => Self::Ended,
+            Why::Orphaned | Why::Dead => Self::LinkDead,
+            Why::Disconnect => Self::Disconnect,
+            Why::Admin => Self::Admin,
+            Why::Closed => Self::Shutdown,
+        }
+    }
 }
 
 /// Why a msg1 or msg2 was refused. `X` is the refusal a handshake flow

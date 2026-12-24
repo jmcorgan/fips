@@ -177,7 +177,9 @@ pub(crate) fn link_params(node: &crate::config::NodeConfig) -> Params {
 /// many as the node may hold peers (twice the default peer cap when the
 /// cap is off), so a peering re-formed with the same peer epoch while its
 /// entry is kept recognises the msg1s the closed link saw.
-pub(in crate::node) fn link_records(limits: &crate::config::LimitsConfig) -> RecordStore {
+pub(in crate::node) fn link_records(
+    limits: &crate::config::LimitsConfig,
+) -> RecordStore<crate::peer::PeerInstant> {
     let cap = match limits.max_peers {
         0 => crate::config::LimitsConfig::default().max_peers,
         n => n,

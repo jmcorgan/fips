@@ -79,7 +79,8 @@ jobs:
       # move in and out of the VM with the workspace. Keyed on Cargo.lock and
       # the toolchain pin, falling back to the newest entry. Never on a tag: a
       # published package is always built from nothing, and a tag run neither
-      # restores nor saves. Saved only by a push to a trunk. The workspace
+      # restores nor saves. Saved only by a push to master, as ci.yml's header
+      # says of the Rust caches; every other ref reads that entry. The workspace
       # crates are cleaned before the save, so an entry holds dependencies
       # only.
       - name: Restore the FreeBSD cargo cache
@@ -101,7 +102,7 @@ jobs:
         run: bash .github/scripts/ensure-ubuntu-archive.sh
 
       - name: Build and smoke-install in FreeBSD VM
-        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         env:
           FREEBSD_PACKAGE_VERSION: ${{ needs.determine-versioning.outputs.freebsd_package_version }}
           FREEBSD_CARGO_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
@@ -406,7 +407,7 @@ jobs:
       - name: Save the FreeBSD cargo cache
         if: >-
           github.event_name == 'push'
-          && contains(fromJSON('["refs/heads/maint", "refs/heads/master", "refs/heads/next"]'), github.ref)
+          && github.ref == 'refs/heads/master'
           && steps.freebsd-cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -528,7 +529,7 @@ jobs:
         run: bash .github/scripts/ensure-ubuntu-archive.sh
 
       - name: Build and check the pfSense package in a FreeBSD VM
-        uses: vmactions/freebsd-vm@f0552d3b69211736abd97f02ff3d4674c56b73b1 # v1.5.5
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         env:
           FREEBSD_PACKAGE_VERSION: ${{ needs.determine-versioning.outputs.freebsd_package_version }}
         with:

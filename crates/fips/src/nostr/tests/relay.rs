@@ -23,6 +23,7 @@ use super::super::machine::NodeSigner;
 use super::super::machine::event::advert::advert_event;
 use super::super::machine::event::signal::{open_signal, rumor, seal_and_wrap};
 use super::super::tests::SignerAuthenticator;
+use super::super::tests::scripted_relay::{ScriptedRelay, delivered, eose};
 use super::super::traversal::now_ms;
 use super::super::types::{ADVERT_IDENTIFIER, ADVERT_KIND, SIGNAL_KIND};
 use super::*;
@@ -73,13 +74,18 @@ async fn adapter(
 
 /// `signer`'s advert, created now, valid for ten minutes.
 fn advert(signer: &NodeSigner) -> Event {
+    advert_at(signer, now_ms())
+}
+
+/// `signer`'s advert created at `at_ms`, valid for ten minutes.
+fn advert_at(signer: &NodeSigner, at_ms: u64) -> Event {
     advert_event(
         signer,
         "{}".to_string(),
         ADVERT_IDENTIFIER,
         "fips-overlay-v1",
         600,
-        now_ms(),
+        at_ms,
         aux(),
     )
     .expect("advert")
@@ -177,9 +183,9 @@ async fn the_adapter_subscribes_fetches_and_sends_through_a_plain_relay() {
         .await
         .expect("fetch");
     assert!(
-        fetched.iter().any(|e| e.id == event.id),
+        fetched.events.iter().any(|e| e.id == event.id),
         "a fetch by author did not find the advert: {} events",
-        fetched.len()
+        fetched.events.len()
     );
 
     let outside = to_a
@@ -277,9 +283,9 @@ async fn the_adapter_answers_a_relay_that_requires_authentication() {
         .await
         .expect("fetch");
     assert!(
-        fetched.iter().any(|e| e.id == event.id),
+        fetched.events.iter().any(|e| e.id == event.id),
         "the advert did not reach the relay and come back: {} events",
-        fetched.len()
+        fetched.events.len()
     );
 }
 
@@ -324,7 +330,7 @@ async fn without_an_authenticator_a_relay_that_requires_authentication_refuses_t
         .await
         .expect("fetch");
     assert!(
-        fetched.iter().all(|e| e.id != event.id),
+        fetched.events.iter().all(|e| e.id != event.id),
         "the relay stored a publish it refused"
     );
 }
@@ -386,4 +392,126 @@ async fn a_subscribe_repeated_under_its_id_leaves_the_client_one_subscription() 
             .expect("the subscribe call succeeds as a whole");
     }
     assert_eq!(client.subscription_count().await, 1);
+}
+
+/// How many of its author's old adverts, and as many of a stranger's, the
+/// flooding relay of the fetch tests sends.
+const FLOOD: u64 = 200;
+
+/// A fetch of node A's advert, for `timeout`, from a relay that floods it,
+/// ending with EOSE if `ends`, and an honest relay that answers with node
+/// A's newest advert a moment later. Returns what the fetch found, that
+/// advert and the flood's newest matching ones, newest first.
+async fn fetch_beside_a_flood(ends: bool, timeout: Duration) -> (Fetched, Event, Vec<Event>) {
+    let a = signer(NODE_A_SECRET);
+    let b = signer(NODE_B_SECRET);
+    let start = now_ms();
+    // Oldest first, so the ones to keep arrive last.
+    let old: Vec<Event> = (0..FLOOD)
+        .map(|n| advert_at(&a, start - (FLOOD + 10 - n) * 1_000))
+        .collect();
+    let strangers: Vec<Event> = (0..FLOOD)
+        .map(|n| advert_at(&b, start - n * 1_000))
+        .collect();
+    let newest: Vec<Event> = old.iter().rev().take(FETCH_KEPT).cloned().collect();
+    let flooding = ScriptedRelay::start(move |message| {
+        if message[0] != "REQ" {
+            return Vec::new();
+        }
+        let id = message[1].as_str().unwrap();
+        let mut frames: Vec<String> = strangers
+            .iter()
+            .chain(&old)
+            .map(|event| delivered(id, event))
+            .collect();
+        if ends {
+            frames.push(eose(id));
+        }
+        frames
+    })
+    .await;
+    let honest = ScriptedRelay::start(|_| Vec::new()).await;
+    let current = advert_at(&a, start);
+
+    let (router, _signals) = SignalRouter::new();
+    let client = RelayClient::build(SignerAuthenticator { signer: b }, router);
+    let urls = vec![flooding.url.clone(), honest.url.clone()];
+    client.add_relays(&urls).await.unwrap();
+    client.connect().await;
+    let answer = async {
+        assert!(honest.requested(1, DELIVERY).await, "setup: the REQ");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let id = honest.requests()[0].1.clone();
+        honest.push(delivered(&id, &current));
+        honest.push(eose(&id));
+    };
+    let (found, ()) = tokio::join!(
+        client.fetch(urls, adverts().author(a.public_key()), timeout),
+        answer
+    );
+    (found.expect("fetch"), current, newest)
+}
+
+/// A relay that floods a fetch, with other authors' events and with old
+/// ones of the author asked for, adds only its newest few to the result, and
+/// neither ends the fetch before an honest relay has answered nor hides what
+/// that one holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flooding_relay_adds_only_its_newest_few_matches_beside_an_honest_relays_answer() {
+    let (found, current, flood) = fetch_beside_a_flood(true, Duration::from_secs(20)).await;
+    let expected: Vec<Event> = std::iter::once(current).chain(flood).collect();
+    let ids = |events: &[Event]| events.iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(ids(&found.events), ids(&expected));
+    assert!(found.unmatched, "the strangers' adverts were not noted");
+}
+
+/// The same relay never saying it is done: the fetch ends at its timeout
+/// with what both relays sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flooding_relay_that_never_ends_is_read_until_the_timeout() {
+    let timeout = Duration::from_secs(4);
+    let started = std::time::Instant::now();
+    let (found, current, flood) = fetch_beside_a_flood(false, timeout).await;
+    assert!(started.elapsed() >= timeout, "the fetch ended early");
+    assert_eq!(found.events.len(), 1 + flood.len());
+    assert_eq!(found.events[0].id, current.id);
+}
+
+/// The filter's age, kind, author and `d` tag each keep an event out.
+#[test]
+fn a_fetch_keeps_only_events_that_match_every_part_of_its_filter() {
+    let a = signer(NODE_A_SECRET);
+    let relay = RelayUrl::parse("wss://relay.example").unwrap();
+    let event = advert(&a);
+    let at = event.created_at;
+    let filter = || adverts().author(a.public_key()).since(at);
+    let kept = |filter: Filter| {
+        let mut gathered = Gathered::new(filter);
+        gathered.take(relay.clone(), event.clone());
+        let found = gathered.finish();
+        assert_eq!(found.unmatched, found.events.is_empty());
+        found.events.len()
+    };
+    assert_eq!(kept(filter()), 1);
+    assert_eq!(kept(filter().since(at + Duration::from_secs(1))), 0, "age");
+    assert_eq!(
+        kept(
+            filter()
+                .remove_kinds([Kind::Custom(ADVERT_KIND)])
+                .kind(Kind::InboxRelays)
+        ),
+        0,
+        "kind"
+    );
+    let b = signer(NODE_B_SECRET).public_key();
+    assert_eq!(kept(adverts().author(b)), 0, "author");
+    assert_eq!(
+        kept(
+            Filter::new()
+                .kind(Kind::Custom(ADVERT_KIND))
+                .identifier("another-application")
+        ),
+        0,
+        "d tag"
+    );
 }

@@ -104,6 +104,26 @@ fn a_repeat_changes_only_recency_and_a_new_source_or_request_is_fresh() {
 }
 
 #[test]
+fn a_pair_only_heard_from_is_not_one_the_peer_may_be_dialled_at() {
+    let mut c = Candidates::new();
+    assert!(!c.dialable(t(1), &addr(1)));
+    c.report(t(1), addr(1), Source::Heard, none);
+    assert!(!c.dialable(t(1), &addr(1)));
+    for source in [
+        Source::Config,
+        Source::Nostr,
+        Source::Discovery,
+        Source::Request,
+    ] {
+        c.report(t(1), addr(1), source, none);
+        assert!(c.dialable(t(1), &addr(1)), "{source:?}");
+        assert!(!c.dialable(t(2), &addr(1)), "{source:?}");
+        c.unlist(t(1), &addr(1), source);
+        assert!(!c.dialable(t(1), &addr(1)), "{source:?} no longer lists it");
+    }
+}
+
+#[test]
 fn an_entry_is_forgotten_when_its_last_source_unlists_it_unless_it_is_held_back() {
     let mut c = Candidates::new();
     c.report(t(1), addr(1), Source::Config, none);

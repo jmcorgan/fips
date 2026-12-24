@@ -72,7 +72,7 @@ dnsmasq → FIPS daemon pipeline.
 | Value | Behaviour |
 |---|---|
 | `false` **(default)** | `fips0` is added alongside normal cluster networking. `eth0` continues to work — services, DNS, other pods, and the internet are all reachable as normal. Application traffic to FIPS mesh peers uses `fips0`. |
-| `true` | All traffic on `eth0` is dropped except FIPS transport (UDP 2121, and the TCP transport port when `FIPS_TCP_BIND` is set). The rules match ports, not processes or connection state, so the app container can also exchange traffic with any host on those ports, and a host sending from one of them as its source port reaches any listener in the Pod. Apart from that, the app container communicates only via `fips0`. |
+| `true` | All traffic on `eth0` is dropped except FIPS transport (UDP 2121, and the TCP transport port when `FIPS_TCP_BIND` is set). Replies are admitted by connection state, so no host reaches another listener in the Pod over `eth0`, whatever source port it uses. The rules match ports, not processes, so the app container can also open connections to those ports on any host. Apart from that, the app container communicates only via `fips0`. |
 
 > **Common gotcha**: if you deploy the sidecar and find that services or
 > other pods are suddenly unreachable, check that `FIPS_ISOLATE` is not

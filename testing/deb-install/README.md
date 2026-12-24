@@ -34,9 +34,11 @@ and then checks:
 installed, as four containers: an upgrade on a host that opted in to the
 firewall and enabled the gateway (the ruleset replaced with no gap, the
 gateway back on the new binary, nothing left enabled after a purge); a host
-that never opted in (nothing started or enabled, and three reinstalls with
-a masked daemon, a gateway that cannot start, and a daemon that cannot
-start, the last of which apt must fail promptly); a disabled `fips-dns`
+that never opted in (nothing started or enabled, and four reinstalls: with
+a masked daemon, a gateway that cannot start, a daemon that cannot start,
+which apt must fail promptly and `dpkg --configure -a` must finish once the
+cause is fixed, and a configuration the daemon refuses, whose reason apt's
+output must show); a disabled `fips-dns`
 staying disabled, then an upgrade on a host whose TUN is renamed; and a
 remove followed by a reinstall that must restore the operator's
 enablement. Only Debian 12 takes it, since its systemd (252) is the one on

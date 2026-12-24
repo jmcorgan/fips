@@ -603,9 +603,7 @@ On a router with no internet access, add `--no-network --repositories-file
 
 The `.apk` package's upgrade scripts stop `fips` and `fips-gateway`, then enable
 and start `fips`, and start `fips-gateway` only if it was enabled; see
-[`../openwrt-apk/README.md`](../openwrt-apk/README.md). On a router that runs
-the gateway, an upgrade from 0.5.x needs [one restart of `fips`
-afterwards](#upgrading-a-gateway-router-from-05x-restart-fips-on-2512).
+[`../openwrt-apk/README.md`](../openwrt-apk/README.md).
 
 On OpenWrt 24.10 and earlier, install the new `.ipk` with a plain
 `opkg install`:
@@ -722,23 +720,6 @@ it fails at once rather than hangs.
 the `uci delete` commands that remove them sooner. The other configuration and
 behaviour changes to check before upgrading a router to v0.6 are in
 [`docs/how-to/upgrade-a-node-to-v0.6.md`](../../docs/how-to/upgrade-a-node-to-v0.6.md).
-
-### Upgrading a gateway router from 0.5.x: restart FIPS on 25.12
-
-On OpenWrt 25.12, removing the old LAN prefix reloads the network and recreates
-`br-lan` while the new daemon is starting. If `br-lan` goes away at the moment
-the daemon is binding it, the `lan` Ethernet transport fails to start and is not
-tried again, so the router has no FIPS on its LAN Ethernet port. Peers over UDP
-and TCP are not affected. This happened in 10 of 32 measured upgrades from
-v0.5.4 on 25.12, and in none of 22 on 24.10. After the upgrade, once the LAN is
-back, restart the daemon and check that the transport list includes `lan`:
-
-```bash
-/etc/init.d/fips restart
-fipsctl show transports
-```
-
-A fix is planned for the next maintenance release.
 
 ### Upgrading from 0.5.2 or earlier: the firewall
 

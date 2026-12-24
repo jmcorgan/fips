@@ -1007,11 +1007,16 @@ impl Node {
                 self.handle_msg2(packet).await;
             }
             _ => {
-                debug!(
-                    phase = prefix.phase,
-                    transport_id = %packet.transport_id,
-                    "Unknown FMP phase, dropping"
-                );
+                if tracing::enabled!(tracing::Level::DEBUG)
+                    && let Some(suppressed) = self.handshake_budget.admit(Instant::now())
+                {
+                    debug!(
+                        phase = prefix.phase,
+                        transport_id = %packet.transport_id,
+                        suppressed,
+                        "Unknown FMP phase, dropping"
+                    );
+                }
             }
         }
     }

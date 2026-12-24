@@ -26,7 +26,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     /// resend of the setup msg1 draws the msg2 again while the link is too
     /// young to rekey, and a copy of it counts as answered.
     #[doc(hidden)]
-    pub fn note_setup(&mut self, mut setup: Record) {
+    pub fn note_setup(&mut self, mut setup: Record<C::Instant>) {
         setup.absorb(core::mem::take(&mut self.record));
         self.record = setup;
     }

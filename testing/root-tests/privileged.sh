@@ -6,22 +6,12 @@
 # binary, as root; testing/ci-local.sh runs it in the root tests' container
 # (root_container).
 #
-# In a network namespace other than the host's, one test cannot run:
-# with_cap_net_admin_a_buffer_is_granted_past_the_kernel_ceiling reads
-# /proc/sys/net/core/rmem_max, which the kernel shows only in the initial
-# namespace, and the container is never given the host's network. --netns
-# leaves that test out; GitHub runs it on its runner's own network.
-#
-# Usage: privileged.sh <bin> [--netns]
+# Usage: privileged.sh <bin>
 # Exit 0 only if the binary passed and at least one test passed, since a
 # filter that matches nothing passes.
 set -u
 bin="$1"
-skip=""
-[ "${2:-}" = --netns ] \
-    && skip="--skip transport::sockbuf::tests::with_cap_net_admin_a_buffer_is_granted_past_the_kernel_ceiling"
-# shellcheck disable=SC2086  # $skip is two words or none
-out=$(FIPS_TEST_PRIVILEGED=1 "$bin" transport::ethernet transport::sockbuf $skip --test-threads=1 2>&1)
+out=$(FIPS_TEST_PRIVILEGED=1 "$bin" transport::ethernet transport::sockbuf --test-threads=1 2>&1)
 rc=$?
 echo "$out"
 [ "$rc" -eq 0 ] && echo "$out" | grep -qE '^test result: ok\. [1-9][0-9]* passed;' && exit 0

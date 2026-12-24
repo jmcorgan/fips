@@ -15,8 +15,8 @@
 #
 # Other modules stay at info to keep log volume manageable. The base
 # docker-compose.yml's per-service RUST_LOG values (currently
-# `info,fips::node::handlers::rekey=debug` for the rekey profile, plus
-# handshake=debug on the variant profiles) are fully replaced by the
+# `info` with the rekey, session and mmp handlers at debug for the rekey
+# profile, plus handshake=debug on the variant profiles) are fully replaced by the
 # values below via the YAML map form: docker compose's override
 # semantics replace the map entry rather than merging individual
 # environment keys.

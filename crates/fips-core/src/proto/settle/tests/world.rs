@@ -551,12 +551,6 @@ pub trait Party<X = Infallible> {
     fn view(&self) -> View;
     /// The epoch of the party's current life.
     fn epoch(&self) -> Epoch;
-    /// The pairs a path bundle of this party holds as acknowledged paths
-    /// that are not Live, which its link record counts as in use; empty
-    /// for a party with no bundle.
-    fn lapsed(&self) -> Vec<Addr> {
-        Vec::new()
-    }
     /// What the joint world's oracles read of this party: its core, its
     /// machines and its shell side by side; `None` for a party with no
     /// rekey machines.

@@ -73,7 +73,7 @@ fn ik_profile_writes_and_reads_the_deployed_handshake_and_frames_byte_for_byte()
     assert!(read_msg1::<SeededEntropy>(&resp, &flagged).is_none());
     assert!(read_msg1::<SeededEntropy>(&resp, &msg1[..msg1.len() - 1]).is_none());
     assert!(read_msg1::<SeededEntropy>(&NodeKeys::new(seeded_keypair(3), re), &msg1).is_none());
-    let record = setup_record(&msg1, None).expect("a record");
+    let record = setup_record::<TestInstant>(&msg1, None).expect("a record");
     assert_eq!(
         record.len(),
         1,

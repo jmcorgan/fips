@@ -1142,11 +1142,13 @@ _upgrade_opted_in() {
 
 # Host that never opted in to the firewall and ran the gateway without enabling
 # it: the upgrade must leave neither running nor enabled. Then the package is
-# reinstalled three times: with the daemon masked, when apt must succeed and
+# reinstalled four times: with the daemon masked, when apt must succeed and
 # start nothing; with an enabled gateway that cannot start, when apt must
-# succeed, say so, and leave the daemon running; and with a daemon that cannot
+# succeed, say so, and leave the daemon running; with a daemon that cannot
 # start, when apt must fail, promptly, naming the unit, rather than wait for
-# ever on a unit that requires a daemon which never comes up.
+# ever on a unit that requires a daemon which never comes up; and, once the
+# failed install has been completed the way its message says, with a
+# configuration the daemon refuses, when apt's output must carry the reason.
 _upgrade_not_opted_in() {
     local name="$1" image="$2" deb="$3"
     log "upgrade on a host that never opted in ($name)"
@@ -1242,6 +1244,47 @@ _upgrade_not_opted_in() {
     else
         fail "dead daemon: apt exited $APT_RC after ${APT_SECS}s (want a failure under ${DEAD_DAEMON_LIMIT}s naming fips.service; 124 is the harness bound)"
         echo "$APT_OUT" | tail -20
+    fi
+
+    # The failure message says to fix the cause and run dpkg --configure -a.
+    local out rc=0
+    out=$(timeout "$UPGRADE_APT_TIMEOUT" docker exec "$name" bash -c '
+        rm -rf /etc/systemd/system/fips.service.d
+        systemctl daemon-reload
+        dpkg --configure -a' 2>&1) || rc=$?
+    if [ "$rc" -eq 0 ] && cexec "$name" systemctl is-active --quiet fips.service; then
+        pass "dead daemon, cause fixed: dpkg --configure -a finishes the upgrade"
+    else
+        fail "dead daemon, cause fixed: dpkg --configure -a exited $rc (want 0, and fips active)"
+        echo "$out" | tail -20
+        cleanup_container "$name"
+        return 0
+    fi
+
+    # A setting the daemon refuses. The unit goes back to waiting for its next
+    # restart, a state in which systemctl status shows none of its log, so the
+    # reason reaches apt's output only if postinst prints the log. The setting
+    # holds a key, which must not be printed.
+    local key=not-a-real-key-but-must-stay-private
+    if ! cexec "$name" sed -i "s/^  identity:\$/&\n    nsec: $key/" /etc/fips/fips.yaml ||
+        ! cexec "$name" grep -q "^    nsec: $key\$" /etc/fips/fips.yaml; then
+        fail "refused config: could not set node.identity.nsec in /etc/fips/fips.yaml"
+        cleanup_container "$name"
+        return 0
+    fi
+    run_apt "$name" "$DEAD_DAEMON_APT_TIMEOUT" install --reinstall -y ./next.deb
+    echo "  reinstall with a refused configuration took ${APT_SECS}s (exit $APT_RC)"
+    if [ "$APT_RC" -ne 0 ] && [ "$APT_RC" -ne 124 ] &&
+        grep -q "sets node.identity.nsec, which is no longer read" <<<"$APT_OUT"; then
+        pass "refused config: apt fails and prints the daemon's reason"
+    else
+        fail "refused config: apt exited $APT_RC (want a failure that names node.identity.nsec; 124 is the harness bound)"
+        echo "$APT_OUT" | tail -30
+    fi
+    if grep -qF "$key" <<<"$APT_OUT"; then
+        fail "refused config: apt's output prints the key in the configuration"
+    else
+        pass "refused config: apt's output does not print the key"
     fi
 
     cleanup_container "$name"

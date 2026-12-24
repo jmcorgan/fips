@@ -27,16 +27,16 @@
 #                    chaos scenarios ci-local.sh runs only in tier 3's chaos
 #                    batch (its NIGHTLY_CHAOS list), the nightly run of each
 #                    trunk tip. GitHub CI has no nightly run, so they run on
-#                    the self-hosted CI runner alone. The table NIGHTLY_ONLY below
-#                    holds each one's reason; a NIGHTLY_CHAOS entry without
-#                    one, an entry for a scenario NIGHTLY_CHAOS does not
-#                    list, one also in CHAOS_SUITES or on a GitHub leg, and
-#                    one tier 3's chaos part does not batch each fail.
+#                    the self-hosted CI runner alone.
 #   dead-grace-long, maelstrom, maelstrom-sparse: the long chaos scenarios
 #                    (780 s and 600 s), which tier 3 runs once each after its
 #                    batch (ci-local.sh's NIGHTLY_LONG) and no push-started
-#                    run takes. They are not in NIGHTLY_ONLY, and this check
-#                    does not hold them to a reason.
+#                    run takes.
+#                    The table NIGHTLY_ONLY below holds the reason for each
+#                    scenario of both lists. An entry of either list without
+#                    one, a reason for a scenario neither lists, a scenario
+#                    also in CHAOS_SUITES or on a GitHub leg, and one tier
+#                    3's chaos part does not run each fail.
 #
 # Deliberate GitHub-only (NOT in the local run), with reason:
 #   deb-install ubuntu22 on arm64 — the local host is x86_64 and cannot run an
@@ -49,6 +49,10 @@
 #                    requests, inside a FreeBSD VM that builds the pfSense
 #                    packages. The local host has no FreeBSD VM and builds no
 #                    pfSense package, and the step comparison covers ci.yml.
+#   testing/windows/ — run by windows-installer-checks.yml, by hand only:
+#                    each case installs the Windows service on a fresh Windows
+#                    host, which only a GitHub-hosted runner gives. No push,
+#                    pull request or tag starts it.
 #
 # Deliberately local-only, and outside this comparison altogether:
 #   cross-check    — with --cross-check, ci-local.sh's build stage compiles
@@ -112,8 +116,6 @@
 #                    arm64, macOS and Windows legs. It must not run on
 #                    ubuntu-latest, which this check enforces: there the .deb
 #                    (deb-package, deb-build locally) is the release build.
-#                    Inside test-root's privileged step, one test runs on
-#                    GitHub only (testing/root-tests/privileged.sh says why).
 #                    The ci-parity job's test of
 #                    .github/scripts/ensure-ubuntu-archive.sh, the helper the
 #                    host apt steps of GitHub runners run; local CI runs no
@@ -390,8 +392,8 @@ rpm_local_only = sorted(local_rpm - github_rpm)
 rpm_github_only = sorted(github_rpm - local_rpm)
 
 # ── Nightly-only chaos scenarios ─────────────────────────────────────────────
-# By display name, each with why it runs only in the nightly batch. GitHub CI
-# has no nightly run, so these are the one place the two runners' chaos sets
+# By display name, each with why it runs only in the nightly run: ci-local.sh's
+# NIGHTLY_CHAOS and NIGHTLY_LONG. GitHub CI has no nightly run, so these are the one place the two runners' chaos sets
 # differ on purpose.
 NIGHTLY_ONLY = {
     "dual-udp-flap": "missed its ceiling by tens of ms under load; its interface "
@@ -403,27 +405,34 @@ NIGHTLY_ONLY = {
         "calibrated from 14 runs; its finds came from development runs",
     "congestion-stress": "176 recorded runs met none of its criteria, cause "
         "unknown",
+    "dead-grace-long": "780 s, because it holds a path down past the 600 s "
+        "grace of a Dead path; the longest scenario a push starts is 300 s",
+    "maelstrom": "600 s, twice the longest scenario a push starts, and it "
+        "asserts nothing beyond the default error ceiling",
+    "maelstrom-sparse": "600 s with 50 nodes, and it asserts nothing beyond "
+        "the default error ceiling",
 }
 nightly_problems = []
 local_nightly = {}
-for entry in bash_array_entries("NIGHTLY_CHAOS"):
-    parts = entry.split()
-    if len(parts) >= 2:
-        local_nightly[parts[0]] = (parts[1], " ".join(parts[2:]))
+for array in ("NIGHTLY_CHAOS", "NIGHTLY_LONG"):
+    for entry in bash_array_entries(array):
+        parts = entry.split()
+        if len(parts) >= 2:
+            local_nightly[parts[0]] = (array, parts[1], " ".join(parts[2:]))
 chaos_displays = {e.split()[0] for e in arrays.get("CHAOS_SUITES", [])}
-for name, (scenario, flags) in sorted(local_nightly.items()):
+for name, (array, scenario, flags) in sorted(local_nightly.items()):
     if name not in NIGHTLY_ONLY:
-        nightly_problems.append(f"{name} is in ci-local.sh's NIGHTLY_CHAOS but has no "
+        nightly_problems.append(f"{name} is in ci-local.sh's {array} but has no "
                                 "entry in NIGHTLY_ONLY (add one with its reason)")
     if name in chaos_displays:
-        nightly_problems.append(f"{name} is in both NIGHTLY_CHAOS and CHAOS_SUITES, so "
+        nightly_problems.append(f"{name} is in both {array} and CHAOS_SUITES, so "
                                 "tier 2 runs it too")
     if scenario in github_chaos and github_chaos[scenario] == flags:
         nightly_problems.append(f"{name} is nightly-only but a GitHub leg runs scenario "
                                 f"{scenario} on every push")
 for name in sorted(set(NIGHTLY_ONLY) - set(local_nightly)):
-    nightly_problems.append(f"NIGHTLY_ONLY names {name}, which ci-local.sh's "
-                            "NIGHTLY_CHAOS does not list")
+    nightly_problems.append(f"NIGHTLY_ONLY names {name}, which neither NIGHTLY_CHAOS "
+                            "nor NIGHTLY_LONG in ci-local.sh lists")
 
 # ── Steps, per tier ──────────────────────────────────────────────────────────
 import fnmatch
@@ -476,6 +485,7 @@ STEPS = {
     },
     "fmt": {"cargo fmt --check": "fmt"},
     "clippy": {
+        "Check Cargo.lock matches the manifests": "lock-file",
         "cargo clippy --all-targets --all-features -- -D warnings": "clippy",
         "Clippy (default features)": "clippy-default-features",
         "Check the nostr clock and randomness ban against its fixture": "nostr-ban",
@@ -528,7 +538,7 @@ SETUP = {
     "Set SOURCE_DATE_EPOCH from git (Unix)", "Set SOURCE_DATE_EPOCH from git (Windows)",
     "Install Rust toolchain", "Install Rust toolchain (+ bare-metal targets)",
     "Remove the runner image's own Rust toolchains", "Cache Cargo dependencies",
-    "Cache Cargo registry + build", "Install llvm-ar", "Install cargo-nextest",
+    "Restore the cargo cache", "Save the cargo cache", "Install llvm-ar", "Install cargo-nextest",
     "Remove a cached nextest report", "SHA-256 hashes (Linux)", "SHA-256 hashes (macOS)",
     "SHA-256 hashes (Windows)", "Stage the native API examples beside the integration binaries",
     "Upload Linux binary", "Publish test report (Checks tab)", "Publish test report (run summary)",
@@ -651,6 +661,7 @@ CMDS = {
     ("ci-parity", "Check the Node struct declares no NodeContext field"):
         ["testing/check-node-context.sh"],
     ("fmt", "cargo fmt --check"): ["cargo fmt --check"],
+    ("clippy", "Check Cargo.lock matches the manifests"): ["cargo tree --workspace --locked"],
     ("clippy", "cargo clippy --all-targets --all-features -- -D warnings"):
         ["cargo clippy --all-targets --all-features -- -D warnings"],
     ("clippy", "Clippy (default features)"): ["cargo clippy --all-targets -- -D warnings"],
@@ -1064,7 +1075,8 @@ for pat in LOCAL_ONLY:
     if pat not in used_local_only:
         step_problems.append(f"local-only stage {pat} matches no tier 2 stage")
 
-# Each nightly-only scenario must still be batched by tier 3's chaos part.
+# Each nightly-only scenario must still be run by tier 3's chaos part, those
+# of NIGHTLY_CHAOS in its batch.
 part = subprocess.run(["bash", ci_local_path, "--tier", "3", "--part", "chaos", "--plan"],
                       capture_output=True, text=True,
                       env={k: v for k, v in __import__("os").environ.items()
@@ -1075,10 +1087,14 @@ if part.returncode != 0:
     sys.exit(2)
 batched = {l.strip().split("-", 2)[2] for l in part.stdout.splitlines()
            if l.startswith("chaos-batch")}
-for name in sorted(local_nightly):
-    if name not in batched:
+planned = {l.strip() for l in part.stdout.splitlines()}
+for name, (array, _, _) in sorted(local_nightly.items()):
+    if array == "NIGHTLY_CHAOS" and name not in batched:
         nightly_problems.append(f"{name} is nightly-only but tier 3's chaos part does "
                                 "not batch it")
+    if array == "NIGHTLY_LONG" and f"chaos-{name}" not in planned:
+        nightly_problems.append(f"{name} is nightly-only but tier 3's chaos part does "
+                                "not run it")
 
 problems = (local_only or github_only or chaos_local_only or chaos_github_only
             or chaos_flag_drift or deb_local_only or deb_github_only
@@ -1158,7 +1174,7 @@ print(f"  {len(github_records)} build, lint, guard and unit-test results match "
       "ci-local.sh --tier 2, step for step.")
 print(f"  {len(used_cmds)} mapped steps run what ci-local.sh runs for their result, "
       "and no step runs the explorers.")
-print(f"  plus {len(local_nightly)} nightly-only chaos scenarios, batched by tier 3 "
+print(f"  plus {len(local_nightly)} nightly-only chaos scenarios, run by tier 3 "
       f"alone ({', '.join(sorted(local_nightly))}).")
 for arch, distros in sorted(github_deb_extra.items()):
     legs = "leg" if len(distros) == 1 else "legs"

@@ -63,9 +63,9 @@
 # text holds `apt-get install`, its package arguments after continuation lines
 # are joined. The packages vmactions/freebsd-vm installs on the host are added
 # by hand, since they live in that action's source (index.js, install(), at
-# the two commits package-freebsd.yml pins, which list the same packages for
-# an amd64 guest). The read fails if it misses libdbus-1-dev or llvm, so an
-# extraction that finds nothing cannot pass.
+# the commit package-freebsd.yml pins, for an amd64 guest). The read fails if
+# it misses libdbus-1-dev or llvm, so an extraction that finds nothing cannot
+# pass.
 #
 # ENSURE_HELPER names a different helper to test, which is how a deliberately
 # broken helper is shown to turn the test red. The script mounts its own

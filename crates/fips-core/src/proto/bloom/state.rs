@@ -2,11 +2,49 @@
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::{BloomFilter, ECHO_WARN_MS, SENT_HISTORY};
+use super::{BloomFilter, ECHO_WARN_MS, ECHOAGE_MS, SENT_HISTORY};
 use crate::identity::NodeAddr;
 use crate::proto::mmp::delivery::{Acks, LinkEvidence, ResendReason};
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// A filter sent to a peer, as the child echo check reads it back.
+#[derive(Clone, Debug)]
+struct SentFilter {
+    filter: BloomFilter,
+    /// When it became the newest, in the caller's monotonic milliseconds.
+    newest_ms: u64,
+    /// When a different filter became the newest in its place, on the same
+    /// clock. `None` while it is the newest.
+    replaced_ms: Option<u64>,
+}
+
+/// A filter refused as an echo, waiting to be tested again.
+#[derive(Clone, Debug)]
+struct HeldFilter {
+    filter: BloomFilter,
+    /// The sequence it was announced with.
+    sequence: u64,
+    /// When it was refused, in the caller's monotonic milliseconds.
+    refused_ms: u64,
+    /// When the limit on its wait started, on the same clock: when it was
+    /// refused, or earlier while the newest sent filter is one the peer has
+    /// been refused for since then ([`BloomState::hold_filter`]).
+    limit_ms: u64,
+    /// When its wait started, on the same clock: when it was refused, or
+    /// later while [`BloomState::renew_held`] starts it again.
+    since_ms: u64,
+}
+
+/// What the child echo check remembers about one peer.
+#[derive(Clone, Debug, Default)]
+struct SentRecord {
+    /// The distinct filters most recently sent to the peer, oldest first, at
+    /// most [`SENT_HISTORY`] of them.
+    filters: VecDeque<SentFilter>,
+    /// The peer's last announce, when it was refused as an echo.
+    held: Option<HeldFilter>,
+}
 
 /// State for managing Bloom filter announcements.
 ///
@@ -32,10 +70,10 @@ pub struct BloomState {
     /// the peer, so it holds one entry per peer rather than one per address
     /// ever seen; a returning peer is reseeded from a later floor.
     peer_sequences: BTreeMap<NodeAddr, u64>,
-    /// The distinct outgoing filters most recently sent to each peer,
-    /// oldest first, at most [`SENT_HISTORY`] of them. The newest is what
-    /// change detection compares against; the child echo check reads all.
-    sent_filters: BTreeMap<NodeAddr, VecDeque<BloomFilter>>,
+    /// The outgoing filters recently sent to each peer, and the filter the
+    /// child echo check holds back from it. The newest sent is what change
+    /// detection compares against; the echo check reads all.
+    sent_filters: BTreeMap<NodeAddr, SentRecord>,
     /// When a child echo refusal from each peer was last logged at WARN, in
     /// the caller's monotonic milliseconds. No entry: never.
     echo_warned: BTreeMap<NodeAddr, u64>,
@@ -50,6 +88,12 @@ pub struct BloomState {
     /// Peers already warned that their link refused a FilterAnnounce as too
     /// large. Dropped with the peer, so the warning is once per peering.
     mtu_warned: BTreeSet<NodeAddr>,
+}
+
+/// Whether [`ECHOAGE_MS`] has passed from `since_ms` to `now_ms`, two
+/// readings of one monotonic clock.
+fn aged(since_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(since_ms) >= ECHOAGE_MS
 }
 
 impl BloomState {
@@ -226,11 +270,29 @@ impl BloomState {
     /// equal to one already kept moves to the newest place instead of being
     /// kept twice, so a resend of the same content does not push an earlier,
     /// different filter out. Beyond [`SENT_HISTORY`] filters the oldest is
-    /// dropped.
-    pub fn record_sent_filter(&mut self, peer_id: NodeAddr, filter: BloomFilter) {
-        let sent = self.sent_filters.entry(peer_id).or_default();
-        sent.retain(|kept| *kept != filter);
-        sent.push_back(filter);
+    /// dropped. `now_ms`, from a monotonic clock, is when the filter it takes
+    /// over from was replaced; the resend of a filter that is already the
+    /// newest replaces nothing.
+    pub fn record_sent_filter(&mut self, peer_id: NodeAddr, filter: BloomFilter, now_ms: u64) {
+        let SentRecord {
+            filters: sent,
+            held,
+        } = self.sent_filters.entry(peer_id).or_default();
+        if sent.back().is_some_and(|last| last.filter == filter) {
+            return;
+        }
+        if let Some(held) = held {
+            held.limit_ms = held.refused_ms;
+        }
+        sent.retain(|kept| kept.filter != filter);
+        if let Some(last) = sent.back_mut() {
+            last.replaced_ms = Some(now_ms);
+        }
+        sent.push_back(SentFilter {
+            filter,
+            newest_ms: now_ms,
+            replaced_ms: None,
+        });
         while sent.len() > SENT_HISTORY {
             sent.pop_front();
         }
@@ -244,26 +306,135 @@ impl BloomState {
     /// exceeds discards it and keeps the one it accepted before, so this is
     /// not always what the peer holds.
     pub fn last_sent_filter(&self, peer_id: &NodeAddr) -> Option<&BloomFilter> {
-        self.sent_filters.get(peer_id)?.back()
+        let newest = self.sent_filters.get(peer_id)?.filters.back()?;
+        Some(&newest.filter)
     }
 
     /// The distinct filters most recently sent to a peer, newest first: the
     /// [`last_sent_filter`](Self::last_sent_filter), then up to
-    /// [`SENT_HISTORY`] less one before it. Empty when nothing was sent.
+    /// [`SENT_HISTORY`] less one before it, leaving out those replaced
+    /// [`ECHOAGE_MS`] or more before `now_ms`. Empty when nothing was sent.
     ///
     /// A tree child whose view lags can return any of them, so the child
-    /// echo check tests an announce against each.
-    pub fn sent_history(&self, peer_id: &NodeAddr) -> impl Iterator<Item = &BloomFilter> {
+    /// echo check tests an announce against each. The newest never ages: the
+    /// child can build on it for as long as it stands.
+    pub fn sent_history(
+        &self,
+        peer_id: &NodeAddr,
+        now_ms: u64,
+    ) -> impl Iterator<Item = &BloomFilter> {
         self.sent_filters
             .get(peer_id)
             .into_iter()
-            .flat_map(|sent| sent.iter().rev())
+            .flat_map(|sent| sent.filters.iter().rev())
+            .filter(move |sent| !sent.replaced_ms.is_some_and(|at| aged(at, now_ms)))
+            .map(|sent| &sent.filter)
+    }
+
+    /// Hold a filter `peer_id` announced with `sequence` that was refused as
+    /// an echo at `now_ms`, so it can be tested again.
+    ///
+    /// An honest child with nothing new to say does not announce again, so
+    /// without this its refusal would stand after the filter it matched has
+    /// left the history. It replaces a filter already held. Nothing is held
+    /// for a peer that was sent nothing, which cannot have echoed.
+    ///
+    /// `again` says that the filter already held and this one both match the
+    /// newest one sent. The limit [`renew_held`](Self::renew_held) sets then
+    /// runs on from the earlier refusal, or from when that newest filter was
+    /// sent if that came later. Otherwise a child that goes on announcing
+    /// small changes would put its acceptance off for as long as it does. The
+    /// next different filter sent ends that, and the limit runs from the last
+    /// refusal: an echo that lasts follows each filter it is sent, and would
+    /// be accepted as well.
+    pub fn hold_filter(
+        &mut self,
+        peer_id: &NodeAddr,
+        filter: BloomFilter,
+        sequence: u64,
+        again: bool,
+        now_ms: u64,
+    ) {
+        if let Some(sent) = self.sent_filters.get_mut(peer_id) {
+            let limit_ms = match (&sent.held, sent.filters.back()) {
+                (Some(held), Some(newest)) if again => held.limit_ms.max(newest.newest_ms),
+                _ => now_ms,
+            };
+            sent.held = Some(HeldFilter {
+                filter,
+                sequence,
+                refused_ms: now_ms,
+                limit_ms,
+                since_ms: now_ms,
+            });
+        }
+    }
+
+    /// The peers with a held filter.
+    pub fn held_peers(&self) -> Vec<NodeAddr> {
+        self.sent_filters
+            .iter()
+            .filter(|(_, sent)| sent.held.is_some())
+            .map(|(peer, _)| *peer)
+            .collect()
+    }
+
+    /// The filter held for a peer, if any.
+    pub fn held_filter(&self, peer_id: &NodeAddr) -> Option<&BloomFilter> {
+        Some(&self.sent_filters.get(peer_id)?.held.as_ref()?.filter)
+    }
+
+    /// The sequence the filter held for a peer was announced with, if any.
+    /// An announce with no higher one was overtaken on the way.
+    pub fn held_sequence(&self, peer_id: &NodeAddr) -> Option<u64> {
+        Some(self.sent_filters.get(peer_id)?.held.as_ref()?.sequence)
+    }
+
+    /// Whether the filter held for a peer has waited [`ECHOAGE_MS`] by
+    /// `now_ms`.
+    pub fn held_due(&self, peer_id: &NodeAddr, now_ms: u64) -> bool {
+        self.sent_filters
+            .get(peer_id)
+            .and_then(|sent| sent.held.as_ref())
+            .is_some_and(|held| aged(held.since_ms, now_ms))
+    }
+
+    /// Start the wait of a peer's held filter again at `now_ms`, for a filter
+    /// that still matches the newest one sent to that peer. Returns whether
+    /// it did: not once [`ECHOAGE_MS`] has passed since the filter was refused,
+    /// or since the earlier time [`hold_filter`](Self::hold_filter) kept for
+    /// it, and not when none is held.
+    ///
+    /// The limit keeps honest children from being refused for good because of
+    /// each other. A refusal leaves the sender's old filter in what this node
+    /// sends on, so two refusals, here or at different nodes, can each keep
+    /// the filter the other one matches from being replaced.
+    pub fn renew_held(&mut self, peer_id: &NodeAddr, now_ms: u64) -> bool {
+        let held = self
+            .sent_filters
+            .get_mut(peer_id)
+            .and_then(|sent| sent.held.as_mut())
+            .filter(|held| !aged(held.limit_ms, now_ms));
+        match held {
+            Some(held) => {
+                held.since_ms = now_ms;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Take the filter held for a peer, with the sequence it was announced
+    /// with.
+    pub fn take_held(&mut self, peer_id: &NodeAddr) -> Option<(BloomFilter, u64)> {
+        let held = self.sent_filters.get_mut(peer_id)?.held.take()?;
+        Some((held.filter, held.sequence))
     }
 
     /// Forget the filters sent to a peer that restarted, which holds none of
-    /// this node's filters any more. The debounce and the announce delivery
-    /// state are kept: the link, and its session's delivery record, survive
-    /// the restart.
+    /// this node's filters any more, and the filter held from it. The debounce
+    /// and the announce delivery state are kept: the link, and its session's
+    /// delivery record, survive the restart.
     pub fn forget_sent(&mut self, peer_id: &NodeAddr) {
         self.sent_filters.remove(peer_id);
     }

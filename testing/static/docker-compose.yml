@@ -165,13 +165,16 @@ services:
       fips-net:
 
   # ── Rekey integration test (mesh + aggressive rekey timers) ──
+  # The session and MMP handlers are at debug in all three rekey profiles
+  # because rekey-test.sh checks for session decrypt failures and link
+  # teardowns, which the daemon logs at that level.
   rekey-a:
     <<: *fips-common
     profiles: ["rekey"]
     container_name: fips-node-a${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-a
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-a.yaml:/etc/fips/fips.yaml:ro
@@ -185,7 +188,7 @@ services:
     container_name: fips-node-b${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-b
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-b.yaml:/etc/fips/fips.yaml:ro
@@ -199,7 +202,7 @@ services:
     container_name: fips-node-c${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-c
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-c.yaml:/etc/fips/fips.yaml:ro
@@ -213,7 +216,7 @@ services:
     container_name: fips-node-d${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-d
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-d.yaml:/etc/fips/fips.yaml:ro
@@ -227,7 +230,7 @@ services:
     container_name: fips-node-e${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-e
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey/node-e.yaml:/etc/fips/fips.yaml:ro
@@ -246,7 +249,7 @@ services:
     container_name: fips-node-a${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-a
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-a.yaml:/etc/fips/fips.yaml:ro
@@ -260,7 +263,7 @@ services:
     container_name: fips-node-b${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-b
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-b.yaml:/etc/fips/fips.yaml:ro
@@ -274,7 +277,7 @@ services:
     container_name: fips-node-c${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-c
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-c.yaml:/etc/fips/fips.yaml:ro
@@ -288,7 +291,7 @@ services:
     container_name: fips-node-d${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-d
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-d.yaml:/etc/fips/fips.yaml:ro
@@ -302,7 +305,7 @@ services:
     container_name: fips-node-e${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-e
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-accept-off/node-e.yaml:/etc/fips/fips.yaml:ro
@@ -326,7 +329,7 @@ services:
     container_name: fips-node-a${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-a
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-a.yaml:/etc/fips/fips.yaml:ro
@@ -340,7 +343,7 @@ services:
     container_name: fips-node-b${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-b
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-b.yaml:/etc/fips/fips.yaml:ro
@@ -354,7 +357,7 @@ services:
     container_name: fips-node-c${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-c
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-c.yaml:/etc/fips/fips.yaml:ro
@@ -368,7 +371,7 @@ services:
     container_name: fips-node-d${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-d
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-d.yaml:/etc/fips/fips.yaml:ro
@@ -382,7 +385,7 @@ services:
     container_name: fips-node-e${FIPS_CI_NAME_SUFFIX:-}
     hostname: node-e
     environment:
-      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug
+      - RUST_LOG=info,fips::node::handlers::rekey=debug,fips::node::handlers::handshake=debug,fips::node::handlers::session=debug,fips::node::handlers::mmp=debug
     volumes:
       - ../docker/resolv.conf:/etc/resolv.conf:ro
       - ./generated-configs${FIPS_CI_NAME_SUFFIX:-}/rekey-outbound-only/node-e.yaml:/etc/fips/fips.yaml:ro

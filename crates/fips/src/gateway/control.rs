@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use tokio::net::UnixListener;
 use tokio::sync::watch;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Socket path for the gateway control socket.
 ///
@@ -50,7 +50,8 @@ impl GatewayControlSocket {
     /// Bind the gateway control socket under the shared FIPS access policy.
     ///
     /// The policy creates the parent directory, removes a stale socket file,
-    /// and applies mode `0770` plus the `fips` group. It also applies `0750` to
+    /// and applies mode `0770` plus the `fips` group, or `0700` without that
+    /// group. It also applies `0750` to
     /// a parent it manages, which `/run/fips` is; systemd already creates that
     /// directory at `0750` for the daemon this service requires, so under the
     /// packaged deployment it is set to the value it already holds.
@@ -69,13 +70,9 @@ impl GatewayControlSocket {
     /// Run the accept loop, reading the latest snapshot from the watch channel.
     pub async fn accept_loop(self, snapshot_rx: watch::Receiver<Option<GatewaySnapshot>>) {
         loop {
-            let (stream, _addr) = match self.listener.accept().await {
-                Ok(conn) => conn,
-                Err(e) => {
-                    warn!(error = %e, "Gateway control socket accept failed");
-                    continue;
-                }
-            };
+            let (stream, _addr) =
+                crate::utils::accept::next("Gateway control socket", || self.listener.accept())
+                    .await;
 
             let rx = snapshot_rx.clone();
             tokio::spawn(async move {

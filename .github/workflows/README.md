@@ -50,6 +50,12 @@ call are in `../scripts/`.
   Release Signing workflow to run again
   (`packaging/signing/request-signing.sh`, which does nothing for a tag that
   is not signed).
+- `windows-installer-checks.yml` (Windows installer checks): installs and
+  upgrades the Windows zip on fresh runners, in Windows PowerShell 5.1 and
+  PowerShell 7. Started by hand only, with the new version (a release's tag, a
+  Windows Package run's ID, or a build of the ref) and the release to upgrade
+  from as inputs. It gates and publishes nothing.
+  `testing/windows/README.md` gives the commands and when to run it.
 - `rpm-images.yml` (RPM images): builds the RPM install suite's prebuilt
   runtime images and the packaging tools image from their recipes, runs the
   whole suite on the candidates, compares the RPM built in the tools
@@ -144,6 +150,9 @@ workflows and `release.yml` before it signs anything.
 - **The nextest pin.** The `nextest@<version>` that the install steps in
   `ci.yml` pin must equal `nextest-version` in `.config/nextest.toml`;
   `testing/check-node-test-groups.py` fails when they differ.
-- **Trunk caches.** Only a push to `master` saves the shared Rust dependency
-  cache; every other ref restores master's entry. `ci.yml`'s header says why,
-  and names the three jobs that keep entries of their own.
+- **Caches.** Only a push to `master` saves a cache, in `ci.yml` and in the
+  package workflows; every other ref restores master's entry. `ci.yml`'s
+  header says why, and names the three jobs there that keep entries of their
+  own. A new cache is saved under the same condition: the repository's limit
+  is 10 GB for all of them together. The FreeBSD VM image is the exception,
+  since the `freebsd-vm` action caches it by itself.

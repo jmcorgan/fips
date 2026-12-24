@@ -104,7 +104,7 @@ impl<P: Profile, I: Instant> PendR<P, I> {
     /// the epoch is handed back to be retired or installed. Every exit of a
     /// responder pending goes through here, so no exit leaves the msg1 that
     /// armed it replayable.
-    pub(super) fn end(self, record: &mut Record) -> (Epoch<P, I>, bool) {
+    pub(super) fn end(self, record: &mut Record<I>) -> (Epoch<P, I>, bool) {
         if let Some(answer) = self.answer {
             record.push(answer.ephemeral);
         }

@@ -33,7 +33,9 @@ its node code steps it and acts on what it decides.
   source that already lists the pair is a repeat and changes only that
   stamp; any other report, and every request, is fresh and releases the
   entry. An entry is forgotten when its last source unlists it, unless it
-  is held back. `hold` holds back a discarded path's pair, entering it
+  is held back. `dialable` says whether a source other than an address
+  heard from lists a pair, so the peer may be dialled there. `hold` holds
+  back a discarded path's pair, entering it
   with no source if it has no entry; `absent` holds back every entry on a
   transport whose interface left; `release` frees a transport's held-back
   entries and says which; `prune` then forgets those of them no source
@@ -248,8 +250,9 @@ its node code steps it and acts on what it decides.
   after the cut, not 4 s; from 33 s it was Dead at the cut and Live 4 s
   after it. The loaded-standby scenario cuts about 50 s after its
   capability probe, outside that span, and before the late record kept
-  such answers the same path took about 9 s. Carrier loss and an unreachable send make a Live path
-  Suspect; carrier's return, a fresh candidate report of the pair, a
+  such answers the same path took about 9 s. Carrier loss, an
+  unreachable send and a send that finds the path's connection gone make
+  a Live path Suspect; carrier's return, a fresh candidate report of the pair, a
   fresh report from local discovery on its transport or the peer's probe
   brings a Dead path back to Probing, where path policy allows: probed
   at once when the peer's probe brought it back, and otherwise with its
@@ -527,7 +530,22 @@ its node code steps it and acts on what it decides.
   discovery probe, the next `Connect` waits for the discovery interval,
   and the eighth failure in a row makes the path Dead (`Why::Connect`).
   Every other path, the original and one a probe created included, has
-  its connection already.
+  its connection already. `Input::Dropped`, a send that found the
+  connection gone, makes a Live path Suspect and marks the path as
+  needing another, but only where a source other than `Source::Heard`
+  lists its pair (`Candidates::dialable`) and the rules let the node
+  probe it: at the source port of a connection the peer opened nothing
+  listens, so there the peer opens the next one, and its probe moves the
+  path. `Input::SendFailed` never asks for a connection. The first is
+  asked for in the same step, unless the path has stopped answering,
+  when the floor holds it. A connection that lasted less than
+  `PATH_DEAD_PROBE_INTERVAL_MAX` is not replaced until a gap after it
+  opened, `PATH_DEAD_PROBE_INTERVAL_MIN` first and doubling up to
+  `PATH_DEAD_PROBE_INTERVAL_MAX`, however the next one is asked for
+  (`Liveness::barred`); an answered probe does not end that run, a
+  connection that lasts does. A failed connection on a Suspect path
+  counts toward `PATH_SUSPECT_RETIRE`. A path that moves to the pair of
+  the peer's message has that message's connection.
   Candidates (Sections 5.4, the note, and 5.6): every `Input::Candidate`
   is held in the table (`candidates` reads it) whatever the peer's
   capability and the rules; a full table refuses it with
@@ -579,8 +597,8 @@ its node code steps it and acts on what it decides.
   The original path is the link and is never refused, a denied peer's
   included.
   Multipath disabled (`Config::enabled` false, Section 8.2): a step takes
-  a candidate, its unlisting, a path message or a connection report as a
-  poll, so it is not answered, is not held, makes no path and does not
+  a candidate, its unlisting, a path message or a report of a connection
+  settled or gone as a poll, so it is not answered, is not held, makes no path and does not
   make the peer capable, and the peer holds this node as one that does
   not implement multipath. No path is probed, no `PathClose` sent, no
   connection asked for, no capability probe sent and no pair held back,
@@ -596,9 +614,9 @@ its node code steps it and acts on what it decides.
   `PATH_DEAD_PROBE_INTERVAL_MAX`) and `set`.
   It defines the machine's interface: `Input` (a poll, a candidate with
   its `Source`, a source no longer listing one, the three path messages,
-  carrier, an unreachable send, an interface leaving or returning, a
-  removed transport, a connection settling, an operator's pin and its
-  lifting, and a receiver report),
+  carrier, an unreachable send, a send that found its connection gone, an
+  interface leaving or returning, a removed transport, a connection
+  settling, an operator's pin and its lifting, and a receiver report),
   `Output` (with `Output::NotCapable`, and `Output::Proven`, a change of
   the size a path is proven to carry), `Outputs`, `Env` (the facts and
   the link's cost the host measures), the `Facts`

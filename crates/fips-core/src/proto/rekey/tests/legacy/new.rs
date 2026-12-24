@@ -168,7 +168,7 @@ impl NewFmp {
         ours: crate::proto::rekey::IndexLease,
         alloc: IndexAllocator<E>,
         theirs: u32,
-        record: crate::proto::rekey::Record,
+        record: crate::proto::rekey::Record<TestInstant>,
         k: bool,
         now: u64,
         params: Params,
@@ -421,7 +421,7 @@ impl End for NewFmp {
         }
         if now.saturating_sub(last.0) > 30_000 {
             let m = self.m.take().expect("a live machine");
-            let (outputs, _) = m.close(Close::LinkDead);
+            let (outputs, _) = m.close(TestInstant(now), Close::LinkDead);
             let mut notes = Vec::new();
             self.run_closed(outputs, &mut notes);
             self.notes.extend(notes);
@@ -559,7 +559,7 @@ impl End for NewFmp {
     fn finish(&mut self) -> Result<(), String> {
         self.conserved()?;
         if let Some(m) = self.m.take() {
-            let (outputs, _) = m.close(Close::Shutdown);
+            let (outputs, _) = m.close(TestInstant(0), Close::Shutdown);
             let mut ignored = Vec::new();
             self.m = None;
             self.run_closed(outputs, &mut ignored);
@@ -786,7 +786,7 @@ impl NewFsp {
             }
         }
         if teardown && let Some(m) = self.m.take() {
-            let (outputs, _) = m.close(Close::OpeningTeardown);
+            let (outputs, _) = m.close(TestInstant(now), Close::OpeningTeardown);
             for o in outputs {
                 self.notes.push(note(&o));
             }

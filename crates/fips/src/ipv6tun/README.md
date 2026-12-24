@@ -62,6 +62,8 @@ Decision modules:
   buffer the node handed over, and marks it Congestion Experienced when the
   datagram was (`mark_ce`); `with_room` is how the node copies a payload into
   a `Deliver`, with room for the header to grow back without reallocating.
+  `stray_error` says whether a rebuilt packet is an ICMPv6 error the host must
+  not see (see Host-visible behaviour).
 - `ipv6_frag.rs`: IPv6 fragmentation of a host's packet of at most 1280
   bytes for a path under 1280 (`can_fragment`, `fragment_for_path`), and the
   MTU a Packet Too Big reports (`packet_too_big_mtu`: 1280 for a packet over
@@ -234,8 +236,8 @@ and from `fips-core`:
   `utils::onlink::read_system`, in `dns.rs` and `lifecycle.rs`.
 - **The status socket**: `config::ipv6tun_socket` for its path,
   `control::protocol::{Request, Response}` and `control::serve` for the
-  control socket's framing, and `utils::sockbind` to bind and remove it, in
-  `status.rs`.
+  control socket's framing, `utils::sockbind` to bind and remove it, and
+  `utils::accept` to accept on it, in `status.rs`.
 
 ## Invariants
 
@@ -293,6 +295,12 @@ tests or compile-time checks.
   multicast. The system TUN reader answers a destination outside `fd00::/8`,
   hairpins a packet to the node and clamps a SYN before that step, so a
   foreign-source packet to an off-mesh destination is answered code 0.
+- An ICMPv6 error (types 1 to 4) from a peer reaches the host only when the
+  packet it quotes went from our address to that peer, whatever extension
+  headers come before it. One whose quote is too short to hold both addresses
+  is dropped, and so is any packet cut off before it shows whether it is an
+  error. A fragment after the first passes, since it cannot be judged and is
+  useless to the host without the first. Every other packet passes unread.
 - Packet Too Big draws on a token bucket per source address: a burst of 10,
   then 10 a second (RFC 4443 Section 2.4 (f)), so back-to-back oversized
   packets from one source are each answered, to one destination or to

@@ -158,6 +158,21 @@ impl Candidates {
         }
     }
 
+    /// Whether a source lists (`transport`, `addr`) as an address the peer
+    /// may be dialled at: any source but [`Source::Heard`], which reports
+    /// where the peer sent from, on a stream a port nothing listens on.
+    pub(super) fn dialable(&self, transport: TransportId, addr: &TransportAddr) -> bool {
+        const HOMES: [Source; 4] = [
+            Source::Config,
+            Source::Nostr,
+            Source::Discovery,
+            Source::Request,
+        ];
+        self.find(transport, addr)
+            .and_then(|slot| self.get(slot))
+            .is_some_and(|e| HOMES.into_iter().any(|s| e.sources.has(s)))
+    }
+
     /// The slot of the pair (`transport`, `addr`), if it has an entry.
     pub(super) fn find(&self, transport: TransportId, addr: &TransportAddr) -> Option<usize> {
         self.slots

@@ -73,7 +73,7 @@ fn ephemeral(noise_msg1: &[u8]) -> Option<Digest> {
 
 /// The replay record of a link set up from the framed `msg1`, answered with
 /// the framed `msg2` when this node was the link setup's responder.
-pub fn setup_record(msg1: &[u8], msg2: Option<&[u8]>) -> Option<Record> {
+pub fn setup_record<I: Copy>(msg1: &[u8], msg2: Option<&[u8]>) -> Option<Record<I>> {
     let header = Msg1Header::parse(msg1)?;
     let noise = msg1.get(header.noise_msg1_offset..)?;
     Some(Record::setup(

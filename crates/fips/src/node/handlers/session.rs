@@ -659,7 +659,9 @@ impl Node {
                 );
                 self.stats_mut()
                     .record_reject(RejectReason::Session(SessionReject::BadState));
-                self.note_session(src_addr, link_peer, false);
+                if !node_fault!(SplitSkipsUnestablished) {
+                    self.note_session(src_addr, link_peer, false);
+                }
                 return;
             }
         }
@@ -868,6 +870,13 @@ impl Node {
                                         "IPv6 shim decompression failed"
                                     );
                                 }
+                                Delivery::Stray => {
+                                    debug!(
+                                        src = %self.peer_display_name(src_addr),
+                                        len,
+                                        "Dropped an ICMPv6 error not about a packet we sent its sender"
+                                    );
+                                }
                             }
                         }
                     }
@@ -965,13 +974,20 @@ impl Node {
         let setup = match SessionSetup::decode_strict(inner) {
             Ok(s) => s,
             Err(e) => {
-                debug!(error = %e, "Malformed SessionSetup");
+                debug!(
+                    src = %self.peer_display_name(src_addr),
+                    link_peer = %self.peer_display_name(link_peer),
+                    error = %e,
+                    "Malformed SessionSetup"
+                );
                 return;
             }
         };
 
         if setup.handshake_payload.len() != XK_HANDSHAKE_MSG1_SIZE {
             debug!(
+                src = %self.peer_display_name(src_addr),
+                link_peer = %self.peer_display_name(link_peer),
                 len = setup.handshake_payload.len(),
                 expected = XK_HANDSHAKE_MSG1_SIZE,
                 "Invalid handshake payload size in SessionSetup"
@@ -1639,7 +1655,7 @@ impl Node {
             crate::time::mono_ms(),
         );
         // Re-emit the operator trace the core used to log mid-decision.
-        super::mmp::log_rr_outcome(&rr, our_timestamp_ms, rr_log);
+        super::mmp::log_rr_outcome(&peer_name, &rr, our_timestamp_ms, rr_log);
 
         // Feed SRTT back to sender/receiver report interval tuning (session-layer bounds)
         if let Some(srtt_ms) = mmp.metrics.srtt_ms() {

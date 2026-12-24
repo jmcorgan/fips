@@ -330,6 +330,12 @@ requiring root. The daemon `chown`s the control socket and its parent
 directory at bind time, and does the same for the native API socket when
 that is enabled.
 
+On a host with no `fips` group, or where the daemon may not give a socket to
+it, that socket (the gateway's `/run/fips/gateway.sock` included) has mode
+`0700` instead of `0770`: only the daemon's own user and root can open it.
+Members of the daemon's own primary group cannot. The packages create the
+group, except on OpenWrt; a source build and `cargo install` do not.
+
 ## Local Control Clients
 
 `fipsctl` and `fipstop` reach the daemon through its control socket and
@@ -381,7 +387,8 @@ compatibility promise is made about it.
 
 **Any user in the `fips` group can impersonate the node on the mesh.** The
 API socket is created at mode `0770` owned by group `fips`, and that is the
-entire authorization model. A process that can open it can:
+entire authorization model. (With no `fips` group its mode is `0700`, for the
+daemon's own user and root alone.) A process that can open it can:
 
 - send datagrams under this node's identity to any peer it names, which
   peers authenticate as coming from this node;
@@ -481,6 +488,7 @@ control socket, its config files and the native datagram API):
 | Address spoofing | Cryptographic authority, not address-based |
 | Session correlation | Index rotation on rekey |
 | Inbound exposure on the mesh interface | Default-deny nftables baseline (operator opt-in), scoped by its `fips_if` define; on OpenWrt, the fw4 `fips` zone (on by default) |
+| A mesh node sending an ICMPv6 error about this host's connection with another node | The IPv6 adapter delivers an ICMPv6 error (types 1 to 4) only when the packet it quotes went from this node to the error's sender. This holds with or without the nftables baseline, whose `related` rule would let the error through |
 | Sybil identities | Discretionary peering + handshake rate limiting + optional peer ACL |
 | Eclipse attack | Diverse peering across independent operators and transports |
 | Unauthorized peer admission | Optional `peers.allow` and `peers.deny` lists, applied after msg1's DH reveals the initiator and before the link is registered, given a session index or answered with msg2; the msg1 rate limit bounds what refused initiators cost. `peers.allow` alone refuses no one: the strict posture needs `ALL` in `peers.deny` (see [Peer ACL](#peer-acl)) |
@@ -489,7 +497,7 @@ control socket, its config files and the native datagram API):
 | A root daemon reading a config another account can write | Without `-c`, a process running as root reads only the system config, refuses one root does not own or that is group- or world-writable, and does not read user configs, `~/.fips.yaml` or `./fips.yaml`, warning about each it finds. A file given with `-c` is read as given (see [Search Paths](configuration.md#search-paths)) |
 | One host taking every inbound TCP slot | `transports.tcp.max_inbound_per_source`: by default at most 8 inbound connections from one IPv4 address or one IPv6 /64, with refusals counted in `source_rejected` |
 | A Tor or Nym peering tied to the node's clear addresses through multipath | A link keeps to the anonymity class of its first path (clear, Tor or Nym): no path over another class is made, whatever `node.path.*` or a transport's `role` says |
-| Local impersonation via the native datagram API | API disabled by default; when enabled, `fips` group membership is the only gate and must be treated as key access |
+| Local impersonation via the native datagram API | API disabled by default; when enabled, `fips` group membership is the only gate and must be treated as key access. With no `fips` group only the daemon's own user and root can open the socket |
 
 See [../design/fips-mesh-layer.md](../design/fips-mesh-layer.md) for
 the unauthenticated-attack-surface analysis (only handshake msg1 is

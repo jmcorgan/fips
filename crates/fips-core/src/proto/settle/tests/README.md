@@ -72,9 +72,7 @@ can rebuild any state by replaying the path that reached it.
   is how a party acts on it. A party with path bundles names its wakes
   that are not a bundle's (`Party::paced`), and `World::leap` runs the
   bundles' wakes up to the next of those, delivering the frames each
-  sends, since a probing bundle wakes every fraction of a second. A party
-  with path bundles also names the pairs they hold acknowledged and not
-  Live (`Party::lapsed`), which the joint world's exemption reads, and a
+  sends, since a probing bundle wakes every fraction of a second. A
   joint node gives what the joint world's oracles read of its core, its
   machines and its shell (`Party::joint`), and its rekey machine for a
   peer, for the convergence of a pair's machines (`Party::rekey`). A
@@ -167,7 +165,9 @@ can rebuild any state by replaying the path that reached it.
   redial and a second restart held to their own wait, a redial beside an
   answered rekey and a rekey or replacement beside an answered redial (each
   also at a resend the rival is old by and the msg1's own wait is not over
-  at, and the last two once the redial is installed), and two
+  at, the last two once the redial is installed, and the first two still
+  waiting when the peer is lost, the first also lapsed by then, met by a
+  heard peering, or held to its own wait), and two
   histories the model's tests lack (a move's new address, a roamed
   address), at both multipath settings. Class,
   refusal, reply, change and closes are compared with the named

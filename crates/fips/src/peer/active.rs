@@ -150,7 +150,11 @@ type Started = (LinkOutputs, Vec<In>);
 /// What closing a peer's machines hands the node: every path's driver slot
 /// to release, the rekey machine's outputs, and the peer's startup epoch
 /// with the replay record the machine kept, if it held a session.
-type Stopped = (Outputs<UdpSlot>, LinkOutputs, Option<([u8; 8], Record)>);
+type Stopped = (
+    Outputs<UdpSlot>,
+    LinkOutputs,
+    Option<([u8; 8], Record<PeerInstant>)>,
+);
 
 /// The steps `joined` holds, as the node carries them out: the rekey
 /// machine's outputs and the bundle's, each in its order, and the core
@@ -192,7 +196,10 @@ fn new_bundle(transport_id: TransportId, addr: TransportAddr, caps: &PathCaps<'_
 /// session and the link starting now, nothing seen from the peer yet, the
 /// peer's startup epoch `peer_epoch`, if the setup carried one, and the
 /// replay record `record` an earlier link with the peer at that epoch left.
-fn setup_facts(peer_epoch: Option<[u8; 8]>, record: Record) -> SetupFacts<PeerInstant> {
+fn setup_facts(
+    peer_epoch: Option<[u8; 8]>,
+    record: Record<PeerInstant>,
+) -> SetupFacts<PeerInstant> {
     let now = peer_now();
     SetupFacts {
         peer_epoch,
@@ -239,7 +246,7 @@ pub(crate) struct LinkAnchors {
     /// The key-epoch bit last seen on the peer's frames.
     pub(crate) peer_k: Option<bool>,
     /// The replay record.
-    pub(crate) record: Record,
+    pub(crate) record: Record<PeerInstant>,
 }
 
 /// Published active-send-state for a peer (the two-tier boundary).
@@ -1674,10 +1681,21 @@ impl ActivePeer {
 
     /// Update peer's inbound filter.
     pub fn update_filter(&mut self, filter: BloomFilter, sequence: u64, current_time_ms: u64) {
+        self.store_filter(filter, sequence, current_time_ms);
+        self.data.last_seen = current_time_ms;
+    }
+
+    /// Store the peer's inbound filter without marking the peer seen, for a
+    /// filter accepted some time after the frame that carried it.
+    pub(crate) fn store_filter(
+        &mut self,
+        filter: BloomFilter,
+        sequence: u64,
+        current_time_ms: u64,
+    ) {
         self.data.inbound_filter = Some(filter);
         self.data.filter_sequence = sequence;
         self.data.filter_received_at = current_time_ms;
-        self.data.last_seen = current_time_ms;
     }
 
     /// Clear peer's inbound filter.
@@ -2154,16 +2172,16 @@ impl ActivePeer {
     /// outputs that unbind, revoke and release every index the rekey machine
     /// held (its sessions' and its own rekey handshake's); and the peer's
     /// startup epoch with the replay record the machine kept, for the node
-    /// to hand to a later link with the peer at that epoch. A peer without a
-    /// session gives empty outputs and no record. The peer then holds no
-    /// path and no machine.
-    pub(crate) fn stop(&mut self) -> Stopped {
-        // The reason only labels an own rekey handshake the machine
-        // abandons, which the node counts nowhere.
+    /// to hand to a later link with the peer at that epoch. `why` decides
+    /// what the record keeps ([`Rekey::close`](fips_core::proto::rekey::Rekey::close)).
+    /// A peer without a session gives empty outputs and no record. The peer
+    /// then holds no path and no machine.
+    pub(crate) fn stop(&mut self, why: Close) -> Stopped {
         let event = Event::Stop {
             rekey: &mut self.rekey,
             bundle: &mut self.send.bundle,
-            why: Close::Admin,
+            now: peer_now(),
+            why,
         };
         match join(*self.identity.node_addr(), event) {
             Ok(mut joined) => {

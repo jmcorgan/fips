@@ -124,7 +124,8 @@ module of that file, sees its private items and keeps its test names.
 - `candidate.rs`: tests for `candidate.rs`
   (`proto::path::candidate::tests::...`), the candidate table on its
   own: a repeat changes only recency while a new source or a request is
-  fresh and releases a held-back entry; an entry forgotten when its last
+  fresh and releases a held-back entry; a pair the peer may be dialled at
+  only while a source other than an address heard from lists it; an entry forgotten when its last
   source unlists it, unless it is held back; release and absence touching
   one transport only; pruning only the released entries no source lists
   and no path holds; forgetting a removed transport's entries; the
@@ -227,10 +228,21 @@ module of that file, sees its private items and keeps its test names.
   probe, the next asked for on the doubling discovery schedule, and the
   eighth makes the path Dead, after which it is neither connected nor
   probed; nothing is probed or timed for a path while its connection is
-  pending, over minutes of polls and the peer's `ACTIVE` turning off,
-  which checks the gate against the path's cadence probes only, since no
-  request for a probe at once reaches a pending path (a coverage gap
-  recorded at the test); and a path a probe created needs no connection.
+  pending, over minutes of polls and the peer's `ACTIVE` turning off, nor
+  on a proven path waiting for its next connection, which that turning
+  off would have probed at once; and a path a probe created needs no
+  connection. And a path whose connection is gone (`Input::Dropped`): a
+  proven one at a configured address is Suspect, connected again in the
+  step, later reports changing nothing, and Live once probed
+  (`DroppedStaysLinked`); one at a port only the peer sent from is not
+  dialled and moves to the peer's next connection
+  (`SourcePortDialled`); one whose connections open, prove it and drop
+  is connected again at gaps from 1 s doubling to 30 s, and at once after
+  a connection that lasted 30 s (`ReopenUnbounded`); one whose
+  connections fail goes Dead at the tenth, asks for others at the Dead
+  cadence and is Live when one opens; one the peer's probe moves while it
+  waits is probed at the new pair; and nothing is asked for where the
+  rules forbid it, on a connectionless transport or for a pair not held.
 - `damping.rs`: discretionary changes away from a loaded active path
   (`proto::path::tests::damping::...`), driven as `choice.rs` drives its
   tests and with its helpers and `pin.rs`'s `pin`, load being a rise of

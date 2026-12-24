@@ -23,7 +23,8 @@ which differ in binary path.
   builds the image from `Dockerfile.build` on the floor image pinned in
   `../build-floor.env`, mounts the source read-only, runs
   `build-in-container.sh` inside, then runs `testing/check-glibc-floor.sh`
-  and `testing/check-deb-depends.sh` on the result. The image tag carries
+  and `testing/check-deb-depends.sh` on the result. The package belongs to
+  the user who ran the script, not to root. The image tag carries
   the floor image, the toolchain from `rust-toolchain.toml` and a hash of
   `Dockerfile.build`, so changing any of them builds a new image.
   `--print-image-tag` prints that tag without docker.
@@ -68,8 +69,9 @@ which differ in binary path.
   `fips-dns.service` on a first install or when it was enabled at the last
   remove. On an upgrade it reloads `fips-firewall.service` in place if it
   is running, then starts the daemon and the units that require it, each
-  start bounded by a poll (60 s, 90 s for the gateway), and fails the
-  configure step at the end if the daemon or `fips-dns` did not come up.
+  start bounded by a poll (60 s, 90 s for the gateway). A unit that does not
+  come up has its status and its last log lines printed, and the configure
+  step fails at the end if that unit is the daemon or `fips-dns`.
   `fips-firewall.service` and `fips-gateway.service` are never enabled.
 - `prerm`: on remove, stops and disables every unit, recording whether
   `fips-dns.service` was enabled in `/var/lib/fips/fips-dns.at-remove`. On

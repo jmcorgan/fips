@@ -16,7 +16,9 @@
 # Distinct from compose-trace.yml (rekey-class flake) — that overlay
 # pulls in rekey / forwarding / session / encrypted at trace level
 # which would drown the tree-convergence signal. This overlay is
-# scoped to the tree-partition mechanism only.
+# scoped to the tree-partition mechanism only. The rekey and session
+# handlers stay at debug, as in the base compose, because rekey-test.sh
+# fails without the lines they log there.
 #
 # Service-name layout matches compose-trace.yml: per-profile services
 # named `<profile>-<node-letter>` for the three rekey-family profiles.
@@ -31,7 +33,7 @@
 # exclusive with FIPS_MESH_LAB_TRACE — set one or the other, not both.
 
 x-trace-tree-rust-log: &trace-tree-rust-log
-  RUST_LOG: "info,fips::node::tree=trace,fips::tree=trace,fips::node::handlers::mmp=trace,fips::node::handlers::handshake=trace"
+  RUST_LOG: "info,fips::node::tree=trace,fips::tree=trace,fips::node::handlers::mmp=trace,fips::node::handlers::handshake=trace,fips::node::handlers::rekey=debug,fips::node::handlers::session=debug"
 
 services:
   # rekey profile

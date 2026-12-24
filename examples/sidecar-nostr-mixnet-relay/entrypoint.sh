@@ -87,9 +87,14 @@ dnsmasq
 # dropped. fips0 and loopback are unrestricted, so the relay (sharing this
 # namespace) is reachable only over the FIPS mesh.
 #
-# In nym mode the direct route to the peer is explicitly DROPped before the
-# general TCP accept for the mixnet gateways: if the peer comes up, the
-# connection can only have travelled through the mixnet.
+# In nym mode the direct TCP route to the peer is explicitly DROPped before
+# any rule that accepts outbound TCP: if the peer comes up, the connection can
+# only have travelled through the mixnet. The rules match ports, not
+# processes, so what they let the nym client and the daemon dial, the relay
+# may dial too: in nym mode, any TCP port on any other host.
+#
+# The rules that match a source port admit replies only. Without the state
+# match, any host that sends from that port would reach every listener here.
 
 # IPv4: allow only FIPS transport on eth0
 iptables -A OUTPUT -o lo -j ACCEPT
@@ -97,9 +102,7 @@ iptables -A INPUT  -i lo -j ACCEPT
 iptables -A OUTPUT -o eth0 -p udp --dport 2121 -j ACCEPT
 iptables -A OUTPUT -o eth0 -p udp --sport 2121 -j ACCEPT
 iptables -A INPUT  -i eth0 -p udp --dport 2121 -j ACCEPT
-iptables -A INPUT  -i eth0 -p udp --sport 2121 -j ACCEPT
-iptables -A OUTPUT -o eth0 -p tcp --dport 443 -j ACCEPT
-iptables -A INPUT  -i eth0 -p tcp --sport 443 -j ACCEPT
+iptables -A INPUT  -i eth0 -p udp --sport 2121 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
 PEER_HOST="${FIPS_PEER_ADDR%:*}"
 PEER_PORT="${FIPS_PEER_ADDR##*:}"
@@ -116,18 +119,23 @@ case "$FIPS_PEER_TRANSPORT" in
         fi
         # … then allow outbound TCP for the nym client's gateway connections.
         iptables -A OUTPUT -o eth0 -p tcp -j ACCEPT
-        iptables -A INPUT  -i eth0 -p tcp -m state --state ESTABLISHED,RELATED -j ACCEPT
+        iptables -A INPUT  -i eth0 -p tcp -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
         ;;
     tcp)
         # Allow dialing the peer's TCP endpoint directly, and inbound FIPS TCP.
         if [ -n "$FIPS_PEER_ADDR" ]; then
             iptables -A OUTPUT -o eth0 -p tcp --dport "$PEER_PORT" -j ACCEPT
-            iptables -A INPUT  -i eth0 -p tcp --sport "$PEER_PORT" -m state --state ESTABLISHED,RELATED -j ACCEPT
+            iptables -A INPUT  -i eth0 -p tcp --sport "$PEER_PORT" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
         fi
         iptables -A INPUT  -i eth0 -p tcp --dport "${FIPS_TCP_BIND##*:}" -j ACCEPT
         iptables -A OUTPUT -o eth0 -p tcp --sport "${FIPS_TCP_BIND##*:}" -j ACCEPT
         ;;
 esac
+
+# Outbound TCP 443 in every mode. It comes after the peer's DROP above, which
+# would do nothing for a peer on port 443 if this accept came first.
+iptables -A OUTPUT -o eth0 -p tcp --dport 443 -j ACCEPT
+iptables -A INPUT  -i eth0 -p tcp --sport 443 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
 iptables -A OUTPUT -o eth0 -j DROP
 iptables -A INPUT  -i eth0 -j DROP
