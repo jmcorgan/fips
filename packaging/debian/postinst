@@ -25,10 +25,12 @@ start_failed=""
 # Print a unit's status and the last lines it logged since the given time, in
 # seconds since the epoch. The log carries the reason, such as a setting the
 # daemon refused, and it is read on its own because the status of a unit that
-# systemd is waiting to restart shows no log lines.
+# systemd is waiting to restart shows no log lines. tail takes the last lines:
+# given both -n and --since, journalctl on Debian 12 and Ubuntu 22.04 prints
+# the first ones, which are the old daemon's as it stopped.
 show_unit() {
     systemctl status --no-pager --lines=0 "$1" >&2 || true
-    journalctl --no-pager -u "$1" -n 15 --since "@$2" >&2 || true
+    journalctl --no-pager -u "$1" --since "@$2" 2>&1 | tail -n 15 >&2 || true
 }
 
 # Queue a start (or restart) of a unit and wait, up to a bound, for it to become
