@@ -153,7 +153,9 @@ media:
 **MTU**: Determines how much data FMP can pack into a single datagram after
 accounting for link encryption overhead. Heterogeneous MTUs across the mesh
 are normal — the IPv6 minimum (1280 bytes) is the safe baseline for FIPS
-packet sizing.
+packet sizing. No transport runs with a transport-wide MTU below 256 bytes: a
+smaller configured value is raised, and an Ethernet interface too small for it
+is refused.
 
 **Reliability**: Whether the transport guarantees delivery. FIPS prefers
 unreliable transports because running TCP application traffic over a reliable
@@ -855,7 +857,9 @@ configured `hci0/AA:…` address.
 
 The channel is L2CAP CoC, not GATT, so there is no ATT_MTU to negotiate.
 The per-connection CoC MTU applies, defaulting to 2048, and it overrides
-the transport-wide default per link.
+the transport-wide default per link. A channel on which the peer takes
+fewer than 256 bytes at a time is closed before even the public key
+exchange is sent; one whose radio reports no MTU is kept.
 
 Packet boundaries are recovered from the byte stream rather than assumed
 from the socket. BlueZ's `SOCK_SEQPACKET` preserves SDU boundaries, but

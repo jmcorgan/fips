@@ -75,8 +75,8 @@ pub mod stream_read;
 
 use super::framing::{StreamError, read_fmp_packet};
 use super::{
-    ConnectionState, DiscoveredPeer, Lane, PacketTx, ReceivedPacket, Transport, TransportError,
-    TransportState, TransportType,
+    ConnectionState, DiscoveredPeer, Lane, MTU_FLOOR, PacketTx, ReceivedPacket, Transport,
+    TransportError, TransportState, TransportType,
 };
 use crate::config::BleConfig;
 use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
@@ -1742,6 +1742,12 @@ where
 /// Both sides send `[0x00][our_pubkey:32]` and receive the peer's.
 /// Returns the peer's XOnlyPublicKey on success.
 ///
+/// Refuses a channel whose peer takes fewer than [`MTU_FLOOR`] bytes at a
+/// time, with nothing written: such a link cannot carry the messages the mesh
+/// relies on, and not even this exchange may be sent on it (FRC-1301 Section
+/// 6.5.2). The caller drops the channel, which closes it. A send MTU of 0 is
+/// a radio that does not report one, and passes.
+///
 /// Reads through the connection's `BleStreamRead` rather than calling
 /// `recv` directly, for two reasons. It reassembles an exchange a
 /// stream-oriented backend fragmented, which a single `recv` with an
@@ -1753,6 +1759,13 @@ async fn pubkey_exchange<S: BleStream + 'static>(
     reader: &mut BleStreamRead<S>,
     local_pubkey: &[u8; 32],
 ) -> Result<XOnlyPublicKey, TransportError> {
+    let send_mtu = stream.send_mtu();
+    if (1..MTU_FLOOR).contains(&send_mtu) {
+        return Err(TransportError::SendFailed(format!(
+            "send MTU {send_mtu} is below the least link MTU, {MTU_FLOOR}"
+        )));
+    }
+
     let timeout = std::time::Duration::from_secs(PUBKEY_EXCHANGE_TIMEOUT_SECS);
 
     // Send our pubkey. The deadline matters as much as the one below it: a

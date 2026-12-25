@@ -45,7 +45,9 @@ that adds its backend and its arm in the cascade.
     `stop_async` stops them and every connection.
   - Pubkey exchange: each side sends `[0x00][x-only public key:32]` on a
     new channel and reads the other's, each under a 5 s timeout, so a
-    peer that neither drains nor answers cannot hold the task.
+    peer that neither drains nor answers cannot hold the task. A channel
+    whose send MTU is known and below `MTU_FLOOR` (256, in `../mod.rs`) is
+    refused before anything is written, and counts as a failed exchange.
   - Admission (`arbitrate`, `admit_inbound`, `settle_dialled`): what to do
     with a newly identified link given the other links claiming the same
     node, described under the rules below.

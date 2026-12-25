@@ -2393,6 +2393,24 @@ async fn make_node_with_wide_transport_and_narrow_handoff() -> (Node, crate::Est
     (node, handoff)
 }
 
+/// The `UdpConfig` handed over with a traversal comes from the embedding
+/// application, not from the node's configuration, whose bounds are applied
+/// when the node is built.
+#[tokio::test]
+async fn an_adopted_traversal_transport_given_an_mtu_below_256_runs_at_256() {
+    let (mut node, handoff) = make_node_with_wide_transport_and_narrow_handoff().await;
+    let handoff = handoff.with_transport_config(crate::config::UdpConfig {
+        mtu: Some(200),
+        ..Default::default()
+    });
+
+    node.adopt_established_traversal(handoff)
+        .await
+        .expect("adoption succeeds");
+
+    assert_eq!(node.transport_mtu(), 256);
+}
+
 #[tokio::test]
 async fn adopting_a_narrower_traversal_transport_tightens_the_tun_mss_ceiling() {
     // An adopted traversal transport is bound the moment it is inserted, so

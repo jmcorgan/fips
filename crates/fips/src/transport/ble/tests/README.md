@@ -58,7 +58,10 @@ can reach that file's private items.
   `mod.rs`): a pooled link's own MTU while another task holds the pool's
   lock, the configured MTU for an address with no link, and that a link
   closed, ended by its peer, removed by its own writer after a failed write,
-  or evicted no longer reports its MTU.
+  or evicted no longer reports its MTU. Also the channels refused for their
+  MTU: accepted, dialled or probed, one whose send MTU is below 256 closes
+  with nothing written and is not pooled; one at 256, or whose radio reports
+  0, is kept, whatever its receive MTU.
   Its mock links carry an MTU other than the configured one, so the link's
   value and the fallback differ. Declared from `mod.rs` as `mod mtu_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the

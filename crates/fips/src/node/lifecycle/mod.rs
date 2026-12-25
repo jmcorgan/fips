@@ -4056,7 +4056,7 @@ impl Node {
         //
         // Bind / external address fields are cleared since the socket is
         // already bound.
-        let inherited_config = traversal.transport_config.clone().unwrap_or_else(|| {
+        let mut udp_config = traversal.transport_config.clone().unwrap_or_else(|| {
             let mut cfg = self
                 .lookup_udp_config(traversal.transport_name.as_deref())
                 .or_else(|| self.lookup_udp_config(None))
@@ -4066,10 +4066,13 @@ impl Node {
             cfg.external_addr = None;
             cfg
         });
+        // A config the embedder passed has not been through
+        // `Config::apply_floors`.
+        crate::config::raise_mtu("transport_config.mtu", &mut udp_config.mtu);
         let mut transport = crate::transport::udp::UdpTransport::new(
             transport_id,
             traversal.transport_name.clone(),
-            inherited_config,
+            udp_config,
             packet_tx,
         );
         transport.set_classifier(crate::nostr::classify_datagram);

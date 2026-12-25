@@ -252,6 +252,7 @@ The floor and clamp warnings:
 | `node.lookup.forward_min_interval_secs` | below 2 | keeps the value, and warns that repeated lookups are sent on sooner |
 | `node.session.idle_timeout_secs` | from 1 to 89 | runs at 90 |
 | `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size` | below 2, or above 4096 | runs at 2, or at 4096 |
+| `transports.<type>.mtu`, or `transports.<type>.<name>.mtu` for a named instance | below 256 | runs at 256 |
 | `node.rate_limit.handshake_max_resends` | above 5 | keeps the value, but a handshake an mDNS advert directs at a node not configured to dial resends at most 5 times |
 | `node.rate_limit.handshake_timeout_secs` | above 30 | keeps the value, but a link rekey attempt ends within 30 s |
 | `node.cache.test_coord_ttl_secs` | set | ignores it, except in a build with the `test-overrides` feature |

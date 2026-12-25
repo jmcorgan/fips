@@ -612,3 +612,98 @@ fn applying_the_floors_twice_leaves_the_bounded_ladder_and_warns_nothing_the_sec
     assert_eq!(config.node.lookup.attempt_timeouts_secs, ladder);
     assert!(logs.warnings().is_empty(), "{:?}", logs.lines());
 }
+
+/// The transport types, each with the keys its instances must name.
+const TRANSPORTS: &[(&str, &str)] = &[
+    ("udp", ""),
+    ("ethernet", ", interface: eth0"),
+    ("tcp", ""),
+    ("tor", ""),
+    ("nym", ""),
+    ("ble", ""),
+];
+
+/// The warning logged when a transport MTU is raised.
+const MTU_MESSAGE: &str =
+    "configured value is below the 256-byte least MTU of a link; running at 256";
+
+/// Every configured transport MTU in `config`, by type and instance name.
+fn mtus(config: &Config) -> Vec<Option<u16>> {
+    let t = &config.transports;
+    let udp = t.udp.iter().map(|(_, c)| c.mtu);
+    let ethernet = t.ethernet.iter().map(|(_, c)| c.mtu);
+    let tcp = t.tcp.iter().map(|(_, c)| c.mtu);
+    let tor = t.tor.iter().map(|(_, c)| c.mtu);
+    let nym = t.nym.iter().map(|(_, c)| c.mtu);
+    let ble = t.ble.iter().map(|(_, c)| c.mtu);
+    udp.chain(ethernet)
+        .chain(tcp)
+        .chain(tor)
+        .chain(nym)
+        .chain(ble)
+        .collect()
+}
+
+/// The configuration `yaml` gives, after `apply_floors`, and its log.
+fn loaded(yaml: &str) -> (Config, crate::testutil::LogCapture) {
+    let mut config: Config =
+        serde_yaml::from_str(yaml).unwrap_or_else(|e| panic!("{yaml:?} must parse: {e}"));
+    capture_logs(|| {
+        config.apply_floors();
+        config
+    })
+}
+
+#[test]
+fn a_transport_mtu_below_256_runs_at_256_with_one_warning_naming_the_transports_key() {
+    for (kind, rest) in TRANSPORTS {
+        for mtu in [0, 200, 255] {
+            for (instance, key) in [
+                (
+                    format!("{{mtu: {mtu}{rest}}}"),
+                    format!("transports.{kind}.mtu"),
+                ),
+                (
+                    format!("{{main: {{mtu: {mtu}{rest}}}}}"),
+                    format!("transports.{kind}.main.mtu"),
+                ),
+            ] {
+                let (config, logs) = loaded(&format!("transports: {{{kind}: {instance}}}"));
+                assert_eq!(mtus(&config), [Some(256)], "{key} = {mtu}");
+                assert_eq!(logs.warnings().len(), 1, "{key}: {:?}", logs.lines());
+                let line = logs
+                    .line(MTU_MESSAGE)
+                    .unwrap_or_else(|| panic!("{key}: {:?}", logs.lines()));
+                let (quoted, mtu) = (format!("{key:?}"), mtu.to_string());
+                for (field, value) in [
+                    ("key", quoted.as_str()),
+                    ("configured", mtu.as_str()),
+                    ("used", "256"),
+                ] {
+                    assert_eq!(log_field(&line, field), Some(value), "{line}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_transport_mtu_of_256_or_more_and_one_not_configured_are_kept_without_a_warning() {
+    for (kind, rest) in TRANSPORTS {
+        for mtu in [Some(256), Some(1400), None] {
+            let set = mtu.map_or("role: normal".into(), |mtu| format!("mtu: {mtu}"));
+            let (config, logs) = loaded(&format!("transports: {{{kind}: {{{set}{rest}}}}}"));
+            assert_eq!(mtus(&config), [mtu], "{kind}");
+            assert!(logs.lines().is_empty(), "{kind}: {:?}", logs.lines());
+        }
+    }
+}
+
+#[test]
+fn each_named_transport_instance_below_256_is_raised_and_the_others_are_kept() {
+    let (config, logs) = loaded("transports: {udp: {a: {mtu: 100}, b: {mtu: 1400}, c: {mtu: 0}}}");
+    let mut mtus = mtus(&config);
+    mtus.sort();
+    assert_eq!(mtus, [Some(256), Some(256), Some(1400)]);
+    assert_eq!(logs.warnings().len(), 2, "{:?}", logs.lines());
+}

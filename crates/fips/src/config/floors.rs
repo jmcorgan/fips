@@ -9,6 +9,7 @@ use crate::node::REKEY_HANDSHAKE;
 use crate::peer::handshake::DISCOVERY_RESENDS;
 use crate::proto::bloom::ACCEPT_FPR_CAP;
 use crate::proto::mmp::{MAX_OWD_WINDOW_SIZE, MIN_OWD_WINDOW_SIZE};
+use crate::transport::MTU_FLOOR;
 use std::cmp::Ordering;
 use std::fmt::Display;
 
@@ -83,6 +84,7 @@ impl Config {
         self.bound_forward();
         self.floor_idle();
         self.floor_owd();
+        self.floor_mtus();
     }
 
     /// Raise `node.link_dead_timeout_secs` to 30 s.
@@ -358,11 +360,51 @@ impl Config {
             }
         }
     }
+
+    /// Raise the `mtu` of every configured transport instance to 256 bytes.
+    fn floor_mtus(&mut self) {
+        let transports = &mut self.transports;
+        floor_mtu("udp", transports.udp.iter_mut(), |c| &mut c.mtu);
+        floor_mtu("ethernet", transports.ethernet.iter_mut(), |c| &mut c.mtu);
+        floor_mtu("tcp", transports.tcp.iter_mut(), |c| &mut c.mtu);
+        floor_mtu("tor", transports.tor.iter_mut(), |c| &mut c.mtu);
+        floor_mtu("nym", transports.nym.iter_mut(), |c| &mut c.mtu);
+        floor_mtu("ble", transports.ble.iter_mut(), |c| &mut c.mtu);
+    }
+}
+
+/// Raise the `mtu` of each instance of the transport type `kind` to 256
+/// bytes.
+fn floor_mtu<'a, T: 'a>(
+    kind: &str,
+    instances: impl Iterator<Item = (Option<&'a str>, &'a mut T)>,
+    mtu: fn(&mut T) -> &mut Option<u16>,
+) {
+    for (name, config) in instances {
+        let key = match name {
+            Some(name) => format!("transports.{kind}.{name}.mtu"),
+            None => format!("transports.{kind}.mtu"),
+        };
+        raise_mtu(&key, mtu(config));
+    }
+}
+
+/// Raise a configured transport `mtu`, named `key` in the warning, to the
+/// least link MTU. One left unset keeps its transport's default.
+pub(crate) fn raise_mtu(key: &str, mtu: &mut Option<u16>) {
+    if let Some(mtu) = mtu {
+        raise(
+            key,
+            mtu,
+            MTU_FLOOR,
+            "configured value is below the 256-byte least MTU of a link; running at 256",
+        );
+    }
 }
 
 /// Raise `value`, configured as `key`, to `floor` when it is below it,
 /// logging `why` with the key, the configured value and the value used.
-fn raise<T: Copy + PartialOrd + Display>(key: &'static str, value: &mut T, floor: T, why: &str) {
+fn raise<T: Copy + PartialOrd + Display>(key: &str, value: &mut T, floor: T, why: &str) {
     if *value < floor {
         clamped(key, *value, floor, why);
         *value = floor;
@@ -371,7 +413,7 @@ fn raise<T: Copy + PartialOrd + Display>(key: &'static str, value: &mut T, floor
 
 /// Log that `key` was configured as `configured` and is used as `used`, for
 /// the reason `why`.
-fn clamped(key: &'static str, configured: impl Display, used: impl Display, why: &str) {
+fn clamped(key: &str, configured: impl Display, used: impl Display, why: &str) {
     tracing::warn!(
         target: "fips::config",
         key,

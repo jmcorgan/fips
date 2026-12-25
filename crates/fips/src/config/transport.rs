@@ -307,6 +307,19 @@ impl<T> TransportInstances<T> {
                 .into_iter(),
         }
     }
+
+    /// Iterate over all instances as (name, config) pairs, to change them.
+    /// Names are as `iter` gives them.
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (Option<&str>, &mut T)> {
+        match self {
+            TransportInstances::Single(config) => vec![(None, config)].into_iter(),
+            TransportInstances::Named(map) => map
+                .iter_mut()
+                .map(|(k, v)| (Some(k.as_str()), v))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        }
+    }
 }
 
 impl<T> Default for TransportInstances<T> {

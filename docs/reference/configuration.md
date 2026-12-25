@@ -118,7 +118,8 @@ handled this way are `node.link_dead_timeout_secs`,
 `node.session.idle_timeout_secs`,
 `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size`, and under
 `node.rendezvous.nostr` the keys `signal_ttl_secs`, `attempt_timeout_secs`,
-`max_concurrent_incoming_offers` and `max_concurrent_offers_per_npub`. Two
+`max_concurrent_incoming_offers` and `max_concurrent_offers_per_npub`, and
+the `mtu` of every transport instance. Two
 more keep the configured value and are capped only where the bound applies,
 with the same warning saying where: `node.rate_limit.handshake_timeout_secs`
 and `node.rate_limit.handshake_max_resends`. Each key's row gives its bound.
@@ -940,7 +941,7 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). `"[::]:2121"` carries IPv4 as well as IPv6 where the socket is dual-stack, the default on Linux and macOS; it dials an IPv4 peer only when no other UDP instance is bound to an IPv4 address, or when the peer's address names the instance. |
-| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused |
+| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value, and the daemon warns when clamped. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
 | `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value, and the daemon warns when clamped. |
 | `transports.udp.advertise_on_nostr` | bool | `false` | Include this UDP transport in Nostr endpoint adverts. Implicitly forced false when `outbound_only: true`. |
@@ -963,7 +964,7 @@ root; on macOS it requires read/write access to a `/dev/bpf*` device.
 |-----------|------|---------|-------------|
 | `interface` | string | *(required)* | Network interface name (e.g., `"eth0"`, `"enp3s0"`). Two Ethernet transports that name the same interface are refused at load, whatever their `ethertype` |
 | `ethertype` | u16 | `0x2121` | EtherType |
-| `mtu` | u16 | *(auto)* | Override MTU. Default: interface MTU minus 3 (for frame type + length prefix) |
+| `mtu` | u16 | *(auto)* | Override MTU. Default: interface MTU minus 3 (for frame type + length prefix), which is also the most used. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used. An interface whose own MTU is below 259 is refused; see below |
 | `recv_buf_size` | usize | `2097152` | Socket receive buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.rmem_max` with a warning, as for UDP |
 | `send_buf_size` | usize | `2097152` | Socket send buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.wmem_max` with a warning, as for UDP |
 | `listen` | bool | `true` | Listen for neighbor beacons from other nodes. Renamed from `discovery` in v0.5.0; the old key is still accepted as an alias, so a deployed config loads unchanged |
@@ -1000,6 +1001,13 @@ carrier flap without rebinding. A bridge with nothing plugged into it, such as
 permanently `Degraded`, and starts carrying traffic the moment a port comes up.
 Whether an interface has carrier is reported separately, as `interface.carrier`
 in `show_transports`.
+
+An interface whose MTU is below 259 is refused, since after the 3-byte frame
+header it leaves less than the 256 bytes every FIPS link must carry. Found at
+start, it fails that transport, with a warning naming the interface, its MTU
+and the 259 needed, and the transport is not retried until the daemon is
+restarted. On an interface that appears or returns later, the refusal is logged
+once at `error` and retried, so raising the interface's MTU is enough.
 
 `optional` selects how that absence is reported:
 
@@ -1104,7 +1112,7 @@ overhead.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.tcp.bind_addr` | string | *(none)* | Listen address (e.g., `"0.0.0.0:8443"`). If omitted, outbound-only mode. |
-| `transports.tcp.mtu` | u16 | `1400` | Default MTU. TCP reports the configured `mtu` to FMP and checks sends against it; it does not report a per-connection MTU. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
+| `transports.tcp.mtu` | u16 | `1400` | Default MTU. TCP reports the configured `mtu` to FMP and checks sends against it; it does not report a per-connection MTU. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.tcp.connect_timeout_ms` | u64 | `5000` | Outbound connect timeout in milliseconds |
 | `transports.tcp.nodelay` | bool | `true` | `TCP_NODELAY` (disable Nagle for low latency) |
 | `transports.tcp.keepalive_secs` | u64 | `30` | TCP keepalive interval in seconds (0 = disabled) |
@@ -1142,7 +1150,7 @@ Requires an external Tor daemon providing a SOCKS5 proxy. Three modes:
 | `transports.tor.mode` | string | `"socks5"` | Tor access mode: `socks5` (outbound only), `control_port` (outbound + monitoring), or `directory` (outbound + inbound onion service) |
 | `transports.tor.socks5_addr` | string | `"127.0.0.1:9050"` | SOCKS5 proxy address (host:port) |
 | `transports.tor.connect_timeout_ms` | u64 | `120000` | Connect timeout in milliseconds. Tor circuits take 10–60s. |
-| `transports.tor.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
+| `transports.tor.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.tor.control_addr` | string | `"/run/tor/control"` | Tor control port address: Unix socket path or host:port. Used in `control_port` mode; optional in `directory` mode for monitoring. |
 | `transports.tor.control_auth` | string | `"cookie"` | Control port authentication: `"cookie"`, `"cookie:/path/to/cookie"`, or `"password:<secret>"`. Cookie authentication uses Tor's SAFECOOKIE exchange. A password may not contain a line break; such a config is refused at load. |
 | `transports.tor.cookie_path` | string | `"/var/run/tor/control.authcookie"` | Path to Tor control cookie file. Used when `control_auth` is `"cookie"`. |
@@ -1279,7 +1287,7 @@ outbound links but is not reachable for unsolicited inbound handshakes.
 |-----------|------|---------|-------------|
 | `transports.nym.socks5_addr` | string | `"127.0.0.1:1080"` | `nym-socks5-client` SOCKS5 proxy address (host:port) |
 | `transports.nym.connect_timeout_ms` | u64 | `300000` | Outbound connect timeout in milliseconds. Mixnet SOCKS5 connections traverse 3 mix nodes with timing obfuscation and can take several minutes, so this is generous (300s). |
-| `transports.nym.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
+| `transports.nym.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.nym.startup_timeout_secs` | u64 | `120` | Seconds to wait for `nym-socks5-client` to become ready at startup before giving up |
 | `transports.nym.role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. A Nym path is always of kind Internet, and `kind` is refused here. A link made over Nym never gains a path over a clear transport or over Tor, nor a link made over one of those a path over Nym, whatever the role. See [Multipath](#multipath-nodepath). |
 
@@ -1312,7 +1320,7 @@ adapter but `ble0` is a config error on macOS.
 |-----------|------|---------|-------------|
 | `transports.ble.adapter` | string | `"hci0"` | HCI adapter name |
 | `transports.ble.psm` | u16 | `0x0085` (133) | L2CAP Protocol/Service Multiplexer |
-| `transports.ble.mtu` | u16 | `2048` | Default MTU. Actual MTU is negotiated per-link during L2CAP connection setup. |
+| `transports.ble.mtu` | u16 | `2048` | Default MTU. Actual MTU is negotiated per-link during L2CAP connection setup. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.ble.max_connections` | usize | `7` | Maximum concurrent BLE connections |
 | `transports.ble.connect_timeout_ms` | u64 | `10000` | Outbound connect timeout in milliseconds; also how long a new link is protected from eviction (never less than 10 s) |
 | `transports.ble.advertise` | bool | `true` | Broadcast BLE beacon advertisements for peer discovery |
@@ -1345,6 +1353,12 @@ complete within one `connect_timeout_ms` of each other, both keep the
 link the node with the smaller NodeAddr dialled; a newcomer at the
 address of an older unverified link is declined; any other newcomer is
 admitted beside the unverified link.
+
+**Link MTU.** A connection on which the peer takes fewer than 256 bytes at
+a time, the least any FIPS link must carry, is closed before anything is
+sent on it, whichever side opened it. One whose radio reports no MTU is
+kept. A Linux peer running v0.6.0 or earlier with `mtu` set below 256 no
+longer links for this reason.
 
 **Connection pool.** The `max_connections` parameter limits the number of
 concurrent BLE connections. A link counts as a node's once that node's FIPS

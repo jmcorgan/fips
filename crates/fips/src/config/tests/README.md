@@ -105,7 +105,10 @@ that file and can reach its private items.
   (`node.lookup.attempt_timeouts_secs`), a list: an empty ladder runs as the
   default ladder, and a ladder over 255 entries runs its first 255, each with
   one warning; the default ladder and a 255-entry ladder are left alone, and a
-  second call changes neither. Also the test-only
+  second call changes neither. So do the transports' `mtu` keys: on each of
+  the six types, unnamed and named, a value below 256 runs at 256 with one
+  warning naming that instance's key, and 256 and above, and one left unset,
+  are kept. Also the test-only
   `node.cache.test_coord_ttl_secs`: it is written back only when set, survives
   layering through `load_from_paths` and loads through `load_file`, is used by
   `CacheConfig::coord_ttl` only in a `test-overrides` build, and is kept with

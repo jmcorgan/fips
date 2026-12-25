@@ -88,6 +88,11 @@ pub(crate) use stats_common::PoolCounters;
 // Packet Channel Types
 // ============================================================================
 
+/// Least MTU in bytes a transport may run with, configured or taken from its
+/// interface (FRC-1301 Section 4.3.1). A Bluetooth channel whose peer takes
+/// less is refused by the same bound.
+pub(crate) const MTU_FLOOR: u16 = 256;
+
 /// A packet received from a transport.
 #[derive(Clone, Debug)]
 pub struct ReceivedPacket {

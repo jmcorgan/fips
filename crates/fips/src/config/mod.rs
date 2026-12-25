@@ -47,6 +47,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
+pub(crate) use floors::raise_mtu;
 #[cfg(target_os = "linux")]
 pub use gateway::{GatewayConfig, GatewayDnsConfig, PortForward, Proto};
 pub use loadlog::LoadLog;
