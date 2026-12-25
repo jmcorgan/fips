@@ -565,6 +565,8 @@ with v0.6.x or earlier peers.
   Linux loopback at 65536, now uses 65535 as the interface MTU. Before, the
   value wrapped, to 0 for loopback, and the transport refused every frame it
   was given to send.
+  ([#230](https://github.com/jmcorgan/fips/pull/230),
+  [@Levi0804](https://github.com/Levi0804))
 
 - An Ethernet interface whose MTU is below 260 is now refused, with a log
   line naming the MTU it needs. Before, the transport came up, but links
