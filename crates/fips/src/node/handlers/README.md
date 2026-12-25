@@ -66,7 +66,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
 - `session.rs`: the end-to-end (FSP) layer: dispatch of locally delivered
   session payloads by phase (SessionSetup, SessionAck, SessionMsg3, data,
   and the CoordsRequired, PathBroken and MtuExceeded signals), session
-  admission against the table cap and its half-open share, initiation,
+  admission (the table cap for every session, the half-open share for
+  received setups only), initiation,
   sending data, the shim port (256) used by the IPv6 adapter, session
   messages and CoordsWarmup, datagram routing, the routing hold and the
   held TUN packets queued while a destination is looked up or while a

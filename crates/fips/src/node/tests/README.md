@@ -160,12 +160,12 @@ it holds the node to. In outline:
   steps of the wall clock, and the Unix-millisecond times the control
   socket shows for them).
 - **End-to-end sessions:** `session.rs` (the largest file),
-  `session_peer_coords.rs`, `session_admission.rs` (native API and probe
-  sessions held to the session table cap), `nested_signal.rs` (no routing
-  signal answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host
-  packets held behind a lost route or a session in setup, and their
-  release) and `native_mtu.rs` (the native API's payload bound against a
-  session's path MTU).
+  `session_peer_coords.rs`, `session_admission.rs` (the node's own sessions
+  held to the session table cap and not to the half-open share that bounds
+  received setups), `nested_signal.rs` (no routing signal answers a routing
+  signal), `fsp_envelope.rs`, `held_tun.rs` (host packets held behind a lost
+  route or a session in setup, and their release) and `native_mtu.rs` (the
+  native API's payload bound against a session's path MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.

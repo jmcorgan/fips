@@ -519,12 +519,13 @@ held) and `pending_native_datagrams` (datagrams held across all of them).
 
 **An outbound datagram to a new destination that session admission refuses.**
 A datagram that would start a session goes through the same admission as any
-other new session. Admission refuses it when the table is at
-`node.limits.max_sessions`, or when half-open sessions already fill their share
-of the table, half of `max_sessions`. The datagram is then dropped, counted in
-`drop_not_admitted`, and neither held nor looked up. Later sends to the same
-destination are dropped the same way while admission keeps refusing. The
-session counters `table_full` and `half_open_full` say which limit refused.
+other session this node opens. Admission refuses it when the table is at
+`node.limits.max_sessions`. The datagram is then dropped, counted in
+`drop_not_admitted` and in the session counter `table_full`, and neither held
+nor looked up. Later sends to the same destination are dropped the same way
+while the table stays full. Session setups received from other nodes, which may
+take at most half of the table, do not hold back a datagram while the table has
+room.
 
 **An outbound datagram after the MTU has fallen, or over a narrower path.**
 `max_payload()` is a snapshot of the node's own limit taken at setup. The

@@ -1039,7 +1039,7 @@ impl Node {
         // in `queue_pending_packet`. Refuse rather than evict: msg1 is
         // unauthenticated here, so evicting would hand a stranger a teardown
         // primitive it does not have.
-        if !self.admit_new_session(src_addr) {
+        if !self.admit_inbound_session(src_addr) {
             return;
         }
 
@@ -2393,11 +2393,14 @@ impl Node {
 
     /// Whether a session for `addr` may be created, given the table cap.
     ///
+    /// This is the whole check for a session this node opens itself: the
+    /// half-open share bounds what strangers' setups may take, so using it up
+    /// must not stop this node from reaching a new destination. A session a
+    /// received setup would open goes through `admit_inbound_session`.
     /// Returns true when an entry already exists, since admitting it cannot
-    /// grow the table; a candidate joining that entry is checked against the
-    /// half-open share by the setup handler, through
-    /// `admit_half_open_candidate`. Counts its own refusals, so the two
-    /// reasons are distinguishable without turning on debug logging.
+    /// grow the table. Counts its own refusals, apart from those for the
+    /// half-open share, so the two reasons are distinguishable without
+    /// turning on debug logging.
     pub(in crate::node) fn admit_new_session(&mut self, addr: &NodeAddr) -> bool {
         let max_sessions = self.config().node.limits.max_sessions;
         if max_sessions == 0 || self.sessions.contains_key(addr) {
@@ -2415,17 +2418,24 @@ impl Node {
                 .record_reject(RejectReason::Session(SessionReject::TableFull));
             return false;
         }
+        true
+    }
 
-        // A new entry opens with one candidate, which counts toward the
-        // half-open share.
-        self.admit_half_open_candidate(addr)
+    /// Whether a received setup naming `addr` may open a session: the table
+    /// cap and the half-open share, since the entry opens with one candidate.
+    ///
+    /// Returns true when an entry already exists; a candidate joining it is
+    /// checked against the share by the setup handler.
+    fn admit_inbound_session(&mut self, addr: &NodeAddr) -> bool {
+        self.sessions.contains_key(addr)
+            || (self.admit_new_session(addr) && self.admit_half_open_candidate(addr))
     }
 
     /// Whether one more candidate fits the half-open share of the session
     /// table. Candidates of sessions still being set up count individually,
     /// whether they open an entry or join one, so the share bounds their
     /// memory.
-    pub(in crate::node) fn admit_half_open_candidate(&mut self, addr: &NodeAddr) -> bool {
+    fn admit_half_open_candidate(&mut self, addr: &NodeAddr) -> bool {
         let max_sessions = self.config().node.limits.max_sessions;
         if max_sessions == 0 {
             return true;
