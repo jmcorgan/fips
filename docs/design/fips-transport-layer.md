@@ -54,7 +54,7 @@ determine how much payload can fit in a single packet after link-layer
 encryption overhead.
 
 MTU is fundamentally a per-link property. A transport with a fixed MTU
-(Ethernet effective 1497, UDP default 1357) returns the same value for every
+(Ethernet effective 1496, UDP default 1357) returns the same value for every
 link — this is the degenerate case. Transports that negotiate MTU
 per-connection (e.g., the BLE L2CAP CoC MTU) report the negotiated value
 for each link individually.
@@ -153,7 +153,9 @@ media:
 **MTU**: Determines how much data FMP can pack into a single datagram after
 accounting for link encryption overhead. Heterogeneous MTUs across the mesh
 are normal — the IPv6 minimum (1280 bytes) is the safe baseline for FIPS
-packet sizing.
+packet sizing. No transport runs with a transport-wide MTU below 256 bytes: a
+smaller configured value is raised, and an Ethernet interface too small for it
+is refused.
 
 **Reliability**: Whether the transport guarantees delivery. FIPS prefers
 unreliable transports because running TCP application traffic over a reliable
@@ -277,8 +279,8 @@ in
 ## Ethernet: The Local Network Transport
 
 For nodes on the same LAN segment, raw Ethernet provides a direct transport
-without IP/UDP overhead — 25 bytes more FIPS payload per frame compared to
-UDP (1497 vs 1472 MTU).
+without IP/UDP overhead — 24 bytes more FIPS payload per frame compared to
+UDP (1496 vs 1472 MTU).
 
 - **No IP dependency**: Operates below the IP layer. Nodes on the same
   Ethernet segment can communicate without IP addresses or routing
@@ -286,7 +288,7 @@ UDP (1497 vs 1472 MTU).
 - **Broadcast neighbor detection**: Nodes discover each other via periodic beacon
   broadcasts on the shared medium, with no static peer configuration required
 - **Higher MTU**: Standard Ethernet frames carry 1500 bytes of payload,
-  yielding an effective FIPS MTU of 1497 after the 3-byte frame header
+  yielding an effective FIPS MTU of 1496 after the 4-byte frame header
 - **Matches FIPS model**: Like UDP, Ethernet is connectionless and
   unreliable — datagrams flow immediately to any MAC address on the segment
 
@@ -348,7 +350,7 @@ broadcast traffic.
 Startup logging:
 
 ```text
-Ethernet transport started name=eth0 interface=eth0 mac=aa:bb:cc:dd:ee:ff mtu=1497 if_mtu=1500
+Ethernet transport started name=eth0 interface=eth0 mac=aa:bb:cc:dd:ee:ff mtu=1496 if_mtu=1500
 ```
 
 ## TCP/IP: Transport for UDP-Filtered Networks
@@ -853,7 +855,9 @@ configured `hci0/AA:…` address.
 
 The channel is L2CAP CoC, not GATT, so there is no ATT_MTU to negotiate.
 The per-connection CoC MTU applies, defaulting to 2048, and it overrides
-the transport-wide default per link.
+the transport-wide default per link. A channel on which the peer takes
+fewer than 256 bytes at a time is closed before anything is sent on it;
+one whose radio reports no MTU is kept.
 
 Packet boundaries are recovered from the byte stream rather than assumed
 from the socket. BlueZ's `SOCK_SEQPACKET` preserves SDU boundaries, but
@@ -920,15 +924,19 @@ A scan/probe loop dials discovered addresses, pacing them with a
 probe-cooldown book. The PSM each peer advertises is kept on the
 transport, and every dial reads it: the loop's probes, a dial to a
 configured peer, and every redial. A peer that advertises none is
-dialled at the configured PSM, `DEFAULT_PSM` unless set. A learned PSM
-is forgotten only when a dial to that same PSM is refused; a timeout
-keeps it.
+dialled at the configured PSM, `DEFAULT_PSM` unless set. A number outside
+the LE dynamic range, `0x0080` to `0x00FF`, counts as none, whether it came
+from an advertisement or over GATT. A learned PSM is forgotten only when a
+dial to that same PSM is refused; a timeout keeps it.
 
 On BlueZ a dial uses the address type BlueZ recorded for the device:
 random if it saw the device at a random address, and public otherwise,
 including for a configured address BlueZ has never seen. A phone that
 advertises from a resolvable private address is therefore dialled as
-the random address it is.
+the random address it is. On a host with several adapters the dialling
+socket is bound to the address of the transport's own adapter; left
+unbound, the kernel would send the dial out through the first adapter it
+lists.
 
 The pool is keyed by link address. Before the XX handshake a channel
 carries no peer identity, so two nodes that dial each other at once each
@@ -1247,8 +1255,11 @@ A link holding more than one path does act on carrier (see
 interface-bound transport loses carrier, the peer is told of each of the
 link's paths on that transport, and those that are Live become Suspect.
 When carrier returns, the link's Dead paths on that transport can go back
-to Probing. A link of one path is left to the FMP heartbeat, and with
-multipath off no link holds more than one path.
+to Probing. A link of one path is left to the FMP heartbeat for a loss. A
+return, however many paths the link has, also releases the addresses held
+back on that transport if the peer has shown it implements multipath, so
+each is probed again. With multipath off no link holds more than one path
+or an address held back.
 
 The probe is `getifaddrs` plus `ifa_flags` rather than an `SIOCGIFFLAGS`
 ioctl: it needs no socket, so the watcher can probe before any file
@@ -1517,12 +1528,11 @@ Where it differs:
   with a numeric `ip:port`. A bare `udp` takes the first-created instance
   that holds a socket whose address family fits, bound or not. A dual-stack
   `[::]` socket fits an IPv4 address too, and sends to its IPv4-mapped form,
-  but an instance on an IPv4 socket is preferred for it. A peer first
-  found by mDNS is dialled the same way, whatever interface its advert
-  arrived on. Only for a peer already linked, and only with multipath on,
-  does an advert add a path candidate on the instance bound to the interface
-  it arrived on, or, when none is bound there, on the instance a dial of the
-  address takes.
+  but an instance on an IPv4 socket is preferred for it. A peer found
+  by mDNS is dialled from the instance bound to the interface its advert
+  arrived on, or, when none is bound there, from the instance a bare `udp`
+  takes. For a peer already linked, with multipath on, the advert adds a path
+  candidate on that same instance.
 
 The [binding how-to](../how-to/bind-transports-to-interfaces.md) has the
 configuration for both transports and how to check the result.

@@ -5643,3 +5643,248 @@ fn a_genuine_msg1_behind_legs_armed_from_captures_is_answered_at_its_second_rese
         );
     }
 }
+
+/// The larger node's msg1 `n` at `epoch`, its header rewritten and sent
+/// from another address than the one it was first sent from: a copy that is
+/// no byte-for-byte resend.
+fn copy_of(n: u32, epoch: Epoch) -> Read {
+    let mut copy = read(large(), n, 0, epoch);
+    copy.bytes = alloc::vec![9, 9, 9, 9];
+    copy.from = other(8);
+    copy
+}
+
+/// Whether `out` refuses a msg1, taken as `source`, silently as a copy of
+/// a pending leg's: no answer asked for and none resent.
+fn refused_as_copy(out: &[Output], source: Source) -> bool {
+    asked(out).is_none()
+        && !out.iter().any(|o| matches!(o, Output::Answer { .. }))
+        && out.iter().any(|o| {
+            matches!(
+                o,
+                Output::Reject {
+                    source: Some(s),
+                    why: Denial::Gate(Refusal::Redialed),
+                    ..
+                } if *s == source
+            )
+        })
+}
+
+/// Whether the byte-for-byte resend of msg1 `n` at `epoch` from `from`, the
+/// address of the leg on `leg`, still draws the leg's stored msg2 at `at`.
+fn resend_answered(
+    table: &mut Table<TestInstant>,
+    leg: LinkNo,
+    n: u32,
+    epoch: Epoch,
+    from: Pair,
+    at: u64,
+) -> bool {
+    let mut resend = read(large(), n, 0, epoch);
+    resend.from = from;
+    let out = go(
+        table,
+        Input::Msg1 {
+            read: resend,
+            reachable: true,
+        },
+        at,
+    );
+    out == [Output::Answer {
+        link: leg,
+        msg2: answer(n),
+        stored: true,
+    }]
+}
+
+/// A copy of the msg1 that set up a held restart, its header rewritten and
+/// sent from another address, is refused silently for as long as the
+/// restart is held (FRC-1201 Section 5.7), past the redial memory's 15 s
+/// as within it, and the held restart stays; its resend from its own
+/// address is still answered with its stored msg2.
+#[test]
+fn a_copy_of_a_held_restarts_msg1_from_another_address_is_refused_for_as_long_as_the_restart_is_held()
+ {
+    for gap in [2_000u64, 16_000, 29_000] {
+        let mut table = held_heard();
+        let leg = restart_leg(&mut table, 30, other(7), 56_000);
+        let copy = Input::Msg1 {
+            read: copy_of(30, E2),
+            reachable: true,
+        };
+        let out = greet(&mut table, copy, 30, 56_000 + gap);
+        assert!(
+            refused_as_copy(&out, Source::Restart) && table.redialing(&large()) == Some(leg),
+            "defect: a copy of a held restart's msg1 {gap} ms on was answered: {out:?}"
+        );
+        assert!(
+            resend_answered(&mut table, leg, 30, E2, other(7), 56_000 + gap),
+            "defect: the held restart's resend {gap} ms on was not answered"
+        );
+    }
+}
+
+/// Lose the peer `table` holds beside the leg on `leg`, which msg1 `n` at
+/// `epoch` from `own` set up at `at`, and check a copy of that msg1 from
+/// another address: refused silently for as long as the leg is held
+/// (FRC-1201 Section 5.7), the leg left, and its resend from its own
+/// address still answered with its stored msg2.
+fn copies_after_loss(
+    build: impl Fn(&mut Table<TestInstant>) -> LinkNo,
+    n: u32,
+    epoch: Epoch,
+    own: Pair,
+    at: u64,
+) {
+    for gap in [100u64, 16_000, 29_000] {
+        let mut table = held_heard();
+        let leg = build(&mut table);
+        go(&mut table, Input::Dead { peer: large() }, at + 50);
+        assert!(
+            table.held(&large()).is_none() && table.redialing(&large()) == Some(leg),
+            "precondition: the peering is lost and the leg still held"
+        );
+        let copy = Input::Msg1 {
+            read: copy_of(n, epoch),
+            reachable: true,
+        };
+        let out = greet(&mut table, copy, n, at + gap);
+        assert!(
+            refused_as_copy(&out, Source::NotHeld) && table.redialing(&large()) == Some(leg),
+            "defect: a copy of the held leg's msg1 {gap} ms on, the peering lost, was answered: {out:?}"
+        );
+        assert!(
+            resend_answered(&mut table, leg, n, epoch, own.clone(), at + gap),
+            "defect: the leg's resend {gap} ms on, the peering lost, was not answered"
+        );
+    }
+}
+
+#[test]
+fn a_copy_of_a_held_redials_msg1_from_another_address_is_refused_after_the_held_peer_is_lost() {
+    let build = |table: &mut Table<TestInstant>| redialed(table, 2, 8, 40_100);
+    copies_after_loss(build, 2, E1, pair(8), 40_100);
+}
+
+#[test]
+fn a_copy_of_a_held_restarts_msg1_from_another_address_is_refused_after_the_held_peer_is_lost() {
+    let build = |table: &mut Table<TestInstant>| restart_leg(table, 30, other(7), 56_000);
+    copies_after_loss(build, 30, E2, other(7), 56_000);
+}
+
+/// A table whose restart leg, msg1 30 answered at 56 s, is still pending
+/// beside a new peering of the restarted run: the old peering was lost, and
+/// another msg1 of the new epoch installed the peer, unheard, at 57 s. The
+/// leg's link.
+fn restart_beside_new_peering() -> (Table<TestInstant>, LinkNo) {
+    let mut table = held_heard();
+    let leg = restart_leg(&mut table, 30, other(7), 56_000);
+    go(&mut table, Input::Dead { peer: large() }, 56_050);
+    let fresh = Input::Msg1 {
+        read: read(large(), 31, 5, E2),
+        reachable: true,
+    };
+    let link = answered(&greet(&mut table, fresh, 31, 57_000));
+    go(&mut table, Input::Sent { link }, 57_000);
+    assert!(
+        table
+            .held(&large())
+            .is_some_and(|h| h.link == link && h.epoch == E2)
+            && table.redialing(&large()) == Some(leg),
+        "precondition: the new run is held beside the pending restart leg"
+    );
+    (table, leg)
+}
+
+/// A pending restart's msg1 is of the held run once another msg1 of that
+/// run has replaced the lost peering, so a copy of it from another address
+/// comes back from the link machine as a redial: refused silently, past the
+/// redial memory's 15 s too, for as long as the leg is held (FRC-1201
+/// Section 5.7).
+#[test]
+fn a_copy_of_a_held_restarts_msg1_is_refused_as_a_redial_of_the_peering_that_replaced_the_lost_one()
+{
+    for at in [72_000u64, 85_000] {
+        let (mut table, leg) = restart_beside_new_peering();
+        let heard = Input::Heard {
+            peer: large(),
+            from: pair(5),
+            kind: heartbeat(),
+        };
+        go(&mut table, heard, 57_100);
+        let out = greet(&mut table, Input::Redial(copy_of(30, E2)), 30, at);
+        assert!(
+            refused_as_copy(&out, Source::Redial) && table.redialing(&large()) == Some(leg),
+            "defect: a copy of the pending restart's msg1 at {at} ms was answered as a redial: {out:?}"
+        );
+        assert!(
+            resend_answered(&mut table, leg, 30, E2, other(7), at),
+            "defect: the pending restart's resend at {at} ms was not answered"
+        );
+    }
+}
+
+/// The same copy while the new peering is unheard comes back as a
+/// replacement of it: refused silently, and the peering left as it is.
+#[test]
+fn a_copy_of_a_held_restarts_msg1_does_not_replace_the_unheard_peering_that_replaced_the_lost_one()
+{
+    for at in [59_000u64, 72_000, 85_000] {
+        let (mut table, leg) = restart_beside_new_peering();
+        let before = table.held(&large()).map(|h| h.link);
+        let out = greet(&mut table, Input::Replace(copy_of(30, E2)), 30, at);
+        assert!(
+            refused_as_copy(&out, Source::Replacement)
+                && table.redialing(&large()) == Some(leg)
+                && table.held(&large()).map(|h| h.link) == before,
+            "defect: a copy of the pending restart's msg1 at {at} ms replaced the unheard peering: {out:?}"
+        );
+        assert!(
+            resend_answered(&mut table, leg, 30, E2, other(7), at),
+            "defect: the pending restart's resend at {at} ms was not answered"
+        );
+    }
+}
+
+/// The same copy once the new peering has been heard and has then been quiet
+/// for 15 s: refused silently, and it leaves no mark of a replacement, so
+/// the peer's genuine redial or restart a second later is asked for its
+/// answer.
+#[test]
+fn a_copy_of_a_held_restarts_msg1_refused_as_a_replacement_of_a_heard_peering_does_not_stamp_the_dampener()
+ {
+    const E3: Epoch = [3; 8];
+    let redial = Input::Redial(read(large(), 32, 6, E2));
+    let restart = Input::Msg1 {
+        read: read(large(), 32, 6, E3),
+        reachable: true,
+    };
+    for (what, genuine) in [("redial", redial), ("restart", restart)] {
+        let (mut table, leg) = restart_beside_new_peering();
+        let heard = Input::Heard {
+            peer: large(),
+            from: pair(5),
+            kind: heartbeat(),
+        };
+        go(&mut table, heard, 57_100);
+        let before = table.held(&large()).map(|h| h.link);
+        let out = greet(&mut table, Input::Replace(copy_of(30, E2)), 30, 73_000);
+        assert!(
+            refused_as_copy(&out, Source::Replacement)
+                && table.redialing(&large()) == Some(leg)
+                && table.held(&large()).map(|h| h.link) == before,
+            "defect: a copy of the pending restart's msg1 replaced the heard peering: {out:?}"
+        );
+        assert_eq!(
+            table.gates().stamp(&large()),
+            None,
+            "defect: the refused copy stamped the dampener"
+        );
+        let out = go(&mut table, genuine, 74_000);
+        assert!(
+            asked(&out).is_some(),
+            "defect: the genuine {what} after the refused copy was not asked for its answer: {out:?}"
+        );
+    }
+}

@@ -861,7 +861,7 @@ async fn crossed_handshakes_on_one_of_two_links_keep_the_pair_peered() {
 
 /// Two nodes peered over one link node 0 dialled, with the link verified at
 /// node 1 by node 0's frames.
-async fn peered_pair() -> Vec<TestNode> {
+pub(super) async fn peered_pair() -> Vec<TestNode> {
     peered_pair_with(test_ble_config()).await
 }
 

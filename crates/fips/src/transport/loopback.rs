@@ -70,6 +70,9 @@ pub struct LoopbackTransport {
     /// transport's `IFF_RUNNING`. `None`, the default: not bound to an
     /// interface, so no presence is reported.
     carrier: Mutex<Option<bool>>,
+    /// Whether the transport reports a socket, as a test set; an
+    /// interface-bound one has none until its binder has bound it again.
+    bound: AtomicBool,
     /// While set, every send fails with [`TransportError::NotConnected`], as
     /// a connection-oriented transport's does once its connection is gone.
     unconnected: AtomicBool,
@@ -120,6 +123,7 @@ impl LoopbackTransport {
             accepts: AtomicBool::new(true),
             closed: Mutex::new(Vec::new()),
             carrier: Mutex::new(None),
+            bound: AtomicBool::new(true),
             unconnected: AtomicBool::new(false),
             unreachable: AtomicBool::new(false),
             discovered: Mutex::new(Vec::new()),
@@ -178,6 +182,17 @@ impl LoopbackTransport {
     /// The carrier a test set, if any.
     pub fn carrier(&self) -> Option<bool> {
         *self.carrier.lock().unwrap()
+    }
+
+    /// Report a socket (`true`, the default) or none, as an interface-bound
+    /// transport does while its interface is missing or not bound yet.
+    pub fn set_bound(&self, bound: bool) {
+        self.bound.store(bound, Ordering::Relaxed);
+    }
+
+    /// Whether the transport reports a socket.
+    pub fn bound(&self) -> bool {
+        self.bound.load(Ordering::Relaxed)
     }
 
     /// Make every send fail as one with no connection to its address does

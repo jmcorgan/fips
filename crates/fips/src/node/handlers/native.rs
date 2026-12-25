@@ -166,10 +166,10 @@ impl Node {
         // alone, so either parity matches.
         let pubkey = peer.public_key(secp256k1::Parity::Even);
 
-        // A new entry would grow the session table, so it goes through
-        // admission as the TUN path's does: the table cap and the half-open
-        // share. A refused datagram is dropped rather than held: holding it,
-        // or starting a lookup for it, is work on a node already at a limit.
+        // A new entry would grow the session table, so it is held to the table
+        // cap as the TUN path's is. A refused datagram is dropped rather than
+        // held: holding it, or starting a lookup for it, is work on a node
+        // already at its limit.
         if !self.admit_new_session(&key.peer) {
             self.metrics.native.drop_not_admitted.inc();
             return;

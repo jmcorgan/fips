@@ -528,7 +528,8 @@ impl BleRadioBridge {
     /// Report one observed advertisement.
     ///
     /// `psm` is what the advertisement carried; pass `0` when it carried none,
-    /// which is what a legacy advertiser produces. `rssi` is passed through
+    /// which is what a legacy advertiser produces. The transport ignores a
+    /// number outside the LE dynamic range. `rssi` is passed through
     /// unchanged when the platform reports one.
     pub fn deliver_scan(&self, addr: BleAddr, psm: u16, rssi: Option<i16>) {
         let advert = ScanAdvert {

@@ -103,6 +103,16 @@ keep the zero-byte read for end of file alone. On macOS and FreeBSD the pair is
 `SOCK_DGRAM`: the empty datagram reads as zero bytes, and the close is reported
 by the read after it.
 
+**`ECONNRESET` from a receive means one thing on Linux and another on macOS and
+FreeBSD.** On Linux the daemon closed its half with something you sent unread:
+the kernel reports the error once, ahead of the datagrams the daemon had already
+delivered. Receive again and apply the rule above to what comes back. That
+second receive cannot block, because the socket is already shut down. A client
+that stops at the error discards those datagrams. A send can meet the error
+first, and it leaves the datagrams queued in the same way. On macOS and FreeBSD
+`ECONNRESET` is the close itself: do not read again, because the next receive may
+report an idle socket.
+
 Both directions of the mistake are real. Reading an empty datagram as a close
 lets a peer tear down a live flow by sending nothing, and presents as a
 spurious disconnect. Reading a close as an empty datagram leaves the caller
@@ -178,15 +188,17 @@ covers a daemon older than the field. The errno table is in
 
 ## Step 8: Size the receive buffer, and add no framing
 
-Size every receive buffer at the flow's `max_payload`, read from the reply and
-never computed.
+Give every receive buffer 65535 bytes, which holds any datagram. Do not size it
+at the flow's `max_payload`: that is what this node may send, and a peer whose
+own limit is larger can send more. Read `max_payload` from the reply, never
+compute it, and use it as the limit on what you send.
 
 `SOCK_SEQPACKET` truncates a longer datagram, discards the remainder and
 reports success. It is detectable: `recvmsg` sets `MSG_TRUNC` in `msg_flags`
 when it dropped part of a message. A plain `recv` discards `msg_flags` and so
 sees none of it, which is where the belief that truncation is silent comes
-from. Test `MSG_TRUNC` as well, and a stale or misread `max_payload` is caught
-rather than quietly corrupting a payload.
+from. Test `MSG_TRUNC` as well, and a buffer that is too short is caught rather
+than quietly corrupting a payload.
 
 Do not add framing. There is no header and no length prefix in either
 direction. One send is one datagram.
@@ -212,8 +224,9 @@ The repository's test harness drives the line protocol from Python and is the
 closest thing to a second implementation:
 
 - `testing/native-api/client.py` — a thin RPC client that runs a script of
-  steps over one connection and checks the replies. It implements every rule
-  above.
+  steps over one connection and checks the replies. It reads and associates
+  descriptors as Steps 1 and 2 say. It does not decide end of file (Step 3),
+  because its scripts say how many datagrams to read.
 - `testing/native-api/control.py` — reads `show_native_flows` back over the
   control socket while a flow is open.
 

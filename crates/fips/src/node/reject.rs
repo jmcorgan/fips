@@ -367,9 +367,11 @@ pub enum SessionReject {
     /// Tracked via
     /// [`SessionStats::table_full`](crate::node::stats::SessionStats).
     TableFull,
-    /// A session would have been created but unauthenticated half-open
-    /// entries already hold their share of the table. Bounds what a
-    /// handshake flood can deny an established peer. Tracked via
+    /// A received setup would have opened a session, or joined one still
+    /// being set up, but unauthenticated half-open setups already hold their
+    /// share of the table. Bounds what a handshake flood can deny an
+    /// established peer; sessions this node opens itself are not held to the
+    /// share. Tracked via
     /// [`SessionStats::half_open_full`](crate::node::stats::SessionStats).
     HalfOpenFull,
     /// A TUN packet to a new destination was dropped because

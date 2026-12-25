@@ -555,7 +555,7 @@ test          no-site    a_dialled_claim_that_never_answers_is_closed_by_the_han
 test          no-site    a_verified_ble_link_survives_the_same_ageing  crates/fips/src/node/tests/ble_lifecycle.rs
 test          no-site    an_unverified_ble_channel_with_no_msg1_is_closed_after_the_handshake_timeout  crates/fips/src/node/tests/ble_lifecycle.rs
 test          no-site    api_disconnect_over_ble_delivers_the_disconnect_before_closing  crates/fips/src/node/tests/ble_lifecycle.rs
-test          no-site    a_claim_renewed_inside_each_connect_timeout_does_not_decline_the_claimed_peer  crates/fips/src/transport/ble/mod.rs
+test          no-site    a_claim_renewed_inside_each_tie_window_does_not_decline_the_claimed_peer  crates/fips/src/transport/ble/mod.rs
 test          no-site    a_dial_completing_at_an_address_an_inbound_holds_is_dropped_unannounced  crates/fips/src/transport/ble/mod.rs
 test          no-site    a_flood_of_silent_connectors_does_not_delay_a_well_behaved_one  crates/fips/src/transport/ble/mod.rs
 test          no-site    a_newcomer_at_an_occupied_address_does_not_evict_a_rival_elsewhere  crates/fips/src/transport/ble/mod.rs
@@ -622,6 +622,14 @@ switch        next-rule  BleReceiveBeforeAdmission  crates/fips-core/src/faults.
 # BLE behaviour next's channel pool settles its own way: it records no claimed node, so
 # mark_verified has no mismatch to refuse.
 test          next-rule  mark_verified_ignores_a_link_that_claimed_another_node  crates/fips/src/transport/ble/pool.rs
+
+# The fixed 10 s window inside which master takes two channels to one node for a crossed dial.
+# next has no such window: a second channel at an address is held until the handshake names the
+# peer, and both ends then keep the channel the smaller node dialled, whatever time passed and
+# whatever their connect timeouts (both_ends_settle_on_the_link_the_smaller_node_dialled in
+# crates/fips/src/transport/ble/mod.rs).
+test          no-site    channels_crossed_within_ten_seconds_leave_both_ends_on_one_whatever_their_connect_timeouts  crates/fips/src/transport/ble/tests/tie.rs
+test          no-site    a_channel_completing_over_ten_seconds_later_never_displaces_the_settled_one  crates/fips/src/transport/ble/tests/tie.rs
 
 # The node-dial backoff's tests of master's key exchange and its arbitration after it. next's
 # dial runs no pubkey exchange, so a dial ends at its connect and has no exchange to stall, and
@@ -864,6 +872,14 @@ test          next-rule  a_replayed_restart_msg1_sent_again_from_its_own_address
 test          next-rule  nine_distinct_replayed_restart_msg1s_within_15_s_draw_at_most_eight_msg2s  crates/fips/src/node/tests/restart_replay.rs
 test          next-rule  a_genuine_restart_replaces_the_peering_at_its_first_frame  crates/fips/src/node/tests/restart_replay.rs
 test          next-rule  a_rekey_msg1_at_the_pair_a_restart_leg_shares_with_the_held_link_is_answered_on_the_held_link  crates/fips/src/node/tests/restart_replay.rs
+# The copies of a restart leg's msg1 that master drops for as long as the leg is held. next holds
+# no leg a copy could displace: a copy from another address opens an anonymous answer of its own,
+# which its sender cannot complete, and the peer's own answer stays (FRC-2201 Section 9.3; next's
+# a_copy_of_a_restarted_peers_msg1_from_another_address_costs_the_peer_nothing in restart_dial.rs).
+# The core's side, Table::copied and its switch and tests, comes with fips-core.
+test          next-rule  a_replayed_restart_msg1_sent_again_from_another_address_after_the_peering_is_lost_draws_no_second_msg2  crates/fips/src/node/tests/restart_replay.rs
+test          next-rule  a_replayed_restart_msg1_sent_again_from_another_address_does_not_replace_the_unheard_peering_set_up_since  crates/fips/src/node/tests/restart_replay.rs
+test          next-rule  a_restart_after_a_refused_copy_of_a_pending_restarts_msg1_is_answered_at_its_first_msg1  crates/fips/src/node/tests/restart_replay.rs
 # The same restart leg crossing this node's own dial, which master settles by the dial
 # tie-break at this node's msg2 before either end's first frame. next completes a handshake at
 # the msg3 and holds no restart leg; its own restart_dial.rs tests of both ends dialling stay.
@@ -873,6 +889,11 @@ test          next-rule  both_ends_dialling_after_a_peer_restart_hold_one_sessio
 # IK rekey carries the initiator's epoch in its msg1; an XX rekey carries it in the msg3, so
 # next's test drives the rekey to its msg3 and reads the epoch the peer then holds.
 test          replaced   a_startup_epoch_changed_through_replace_context_reaches_the_peer_in_the_next_link_rekey_msg1  crates/fips/src/node/tests/rekey_parity.rs  a_startup_epoch_changed_through_replace_context_reaches_the_peer_in_the_next_link_rekey_msg3
+
+# The MTU of an Ethernet binding. next's frame header is 4 bytes where master's is 3, so its
+# tests name 1496 and the 4-byte header.
+test          replaced   a_binding_takes_the_interface_mtu_less_the_3_byte_header_or_a_smaller_configured_mtu  crates/fips/src/transport/ethernet/tests/mtu.rs  a_binding_takes_the_interface_mtu_less_the_4_byte_header_or_a_smaller_configured_mtu
+test          replaced   a_transport_that_has_never_bound_reports_the_1497_bytes_of_a_1500_byte_interface  crates/fips/src/transport/ethernet/tests/mtu.rs  a_transport_that_has_never_bound_reports_the_1496_bytes_of_a_1500_byte_interface
 
 # The stream reader's handshake sizes. next's reader states its own XX set (an exact msg1,
 # minimum msg2 and msg3) rather than master's two exact IK sizes from the FMP wire module.

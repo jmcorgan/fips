@@ -88,6 +88,12 @@ pub(crate) use stats_common::PoolCounters;
 // Packet Channel Types
 // ============================================================================
 
+/// Least MTU in bytes a transport may run with, configured or taken from its
+/// interface (FRC-1301 Section 4.3.1). FRC-2301 states no such floor of its
+/// own, so this line keeps version 1's. A Bluetooth channel whose peer takes
+/// less is refused by the same bound.
+pub(crate) const MTU_FLOOR: u16 = 256;
+
 /// A packet received from a transport.
 #[derive(Clone, Debug)]
 pub struct ReceivedPacket {
@@ -1306,6 +1312,8 @@ impl TransportHandle {
             // An interface-bound instance has no socket while its interface
             // is missing; every other instance has one from start to stop.
             TransportHandle::Udp(t) => t.local_addr().is_some(),
+            #[cfg(test)]
+            TransportHandle::Loopback(t) => t.bound(),
             _ => true,
         }
     }
@@ -1323,6 +1331,16 @@ impl TransportHandle {
             TransportHandle::Ble(_) => None,
             #[cfg(test)]
             TransportHandle::Loopback(_) => None,
+        }
+    }
+
+    /// Get the name of the radio's adapter, as the addresses of the peers it
+    /// hears carry it (BLE only, returns None for other transports).
+    #[cfg(ble_available)]
+    pub fn ble_adapter(&self) -> Option<&str> {
+        match self {
+            TransportHandle::Ble(t) => Some(t.adapter()),
+            _ => None,
         }
     }
 

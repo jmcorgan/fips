@@ -45,12 +45,16 @@ that adds its backend and its arm in the cascade.
 - `mod.rs`: `BleTransport<I: BleIo>` and its background tasks.
   - Lifecycle: `start_async` listens, starts continuous advertising of the
     UUID and the bound PSM, and starts the scan and probe loop;
-    `stop_async` stops them and every connection.
+    `stop_async` stops them and every connection. With
+    `accept_connections` off there is no listener, and so no advertising.
   - `Channels`: the one place every path that builds a channel (the
     accept loop, the probe, the node's own dial) starts its reader and
     writer and offers it to the pool (`admit`), records the outcome in the
     counters, and lingers each retired channel for `connect_timeout_ms`
     before dropping it, unless its reader saw the peer close it first.
+    `admit` closes a channel whose send MTU is known and below `MTU_FLOOR`
+    (256, in `../mod.rs`), whichever path built it, before anything is
+    written on it, and counts it as rejected.
     Only a newly linked address (`Admission::Admit`) is reported to the
     neighbor buffer.
   - `connect_async`: the node's dial, a background connect at the PSM the
@@ -74,16 +78,18 @@ that adds its backend and its arm in the cascade.
   - `send_loop` and `receive_loop`: the per-connection writer and the
     framed reader. Each removes only its own channel, by id.
   - It declares `accept_tests` (Unix only), `close_tests`, `lane_tests`,
-    `retry_tests`, `connection_tests`, `dial_backoff_tests` and
-    `mtu_tests` from `tests/`, and still carries an inline `mod tests`
-    block.
+    `retry_tests`, `connection_tests`, `dial_backoff_tests`, `mtu_tests`,
+    `psm_tests` and `advertise_tests` from `tests/`, and still carries an
+    inline `mod tests` block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),
   `BleStream`, `BleAcceptor`, `BleScanner` and `ScanAdvert`, and the
   `MockBleIo` family of test doubles.
 - `io_linux.rs` (glibc Linux): `BluerIo`, the BlueZ backend, and the
   128-bit `FIPS_SERVICE_UUID` and the PSM service-data UUID as BlueZ
-  wants them. Its scan-start and dial-address tests come from `tests/`.
+  wants them. On a host with several adapters a dial is bound to the
+  transport's own one, since the kernel otherwise picks one itself. Its
+  scan-start and dial-address tests come from `tests/`.
 - `io_radio.rs` (Android, macOS, tests): a backend over a radio someone
   else operates. `BleRadio` is the small command surface the embedder
   implements; `BleRadioBridge` is the channel machinery around one radio,
@@ -127,14 +133,18 @@ that adds its backend and its arm in the cascade.
   `discover()`, deduplicated by address. They carry no key: the node
   dials them anonymously.
 - `addr.rs`: `BleAddr` parsing and formatting, and conversion from
-  `bluer` addresses on BlueZ builds.
+  `bluer` addresses on BlueZ builds. A link's address is always the
+  formatted one, with the radio's own adapter name and upper-case hex; the
+  node puts a configured address in that form before it dials.
 - `stats.rs`: `BleStats`, the send and receive counters, the counts of
   advertisements sent and scan results, and one counter per connect
-  outcome (established, accepted, rejected by a full pool, timeouts,
-  errors, evictions, channels held beside another and channels retired),
+  outcome (established, accepted, rejected by a full pool or for its
+  MTU, timeouts, errors, evictions, channels held beside another and
+  channels retired),
   and the snapshot `show_transports` reports. Each connect
   outcome also logs a `debug!` with an `outcome` field naming it (such as
-  `connect-timeout`, `pool-rejected` or `evicted-unverified`).
+  `connect-timeout`, `pool-rejected`, `mtu-rejected` or
+  `evicted-unverified`).
 - `tests/`: unit tests kept out of the source files. Its README names
   each file.
 
@@ -162,13 +172,18 @@ that adds its backend and its arm in the cascade.
   and keeps delivering until it closes or its linger ends.
 - One `BleStreamRead` is threaded through a channel's whole life, so
   bytes one read left over are not lost between frames.
+- A PSM is learned from a peer only inside the LE dynamic range, `0x0080`
+  to `0x00FF` (`psm::LEARNED_PSMS`): the decoders and the scan loop ignore
+  any other number, which leaves one learned earlier in place. The
+  configured PSM is not checked.
 - A learned PSM is forgotten only when a dial at that PSM is refused,
   never on a timeout: on BlueZ nothing would re-learn it, since
   `DeviceAdded` fires once per discovery session.
 - The node's dials back off per address, apart from the probe's retry
-  book: a refused or timed-out dial holds off the next one to that
-  address for 1 s, doubling to 60 s, in a book of at most 256 addresses,
-  and a dial whose connect completes clears it. A dial's entry in
+  book: a dial that is refused, times out or opens a channel closed for
+  its MTU holds off the next one to that address for 1 s, doubling to
+  60 s, in a book of at most 256 addresses, and any other dial whose
+  connect completes clears it. A dial's entry in
   `connecting` is inserted under the same guard as the check before it,
   and every way the dial ends removes it, so no address is left reading
   `Connecting` once its dial is over (`tests/dial_backoff.rs`).

@@ -6,6 +6,7 @@
 //! offer's recipient and the initiator set are the machine's, tested in
 //! `machine/rendezvous/tests/traversal.rs`.
 
+use super::scripted_relay::ScriptedRelay;
 use super::{NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind, now_ms};
 use crate::nostr::types::{BootstrapError, BootstrapEvent};
 
@@ -52,26 +53,13 @@ fn udp_endpoint(addr: &str) -> OverlayEndpointAdvert {
     }
 }
 
-/// A TCP listener that accepts and never speaks: a relay URL pointed at it
-/// makes a fetch run its full timeout and return no events.
-fn blackhole_relay() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        let mut held = Vec::new();
-        while let Ok((stream, _)) = listener.accept() {
-            held.push(stream);
-        }
-    });
-    format!("ws://127.0.0.1:{port}")
-}
-
 #[tokio::test]
 async fn a_stale_check_for_a_peer_configured_in_upper_case_evicts_the_canonical_entry() {
     let peer_npub = crate::Identity::generate().npub();
     let runtime = NostrRendezvous::new_for_test();
+    let relay = ScriptedRelay::plain().await;
     runtime
-        .set_advert_relays_for_test(vec![blackhole_relay()])
+        .set_advert_relays_for_test(vec![relay.url.clone()])
         .await;
     let advert = NostrRendezvous::cached_advert_for_test(
         peer_npub.clone(),

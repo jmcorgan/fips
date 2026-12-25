@@ -299,7 +299,7 @@ error texts that go with them, are in
 | `drop_listener_not_reading` | Arrivals that could not be written to a listener's client because it is not reading | A listener client not reading its descriptor |
 | `drop_listener_gone` | Arrivals lost because the listener's client closed between the arrival being queued and written | Listener clients exiting |
 | `drop_oversize` | Outbound datagrams larger than the node's limit or the session's path MTU, dropped without telling the client | A client sending above `max_payload()` or a narrower path |
-| `drop_not_admitted` | Outbound datagrams to a new destination whose session was refused, dropped. `session.table_full` and `session.half_open_full` say which limit refused it | The session table at its limits |
+| `drop_not_admitted` | Outbound datagrams to a new destination whose session was refused, dropped. `session.table_full` counts the same refusals | The session table at `node.limits.max_sessions` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -378,7 +378,7 @@ SessionSetup that names an established peer is a rekey. See
 | `ack_handshake_failed` | SessionAcks that failed the handshake read for a session setup or rekey this node started; the attempt is kept and rolled back | A broken path to the responder, or forged acks holding a setup or rekey down |
 | `setup_rate_limited` | SessionSetups refused by the per-link-peer setup limit, before any state is created | A neighbour relaying setups faster than the limit allows |
 | `table_full` | Sessions not created because the table is at `node.limits.max_sessions` | The limit set below what this node carries, or something holding the table full |
-| `half_open_full` | Sessions not created because unauthenticated half-open sessions already hold their share of the table | A setup flood |
+| `half_open_full` | Received SessionSetups refused because unauthenticated half-open setups already hold their share of the table, half of `node.limits.max_sessions`. Sessions this node opens itself are not held to the share | A setup flood |
 | `pending_destinations_full` | Packets from the IPv6 adapter to a new destination dropped because `node.session.pending_max_destinations` destinations already have packets held | First packets to new destinations being lost |
 
 <!-- markdownlint-enable MD013 -->

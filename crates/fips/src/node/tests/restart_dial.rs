@@ -11,7 +11,10 @@
 
 use super::rekey_parity::{deliver, heartbeat, linked_pair, pump, stale_session};
 use super::settle::audit::assert_coherent;
-use super::spanning_tree::{TestNode, cleanup_nodes, initiate_handshake, restarted_node};
+use super::silent_backoff::next_phase;
+use super::spanning_tree::{
+    TestNode, cleanup_nodes, initiate_handshake, loopback_tap, restarted_node,
+};
 use super::*;
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1, PHASE_MSG2, PHASE_MSG3};
 
@@ -135,6 +138,61 @@ async fn one_dial_after_a_peer_restart_leaves_both_ends_on_one_session_with_end_
         cleanup_nodes(&mut nodes).await;
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A copy of a restarted R's msg1 that reaches D from another address, before
+/// R's own or 16 s after it, costs R nothing: it draws an answer of its own,
+/// which only a msg3 could complete, and R's answer stays held, so R's msg3
+/// sets R up at R's address (FRC-2201 Section 9.3, "Replay of a first
+/// message"). Nothing D holds names the copy's address once its answer goes.
+#[tokio::test]
+async fn a_copy_of_a_restarted_peers_msg1_from_another_address_costs_the_peer_nothing() {
+    for copy_first in [true, false] {
+        let (mut nodes, d, r) = restarted_pair(true, true).await;
+        let (elsewhere, mut tap) = loopback_tap(nodes[d].transport_id);
+        // Past the restart gate, which refuses a restart of a peer heard
+        // less than 15 s ago.
+        crate::time::advance(Duration::from_secs(16));
+        initiate_handshake(&mut nodes, r, d).await;
+        let msg1 = next_phase(&mut nodes[d], PHASE_MSG1).await.expect("a msg1");
+        let copy = ReceivedPacket {
+            remote_addr: elsewhere.clone(),
+            ..msg1.clone()
+        };
+        if copy_first {
+            nodes[d].node.handle_msg1(copy).await;
+            nodes[d].node.handle_msg1(msg1).await;
+        } else {
+            nodes[d].node.handle_msg1(msg1).await;
+            crate::time::advance(Duration::from_secs(16));
+            nodes[d].node.handle_msg1(copy).await;
+        }
+        let answer = tap.try_recv().expect("precondition: the copy was read");
+        assert_eq!(answer.data[0] & 0x0f, PHASE_MSG2);
+
+        pump(&mut nodes).await;
+        let bad = check_outcome(&mut nodes, d, r).await;
+        assert!(bad.is_empty(), "copy first {copy_first}: {bad:#?}");
+        let r_addr = *nodes[r].node.node_addr();
+        assert_eq!(
+            nodes[d].node.get_peer(&r_addr).unwrap().current_addr(),
+            Some(&nodes[r].addr),
+            "copy first {copy_first}: D holds R at the address R dialled from"
+        );
+        let at = (nodes[d].transport_id, elsewhere);
+        assert!(
+            nodes[d].node.links.index().contains_key(&at),
+            "precondition: the copy's answer is still held"
+        );
+        crate::time::advance(Duration::from_secs(31));
+        nodes[d].node.check_timeouts().await;
+        assert!(
+            !nodes[d].node.links.index().contains_key(&at),
+            "copy first {copy_first}: the copy's answer is reaped"
+        );
+        assert_coherent(&mut nodes, "the end of the test").await;
+        cleanup_nodes(&mut nodes).await;
+    }
 }
 
 /// Process the handshake messages queued at `tn` in the reverse of their

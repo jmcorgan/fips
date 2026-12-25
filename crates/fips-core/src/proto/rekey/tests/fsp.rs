@@ -14,8 +14,8 @@ use super::stub::{
     pair, with,
 };
 use crate::proto::rekey::{
-    Abandon, Config, CycleView, EpochTag, EvidenceKind, Identity, Input, Layer, MsgKind, Reason,
-    Role, SealRefusal, Slot, TagSource, Teardown, Wait,
+    Abandon, Config, CycleView, EpochTag, EvidenceKind, Identity, Input, Layer, MsgKind, Params,
+    Reason, Role, SealRefusal, Slot, TagSource, Teardown, Wait,
 };
 use crate::testutil::TestInstant;
 
@@ -1913,4 +1913,204 @@ fn no_own_rekey_starts_inside_dampening_or_the_drain_window_after_a_cutover() {
             .iter()
             .any(|e| matches!(e, Ev::Send(MsgKind::Setup, ..)))
     );
+}
+
+/// The FSP defaults with a handshake timeout of `secs`.
+fn timeout(secs: u64) -> Params {
+    with(Config::fsp(), |c| c.handshake = Duration::from_secs(secs))
+}
+
+#[test]
+fn a_responder_prompts_a_previous_epoch_frame_for_at_least_41_s_after_its_cutover_at_any_handshake_timeout()
+ {
+    // The cutover is at T + 30; the initiator's frame, sealed before it,
+    // arrives `after` it. A longer timeout still answers for longer.
+    for (secs, after, prompts) in [
+        (4, 40_999, true),
+        (4, 41_000, false),
+        (10, 40_999, true),
+        (10, 41_000, false),
+        (30, 40_999, true),
+        (30, 41_000, false),
+        (60, 70_999, true),
+        (60, 71_000, false),
+    ] {
+        let (x, y) = ordered(1, 2);
+        let (mut a, mut b) = pair::<Xk>(x, y, 0, timeout(secs));
+        let late = a.data(T - 1, DATA);
+        let (m3, _) = complete(&mut a, &mut b, T);
+        b.recv(T + 30, &m3);
+        idle(&mut b, T + 30, 1, 40);
+        let mut expected = vec![Ev::Deliver(Slot::Previous, tag(0), DATA.to_vec())];
+        if prompts {
+            expected.push(Ev::Prompt(tag(1)));
+        }
+        assert_eq!(
+            b.frame(T + 30 + after, &late),
+            expected,
+            "a {secs} s timeout, {after} ms after the cutover"
+        );
+    }
+}
+
+#[test]
+fn an_initiator_that_hears_nothing_for_22_s_still_cuts_over_on_a_short_timeout_responders_prompt() {
+    // The stub's keys follow from the two names, so the ends of two pairs
+    // built alike share an epoch.
+    let (mut a, _) = session();
+    let (_, mut b) = {
+        let (x, y) = ordered(1, 2);
+        pair::<Xk>(x, y, 0, timeout(10))
+    };
+    let (m3, _) = complete(&mut a, &mut b, T);
+    b.recv(T + 30, &m3);
+    // The initiator sends data under the old epoch every second, past its
+    // last probe at 15 s. Nothing the responder sends arrives before 22 s.
+    let mut cut = None;
+    for s in 1..=31u64 {
+        let now = T + 20 + s * 1_000;
+        let mut evs = a.poll(now);
+        let f = a.data(now, DATA);
+        for m in a.sent() {
+            b.recv(now + 10, &m);
+        }
+        b.frame(now + 10, &f);
+        b.poll(now + 20);
+        let back = b.sent();
+        if s >= 22 {
+            for m in &back {
+                evs.extend(a.recv(now + 30, m));
+            }
+        }
+        cut = evs.into_iter().find_map(|e| {
+            if let Ev::Installed(_, Role::Initiator, kind) = e {
+                Some((s, kind))
+            } else {
+                None
+            }
+        });
+        if cut.is_some() {
+            break;
+        }
+    }
+    assert_eq!(cut, Some((22, EvidenceKind::Frame)));
+}
+
+/// The FSP defaults with no handshake resends.
+fn unresent() -> Params {
+    with(Config::fsp(), |c| c.resends = 0)
+}
+
+/// The first handshake of a new node toward a larger one, with no resends:
+/// it completes at 20 ms. Returns both nodes and the msg3, not delivered.
+fn single() -> (Node<Xk>, Node<Xk>, Msg) {
+    let (x, y) = ordered(1, 2);
+    let (mut a, mut b) = (Node::<Xk>::new(x), Node::<Xk>::new(y));
+    a.open_out(0, b.local.key, unresent());
+    b.open_in(
+        10,
+        a.local.addr(),
+        &last(&mut a.wire, MsgKind::Setup),
+        unresent(),
+    );
+    a.recv(20, &last(&mut b.wire, MsgKind::Ack));
+    let m3 = last(&mut a.wire, MsgKind::Msg3);
+    (a, b, m3)
+}
+
+#[test]
+fn a_lost_first_handshake_msg3_is_repaired_after_the_silence_interval_when_no_resends_are_configured()
+ {
+    let (mut a, mut b, _lost) = single();
+    for s in 1..30u64 {
+        a.data(20 + s * 1_000, DATA);
+        a.step(20 + s * 1_000, Input::DataSent { only: () });
+        assert_eq!(a.poll(20 + s * 1_000), vec![], "{s} s after the install");
+    }
+    let evs = a.poll(20 + 30_000);
+    assert!(
+        matches!(evs[..], [Ev::Send(MsgKind::Setup, ..)]),
+        "a repair, and no msg3: {evs:?}"
+    );
+    // It completes against the peer, which never read the first msg3.
+    b.recv(30_100, &last(&mut a.wire, MsgKind::Setup));
+    a.recv(30_200, &last(&mut b.wire, MsgKind::Ack));
+    b.recv(30_300, &last(&mut a.wire, MsgKind::Msg3));
+    let evs = flush(&mut b, &mut a, 30_400);
+    assert!(
+        evs.iter()
+            .any(|e| matches!(e, Ev::Installed(_, Role::Initiator, EvidenceKind::Frame))),
+        "{evs:?}"
+    );
+}
+
+#[test]
+fn a_heard_first_handshake_msg3_is_not_repaired_when_no_resends_are_configured() {
+    let (mut a, mut b, m3) = single();
+    b.recv(30, &m3);
+    flush(&mut b, &mut a, 40);
+    assert_eq!(idle(&mut a, 20, 1, 60), vec![]);
+}
+
+#[test]
+fn the_smaller_node_answers_a_new_setup_after_a_lost_first_msg3_when_no_resends_are_configured() {
+    let (mut a, _b, _lost) = single();
+    // While the lost msg3 may still be on its way, the crossing rule holds.
+    assert_eq!(
+        a.setup_on(5_000, 1, &forged(31)),
+        vec![Ev::Reject(Reason::TieBreakKept)]
+    );
+    idle(&mut a, 20, 1, 30);
+    let evs = a.setup_on(31_000, 1, &forged(31));
+    assert!(matches!(evs[..], [Ev::Send(MsgKind::Ack, ..)]), "{evs:?}");
+}
+
+#[test]
+fn crossing_first_handshakes_converge_when_the_smaller_node_has_no_resends_configured() {
+    for larger in [fsp(), unresent()] {
+        let (x, y) = ordered(1, 2);
+        let (mut n, mut d) = (Node::<Xk>::new(x), Node::<Xk>::new(y));
+        // The smaller node answers the larger one's setup and then opens its
+        // own, so each completes its attempt holding the other's setup.
+        d.open_out(0, n.local.key, larger);
+        n.open_in(
+            10,
+            d.local.addr(),
+            &last(&mut d.wire, MsgKind::Setup),
+            unresent(),
+        );
+        let ack_n = last(&mut n.wire, MsgKind::Ack);
+        n.step(
+            20,
+            Input::Open {
+                peer: d.local.key,
+                only: (),
+            },
+        );
+        d.recv(30, &ack_n);
+        let m3d = last(&mut d.wire, MsgKind::Msg3);
+        d.recv(40, &last(&mut n.wire, MsgKind::Setup));
+        n.recv(50, &last(&mut d.wire, MsgKind::Ack));
+        let m3n = last(&mut n.wire, MsgKind::Msg3);
+        assert_eq!(
+            [n.m().view().candidates, d.m().view().candidates],
+            [1, 1],
+            "each holds the other's setup"
+        );
+        // The two msg3s cross.
+        n.recv(60, &m3d);
+        d.recv(60, &m3n);
+        let (fd, fx) = (d.data(70, DATA), n.data(70, DATA));
+        let (mine, theirs) = (n.cur(), d.cur());
+        assert_eq!(
+            n.frame(80, &fd),
+            vec![Ev::Deliver(Slot::Current, mine, DATA.to_vec())],
+            "the smaller node reads the larger one's data under its current epoch"
+        );
+        assert_eq!(
+            d.frame(80, &fx),
+            vec![Ev::Deliver(Slot::Current, theirs, DATA.to_vec())],
+            "and the larger node the smaller one's"
+        );
+    }
 }

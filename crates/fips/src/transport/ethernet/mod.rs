@@ -26,7 +26,7 @@ pub use crate::transport::presence::{AbsencePolicy, Presence};
 pub use addr::parse_mac_string;
 
 use super::{
-    DiscoveredPeer, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportError,
+    DiscoveredPeer, MTU_FLOOR, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportError,
     TransportPresence, TransportState, TransportType,
 };
 use crate::config::EthernetConfig;
@@ -46,6 +46,10 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, trace, warn};
+
+/// The header each frame carries inside the interface MTU: 1 byte frame type,
+/// 1 byte flags, 2 bytes LE payload length.
+const HEADER_LEN: u16 = 4;
 
 /// Presence poll interval for the fallback watcher.
 ///
@@ -305,9 +309,9 @@ impl EthernetTransport {
             name,
             config,
             state: TransportState::Configured,
-            // 1496 = the common 1500-byte interface MTU minus the 4-byte frame
-            // header; replaced by the real value at the first bind.
-            binding: Arc::new(Binding::new(1496)),
+            // The common 1500-byte interface MTU less the frame header;
+            // replaced by the real value at the first bind.
+            binding: Arc::new(Binding::new(1500 - HEADER_LEN)),
             presence: Arc::new(PresenceState::new()),
             policy,
             packet_tx,
@@ -709,6 +713,27 @@ async fn bind_and_spawn(ctx: &Arc<BinderContext>) -> Result<(), TransportError> 
     bound
 }
 
+/// The transport-wide MTU of a binding on `interface`, whose own MTU is
+/// `if_mtu`: that less the frame header, or `configured` when it is smaller.
+///
+/// An interface that leaves less than [`MTU_FLOOR`] is refused. That is a
+/// fault and not absence: the interface is there, and stays unusable until
+/// its MTU is raised.
+fn effective_mtu(
+    interface: &str,
+    if_mtu: u16,
+    configured: Option<u16>,
+) -> Result<u16, TransportError> {
+    let most = if_mtu.saturating_sub(HEADER_LEN);
+    if most < MTU_FLOOR {
+        return Err(TransportError::StartFailed(format!(
+            "interface {interface} has an MTU of {if_mtu}, below the {} bytes a FIPS link over it needs",
+            MTU_FLOOR + HEADER_LEN
+        )));
+    }
+    Ok(configured.map_or(most, |mtu| mtu.min(most)))
+}
+
 /// Open the socket and start the loops. Every exit is an error the caller
 /// converts back to [`Presence::Absent`]; nothing here is left half-published.
 fn bind_now(ctx: &Arc<BinderContext>) -> Result<(), TransportError> {
@@ -716,14 +741,7 @@ fn bind_now(ctx: &Arc<BinderContext>) -> Result<(), TransportError> {
     let local_mac = raw_socket.local_mac()?;
     let if_mtu = raw_socket.interface_mtu()?;
 
-    // Effective MTU: interface MTU minus 4 bytes for frame header
-    // (1 byte frame type + 1 byte flags + 2 bytes LE payload length)
-    let effective_mtu = if let Some(configured_mtu) = ctx.config.mtu {
-        // Config MTU cannot exceed interface MTU - 4
-        configured_mtu.min(if_mtu.saturating_sub(4))
-    } else {
-        if_mtu.saturating_sub(4)
-    };
+    let effective_mtu = effective_mtu(&ctx.interface, if_mtu, ctx.config.mtu)?;
 
     raw_socket.set_recv_buffer_size(ctx.config.recv_buf_size())?;
     raw_socket.set_send_buffer_size(ctx.config.send_buf_size())?;
@@ -1636,6 +1654,10 @@ mod medium_tests;
 #[cfg(test)]
 #[path = "tests/frames.rs"]
 mod frame_tests;
+
+#[cfg(test)]
+#[path = "tests/mtu.rs"]
+mod mtu_tests;
 
 #[cfg(test)]
 mod tests {

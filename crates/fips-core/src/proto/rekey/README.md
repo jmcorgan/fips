@@ -122,7 +122,9 @@ handshakes) between two machines on each.
   schedule's fixed room is counted, and `Params::inert` reports it.
 - `params.rs`: `Config`, `Params::new` (which refuses settings under
   which a timer fires on every poll or never, and a time trigger below
-  the jitter plus the link-age floor), and every derived value.
+  the jitter plus the link-age floor), and every derived value. The span
+  for which a responder prompts frames under the previous epoch is at
+  least 41 s, however short the handshake timeout.
   `msg1_span` gives the offset of the last msg1 resend, which the link
   shell's silence bounds allow for. `PUTOFF` and `PUTOFFS` are the wait and
   the bound of the msg1s put off beside a rival answer (below); a test ties
@@ -245,7 +247,9 @@ at `next_wake` produces.
   repair due if the peer was heard staying (or after a revert), and is
   otherwise installed as an assumed epoch. A retained msg3 is resent on
   its ladder and dropped after its last rung, making a repair due if
-  the peer was never heard; a delayed cutover whose msg3 ladder already
+  the peer was never heard; with no resends configured, a first
+  handshake's is kept for one silence interval, sent no more, and then
+  dropped the same way; a delayed cutover whose msg3 ladder already
   ran out while it was pending drops the msg3 at once, with a repair
   due. Prompt repeats run until the peer is seen to move. An attempt
   resends its first message on its ladder (the larger node of a
@@ -321,7 +325,7 @@ at `next_wake` produces.
   epoch.
 - **Setup** (three-message only). A malformed setup is refused. A resend
   draws the stored ack. The smaller node refuses a new setup while its
-  own attempt has completed, while it is resending its own msg3, or
+  own attempt has completed, while it retains its own msg3, or
   while its first-handshake attempt is young. Otherwise the setup
   becomes a candidate if there is room overall and on its carrier; a
   first handshake may evict an unprotected candidate of the fullest

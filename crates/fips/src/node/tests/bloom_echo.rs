@@ -374,6 +374,44 @@ async fn a_child_echo_threshold_of_one_turns_the_guard_off() {
     chain.cleanup().await;
 }
 
+/// An honest child announces 40 subtrees in turn, none of them in the filter
+/// U sent it, at the threshold a node configured with `configured` runs at.
+/// Returns how many U refuses.
+async fn honest_refused(configured: f64) -> u64 {
+    let mut config = Config::new();
+    config.node.bloom.child_echo_threshold = configured;
+    let running = make_node_with(config)
+        .config()
+        .node
+        .bloom
+        .child_echo_threshold;
+
+    let mut chain = Chain::new().await;
+    chain.parent_side(0xA1, 1000).await;
+    chain.set_threshold(running);
+    let c = chain.c;
+    let (_, before) = chain.counters();
+    for tag in 0..40 {
+        let mut filter = filter_of(&addrs(tag, 50));
+        filter.insert(&c);
+        chain.announce(c, &filter).await;
+    }
+    let refused = chain.counters().1 - before;
+    chain.cleanup().await;
+    refused
+}
+
+#[tokio::test]
+async fn a_node_configured_with_a_low_child_echo_threshold_refuses_no_honest_childs_filter() {
+    for configured in [0.0, -1.0] {
+        assert_eq!(
+            honest_refused(configured).await,
+            0,
+            "of 40 honest filters, at a configured child_echo_threshold of {configured}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_lagged_echo_of_an_earlier_filter_we_sent_does_not_reach_the_filter_we_send_our_parent() {
     let mut chain = Chain::new().await;

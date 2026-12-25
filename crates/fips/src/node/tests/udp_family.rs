@@ -189,7 +189,7 @@ async fn an_mdns_advert_of_an_ipv4_address_is_dialled_from_a_dual_stack_socket()
     let mut n = udp_node(Config::new(), vec![("main", socket("[::]:0", false))]).await;
     n.node.supervisor.state = NodeState::Running;
     let (sock, addr, identity) = super::udp_dns::peer();
-    let advert = crate::mdns::LanEvent::Discovered(crate::mdns::LanDiscoveredPeer {
+    let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),
         scope: None,
         addr,
@@ -208,4 +208,68 @@ async fn an_mdns_advert_of_an_ipv4_address_is_dialled_from_a_dual_stack_socket()
         "the dialled pair is not held"
     );
     super::bootstrap::stop_transports(&mut n.node).await;
+}
+
+/// The port a node dials a new peer from when its advert arrives on interface
+/// `arrived`: the node has an unbound instance numbered 1 and an instance
+/// numbered 2 bound to the loopback interface. Gives the two instances' ports
+/// and the source port of the peer's first datagram.
+#[cfg(target_os = "linux")]
+async fn dialled_from_for_an_advert_on(arrived: u32, multipath: bool) -> (u16, u16, u16) {
+    let mut config = Config::new();
+    config.node.path.enabled = multipath;
+    let mut n = udp_node(config, vec![("any", socket("127.0.0.1:0", false))]).await;
+    let bound = TransportId::new(2);
+    let (tx, _rx) = packet_channel(64);
+    let config = UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        interface: Some("lo".to_string()),
+        ..Default::default()
+    };
+    let mut udp = UdpTransport::new(bound, Some("lan".to_string()), config, tx);
+    udp.start_async().await.expect("start bound to lo");
+    n.node.transports.insert(bound, TransportHandle::Udp(udp));
+    let port = |id| n.node.transports[&id].local_addr().unwrap().port();
+    let (any, lan) = (port(TransportId::new(1)), port(bound));
+
+    n.node.supervisor.state = NodeState::Running;
+    let (sock, addr, identity) = super::udp_dns::peer();
+    let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
+        npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),
+        scope: None,
+        addr,
+        interfaces: vec![arrived],
+        observed_at: std::time::Instant::now(),
+    });
+    let on_link =
+        fips_core::utils::onlink::OnLinkPrefixes::from_indexed([(addr.ip(), 32, Some(arrived))]);
+    n.node.handle_lan_events(vec![advert], &on_link).await;
+    let (_msg1, from) = super::udp_dns::recv(&sock).await;
+    super::bootstrap::stop_transports(&mut n.node).await;
+    (any, lan, from.port())
+}
+
+/// A new peer found by mDNS is dialled from the instance bound to the
+/// interface its advert arrived on, not from the lowest-numbered one, whose
+/// datagrams may leave on another link. This holds with multipath off too.
+/// Linux only: binding a socket to an interface needs `SO_BINDTODEVICE`.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_new_peers_mdns_advert_is_dialled_from_the_instance_bound_to_its_interface() {
+    for multipath in [true, false] {
+        let (_, lan, from) =
+            dialled_from_for_an_advert_on(super::bootstrap::LAN_TEST_IF, multipath).await;
+        assert_eq!(from, lan, "multipath {multipath}");
+    }
+}
+
+/// An advert on an interface no instance is bound to is dialled from the
+/// lowest-numbered instance, as a configured address is.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_new_peers_mdns_advert_on_an_interface_no_instance_is_bound_to_takes_the_lowest_one() {
+    for multipath in [true, false] {
+        let (any, _, from) = dialled_from_for_an_advert_on(u32::MAX, multipath).await;
+        assert_eq!(from, any, "multipath {multipath}");
+    }
 }

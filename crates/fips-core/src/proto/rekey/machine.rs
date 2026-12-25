@@ -768,7 +768,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
 
     /// What the cycle says about this node's own attempt, for the
     /// tie-break: the current epoch counts as a completed own attempt while
-    /// its final message is still resent.
+    /// its final message is retained.
     fn own(&self) -> Own {
         match &self.cycle {
             Cycle::Idle => {
@@ -1859,7 +1859,7 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
             ep.route = Some(route);
             ep.fin = fin.map(|msg| Final {
                 msg,
-                ladder: Ladder::new(now, self.params.fin),
+                ladder: Ladder::new(now, self.params.opening),
             });
             self.mem.peer_epoch = Some(epoch);
             self.install(now, ep, env, out);
@@ -2696,11 +2696,13 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
                         && let Some(f) = cur.fin.as_mut()
                         && let Some(taken) = f.ladder.take(now)
                     {
-                        out.push(Output::Send {
-                            msg: f.msg.clone(),
-                            kind: MsgKind::Msg3,
-                            route: Route::Established { fallback: false },
-                        });
+                        if taken.send {
+                            out.push(Output::Send {
+                                msg: f.msg.clone(),
+                                kind: MsgKind::Msg3,
+                                route: Route::Established { fallback: false },
+                            });
+                        }
                         if taken.last {
                             cur.fin = None;
                             if cur.heard.is_none() {

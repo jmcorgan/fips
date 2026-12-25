@@ -84,7 +84,8 @@ their bounds.
 - `floors.rs`: the bounds and `Config::apply_floors`. A value outside its
   bound is not refused: the node runs at the bound and logs one warning
   naming the key, the configured value and the value used. It also warns
-  about values kept but capped where used, and about the test-only key
+  about values kept but capped where used, about a lookup forward interval
+  below 2 s, which is kept, and about the test-only key
   `node.cache.test_coord_ttl_secs`, which only a `test-overrides` build
   honours.
 - `loadlog.rs`: `LoadLog`, the tracing layer that holds events raised
@@ -116,8 +117,10 @@ their bounds.
   key file exists but cannot be read rather than generating a new one,
   `legacy_key_fallback` finds a key stranded at the legacy system
   directory, and an ephemeral start beside an existing `fips.key` is
-  refused rather than run as a new identity. Key writes refuse a symlink
-  at the path.
+  refused rather than run as a new identity. `write_key_file` refuses a
+  symlink at the path, and writes to `fips.key.tmp` and renames it over the
+  path, so a write that fails leaves what was there: no file, or the old
+  key. An empty or partial `fips.key` would refuse every later start.
 - **Key material is zeroized.** The nsec read from a key file and held in
   `ResolvedIdentity` is cleared on drop. The config never holds a key: a
   file that still sets `node.identity.nsec` is refused.

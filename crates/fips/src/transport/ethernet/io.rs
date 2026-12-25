@@ -139,6 +139,16 @@ fn interface_error(interface: &str, call: &str, err: std::io::Error) -> Transpor
     }
 }
 
+/// An interface MTU as the kernel reports it, held to what a `u16` can carry.
+///
+/// Linux gives loopback an MTU of 65536. Truncated, that reads as 0, and a
+/// transport with an MTU of 0 refuses every frame. The kernel's value is
+/// unsigned, though `ifreq` declares it signed.
+#[cfg(unix)]
+fn saturate_mtu(mtu: libc::c_int) -> u16 {
+    u16::try_from(mtu as u32).unwrap_or(u16::MAX)
+}
+
 // Platform-specific PacketSocket implementation.
 #[cfg(target_os = "linux")]
 #[path = "io_linux.rs"]

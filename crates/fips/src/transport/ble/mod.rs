@@ -72,8 +72,8 @@ pub mod stream_read;
 
 use super::framing::{StreamError, read_fmp_packet};
 use super::{
-    ConnectionState, DiscoveredPeer, Lane, PacketTx, ReceivedPacket, Transport, TransportError,
-    TransportState, TransportType,
+    ConnectionState, DiscoveredPeer, Lane, MTU_FLOOR, PacketTx, ReceivedPacket, Transport,
+    TransportError, TransportState, TransportType,
 };
 use crate::config::BleConfig;
 use crate::utils::accept;
@@ -194,7 +194,8 @@ pub struct BleTransport<I: BleIo> {
     /// dialled at a configured constant, so it publishes the number it
     /// actually bound and every dial to it, the scan loop's probe and the
     /// node's [`connect_async`](Self::connect_async) alike, goes there. A
-    /// peer that advertises nothing is dialled at the configured PSM.
+    /// peer that advertises nothing, or a number outside
+    /// [`psm::LEARNED_PSMS`], is dialled at the configured PSM.
     learned_psm: LearnedPsm,
     /// Source of channel ids, which tell channels at one address apart.
     next_id: Arc<AtomicU64>,
@@ -239,8 +240,8 @@ fn forget_psm(learned: &LearnedPsm, addr: &BleAddr, dialled: u16) {
 /// the dial was asked for, so the first retry after a refusal comes as soon
 /// as the node's own send retry did before (about a second for a
 /// handshake), and a dial refused once by chance costs nothing extra. A
-/// timeout is timed from the failure: the 10 s connect timeout would
-/// outlast the first waits.
+/// timeout, or a channel refused for its MTU, is timed from the failure: the
+/// 10 s connect timeout would outlast the first waits.
 const DIAL_BACKOFF_BASE: std::time::Duration = std::time::Duration::from_secs(1);
 /// The longest wait between dials to an address that keeps failing.
 const DIAL_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(60);
@@ -275,9 +276,10 @@ struct DialBackoff {
 /// controller timing out and the whole Bluetooth process restarting. A
 /// failed dial now holds off the next one to that address, doubling from
 /// [`DIAL_BACKOFF_BASE`] to [`DIAL_BACKOFF_MAX`]. A dial fails when its
-/// connect is refused or never answered. A dial whose connect completes
-/// clears the address's entry: the transport runs no exchange of its own
-/// before the node's handshake.
+/// connect is refused or never answered, or when the channel it opened is
+/// refused for its MTU ([`takes_least_mtu`]). Any other dial whose connect
+/// completes clears the address's entry: the transport runs no exchange of
+/// its own before the node's handshake.
 ///
 /// Two cases are not backed off. A peer that takes the connect and then
 /// closes the link, and a link our own pool refuses because it is full,
@@ -356,6 +358,13 @@ impl DialBackoffs {
     }
 }
 
+/// Whether the peer at the other end of `stream` takes at least [`MTU_FLOOR`]
+/// bytes at a time, the least any transport here runs with. A send MTU of 0
+/// is a radio that does not report one, and passes.
+fn takes_least_mtu(stream: &impl BleStream) -> bool {
+    !(1..MTU_FLOOR).contains(&stream.send_mtu())
+}
+
 /// A pending background connection attempt.
 struct ConnectingEntry {
     task: JoinHandle<()>,
@@ -397,9 +406,11 @@ impl<S: BleStream + 'static> Channels<S> {
     /// Records the outcome in the counters: a dial that is kept counts as
     /// established and an inbound as accepted, whether it is the address's
     /// only channel or held beside another; a channel retired on arrival
-    /// counts only as a duplicate closed. On `Err` the pool was full and the
-    /// channel is gone. Only [`Admission::Admit`] is a newly linked address
-    /// that the node layer has not been told about.
+    /// counts only as a duplicate closed. On `Err` the channel is gone: the
+    /// pool was full, or the peer takes too little at a time
+    /// ([`takes_least_mtu`]) and the channel closed with nothing written.
+    /// Only [`Admission::Admit`] is a newly linked address that the node
+    /// layer has not been told about.
     async fn admit(
         &self,
         stream: S,
@@ -410,6 +421,19 @@ impl<S: BleStream + 'static> Channels<S> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let send_mtu = stream.send_mtu();
         let recv_mtu = stream.recv_mtu();
+        let role = if outbound { "central" } else { "peripheral" };
+        // Before the writer starts and before the pool can hold it: such a
+        // link cannot carry the messages the mesh relies on.
+        if !takes_least_mtu(&stream) {
+            self.stats.record_connection_rejected();
+            debug!(
+                addr = %ta, role, outcome = "mtu-rejected", send_mtu, least = MTU_FLOOR,
+                "BLE channel closed: its peer takes too few bytes at a time"
+            );
+            return Err(TransportError::SendFailed(format!(
+                "send MTU {send_mtu} is below the least link MTU, {MTU_FLOOR}"
+            )));
+        }
         let stream = Arc::new(stream);
         // One reader for the life of the channel: it buffers what one `recv`
         // left over, so packet boundaries come from the FMP length prefix
@@ -453,7 +477,6 @@ impl<S: BleStream + 'static> Channels<S> {
             id,
         };
 
-        let role = if outbound { "central" } else { "peripheral" };
         let (admitted, max) = {
             let mut pool = self.pool.lock().await;
             (pool.insert(ta.clone(), conn, now), pool.max_connections())
@@ -567,6 +590,13 @@ impl<I: BleIo> BleTransport<I> {
         self.name.as_deref()
     }
 
+    /// The name of the radio's adapter, which every link address here
+    /// carries. It can differ from the configured one: `default` stands for
+    /// a real adapter, and a radio driven by the platform names itself.
+    pub fn adapter(&self) -> &str {
+        self.io.adapter_name()
+    }
+
     /// This transport's configured part in a link's paths.
     pub fn role(&self) -> crate::config::TransportRole {
         self.config.role
@@ -642,8 +672,16 @@ impl<I: BleIo> BleTransport<I> {
             }
         }
 
-        // Start continuous advertising
-        if self.config.advertise() {
+        // Start continuous advertising. An advertisement names the PSM of the
+        // listener opened above; without one it would only draw dials that
+        // are refused. A listener that failed to open has already returned.
+        if self.config.advertise() && !self.config.accept_connections() {
+            info!(
+                adapter = %adapter,
+                "BLE advertising off: accept_connections is false, so there is no listener \
+                 to advertise"
+            );
+        } else if self.config.advertise() {
             if let Err(e) = self.io.start_advertising(listener_psm).await {
                 warn!(adapter = %adapter, error = %e, "failed to start BLE advertising");
             } else {
@@ -850,8 +888,7 @@ impl<I: BleIo> BleTransport<I> {
         let admitted = self
             .channels()
             .admit(stream, ble_addr.clone(), true)
-            .await
-            .map_err(|_| TransportError::SendFailed("pool full".into()))?;
+            .await?;
         if admitted.admission == Admission::Admit {
             self.neighbor_buffer.add_peer(&ble_addr);
         }
@@ -918,8 +955,14 @@ impl<I: BleIo> BleTransport<I> {
             match result {
                 Ok(Ok(stream)) => {
                     // The connect completed: whatever happens to this link
-                    // next, the address is dialled again at once.
-                    dial_backoff.succeeded(&addr_clone);
+                    // next, the address is dialled again at once, unless the
+                    // channel is refused below for its MTU, which the next
+                    // dial would meet again.
+                    if takes_least_mtu(&stream) {
+                        dial_backoff.succeeded(&addr_clone);
+                    } else {
+                        dial_backoff.failed(&addr_clone, tokio::time::Instant::now());
+                    }
                     let admitted = channels.admit(stream, ble_addr.clone(), true).await;
                     // Pooled, held beside another channel, retired on
                     // arrival or refused by a full pool, the dial is over.
@@ -1494,7 +1537,9 @@ async fn scan_probe_loop<I: io::BleIo>(
             result = scanner.next() => {
                 match result {
                     Some(advert) => {
-                        if let Some(psm) = advert.psm {
+                        // Checked here as well as in the decoders: a radio
+                        // the embedder drives hands over a decoded number.
+                        if let Some(psm) = advert.psm.filter(|p| psm::LEARNED_PSMS.contains(p)) {
                             trace!(addr = %advert.addr, psm, "BLE scan: learned peer PSM");
                             let pool_guard = pool.lock().await;
                             log_evicted(recall(&learned_psm).note(
@@ -1591,9 +1636,11 @@ async fn scan_probe_loop<I: io::BleIo>(
         };
 
         // Offer the channel to the pool. Any channel the pool keeps or
-        // retires is conclusive for the probe; only a full pool leaves the
+        // retires is conclusive for the probe. A full pool leaves the
         // address in the retry book, since a slot may free before the peer
-        // is advertised again.
+        // is advertised again; a channel refused for its MTU leaves it
+        // there as a failure, since the next one is likely to be the same.
+        let usable = takes_least_mtu(&stream);
         match channels.admit(stream, addr.clone(), true).await {
             Ok(admitted) => {
                 pending.resolve(&addr);
@@ -1607,7 +1654,10 @@ async fn scan_probe_loop<I: io::BleIo>(
                     buffer.add_peer(&addr);
                 }
             }
-            Err(_) => continue,
+            Err(_) if !usable => {
+                pending.record_failure(&addr, tokio::time::Instant::now());
+            }
+            Err(_) => {}
         }
     }
 }
@@ -1643,6 +1693,14 @@ mod dial_backoff_tests;
 #[cfg(test)]
 #[path = "tests/mtu.rs"]
 mod mtu_tests;
+
+#[cfg(test)]
+#[path = "tests/psm.rs"]
+mod psm_tests;
+
+#[cfg(test)]
+#[path = "tests/advertise.rs"]
+mod advertise_tests;
 
 #[cfg(test)]
 mod tests {

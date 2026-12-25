@@ -395,13 +395,10 @@ impl Node {
                     );
                     return;
                 }
-                // A probe's session grows the table like any other, so it
-                // goes through admission: the table cap and the half-open
-                // share.
+                // A probe's session grows the table like any other this node
+                // opens, so it is held to the table cap.
                 if !self.admit_new_session(&job.target) {
-                    job.session_error = Some(
-                        "session not admitted (table full or half-open share used up)".to_string(),
-                    );
+                    job.session_error = Some("session not admitted (table full)".to_string());
                     return;
                 }
                 match self.initiate_session(job.target, job.pubkey).await {

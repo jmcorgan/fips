@@ -78,10 +78,15 @@ on `client/` (`crates/fips/examples/native-echo.rs`, `crates/fips/examples/nativ
 ## Rules for this level
 
 - **The RPC connection owns nothing.** A flow lives until its own
-  descriptor reaches end of file, and a listener until its own does,
-  whichever process holds them. The connection keeps a copy of the
+  descriptor reaches end of file or fails, and a listener until its own
+  does, whichever process holds them. The connection keeps a copy of the
   descriptor in its last reply only until the client's next command or
   close.
+- **A flow is ended once, by its reader task (`drain`).** Its writer
+  (`feed`) drops a datagram the socket cannot take, too long or with no
+  room, and goes on. On any other error it signals the reader, which sends
+  what the client had already written and then releases the flow. A
+  second release could take a newer flow on the same peer and ports.
 - **A listener keeps its copy of a handed-over flow** until the client
   writes on it or closes the listener, because xnu's descriptor
   collector flushes a socket whose only reference is an unread message.
@@ -93,7 +98,10 @@ on `client/` (`crates/fips/examples/native-echo.rs`, `crates/fips/examples/nativ
 - **The close rule is measured, not assumed.** Telling a close from an
   empty datagram depends on per-kernel poll semantics; `dgram_probe.rs`
   and the comments in `seqpacket.rs` record what was measured where.
-  Change either only with a new measurement.
+  Change either only with a new measurement. On Linux a peer that closes
+  with data unread is reported as one `ECONNRESET` ahead of the datagrams it
+  had sent, so both halves read past it (`recv_queued`) before the rule
+  applies.
 - **Enabling the API is an operator decision.** Any process that can open
   the socket can send as this node and receive on a port it chooses; the
   socket binds through `../utils/sockbind.rs` with the FIPS access policy.

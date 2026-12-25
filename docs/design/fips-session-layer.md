@@ -152,6 +152,8 @@ until any frame from the responder authenticates under the new keys, and
 the responder sends a CoordsWarmup under them as soon as it has the msg3,
 which ends the resends even when it has no data to send. If the last copy
 goes unheard, the initiator starts a rekey at once to repair the session.
+With no resends configured, it starts that rekey if it has heard nothing
+30 seconds after sending the msg3.
 The initiator's own SessionSetup is resent at 1, 3, 7 and 15 seconds and
 the attempt ends at the handshake timeout (`handshake_timeout_secs`, 30 s
 by default). The responder sends one SessionAck per setup it holds and
@@ -284,8 +286,9 @@ encrypted message includes:
 
 ### Session Idle Timeout
 
-Sessions that see no traffic for a configurable duration (default 90s) are
-torn down. When traffic resumes, a new session is established automatically.
+Sessions that see no traffic for a configurable duration (default 90s, which
+is also the least; 0 turns this off) are torn down. When traffic resumes, a new
+session is established automatically.
 
 Only DataPacket (message type 0x10) send/receive and session establishment
 reset `last_activity`. MMP traffic — SenderReport, ReceiverReport, and

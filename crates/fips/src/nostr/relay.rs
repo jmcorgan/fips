@@ -18,20 +18,23 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::{Stream, StreamExt};
+use futures::stream::SelectAll;
+use futures::{FutureExt, Stream, StreamExt};
 use nostr::event::Event;
 use nostr::filter::{Filter, MatchEventOptions};
-use nostr::message::SubscriptionId;
+use nostr::message::{RelayMessage, SubscriptionId};
 use nostr::types::RelayUrl;
 use nostr_sdk::authenticator::Authenticator;
 use nostr_sdk::client::{Client, ClientBuilder, ClientNotification, ReqTarget};
 #[cfg(test)]
 use nostr_sdk::policy::AdmitPolicy;
+use nostr_sdk::relay::RelayNotification;
 
 use super::log;
 use super::machine::rendezvous::Fetched;
 use super::pump::{Inbox, Msg, ask};
 use super::signal_route::SignalRouter;
+use crate::identity::OsEntropy;
 
 /// The error every relay-client call returns.
 pub(super) type Error = nostr_sdk::error::Error;
@@ -71,6 +74,7 @@ struct Gathered {
     /// Each relay's events, newest first, as `Event` orders them.
     kept: HashMap<RelayUrl, BTreeSet<Event>>,
     unmatched: bool,
+    answered: bool,
 }
 
 impl Gathered {
@@ -80,6 +84,7 @@ impl Gathered {
             filter,
             kept: HashMap::new(),
             unmatched: false,
+            answered: false,
         }
     }
 
@@ -102,8 +107,20 @@ impl Gathered {
         Fetched {
             events: events.into_iter().collect(),
             unmatched: self.unmatched,
+            answered: self.answered,
         }
     }
+}
+
+/// One item for each relay that has sent every event it holds for a fetch.
+type Finished = SelectAll<Pin<Box<dyn Stream<Item = ()> + Send>>>;
+
+/// A fresh subscription id: 16 random bytes in 32 hex characters, the shape
+/// the client's own ids have.
+pub(super) fn subscription_id() -> SubscriptionId {
+    let mut bytes = [0u8; 16];
+    <OsEntropy as fips_core::entropy::EntropySource>::fill(&mut bytes);
+    SubscriptionId::new(hex::encode(bytes))
 }
 
 /// The client's NIP-42 authenticator: it posts a relay's challenge to the
@@ -287,6 +304,10 @@ impl RelayClient {
     /// [`FETCH_KEPT`] of each relay, newest first. It reads until every
     /// relay has said it has sent them all or `timeout` has passed, whatever
     /// any one of them sends. A relay that fails is logged and passed over.
+    /// The result says whether any relay finished its answer, which the
+    /// client's stream does not: it ends alike for a relay that did, one
+    /// that sent nothing, one that disconnected, and one that refused the
+    /// request with no machine-readable reason.
     ///
     /// The filter is applied here because the client does not hold a relay's
     /// answer to it (see [`Self::build`]), and the events are streamed
@@ -297,6 +318,9 @@ impl RelayClient {
         filter: Filter,
         timeout: Duration,
     ) -> Result<Fetched, Error> {
+        let id = subscription_id();
+        // Before the request goes out, so no answer is missed.
+        let mut finished = self.finished(&urls, &id).await?;
         let targets: Vec<(String, Vec<Filter>)> = urls
             .into_iter()
             .map(|url| (url, vec![filter.clone()]))
@@ -304,16 +328,62 @@ impl RelayClient {
         let mut stream = self
             .client
             .stream_events(ReqTarget::manual(targets))
+            .with_id(id)
             .timeout(timeout)
             .await?;
         let mut gathered = Gathered::new(filter);
-        while let Some((relay, item)) = stream.next().await {
-            match item {
-                Ok(event) => gathered.take(relay, event),
-                Err(error) => log::fetch_failed(&relay, &error),
+        // Both are read as they come, since a relay's messages stay in
+        // memory until every reader of its channel has seen them.
+        loop {
+            tokio::select! {
+                item = stream.next() => match item {
+                    Some((relay, Ok(event))) => gathered.take(relay, event),
+                    Some((relay, Err(error))) => log::fetch_failed(&relay, &error),
+                    None => break,
+                },
+                Some(()) = finished.next() => {
+                    gathered.answered = true;
+                    finished.clear();
+                }
             }
         }
+        // The client ends a relay's stream on the same EOSE, read from the
+        // same channel, so one not yet seen is already waiting here. Each
+        // channel is read itself, as the set reads only those it was woken
+        // for, and unconstrained, or tokio could report a full one as empty.
+        gathered.answered |= finished.iter_mut().any(|relay| {
+            tokio::task::unconstrained(relay.next())
+                .now_or_never()
+                .flatten()
+                .is_some()
+        });
         Ok(gathered.finish())
+    }
+
+    /// The relays among `urls` that finish answering the request `id`, from
+    /// now on. It reads each relay's own channel rather than the client's,
+    /// which a relay's message reaches only after the reader that ends the
+    /// request may have seen it. A relay not in the pool is left for the
+    /// request to refuse.
+    async fn finished(&self, urls: &[String], id: &SubscriptionId) -> Result<Finished, Error> {
+        let mut finished = Finished::new();
+        for url in urls {
+            let Some(relay) = self.client.relay(url).await? else {
+                continue;
+            };
+            let id = id.clone();
+            finished.push(Box::pin(relay.notifications().filter_map(
+                move |notification| {
+                    let ended = matches!(
+                        &notification,
+                        RelayNotification::Message { message }
+                            if matches!(&**message, RelayMessage::EndOfStoredEvents(of) if **of == id)
+                    );
+                    std::future::ready(ended.then_some(()))
+                },
+            )));
+        }
+        Ok(finished)
     }
 
     /// Send `event` to `urls`, returning how many relays accepted it. An

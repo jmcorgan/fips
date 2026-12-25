@@ -594,6 +594,10 @@ faults! {
     /// A restart held as a leg stamps the restart dampener when it is
     /// admitted, not at the swap its first frame proves.
     RestartStampsAtOpen,
+    /// A copy of a held redial's or restart's msg1 from another address is
+    /// answered once the redial memory has let its ephemeral go or the
+    /// peering it was held beside is lost or replaced.
+    CandidateCopyAnswered,
     /// A pending redial is never reaped at the handshake timeout.
     RedialNeverExpires,
     /// A second redial for an identity replaces its pending one however

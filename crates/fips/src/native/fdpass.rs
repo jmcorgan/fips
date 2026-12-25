@@ -204,6 +204,13 @@ pub(super) fn recv(sock: RawFd, buf: &mut [u8]) -> io::Result<Chunk> {
             // chunk every caller here already reads as the far end going away.
             // Doing it here rather than in each caller keeps `accept`'s
             // documented EPIPE true on both platforms.
+            //
+            // Linux reports ECONNRESET as well, where the far end closed with
+            // data unread, and nothing is read past it here. On the RPC
+            // connection, a SOCK_STREAM, the queued bytes come before it. On a
+            // listener an arrival could stand behind it, but only where the
+            // program wrote on the listener, which has no use for a message,
+            // and then the daemon that would serve the arriving flow is gone.
             if error.raw_os_error() == Some(libc::ECONNRESET) {
                 return Ok(Chunk { len: 0, fd: None });
             }

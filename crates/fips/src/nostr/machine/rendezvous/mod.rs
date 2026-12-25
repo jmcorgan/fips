@@ -35,7 +35,6 @@ use nostr::types::RelayUrl;
 
 use super::NodeSigner;
 use super::adverts::cache::{AdvertAdmission, Cache};
-use super::adverts::effective_created_at_secs;
 use super::adverts::ingest::{self, MAX_ADVERT_CONTENT_BYTES, MAX_ADVERT_LIST_ENTRIES};
 use super::adverts::publisher::{LocalTransports, PublishPlan, PublishSchedule, Publisher};
 use super::error::Error;
@@ -918,6 +917,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 published: MAX_ADVERT_LIST_ENTRIES,
             });
         }
+        let created = self.local.next_created(now.unix_ms / 1000);
         let signed = serde_json::to_string(&advert)
             .map_err(|e| format!("serde error: {e}"))
             .and_then(|content| {
@@ -927,7 +927,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                     ADVERT_IDENTIFIER,
                     &self.params.app,
                     self.params.advert_ttl_secs,
-                    now.unix_ms,
+                    created.saturating_mul(1000),
                     aux::<E>(),
                 )
                 .map_err(|e| e.to_string())
@@ -939,6 +939,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 return self.publish_finished(now);
             }
         };
+        self.local.signed(created);
         if event.content.len() > MAX_ADVERT_CONTENT_BYTES {
             self.log(Log::AdvertTooLarge {
                 bytes: event.content.len(),
@@ -1260,18 +1261,18 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         }
     }
 
-    /// The fetched advert for a dial or a traversal: the newest valid one
-    /// by the peer, cached if there is room, and used either way.
-    fn fetched_advert(
+    /// The newest advert by `key` among `events` that passes the ingest
+    /// checks. The checks come before the contest, so an event they refuse
+    /// cannot hide an older one that passes.
+    fn newest_checked(
         &mut self,
         key: &PeerKey,
-        outcome: Result<Fetched, String>,
+        events: &[Event],
         now: Now<I>,
-    ) -> Result<OverlayAdvert, Error> {
-        let events = outcome.map_err(Error::Nostr)?.events;
+    ) -> Option<ingest::Checked> {
         let max_age_ms = self.max_age_ms();
         let mut best: Option<ingest::Checked> = None;
-        for event in &events {
+        for event in events {
             // The author test comes first, so a foreign event costs no
             // signature check. A forged event under the peer's key is
             // counted.
@@ -1293,7 +1294,19 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 best = Some(checked);
             }
         }
-        let Some(best) = best else {
+        best
+    }
+
+    /// The fetched advert for a dial or a traversal: the newest valid one
+    /// by the peer, cached if there is room, and used either way.
+    fn fetched_advert(
+        &mut self,
+        key: &PeerKey,
+        outcome: Result<Fetched, String>,
+        now: Now<I>,
+    ) -> Result<OverlayAdvert, Error> {
+        let events = outcome.map_err(Error::Nostr)?.events;
+        let Some(best) = self.newest_checked(key, &events, now) else {
             return Err(Error::MissingAdvert(key.npub.clone()));
         };
         self.log(Log::Resolved {
@@ -1318,10 +1331,13 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         Ok(best.advert)
     }
 
-    /// The stale-advert refetch's outcome: absent on the relays evicts,
-    /// older or equal is the same advert, newer and valid refreshes when
-    /// the cache keeps it. Answers holding nothing we asked for and errors
-    /// change nothing. A forged event counts as absent.
+    /// The stale-advert refetch's outcome: absent on a relay that finished
+    /// its answer evicts, older or equal is the same advert, newer refreshes
+    /// when the cache keeps it. Answers holding no advert by the peer that
+    /// passes the checks, and errors, change nothing. When nothing came back
+    /// and no relay finished its answer, the cached advert stays but the
+    /// failure streak starts over: a relay outage fails a traversal too, and
+    /// must not add up to a cooldown. A forged event counts as absent.
     fn refetched(
         &mut self,
         key: &PeerKey,
@@ -1329,39 +1345,44 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
         outcome: Result<Fetched, String>,
         now: Now<I>,
     ) -> NostrRefetchOutcome {
-        let Ok(Fetched { events, unmatched }) = outcome else {
+        let Ok(Fetched {
+            events,
+            unmatched,
+            answered,
+        }) = outcome
+        else {
             return NostrRefetchOutcome::Skipped;
         };
-        // A forged event is dropped before the contest, as if no relay had
-        // sent it, so a forged newer advert cannot hold back a genuine
-        // refresh, and an answer of forged events alone evicts. The event
-        // chosen is checked again by `check` below; refetches are rare.
+        // A forged event is dropped first, as if no relay had sent it, so an
+        // answer of forged events alone evicts. What is left has its
+        // signature checked again below; refetches are rare.
         let events = self.authentic_only(events);
-        let Some(newest) = ingest::newest_by_author(events.iter(), key.pubkey) else {
+        let Some(newest) = self.newest_checked(key, &events, now) else {
             if unmatched || !events.is_empty() {
-                // The relays answered, but nothing they returned was this
-                // peer's advert. That is no evidence of absence.
+                // The relays answered, but nothing they returned was an
+                // advert by this peer we can use. That is no evidence of
+                // absence.
+                return NostrRefetchOutcome::Skipped;
+            }
+            if !answered {
+                self.failures.reset_unanswered(&key.npub, now.unix_ms);
+                self.status_changed = true;
                 return NostrRefetchOutcome::Skipped;
             }
             self.cache.remove(&key.npub);
             self.reset_streak(&key.npub);
             return NostrRefetchOutcome::Evicted;
         };
-        let relay_created_at = effective_created_at_secs(newest.created_at.as_secs(), now.unix_ms);
-        if cached_created_at.is_some_and(|cached| relay_created_at <= cached) {
+        if cached_created_at.is_some_and(|cached| newest.created_at <= cached) {
             return NostrRefetchOutcome::SameAdvert;
         }
-        let Ok(checked) = ingest::check(newest, &self.params.app, self.max_age_ms(), now.unix_ms)
-        else {
-            return NostrRefetchOutcome::Skipped;
-        };
         let admission = self.cache.insert_fetched(
             &key.npub,
             CachedOverlayAdvert {
                 author_npub: key.npub.clone(),
-                advert: checked.advert,
-                created_at: checked.created_at,
-                valid_until_ms: checked.valid_until_ms,
+                advert: newest.advert,
+                created_at: newest.created_at,
+                valid_until_ms: newest.valid_until_ms,
             },
             now.unix_ms,
         );

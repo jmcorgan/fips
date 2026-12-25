@@ -872,13 +872,13 @@ pub(super) const LAN_TEST_IF: u32 = 1;
 
 /// One mDNS discovery of a fresh npub at `addr`, arriving on
 /// [`LAN_TEST_IF`].
-fn lan_event(addr: &str) -> crate::mdns::LanEvent {
+fn lan_event(addr: &str) -> crate::mdns::LanChange {
     lan_event_on(addr, LAN_TEST_IF)
 }
 
 /// One mDNS discovery of a fresh npub at `addr`, arriving on `interface`.
-fn lan_event_on(addr: &str, interface: u32) -> crate::mdns::LanEvent {
-    crate::mdns::LanEvent::Discovered(crate::mdns::LanDiscoveredPeer {
+fn lan_event_on(addr: &str, interface: u32) -> crate::mdns::LanChange {
+    crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: make_peer_identity().npub(),
         scope: None,
         addr: addr.parse().unwrap(),
@@ -964,7 +964,7 @@ fn loopback_net() -> fips_core::utils::onlink::OnLinkPrefixes {
 /// configure only 127.0.0.1, and a dial whose msg1 send fails keeps its
 /// handshake leg until the stale-connection sweep, so it counts as in
 /// flight just as one that was sent does.
-fn spread_burst() -> Vec<crate::mdns::LanEvent> {
+fn spread_burst() -> Vec<crate::mdns::LanChange> {
     (0..100u16)
         .map(|i| lan_event(&format!("127.0.0.{}:{}", 1 + i / 2, 10_001 + i)))
         .collect()

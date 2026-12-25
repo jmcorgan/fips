@@ -47,6 +47,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
+pub(crate) use floors::raise_mtu;
 #[cfg(target_os = "linux")]
 pub use gateway::{GatewayConfig, GatewayDnsConfig, PortForward, Proto};
 pub use loadlog::LoadLog;
@@ -761,51 +762,30 @@ pub fn read_key_file(path: &Path) -> Result<String, ConfigError> {
     Ok(nsec)
 }
 
-/// Open a key or public key file for writing, without following a symlink at
-/// the path.
+/// Open the public key file for writing, without following a symlink at the
+/// path.
 ///
 /// On Unix the open carries `O_NOFOLLOW`, so a symlink pre-planted at `path`
-/// fails the open instead of having its target truncated. When `enforce_mode`
-/// is set, `mode` is then applied to the open descriptor (`fchmod`) before the
-/// caller writes anything, so a file that already existed at a looser mode is
-/// tightened before any secret bytes reach it. The permission change is made
-/// through the descriptor rather than `std::fs::set_permissions`, which
-/// re-resolves the name and would reopen the window the `O_NOFOLLOW` closes.
-///
-/// `O_NOFOLLOW` covers only the *final* path component. An attacker who can
-/// replace an intermediate directory of the key path is unaffected by it.
+/// fails the open instead of having its target truncated. `O_NOFOLLOW` covers
+/// only the *final* path component. An attacker who can replace an
+/// intermediate directory of the path is unaffected by it.
 ///
 /// On Windows neither the mode handling nor the symlink protection applies;
 /// the file inherits the parent directory's ACLs.
-fn open_mode_enforced(
-    path: &Path,
-    mode: u32,
-    enforce_mode: bool,
-) -> std::io::Result<std::fs::File> {
+fn open_pub_file(path: &Path) -> std::io::Result<std::fs::File> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(mode).custom_flags(libc::O_NOFOLLOW);
+        opts.mode(0o644).custom_flags(libc::O_NOFOLLOW);
     }
 
-    let file = opts.open(path)?;
-
-    #[cfg(unix)]
-    if enforce_mode {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
-    }
-
-    #[cfg(not(unix))]
-    let _ = (mode, enforce_mode);
-
-    Ok(file)
+    opts.open(path)
 }
 
-/// Classify a failure to open a key or public key file for writing.
+/// Classify a failure to open the public key file for writing.
 ///
 /// A refused open is reported as [`ConfigError::KeyPathIsSymlink`] when the
 /// path is in fact a symlink. The check is on the path rather than on the
@@ -870,33 +850,124 @@ fn warn_unmanaged_key_file(path: &Path) {
 
 /// Write a bare bech32 nsec to a key file with restricted permissions.
 ///
-/// On Unix, the file is opened with `O_NOFOLLOW` (a symlink at the path is
-/// refused rather than followed) and forced to mode 0600 (owner read/write
-/// only) before any key material is written, so an existing file at a looser
-/// mode is corrected rather than inherited.
+/// The key is written to `<name>.tmp` beside `path`, synced and renamed over
+/// it, so a write that fails (a full disk, for one) leaves the path as it was:
+/// no file, or the old key. An empty or partial key file would refuse every
+/// later start. The temporary file is removed on any error; one left by a
+/// process that was killed is replaced by the next save.
+///
+/// On Unix the file is forced to mode 0600 (owner read/write only) before any
+/// key material is written, whatever the mode of the file it replaces, and
+/// keeps that file's owner.
+///
+/// A symlink at the path is refused. The check is explicit because a rename
+/// would replace the link; one planted after the check is replaced, and its
+/// target is never written.
 ///
 /// Coverage gap: on Windows the file takes the ACL inherited from its
-/// directory, and neither the mode enforcement nor the symlink protection
-/// applies. `install-service.ps1` restricts `C:\ProgramData\fips` to SYSTEM
-/// and Administrators, but a key written anywhere else gets whatever that
+/// directory, also when it replaces a file with an ACL of its own.
+/// `install-service.ps1` restricts `C:\ProgramData\fips` to SYSTEM and
+/// Administrators, but a key written anywhere else gets whatever that
 /// directory grants.
 pub fn write_key_file(path: &Path, nsec: &str) -> Result<(), ConfigError> {
+    let failed = |source| ConfigError::WriteKeyFile {
+        path: path.to_path_buf(),
+        source,
+    };
+
+    let replaced = match path.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(ConfigError::KeyPathIsSymlink {
+                path: path.to_path_buf(),
+            });
+        }
+        Ok(meta) => Some(meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(failed(e)),
+    };
+
+    let temp =
+        path_beside(path, ".tmp").ok_or_else(|| failed(std::io::ErrorKind::InvalidInput.into()))?;
+    let file = create_key_temp(&temp).map_err(failed)?;
+    if let Err(e) =
+        fill_key_temp(file, nsec, replaced.as_ref()).and_then(|()| std::fs::rename(&temp, path))
+    {
+        let _ = std::fs::remove_file(&temp);
+        return Err(failed(e));
+    }
+    sync_parent(path);
+    Ok(())
+}
+
+/// Create the temporary file a key is written to, in place of any left by an
+/// interrupted save.
+///
+/// The file must be new: opening one that is already there would write the key
+/// where another process may hold it open, or through a symlink.
+fn create_key_temp(temp: &Path) -> std::io::Result<std::fs::File> {
+    match std::fs::remove_file(temp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    opts.open(temp)
+}
+
+/// Write `nsec` to the new temporary file and sync it, first giving it the
+/// mode of a key file and the owner of the file it will replace. The file is
+/// closed on return, which Windows needs before it is renamed or removed.
+///
+/// Without the owner, root overwriting the key of a daemon that runs as
+/// another user would leave that daemon a key it cannot read.
+fn fill_key_temp(
+    mut file: std::fs::File,
+    nsec: &str,
+    replaced: Option<&std::fs::Metadata>,
+) -> std::io::Result<()> {
     use std::io::Write;
 
-    let mut file =
-        open_mode_enforced(path, 0o600, true).map_err(|e| classify_open_error(path, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 
-    file.write_all(nsec.as_bytes())
-        .map_err(|e| ConfigError::WriteKeyFile {
-            path: path.to_path_buf(),
-            source: e,
-        })?;
-    file.write_all(b"\n")
-        .map_err(|e| ConfigError::WriteKeyFile {
-            path: path.to_path_buf(),
-            source: e,
-        })?;
-    Ok(())
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        if let Some(old) = replaced.filter(|old| old.is_file())
+            && old.uid() != file.metadata()?.uid()
+        {
+            fchown(&file, Some(old.uid()), Some(old.gid()))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = replaced;
+
+    file.write_all(nsec.as_bytes())?;
+    file.write_all(b"\n")?;
+    // Some filesystems report a full disk only here.
+    file.sync_all()
+}
+
+/// Sync the directory holding `path`, so that a rename in it outlasts a power
+/// loss. Best effort: the file is already in place, and an error here would
+/// tell the caller it was not saved.
+fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let _ = std::fs::File::open(parent).and_then(|dir| dir.sync_all());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Write a bare bech32 npub to a public key file.
@@ -913,8 +984,7 @@ pub fn write_key_file(path: &Path, nsec: &str) -> Result<(), ConfigError> {
 pub fn write_pub_file(path: &Path, npub: &str) -> Result<(), ConfigError> {
     use std::io::Write;
 
-    let mut file =
-        open_mode_enforced(path, 0o644, false).map_err(|e| classify_open_error(path, e))?;
+    let mut file = open_pub_file(path).map_err(|e| classify_open_error(path, e))?;
 
     file.write_all(npub.as_bytes())
         .map_err(|e| ConfigError::WriteKeyFile {
@@ -933,9 +1003,15 @@ pub fn write_pub_file(path: &Path, npub: &str) -> Result<(), ConfigError> {
 /// `<name>.unused` beside it. Nothing moves a key there now, but one an
 /// earlier release set aside may still be present.
 fn aside_key_path(key_path: &Path) -> Option<PathBuf> {
-    let mut name = key_path.file_name()?.to_os_string();
-    name.push(".unused");
-    Some(key_path.with_file_name(name))
+    path_beside(key_path, ".unused")
+}
+
+/// The path beside `path` whose name is its name with `suffix` appended, or
+/// `None` when `path` has no file name.
+fn path_beside(path: &Path, suffix: &str) -> Option<PathBuf> {
+    let mut name = path.file_name()?.to_os_string();
+    name.push(suffix);
+    Some(path.with_file_name(name))
 }
 
 /// The largest file [`read_identity_file`] will read. A bech32
@@ -2839,6 +2915,10 @@ mod removed_nsec;
 #[cfg(test)]
 #[path = "tests/ephemeral_refusal.rs"]
 mod ephemeral_refusal;
+
+#[cfg(all(test, unix))]
+#[path = "tests/key_save.rs"]
+mod key_save;
 
 #[cfg(test)]
 #[path = "tests/windows_legacy.rs"]

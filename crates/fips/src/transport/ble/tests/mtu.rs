@@ -1,5 +1,6 @@
 //! The link MTU the transport reports for a pooled link, read without
-//! waiting on the pool's lock.
+//! waiting on the pool's lock, and the channels closed unused because the
+//! peer takes less than the least link MTU.
 //!
 //! A child of the `ble` module, so it dials over a mock radio whose links
 //! carry an MTU other than the configured one: a test whose link MTU equals
@@ -207,4 +208,217 @@ async fn the_first_channel_ending_reports_the_next_held_channels_mtu() {
     assert_eq!(mtus.get(&at(2)), Some(1024));
     assert!(pool.remove_channel(&at(2), 2));
     assert_eq!(mtus.get(&at(2)), None);
+}
+
+/// How a channel under test comes about.
+#[derive(Clone, Copy, Debug)]
+enum Opened {
+    /// The peer dials in.
+    Accepted,
+    /// The node dials.
+    Dialled,
+    /// The scan loop probes an advertiser.
+    Probed,
+}
+
+/// What became of a channel once both ends had concluded.
+#[derive(Debug, PartialEq, Eq)]
+struct Outcome {
+    /// Whether the peer saw the channel close, with nothing written on it.
+    closed: bool,
+    /// Whether the link was pooled.
+    pooled: bool,
+    /// Channels counted as rejected.
+    rejected: u64,
+}
+
+/// A started transport over a mock radio that answers every dial with a
+/// channel of MTU `mtu`, and the far ends of its channels as they are dialled.
+async fn started(
+    mtu: u16,
+) -> (
+    BleTransport<MockBleIo>,
+    tokio::sync::mpsc::UnboundedReceiver<MockBleStream>,
+) {
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    let near = BleAddr::parse(at(1).as_str().unwrap()).unwrap();
+    let io = MockBleIo::new("hci0", near.clone());
+    let (far_tx, far) = tokio::sync::mpsc::unbounded_channel();
+    io.set_connect_handler(move |addr, _psm| {
+        let (ours, theirs) = MockBleStream::pair(near.clone(), addr.clone(), mtu);
+        let _ = far_tx.send(theirs);
+        Ok(ours)
+    });
+    let config = BleConfig {
+        advertise: Some(false),
+        ..BleConfig::default()
+    };
+    let mut t = BleTransport::new(TransportId::new(1), None, config, io, tx);
+    t.start_async().await.unwrap();
+    (t, far)
+}
+
+/// Open a channel of MTU `mtu` to a peer that says nothing.
+async fn opened(how: Opened, mtu: u16) -> Outcome {
+    let (mut t, mut far) = started(mtu).await;
+    let near = BleAddr::parse(at(1).as_str().unwrap()).unwrap();
+    let peer = BleAddr::parse(at(2).as_str().unwrap()).unwrap();
+    let theirs = match how {
+        Opened::Accepted => {
+            let (ours, theirs) = MockBleStream::pair(near, peer, mtu);
+            t.io.inject_inbound(ours).await;
+            theirs
+        }
+        Opened::Dialled => {
+            t.connect_async(&at(2)).await.unwrap();
+            far.recv().await.unwrap()
+        }
+        Opened::Probed => {
+            t.io.inject_scan_result(peer).await;
+            far.recv().await.unwrap()
+        }
+    };
+    let mut buf = [0u8; 64];
+    let heard =
+        tokio::time::timeout(std::time::Duration::from_secs(1), theirs.recv(&mut buf)).await;
+    let closed = match heard {
+        Ok(Ok(0)) | Ok(Err(_)) => true,
+        Ok(Ok(n)) => panic!("{n} bytes were written on the channel"),
+        Err(_) => false,
+    };
+    let outcome = Outcome {
+        closed,
+        pooled: t.has_connection(&at(2)).await,
+        rejected: t.stats.snapshot().connections_rejected,
+    };
+    t.stop_async().await.unwrap();
+    outcome
+}
+
+/// A peer that takes fewer than 256 bytes at a time gets nothing at all,
+/// whichever side opened the channel.
+#[tokio::test(start_paused = true)]
+async fn a_channel_whose_peer_takes_under_256_bytes_is_closed_with_nothing_sent() {
+    let closed = Outcome {
+        closed: true,
+        pooled: false,
+        rejected: 1,
+    };
+    let mut wrong = Vec::new();
+    for how in [Opened::Accepted, Opened::Dialled, Opened::Probed] {
+        for mtu in [64, 255] {
+            let got = opened(how, mtu).await;
+            if got != closed {
+                wrong.push(format!("{how:?} at {mtu}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_channel_whose_peer_takes_256_bytes_is_kept() {
+    let kept = Outcome {
+        closed: false,
+        pooled: true,
+        rejected: 0,
+    };
+    for how in [Opened::Accepted, Opened::Dialled, Opened::Probed] {
+        assert_eq!(opened(how, 256).await, kept, "{how:?}");
+    }
+}
+
+/// The dials that open such a channel complete, but the address backs off as
+/// after a refusal, for the node's sends and for the scan loop's probes.
+#[tokio::test(start_paused = true)]
+async fn an_address_whose_channels_are_closed_for_their_mtu_is_not_dialled_on_every_retry() {
+    let dials = |far: &mut tokio::sync::mpsc::UnboundedReceiver<MockBleStream>| {
+        std::iter::from_fn(|| far.try_recv().ok()).count()
+    };
+
+    let (mut t, mut far) = started(255).await;
+    for _ in 0..120 {
+        let _ = t.send_async(&at(2), b"msg1").await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    // At 0, 1, 3, 7, 15, 31 and 63 s, as for a peer that refuses.
+    assert_eq!(dials(&mut far), 7, "the node's dials");
+    t.stop_async().await.unwrap();
+
+    let (mut t, mut far) = started(255).await;
+    let peer = BleAddr::parse(at(2).as_str().unwrap()).unwrap();
+    t.io.inject_scan_result(peer).await;
+    let cooldown = t.config.probe_cooldown_secs();
+    tokio::time::sleep(std::time::Duration::from_secs(cooldown * 16)).await;
+    let n = dials(&mut far);
+    assert!((2..=5).contains(&n), "{n} probes in 16 cooldowns");
+    t.stop_async().await.unwrap();
+}
+
+/// A channel whose radio reports the given send and receive MTUs.
+struct Reporting {
+    inner: MockBleStream,
+    send: u16,
+    recv: u16,
+}
+
+impl BleStream for Reporting {
+    async fn send(&self, data: &[u8]) -> Result<(), TransportError> {
+        self.inner.send(data).await
+    }
+
+    async fn recv(&self, buf: &mut [u8]) -> Result<usize, TransportError> {
+        self.inner.recv(buf).await
+    }
+
+    fn send_mtu(&self) -> u16 {
+        self.send
+    }
+
+    fn recv_mtu(&self) -> u16 {
+        self.recv
+    }
+
+    fn remote_addr(&self) -> &BleAddr {
+        self.inner.remote_addr()
+    }
+}
+
+/// Whether an accepted channel whose radio reports `send` and `recv` is
+/// pooled.
+async fn accepts(send: u16, recv: u16) -> bool {
+    let near = BleAddr::parse(at(1).as_str().unwrap()).unwrap();
+    let peer = BleAddr::parse(at(2).as_str().unwrap()).unwrap();
+    let (inner, _theirs) = MockBleStream::pair(near, peer.clone(), 2048);
+    let (packet_tx, _rx) = tokio::sync::mpsc::channel(64);
+    let channels = Channels {
+        pool: Arc::new(Mutex::new(ConnectionPool::new(
+            7,
+            BleConfig::default().verify_grace(),
+        ))),
+        packet_tx,
+        transport_id: TransportId::new(1),
+        stats: Arc::new(BleStats::new()),
+        next_id: Arc::new(AtomicU64::new(0)),
+        linger: std::time::Duration::from_secs(10),
+    };
+    let admitted = channels
+        .admit(Reporting { inner, send, recv }, peer, false)
+        .await;
+    let pooled = channels.pool.lock().await.contains(&at(2));
+    assert_eq!(admitted.is_ok(), pooled);
+    pooled
+}
+
+/// Zero is a radio that does not know the MTU, not a peer that takes nothing.
+#[tokio::test]
+async fn a_channel_whose_radio_does_not_report_its_mtu_is_kept() {
+    assert!(accepts(0, 2048).await);
+}
+
+/// What the peer takes is what counts, not what this node takes.
+#[tokio::test]
+async fn only_the_send_mtu_closes_a_channel() {
+    assert!(accepts(2048, 200).await);
+    assert!(!accepts(200, 2048).await);
 }

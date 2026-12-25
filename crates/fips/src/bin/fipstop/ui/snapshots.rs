@@ -1659,7 +1659,7 @@ fn transports_row_names_the_interface() {
             "transport_id": 1,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1497,
+            "mtu": 1496,
             "name": "lan",
             "interface": {
                 "name": "br-lan",
@@ -1704,7 +1704,7 @@ fn the_optional_marker_survives_an_80_column_terminal() {
             "transport_id": 2,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1499,
+            "mtu": 1496,
             "name": "mesh0",
             "interface": {
                 "name": "fips-mesh0",
@@ -1750,7 +1750,7 @@ fn an_absent_optional_interface_warns() {
             "transport_id": 2,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1499,
+            "mtu": 1496,
             "name": "mesh0",
             "interface": {
                 "name": "fips-mesh0",
@@ -1794,7 +1794,7 @@ fn an_absent_required_interface_errors() {
             "transport_id": 2,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1499,
+            "mtu": 1496,
             "name": "wan",
             "interface": {
                 "name": "eth0",
@@ -1834,7 +1834,7 @@ fn transport_detail_reports_interface_presence() {
             "transport_id": 3,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1497,
+            "mtu": 1496,
             "name": "wan",
             "interface": {
                 "name": "eth0",
@@ -1886,7 +1886,7 @@ fn transports_columns_align_across_mixed_types() {
                 "local_addr": "0.0.0.0:8443", "stats": {}
             },
             {
-                "transport_id": 3, "type": "ethernet", "state": "up", "mtu": 1497,
+                "transport_id": 3, "type": "ethernet", "state": "up", "mtu": 1496,
                 "name": "dongle2",
                 "interface": {
                     "name": "en25", "presence": "absent", "carrier": false,
@@ -1896,7 +1896,7 @@ fn transports_columns_align_across_mixed_types() {
                 "stats": {}
             },
             {
-                "transport_id": 4, "type": "ethernet", "state": "up", "mtu": 1497,
+                "transport_id": 4, "type": "ethernet", "state": "up", "mtu": 1496,
                 "name": "wifi",
                 "interface": {
                     "name": "en0", "presence": "present", "carrier": true,
@@ -1939,7 +1939,7 @@ fn transports_columns_align_across_mixed_types() {
 fn a_link_puts_its_remote_address_in_the_bound_to_column() {
     let transports = json!({
         "transports": [{
-            "transport_id": 3, "type": "ethernet", "state": "up", "mtu": 1497,
+            "transport_id": 3, "type": "ethernet", "state": "up", "mtu": 1496,
             "name": "wifi",
             "interface": {
                 "name": "en0", "presence": "present", "carrier": true,
@@ -1999,7 +1999,7 @@ fn the_state_column_is_right_aligned() {
                 "local_addr": "0.0.0.0:2121", "stats": {}
             },
             {
-                "transport_id": 2, "type": "ethernet", "state": "up", "mtu": 1499,
+                "transport_id": 2, "type": "ethernet", "state": "up", "mtu": 1496,
                 "name": "mesh0",
                 "interface": {
                     "name": "fips-mesh0", "presence": "absent", "carrier": false,
@@ -2438,7 +2438,7 @@ fn transports_table_cuts_no_header_or_value_at_80_columns() {
                 "mtu": 1400, "stats": {}
             },
             {
-                "transport_id": 3, "type": "ethernet", "state": "up", "mtu": 1497,
+                "transport_id": 3, "type": "ethernet", "state": "up", "mtu": 1496,
                 "name": "lan",
                 "interface": {
                     "name": "br-lan", "presence": "present", "carrier": true,

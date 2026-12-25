@@ -96,7 +96,7 @@ daemon.
 | Flag | Argument | Default | Description |
 | ---- | -------- | ------- | ----------- |
 | `-d`, `--dir` | `DIR` | `/usr/local/etc/fips` (macOS, FreeBSD), `/etc/fips` (other Unix), `C:\ProgramData\fips` (Windows) | Output directory for `fips.key` and `fips.pub`. Matches the directory the platform's packaging installs config into, which is where the daemon derives the key paths from. On Windows the directory is restricted by `install-service.ps1`, so keygen needs an elevated prompt; run the installer first. |
-| `-f`, `--force` | — | off | Overwrite an existing `fips.key`. |
+| `-f`, `--force` | — | off | Overwrite an existing `fips.key`. If the new key cannot be written, the old one is kept. |
 | `-s`, `--stdout` | — | off | Print `nsec` then `npub` to stdout instead of writing files. |
 
 `fips.key` is written with mode `0600` and `fips.pub` with mode `0644`
@@ -282,12 +282,12 @@ within its own time budget or before the probe's overall deadline ran out.
 
 The session stage fails in one of two ways. `send_error` means the
 handshake never started, and `detail` says why: the text
-`session not admitted (table full or half-open share used up)` when session
-admission refused it, which `node.limits.max_sessions` and its half-open
-share decide, or the error the node met starting the handshake. Nothing was
-created, so nothing is left to clean up. `handshake_timeout` means the
-probe's own handshake started and did not complete within the stage's
-budget; what it created is cleaned up as the paragraphs below describe.
+`session not admitted (table full)` when this node already holds
+`node.limits.max_sessions` sessions, or the error the node met starting the
+handshake. Nothing was created, so nothing is left to clean up.
+`handshake_timeout` means the probe's own handshake started and did not
+complete within the stage's budget; what it created is cleaned up as the
+paragraphs below describe.
 `preexisting` is not a failure: another session to the target, established
 or with someone else's handshake in flight, was already there, and the probe
 used or waited on it without touching it.

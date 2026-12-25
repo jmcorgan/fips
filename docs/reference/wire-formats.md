@@ -466,14 +466,19 @@ requester via the transit nodes that forwarded the request.
 
 The `path_mtu` field is initialized to `u16::MAX` by the target and each
 transit hop applies `min(path_mtu, outgoing_link_mtu)`, giving the
-originator an MTU estimate for the discovered path.
+originator the smallest MTU on the way back from the target. The originator
+uses it as a first estimate for traffic toward the target, whose path can
+differ; see
+[fips-mtu.md](../design/fips-mtu.md#proactive-pmtud-sessiondatagram-path_mtu).
 
 **Proof coverage**: Signs
 `(request_id || target || target_coords_cnt || target_coords)`;
 `path_mtu` is excluded from the proof because it is a transit annotation
-modified at each hop. Coordinates are included because proof verification
-at the source confirms the target actually holds the claimed tree position.
-The source verifies the proof upon receipt.
+modified at each hop. Coordinates are included so that nothing on the
+response path can change them unnoticed. The source verifies the proof upon
+receipt. Verification confirms that the holder of the target's key signed
+these coordinates for this request. It does not show that the target holds
+that position in the tree.
 
 ### SessionDatagram (0x00)
 

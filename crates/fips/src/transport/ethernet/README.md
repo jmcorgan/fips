@@ -29,7 +29,12 @@ returns. Start-time absence and a runtime detach are the same transition.
 An interface that goes away part-way through a bind is absent too: when the
 kernel says so (`ENODEV` or `ENXIO`) to the bind itself or to the reads of
 its MAC address and MTU that follow, they return `InterfaceUnavailable` and
-the binder waits. Any other error at the first bind fails the start.
+the binder waits. Any other error at the first bind fails the start, an
+interface MTU below 260 among them: it leaves less than the 256-byte least
+link MTU after the frame header (`effective_mtu`). A bind refused later, on an
+interface that appears or returns with such an MTU, is logged once at `error`
+and retried with a back-off, so raising the MTU is enough. The interface MTU
+is read only at a bind; a change while bound is not seen.
 
 The mutable half of a bound interface (socket, effective MTU, local MAC,
 medium, device index and the receive and beacon tasks) lives in a
@@ -55,7 +60,9 @@ ignored on receipt.
   field lets the receiver trim the zero padding a NIC adds to a short
   frame, which would otherwise be handed to AEAD verification as
   ciphertext. The effective MTU is the interface MTU less these 4 bytes,
-  or the configured `mtu` if smaller.
+  or the configured `mtu` if smaller. It is never below 256: a smaller
+  configured `mtu` is raised by `Config::apply_floors`, and a smaller
+  interface is not bound.
 - Beacon: `[0x01][flags][length 1:2 LE][version 0x01]`, 5 bytes, sent to
   the broadcast address. It carries no key: a beacon tells the node only
   that a FIPS node is at the source MAC, and the node dials it
@@ -70,9 +77,9 @@ ignored on receipt.
   transport dropped without `stop_async`. `dispatch_frame` ignores any frame
   whose source is a group address, since taking one as a peer would send
   link traffic to every host on the segment. It declares `rebind_tests`
-  (Linux only), `detach_tests`, `congestion_tests`, `medium_tests` and
-  `frame_tests` from `tests/`, and still carries an inline `mod tests`
-  block.
+  (Linux only), `detach_tests`, `congestion_tests`, `medium_tests`,
+  `frame_tests` and `mtu_tests` from `tests/`, and still carries an inline
+  `mod tests` block.
 - `io.rs`: the socket abstraction. It selects the platform `PacketSocket`
   by `#[path]` (`io_linux.rs` or `io_macos.rs`, compiled as its child
   module `platform`) and provides `AsyncPacketSocket`: an `AsyncFd`

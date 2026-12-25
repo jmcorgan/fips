@@ -111,10 +111,15 @@ the node runs at the bound and logs one warning at start, on the
 value keeps starting. The keys
 handled this way are `node.link_dead_timeout_secs`,
 `node.cache.coord_ttl_secs`, `node.bloom.update_debounce_ms`,
-`node.bloom.max_inbound_fpr`, `node.lookup.attempt_timeouts_secs`,
+`node.bloom.max_inbound_fpr`, `node.bloom.child_echo_threshold`,
+`node.lookup.attempt_timeouts_secs`,
+`node.lookup.recent_expiry_secs`, `node.lookup.forward_min_interval_secs`
+(a value below its bound is kept, with the same warning),
+`node.session.idle_timeout_secs`,
 `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size`, and under
 `node.rendezvous.nostr` the keys `signal_ttl_secs`, `attempt_timeout_secs`,
-`max_concurrent_incoming_offers` and `max_concurrent_offers_per_npub`. Two
+`max_concurrent_incoming_offers` and `max_concurrent_offers_per_npub`, and
+the `mtu` of every transport instance. Two
 more keep the configured value and are capped only where the bound applies,
 with the same warning saying where: `node.rate_limit.handshake_timeout_secs`
 and `node.rate_limit.handshake_max_resends`. Each key's row gives its bound.
@@ -243,10 +248,10 @@ Handshake rate limiting protects against DoS on the Noise XX handshake path.
 |-----------|------|---------|-------------|
 | `node.rate_limit.handshake_burst` | u32 | `100` | Token bucket burst capacity |
 | `node.rate_limit.handshake_rate` | f64 | `10.0` | Tokens per second refill rate |
-| `node.rate_limit.handshake_timeout_secs` | u64 | `30` | Stale handshake cleanup timeout, and how long a session's first SessionSetup is resent before the attempt is given up. Plus one tick (1 s), it is also how long the node that started a session rekey waits to hear the peer under the new keys before deciding without it (31 s at the defaults). A link rekey attempt is given up within 30 s whatever this says: above 30, every link rekey timer derived from it runs at its 30 s value (the pending hold kept for a peer's rekey still uses the configured value), and a warning at start names the key, the configured value and the 30 used there. Initial link handshakes and session handshakes use the configured value |
+| `node.rate_limit.handshake_timeout_secs` | u64 | `30` | Stale handshake cleanup timeout, and how long a session's first SessionSetup is resent before the attempt is given up. Plus one tick (1 s), it is also how long the node that started a session rekey waits to hear the peer under the new keys before deciding without it (31 s at the defaults). The node that answered the rekey goes on answering messages under the previous keys for 10 s longer than that, and for at least 41 s however low this is set, since the other node may wait longer. A link rekey attempt is given up within 30 s whatever this says: above 30, every link rekey timer derived from it runs at its 30 s value (the pending hold kept for a peer's rekey still uses the configured value), and a warning at start names the key, the configured value and the 30 used there. Initial link handshakes and session handshakes use the configured value |
 | `node.rate_limit.handshake_resend_interval_ms` | u64 | `1000` | Initial resend interval of a link setup handshake message. Not used for a link rekey, whose msg1 is resent at 1, 3, 7 and 15 s (as many of those as `handshake_max_resends` allows, and only those that fall before the rekey is given up, at the earlier of one tick after the last and `handshake_timeout_secs`, which a link rekey caps at 30 s); nor for session handshakes: a session's first SessionSetup and its first SessionMsg3 are resent at 1, 3, 7, 15 and 31 s (the SessionSetup only while `handshake_timeout_secs` lasts), the last message of a session rekey at 1, 3, 7 and 15 s, and the first message of a session rekey first after twice the measured round trip (at least 1 s, and at most `handshake_timeout_secs` less one tick, divided by three: 9 s at the defaults) and then at doubling intervals until `handshake_timeout_secs` |
 | `node.rate_limit.handshake_resend_backoff` | f64 | `2.0` | Link setup handshake resend backoff multiplier (1s, 2s, 4s, 8s, 16s with defaults). Not used for link rekeys or session handshakes |
-| `node.rate_limit.handshake_max_resends` | u32 | `5` | Max resends per handshake attempt: of a link handshake message, a link rekey msg1 included, and of a session's first SessionSetup and first SessionMsg3. Does not limit the first message of a session rekey, which is resent until `handshake_timeout_secs`. For the last message of a session rekey, resends due at or after the wait above are not sent. A handshake to a node this node is not configured to dial, at an address an mDNS advert gave, resends at most 5 times (six msg1 in all) whatever this says; above 5 a warning at start says so |
+| `node.rate_limit.handshake_max_resends` | u32 | `5` | Max resends per handshake attempt: of a link handshake message, a link rekey msg1 included, and of a session's first SessionSetup and first SessionMsg3. Does not limit the first message of a session rekey, which is resent until `handshake_timeout_secs`. For the last message of a session rekey, resends due at or after the wait above are not sent. At 0, a session whose first SessionMsg3 was lost is repaired by a rekey 30 s after the message was sent. A handshake to a node this node is not configured to dial, at an address an mDNS advert gave, resends at most 5 times (six msg1 in all) whatever this says; above 5 a warning at start says so |
 | `node.rate_limit.established_handshake_burst` | u32 | derived | Burst capacity of the established-link bucket. Derived default is `node.limits.max_peers` (128). `0` is refused at startup, since it would refuse every rekey and restart msg1 from an established peer; omit the key for the derived default |
 | `node.rate_limit.established_handshake_rate` | f64 | derived | Refill rate of that bucket. Derived default is `(max_peers / max(node.rekey.after_secs, 1)) * (1 + handshake_max_resends)`, floored at 1.0/s — 6.4/s at shipped defaults. A set value that is not a finite number above 0 is refused at startup |
 | `node.rate_limit.session_setup_burst` | u32 | `64` | Per-link-peer burst for inbound session-setup messages that would open a new session. `0` is refused at startup, since it would refuse every inbound session setup |
@@ -481,10 +486,10 @@ the current coordinates of a mesh address the node already knows.
 |-----------|------|---------|-------------|
 | `node.lookup.ttl` | u8 | `64` | Hop limit for LookupRequest forwarding |
 | `node.lookup.attempt_timeouts_secs` | array&lt;u64&gt; | `[3, 3, 3, 6]` | Per-attempt timeouts. Each entry is the deadline for one `LookupRequest` before sending the next attempt with a fresh `request_id`. Length determines total attempt count; default gives 4 attempts and a 15s total budget. An empty list runs as the default, and entries beyond the 255th are dropped, each with a warning. Every entry but the last should be at least one second longer than the transits' `forward_min_interval_secs`, or a transit that forwarded one attempt may drop the next; the default is sized for the shipped 2s interval, and the node warns at startup when an entry before the last is not longer than its own `forward_min_interval_secs` |
-| `node.lookup.recent_expiry_secs` | u64 | `10` | Dedup cache expiry for recent request IDs |
+| `node.lookup.recent_expiry_secs` | u64 | `10` | Dedup cache expiry for recent request IDs. An answer that comes back after its request has expired may be dropped, so at least 10: a smaller value is raised to 10, with a warning at start naming the key, the configured value and the value used |
 | `node.lookup.backoff_base_secs` | u64 | `0` | Optional post-failure suppression base in seconds; doubles per consecutive failure. `0` disables (default); the per-attempt sequence is the only retry pacing |
 | `node.lookup.backoff_max_secs` | u64 | `0` | Cap on optional post-failure backoff |
-| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer. Raising it above the retry timeouts lets a transit drop lookup retries; see `attempt_timeouts_secs` |
+| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer. At most 2: a larger value would drop other nodes' lookup retries, and runs at 2, with a warning at start naming the key, the configured value and the value used. A value below 2 is kept, with the same warning, and sends more repeated lookups on to other nodes |
 
 ### Peer Rendezvous (`node.rendezvous.*`)
 
@@ -537,7 +542,7 @@ inert otherwise.
 | `node.rendezvous.nostr.advert_refresh_secs` | u64 | `1800` | How often adverts are refreshed in seconds |
 | `node.rendezvous.nostr.startup_sweep_delay_secs` | u64 | `5` | Settle delay after Nostr discovery starts before the one-shot startup advert sweep runs (only used under `policy: open`). Allows the relay subscription backlog to populate the in-memory advert cache before the sweep fires |
 | `node.rendezvous.nostr.startup_sweep_max_age_secs` | u64 | `3600` | Maximum advert age (`now - created_at`) considered by the one-shot startup sweep (only used under `policy: open`). Adverts older than this are skipped on startup; the per-tick sweep still considers them up to `valid_until_ms` |
-| `node.rendezvous.nostr.failure_streak_threshold` | u32 | `5` | Consecutive NAT-traversal failures against a peer before an extended cooldown is applied. At this threshold the daemon also actively re-fetches the peer's advert from `advert_relays` to evict cache entries for peers that have gone away |
+| `node.rendezvous.nostr.failure_streak_threshold` | u32 | `5` | Consecutive NAT-traversal failures against a peer before an extended cooldown is applied. At this threshold the daemon also actively re-fetches the peer's advert from `advert_relays` to evict cache entries for peers that have gone away. The entry is evicted only when at least one relay finishes its answer and none holds the advert; if none answers, it stays. An advert fetch no relay answers, at any retry of a peer that is not in a cooldown, starts the count over, so failures while the relays are out of reach do not add up to a cooldown |
 | `node.rendezvous.nostr.extended_cooldown_secs` | u64 | `1800` | Cooldown applied to a peer once `failure_streak_threshold` is hit. Suppresses both open-discovery sweep enqueues and per-attempt retry firings until elapsed (30 minutes default) |
 | `node.rendezvous.nostr.warn_log_interval_secs` | u64 | `300` | Minimum interval between `NAT traversal failed` WARN log lines for the same peer. Subsequent failures inside the window log at DEBUG to reduce log spam on public-test nodes with many cache-learned peers |
 | `node.rendezvous.nostr.failure_state_max_entries` | usize | `4096` | Maximum entries retained in the per-npub failure-state map. Bounds memory under high cache turnover; oldest entries (by last failure time) are evicted when the cap is exceeded |
@@ -578,7 +583,9 @@ handshake the node initiates against the observed endpoint; a spoofed
 advert carrying another peer's npub fails the handshake and is dropped.
 The node dials an advertised address only when it lies on the link the
 advert's address record arrived on, so an advert carried between subnets
-by an mDNS reflector is not dialled. New LAN dials are paced: at most 8
+by an mDNS reflector is not dialled. It dials from the UDP instance bound to
+that link's interface (`transports.udp.interface`), or, when none is, from
+the one a bare `udp` peer address takes. New LAN dials are paced: at most 8
 handshakes to unconfigured LAN peers are in flight at once, and at most
 2 to any one address.
 LAN discovery requires an active UDP transport (peers dial the
@@ -613,7 +620,7 @@ Controls tree construction and parent selection.
 |-----------|------|---------|-------------|
 | `node.bloom.update_debounce_ms` | u64 | `500` | Least interval between two filter updates to one peer. At least 500: a smaller value is raised to 500, with a warning at start naming the key, the configured value and the value used |
 | `node.bloom.max_inbound_fpr` | f64 | `0.20` | Antipoison cap: reject inbound `FilterAnnounce` frames whose advertised false-positive rate exceeds this value. A value below `0.20`, at or above `1.0`, or NaN runs as `0.20`, with a warning at start naming the key, the configured value and the value used. The default `0.20` corresponds to fill 0.7248 at k=5 (≈2,114 entries on the 1 KB filter); a saturated/poisoned filter is still ~100% FPR and rejected. Senders send their outgoing filter whatever its false-positive rate, so this cap alone decides whether a filter is kept |
-| `node.bloom.child_echo_threshold` | f64 | `0.8` | Child echo guard: refuse a `FilterAnnounce` from a tree child, keeping its previous filter, when the filter contains more than this share of a filter recently sent to that child (the latest, or one of the three distinct ones before it that was replaced less than 99 s ago) beyond what its own fill explains by chance (overlap above `fill + threshold × (1 − fill)`). Applies only when the child already has a stored filter, and to each of those sent filters only when it has at least 128 set bits; an echo of an older filter passes. A refused filter is held, one per child, and accepted 99 s later, or 99 s after the filter it matched was replaced if that came during the wait, so an honest child whose subtree looks like an echo is merged late: usually within about 200 s of its first refusal. A later announce that is accepted, or refused by this guard, replaces the held one; if it is refused, it waits in turn, but no longer than 99 s from the first refusal while the latest filter sent to the child, which it matches, stays the same. Two children whose subtrees trade places after two links are lost can stay refused for longer, while the filter sent to each and the one each announces all change more often than every 99 s. Meaningful in `[0.0, 1.0)`: `1.0` or above disables the guard, a value below `0.0` rejects any child filter overlapping what was sent above chance, and NaN never rejects. Rejections are counted in `bloom.child_role_rejected` |
+| `node.bloom.child_echo_threshold` | f64 | `0.8` | Child echo guard: refuse a `FilterAnnounce` from a tree child, keeping its previous filter, when the filter contains more than this share of a filter recently sent to that child (the latest, or one of the three distinct ones before it that was replaced less than 99 s ago) beyond what its own fill explains by chance (overlap above `fill + threshold × (1 − fill)`). Applies only when the child already has a stored filter, and to each of those sent filters only when it has at least 128 set bits; an echo of an older filter passes. A refused filter is held, one per child, and accepted 99 s later, or 99 s after the filter it matched was replaced if that came during the wait, so an honest child whose subtree looks like an echo is merged late: usually within about 200 s of its first refusal. A later announce that is accepted, or refused by this guard, replaces the held one; if it is refused, it waits in turn, but no longer than 99 s from the first refusal while the latest filter sent to the child, which it matches, stays the same. Two children whose subtrees trade places after two links are lost can stay refused for longer, while the filter sent to each and the one each announces all change more often than every 99 s. At least `0.8`: a smaller value would refuse honest children's filters, and is raised to `0.8`, with a warning at start naming the key, the configured value and the value used. `1.0` or above, or NaN, disables the guard. Rejections are counted in `bloom.child_role_rejected` |
 
 Bloom filter size (1 KB), hash count (5), and size classes are protocol
 constants and not configurable.
@@ -746,7 +753,7 @@ Controls end-to-end session behavior and packet queuing.
 | `node.session.default_ttl` | u8 | `64` | Default SessionDatagram TTL |
 | `node.session.pending_packets_per_dest` | usize | `16` | Queue depth per destination during session establishment |
 | `node.session.pending_max_destinations` | usize | `256` | Max destinations with pending packets |
-| `node.session.idle_timeout_secs` | u64 | `90` | Idle session timeout; established sessions with no application data for this duration are removed. MMP reports (SenderReport, ReceiverReport, PathMtuNotification) do not count as activity |
+| `node.session.idle_timeout_secs` | u64 | `90` | Idle session timeout; established sessions with no application data for this duration are removed. MMP reports (SenderReport, ReceiverReport, PathMtuNotification) do not count as activity. At least 90, because the other end may go on using the session until then: a value from 1 to 89 is raised to 90, with a warning at start naming the key, the configured value and the value used. `0` turns the removal off |
 | `node.session.coords_warmup_packets` | u8 | `5` | Number of initial data packets per session that include the CP flag for transit cache warmup; also the reset count on CoordsRequired/PathBroken receipt |
 | `node.session.coords_response_interval_ms` | u64 | `2000` | Minimum interval (ms) between standalone CoordsWarmup responses to CoordsRequired/PathBroken signals per destination |
 
@@ -946,8 +953,8 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). `"[::]:2121"` carries IPv4 as well as IPv6 where the socket is dual-stack, the default on Linux and macOS; it dials an IPv4 peer only when no other UDP instance is bound to an IPv4 address, or when the peer's address names the instance. |
-| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused |
+| `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). `"[::]:2121"` carries IPv4 as well as IPv6 where the socket is dual-stack, the default on Linux and macOS; it dials an IPv4 peer only when no other UDP instance is bound to an IPv4 address, when the peer's address names the instance, or when the peer's mDNS advert arrived on an interface that only this instance is bound to (`transports.udp.interface`). |
+| `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value, and the daemon warns when clamped. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
 | `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value, and the daemon warns when clamped. |
 | `transports.udp.advertise_on_nostr` | bool | `false` | Include this UDP transport in Nostr endpoint adverts. Implicitly forced false when `outbound_only: true`. |
@@ -970,7 +977,7 @@ root; on macOS it requires read/write access to a `/dev/bpf*` device.
 |-----------|------|---------|-------------|
 | `interface` | string | *(required)* | Network interface name (e.g., `"eth0"`, `"enp3s0"`). Two Ethernet transports that name the same interface are refused at load, whatever their `ethertype` |
 | `ethertype` | u16 | `0x2121` | EtherType |
-| `mtu` | u16 | *(auto)* | Override MTU. Default: interface MTU minus 3 (for frame type + length prefix) |
+| `mtu` | u16 | *(auto)* | Override MTU. Default: interface MTU minus 4 (for the frame header: type, flags and length), which is also the most used. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used. An interface whose own MTU is below 260 is refused; see below |
 | `recv_buf_size` | usize | `2097152` | Socket receive buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.rmem_max` with a warning, as for UDP |
 | `send_buf_size` | usize | `2097152` | Socket send buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.wmem_max` with a warning, as for UDP |
 | `listen` | bool | `true` | Listen for neighbor beacons from other nodes. Renamed from `discovery` in v0.5.0; the old key is still accepted as an alias, so a deployed config loads unchanged |
@@ -1007,6 +1014,13 @@ carrier flap without rebinding. A bridge with nothing plugged into it, such as
 permanently `Degraded`, and starts carrying traffic the moment a port comes up.
 Whether an interface has carrier is reported separately, as `interface.carrier`
 in `show_transports`.
+
+An interface whose MTU is below 260 is refused, since after the 4-byte frame
+header it leaves less than 256 bytes, the least MTU this node runs a link with.
+Found at start, it fails that transport, with a warning naming the interface,
+its MTU and the 260 needed, and the transport is not retried until the daemon is
+restarted. On an interface that appears or returns later, the refusal is logged
+once at `error` and retried, so raising the interface's MTU is enough.
 
 `optional` selects how that absence is reported:
 
@@ -1111,7 +1125,7 @@ overhead.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.tcp.bind_addr` | string | *(none)* | Listen address (e.g., `"0.0.0.0:8443"`). If omitted, outbound-only mode. |
-| `transports.tcp.mtu` | u16 | `1400` | Default MTU. TCP reports the configured `mtu` to FMP and checks sends against it; it does not report a per-connection MTU. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
+| `transports.tcp.mtu` | u16 | `1400` | Default MTU. TCP reports the configured `mtu` to FMP and checks sends against it; it does not report a per-connection MTU. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.tcp.connect_timeout_ms` | u64 | `5000` | Outbound connect timeout in milliseconds |
 | `transports.tcp.nodelay` | bool | `true` | `TCP_NODELAY` (disable Nagle for low latency) |
 | `transports.tcp.keepalive_secs` | u64 | `30` | TCP keepalive interval in seconds (0 = disabled) |
@@ -1149,7 +1163,7 @@ Requires an external Tor daemon providing a SOCKS5 proxy. Three modes:
 | `transports.tor.mode` | string | `"socks5"` | Tor access mode: `socks5` (outbound only), `control_port` (outbound + monitoring), or `directory` (outbound + inbound onion service) |
 | `transports.tor.socks5_addr` | string | `"127.0.0.1:9050"` | SOCKS5 proxy address (host:port) |
 | `transports.tor.connect_timeout_ms` | u64 | `120000` | Connect timeout in milliseconds. Tor circuits take 10–60s. |
-| `transports.tor.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
+| `transports.tor.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.tor.control_addr` | string | `"/run/tor/control"` | Tor control port address: Unix socket path or host:port. Used in `control_port` mode; optional in `directory` mode for monitoring. |
 | `transports.tor.control_auth` | string | `"cookie"` | Control port authentication: `"cookie"`, `"cookie:/path/to/cookie"`, or `"password:<secret>"`. Cookie authentication uses Tor's SAFECOOKIE exchange. A password may not contain a line break; such a config is refused at load. |
 | `transports.tor.cookie_path` | string | `"/var/run/tor/control.authcookie"` | Path to Tor control cookie file. Used when `control_auth` is `"cookie"`. |
@@ -1286,7 +1300,7 @@ outbound links but is not reachable for unsolicited inbound handshakes.
 |-----------|------|---------|-------------|
 | `transports.nym.socks5_addr` | string | `"127.0.0.1:1080"` | `nym-socks5-client` SOCKS5 proxy address (host:port) |
 | `transports.nym.connect_timeout_ms` | u64 | `300000` | Outbound connect timeout in milliseconds. Mixnet SOCKS5 connections traverse 3 mix nodes with timing obfuscation and can take several minutes, so this is generous (300s). |
-| `transports.nym.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. |
+| `transports.nym.mtu` | u16 | `1400` | Default MTU. Sends are checked against it. Received frames are accepted up to 65535 bytes whatever the local value, so peers with different values interoperate. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.nym.startup_timeout_secs` | u64 | `120` | Seconds to wait for `nym-socks5-client` to become ready at startup before giving up |
 | `transports.nym.role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. A Nym path is always of kind Internet, and `kind` is refused here. A link made over Nym never gains a path over a clear transport or over Tor, nor a link made over one of those a path over Nym, whatever the role. See [Multipath](#multipath-nodepath). |
 
@@ -1318,37 +1332,50 @@ adapter but `ble0` is a config error on macOS.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.ble.adapter` | string | `"hci0"` | HCI adapter name |
-| `transports.ble.psm` | u16 | `0x0085` (133) | L2CAP Protocol/Service Multiplexer |
-| `transports.ble.mtu` | u16 | `2048` | Default MTU. Actual MTU is negotiated per-link during L2CAP connection setup. |
+| `transports.ble.psm` | u16 | `0x0085` (133) | L2CAP Protocol/Service Multiplexer. Keep it within `0x0080` to `0x00FF`: a peer ignores an advertised PSM outside that range and dials its own configured one, so a node listening outside it is reached only by nodes configured with the same number. Linux neither listens on nor dials a number above `0x00FF` |
+| `transports.ble.mtu` | u16 | `2048` | Default MTU. Actual MTU is negotiated per-link during L2CAP connection setup. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.ble.max_connections` | usize | `7` | Maximum concurrent BLE connections |
 | `transports.ble.connect_timeout_ms` | u64 | `10000` | Outbound connect timeout in milliseconds; also how long a new link is protected from eviction (never less than 10 s) |
-| `transports.ble.advertise` | bool | `true` | Broadcast BLE beacon advertisements for peer discovery |
+| `transports.ble.advertise` | bool | `true` | Broadcast BLE beacon advertisements for peer discovery. Has no effect with `accept_connections: false`: there is then no listener to advertise |
 | `transports.ble.scan` | bool | `true` | Listen for BLE beacon advertisements from other nodes |
 | `transports.ble.auto_connect` | bool | `false` | Automatically connect to discovered peers |
-| `transports.ble.accept_connections` | bool | `true` | Accept incoming L2CAP connections. With `false` no L2CAP listener is opened, so every inbound connection is refused before any crypto, a held peer's redial included, and the peering then waits for this node's own redial or for link-dead. |
+| `transports.ble.accept_connections` | bool | `true` | Accept incoming L2CAP connections. With `false` no L2CAP listener is opened and nothing is advertised, so every inbound connection is refused before any crypto, a held peer's redial included, and the peering then waits for this node's own redial or for link-dead. |
 | `transports.ble.probe_cooldown_secs` | u64 | `30` | Cooldown before re-probing the same BLE address |
 | `transports.ble.role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. A BLE path is always local, and `kind` is refused here. See [Multipath](#multipath-nodepath). |
 
 **Address format.** BLE peer addresses use the form
 `"adapter/device_address"` — for example, `"hci0/AA:BB:CC:DD:EE:FF"`.
+The adapter chooses the `ble` transport running on it, by the adapter's
+own name: an instance configured with `adapter: default` runs under the
+name of the adapter BlueZ picked. A node with one BLE instance uses it
+whatever adapter the address names. With several, an address naming an
+adapter none of them runs on, or one that failed to start, is not dialled.
+On Linux the dial leaves from the adapter the chosen instance runs on. The
+device address may be written in either letter case.
 
-**Advertising and scanning.** When `advertise` is enabled, the transport
-advertises the FIPS service UUID continuously so that nearby nodes can
-discover and connect via L2CAP, plus the L2CAP PSM its listener actually
-bound, as a service-data structure (see `crates/fips/src/transport/ble/psm.rs` for the
-wire layout and why platforms with OS-assigned PSMs need it). The
+**Advertising and scanning.** When `advertise` and `accept_connections`
+are enabled, the transport advertises the FIPS service UUID continuously so
+that nearby nodes can discover and connect via L2CAP, plus the L2CAP PSM
+its listener actually bound, as a service-data structure (see
+`crates/fips/src/transport/ble/psm.rs` for the wire layout and why
+platforms with OS-assigned PSMs need it). The
 advertisement carries no device name — alongside the PSM a name no longer
 fits the 31-byte legacy PDU, so the node shows up in generic Bluetooth
 scanners as an unnamed device with the FIPS UUID. When `scan` is enabled,
 the transport continuously scans for other FIPS nodes' advertisements and
-learns each peer's advertised PSM; a peer that advertises none is dialled
-at the configured `psm`. Discovered
+learns each peer's advertised PSM; a peer that advertises none, or one
+outside `0x0080` to `0x00FF`, is dialled at the configured `psm`. Discovered
 peers are probed immediately (L2CAP connect) with a cooldown
 (`probe_cooldown_secs`) to prevent rapid re-probing of the same address.
 If two nodes dial each other at the same time, both channels are kept
 until the handshake identifies the peer, and both ends then keep the one
 the node with the smaller node address dialled; the other finishes
 sending what it holds and closes within `connect_timeout_ms`.
+
+**Link MTU.** A connection on which the peer takes fewer than 256 bytes at
+a time, the least MTU this node runs a link with, is closed before anything is
+sent on it, whichever side opened it. One whose radio reports no MTU is
+kept.
 
 **Connection pool.** The `max_connections` parameter limits the number of
 concurrent BLE connections. A link counts as verified once a peer's FIPS
@@ -1409,7 +1436,7 @@ Static peer list. Each entry defines a peer to connect to.
 | `peers[].alias` | string | *(none)* | Human-readable name for logging |
 | `peers[].addresses` | list | `[]` | Transport addresses for the peer. May be left empty (or omitted) when `via_nostr: true`, in which case the daemon resolves endpoints from the peer's Nostr advert at dial time. |
 | `peers[].addresses[].transport` | string | *(required)* | Transport type: `udp`, `tcp`, `ethernet`, `tor`, `nym`, or `ble`. A `udp` entry may be qualified with a named instance as `udp/<instance>` (see below). |
-| `peers[].addresses[].addr` | string | *(required)* | Transport address. UDP/TCP: `"host:port"` (IP or DNS hostname). Ethernet: `"interface/mac"` (e.g., `"eth0/aa:bb:cc:dd:ee:ff"`). BLE: `"adapter/device_address"` (e.g., `"hci0/AA:BB:CC:DD:EE:FF"`). Tor: `".onion:port"` or `"host:port"` |
+| `peers[].addresses[].addr` | string | *(required)* | Transport address. UDP/TCP: `"host:port"` (IP or DNS hostname). Ethernet: `"interface/mac"` (e.g., `"eth0/aa:bb:cc:dd:ee:ff"`). BLE: `"adapter/device_address"` (e.g., `"hci0/AA:BB:CC:DD:EE:FF"`), where the adapter chooses among several `ble` instances. Tor: `".onion:port"` or `"host:port"` |
 | `peers[].addresses[].priority` | u8 | `100` | Address priority (lower = preferred) |
 | `peers[].connect_policy` | string | `"auto_connect"` | Connection policy: `auto_connect`, `on_demand`, or `manual`. Note: `on_demand` and `manual` are reserved for future use; the only policy currently honored at runtime is `auto_connect`. |
 | `peers[].auto_reconnect` | bool | `true` | Retry this peer without limit (exponential backoff), both before its first connection and after MMP link-dead removal. With `node.retry.max_retries: 0` a failed dial schedules no retry, but a link-dead removal is still followed by redials, without backoff, until the peer connects. When `false`, a peer that never connects is given up after `node.retry.max_retries` retry rounds, and a peer removed as link-dead is not redialed |
@@ -1786,7 +1813,7 @@ transports:
   # ethernet:                        # uncomment to enable (requires CAP_NET_RAW)
   #   interface: "eth0"              # required: network interface name
   #   ethertype: 0x2121              # default EtherType
-  #   mtu: null                      # null = interface MTU - 3 (typically 1497)
+  #   mtu: null                      # null = interface MTU - 4 (typically 1496)
   #   recv_buf_size: 2097152         # 2 MB
   #   send_buf_size: 2097152         # 2 MB
   #   listen: true                   # listen for beacons

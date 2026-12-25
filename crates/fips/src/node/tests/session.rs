@@ -5427,7 +5427,7 @@ async fn test_a_drained_stranger_bucket_still_admits_a_setup_naming_an_establish
 
 /// Build a two-node routable mesh with the session table capped for a test
 /// and the setup limiter opened wide, so the cap is the only thing refusing.
-pub(super) async fn make_session_capped_pair(max_sessions: usize) -> Vec<TestNode> {
+async fn make_session_capped_pair(max_sessions: usize) -> Vec<TestNode> {
     let configs = (0..2)
         .map(|_| {
             let mut config = Config::new();

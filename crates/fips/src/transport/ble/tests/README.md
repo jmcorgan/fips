@@ -56,11 +56,26 @@ items.
   or evicted no longer reports its MTU. At the pool, with two channels held
   at one address, it checks that a settlement or the end of the channel
   sends use leaves the address reporting the remaining channel's MTU.
+  Also the channels closed for their MTU: accepted, dialled or probed, one
+  whose send MTU is below 256 closes with nothing written and is not
+  pooled, and the dials that open one back off; one at 256, or whose radio
+  reports 0, is kept, whatever its receive MTU.
   Its mock links carry an MTU other than the configured one, so the link's
   value and the fallback differ. Declared from `mod.rs` as `mod mtu_tests`.
+- `psm.rs`: tests for which listener PSMs learned from a peer are used:
+  the decoders of `../psm.rs` on numbers inside and outside the dynamic
+  range, and the scan loop on adverts handed to it decoded. A number
+  outside the range is not dialled and does not replace one learned
+  earlier; a configured one outside it is dialled. Declared from `mod.rs`
+  as `mod psm_tests`, because `psm.rs` keeps its older inline `mod tests`
+  block.
+- `advertise.rs`: a transport that accepts no connections does not
+  advertise, and one that does advertises its listener's PSM. Declared from
+  `mod.rs` as `mod advertise_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
-  removes, and which LE address type a dial uses. Declared from
+  removes, which LE address type a dial uses, and which local address it
+  is bound to on hosts with one and with several adapters. Declared from
   `io_linux.rs` as `mod bluez_tests`. It is an exception to the
   one-file-per-module rule, because `io_linux.rs` keeps its older inline
   `mod tests` block.

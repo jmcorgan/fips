@@ -31,8 +31,8 @@ fn take_msg1s(sock: &UdpSocket) -> usize {
 }
 
 /// One mDNS advert naming `npub` at `addr` on the tests' interface.
-fn advert(npub: String, addr: std::net::SocketAddr) -> crate::mdns::LanEvent {
-    crate::mdns::LanEvent::Discovered(crate::mdns::LanDiscoveredPeer {
+fn advert(npub: String, addr: std::net::SocketAddr) -> crate::mdns::LanChange {
+    crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub,
         scope: None,
         addr,

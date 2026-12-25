@@ -162,6 +162,19 @@ fn a_malformed_or_zero_read_falls_back() {
     assert_eq!(plan.on_psm_read(Some(&[0, 0])), DialStep::Open(0x0085));
 }
 
+/// A number outside the LE dynamic range is no PSM, whoever serves it.
+#[test]
+fn a_read_outside_the_dynamic_range_falls_back() {
+    let plan = DialPlan::new(0x0085, None);
+    for psm in [0x0100, 0x007F] {
+        assert_eq!(
+            plan.on_psm_read(Some(&psm::encode_psm(psm))),
+            DialStep::Open(0x0085),
+            "{psm:#06x}"
+        );
+    }
+}
+
 // --- advert throttling -----------------------------------------------
 
 #[test]

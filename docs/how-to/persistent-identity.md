@@ -145,8 +145,9 @@ sudo fipsctl keygen --dir /etc/fips
 This writes `/etc/fips/fips.key` (mode `0600`) and
 `/etc/fips/fips.pub` (mode `0644`), prints the new npub on stderr,
 and reminds you to set `persistent: true`. Add `--force` to overwrite
-an existing `fips.key`. Add `--stdout` to print `nsec` then `npub`
-to stdout instead of writing files.
+an existing `fips.key`; if the new key cannot be written, the old one is
+kept. Add `--stdout` to print `nsec` then `npub` to stdout instead of
+writing files.
 
 To put the keypair in a non-default directory (e.g., a per-deployment
 config tree), pass `--dir` and point your `fips.yaml` search at the

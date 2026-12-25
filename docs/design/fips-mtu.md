@@ -15,7 +15,7 @@ oversize), see the relevant how-to under `docs/how-to/`.
 
 A FIPS path can traverse heterogeneous link types — UDP/IP (1357
 default, carries a 1280-byte IPv6 packet), Ethernet (interface
-MTU − 3, typically 1497), BLE (per-connection L2CAP CoC MTU, 2048
+MTU − 4, typically 1496), BLE (per-connection L2CAP CoC MTU, 2048
 default), Tor stream (1400 default), and the planned radio transports
 (51–222) — within a single
 end-to-end session.
@@ -88,7 +88,7 @@ SessionDatagram and LookupResponse. Per-transport defaults:
 | Transport | Default MTU | Per-link MTU source |
 | --------- | ----------- | ------------------- |
 | UDP | 1357 (carries a 1280-byte IPv6 packet) | uniform (`mtu()` fallback) |
-| Ethernet | interface MTU − 3 (typically 1497) | uniform |
+| Ethernet | interface MTU − 4 (typically 1496) | uniform |
 | TCP | 1400 | uniform (configured `mtu`) |
 | Tor | 1400 | uniform |
 | BLE | 2048 default; per-connection L2CAP CoC MTU | per-link (overrides `mtu()`) |
@@ -101,7 +101,8 @@ it does not report a per-connection MTU.
 Every SessionDatagram and LookupResponse carries a 2-byte `path_mtu`
 field. The source initializes it to its outbound value, and each
 transit node applies `min(current, outbound value)` for its next hop
-before forwarding. The destination receives the forward-path minimum.
+before forwarding. The receiver gets the minimum along the path the
+message took.
 
 The outbound value toward a direct peer is the link MTU. With
 multipath on, on a connectionless transport, it is instead the size
@@ -117,10 +118,13 @@ source via PathMtuNotification (see
 [End-to-end echo](#end-to-end-echo-pathmtunotification)).
 
 For LookupResponse, the receiver is the original requester, and the
-annotation is reverse-path-only: the LookupResponse path is the
-return path of the lookup, so the annotated `path_mtu` reflects what
-the requester can use to reach the discovered destination over the
-discovered path.
+annotation is reverse-path-only: the value is the smallest MTU from the
+target back to the requester. The requester uses it as a first estimate
+for the other direction, which can differ in route and in link MTU, so
+the estimate can be too large or too small. The session's own path MTU
+signals lower one that is too large. One that is too small stays in the
+TCP MSS clamp until its entry is released or expires (see
+[Per-destination MTU storage](#per-destination-mtu-storage)).
 
 Because the field is initialized by the source and mins as it travels,
 it converges to the bottleneck without any additional probing. The

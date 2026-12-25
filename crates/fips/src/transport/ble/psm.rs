@@ -54,6 +54,13 @@
 //! undiscoverable rather than merely slower. The primary advertisement is
 //! received passively on every advertising interval, so the PSM must ride it.
 //!
+//! ## Which numbers a reader accepts
+//!
+//! An LE listener's PSM lies in the dynamic range, [`LEARNED_PSMS`]. A reader
+//! ignores any other number a peer gives, in the advertisement or over GATT,
+//! as if the peer had given none (FRC-2301 Section 6.5.1). The configured PSM
+//! is not checked: it is the operator's word, not a peer's.
+//!
 //! ## Compatibility
 //!
 //! A reader ignores trailing bytes, so the value can be extended without
@@ -125,26 +132,26 @@ pub fn encode_psm(psm: u16) -> [u8; PSM_ENCODED_LEN] {
     psm.to_le_bytes()
 }
 
+/// The PSMs a peer's listener may be learned at: the LE dynamic range.
+pub const LEARNED_PSMS: std::ops::RangeInclusive<u16> = 0x0080..=0x00FF;
+
 /// Decode a PSM from advertised service data.
 ///
 /// Returns `None` for absent or truncated data — a legacy UUID-only
-/// advertiser, which the caller answers by dialling the configured PSM.
-/// Trailing bytes are ignored so the value can be extended later without
-/// breaking readers built against this version.
+/// advertiser, which the caller answers by dialling the configured PSM — and
+/// for a number outside [`LEARNED_PSMS`]. Trailing bytes are ignored so the
+/// value can be extended later without breaking readers built against this
+/// version.
 pub fn decode_psm(data: &[u8]) -> Option<u16> {
-    if data.len() < PSM_ENCODED_LEN {
-        return None;
-    }
-    Some(u16::from_le_bytes([data[0], data[1]]))
+    let value = data.first_chunk::<PSM_ENCODED_LEN>()?;
+    Some(u16::from_le_bytes(*value)).filter(|psm| LEARNED_PSMS.contains(psm))
 }
 
 /// Decode a PSM read from the GATT PSM characteristic.
 ///
-/// The same layout as [`decode_psm`], except that zero is rejected: it is
-/// not a valid PSM, and dialling it would fail where falling back to the
-/// requested PSM might not.
+/// The same layout and the same rule as [`decode_psm`].
 pub fn decode_gatt_psm(value: &[u8]) -> Option<u16> {
-    decode_psm(value).filter(|&psm| psm != 0)
+    decode_psm(value)
 }
 
 // ============================================================================
@@ -163,7 +170,7 @@ mod tests {
 
     #[test]
     fn test_round_trip() {
-        for psm in [0u16, 1, 0x0085, 0x00FF, 0x1234, u16::MAX] {
+        for psm in [0x0080u16, 0x0085, 0x00C1, 0x00FF] {
             assert_eq!(decode_psm(&encode_psm(psm)), Some(psm), "psm {psm:#06x}");
         }
     }

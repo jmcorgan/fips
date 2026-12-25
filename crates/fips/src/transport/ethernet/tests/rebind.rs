@@ -146,10 +146,10 @@ impl Drop for BridgeNetns {
     }
 }
 
-/// Start a transport on `interface`, returning it and its packet channel.
-async fn start(id: u32, interface: &str, announce: bool) -> (EthernetTransport, PacketRx) {
+/// A transport on `interface`, not started, and its packet channel.
+fn transport(id: u32, interface: &str, announce: bool) -> (EthernetTransport, PacketRx) {
     let (packet_tx, packet_rx) = packet_channel(1024);
-    let mut transport = EthernetTransport::new(
+    let transport = EthernetTransport::new(
         TransportId::new(id),
         None,
         EthernetConfig {
@@ -161,11 +161,29 @@ async fn start(id: u32, interface: &str, announce: bool) -> (EthernetTransport, 
         },
         packet_tx,
     );
+    (transport, packet_rx)
+}
+
+/// Start a transport on `interface`, returning it and its packet channel.
+async fn start(id: u32, interface: &str, announce: bool) -> (EthernetTransport, PacketRx) {
+    let (mut transport, packet_rx) = transport(id, interface, announce);
     transport
         .start_async()
         .await
         .expect("ethernet start (needs root in the netns)");
     (transport, packet_rx)
+}
+
+/// Whether `transport` comes to `presence` within 30 s.
+async fn reaches(transport: &EthernetTransport, presence: Presence) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while transport.presence() != presence {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    true
 }
 
 /// Whether `rx` holds a packet carrying `payload`, draining what it holds.
@@ -409,5 +427,45 @@ fn a_bound_socket_whose_interface_was_deleted_or_replaced_reads_as_absent() {
         absent("deleted");
         ns.veth(NODE_IF);
         absent("replaced");
+    });
+}
+
+/// An interface too small to carry the least link MTU is refused at start,
+/// and one that comes back too small is left unbound and retried, so raising
+/// its MTU is enough to bring the transport back.
+#[test]
+#[ignore = "needs root: creates network namespaces"]
+fn an_interface_too_small_for_a_256_byte_link_is_not_bound_until_its_mtu_is_raised() {
+    BridgeNetns::new().run(|ns| async move {
+        let (mut small, _rx) = transport(1, NODE_IF, false);
+        ns.ip(&["link", "set", NODE_IF, "mtu", "200"]);
+        let refused = small.start_async().await;
+        assert!(
+            matches!(&refused, Err(TransportError::StartFailed(why)) if why.contains("260")),
+            "a start on an interface of MTU 200: {refused:?}"
+        );
+
+        ns.ip(&["link", "set", NODE_IF, "mtu", "1500"]);
+        let (node, _rx) = start(2, NODE_IF, false).await;
+        ns.ip(&["link", "set", NODE_IF, "down"]);
+        assert!(
+            reaches(&node, Presence::Absent).await,
+            "precondition: the interface went down"
+        );
+        ns.ip(&["link", "set", NODE_IF, "mtu", "200"]);
+        ns.ip(&["link", "set", NODE_IF, "up"]);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_ne!(
+            node.presence(),
+            Presence::Present,
+            "bound to an interface of MTU 200"
+        );
+
+        ns.ip(&["link", "set", NODE_IF, "mtu", "1500"]);
+        assert!(
+            reaches(&node, Presence::Present).await,
+            "not bound 30 s after its MTU was raised"
+        );
+        assert_eq!(node.mtu(), 1496);
     });
 }

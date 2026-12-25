@@ -170,6 +170,47 @@ fn record_protocol_mismatch_after_old_cooldown_lapsed_signals_fresh() {
 }
 
 #[test]
+fn a_refresh_no_relay_answered_starts_the_streak_over() {
+    let mut s = fs();
+    for t in [1000, 1100] {
+        s.record_failure("npub1a", t);
+    }
+    s.reset_unanswered("npub1a", 1200);
+    let d = s.record_failure("npub1a", 1300);
+    assert_eq!(d.consecutive_failures, 1);
+    assert_eq!(d.cooldown_until_ms, None);
+}
+
+#[test]
+fn a_refresh_no_relay_answered_does_not_end_a_running_cooldown() {
+    let mut s = fs();
+    for t in [1000, 1100, 1200] {
+        s.record_failure("npub1a", t);
+    }
+    s.reset_unanswered("npub1a", 11_199);
+    assert_eq!(s.cooldown_until("npub1a", 11_199), Some(11_200));
+    assert_eq!(s.snapshot()[0].1.consecutive_failures, 3);
+    s.reset_unanswered("npub1a", 11_200);
+    let record = &s.snapshot()[0].1;
+    assert_eq!(record.consecutive_failures, 0, "once it has run out");
+    assert_eq!(record.cooldown_until_ms, None);
+}
+
+/// Though a transient failure cut the one the node reads short of it.
+#[test]
+fn a_refresh_no_relay_answered_does_not_end_a_running_mismatch_cooldown() {
+    let mut s = fs();
+    s.record_protocol_mismatch("npub1a", 1000, 100_000);
+    s.record_failure("npub1a", 2000);
+    s.reset_unanswered("npub1a", 50_000);
+    assert!(
+        !s.record_protocol_mismatch("npub1a", 60_000, 100_000),
+        "a further mismatch is a repeat"
+    );
+    assert_eq!(s.cooldown_until("npub1a", 60_000), Some(101_000));
+}
+
+#[test]
 fn size_cap_evicts_oldest_by_last_failure_at() {
     let mut s = fs(); // cap = 8
     for i in 0..10 {

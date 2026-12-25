@@ -97,13 +97,15 @@ pub const MIN_ACTIONABLE_PATH_MTU: u16 = 256;
 ///
 /// Held equal to [`MIN_ACTIONABLE_PATH_MTU`] so no hop legitimately configured
 /// with a small transport MTU loses reactive feedback. It is a separate
-/// constant because the two carriers differ in what they prove: the
-/// authenticated `PathMtuNotification` and the proof-carrying discovery
-/// response come from a party this node has verified, whereas this one comes
-/// from whoever could route a datagram here. What keeps a legal-but-forged
-/// claim from pinning a session is corroboration against what this node has
-/// actually sent, not this floor. Raising it (576 is the value the original
-/// path-MTU floor design proposed, and derives an inner IPv6 MTU of 499)
-/// bounds the outcome of an uncorroborated claim further, at the cost of
-/// ignoring an honest report from any hop configured between the two values.
+/// constant because the carriers differ in what stands behind them. An
+/// authenticated `PathMtuNotification` comes from a party this node has
+/// verified. A discovery response counts only when it answers this node's own
+/// lookup with a valid proof, although the proof does not cover its
+/// `path_mtu`. This one comes from whoever could route a datagram here. What
+/// keeps a legal-but-forged claim from pinning a session is corroboration
+/// against what this node has actually sent, not this floor. Raising it (576
+/// is the value the original path-MTU floor design proposed, and derives an
+/// inner IPv6 MTU of 499) bounds the outcome of an uncorroborated claim
+/// further, at the cost of ignoring an honest report from any hop configured
+/// between the two values.
 pub const MIN_REACTIVE_PATH_MTU: u16 = MIN_ACTIONABLE_PATH_MTU;

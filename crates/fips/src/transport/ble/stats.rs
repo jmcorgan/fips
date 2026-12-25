@@ -26,6 +26,8 @@ pub struct BleStats {
     pub mtu_exceeded: AtomicU64,
     pub connections_established: AtomicU64,
     pub connections_accepted: AtomicU64,
+    /// Channels, dialled or accepted, that a full pool refused or whose peer
+    /// takes fewer than 256 bytes at a time.
     pub connections_rejected: AtomicU64,
     pub connect_timeouts: AtomicU64,
     /// Outbound connects that failed with an error rather than timing out.
@@ -102,7 +104,7 @@ impl BleStats {
         self.connections_accepted.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Record a rejected inbound connection (pool full).
+    /// Record a refused channel (pool full, or its peer's MTU too small).
     pub fn record_connection_rejected(&self) {
         self.connections_rejected.fetch_add(1, Ordering::Relaxed);
     }

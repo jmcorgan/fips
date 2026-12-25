@@ -92,8 +92,8 @@ accept loop and the receive loop bound what a remote can hold:
   timeout. It is not a configuration key; tests override it.
 - **Idle deadline.** `INBOUND_IDLE_TIMEOUT`, 64 s per later complete
   frame, replaced by the node with the bound derived from its liveness
-  timers. A connection carrying a live link receives at least a
-  heartbeat per interval, so the idle deadline never drops it.
+  timers where that is longer. A connection carrying a live link receives at
+  least a heartbeat per interval, so the idle deadline never drops it.
 
 Each deadline covers a whole frame, not a byte, so a remote that drips a
 frame slower than the deadline is dropped. Outbound connections have no

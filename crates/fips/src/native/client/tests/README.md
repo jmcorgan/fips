@@ -13,6 +13,10 @@ file's private items.
   built for. The daemon refuses any other request shape, so a change to
   the client's encoding that the daemon would refuse fails here rather
   than against a live daemon.
+- `close.rs` tests `../mod.rs` as module `close_tests`: when the daemon closes
+  its half with a datagram from the program unread, `recv` returns every
+  datagram the daemon had delivered and only then `EPIPE`. It borrows `stream`
+  and `recv_bounded` from the inline block, which are `pub(super)` for it.
 
 ## Rules
 

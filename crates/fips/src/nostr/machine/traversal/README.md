@@ -28,9 +28,11 @@ it gets back.
   consecutive traversal failures, decides when a repeated failure is logged
   at warning level and when a peer enters its extended cooldown, flags the
   failure that crosses the streak threshold (the runtime then refetches the
-  peer's advert), holds the long cooldown of a protocol mismatch apart from
-  the transient one, keeps the last observed clock skew for `show peers`,
-  and bounds the table, evicting the entries with the oldest failure first.
+  peer's advert), starts the streak over when no relay answered a refetch,
+  unless a cooldown is running, holds the long cooldown of a protocol
+  mismatch apart from the transient one, keeps the last observed clock skew
+  for `show peers`, and bounds the table, evicting the entries with the
+  oldest failure first.
   Its four settings come from `Params`.
 - `gate.rs`: `SignalGate`, the allowance for inbound traversal signals
   ahead of any decryption: one shared token bucket for every sender, since

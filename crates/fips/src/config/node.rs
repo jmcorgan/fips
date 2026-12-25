@@ -371,7 +371,8 @@ pub struct LookupConfig {
     /// longer than the shipped 2 s forward interval; see [`Self::warn_rungs`].
     #[serde(default = "LookupConfig::default_attempt_timeouts_secs")]
     pub attempt_timeouts_secs: Vec<u64>,
-    /// Dedup cache expiry in seconds (`node.lookup.recent_expiry_secs`).
+    /// Dedup cache expiry in seconds (`node.lookup.recent_expiry_secs`). At
+    /// least 10: a smaller value runs as 10, with a warning.
     #[serde(default = "LookupConfig::default_recent_expiry_secs")]
     pub recent_expiry_secs: u64,
     /// Base backoff after lookup failure in seconds (`node.lookup.backoff_base_secs`).
@@ -385,7 +386,9 @@ pub struct LookupConfig {
     pub backoff_max_secs: u64,
     /// Minimum interval between forwarded lookups for the same target from the
     /// same link peer, in seconds (`node.lookup.forward_min_interval_secs`).
-    /// Defense-in-depth against misbehaving nodes.
+    /// Defense-in-depth against misbehaving nodes. At most 2, the default: a
+    /// larger value would refuse other nodes' retries and runs as 2, with a
+    /// warning. A smaller one is kept, with a warning.
     #[serde(default = "LookupConfig::default_forward_min_interval_secs")]
     pub forward_min_interval_secs: u64,
 }
@@ -902,10 +905,10 @@ pub struct BloomConfig {
     /// announce is refused, and its previous filter kept, when it contains
     /// more than this share of a filter we recently sent it beyond what its
     /// own fill explains by chance. The refused filter is held, and accepted
-    /// 99 s or more later unless the child announces again. Default `0.8`;
-    /// meaningful in `[0.0, 1.0)`. `1.0` or above disables the guard; below
-    /// `0.0` rejects any child filter overlapping what we sent above chance;
-    /// NaN never rejects. Counted in `bloom.child_role_rejected`.
+    /// 99 s or more later unless the child announces again. Default `0.8`,
+    /// which is also the least: a lower value would refuse honest children's
+    /// filters and runs as `0.8`, with a warning. `1.0` or above, or NaN,
+    /// disables the guard. Counted in `bloom.child_role_rejected`.
     #[serde(default = "BloomConfig::default_child_echo_threshold")]
     pub child_echo_threshold: f64,
 }
@@ -946,7 +949,9 @@ pub struct SessionConfig {
     pub pending_max_destinations: usize,
     /// Idle session timeout in seconds (`node.session.idle_timeout_secs`).
     /// Established sessions with no application data for this duration are
-    /// removed. MMP reports do not count as activity for this timer.
+    /// removed. MMP reports do not count as activity for this timer. At least
+    /// 90, or 0, which turns the removal off: a value from 1 to 89 runs as 90,
+    /// with a warning.
     #[serde(default = "SessionConfig::default_idle_timeout_secs")]
     pub idle_timeout_secs: u64,
     /// Number of initial data packets per session that include COORDS_PRESENT

@@ -577,7 +577,7 @@ adapter is out. Restart both daemons. Node A logs:
 ```text
 2026-12-06T18:19:03.076784Z  INFO fips::transport::ethernet:
     Ethernet transport started interface=enx0250b6000001
-    mac=02:50:b6:00:00:01 mtu=1497 if_mtu=1500 medium=Wired rebind=false
+    mac=02:50:b6:00:00:01 mtu=1496 if_mtu=1500 medium=Wired rebind=false
 ```
 
 `medium` is what the node read about the interface when it bound it:
@@ -689,7 +689,7 @@ the Ethernet transport counts the adapter as absent. Node A logs:
     local_addr=Some(0.0.0.0:2121)
 2026-12-06T18:19:48.248732Z  INFO fips::transport::ethernet:
     Ethernet transport started interface=enx0250b6000001
-    mac=02:50:b6:00:00:01 mtu=1497 if_mtu=1500 medium=Wired rebind=true
+    mac=02:50:b6:00:00:01 mtu=1496 if_mtu=1500 medium=Wired rebind=true
 2026-12-06T18:19:48.248974Z  INFO fips::transport::ethernet:
     Ethernet interface recovered transport_id=transport:3
     interface=enx0250b6000001

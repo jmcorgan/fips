@@ -1,4 +1,4 @@
-//! How a failed call on an interface is reported.
+//! How a failed call on an interface is reported, and how its MTU is read.
 
 use super::*;
 
@@ -25,4 +25,14 @@ fn a_call_that_fails_for_another_reason_is_a_start_failure_naming_the_call() {
             "errno {errno}: {err:?}"
         );
     }
+}
+
+#[test]
+fn an_interface_mtu_above_the_u16_range_saturates_instead_of_wrapping() {
+    assert_eq!(saturate_mtu(1500), 1500);
+    assert_eq!(saturate_mtu(65535), u16::MAX);
+    assert_eq!(saturate_mtu(65536), u16::MAX);
+    assert_eq!(saturate_mtu(65536 + 1500), u16::MAX);
+    // Past `i32::MAX`, as the signed `ifreq` field shows it.
+    assert_eq!(saturate_mtu(-1), u16::MAX);
 }

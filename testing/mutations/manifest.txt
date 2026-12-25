@@ -422,6 +422,7 @@ StoredAnswersAny	red	fips-core	proto::settle::table::tests::a_msg1_from_the_addr
 RedialTearsDownAtMsg1	red	fips-core	proto::settle::table::tests::a_redials_answer_leaves_the_held_peer_until_a_frame_proves_it
 RestartTearsDownAtMsg1	red	fips-core	proto::settle::table::tests::a_restarts_teardown_comes_at_its_legs_first_frame_after_its_answer_is_asked_for
 RestartStampsAtOpen	red	fips-core	proto::settle::table::tests::a_restart_held_as_a_leg_stamps_the_dampener_at_its_first_frame_not_at_its_msg1
+CandidateCopyAnswered	red	fips-core	proto::settle::table::tests::a_copy_of_a_held_restarts_msg1_from_another_address_is_refused_for_as_long_as_the_restart_is_held
 RedialNeverExpires	red	fips-core	proto::settle::table::tests::a_pending_redials_leg_is_reaped_at_its_deadline
 RedialSlotIgnored	red	fips-core	proto::settle::table::tests::a_second_redial_within_the_unheard_floor_of_the_first_is_held_back
 RedialMemoryIgnored	red	fips-core	proto::settle::table::tests::the_redial_memory_refuses_a_seen_ephemeral

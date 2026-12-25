@@ -111,8 +111,9 @@ pub struct SessionStats {
     /// is sized below what this node legitimately carries, or something is
     /// holding the table full.
     pub table_full: u64,
-    /// A session would have been created but unauthenticated half-open
-    /// entries already hold their share of the table.
+    /// A received setup would have opened a session, or joined one still
+    /// being set up, but unauthenticated half-open setups already hold their
+    /// share of the table.
     pub half_open_full: u64,
     /// A TUN packet to a new destination was dropped because
     /// `node.session.pending_max_destinations` destinations already have

@@ -42,6 +42,18 @@ that file and can reach its private items.
   `key_file_npub`, which names a key an earlier release set aside: it reads
   an ordinary key file and nothing from a symlink, a non-key or an
   oversized file.
+- `key_save.rs`: tests for a key save that fails part way
+  (`write_key_file`, `mod.rs`). A first persistent start that cannot write
+  its key leaves no key file, and the next start generates and saves one; a
+  failed overwrite keeps the old key and its mode; neither leaves a
+  temporary file, nor does a save that fails at the rename. A
+  `fips.key.tmp` left by an interrupted save is replaced, and so is a
+  symlink there, without touching its target. The write is made to fail by
+  a file size limit of zero, which holds for the whole process, so those two
+  tests run in a child process (`testutil::shortage::run_in_child`). That an
+  overwrite by root keeps the old file's owner needs root, so its test is
+  `#[ignore]`d and run by `testing/root-tests.sh`. Unix only: the replacing
+  of an existing key on Windows is covered by no test.
 - `windows_legacy.rs`: tests for what Windows no longer reads from the
   drive-relative `\etc\fips`: `etc_files` (`mod.rs`) reports the peer lists
   left there as well as the config and key; the config search does not
@@ -92,16 +104,23 @@ that file and can reach its private items.
   `fips::config`, naming the key, the configured value and the value used,
   among them an MMP one-way delay window (`node.mmp.owd_window_size`,
   `node.session_mmp.owd_window_size`) below 2, which runs at 2, and above
-  4096, which runs at 4096; a value inside it, and every shipped default, is
-  kept without a warning; a second call changes nothing; and
-  `Node::with_identity` applies the bounds as `Node::new` does. The bloom
+  4096, which runs at 4096; a session idle timeout of 0, which turns the
+  removal off, is kept; a lookup forward interval above 2 s runs at 2 and one
+  below 2 is kept, each with one warning; a value inside its bound, and every
+  shipped default, is kept without a warning; a second call changes nothing;
+  and `Node::with_identity` applies the bounds as `Node::new` does. The bloom
   acceptance cap, a float, has its own tests: a cap outside `[0.20, 1.0)`
   (below 0.20, 1.0 or more, or NaN) runs at 0.20 with one warning, and a cap
-  inside it is left alone with none. So does the lookup retry ladder
+  inside it is left alone with none. So does the child echo threshold, a float
+  too: below 0.8 it runs at 0.8 with one warning, and 0.8 and above, and NaN,
+  are left alone. So does the lookup retry ladder
   (`node.lookup.attempt_timeouts_secs`), a list: an empty ladder runs as the
   default ladder, and a ladder over 255 entries runs its first 255, each with
   one warning; the default ladder and a 255-entry ladder are left alone, and a
-  second call changes neither. Also the test-only
+  second call changes neither. So do the transports' `mtu` keys: on each of
+  the six types, unnamed and named, a value below 256 runs at 256 with one
+  warning naming that instance's key, and 256 and above, and one left unset,
+  are kept. Also the test-only
   `node.cache.test_coord_ttl_secs`: it is written back only when set, survives
   layering through `load_from_paths` and loads through `load_file`, is used by
   `CacheConfig::coord_ttl` only in a `test-overrides` build, and is kept with
@@ -195,7 +214,8 @@ that file and can reach its private items.
 
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,
 `mod tick_setting`, `mod removed_nsec`, `mod ephemeral_refusal`,
-`mod windows_legacy`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,
+`mod key_save`, `mod windows_legacy`, `mod buffers`, `mod grants`,
+`mod sockets`, `mod merge`,
 `mod signal_ttl_floor`, `mod attempt_timeout_floor`, `mod offer_limit_floors`,
 `mod path_tests`, `mod native_flows`, `mod tor_auth`, `mod socket_path`,
 `mod root_search` and `mod defaults`, not as `mod tests`, because `mod.rs`

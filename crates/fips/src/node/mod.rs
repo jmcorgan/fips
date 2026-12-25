@@ -1630,38 +1630,55 @@ impl Node {
     }
 
     /// Resolve a BLE address string (`"adapter/AA:BB:CC:DD:EE:FF"`) to a
-    /// (TransportId, TransportAddr) pair by finding the BLE transport
-    /// instance matching the adapter name.
+    /// (TransportId, TransportAddr) pair: the operational BLE transport on
+    /// the adapter it names, and the address in the form that transport
+    /// gives the peers it hears.
+    ///
+    /// A node with one radio uses it whatever adapter the address names: a
+    /// radio an embedder or macOS supplies has a name of its own, and an
+    /// adapter configured as `default` runs under its real one. A radio of
+    /// several that failed to start has no transport here, so the only one
+    /// left is not taken for it.
     #[cfg(ble_available)]
     fn resolve_ble_addr(&self, addr_str: &str) -> Result<(TransportId, TransportAddr), NodeError> {
-        let ta = TransportAddr::from_string(addr_str);
-        let adapter = crate::transport::ble::addr::adapter_from_addr(&ta).ok_or_else(|| {
-            NodeError::NoTransportForType(format!(
-                "invalid BLE address format '{}': expected 'adapter/mac'",
-                addr_str
-            ))
+        let addr = crate::transport::ble::addr::BleAddr::parse(addr_str).map_err(|e| {
+            NodeError::NoTransportForType(format!("invalid BLE address '{}': {}", addr_str, e))
         })?;
-
-        // Find the BLE transport for this adapter
-        let transport_id = self
+        let radios: Vec<_> = self
             .transports
             .iter()
-            .find(|(_, handle)| handle.transport_type().name == "ble" && handle.is_operational())
-            .map(|(id, _)| *id)
+            .filter_map(|(id, handle)| Some((*id, handle.ble_adapter()?, handle)))
+            .collect();
+        let only = radios.len() == 1 && self.config().transports.ble.len() <= 1;
+        let (transport_id, adapter, _) = radios
+            .into_iter()
+            .filter(|(_, adapter, handle)| {
+                handle.is_operational() && (only || *adapter == addr.adapter)
+            })
+            .min_by_key(|(id, _, _)| id.as_u32())
             .ok_or_else(|| {
                 NodeError::NoTransportForType(format!(
                     "no operational BLE transport for adapter '{}'",
-                    adapter
+                    addr.adapter
                 ))
             })?;
+        Ok((transport_id, addr.on(adapter).to_transport_addr()))
+    }
 
-        // The transport files a dial under the canonical form, so a peer
-        // configured in lower case must resolve to that form to be found.
-        let ble = crate::transport::ble::addr::BleAddr::parse(addr_str).map_err(|e| {
-            NodeError::NoTransportForType(format!("invalid BLE address '{}': {}", addr_str, e))
-        })?;
-
-        Ok((transport_id, ble.to_transport_addr()))
+    /// `candidate`'s address as a path holds it. A BLE address is the one a
+    /// dial of it would use, or, when no radio can dial it now, the one it
+    /// spells, in upper case; any other is its own string.
+    fn path_addr(&self, candidate: &crate::config::PeerAddress) -> TransportAddr {
+        #[cfg(ble_available)]
+        if candidate.transport == "ble" {
+            if let Ok((_, addr)) = self.resolve_ble_addr(&candidate.addr) {
+                return addr;
+            }
+            if let Ok(addr) = crate::transport::ble::addr::BleAddr::parse(&candidate.addr) {
+                return addr.to_transport_addr();
+            }
+        }
+        TransportAddr::from_string(&candidate.addr)
     }
 
     // === Identity Accessors ===

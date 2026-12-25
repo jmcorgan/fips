@@ -165,14 +165,15 @@ use std::thread;
 
 /// Return one datagram to where it came from, then release the flow.
 fn serve(flow: FipsStream) {
-    // Sized at the flow's own limit, so no datagram it can carry is
-    // truncated on the way in and echoed short.
-    let mut buf = vec![0u8; flow.max_payload()];
+    // Sized to hold any datagram, so none is cut short on the way in.
+    // `max_payload` is not that size: a peer whose own limit is larger can
+    // send more. Such a datagram cannot be returned, and `send` says so.
+    let mut buf = vec![0u8; 65535];
     match flow.recv(&mut buf) {
-        Ok(len) => {
-            let _ = flow.send(&buf[..len]);
-            println!("returned {len} bytes to {}", flow.peer_addr());
-        }
+        Ok(len) => match flow.send(&buf[..len]) {
+            Ok(()) => println!("returned {len} bytes to {}", flow.peer_addr()),
+            Err(error) => eprintln!("returning: {error}"),
+        },
         Err(error) => eprintln!("receiving: {error}"),
     }
     // Returning drops the flow, which closes its descriptor. That is what
@@ -260,7 +261,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     flow.send(b"hello")?;
 
-    let mut buf = vec![0u8; flow.max_payload()];
+    let mut buf = vec![0u8; 65535];
     match flow.recv(&mut buf) {
         Ok(len) => println!("{}", String::from_utf8_lossy(&buf[..len])),
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {

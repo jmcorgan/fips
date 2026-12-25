@@ -182,12 +182,14 @@ async fn test_tcp_mixed_transport_coexistence() {
 }
 
 /// A TCP link whose only traffic is heartbeats outlives two inbound idle
-/// deadlines when the deadline is the one the node derives from its own
-/// liveness timers.
+/// deadlines when the deadline is the longest silence the node tolerates on a
+/// link, derived from its own liveness timers.
 ///
 /// This is the healthy-path check for the idle deadline: it uses the real
-/// derivation (`inbound_idle_timeout`), not a hand-picked value, and
-/// short timers so two deadlines fit in a test. Two, not one: a deadline
+/// derivation (`link_silence_ms`), not a hand-picked value, and short timers
+/// so two deadlines fit in a test. A node never sets the deadline under 64 s
+/// (`inbound_idle_timeout`), which two of would take over two minutes, so the
+/// test gives the transports the unfloored value. Two, not one: a deadline
 /// that each frame does not refresh, but one frame does, still lets the
 /// connection outlive the first deadline, and only the second catches it.
 /// Break-check: give the listening node's transport an idle deadline below
@@ -205,13 +207,13 @@ async fn test_tcp_mixed_transport_coexistence() {
 /// real link.
 #[tokio::test]
 async fn tcp_link_kept_alive_only_by_heartbeats_survives_two_idle_deadlines() {
-    use crate::node::handlers::rekey::inbound_idle_timeout;
+    use crate::node::handlers::rekey::link_silence_ms;
 
     let mut config = Config::new();
     config.node.heartbeat_interval_secs = 1;
     config.node.link_dead_timeout_secs = 3;
     config.node.rate_limit.handshake_max_resends = 1;
-    let idle = inbound_idle_timeout(&config.node);
+    let idle = Duration::from_millis(link_silence_ms(&config.node));
     // 1 s of msg1 ladder (one resend), three 1 s ticks, 3 s link-dead.
     assert_eq!(idle, Duration::from_millis(7000));
     let mut nodes = vec![

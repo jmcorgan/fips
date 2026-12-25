@@ -93,9 +93,10 @@ mod echo {
     /// Dropping the flow closes its descriptor, which is what tells the daemon
     /// the flow is finished; there is no close command to send.
     fn serve(flow: FipsStream) {
-        // Sized at the flow's own limit, so no datagram the flow can carry is
-        // truncated on the way in and echoed short.
-        let mut buf = vec![0u8; flow.max_payload()];
+        // Sized to hold any datagram, so none is cut short on the way in.
+        // `max_payload` is not that size: a peer whose own limit is larger can
+        // send more. Such a datagram cannot be returned, and `send` says so.
+        let mut buf = vec![0u8; 65535];
         let len = match flow.recv(&mut buf) {
             Ok(len) => len,
             Err(error) => {

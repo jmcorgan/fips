@@ -96,7 +96,7 @@ Nym is outbound-only (no inbound listener), so there are no
 | `mtu_exceeded` | Packets rejected for MTU violation |
 | `connections_established` | Outbound L2CAP channels kept, including one held beside another |
 | `connections_accepted` | Inbound L2CAP channels kept, including one held beside another |
-| `connections_rejected` | Channels dropped because the pool was full and nothing could be evicted |
+| `connections_rejected` | Channels dropped because the pool was full and nothing could be evicted, or because the peer takes fewer than 256 bytes at a time |
 | `connect_timeouts` | Connection timeout count |
 | `connect_errors` | Outbound connects that failed with an error rather than timing out |
 | `pool_evictions` | Connection-pool entries evicted |

@@ -16,10 +16,10 @@
 //!
 //! **The RPC connection owns nothing.** It carries setup calls and their
 //! replies and then has no further part in anything it opened. A flow lives
-//! until its own descriptor reaches end of file and a listener until its own
-//! does, whichever task holds them, which is what makes a descriptor this API
-//! hands back behave like one a syscall would have. The one exception: the
-//! connection keeps a copy of the descriptor in its last reply until the
+//! until its own descriptor reaches end of file or fails, and a listener until
+//! its own does, whichever task holds them, which is what makes a descriptor
+//! this API hands back behave like one a syscall would have. The one exception:
+//! the connection keeps a copy of the descriptor in its last reply until the
 //! client's next command or its close, for the same reason a listener keeps a
 //! copy of a flow it hands over (below). The shipped client closes the
 //! connection as soon as it has the reply, so for it the copy is gone at once.
@@ -105,7 +105,7 @@ mod unix_impl {
     use std::sync::{Arc, Mutex};
     use tokio::io::BufReader;
     use tokio::net::{UnixListener, UnixStream};
-    use tokio::sync::{Semaphore, mpsc, oneshot};
+    use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
     use tracing::{debug, info, warn};
 
     /// Largest command line a client may send, in bytes.
@@ -979,6 +979,7 @@ mod unix_impl {
                 pin,
             },
         );
+        let failed = Arc::new(Notify::new());
         tokio::spawn(drain(
             id,
             key,
@@ -986,11 +987,12 @@ mod unix_impl {
             Arc::clone(&wiring.sock),
             counts,
             pinned,
+            Arc::clone(&failed),
             outbound.clone(),
             node.clone(),
             Arc::clone(flows),
         ));
-        tokio::spawn(feed(wiring.sock, wiring.inbound));
+        tokio::spawn(feed(wiring.sock, wiring.inbound, failed));
     }
 
     /// Serve one listener until its client closes the descriptor.
@@ -1030,7 +1032,7 @@ mod unix_impl {
         loop {
             // Both arms are cancel-safe. `mpsc::Receiver::recv` is documented
             // so, and `Seqpacket::recv` holds nothing across a cancellation: it
-            // awaits readiness and then performs one `recvmsg`, and
+            // awaits readiness and then reads without awaiting, and
             // `SOCK_SEQPACKET` has no partial message to lose. This is the one
             // property this task's shape depends on.
             let next = tokio::select! {
@@ -1301,6 +1303,12 @@ mod unix_impl {
     /// first datagram the client writes proves it holds the descriptor, so the
     /// copy is let go then, once, and the client's close ends the flow from
     /// there on.
+    ///
+    /// `failed` is [`feed`] saying that the client can no longer be written to,
+    /// which ends the flow. What the client wrote before that is still in the
+    /// socket and is still sent, so from then on this reads without waiting and
+    /// gives the flow back at the first read that finds nothing. A client that
+    /// goes on writing without a pause therefore keeps the flow until it stops.
     #[allow(
         clippy::too_many_arguments,
         reason = "one hand-off of plumbing to a task, with no state to group"
@@ -1312,13 +1320,28 @@ mod unix_impl {
         sock: Arc<Seqpacket>,
         counts: Arc<Counts>,
         mut pinned: bool,
+        failed: Arc<Notify>,
         outbound: mpsc::Sender<Outbound>,
         node: mpsc::Sender<NativeMessage>,
         flows: Arc<Flows>,
     ) {
         let mut buf = vec![0u8; MAX_DATAGRAM];
+        let mut ending = false;
         loop {
-            match sock.recv(&mut buf).await {
+            // Both arms are cancel-safe; `watch` says why for `recv`.
+            let received = if ending {
+                sock.try_recv(&mut buf)
+            } else {
+                tokio::select! {
+                    biased;
+                    () = failed.notified() => {
+                        ending = true;
+                        continue;
+                    }
+                    received = sock.recv(&mut buf) => received,
+                }
+            };
+            match received {
                 Ok(Received::Datagram(len)) => {
                     if pinned {
                         flows.unpin(id);
@@ -1350,7 +1373,9 @@ mod unix_impl {
                     return;
                 }
                 Err(error) => {
-                    debug!(local = key.local, error = %error, "Native API flow read failed");
+                    if !ending {
+                        debug!(local = key.local, error = %error, "Native API flow read failed");
+                    }
                     free(&node, &flows, id, key).await;
                     return;
                 }
@@ -1358,12 +1383,15 @@ mod unix_impl {
         }
     }
 
-    /// Give one flow's registry entry back when its client is done with it.
+    /// Give one flow's registry entry back when the flow has ended.
     ///
-    /// A flow lives until its own descriptor reaches end of file, whether it
-    /// was connected or accepted, so this is the only site that releases one. A
-    /// program serving a flow per exchange depends on it: without the per-flow
-    /// release it walks into the node's flow ceiling.
+    /// A flow lives until its own descriptor reaches end of file or fails,
+    /// whether it was connected or accepted. Only [`drain`] calls this, and it
+    /// then returns, so a flow is released once: when the writer is the one to
+    /// meet the failure it tells the reader rather than calling this itself. A
+    /// second release could take a newer flow on the same peer and ports. A
+    /// program serving a flow per exchange depends on the release: without it
+    /// the program walks into the node's flow ceiling.
     ///
     /// The node's record goes at the same time, so `stats` on a closed flow
     /// reports what a client would find with any other name: no such flow.
@@ -1379,24 +1407,40 @@ mod unix_impl {
 
     /// Write datagrams the node delivered onto the client's descriptor.
     ///
+    /// This is the flow's only writer, so it stops only when the flow does: on
+    /// a failure that is about one datagram it drops that datagram, and on any
+    /// other it signals `failed`, on which [`drain`] ends the flow. Returning
+    /// without the signal would leave the registration, the port and the reader
+    /// alive with nothing to write, and every later inbound datagram would be
+    /// counted as a full queue for the rest of the flow's life.
+    ///
+    /// **A datagram too long for the socket is dropped.** The kernel refuses
+    /// one longer than the send buffer with `EMSGSIZE`, and a small
+    /// `pending_per_flow` makes that buffer smaller than a jumbo-MTU transport
+    /// can deliver. The next datagram may well fit.
+    ///
     /// **A full client buffer drops the datagram and keeps the flow.** On Linux
     /// this never arrives here: the send reports `EAGAIN` and `Seqpacket::send`
     /// waits for the client to drain. Darwin's `SOCK_DGRAM` has no sender-side
     /// queue to wait on, so an unread client surfaces as `ENOBUFS` on the send
-    /// itself. Returning on it would end this flow's only writer while the
-    /// registration, the port and the reader all stayed alive, so every later
-    /// inbound datagram would be counted as a full queue for the rest of the
-    /// flow's life, and a client that resumed reading would never recover.
-    /// Dropping the datagram is what a datagram API does when the far end
-    /// cannot take it.
-    async fn feed(sock: Arc<Seqpacket>, mut inbound: mpsc::Receiver<Datagram>) {
+    /// itself. Dropping the datagram is what a datagram API does when the far
+    /// end cannot take it, and a client that resumes reading recovers.
+    async fn feed(
+        sock: Arc<Seqpacket>,
+        mut inbound: mpsc::Receiver<Datagram>,
+        failed: Arc<Notify>,
+    ) {
         while let Some(datagram) = inbound.recv().await {
             if let Err(error) = sock.send(&datagram).await {
-                if error.raw_os_error() == Some(libc::ENOBUFS) {
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::ENOBUFS) | Some(libc::EMSGSIZE)
+                ) {
                     debug!(error = %error, "Native API flow write dropped a datagram");
                     continue;
                 }
-                debug!(error = %error, "Native API flow write failed");
+                debug!(error = %error, "Native API flow write failed, ending the flow");
+                failed.notify_one();
                 return;
             }
         }
@@ -1572,23 +1616,35 @@ mod tests {
     /// these tests exercise the whole request and reply path rather than a
     /// stand-in for it.
     pub(super) fn connect() -> (Connection, mpsc::Receiver<Outbound>) {
-        wire_connection(true)
+        wire_connection(true, |_| ())
+    }
+
+    /// The same connection, with each answer the registry gives handed to
+    /// `served`.
+    pub(super) fn connect_watched(
+        served: impl FnMut(link::Served) + Send + 'static,
+    ) -> (Connection, mpsc::Receiver<Outbound>) {
+        wire_connection(true, served)
     }
 
     /// The same connection with the debug commands off, as a packaged node has
     /// them.
     fn connect_without_debug() -> (Connection, mpsc::Receiver<Outbound>) {
-        wire_connection(false)
+        wire_connection(false, |_| ())
     }
 
     /// Build a connection over a real registry, with the debug gate as given.
-    fn wire_connection(debug: bool) -> (Connection, mpsc::Receiver<Outbound>) {
+    fn wire_connection(
+        debug: bool,
+        mut served: impl FnMut(link::Served) + Send + 'static,
+    ) -> (Connection, mpsc::Receiver<Outbound>) {
         let (tx, mut rx) = mpsc::channel::<NativeMessage>(16);
         tokio::spawn(async move {
             let mut registry = Registry::new(limits());
             let mut now = 0u64;
             while let Some(message) = rx.recv().await {
-                link::serve(&mut registry, message, at::<HostClock>(now), MAX_PAYLOAD);
+                let now_at = at::<HostClock>(now);
+                served(link::serve(&mut registry, message, now_at, MAX_PAYLOAD));
                 now += 1;
             }
         });
@@ -2068,7 +2124,7 @@ mod tests {
     /// turns of the runtime, and on macOS and FreeBSD the reader notices the
     /// close itself only when it next retries. Bounded by [`CLOSE_WAIT`], so a
     /// flow that is never released names itself.
-    async fn forgotten(connection: &mut Connection, flow: u64) {
+    pub(super) async fn forgotten(connection: &mut Connection, flow: u64) {
         let line = format!(r#"{{"command":"stats","params":{{"flow_id":{flow}}}}}"#);
         let mut last = serde_json::Value::Null;
         let gone = eventually(async || {
@@ -2809,7 +2865,7 @@ mod tests {
         // The debug commands answer under the same errno contract as the two
         // setup calls. Without a code the reply reaches a client as
         // ECONNREFUSED, which says nothing about the argument that was wrong.
-        let (mut connection, _outbound) = wire_connection(true);
+        let (mut connection, _outbound) = connect();
         let value = ask(
             &mut connection,
             &arrival_from("not-an-npub", 4242, 5000, "00"),
@@ -2835,7 +2891,7 @@ mod tests {
     }
 
     /// Open a flow and return its identifier, local port and client half.
-    async fn open_flow(connection: &mut Connection) -> (u64, u16, StdUnixStream) {
+    pub(super) async fn open_flow(connection: &mut Connection) -> (u64, u16, StdUnixStream) {
         let (value, client) = open(
             connection,
             &format!(r#"{{"command":"connect","params":{{"peer":"{PEER}","remote_port":4242}}}}"#),

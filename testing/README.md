@@ -935,11 +935,11 @@ shorter burst can be missed, though the limit itself still catches one.
 
 ### Root-only tests (`root-tests.sh`)
 
-The unit tests that need root and network namespaces are `#[ignore]`d, so the
-ordinary unit-test runs skip them; they are `environment` entries in
-`ignored-tests.txt`. [`root-tests.sh`](root-tests.sh) is the one place that
-lists the `--ignored` filters that run them and how many tests each filter must
-pass:
+The unit tests that need root, most of them with network namespaces, are
+`#[ignore]`d, so the ordinary unit-test runs skip them; they are `environment`
+entries in `ignored-tests.txt`. [`root-tests.sh`](root-tests.sh) is the one
+place that lists the `--ignored` filters that run them and how many tests each
+filter must pass:
 
 ```text
 testing/root-tests.sh <bin>

@@ -34,6 +34,12 @@ module itself and two kinds of test file beside it.
 
 Child modules of `mod.rs`:
 
+- `absent_advert.rs`: the stale-advert refetch evicts a cached advert only on
+  a relay's word. Through the pump and the relay client, against scripted
+  relays: a relay that never answers, one that ends the request with CLOSED
+  (with a machine-readable reason and without), and one that cannot be
+  reached each leave the entry cached; one relay's finished, empty answer
+  evicts it whatever the relays beside it do.
 - `clock_skew.rs`: the clock-skew estimate (`estimate_clock_skew` in
   `machine/signal.rs`) yields no estimate, rather than a panic or a wrapped
   figure, when the responder's timestamps are outside the `i64` range or
@@ -83,9 +89,10 @@ Child modules of `mod.rs`:
   that a port-unreachable does not fail a receive on the traversal socket
   at all.
 - `scripted_relay.rs`: no tests, but the loopback relay the tests of
-  `pump.rs` and `relay.rs` script: it answers each client message with what
-  the test gives, sends what the test pushes (a CLOSED, an event nobody asked
-  for), and records what it was asked for on which connection.
+  `absent_advert.rs`, `npub_spelling.rs`, `pump.rs` and `relay.rs` script: it
+  answers each client message with what the test gives, sends what the test
+  pushes (a CLOSED, an event nobody asked for), and records what it was asked
+  for on which connection.
 - `seen_session_cap.rs`: the seen-sessions memory
   (`Election::note_session_seen` in `machine/traversal/election.rs`) never
   forgets a session id whose offer can still be fresh. A full memory refuses
@@ -185,10 +192,11 @@ Tests of one file, each named `nostr::<file>::tests::...`:
   none; a subscribe repeated under its id leaves the client one
   subscription; a fetch from a relay that floods it, beside an honest one,
   returns the flood's newest four matches and the honest relay's answer,
-  whether the flood ends or runs to the timeout; and each part of a fetch's
-  filter keeps an event out. The adapters here
-  answer authentication with `SignerAuthenticator`, so these tests check the
-  adapter's wiring; the pump's own answer is `pump.rs`'s.
+  whether the flood ends or runs to the timeout, and says the relays
+  finished their answers, as one from a relay that asked for authentication
+  first does; and each part of a fetch's filter keeps an event out. The
+  adapters here answer authentication with `SignerAuthenticator`, so these
+  tests check the adapter's wiring; the pump's own answer is `pump.rs`'s.
 - `signal_route.rs`, of `signal_route.rs`: the admission policy takes a
   traversal signal off the pool's channel and queues it on its own, once
   however many relays deliver it, and leaves every other event to the pool.

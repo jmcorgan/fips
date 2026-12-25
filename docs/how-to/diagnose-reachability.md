@@ -43,7 +43,7 @@ that change what you do next:
 | bloom | `no_tree_peers` | claimed, but no tree peer to ask | This node has nobody to ask. Check its own links with `fipsctl show peers`. |
 | path | `disjoint_trees` | different spanning-tree roots | The two nodes are in separate spanning trees: a partition, unless the session stage succeeds, in which case the trees were reconverging. |
 | path | `no_next_hop` | no next hop toward this target | Local preview only; read the session stage. |
-| session | `send_error` | could not send: session not admitted (table full or half-open share used up) | This node refused to open the session itself. See [Session not admitted](#session-not-admitted). |
+| session | `send_error` | could not send: session not admitted (table full) | This node refused to open the session itself. See [Session not admitted](#session-not-admitted). |
 | session | `handshake_timeout` | gave up waiting for the handshake to complete | Traffic is lost in one direction or both, or the coordinates are cached for an identity the target no longer holds (below). |
 | rtt | `no_report` | no receiver report of any kind within the budget | Loss or congestion on the path. Retry (a retry within the session idle timeout reuses the session the first probe left, so its session stage reports it preexisting); see [diagnose-mtu-issues.md](diagnose-mtu-issues.md) if bulk traffic also stalls. When the target is a direct peer whose link holds more than one path, see [diagnose-path-switching.md](diagnose-path-switching.md). |
 | rtt | `sub_millisecond` | reports arrived but every sample measured under 1 ms | Not loss: expected on loopback and same-host meshes. |
@@ -93,14 +93,19 @@ nodes dial a relay. Look for it in `show sessions` instead.
 ## Session not admitted
 
 A probe whose session stage fails with `send_error` and the detail
-`session not admitted (table full or half-open share used up)` sent no
-handshake: this node's own session table refused the new session. The
-table holds at most `node.limits.max_sessions` sessions (1024 by
-default; `0` means no limit), and sessions still being set up, which are
-not yet authenticated, may take at most half of it. The same limit
-applies to every new session, outbound and inbound, so while it binds,
-traffic to or from a node this one holds no session with fails as well.
-Two counters say which limit refused it:
+`session not admitted (table full)` sent no handshake: this node's own
+session table refused the new session. The table holds at most
+`node.limits.max_sessions` sessions (1024 by default; `0` means no
+limit). That limit applies to every new session, outbound and inbound,
+so while the table is full, traffic to or from a node this one holds no
+session with fails as well.
+
+Session setups received from other nodes have a second limit: until the
+sender is authenticated, they may take at most half of the table. It
+never refuses a session this node opens itself, so it does not cause
+this probe failure, but while it binds, a node this one holds no session
+with may be unable to open one to it. Two counters tell the limits
+apart:
 
 ```sh
 fipsctl stats metrics |
@@ -113,10 +118,11 @@ fipsctl show sessions | jq '.sessions | length'
   `node.limits.max_sessions`; each session holds a little over 6.6 KB.
   A session that carries no traffic is closed after
   `node.session.idle_timeout_secs` (90 s by default).
-- `half_open_full` rising means sessions are being opened and never
-  completed, as a flood of session setups does. `setup_rate_limited`
-  counts the setups the per-neighbour limit refused before they reached
-  the table.
+- `half_open_full` rising means other nodes are opening sessions and
+  never completing them, as a flood of session setups does. This node's
+  own new sessions still open while the table has room.
+  `setup_rate_limited` counts the setups the per-neighbour limit refused
+  before they reached the table.
 
 The counters are described in the
 [metrics reference](../reference/metrics.md#session).

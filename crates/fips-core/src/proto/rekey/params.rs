@@ -24,6 +24,14 @@ const ELICIT_REPEATS: u8 = 2;
 /// Rekey msg3 resends of a next-only delayed cutover: 1, 3, 7 and 15 s.
 const DELAY_RESENDS: u8 = 4;
 
+/// The least time after its cutover for which a responder prompts an
+/// initiator still sending under the previous epoch (41 s, FRC-1501 Section
+/// 3.5): the default confirmation window plus the default drain window. The
+/// initiator's window follows the initiator's own handshake timeout, so a
+/// responder with a shorter timeout must not stop at its own. Only a
+/// responder that cuts over at the msg3 reads it, which a link's does not.
+const SPAN: Duration = Duration::from_secs(41);
+
 /// The offset of the last first-message resend of a doubling ladder with
 /// `resends` rungs from one second, whether or not it falls inside the
 /// attempt budget: 31 s at the default five. The budget of an IK msg1
@@ -256,7 +264,9 @@ pub struct Params {
     pub(crate) cfg: Config,
     /// The confirmation window: the handshake timeout plus one check.
     pub(crate) confirm: Duration,
-    /// The confirmation window plus one drain window.
+    /// How long after its cutover a responder prompts an initiator still
+    /// sending under the previous epoch: the confirmation window plus one
+    /// drain window, at least [`SPAN`].
     pub(crate) span: Duration,
     /// The cap on the probe grace.
     pub(crate) grace: Duration,
@@ -271,6 +281,11 @@ pub struct Params {
     pub(crate) first: Schedule,
     /// Resends of a retained final message in the current epoch.
     pub(crate) fin: Schedule,
+    /// As `fin`, for a first handshake. With no resends configured it is one
+    /// rung after the silence interval that sends nothing: the message must
+    /// be kept, since the tie-break between crossing first handshakes reads
+    /// it, and must be dropped, since no rekey starts while it is kept.
+    pub(crate) opening: Schedule,
     /// Rekey msg3 probe rungs and keepalive-only rungs.
     pub(crate) probes: Schedule,
     /// Probe rungs after a revert.
@@ -291,7 +306,7 @@ impl Params {
         } else {
             cfg.handshake.saturating_add(cfg.check)
         };
-        let span = confirm.saturating_add(cfg.drain);
+        let span = confirm.saturating_add(cfg.drain).max(SPAN);
         let rung_secs = cfg.handshake.saturating_sub(cfg.check).as_secs() / 3;
         let rung = Duration::from_secs(rung_secs);
         let gap = cfg.drain.saturating_sub(Duration::from_secs(2)) / 2;
@@ -300,6 +315,11 @@ impl Params {
         let budget = exhausted.min(cfg.handshake);
         let (first, first_inert) = Schedule::doubling(RUNG, cfg.resends, Some(budget));
         let (fin, _) = Schedule::doubling(RUNG, cfg.resends, None);
+        let opening = if cfg.resends == 0 {
+            Schedule::quiet(cfg.silence)
+        } else {
+            fin
+        };
         let (probes, probe_inert) = Schedule::probes(RUNG, cfg.resends, confirm, gap);
         let (revert, _) = Schedule::probes(RUNG, REVERT_PROBES, cfg.revert, gap);
         let (elicit, _) = Schedule::doubling(RUNG, ELICIT_REPEATS, None);
@@ -317,6 +337,7 @@ impl Params {
             budget,
             first,
             fin,
+            opening,
             probes,
             revert,
             elicit,

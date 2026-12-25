@@ -198,7 +198,7 @@ Its `why`:
 | `Timeout` | Three probes in a row went unanswered on a Live path. |
 | `Retired` | Ten probes in a row went unanswered on a Suspect path. |
 | `Exhausted` | Eight probes in a row went unanswered on a Probing path. |
-| `Carrier` | The path's transport lost carrier. Read on a link of more than one path, on a transport that reads carrier, such as Ethernet; a UDP instance bound to an interface does not. |
+| `Carrier` | The path's transport lost carrier. A loss is read on a link of more than one path, on a transport that reads carrier: only Ethernet does, not a UDP instance bound to an interface. |
 | `Unreachable` | A send on the path failed because the address was unreachable. |
 | `Dropped` | A send on the path found its connection gone, on a transport that uses connections: TCP, Tor, Nym or Bluetooth. The node opens another if the address is configured, advertised, discovered or given with `fipsctl connect`, and otherwise waits for the peer to. |
 | `Returned` | The path's transport regained carrier. |
@@ -231,7 +231,7 @@ Find the case that matches:
 | `why=Rule(Dial)` | The peer ACL denies the peer. | Fix the ACL. |
 | `why=Table` or `why=Full` | The link already holds eight candidates, or its path limits (eight per link, four per transport) are full with nothing that may be discarded. | Remove addresses the peer no longer has. |
 | The path appears as `probing` and goes `dead` with `why=Exhausted` | Eight probes went unanswered. The address is wrong or blocked, or the peer refuses the path: it logs `Path input refused` with `why=Rule(Accept)` when its transport would refuse this node's handshake (`accept_connections: false`, the default on Ethernet, `outbound_only: true` or its ACL) and it holds no path at this node's address of its own, or `why=Rule(Kind)` when it has `mix_kinds: false`. | Check the port and firewall at both ends, and read the peer's log. |
-| A path that was dead is gone after a while and is not tried again | A Dead path that is not active is discarded after 600 seconds when another path is Live or it was never acked, and its address is then held back until a source reports it afresh. A configured address is not reported again while the configuration is unchanged. | Once the path has been discarded, run `fipsctl connect <peer> <address> <transport>`, which always reports it afresh. Carrier returning on the transport, its interface coming back, or local discovery finding the peer again on it releases the address too. |
+| A path that was dead is gone after a while and is not tried again | A Dead path that is not active is discarded after 600 seconds when another path is Live or it was never acked, and its address is then held back until a source reports it afresh. A configured address is not reported again while the configuration is unchanged. | Once the path has been discarded, run `fipsctl connect <peer> <address> <transport>`, which always reports it afresh. These release the address with no command: carrier returning on its Ethernet transport, however many paths the link has left; its interface coming back; local discovery finding the peer again on the transport; and a frame from the peer at that address. With mDNS the peer is found again when its advert comes back after it was withdrawn or expired, at most once a minute for one address. Carrier is read on this node's own interface, so a cable pulled on the far side of a switch changes nothing here. |
 
 ## A pin that is not in force
 
@@ -355,7 +355,9 @@ and `score`, then these causes in order:
    to every 30 seconds; the path that carried the link when it went
    silent is probed every second for its first 30 seconds. Either way
    it must answer before it can carry the link. A path discarded after
-   600 seconds Dead needs a fresh report (above).
+   600 seconds Dead comes back with the carrier too, as a new path. If
+   this node's own interface kept its carrier, as when the cable was
+   pulled beyond a switch, it needs a fresh report instead (above).
 
 A pin, a higher `role` tier, `role: preferred`, and an active path
 that cannot carry the node's 1,071-byte `FilterAnnounce` where another

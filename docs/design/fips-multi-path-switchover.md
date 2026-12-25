@@ -252,17 +252,25 @@ path message where it builds one; the transport sees only ciphertext.
 Transports that send at once, with no queue of their own, are unaffected.
 
 The other inputs are faster than timeouts where the node has them. On
-interface-bound transports the node reads carrier for the links of more than
-one path that use them. A loss makes each Live path on that transport
-Suspect and tells the peer with a `PathClose` on another path, and a return
-brings Dead paths back to Probing. An unreachable error on a send, or one
-saying the path's connection has gone, makes a Live path Suspect. A link of
-one path ignores all of these and is left to the heartbeat. A carrier
-reading is kept per link and transport, because the rule it serves is about
-a link: a link that gains its second path after another link saw the loss
-still sees it. A first reading of carrier is not a return, so a pair held
-back on a link that took no reading of the loss stays held until its source
-reports it again.
+Ethernet, the one transport that reports carrier, the node reads it for the
+links of more than one path that use the transport. A loss makes each Live
+path on that transport Suspect and tells the peer with a `PathClose` on
+another path, and a return brings Dead paths back to Probing. An
+unreachable error on a send, or one saying the path's connection has gone,
+makes a Live path Suspect. A link of one path ignores all of these and is
+left to the heartbeat. A carrier reading is kept per link and transport,
+because the rule it serves is about a link: a link that gains its second
+path after another link saw the loss still sees it.
+
+A return also releases the pairs held back on the transport, and for those
+the node reads carrier whatever the link's paths are, as long as the peer
+is capable and the transport has its socket. So a cable out for longer than
+a Dead path is kept is tried again when it returns, though the link has had
+one path since. An interface that went away releases them too, once it is
+back and its socket is bound. Carrier is read on this node's own interface:
+a cable pulled beyond a switch changes nothing here. A first reading of
+carrier is not a return, so a pair held back where no reading of the loss
+was taken stays held until its source reports it again.
 
 Authentication failures are counted per path, on the original path or an
 acked one only, and an authentic frame on that path clears the count. Twenty
@@ -272,7 +280,25 @@ link's last path. A frame from any other pair counts against nothing, since
 index-only demux means anyone who has seen an index can send one.
 
 A Dead path that is not active is discarded after 600 seconds if it was
-never acked or a path is Live. The link itself dies only when nothing
+never acked or a path is Live. Its pair is then held back until the
+transport's interface or carrier returns, a source reports the pair afresh,
+or local discovery finds the peer afresh on the transport. A report is
+fresh only from a source that did not list the pair, so the node takes note
+when a source stops listing one:
+
+- A beacon not heard for two minutes, or an address gone from the
+  configuration or the peer's Nostr advert, is no longer listed.
+- An mDNS address is no longer listed once its advert is withdrawn, expires
+  or leaves it out. mDNS adverts are not authenticated, so one that comes
+  back is offered again at most once a minute.
+- An address the peer is heard from is no longer listed after two minutes
+  of silence. That silence never comes while the peer keeps sending, so
+  when the link's path there ends or moves to another address, the peer's
+  next frame from the old one offers it again, at most once every five
+  seconds. A peer that moves away and back therefore gets a path at its
+  first address again.
+
+The link itself dies only when nothing
 authenticated has arrived on any path for the link-dead timeout, or when
 neither the original path nor an acked path remains.
 
