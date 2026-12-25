@@ -85,7 +85,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   `run_session_outputs` and `send_rekey_message` carry out what they ask for;
   `poll_overdue` polls a session whose deadline has passed before a setup is
   stepped into it. `link_silence_ms` is the longest silence the node tolerates
-  on a link, and stream transports' inbound idle timeout is set from it.
+  on a link, and stream transports' inbound idle timeout is set from it, but
+  never below 64 s (`inbound_idle_timeout`).
   `REKEY_HANDSHAKE` (30 s) caps a link rekey attempt whatever the configured
   handshake timeout says, because a peer holding a pending rekey assumes an
   unanswered attempt is given up within it.

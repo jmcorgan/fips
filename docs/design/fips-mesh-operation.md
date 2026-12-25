@@ -277,8 +277,9 @@ information arrives.
 
 ### Transit-Side Rate Limiting
 
-Transit nodes enforce a minimum interval per link peer and target (default
-2s, configurable via `forward_min_interval_secs`) for forwarded lookups. This
+Transit nodes enforce a minimum interval of 2s per link peer and target for
+forwarded lookups. `forward_min_interval_secs` can shorten it; a longer value
+would refuse other nodes' retries and runs at 2s. This
 is defense-in-depth against misbehaving nodes that generate fresh
 `request_id`s at high rate to bypass dedup. The rate limiter collapses
 rapid-fire lookups for the same target from the same link peer regardless of

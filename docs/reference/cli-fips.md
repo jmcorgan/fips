@@ -240,12 +240,17 @@ The floor and clamp warnings:
 | `node.cache.coord_ttl_secs` | below 300 | runs at 300 |
 | `node.bloom.update_debounce_ms` | below 500 | runs at 500 |
 | `node.bloom.max_inbound_fpr` | outside `[0.20, 1.0)`, or not a number | runs at 0.20 |
+| `node.bloom.child_echo_threshold` | below 0.8 | runs at 0.8 |
 | `node.rendezvous.nostr.signal_ttl_secs` | below 120 | runs at 120 |
 | `node.rendezvous.nostr.attempt_timeout_secs` | below 10 | runs at 10 |
 | `node.rendezvous.nostr.max_concurrent_incoming_offers` | below 16 | runs at 16 |
 | `node.rendezvous.nostr.max_concurrent_offers_per_npub` | below 4 | runs at 4 |
 | `node.lookup.attempt_timeouts_secs` | empty | runs the default ladder |
 | `node.lookup.attempt_timeouts_secs` | more than 255 entries | runs the first 255 |
+| `node.lookup.recent_expiry_secs` | below 10 | runs at 10 |
+| `node.lookup.forward_min_interval_secs` | above 2 | runs at 2 |
+| `node.lookup.forward_min_interval_secs` | below 2 | keeps the value, and warns that repeated lookups are sent on sooner |
+| `node.session.idle_timeout_secs` | from 1 to 89 | runs at 90 |
 | `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size` | below 2, or above 4096 | runs at 2, or at 4096 |
 | `node.rate_limit.handshake_max_resends` | above 5 | keeps the value, but a handshake an mDNS advert directs at a node not configured to dial resends at most 5 times |
 | `node.rate_limit.handshake_timeout_secs` | above 30 | keeps the value, but a link rekey attempt ends within 30 s |

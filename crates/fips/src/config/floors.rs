@@ -9,6 +9,7 @@ use crate::node::REKEY_HANDSHAKE;
 use crate::peer::handshake::DISCOVERY_RESENDS;
 use crate::proto::bloom::ACCEPT_FPR_CAP;
 use crate::proto::mmp::{MAX_OWD_WINDOW_SIZE, MIN_OWD_WINDOW_SIZE};
+use std::cmp::Ordering;
 use std::fmt::Display;
 
 /// Least time in seconds a link must stay silent before it is declared dead
@@ -19,9 +20,26 @@ const DEAD_FLOOR: u64 = 30;
 /// written or read (FRC-1404 Section 4.5.1).
 const COORD_FLOOR: u64 = 300;
 
+/// Least time in seconds a lookup request is remembered, so its answer can be
+/// relayed (FRC-1403 Section 4.1).
+const RECENT_FLOOR: u64 = 10;
+
+/// Interval in seconds within which a transit node refuses a repeated lookup
+/// for one target from one link peer (FRC-1403 Section 4.9).
+const FORWARD_INTERVAL: u64 = 2;
+
+/// Least time in seconds a session is held after its last application data
+/// (FRC-1501 Section 4.4).
+const IDLE_FLOOR: u64 = 90;
+
 /// Least interval in ms between two filter announcements to one peer
 /// (FRC-1402 Section 4.5.2).
 const DEBOUNCE_FLOOR: u64 = 500;
+
+/// Least `node.bloom.child_echo_threshold`, also its default. Lower, an
+/// honest child's filter can cross the guard's bound by chance, which the
+/// guard must not let happen (FRC-1402 Section 4.7.2).
+const ECHO_FLOOR: f64 = 0.8;
 
 /// Least lifetime in seconds of a Nostr traversal signal (FRC-1601 Section
 /// 3.4, as are the three below).
@@ -44,7 +62,8 @@ impl Config {
     /// Bring every value a protocol bound covers inside its bound, warning
     /// once for each one changed. A value bounded only for some uses is
     /// kept, and capped where it is used; a warning says so. Also warns
-    /// when a test-only key is set.
+    /// when the lookup forward interval is below its usual value, which is
+    /// kept, and when a test-only key is set.
     ///
     /// A second call changes nothing.
     pub(crate) fn apply_floors(&mut self) {
@@ -55,10 +74,14 @@ impl Config {
         self.warn_testttl();
         self.floor_debounce();
         self.floor_fpr();
+        self.floor_echo();
         self.floor_signal();
         self.floor_attempt();
         self.floor_offers();
         self.floor_ladder();
+        self.floor_recent();
+        self.bound_forward();
+        self.floor_idle();
         self.floor_owd();
     }
 
@@ -168,6 +191,17 @@ impl Config {
         }
     }
 
+    /// Raise `node.bloom.child_echo_threshold` to 0.8. 1.0 and above, and
+    /// NaN, turn the guard off and are kept.
+    fn floor_echo(&mut self) {
+        raise(
+            "node.bloom.child_echo_threshold",
+            &mut self.node.bloom.child_echo_threshold,
+            ECHO_FLOOR,
+            "configured value is below the 0.8 at which the child echo guard refuses no honest child's filter; running at 0.8",
+        );
+    }
+
     /// Raise `node.rendezvous.nostr.signal_ttl_secs` to 120 s.
     ///
     /// Applied before validation, so the replay-window check sees the
@@ -236,6 +270,56 @@ impl Config {
                 "configured lookup ladder has more than 255 entries (configured and used are lengths); running its first 255",
             );
             ladder.truncate(LADDER_CAP);
+        }
+    }
+
+    /// Raise `node.lookup.recent_expiry_secs` to 10 s.
+    fn floor_recent(&mut self) {
+        raise(
+            "node.lookup.recent_expiry_secs",
+            &mut self.node.lookup.recent_expiry_secs,
+            RECENT_FLOOR,
+            "configured value is below the 10 s a lookup request must be remembered for; running at 10 s",
+        );
+    }
+
+    /// Lower `node.lookup.forward_min_interval_secs` to 2 s.
+    ///
+    /// Above it this node would refuse other nodes' retries, which they
+    /// cannot see. Below it only more repeats are sent on, so the value is
+    /// kept, with a warning.
+    fn bound_forward(&mut self) {
+        let interval = &mut self.node.lookup.forward_min_interval_secs;
+        let configured = *interval;
+        let why = match configured.cmp(&FORWARD_INTERVAL) {
+            Ordering::Equal => return,
+            Ordering::Greater => {
+                "configured value is above the 2 s within which a repeated lookup may be refused; running at 2 s"
+            }
+            Ordering::Less => {
+                "configured value is below the 2 s within which a repeated lookup should be refused; kept, so repeats are sent on sooner"
+            }
+        };
+        *interval = configured.min(FORWARD_INTERVAL);
+        clamped(
+            "node.lookup.forward_min_interval_secs",
+            configured,
+            *interval,
+            why,
+        );
+    }
+
+    /// Raise `node.session.idle_timeout_secs` to 90 s. 0 turns the idle
+    /// discard off and is kept.
+    fn floor_idle(&mut self) {
+        let timeout = &mut self.node.session.idle_timeout_secs;
+        if *timeout != 0 {
+            raise(
+                "node.session.idle_timeout_secs",
+                timeout,
+                IDLE_FLOOR,
+                "configured value is below the 90 s an idle session must be held; running at 90 s",
+            );
         }
     }
 

@@ -24,6 +24,7 @@ use crate::proto::settle::input::Input as In;
 use crate::proto::settle::join::{Event, Step, join};
 use crate::proto::settle::output::{Denial, Output as Decided};
 use crate::proto::stp::{TreeCoordinate, coords_wire_size, encode_coords};
+use crate::transport::tcp::INBOUND_IDLE_TIMEOUT;
 use fips_core::identity::NodeAddr;
 use fips_core::proto::rekey::{
     Abandon, Config, DEPLOYED_SESSION_FLOOR, EpochTag, FrameHint, Framed, Input, MAX_AFTER,
@@ -69,13 +70,16 @@ pub(in crate::node) fn link_silence_ms(node: &crate::config::NodeConfig) -> u64 
 /// connection may go without delivering a complete frame once it has
 /// delivered one.
 ///
-/// Set to `link_silence_ms`, so a connection carrying a link the node would
+/// At least `link_silence_ms`, so a connection carrying a link the node would
 /// keep is never dropped by it, whatever the heartbeat, link-dead and resend
-/// settings are; a connection carrying no live link is reclaimed.
+/// settings are; a connection carrying no live link is reclaimed. Fewer
+/// handshake resends shorten that bound, but not this deadline below
+/// [`INBOUND_IDLE_TIMEOUT`], which is the least a peer may be given
+/// (FRC-1301 Section 6.2).
 pub(in crate::node) fn inbound_idle_timeout(
     node: &crate::config::NodeConfig,
 ) -> std::time::Duration {
-    std::time::Duration::from_millis(link_silence_ms(node))
+    std::time::Duration::from_millis(link_silence_ms(node)).max(INBOUND_IDLE_TIMEOUT)
 }
 
 /// The most seconds a link rekey attempt's handshake term may run, whatever

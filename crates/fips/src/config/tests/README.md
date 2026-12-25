@@ -92,12 +92,16 @@ that file and can reach its private items.
   `fips::config`, naming the key, the configured value and the value used,
   among them an MMP one-way delay window (`node.mmp.owd_window_size`,
   `node.session_mmp.owd_window_size`) below 2, which runs at 2, and above
-  4096, which runs at 4096; a value inside it, and every shipped default, is
-  kept without a warning; a second call changes nothing; and
-  `Node::with_identity` applies the bounds as `Node::new` does. The bloom
+  4096, which runs at 4096; a session idle timeout of 0, which turns the
+  removal off, is kept; a lookup forward interval above 2 s runs at 2 and one
+  below 2 is kept, each with one warning; a value inside its bound, and every
+  shipped default, is kept without a warning; a second call changes nothing;
+  and `Node::with_identity` applies the bounds as `Node::new` does. The bloom
   acceptance cap, a float, has its own tests: a cap outside `[0.20, 1.0)`
   (below 0.20, 1.0 or more, or NaN) runs at 0.20 with one warning, and a cap
-  inside it is left alone with none. So does the lookup retry ladder
+  inside it is left alone with none. So does the child echo threshold, a float
+  too: below 0.8 it runs at 0.8 with one warning, and 0.8 and above, and NaN,
+  are left alone. So does the lookup retry ladder
   (`node.lookup.attempt_timeouts_secs`), a list: an empty ladder runs as the
   default ladder, and a ladder over 255 entries runs its first 255, each with
   one warning; the default ladder and a 255-entry ladder are left alone, and a

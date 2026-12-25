@@ -94,6 +94,33 @@ const CASES: &[Case] = &[
         get: |c| c.node.rendezvous.nostr.max_concurrent_offers_per_npub as u64,
     },
     Case {
+        key: "node.lookup.recent_expiry_secs",
+        message: "configured value is below the 10 s a lookup request must be remembered for; running at 10 s",
+        used: 10,
+        outside: &[0, 1, 9],
+        inside: &[10, 11, 60],
+        set: |c, v| c.node.lookup.recent_expiry_secs = v,
+        get: |c| c.node.lookup.recent_expiry_secs,
+    },
+    Case {
+        key: "node.lookup.forward_min_interval_secs",
+        message: "configured value is above the 2 s within which a repeated lookup may be refused; running at 2 s",
+        used: 2,
+        outside: &[3, 5],
+        inside: &[2],
+        set: |c, v| c.node.lookup.forward_min_interval_secs = v,
+        get: |c| c.node.lookup.forward_min_interval_secs,
+    },
+    Case {
+        key: "node.session.idle_timeout_secs",
+        message: "configured value is below the 90 s an idle session must be held; running at 90 s",
+        used: 90,
+        outside: &[1, 45, 89],
+        inside: &[0, 90, 300],
+        set: |c, v| c.node.session.idle_timeout_secs = v,
+        get: |c| c.node.session.idle_timeout_secs,
+    },
+    Case {
         key: "node.mmp.owd_window_size",
         message: "configured value is below the 2 samples a slope needs; running at 2",
         used: 2,
@@ -225,6 +252,30 @@ fn a_value_above_a_bound_that_applies_only_to_some_uses_is_kept_with_one_warning
                 case.key
             );
             assert_one_warning(case, value, &logs);
+        }
+    }
+}
+
+#[test]
+fn a_forward_interval_below_2_s_is_kept_with_one_warning_naming_it_as_the_value_used() {
+    for interval in [0, 1] {
+        let mut config = Config::default();
+        config.node.lookup.forward_min_interval_secs = interval;
+        let (config, logs) = capture_logs(|| {
+            config.apply_floors();
+            config
+        });
+        assert_eq!(config.node.lookup.forward_min_interval_secs, interval);
+        let warnings = logs.warnings();
+        assert_eq!(warnings.len(), 1, "{interval}: {warnings:?}");
+        let line = &warnings[0];
+        let interval = interval.to_string();
+        for (field, value) in [
+            ("key", "\"node.lookup.forward_min_interval_secs\""),
+            ("configured", interval.as_str()),
+            ("used", interval.as_str()),
+        ] {
+            assert_eq!(log_field(line, field), Some(value), "{line}");
         }
     }
 }
@@ -445,6 +496,59 @@ fn both_bloom_settings_below_their_floors_give_one_warning_each() {
             "{message}: {:?}",
             logs.lines()
         );
+    }
+}
+
+/// The warning `apply_floors` logs when it raises
+/// `node.bloom.child_echo_threshold`.
+const ECHO_MESSAGE: &str = "configured value is below the 0.8 at which the child echo guard refuses no honest child's filter; running at 0.8";
+
+/// The default configuration with a `node.bloom.child_echo_threshold` of
+/// `threshold`, after `apply_floors`, and the log it wrote.
+fn echoing(threshold: f64) -> (Config, crate::testutil::LogCapture) {
+    let mut config = Config::default();
+    config.node.bloom.child_echo_threshold = threshold;
+    capture_logs(|| {
+        config.apply_floors();
+        config
+    })
+}
+
+#[test]
+fn a_child_echo_threshold_below_0_8_runs_at_0_8_with_one_warning_naming_the_key() {
+    for threshold in [0.0, -1.0, 0.5, 0.79, f64::NEG_INFINITY] {
+        let (config, logs) = echoing(threshold);
+        assert_eq!(config.node.bloom.child_echo_threshold, 0.8, "{threshold}");
+        assert_eq!(logs.warnings().len(), 1, "{threshold}: {:?}", logs.lines());
+        assert_eq!(
+            logs.targets(ECHO_MESSAGE),
+            vec!["fips::config"],
+            "{threshold}: the warning's message and target, got {:?}",
+            logs.lines()
+        );
+        let line = logs.line(ECHO_MESSAGE).unwrap();
+        let configured = threshold.to_string();
+        for (field, value) in [
+            ("key", "\"node.bloom.child_echo_threshold\""),
+            ("configured", configured.as_str()),
+            ("used", "0.8"),
+        ] {
+            assert_eq!(log_field(&line, field), Some(value), "{line}");
+        }
+    }
+}
+
+#[test]
+fn a_child_echo_threshold_of_0_8_or_more_and_one_that_turns_the_guard_off_are_kept_silently() {
+    // 1.0 and above, and NaN, turn the guard off.
+    for threshold in [0.8, 0.9, 1.0, 1.5, f64::INFINITY, f64::NAN] {
+        let (config, logs) = echoing(threshold);
+        assert_eq!(
+            config.node.bloom.child_echo_threshold.to_bits(),
+            threshold.to_bits(),
+            "{threshold}"
+        );
+        assert!(logs.lines().is_empty(), "{threshold}: {:?}", logs.lines());
     }
 }
 

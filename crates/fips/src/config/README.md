@@ -84,7 +84,8 @@ their bounds.
 - `floors.rs`: the bounds and `Config::apply_floors`. A value outside its
   bound is not refused: the node runs at the bound and logs one warning
   naming the key, the configured value and the value used. It also warns
-  about values kept but capped where used, and about the test-only key
+  about values kept but capped where used, about a lookup forward interval
+  below 2 s, which is kept, and about the test-only key
   `node.cache.test_coord_ttl_secs`, which only a `test-overrides` build
   honours.
 - `loadlog.rs`: `LoadLog`, the tracing layer that holds events raised

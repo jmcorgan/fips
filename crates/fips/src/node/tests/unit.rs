@@ -4510,12 +4510,12 @@ async fn a_node_without_ble_config_draws_no_ble_warning() {
     );
 }
 
-/// The inbound idle deadline is the node's link-silence bound: 64 s at stock
-/// settings, moving one for one with the link-dead timeout, and never below
-/// the link-dead timeout plus a tick, the shortest silence after which the
-/// node itself would reap the link.
+/// The inbound idle deadline is the node's link-silence bound where that is
+/// above 64 s, its value at stock settings: it moves one for one with a raised
+/// link-dead timeout, and is never below the link-dead timeout plus a tick, the
+/// shortest silence after which the node itself would reap the link.
 #[test]
-fn the_inbound_idle_deadline_is_the_link_silence_bound_and_tracks_the_link_dead_timeout() {
+fn the_inbound_idle_deadline_is_the_link_silence_bound_and_tracks_a_raised_link_dead_timeout() {
     use crate::node::handlers::rekey::inbound_idle_timeout;
     use crate::transport::tcp::INBOUND_IDLE_TIMEOUT;
 
@@ -4574,6 +4574,30 @@ fn the_inbound_idle_deadline_is_the_link_silence_bound_and_tracks_the_link_dead_
             node.link_dead_timeout_secs,
             crate::node::TICK,
         );
+    }
+}
+
+/// A node must not close an inbound connection for want of its next frame
+/// sooner than 64 s after the last (FRC-1301, Section 6.2). Fewer handshake
+/// resends shorten the link-silence bound, not this deadline.
+#[test]
+fn the_inbound_idle_deadline_is_never_below_64_s_however_few_resends_are_configured() {
+    use crate::node::handlers::rekey::{inbound_idle_timeout, link_silence_ms};
+
+    for (resends, silence) in [(0, 33_000), (1, 34_000), (4, 48_000)] {
+        let node = crate::config::NodeConfig {
+            rate_limit: crate::config::RateLimitConfig {
+                handshake_max_resends: resends,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            inbound_idle_timeout(&node),
+            Duration::from_secs(64),
+            "{resends} resends"
+        );
+        assert_eq!(link_silence_ms(&node), silence, "{resends} resends");
     }
 }
 

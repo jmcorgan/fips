@@ -111,7 +111,11 @@ the node runs at the bound and logs one warning at start, on the
 value keeps starting. The keys
 handled this way are `node.link_dead_timeout_secs`,
 `node.cache.coord_ttl_secs`, `node.bloom.update_debounce_ms`,
-`node.bloom.max_inbound_fpr`, `node.lookup.attempt_timeouts_secs`,
+`node.bloom.max_inbound_fpr`, `node.bloom.child_echo_threshold`,
+`node.lookup.attempt_timeouts_secs`,
+`node.lookup.recent_expiry_secs`, `node.lookup.forward_min_interval_secs`
+(a value below its bound is kept, with the same warning),
+`node.session.idle_timeout_secs`,
 `node.mmp.owd_window_size`, `node.session_mmp.owd_window_size`, and under
 `node.rendezvous.nostr` the keys `signal_ttl_secs`, `attempt_timeout_secs`,
 `max_concurrent_incoming_offers` and `max_concurrent_offers_per_npub`. Two
@@ -473,10 +477,10 @@ the current coordinates of a mesh address the node already knows.
 |-----------|------|---------|-------------|
 | `node.lookup.ttl` | u8 | `64` | Hop limit for LookupRequest forwarding |
 | `node.lookup.attempt_timeouts_secs` | array&lt;u64&gt; | `[3, 3, 3, 6]` | Per-attempt timeouts. Each entry is the deadline for one `LookupRequest` before sending the next attempt with a fresh `request_id`. Length determines total attempt count; default gives 4 attempts and a 15s total budget. An empty list runs as the default, and entries beyond the 255th are dropped, each with a warning. Every entry but the last should be at least one second longer than the transits' `forward_min_interval_secs`, or a transit that forwarded one attempt may drop the next; the default is sized for the shipped 2s interval, and the node warns at startup when an entry before the last is not longer than its own `forward_min_interval_secs` |
-| `node.lookup.recent_expiry_secs` | u64 | `10` | Dedup cache expiry for recent request IDs |
+| `node.lookup.recent_expiry_secs` | u64 | `10` | Dedup cache expiry for recent request IDs. An answer that comes back after its request has expired may be dropped, so at least 10: a smaller value is raised to 10, with a warning at start naming the key, the configured value and the value used |
 | `node.lookup.backoff_base_secs` | u64 | `0` | Optional post-failure suppression base in seconds; doubles per consecutive failure. `0` disables (default); the per-attempt sequence is the only retry pacing |
 | `node.lookup.backoff_max_secs` | u64 | `0` | Cap on optional post-failure backoff |
-| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer. Raising it above the retry timeouts lets a transit drop lookup retries; see `attempt_timeouts_secs` |
+| `node.lookup.forward_min_interval_secs` | u64 | `2` | Transit-side rate limiting: minimum interval between forwarded lookups for the same target from the same link peer. At most 2: a larger value would drop other nodes' lookup retries, and runs at 2, with a warning at start naming the key, the configured value and the value used. A value below 2 is kept, with the same warning, and sends more repeated lookups on to other nodes |
 
 ### Peer Rendezvous (`node.rendezvous.*`)
 
@@ -605,7 +609,7 @@ Controls tree construction and parent selection.
 |-----------|------|---------|-------------|
 | `node.bloom.update_debounce_ms` | u64 | `500` | Least interval between two filter updates to one peer. At least 500: a smaller value is raised to 500, with a warning at start naming the key, the configured value and the value used |
 | `node.bloom.max_inbound_fpr` | f64 | `0.20` | Antipoison cap: reject inbound `FilterAnnounce` frames whose advertised false-positive rate exceeds this value. A value below `0.20`, at or above `1.0`, or NaN runs as `0.20`, with a warning at start naming the key, the configured value and the value used. The default `0.20` corresponds to fill 0.7248 at k=5 (≈2,114 entries on the 1 KB filter); a saturated/poisoned filter is still ~100% FPR and rejected. Senders send their outgoing filter whatever its false-positive rate, so this cap alone decides whether a filter is kept |
-| `node.bloom.child_echo_threshold` | f64 | `0.8` | Child echo guard: refuse a `FilterAnnounce` from a tree child, keeping its previous filter, when the filter contains more than this share of a filter recently sent to that child (the latest, or one of the three distinct ones before it that was replaced less than 99 s ago) beyond what its own fill explains by chance (overlap above `fill + threshold × (1 − fill)`). Applies only when the child already has a stored filter, and to each of those sent filters only when it has at least 128 set bits; an echo of an older filter passes. A refused filter is held, one per child, and accepted 99 s later, or 99 s after the filter it matched was replaced if that came during the wait, so an honest child whose subtree looks like an echo is merged late: usually within about 200 s of its first refusal. A later announce that is accepted, or refused by this guard, replaces the held one; if it is refused, it waits in turn, but no longer than 99 s from the first refusal while the latest filter sent to the child, which it matches, stays the same. Two children whose subtrees trade places after two links are lost can stay refused for longer, while the filter sent to each and the one each announces all change more often than every 99 s. Meaningful in `[0.0, 1.0)`: `1.0` or above disables the guard, a value below `0.0` rejects any child filter overlapping what was sent above chance, and NaN never rejects. Rejections are counted in `bloom.child_role_rejected` |
+| `node.bloom.child_echo_threshold` | f64 | `0.8` | Child echo guard: refuse a `FilterAnnounce` from a tree child, keeping its previous filter, when the filter contains more than this share of a filter recently sent to that child (the latest, or one of the three distinct ones before it that was replaced less than 99 s ago) beyond what its own fill explains by chance (overlap above `fill + threshold × (1 − fill)`). Applies only when the child already has a stored filter, and to each of those sent filters only when it has at least 128 set bits; an echo of an older filter passes. A refused filter is held, one per child, and accepted 99 s later, or 99 s after the filter it matched was replaced if that came during the wait, so an honest child whose subtree looks like an echo is merged late: usually within about 200 s of its first refusal. A later announce that is accepted, or refused by this guard, replaces the held one; if it is refused, it waits in turn, but no longer than 99 s from the first refusal while the latest filter sent to the child, which it matches, stays the same. Two children whose subtrees trade places after two links are lost can stay refused for longer, while the filter sent to each and the one each announces all change more often than every 99 s. At least `0.8`: a smaller value would refuse honest children's filters, and is raised to `0.8`, with a warning at start naming the key, the configured value and the value used. `1.0` or above, or NaN, disables the guard. Rejections are counted in `bloom.child_role_rejected` |
 
 Bloom filter size (1 KB), hash count (5), and size classes are protocol
 constants and not configurable.
@@ -735,7 +739,7 @@ Controls end-to-end session behavior and packet queuing.
 | `node.session.default_ttl` | u8 | `64` | Default SessionDatagram TTL |
 | `node.session.pending_packets_per_dest` | usize | `16` | Queue depth per destination during session establishment |
 | `node.session.pending_max_destinations` | usize | `256` | Max destinations with pending packets |
-| `node.session.idle_timeout_secs` | u64 | `90` | Idle session timeout; established sessions with no application data for this duration are removed. MMP reports (SenderReport, ReceiverReport, PathMtuNotification) do not count as activity |
+| `node.session.idle_timeout_secs` | u64 | `90` | Idle session timeout; established sessions with no application data for this duration are removed. MMP reports (SenderReport, ReceiverReport, PathMtuNotification) do not count as activity. At least 90, because the other end may go on using the session until then: a value from 1 to 89 is raised to 90, with a warning at start naming the key, the configured value and the value used. `0` turns the removal off |
 | `node.session.coords_warmup_packets` | u8 | `5` | Number of initial data packets per session that include the CP flag for transit cache warmup; also the reset count on CoordsRequired/PathBroken receipt |
 | `node.session.coords_response_interval_ms` | u64 | `2000` | Minimum interval (ms) between standalone CoordsWarmup responses to CoordsRequired/PathBroken signals per destination |
 
