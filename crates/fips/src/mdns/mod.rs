@@ -517,6 +517,8 @@ struct AdvertFields {
 enum AdvertSkip {
     /// No `npub` TXT entry.
     NoNpub,
+    /// A `v` TXT entry, whose text this is, other than [`TXT_PROTOCOL_VERSION`].
+    Version(String),
     /// Our own advert, echoed back on a loopback or multi-homed interface.
     Own,
     /// A discovery scope other than ours.
@@ -528,28 +530,30 @@ enum AdvertSkip {
 }
 
 /// The service-level checks on a resolved advert, before its addresses are
-/// read: it must carry an npub other than ours, match our discovery scope
-/// when we have one, name the advertised npub's own host, and give a port.
+/// read: it must carry an npub other than ours, state our protocol version or
+/// none, match our discovery scope when we have one, name the advertised
+/// npub's own host, and give a port. TXT key names match without regard to
+/// ASCII case.
 fn check_advert(
     info: &ResolvedService,
     own_npub: &str,
     scope_filter: Option<&str>,
 ) -> Result<AdvertFields, AdvertSkip> {
-    let mut npub: Option<String> = None;
-    let mut scope: Option<String> = None;
-    for prop in info.get_properties().iter() {
-        match prop.key() {
-            TXT_KEY_NPUB => npub = Some(prop.val_str().to_string()),
-            TXT_KEY_SCOPE => scope = Some(prop.val_str().to_string()),
-            _ => {}
-        }
+    // The lookup matches key names in any letter case, and gives an empty
+    // string for a key with no value or one that is not UTF-8.
+    let entry = |key| info.get_property_val_str(key).map(str::to_string);
+    let npub = entry(TXT_KEY_NPUB).ok_or(AdvertSkip::NoNpub)?;
+    if let Some(version) = entry(TXT_KEY_VERSION)
+        && version != TXT_PROTOCOL_VERSION
+    {
+        return Err(AdvertSkip::Version(version));
     }
-    let npub = npub.ok_or(AdvertSkip::NoNpub)?;
     // An npub names its key in any letter case, so ours in another case is
     // still our own advert.
     if npub.eq_ignore_ascii_case(own_npub) {
         return Err(AdvertSkip::Own);
     }
+    let scope = entry(TXT_KEY_SCOPE);
     if scope_filter.is_some() && scope_filter != scope.as_deref() {
         return Err(AdvertSkip::CrossScope { npub, scope });
     }
@@ -570,6 +574,11 @@ fn log_skipped_advert(info: &ResolvedService, skip: &AdvertSkip, scope_filter: O
         AdvertSkip::NoNpub => debug!(
             instance = info.get_fullname(),
             "lan: skip advert without npub TXT"
+        ),
+        AdvertSkip::Version(version) => debug!(
+            instance = info.get_fullname(),
+            version = ?version,
+            "lan: skip advert of another protocol version"
         ),
         AdvertSkip::CrossScope { npub, scope } => debug!(
             npub = %short(npub),

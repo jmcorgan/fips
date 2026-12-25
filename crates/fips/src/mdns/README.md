@@ -40,11 +40,12 @@ an advert whose label belongs to a known peer under another npub.
   - `LanDiscoveredPeer` and `LanEvent`: one candidate address per
     resolved address record, with the interface indexes it arrived on.
   - The advert checks (`check_advert`): an advert is skipped when it has
-    no npub, carries this node's own npub in any letter case, has a scope
-    other than ours when we set one, names a service host other than the
-    one a FIPS responder for that npub registers (`host_is_advertisers`),
-    or gives port 0. A scope-less IPv6 link-local address is skipped
-    because it cannot be dialed.
+    no npub, has a `v` other than `1` (one without `v` is taken), carries
+    this node's own npub in any letter case, has a scope other than ours
+    when we set one, names a service host other than the one a FIPS
+    responder for that npub registers (`host_is_advertisers`), or gives
+    port 0. TXT key names match in any letter case. A scope-less IPv6
+    link-local address is skipped because it cannot be dialed.
   - `advert_label_of`: the instance and host label, `fips-` followed by
     the npub's first 16 characters, shared with `../node/peering/lan.rs`.
 - `tests.rs`: unit tests of the address conversion, the advert checks,

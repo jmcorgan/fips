@@ -598,9 +598,10 @@ The runtime does two things concurrently:
    `crates/fips/src/mdns/mod.rs`).
 2. **Browser.** A background pump receives `ServiceResolved` events for
    the same service type. For each resolved advert it extracts the
-   `npub` and `scope` TXT values, drops adverts that echo the node's own
-   npub, drops cross-scope adverts (see scope filtering), drops records
-   without an `npub`, and surfaces one `LanDiscoveredPeer` per routable
+   `npub`, `scope` and `v` TXT values, drops records without an `npub`,
+   drops records whose `v` is present and is not `1`, drops adverts that
+   echo the node's own npub, drops cross-scope adverts (see scope
+   filtering), and surfaces one `LanDiscoveredPeer` per routable
    interface address (`check_advert` and the event pump in
    `LanRendezvous::launch`, `crates/fips/src/mdns/mod.rs`). IPv6
    unicast link-local addresses without an interface scope id are
@@ -608,7 +609,8 @@ The runtime does two things concurrently:
    (`socket_addr_from_scoped_ip`).
 
 The TXT record carries three keys (the `TXT_KEY_*` constants in
-`crates/fips/src/mdns/mod.rs`):
+`crates/fips/src/mdns/mod.rs`). The browser matches their names without
+regard to ASCII case, and takes a record without `v` as version 1:
 
 | TXT key | Contents |
 | --- | --- |

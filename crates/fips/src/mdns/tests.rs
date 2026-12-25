@@ -398,6 +398,68 @@ fn the_advert_checks_keep_their_other_refusals() {
     );
 }
 
+/// A record whose `v` is present and is not `1` belongs to another protocol
+/// version and names no peer to dial (FRC-1301 Section 4.9.3). An empty `v`
+/// is present and is not `1`. Mutation: read no version.
+#[test]
+fn an_advert_of_another_protocol_version_yields_no_lan_candidate() {
+    let npub = Identity::generate().npub();
+    let own = Identity::generate().npub();
+    let host = fips_host(&npub);
+    for (key, v) in [("v", "2"), ("v", "0"), ("v", "1.0"), ("v", ""), ("V", "2")] {
+        let advert = resolved_advert(&host, "10.2.0.5", 2121, &[("npub", &npub), (key, v)]);
+        let checked = super::check_advert(&advert, &own, None);
+        assert_eq!(
+            checked.err(),
+            Some(super::AdvertSkip::Version(v.to_string())),
+            "{key}={v:?}"
+        );
+    }
+}
+
+/// An advert of version 1, and one that names no version, are both taken.
+#[test]
+fn an_advert_of_version_1_or_of_no_stated_version_is_taken() {
+    let npub = Identity::generate().npub();
+    let own = Identity::generate().npub();
+    let host = fips_host(&npub);
+    for txt in [
+        vec![("npub", npub.as_str()), ("v", "1")],
+        vec![("npub", npub.as_str()), ("V", "1")],
+        vec![("npub", npub.as_str())],
+    ] {
+        let advert = resolved_advert(&host, "10.2.0.5", 2121, &txt);
+        let fields = super::check_advert(&advert, &own, None).expect("taken");
+        assert_eq!(fields.npub, npub, "{txt:?}");
+    }
+}
+
+/// TXT key names match without regard to ASCII case (FRC-1301 Section
+/// 4.9.3), so a sender that writes `NPUB` or `Scope` is read like any other:
+/// it is found on its own scope and refused on another.
+#[test]
+fn an_adverts_txt_keys_are_read_in_any_letter_case() {
+    let npub = Identity::generate().npub();
+    let own = Identity::generate().npub();
+    let host = fips_host(&npub);
+    for (npub_key, scope_key) in [("NPUB", "scope"), ("npub", "SCOPE"), ("Npub", "Scope")] {
+        let txt = [(npub_key, npub.as_str()), (scope_key, "a")];
+        let advert = resolved_advert(&host, "10.2.0.5", 2121, &txt);
+        let fields = super::check_advert(&advert, &own, Some("a"))
+            .unwrap_or_else(|skip| panic!("{npub_key}, {scope_key}: skipped as {skip:?}"));
+        assert_eq!(fields.npub, npub);
+        assert_eq!(fields.scope.as_deref(), Some("a"));
+        assert_eq!(
+            super::check_advert(&advert, &own, Some("b")).unwrap_err(),
+            super::AdvertSkip::CrossScope {
+                npub: npub.clone(),
+                scope: Some("a".to_string()),
+            },
+            "{npub_key}, {scope_key}"
+        );
+    }
+}
+
 /// A skipped advert's npub comes from the sender's TXT record, and the
 /// cross-scope skip line prints its first 16 bytes. A multi-byte character
 /// across that cut must not panic the browser's event pump.
