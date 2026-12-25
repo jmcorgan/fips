@@ -143,6 +143,8 @@ pub struct NostrRendezvous {
     /// This node's npub.
     #[cfg(test)]
     npub: String,
+    /// The peers whose dial's refetch brought a new advert, taken each tick.
+    refreshed: std::sync::Mutex<Vec<String>>,
     /// Where the pump sends its events, for tests that queue one.
     #[cfg(test)]
     event_tx: mpsc::UnboundedSender<BootstrapEvent>,
@@ -260,6 +262,7 @@ impl NostrRendezvous {
             protocol_mismatch_cooldown_secs,
             #[cfg(test)]
             npub: fips_core::identity::encode_npub(&identity.pubkey()),
+            refreshed: Default::default(),
             #[cfg(test)]
             event_tx,
             #[cfg(test)]
@@ -369,6 +372,32 @@ impl NostrRendezvous {
         ask(&self.inbox, |tx| Msg::Refetch { key, tx })
             .await
             .unwrap_or(NostrRefetchOutcome::Skipped)
+    }
+
+    /// [`Self::refetch_advert_for_stale_check`] for a peer being dialled, in a
+    /// task of its own: the node's event loop must not wait on a relay. An
+    /// advert newer than the one cached at this call has the peer listed in
+    /// [`Self::take_refreshed`].
+    pub(crate) fn refetch_advert_for_dial(self: &Arc<Self>, peer_npub: &str) {
+        let (engine, npub) = (Arc::clone(self), peer_npub.to_string());
+        tokio::spawn(async move {
+            if engine.refetch_advert_for_stale_check(&npub).await == NostrRefetchOutcome::Refreshed
+            {
+                engine.note_refreshed(npub);
+            }
+        });
+    }
+
+    /// Have the node dial `peer_npub`'s new advert on its next tick.
+    pub(crate) fn note_refreshed(&self, peer_npub: String) {
+        let mut refreshed = self.refreshed.lock().unwrap_or_else(|e| e.into_inner());
+        refreshed.push(peer_npub);
+    }
+
+    /// The peers whose dial's refetch brought a new advert since the last
+    /// call, each as the npub the dial named it by.
+    pub(crate) fn take_refreshed(&self) -> Vec<String> {
+        std::mem::take(&mut *self.refreshed.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub async fn drain_events(&self) -> Vec<BootstrapEvent> {
@@ -637,6 +666,7 @@ impl NostrRendezvous {
             event_rx: Mutex::new(event_rx),
             protocol_mismatch_cooldown_secs,
             npub,
+            refreshed: Default::default(),
             event_tx,
             in_flight,
             pool: Some(pool),

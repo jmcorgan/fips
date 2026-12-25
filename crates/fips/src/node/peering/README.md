@@ -72,7 +72,8 @@ and the held LAN candidates (`lan`).
   link while it is still registered, and neither timeout wrapper counts a
   failure while another outbound leg or pending connect toward the peer is
   in flight; `process_pending_retries`,
-  the retry-dial cadence; and `push_advert_protection` and
+  the retry-dial cadence; `expedite_retry`, which makes a retry due when a
+  new advert of its peer arrives; and `push_advert_protection` and
   `install_advert_protection`, which tell the Nostr engine which advert
   authors (configured and connected peers) survive a full advert cache;
   and `push_offer_peers` and `install_offer_peers`, which tell it the

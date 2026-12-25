@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod acl;
 mod advert_dial;
+mod advert_lookup;
 mod app_tun;
 #[cfg(ble_available)]
 mod ble;
