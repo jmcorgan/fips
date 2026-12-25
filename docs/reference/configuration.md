@@ -1319,38 +1319,40 @@ adapter but `ble0` is a config error on macOS.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `transports.ble.adapter` | string | `"hci0"` | HCI adapter name |
-| `transports.ble.psm` | u16 | `0x0085` (133) | L2CAP Protocol/Service Multiplexer |
+| `transports.ble.psm` | u16 | `0x0085` (133) | L2CAP Protocol/Service Multiplexer. Keep it within `0x0080` to `0x00FF`: a peer ignores an advertised PSM outside that range and dials its own configured one, so a node listening outside it is reached only by nodes configured with the same number. Linux neither listens on nor dials a number above `0x00FF` |
 | `transports.ble.mtu` | u16 | `2048` | Default MTU. Actual MTU is negotiated per-link during L2CAP connection setup. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.ble.max_connections` | usize | `7` | Maximum concurrent BLE connections |
 | `transports.ble.connect_timeout_ms` | u64 | `10000` | Outbound connect timeout in milliseconds; also how long a new link is protected from eviction (never less than 10 s) |
-| `transports.ble.advertise` | bool | `true` | Broadcast BLE beacon advertisements for peer discovery |
+| `transports.ble.advertise` | bool | `true` | Broadcast BLE beacon advertisements for peer discovery. Has no effect with `accept_connections: false`: there is then no listener to advertise |
 | `transports.ble.scan` | bool | `true` | Listen for BLE beacon advertisements from other nodes |
 | `transports.ble.auto_connect` | bool | `false` | Automatically connect to discovered peers |
-| `transports.ble.accept_connections` | bool | `true` | Accept incoming L2CAP connections. With `false` no L2CAP listener is opened, so every inbound connection is refused before any crypto, a held peer's redial included, and the peering then waits for this node's own redial or for link-dead. |
+| `transports.ble.accept_connections` | bool | `true` | Accept incoming L2CAP connections. With `false` no L2CAP listener is opened and nothing is advertised, so every inbound connection is refused before any crypto, a held peer's redial included, and the peering then waits for this node's own redial or for link-dead. |
 | `transports.ble.probe_cooldown_secs` | u64 | `30` | Cooldown before re-probing the same BLE address |
 | `transports.ble.role` | string | `"normal"` | This transport's part in a link's paths: `never`, `backup`, `normal` or `preferred`. Read only with `node.path.enabled`. A BLE path is always local, and `kind` is refused here. See [Multipath](#multipath-nodepath). |
 
 **Address format.** BLE peer addresses use the form
 `"adapter/device_address"` — for example, `"hci0/AA:BB:CC:DD:EE:FF"`.
 
-**Advertising and scanning.** When `advertise` is enabled, the transport
-advertises the FIPS service UUID continuously so that nearby nodes can
-discover and connect via L2CAP, plus the L2CAP PSM its listener actually
-bound, as a service-data structure (see `crates/fips/src/transport/ble/psm.rs` for the
-wire layout and why platforms with OS-assigned PSMs need it). The
+**Advertising and scanning.** When `advertise` and `accept_connections`
+are enabled, the transport advertises the FIPS service UUID continuously so
+that nearby nodes can discover and connect via L2CAP, plus the L2CAP PSM
+its listener actually bound, as a service-data structure (see
+`crates/fips/src/transport/ble/psm.rs` for the wire layout and why
+platforms with OS-assigned PSMs need it). The
 advertisement carries no device name — alongside the PSM a name no longer
 fits the 31-byte legacy PDU, so the node shows up in generic Bluetooth
 scanners as an unnamed device with the FIPS UUID. When `scan` is enabled,
 the transport continuously scans for other FIPS nodes' advertisements and
-learns each peer's advertised PSM; a peer that advertises none is dialled
-at the configured `psm`. Discovered
+learns each peer's advertised PSM; a peer that advertises none, or one
+outside `0x0080` to `0x00FF`, is dialled at the configured `psm`. Discovered
 peers are probed immediately (L2CAP connect + pubkey exchange) with a
 cooldown (`probe_cooldown_secs`) to prevent rapid re-probing of the same
 address. A node whose FIPS session already uses a link keeps that link,
 and a newcomer claiming the same node is declined. Before a link
 verifies, if two nodes dial each other at the same time and both links
-complete within one `connect_timeout_ms` of each other, both keep the
-link the node with the smaller NodeAddr dialled; a newcomer at the
+complete within 10 s of each other, both keep the link the node with
+the smaller NodeAddr dialled; those 10 s are fixed, so that both nodes
+judge the race alike, and no setting changes them. A newcomer at the
 address of an older unverified link is declined; any other newcomer is
 admitted beside the unverified link.
 

@@ -890,7 +890,8 @@ pub struct BleConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect_timeout_ms: Option<u64>,
 
-    /// Broadcast BLE advertisements. Default: true.
+    /// Broadcast BLE advertisements. Default: true. Has no effect without
+    /// `accept_connections`: there is then no listener to advertise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advertise: Option<bool>,
 

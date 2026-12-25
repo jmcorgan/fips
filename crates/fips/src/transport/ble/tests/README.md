@@ -64,6 +64,22 @@ can reach that file's private items.
   0, is kept, whatever its receive MTU.
   Its mock links carry an MTU other than the configured one, so the link's
   value and the fallback differ. Declared from `mod.rs` as `mod mtu_tests`.
+- `tie.rs`: tests for the tie window (`TIE_WINDOW` in `mod.rs`), on the
+  paused clock. Two whole transports dial each other, the second channel
+  completing up to 5 s after the first, and both end on the smaller node's
+  channel under every pairing of connect timeouts; and with a 60 s connect
+  timeout a channel 11 s late does not displace the settled one. Declared
+  from `mod.rs` as `mod tie_tests`.
+- `psm.rs`: tests for which listener PSMs learned from a peer are used:
+  the decoders of `../psm.rs` on numbers inside and outside the dynamic
+  range, and the scan loop on adverts handed to it decoded. A number
+  outside the range is not dialled and does not replace one learned
+  earlier; a configured one outside it is dialled. Declared from `mod.rs`
+  as `mod psm_tests`, because `psm.rs` keeps its older inline `mod tests`
+  block.
+- `advertise.rs`: a transport that accepts no connections does not
+  advertise, and one that does advertises its listener's PSM. Declared from
+  `mod.rs` as `mod advertise_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
   removes, and which LE address type a dial uses. Declared from

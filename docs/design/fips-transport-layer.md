@@ -924,7 +924,9 @@ BlueZ still reports it once when the scan starts.
 
 A scan/probe loop dials discovered addresses, keeping the learned PSM
 per address beside a probe-cooldown book and falling back to the
-configured `psm` for a peer that advertises none.
+configured `psm` for a peer that advertises none. A number outside the
+LE dynamic range, `0x0080` to `0x00FF`, counts as none, whether it came
+from an advertisement or over GATT.
 
 On BlueZ a dial uses the address type BlueZ recorded for the device:
 random if it saw the device at a random address, and public otherwise,
@@ -945,8 +947,8 @@ added, at the same address or another. A lone link is always admitted,
 whichever side dialled it. Beside a verified link a second link is
 declined: the verified one carries the node's session. Unverified links
 still settle an honest simultaneous dial. When the second link completes
-within one connect timeout of the first and runs in the opposite
-direction, the two raced — typically both nodes dialled each other — and
+within 10 s of the first and runs in the opposite direction, the two
+raced — typically both nodes dialled each other — and
 both ends keep the link the node with the smaller address dialled. Each
 end admits the two links in its own order, so "keep the first" can leave
 each side holding the channel the other just closed; the node order is

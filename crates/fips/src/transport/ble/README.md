@@ -42,7 +42,8 @@ that adds its backend and its arm in the cascade.
 - `mod.rs`: `BleTransport<I: BleIo>` and its background tasks.
   - Lifecycle: `start_async` listens, starts continuous advertising of the
     UUID and the bound PSM, and starts the scan and probe loop;
-    `stop_async` stops them and every connection.
+    `stop_async` stops them and every connection. With
+    `accept_connections` off there is no listener, and so no advertising.
   - Pubkey exchange: each side sends `[0x00][x-only public key:32]` on a
     new channel and reads the other's, each under a 5 s timeout, so a
     peer that neither drains nor answers cannot hold the task. A channel
@@ -71,9 +72,9 @@ that adds its backend and its arm in the cascade.
   - `send_loop` and `receive_loop`: the per-connection writer and the
     framed reader.
   - It declares `accept_tests` (Unix only), `close_tests`, `lane_tests`,
-    `admission_tests`, `retry_tests`, `dial_backoff_tests` and `mtu_tests`
-    from `tests/`, and
-    still carries an inline `mod tests` block.
+    `admission_tests`, `retry_tests`, `dial_backoff_tests`, `mtu_tests`,
+    `tie_tests`, `psm_tests` and `advertise_tests` from `tests/`, and still
+    carries an inline `mod tests` block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),
   `BleStream`, `BleAcceptor`, `BleScanner` and `ScanAdvert`, and the
@@ -144,11 +145,17 @@ that adds its backend and its arm in the cascade.
 - A simultaneous dial is settled the same way at both ends: inside the
   tie window, with the links in opposite directions, both keep the link
   the smaller node dialled. Arrival order differs between the two ends;
-  the node ordering does not.
+  the node ordering does not. The window is `TIE_WINDOW`, 10 s, and no
+  setting changes it: ends with different windows could each close the
+  link the other keeps.
 - The pubkey exchange's `0x00` prefix reads to the framer as an FMP
   frame with an arbitrary length, so the framer must not run on a channel
   until the exchange has been consumed. One reader is threaded through
   both phases to keep that order.
+- A PSM is learned from a peer only inside the LE dynamic range, `0x0080`
+  to `0x00FF` (`psm::LEARNED_PSMS`): the decoders and the scan loop ignore
+  any other number, which leaves one learned earlier in place. The
+  configured PSM is not checked.
 - A learned PSM is forgotten only when a dial at that PSM is refused,
   never on a timeout: on BlueZ nothing would re-learn it, since
   `DeviceAdded` fires once per discovery session.
