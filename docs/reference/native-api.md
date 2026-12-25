@@ -224,10 +224,16 @@ That is what lets the blanket reference implementation cover `&str` and
 
 One datagram flow, and the descriptor it rides on. A flow is an exact match of
 both ends and both ports. **The descriptor is the flow**: it lives while a
-process holds that descriptor and ends when the last one closes it. The one
-exception is an accepted flow that has never been sent on: the daemon keeps
-its own copy of that descriptor until the first `send` or until the listener
-is dropped. See `accept` below.
+process holds that descriptor and ends when the last one closes it. There are
+two exceptions:
+
+- An accepted flow that has never been sent on outlives the close: the daemon
+  keeps its own copy of that descriptor until the first `send` or until the
+  listener is dropped. See `accept` below.
+- A flow whose program shuts down the descriptor's reading side, with
+  `shutdown(2)`, ends while the program still holds the descriptor: the daemon
+  ends it when the next datagram for it arrives. This library never makes that
+  call. The behaviour is tested on Linux only.
 
 `Send + Sync + 'static`, with no `Arc` and no borrow. There is **no `Clone` and
 no `try_clone`**. Because `send` and `recv` both take `&self`, a shared borrow
@@ -277,9 +283,12 @@ rather than told about it. `EINTR` is retried internally.
 and returns its length. It **blocks by default**: the descriptor arrives
 blocking and no timeout is set on it. `set_nonblocking(true)` makes it return
 `WouldBlock` instead. `set_read_timeout` bounds a single wait without going
-non-blocking. A datagram longer than `buf` is truncated and the remainder
-discarded, which is `SOCK_SEQPACKET` behaviour and is not reported; size `buf`
-at `max_payload()` and it cannot happen. `EINTR` is retried.
+non-blocking. `EINTR` is retried.
+
+**A datagram longer than `buf` is cut short**: the rest is discarded and nothing
+reports it. `max_payload()` is what this node may send, not a bound on what
+arrives, because a peer whose own limit is larger can send more. Read into a
+65535-byte buffer, which holds any datagram.
 
 **`Ok(0)` is an empty datagram in every case the socket can distinguish.** An
 empty datagram and a closed peer both produce a zero-byte read, and `MSG_EOR`
@@ -309,7 +318,7 @@ node's own public key, which on an accepted stream comes from the arrival
 message rather than from the listener, so a node holding more than one identity
 still answers correctly.
 
-**`max_payload()`** returns the largest datagram this flow will carry.
+**`max_payload()`** returns the largest datagram this flow may send.
 Infallible. **It is a snapshot** taken when the flow opened and does not track
 a later MTU change.
 
@@ -449,7 +458,7 @@ differs between Linux, FreeBSD and macOS.
 | `EMFILE` | `Uncategorized` | The node is at `max_flows`, counting its flows and listeners together, or the socket pair could not be made. Unmatchable by kind. |
 | `EINVAL` | `InvalidInput` | An address that does not resolve locally, or a malformed command. |
 | `EMSGSIZE` | `Uncategorized` | A `send` above `max_payload()`. Raised locally, before the syscall. Unmatchable by kind. |
-| `EPIPE` | `BrokenPipe` | The daemon went away: it exited, the node shut down, or its own read failed. Never a peer finishing. |
+| `EPIPE` | `BrokenPipe` | The daemon went away: it exited, the node shut down, or its own read or write of the flow failed, as a write does once the program has shut down its reading side. Never a peer finishing. |
 | `ETIMEDOUT` | `TimedOut` | The five-second setup deadline, and nothing else on this surface. |
 | `ECONNREFUSED` | `ConnectionRefused` | The node is shutting down, a debug command is disabled, nothing is accepting on the socket path, or the reply carried an errno name this client has no row for. |
 
@@ -495,7 +504,13 @@ Six places lose data with nothing reported to the client.
 
 **A full per-flow queue.** Inbound datagrams beyond `pending_per_flow` are
 dropped with a trace log and no client-visible signal. A program that stops
-reading a flow loses datagrams and is never told.
+reading a flow loses datagrams and is never told. On an established flow, a
+single datagram too long for the flow's socket is dropped too, with a debug log,
+and the flow goes on. One held for a flow not yet accepted discards that flow,
+counted as `drop_listener_not_reading`. On Linux a socket takes about 8 KB for
+each datagram of `pending_per_flow`, so the default of 16 takes any datagram,
+and only a low setting with a jumbo-MTU transport can meet the limit. Other
+platforms take less.
 
 **A listener that does not accept fast enough.** Whole arriving flows are
 discarded, counted inside the daemon as `ListenerNotReading`. The bound on how

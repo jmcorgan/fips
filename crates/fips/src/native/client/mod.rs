@@ -498,9 +498,11 @@ impl FipsStream {
     /// reported as `EPIPE`. On macOS and FreeBSD it is delivered as `Ok(0)` and
     /// the close follows. Do not give a zero-length payload a meaning of its own.
     ///
-    /// A datagram longer than `buf` is truncated and the remainder discarded,
-    /// which is `SOCK_SEQPACKET` behaviour. Size `buf` at
-    /// [`FipsStream::max_payload`] and it cannot happen.
+    /// **A datagram longer than `buf` is cut short**: the rest is discarded and
+    /// nothing reports it. [`FipsStream::max_payload`] is what this node may
+    /// send, not a bound on what arrives, because a peer whose own limit is
+    /// larger can send more. Read into a 65535-byte buffer, which holds any
+    /// datagram.
     pub fn recv(&self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             // SAFETY: the descriptor is owned and open, and the pointer and
@@ -593,7 +595,8 @@ impl FipsStream {
         seqpacket::set_nonblocking(self.fd.as_raw_fd(), nonblocking)
     }
 
-    /// The largest datagram this flow carries, as the daemon computed it.
+    /// The largest datagram this flow may send, as the daemon computed it. A
+    /// longer one can arrive; see [`FipsStream::recv`].
     ///
     /// No `std::net` counterpart, because TCP has no such limit to report. It is
     /// here because `EMSGSIZE` is reachable and a caller needs the threshold

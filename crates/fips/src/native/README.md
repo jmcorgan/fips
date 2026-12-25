@@ -78,10 +78,15 @@ on `client/` (`crates/fips/examples/native-echo.rs`, `crates/fips/examples/nativ
 ## Rules for this level
 
 - **The RPC connection owns nothing.** A flow lives until its own
-  descriptor reaches end of file, and a listener until its own does,
-  whichever process holds them. The connection keeps a copy of the
+  descriptor reaches end of file or fails, and a listener until its own
+  does, whichever process holds them. The connection keeps a copy of the
   descriptor in its last reply only until the client's next command or
   close.
+- **A flow is ended once, by its reader task (`drain`).** Its writer
+  (`feed`) drops a datagram the socket cannot take, too long or with no
+  room, and goes on. On any other error it signals the reader, which sends
+  what the client had already written and then releases the flow. A
+  second release could take a newer flow on the same peer and ports.
 - **A listener keeps its copy of a handed-over flow** until the client
   writes on it or closes the listener, because xnu's descriptor
   collector flushes a socket whose only reference is an unread message.

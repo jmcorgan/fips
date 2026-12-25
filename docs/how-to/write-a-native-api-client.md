@@ -178,15 +178,17 @@ covers a daemon older than the field. The errno table is in
 
 ## Step 8: Size the receive buffer, and add no framing
 
-Size every receive buffer at the flow's `max_payload`, read from the reply and
-never computed.
+Give every receive buffer 65535 bytes, which holds any datagram. Do not size it
+at the flow's `max_payload`: that is what this node may send, and a peer whose
+own limit is larger can send more. Read `max_payload` from the reply, never
+compute it, and use it as the limit on what you send.
 
 `SOCK_SEQPACKET` truncates a longer datagram, discards the remainder and
 reports success. It is detectable: `recvmsg` sets `MSG_TRUNC` in `msg_flags`
 when it dropped part of a message. A plain `recv` discards `msg_flags` and so
 sees none of it, which is where the belief that truncation is silent comes
-from. Test `MSG_TRUNC` as well, and a stale or misread `max_payload` is caught
-rather than quietly corrupting a payload.
+from. Test `MSG_TRUNC` as well, and a buffer that is too short is caught rather
+than quietly corrupting a payload.
 
 Do not add framing. There is no header and no length prefix in either
 direction. One send is one datagram.

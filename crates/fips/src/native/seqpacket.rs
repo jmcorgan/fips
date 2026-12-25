@@ -272,6 +272,15 @@ impl Seqpacket {
         }
     }
 
+    /// Receive one datagram that is already queued, or `WouldBlock` when none
+    /// is.
+    ///
+    /// The syscall is made whatever the reactor last reported, so a datagram
+    /// it has not yet noticed is still found.
+    pub fn try_recv(&self, buf: &mut [u8]) -> io::Result<Received> {
+        recv_once(self.raw(), buf)
+    }
+
     /// Send one datagram.
     ///
     /// `SOCK_SEQPACKET` delivers it whole or not at all, so a short write is

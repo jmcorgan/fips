@@ -133,9 +133,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // against a peer that is offline or listening elsewhere.
     flow.set_read_timeout(Some(Duration::from_secs(5)))?;
 
-    // Size the buffer at the flow's own limit so no datagram it can
-    // carry is truncated on the way in.
-    let mut buf = vec![0u8; flow.max_payload()];
+    // Size the buffer to hold any datagram: a longer one is cut short
+    // and nothing reports it.
+    let mut buf = vec![0u8; 65535];
     let len = flow.recv(&mut buf)?;
     println!("{len} bytes back from {}", flow.peer_addr());
     Ok(())
@@ -150,7 +150,9 @@ it is said here as well as in the API documentation.
 `FipsStream::max_payload` is the daemon's answer for that flow: the
 transport MTU less the FIPS encapsulation and the four-byte port header.
 `FipsStream::send` refuses anything larger locally rather than letting it
-be dropped further along.
+be dropped further along. It bounds what this flow sends and not what
+arrives: a peer whose own limit is larger can send more, so do not size a
+receive buffer by it.
 
 `connect` uses the packaged socket path (`/run/fips/api.sock` on Linux,
 `/var/run/fips/api.sock` on macOS and FreeBSD) and an ephemeral local
@@ -193,7 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         };
         std::thread::spawn(move || {
-            let mut buf = vec![0u8; flow.max_payload()];
+            let mut buf = vec![0u8; 65535];
             if let Ok(len) = flow.recv(&mut buf) {
                 let _ = flow.send(&buf[..len]);
             }

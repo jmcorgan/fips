@@ -24,12 +24,18 @@ Unit tests for the modules in `crates/fips/src/native/`, kept out of the source 
   `EMFILE`. A released listener gives its slot back, a taken port is still
   refused as taken below the ceiling, and an arrival is not refused for the
   listeners a client holds, since arrivals are counted against flows alone.
-- `flows.rs`: the same bound end to end, declared from `mod.rs` as
-  `mod flow_tests` under the inline suite's platform gate (Linux, FreeBSD,
-  macOS). It drives the real request path with the debug `arrive` command
-  through the harness in `mod.rs`'s inline block, whose `connect`, `ask`,
-  `listen`, `accept`, `readable`, `arrival_from`, `limits` and `PEER` are
-  `pub(super)` for it.
+- `flows.rs`: what one peer's flows may cost, and what ends a flow, end to
+  end, declared from `mod.rs` as `mod flow_tests` under the inline suite's
+  platform gate (Linux, FreeBSD, macOS). It drives the real request path with
+  the debug `arrive` command through the harness in `mod.rs`'s inline block,
+  whose `connect`, `connect_watched`, `ask`, `listen`, `accept`, `readable`,
+  `open_flow`, `forgotten`, `eventually`, `arrival_from`, `limits` and `PEER`
+  are `pub(super)` for it. The per-peer bound is one test. The others hold that
+  a datagram too long for a flow's socket costs only itself, and that a flow
+  whose client can no longer be written to is released, once, and what the
+  client had written is still sent. The test of a client that shut down its
+  reading side runs on Linux only; what the other kernels answer there is
+  unmeasured.
 
 - `parse_shape.rs`: the request shapes `parse` refuses, read through the
   line reader as the socket reads them, declared from `../protocol.rs` as

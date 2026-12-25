@@ -128,7 +128,9 @@ fn ready(poll: &libc::pollfd) -> bool {
 
 /// Return one datagram, reporting whether the flow is still usable.
 fn echo(flow: &FipsStream) -> bool {
-    let mut buf = vec![0u8; flow.max_payload()];
+    // Holds any datagram: a peer can send more than this flow's `max_payload`.
+    // One longer than that cannot be returned, and ends the flow here.
+    let mut buf = vec![0u8; 65535];
     match flow.recv(&mut buf) {
         // `Ok(0)` is an empty datagram and not a close, so it is echoed like
         // any other. `EPIPE` is the daemon gone: no peer can close a flow.
