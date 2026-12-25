@@ -26,8 +26,7 @@ pub struct LookupRequest {
     pub origin_coords: TreeCoordinate,
     /// Remaining propagation hops.
     pub ttl: u8,
-    /// Minimum transport MTU the origin requires for a viable route.
-    /// 0 means no requirement.
+    /// Sent as 0 and ignored by every receiver.
     pub min_mtu: u16,
 }
 

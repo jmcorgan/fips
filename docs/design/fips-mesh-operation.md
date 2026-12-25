@@ -308,8 +308,8 @@ When the request reaches the target, a LookupResponse is created containing:
 - **path_mtu**: Minimum MTU along the response path (transit-annotated,
   initialized to `u16::MAX` by the target)
 - **proof**: Signature covering `(request_id || target || target_coords)` —
-  authenticates that the response is genuine and the target holds the
-  claimed tree position
+  shows that the holder of the target's key signed these coordinates for
+  this request, not that the target holds that position in the tree
 
 The response routes back to the requester using **reverse-path routing** as
 the primary mechanism: each transit node looks up the `request_id` in its
@@ -359,9 +359,11 @@ eligible peer can have each distinct forgery it sends relayed to the origin,
 which verifies and discards each one.
 
 **Proof verification**: The source verifies the Schnorr proof upon receipt,
-confirming that the target actually signed the response. The proof covers
-`(request_id || target || target_coords)` — coordinates are included because
-verification at the source confirms the target holds the claimed position.
+confirming that the holder of the target's key signed these coordinates for
+this request. The proof covers `(request_id || target || target_coords)`, so
+nothing on the response path can change the coordinates unnoticed. It does not
+show that the target holds that position in the tree: the coordinates are the
+target's own claim, and the source does not check them further.
 The `path_mtu` field is excluded from the proof because it is a transit
 annotation modified at each hop.
 
@@ -477,9 +479,9 @@ without fragmentation, which FIPS does not perform at the mesh layer.
 session-layer path MTU estimate (immediate decrease). The source can then
 reduce payload sizes to fit within the discovered path MTU. MtuExceeded is
 the reactive complement to the proactive `path_mtu` field in
-SessionDatagram and LookupResponse — the proactive field tracks the
-minimum MTU along the forward path, while MtuExceeded signals when an
-actual packet exceeds the limit.
+SessionDatagram: the proactive field tracks the minimum MTU along the
+forward path, while MtuExceeded signals when an actual packet exceeds the
+limit.
 
 ### Error Signal Rate Limiting
 
