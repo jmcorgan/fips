@@ -435,10 +435,11 @@ impl Node {
                 self.note_handshake_timeout(node_addr, now);
                 // No-transport failures most often mean the cached overlay
                 // advert is pointing at a dead post-NAT-rebind address. The
-                // advert cache is read-only inside fetch_advert, so retries
-                // would loop on the same dead address until expiry. Force a
-                // re-fetch so the next retry tick picks up fresh endpoints.
+                // dial of a `via_nostr` peer has started a re-fetch itself;
+                // force one for any other peer, so the next retry tick picks
+                // up fresh endpoints.
                 if matches!(e, crate::node::NodeError::NoTransportForType(_))
+                    && !peer_config.via_nostr
                     && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
                 {
                     let npub = peer_config.npub.clone();
@@ -495,8 +496,54 @@ impl Node {
             return Ok(());
         }
 
+        self.refetch_advert_for_dial(peer_config);
         self.try_peer_addresses(peer_config, peer_identity, true, source)
             .await
+    }
+
+    /// Fetch the advert of a `via_nostr` peer about to be dialled, in the
+    /// background: the dial itself reads only the cache. A new one comes back
+    /// to [`Self::dial_refreshed_advert`].
+    fn refetch_advert_for_dial(&self, peer_config: &PeerConfig) {
+        if peer_config.via_nostr
+            && let Some(engine) = self.supervisor.nostr_rendezvous.engine_arc()
+        {
+            engine.refetch_advert_for_dial(&peer_config.npub);
+        }
+    }
+
+    /// A new advert of `npub`, a peer being dialled, has arrived. While the
+    /// dial is in flight the advertised addresses join it; otherwise it had
+    /// no usable address, and its retry is made due at once.
+    async fn dial_refreshed_advert(&mut self, npub: &str) {
+        let Ok(identity) = PeerIdentity::from_npub(npub) else {
+            return;
+        };
+        let node_addr = *identity.node_addr();
+        if self.peers.contains_key(&node_addr) {
+            return;
+        }
+        let in_flight = self
+            .dials_in_flight()
+            .any(|dial| !dial.is_claim() && dial.peer == node_addr);
+        if !in_flight {
+            self.expedite_retry(&node_addr, Self::peering_now());
+            return;
+        }
+        let configured = self.config().auto_connect_peers().find(|peer| {
+            PeerIdentity::from_npub(&peer.npub).is_ok_and(|id| *id.node_addr() == node_addr)
+        });
+        let Some(peer_config) = configured.cloned() else {
+            return;
+        };
+        let candidates = self.peer_address_candidates(&peer_config).await;
+        // Paths already being dialled are passed over.
+        if let Err(e) = self
+            .attempt_peer_address_list(&peer_config, identity, true, Provenance::Held, &candidates)
+            .await
+        {
+            debug!(npub = %npub, error = %e, "No further address in the new advert");
+        }
     }
 
     /// Whether a handshake leg expecting `peer_node_addr` is in flight, on
@@ -1230,6 +1277,10 @@ impl Node {
 
         if let Err(err) = self.refresh_overlay_advert(&bootstrap).await {
             debug!(error = %err, "Failed to refresh local Nostr overlay advert");
+        }
+
+        for npub in bootstrap.take_refreshed() {
+            self.dial_refreshed_advert(&npub).await;
         }
 
         for event in bootstrap.drain_events().await {
@@ -3562,6 +3613,7 @@ impl Node {
         if self.active_peer_link_is_live(&peer_node_addr) {
             return Ok(AltDial::PeerLive);
         }
+        self.refetch_advert_for_dial(peer_config);
         let candidates = self.peer_address_candidates(peer_config).await;
 
         if candidates.is_empty() {
@@ -3601,13 +3653,23 @@ impl Node {
         Ok(AltDial::Started)
     }
 
+    /// The addresses to dial `peer_config` at now: its configured ones and
+    /// its cached advert's. Every dial runs on the node's event loop, which
+    /// must not wait on a relay, so a peer whose advert is not cached has only
+    /// its configured addresses until the dial's background fetch brings it.
     async fn peer_address_candidates(&self, peer_config: &PeerConfig) -> Vec<PeerAddress> {
         let static_addresses = self.static_peer_addresses(peer_config);
+        // The cache read takes the canonical npub alone, and a configuration
+        // may spell it in upper case.
+        let mut looked_up = peer_config.clone();
+        if let Ok(identity) = PeerIdentity::from_npub(&peer_config.npub) {
+            looked_up.npub = identity.npub();
+        }
         let overlay_addresses = self
             .supervisor
             .nostr_rendezvous
-            .nostr_peer_fallback_addresses(
-                peer_config,
+            .cached_addresses(
+                &looked_up,
                 &static_addresses,
                 &self.config().node.rendezvous.nostr,
                 Self::now_ms(),

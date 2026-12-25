@@ -107,7 +107,10 @@ it holds the node to. In outline:
   instance whose interface is missing at start), `advert_dial.rs` (an
   open-discovery advert's host name dialed only at an address the advert
   endpoint rule admits, by the retry schedule and by the fallback after a
-  failed NAT traversal), `bootstrap.rs` (the
+  failed NAT traversal), `advert_lookup.rs` (a dial of a `via_nostr` peer
+  waits on no relay, and an advert that arrives is dialed at once, beside
+  a dial in flight or by making the retry due),
+  `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs` and `task_wait.rs`.

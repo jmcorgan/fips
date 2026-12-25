@@ -250,6 +250,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   below 0.8, at which the check refused honest filters by chance, now runs
   at 0.8, with a warning at start.
 
+- Looking up a peer's advert no longer holds up traffic. Each dial of a
+  `via_nostr` peer whose advert was not cached waited up to 2 s for the
+  relays on the node's event loop, once a peer at start and again at every
+  retry, so with a relay down a few such peers could stop all traffic for
+  seconds at a time. A dial now uses what is cached and the advert is
+  fetched in the background. A new one is dialed within about a second of
+  arriving, beside a dial still in flight to the peer's configured address
+  or by making its retry due at once.
+
 - A Nostr relay that ends one of the node's subscriptions with a CLOSED
   message no longer goes unheard until the daemon restarts. The node logs a
   warning with the relay's reason and subscribes again on that relay alone,

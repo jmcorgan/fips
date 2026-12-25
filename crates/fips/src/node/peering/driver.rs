@@ -200,8 +200,12 @@ impl Node {
             // due peer. So the dial below uses whatever advert is cached now
             // and the refreshed one lands for the *next* retry of this peer.
             // Retries are backoff-paced, so that defers the benefit by one
-            // backoff interval rather than losing it.
-            if let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc() {
+            // backoff interval rather than losing it. The dial of a
+            // `via_nostr` peer starts this refresh itself, and a new advert is
+            // then dialed as soon as it lands.
+            if !peer_config.via_nostr
+                && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
+            {
                 let npub = peer_config.npub.clone();
                 tokio::spawn(async move {
                     let _ = bootstrap.refetch_advert_for_stale_check(&npub).await;
@@ -226,22 +230,26 @@ impl Node {
                         error = %e,
                         "Retry connection initiation failed"
                     );
-                    // No-transport failures usually mean the cached overlay
-                    // advert is stale; force a re-fetch so the next tick picks up
-                    // fresh endpoints.
-                    if matches!(e, NodeError::NoTransportForType(_))
-                        && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
-                    {
-                        let npub = peer_config.npub.clone();
-                        tokio::spawn(async move {
-                            let _ = bootstrap.refetch_advert_for_stale_check(&npub).await;
-                        });
-                    }
                     // Immediate failure counts as an attempt: overwrite the
                     // optimistic re-fire suppression with backoff.
                     self.note_handshake_timeout(node_addr, now);
                 }
             }
+        }
+    }
+
+    /// Make the scheduled retry of `peer` due at `now`: no dial of it is
+    /// in flight, and a new advert has arrived. A retry that is due
+    /// already, or of a peer that is barred, is left as it is; a peer linked
+    /// by then is passed over by the retry slot itself.
+    pub(in crate::node) fn expedite_retry(&mut self, peer: &NodeAddr, now: PeeringInstant) {
+        if self.gates().barred(peer, Self::settle_now()).is_some() {
+            return;
+        }
+        if let Some(state) = self.peering.reconciler.retry_pending.get_mut(peer)
+            && state.retry_after.is_some_and(|at| at > now)
+        {
+            state.retry_after = Some(now);
         }
     }
 
