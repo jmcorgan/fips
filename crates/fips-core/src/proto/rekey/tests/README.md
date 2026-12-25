@@ -76,8 +76,10 @@ oracles.
   dispatcher, probes and the confirmation deadline, the assumed cutover
   and its revert, prompts answering probes, Karn's rule, the silence
   trigger and its doubling, restart, the trial order, the first
-  handshake, and that a session reads every ack whatever the link's cap
-  on refused replies.
+  handshake, a lost first msg3 and a crossing with no resends configured,
+  the 41 s for which a responder prompts previous-epoch frames
+  whatever its handshake timeout, and that a session reads every ack
+  whatever the link's cap on refused replies.
 - `next.rs`: the rows only next's profiles select: leg completions, the
   delayed cutover and its retained msg3, and a frame-driven session
   responder.

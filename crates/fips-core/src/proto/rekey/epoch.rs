@@ -136,7 +136,7 @@ pub(super) struct Epoch<P: Profile, I> {
     pub(super) moved: Option<I>,
     /// Installed at a confirmation deadline without evidence.
     pub(super) assumed: bool,
-    /// A retained final message resent until the peer is heard.
+    /// A retained final message, until the peer is heard or its ladder ends.
     pub(super) fin: Option<Final<I>>,
     /// Prompt repeats after the cutover, until the peer is seen to move.
     pub(super) elicit: Option<Ladder<I>>,

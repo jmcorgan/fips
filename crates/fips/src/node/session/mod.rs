@@ -114,7 +114,9 @@ impl JitterSource for ThreadJitter {
 /// `after_messages`) start the machine's own rekeys; the handshake timeout,
 /// the tick and the resend count bound the first handshake's setup resends
 /// and shape its retained msg3's ladder, the confirmation window and the
-/// rekey msg3 ladder; everything else is the session defaults.
+/// rekey msg3 ladder; everything else is the session defaults. A timeout
+/// below the default never shortens the 41 s for which a responder answers
+/// frames under the previous keys: the machine holds that at its minimum.
 ///
 /// A threshold above what the machine accepts (the configuration idiom for
 /// switching that trigger off) is taken as the largest it accepts, which
