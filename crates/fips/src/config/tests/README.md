@@ -42,6 +42,18 @@ that file and can reach its private items.
   `key_file_npub`, which names a key an earlier release set aside: it reads
   an ordinary key file and nothing from a symlink, a non-key or an
   oversized file.
+- `key_save.rs`: tests for a key save that fails part way
+  (`write_key_file`, `mod.rs`). A first persistent start that cannot write
+  its key leaves no key file, and the next start generates and saves one; a
+  failed overwrite keeps the old key and its mode; neither leaves a
+  temporary file, nor does a save that fails at the rename. A
+  `fips.key.tmp` left by an interrupted save is replaced, and so is a
+  symlink there, without touching its target. The write is made to fail by
+  a file size limit of zero, which holds for the whole process, so those two
+  tests run in a child process (`testutil::shortage::run_in_child`). That an
+  overwrite by root keeps the old file's owner needs root, so its test is
+  `#[ignore]`d and run by `testing/root-tests.sh`. Unix only: the replacing
+  of an existing key on Windows is covered by no test.
 - `windows_legacy.rs`: tests for what Windows no longer reads from the
   drive-relative `\etc\fips`: `etc_files` (`mod.rs`) reports the peer lists
   left there as well as the config and key; the config search does not
@@ -202,7 +214,8 @@ that file and can reach its private items.
 
 `mod.rs` declares the others as `mod udp_interface_tests`, `mod rekey_switch`,
 `mod tick_setting`, `mod removed_nsec`, `mod ephemeral_refusal`,
-`mod windows_legacy`, `mod buffers`, `mod grants`, `mod sockets`, `mod merge`,
+`mod key_save`, `mod windows_legacy`, `mod buffers`, `mod grants`,
+`mod sockets`, `mod merge`,
 `mod signal_ttl_floor`, `mod attempt_timeout_floor`, `mod offer_limit_floors`,
 `mod path_tests`, `mod native_flows`, `mod tor_auth`, `mod socket_path`,
 `mod root_search` and `mod defaults`, not as `mod tests`, because `mod.rs`

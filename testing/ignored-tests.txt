@@ -20,6 +20,7 @@
 benchmark     fips-core  proto::link::tests::bench_session_datagram_decode_owned_vs_ref  crates/fips-core/src/proto/tests/link.rs
 
 # fips-mesh
+environment   fips-mesh  config::key_save::an_overwrite_by_root_keeps_the_old_key_files_owner  crates/fips/src/config/tests/key_save.rs
 environment   fips-mesh  gateway::nat::tests::kernel_rejection_retries_latest_state_without_another_mapping_event  crates/fips/src/gateway/nat.rs
 environment   fips-mesh  gateway::nat::tun_tests::golden_batches_install_the_recorded_ruleset  crates/fips/src/gateway/tests/nat.rs
 environment   fips-mesh  gateway::nat::tun_tests::a_rebuild_past_one_element_message_installs_every_mesh_address  crates/fips/src/gateway/tests/nat.rs

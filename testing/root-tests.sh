@@ -1,9 +1,9 @@
 #!/bin/bash
 # ── Root-only unit tests ────────────────────────────────────────────────────
-# Runs the unit tests that need root and network namespaces. They are
-# `#[ignore]`d, so the ordinary unit-test runs skip them, and this script is
-# the one place that says which `--ignored` filters run and how many tests
-# each must pass.
+# Runs the unit tests that need root, most of them with network namespaces.
+# They are `#[ignore]`d, so the ordinary unit-test runs skip them, and this
+# script is the one place that says which `--ignored` filters run and how many
+# tests each must pass.
 #
 # Usage:
 #   testing/root-tests.sh <bin>
@@ -56,6 +56,7 @@ TEST_GROUPS=(
     "13|ipv6tun::tun::name_tests::"
     "6|transport::ethernet::rebind_tests::"
     "4|transport::udp::binder::tests:: node::tests::udp_iface::"
+    "1|config::key_save::"
 )
 
 # The tools the tests in the groups above run: ip for the namespaces and the

@@ -97,7 +97,7 @@ daemon.
 | Flag | Argument | Default | Description |
 | ---- | -------- | ------- | ----------- |
 | `-d`, `--dir` | `DIR` | `/usr/local/etc/fips` (macOS, FreeBSD), `/etc/fips` (other Unix), `C:\ProgramData\fips` (Windows) | Output directory for `fips.key` and `fips.pub`. Matches the directory the platform's packaging installs config into, which is where the daemon derives the key paths from. On Windows the directory is restricted by `install-service.ps1`, so keygen needs an elevated prompt; run the installer first. |
-| `-f`, `--force` | — | off | Overwrite an existing `fips.key`. |
+| `-f`, `--force` | — | off | Overwrite an existing `fips.key`. If the new key cannot be written, the old one is kept. |
 | `-s`, `--stdout` | — | off | Print `nsec` then `npub` to stdout instead of writing files. |
 
 `fips.key` is written with mode `0600` and `fips.pub` with mode `0644`
