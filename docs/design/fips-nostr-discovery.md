@@ -622,10 +622,12 @@ Once per node tick, the node drains browser events and acts on them in
 `poll_lan_rendezvous()` (in `crates/fips/src/node/lifecycle/mod.rs`, called
 from the node's tick in `crates/fips/src/node/dataplane/rx_loop.rs`). For
 each discovered peer it finds a UDP transport whose socket can send to the
-peer address (one of the address's own family, or else, for an IPv4 address, a
-dual-stack `[::]` one), parses the `npub` into a `PeerIdentity`, skips peers
-it is already connected to or currently connecting to, and otherwise initiates
-a connection.
+peer address, preferring one bound (`udp.interface`) to the interface the
+advert arrived on, then one of the address's own family over a dual-stack
+`[::]` one, then the lowest `TransportId` (`mdns_lane` in
+`crates/fips/src/node/handlers/path_intake.rs`). It parses the `npub` into a
+`PeerIdentity`, skips peers it is already connected to or currently connecting
+to, and otherwise initiates a connection.
 
 ### Handshake: Noise IK
 

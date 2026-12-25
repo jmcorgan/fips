@@ -1533,12 +1533,11 @@ Where it differs:
   with a numeric `ip:port`. A bare `udp` takes the first-created instance
   that holds a socket whose address family fits, bound or not. A dual-stack
   `[::]` socket fits an IPv4 address too, and sends to its IPv4-mapped form,
-  but an instance on an IPv4 socket is preferred for it. A peer first
-  found by mDNS is dialled the same way, whatever interface its advert
-  arrived on. Only for a peer already linked, and only with multipath on,
-  does an advert add a path candidate on the instance bound to the interface
-  it arrived on, or, when none is bound there, on the instance a dial of the
-  address takes.
+  but an instance on an IPv4 socket is preferred for it. A peer found
+  by mDNS is dialled from the instance bound to the interface its advert
+  arrived on, or, when none is bound there, from the instance a bare `udp`
+  takes. For a peer already linked, with multipath on, the advert adds a path
+  candidate on that same instance.
 
 The [binding how-to](../how-to/bind-transports-to-interfaces.md) has the
 configuration for both transports and how to check the result.

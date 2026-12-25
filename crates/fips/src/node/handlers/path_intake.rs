@@ -17,7 +17,9 @@
 //! source that still hears the pair could never offer it again.
 //!
 //! Every intake step runs only with multipath enabled; with it disabled
-//! the node reports nothing and lists nothing.
+//! the node reports nothing and lists nothing. [`mdns_lane`], which chooses
+//! the UDP instance of an mDNS advert, also serves the dial of a new peer and
+//! so runs either way.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -347,10 +349,11 @@ pub(in crate::node) struct UdpLane {
 }
 
 /// The UDP transport an mDNS advert of `addr` that arrived on `interfaces`
-/// is a candidate on, and the address it reaches it at: among the `lanes`
-/// that can send to `addr`, one bound to one of those interfaces, or else
-/// the one a dial of the address takes. Either way a lane of `addr`'s own
-/// address family comes before a dual-stack one, and then the lowest id.
+/// is dialled from, and is a path candidate on for a linked peer, with the
+/// address it reaches it at: among the `lanes` that can send to `addr`, one
+/// bound to one of those interfaces, or else the one a configured address
+/// takes. Either way a lane of `addr`'s own address family comes before a
+/// dual-stack one, and then the lowest id.
 /// With two instances bound to two interfaces, the advert's own interface is
 /// the one its address is reachable on.
 pub(in crate::node) fn mdns_lane(
@@ -391,9 +394,8 @@ fn bound_index(handle: &TransportHandle) -> Option<u32> {
 }
 
 impl Node {
-    /// The UDP transports an mDNS advert may be attributed to: those a dial
-    /// of a LAN address may take, operational and not carrying a NAT
-    /// traversal, with their bound interfaces.
+    /// The UDP transports an mDNS advert may be attributed to: operational and
+    /// not carrying a NAT traversal, with their bound interfaces.
     pub(in crate::node) fn udp_lanes(&self) -> Vec<UdpLane> {
         self.transports
             .iter()

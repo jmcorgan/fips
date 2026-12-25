@@ -111,7 +111,9 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
 - `path_intake.rs`: turns what the node's sources say about a linked
   peer's addresses (beacons, configuration, Nostr adverts, mDNS) into the
   path machine's `Candidate` and `Unlisted` inputs, tracking per feed what
-  it lists (`Listings`). Runs only with multipath enabled.
+  it lists (`Listings`). Runs only with multipath enabled, except
+  `mdns_lane`, the choice of the UDP instance an mDNS advert is dialled from
+  or is a candidate on: the one bound to the interface it arrived on, if any.
 - `path_control.rs`: the `paths` array of a `show_peers` row, built from
   the machine's view so the loop's render and the published snapshot's
   cannot drift, and the control socket's `path_show`, `path_pin` and

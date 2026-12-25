@@ -575,7 +575,9 @@ handshake the node initiates against the observed endpoint; a spoofed
 advert carrying another peer's npub fails the handshake and is dropped.
 The node dials an advertised address only when it lies on the link the
 advert's address record arrived on, so an advert carried between subnets
-by an mDNS reflector is not dialled. New LAN dials are paced: at most 8
+by an mDNS reflector is not dialled. It dials from the UDP instance bound to
+that link's interface (`transports.udp.interface`), or, when none is, from
+the one a bare `udp` peer address takes. New LAN dials are paced: at most 8
 handshakes to unconfigured LAN peers are in flight at once, and at most
 2 to any one address.
 LAN discovery requires an active UDP transport (peers dial the
@@ -940,7 +942,7 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). `"[::]:2121"` carries IPv4 as well as IPv6 where the socket is dual-stack, the default on Linux and macOS; it dials an IPv4 peer only when no other UDP instance is bound to an IPv4 address, or when the peer's address names the instance. |
+| `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). `"[::]:2121"` carries IPv4 as well as IPv6 where the socket is dual-stack, the default on Linux and macOS; it dials an IPv4 peer only when no other UDP instance is bound to an IPv4 address, when the peer's address names the instance, or when the peer's mDNS advert arrived on an interface that only this instance is bound to (`transports.udp.interface`). |
 | `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
 | `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value, and the daemon warns when clamped. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
 | `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value, and the daemon warns when clamped. |

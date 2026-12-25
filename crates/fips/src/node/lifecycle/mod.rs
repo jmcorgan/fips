@@ -565,14 +565,14 @@ impl Node {
     /// Find a UDP transport whose bound socket can send to `remote_addr`, and
     /// the address it reaches it at.
     ///
-    /// LAN discovery can surface both IPv4 and IPv6 addresses for the same
-    /// service. A wildcard IPv4 socket cannot send to an IPv6 link-local
-    /// target, so callers must choose by socket family rather than by
-    /// transport type alone. A dual-stack `[::]` socket sends to an IPv4
-    /// target at its IPv4-mapped address, which is then the address returned,
-    /// but only where no IPv4 socket can: an IPv4 socket is preferred, so
-    /// adding a `[::]` instance does not move the IPv4 peers of one that is
-    /// already there.
+    /// A peer can be configured at both IPv4 and IPv6 addresses. An IPv4
+    /// socket cannot send to an IPv6 target, so callers must choose by socket
+    /// family rather than by transport type alone. A dual-stack `[::]` socket
+    /// sends to an IPv4 target at its IPv4-mapped address, which is then the
+    /// address returned, but only where no IPv4 socket can: an IPv4 socket is
+    /// preferred, so adding a `[::]` instance does not move the IPv4 peers of
+    /// one that is already there. A peer found by mDNS takes [`mdns_lane`]
+    /// instead, which also weighs the interface its advert arrived on.
     ///
     /// `instance` names a specific configured UDP instance
     /// ([`TransportSpec`](crate::config::TransportSpec)) and is the only way to
@@ -1554,9 +1554,9 @@ impl Node {
     }
 
     /// Hold each mDNS discovery that names an address on this node's links
-    /// as a pending candidate, unless its host label is a configured or
-    /// connected peer's under another npub (see [`KnownLabels`]), then dial
-    /// what the budget allows.
+    /// as a pending candidate on the UDP instance [`mdns_lane`] gives, unless
+    /// its host label is a configured or connected peer's under another npub
+    /// (see [`KnownLabels`]), then dial what the budget allows.
     pub(in crate::node) async fn handle_lan_events(
         &mut self,
         events: Vec<crate::mdns::LanEvent>,
@@ -1566,11 +1566,7 @@ impl Node {
         let configured = self.configured_node_addrs();
         let known = self.known_lan_labels();
         let now_ms = self.uptime().as_millis() as u64;
-        let lanes = if self.config().node.path.enabled {
-            self.udp_lanes()
-        } else {
-            Vec::new()
-        };
+        let lanes = self.udp_lanes();
         let mut linked: Vec<(NodeAddr, TransportId, TransportAddr)> = Vec::new();
 
         // No await in this block: the thread-local generator is not `Send`.
@@ -1579,7 +1575,7 @@ impl Node {
             for event in events {
                 let crate::mdns::LanEvent::Discovered(peer) = event;
                 let Some((transport_id, dial_addr)) =
-                    self.find_udp_transport_for_remote_addr(peer.addr, None)
+                    mdns_lane(&lanes, peer.addr, &peer.interfaces)
                 else {
                     debug!(
                         addr = %peer.addr,
@@ -1622,16 +1618,14 @@ impl Node {
                     );
                     continue;
                 }
-                // A linked peer's advert is a path candidate on the UDP
-                // instance on its interface (multipath v1 draft, Section
-                // 5.4, the note); its offer to the LAN set below stays.
-                if self.peers.contains_key(identity.node_addr())
-                    && let Some((lane, addr)) = mdns_lane(&lanes, peer.addr, &peer.interfaces)
-                {
+                // A linked peer's advert is a path candidate too (multipath
+                // v1 draft, Section 5.4, the note); its offer to the LAN
+                // set below stays.
+                if self.peers.contains_key(identity.node_addr()) {
                     linked.push((
                         *identity.node_addr(),
-                        lane,
-                        TransportAddr::from_socket_addr(addr),
+                        transport_id,
+                        TransportAddr::from_socket_addr(dial_addr),
                     ));
                 }
                 let pair = PendingPair {
@@ -1675,8 +1669,9 @@ impl Node {
             }
         }
 
-        for (node_addr, lane, addr) in linked {
-            self.intake(&node_addr, Feed::Mdns, lane, addr).await;
+        for (node_addr, transport_id, addr) in linked {
+            self.intake(&node_addr, Feed::Mdns, transport_id, addr)
+                .await;
         }
         self.dial_pending_lan(on_link).await;
     }
@@ -2178,8 +2173,8 @@ impl Node {
                     // keeps the choice independent of HashMap iteration
                     // order. With UDP up but none accepting, browse only:
                     // the node can still dial what it finds, from the
-                    // lowest-id binding as find_udp_transport_for_remote_addr
-                    // does. With no UDP up, the runtime refuses to start.
+                    // binding mdns_lane gives. With no UDP up, the runtime
+                    // refuses to start.
                     let mut udp: Vec<_> = self
                         .transports
                         .iter()
