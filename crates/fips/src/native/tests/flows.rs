@@ -3,7 +3,7 @@
 //! Runs the whole request and reply path over a real registry, through the
 //! inline suite's harness in `mod.rs`.
 
-use super::link::Served;
+use super::link::{self, Served};
 use super::tests::{
     NODE, PEER, accept, arrival_from, ask, connect, connect_watched, eventually, forgotten, limits,
     listen, open_flow, readable,
@@ -11,6 +11,7 @@ use super::tests::{
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::mpsc;
 
 /// The far port `open_flow` names, so the source port of what its flow receives.
 const REMOTE: u16 = 4242;
@@ -132,11 +133,49 @@ async fn what_a_client_wrote_before_closing_is_sent_even_when_a_delivery_fails_f
     ask(&mut connection, &arrival_from(PEER, REMOTE, local, "00")).await;
     forgotten(&mut connection, flow).await;
 
-    let mut sent = Vec::new();
-    while let Ok(datagram) = outbound.try_recv() {
-        sent.push(datagram.payload);
+    assert_eq!(sent(&mut outbound), [[1], [2], [3]]);
+}
+
+/// The payloads the flows have sent toward their peers, in order.
+fn sent(outbound: &mut mpsc::Receiver<link::Outbound>) -> Vec<Vec<u8>> {
+    std::iter::from_fn(|| outbound.try_recv().ok())
+        .map(|datagram| datagram.payload)
+        .collect()
+}
+
+#[tokio::test]
+async fn what_a_client_wrote_before_closing_a_flow_with_a_datagram_unread_is_sent() {
+    let (mut connection, mut outbound) = connect();
+    let (flow, local, mut client) = open_flow(&mut connection).await;
+    ask(&mut connection, &arrival_from(PEER, REMOTE, local, "00")).await;
+    readable(&client).await;
+
+    for byte in 1..=3u8 {
+        client.write_all(&[byte]).unwrap();
     }
-    assert_eq!(sent, [[1], [2], [3]]);
+    drop(client);
+    forgotten(&mut connection, flow).await;
+
+    assert_eq!(sent(&mut outbound), [[1], [2], [3]]);
+}
+
+#[tokio::test]
+async fn what_a_client_wrote_before_closing_an_accepted_flow_it_never_read_is_sent() {
+    let (mut connection, mut outbound) = connect();
+    let (value, listener) = listen(&mut connection, 4242).await;
+    assert_eq!(value["status"], "ok", "{value}");
+    ask(&mut connection, &arrival_from(PEER, 5000, 4242, "00")).await;
+    readable(&listener).await;
+    let (message, mut client) = accept(&listener);
+    let flow = message["flow_id"].as_u64().unwrap();
+
+    for byte in 1..=3u8 {
+        client.write_all(&[byte]).unwrap();
+    }
+    drop(client);
+    forgotten(&mut connection, flow).await;
+
+    assert_eq!(sent(&mut outbound), [[1], [2], [3]]);
 }
 
 /// A release names a flow by its peer and ports, which are free for a newer

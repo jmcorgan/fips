@@ -1032,7 +1032,7 @@ mod unix_impl {
         loop {
             // Both arms are cancel-safe. `mpsc::Receiver::recv` is documented
             // so, and `Seqpacket::recv` holds nothing across a cancellation: it
-            // awaits readiness and then performs one `recvmsg`, and
+            // awaits readiness and then reads without awaiting, and
             // `SOCK_SEQPACKET` has no partial message to lose. This is the one
             // property this task's shape depends on.
             let next = tokio::select! {

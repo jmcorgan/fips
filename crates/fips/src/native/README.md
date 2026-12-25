@@ -98,7 +98,10 @@ on `client/` (`crates/fips/examples/native-echo.rs`, `crates/fips/examples/nativ
 - **The close rule is measured, not assumed.** Telling a close from an
   empty datagram depends on per-kernel poll semantics; `dgram_probe.rs`
   and the comments in `seqpacket.rs` record what was measured where.
-  Change either only with a new measurement.
+  Change either only with a new measurement. On Linux a peer that closes
+  with data unread is reported as one `ECONNRESET` ahead of the datagrams it
+  had sent, so both halves read past it (`recv_queued`) before the rule
+  applies.
 - **Enabling the API is an operator decision.** Any process that can open
   the socket can send as this node and receive on a port it chooses; the
   socket binds through `../utils/sockbind.rs` with the FIPS access policy.

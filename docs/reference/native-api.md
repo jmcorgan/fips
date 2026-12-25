@@ -301,6 +301,14 @@ because it latches while messages are still queued: a read that trusted it
 would report the close early and discard whatever was waiting. The `EPIPE` that
 `recv` returns means the daemon went away, never that a peer finished.
 
+**On Linux, a close with data unread is reported ahead of the queue.** When one
+end of a flow closes without reading everything sent to it, the kernel gives the
+other end one `ECONNRESET` first and the datagrams still queued after it. The
+library reads again after that error, so `recv` returns every datagram the
+daemon had delivered and then `EPIPE`. The daemon does the same with a program
+that closes a flow it has not finished reading, and sends on what the program
+had written. On macOS and FreeBSD an `ECONNRESET` is the close itself.
+
 **On Linux, one case is reported as `EPIPE` although it is a datagram.** A
 zero-length datagram that is the last message before a close is
 indistinguishable from the close, because reading it drains the queue and

@@ -348,27 +348,58 @@ impl Seqpacket {
 /// delivered and the close is reported by the read after it; the tests below
 /// pin both behaviours.
 ///
-/// **`ECONNRESET` is treated as end of file too**, for the platform whose
-/// datagram sockets report a close that way rather than through `POLLHUP`. Both
-/// arms are compiled everywhere rather than split by `cfg`, because a rule that
-/// accepts either signal is correct on both kernels and a rule that assumes one
-/// would be silently wrong on the other. `EAGAIN` is deliberately not in that
-/// company: it means the socket is empty and the peer is alive, so it stays an
-/// error and the caller waits for readiness again.
+/// **`ECONNRESET` from [`recv_queued`] is treated as end of file too**, for the
+/// platform whose datagram sockets report a close that way rather than through
+/// `POLLHUP`. Both arms are compiled everywhere rather than split by `cfg`. On
+/// Linux `recv_queued` has already read past the one reset that can stand ahead
+/// of queued datagrams, so an `ECONNRESET` that still comes back ends the flow
+/// there as well and a reader cannot loop on it. `EAGAIN` is deliberately not in
+/// that company: it means the socket is empty and the peer is alive, so it stays
+/// an error and the caller waits for readiness again.
 fn recv_once(fd: RawFd, buf: &mut [u8]) -> io::Result<Received> {
-    // SAFETY: the descriptor is open and the pointer and length describe `buf`.
-    let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
-    if n < 0 {
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::ECONNRESET) {
-            return Ok(Received::Eof);
-        }
-        return Err(err);
-    }
-    if n == 0 && peer_hung_up(fd) && bytes_queued(fd) == 0 {
+    let len = match recv_queued(fd, buf) {
+        Ok(len) => len,
+        Err(error) if error.raw_os_error() == Some(libc::ECONNRESET) => return Ok(Received::Eof),
+        Err(error) => return Err(error),
+    };
+    if len == 0 && peer_hung_up(fd) && bytes_queued(fd) == 0 {
         return Ok(Received::Eof);
     }
-    Ok(Received::Datagram(n as usize))
+    Ok(Received::Datagram(len))
+}
+
+/// One `recv`, made again where Linux reports a reset ahead of what is queued.
+///
+/// A Linux `SOCK_SEQPACKET` peer that closes with data unread leaves an
+/// `ECONNRESET` on this end. The next syscall reports it once, before the
+/// datagrams the peer had sent, which stay queued and are followed by
+/// zero-byte reads. Taking that error as the close would lose them. The socket
+/// is already shut down when the error is set, so the second `recv` returns a
+/// datagram or end of file and cannot wait, even on a blocking descriptor. Its
+/// result stands, whatever it is.
+///
+/// On macOS and FreeBSD the error is the close itself, and a datagram queued
+/// before the close is read ahead of it, as [`super::dgram_probe`] measures for
+/// a peer that had nothing unread. A second `recv` there could answer as an idle
+/// socket does and lose the close, so none is made.
+///
+/// Visible within [`super`] for the reason [`bytes_queued`] is: both halves of
+/// the pair can meet the reset.
+pub(super) fn recv_queued(fd: RawFd, buf: &mut [u8]) -> io::Result<usize> {
+    let mut attempt = || {
+        // SAFETY: the descriptor is open and the pointer and length describe
+        // `buf`.
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        usize::try_from(n).map_err(|_| io::Error::last_os_error())
+    };
+    match attempt() {
+        Err(error)
+            if cfg!(target_os = "linux") && error.raw_os_error() == Some(libc::ECONNRESET) =>
+        {
+            attempt()
+        }
+        first => first,
+    }
 }
 
 /// Bytes the receive queue still holds.
@@ -408,7 +439,9 @@ pub(super) fn bytes_queued(fd: RawFd) -> usize {
 ///
 /// Darwin reports a closed `SOCK_DGRAM` peer as `ECONNRESET`, on the read path
 /// and the write path alike, where Linux `SOCK_SEQPACKET` reports `EPIPE` on a
-/// write and a zero-byte read plus `POLLHUP` on a read. The client's contract
+/// write and a zero-byte read plus `POLLHUP` on a read. Linux reports
+/// `ECONNRESET` too, once, where the peer closed with data unread, to whichever
+/// of a write and a read comes first. The client's contract
 /// names `EPIPE` for that condition and says so in its documentation, so the
 /// difference is translated once here rather than at each call site. Every
 /// other errno passes through untouched, because only this one condition has
@@ -789,3 +822,7 @@ mod tests {
         assert_eq!(flags & libc::O_NONBLOCK, 0);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/reset.rs"]
+mod reset_tests;

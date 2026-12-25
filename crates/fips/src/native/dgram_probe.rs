@@ -201,7 +201,9 @@ fn darwin_reports_a_closed_dgram_peer_somehow() {
 /// returns a zero-byte read, and it is why
 /// [`super::seqpacket::recv_once`](super::seqpacket) treats `ECONNRESET` as end
 /// of file alongside the `POLLHUP` rule rather than choosing between them by
-/// platform: one rule that accepts either signal is correct on both kernels.
+/// platform. Linux reports `ECONNRESET` too, where the peer closed with data
+/// unread, but ahead of what is still queued, so there one more read is made
+/// before the rule is applied.
 ///
 /// Asserted rather than only written down, so that a Darwin release which moves
 /// to `POLLHUP`, or stops reporting the close at all, reds this test instead of

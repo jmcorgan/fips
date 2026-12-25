@@ -31,11 +31,19 @@ Unit tests for the modules in `crates/fips/src/native/`, kept out of the source 
   whose `connect`, `connect_watched`, `ask`, `listen`, `accept`, `readable`,
   `open_flow`, `forgotten`, `eventually`, `arrival_from`, `limits` and `PEER`
   are `pub(super)` for it. The per-peer bound is one test. The others hold that
-  a datagram too long for a flow's socket costs only itself, and that a flow
-  whose client can no longer be written to is released, once, and what the
-  client had written is still sent. The test of a client that shut down its
-  reading side runs on Linux only; what the other kernels answer there is
-  unmeasured.
+  a datagram too long for a flow's socket costs only itself, that a flow whose
+  client can no longer be written to is released, once, and what the client had
+  written is still sent, and that what a client wrote is also sent when it
+  closes a connected or an accepted flow with a datagram unread. The test of a
+  client that shut down its reading side runs on Linux only; what the other
+  kernels answer there is unmeasured.
+
+- `reset.rs`: a flow's socket whose other end closed with data unread, declared
+  from `../seqpacket.rs` as
+  `#[cfg(test)] #[path = "tests/reset.rs"] mod reset_tests;`. One test, on Linux
+  only, measures the kernel: one `ECONNRESET`, then the queued datagrams, then
+  zero-byte reads. The other holds that `Seqpacket::recv` returns the datagrams
+  and then end of file.
 
 - `parse_shape.rs`: the request shapes `parse` refuses, read through the
   line reader as the socket reads them, declared from `../protocol.rs` as

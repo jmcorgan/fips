@@ -103,6 +103,16 @@ keep the zero-byte read for end of file alone. On macOS and FreeBSD the pair is
 `SOCK_DGRAM`: the empty datagram reads as zero bytes, and the close is reported
 by the read after it.
 
+**`ECONNRESET` from a receive means one thing on Linux and another on macOS and
+FreeBSD.** On Linux the daemon closed its half with something you sent unread:
+the kernel reports the error once, ahead of the datagrams the daemon had already
+delivered. Receive again and apply the rule above to what comes back. That
+second receive cannot block, because the socket is already shut down. A client
+that stops at the error discards those datagrams. A send can meet the error
+first, and it leaves the datagrams queued in the same way. On macOS and FreeBSD
+`ECONNRESET` is the close itself: do not read again, because the next receive may
+report an idle socket.
+
 Both directions of the mistake are real. Reading an empty datagram as a close
 lets a peer tear down a live flow by sending nothing, and presents as a
 spurious disconnect. Reading a close as an empty datagram leaves the caller
@@ -214,8 +224,9 @@ The repository's test harness drives the line protocol from Python and is the
 closest thing to a second implementation:
 
 - `testing/native-api/client.py` — a thin RPC client that runs a script of
-  steps over one connection and checks the replies. It implements every rule
-  above.
+  steps over one connection and checks the replies. It reads and associates
+  descriptors as Steps 1 and 2 say. It does not decide end of file (Step 3),
+  because its scripts say how many datagrams to read.
 - `testing/native-api/control.py` — reads `show_native_flows` back over the
   control socket while a flow is open.
 

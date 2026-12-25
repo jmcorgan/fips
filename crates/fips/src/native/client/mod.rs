@@ -481,7 +481,10 @@ impl FipsStream {
     /// says so: Linux sets `POLLHUP` on a zero-byte read, and Darwin returns
     /// `ECONNRESET` outright. Both are measured for this socket pair in
     /// [`seqpacket`](super::seqpacket), and both are translated to `EPIPE` here
-    /// so a caller never sees the difference.
+    /// so a caller never sees the difference. Linux also returns `ECONNRESET`,
+    /// once and ahead of the datagrams still queued, when the daemon closed with
+    /// something this end sent unread; `recv_queued` there reads past it, so
+    /// what the daemon had delivered comes first and the `EPIPE` after it.
     ///
     /// **`POLLHUP` alone is not the rule**, because it latches while messages
     /// are still queued. A daemon half that wrote an empty datagram, then a
@@ -505,24 +508,18 @@ impl FipsStream {
     /// datagram.
     pub fn recv(&self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            // SAFETY: the descriptor is owned and open, and the pointer and
-            // length describe `buf`.
-            let received =
-                unsafe { libc::recv(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
-            if received < 0 {
-                let error = seqpacket::peer_gone_as_epipe(io::Error::last_os_error());
-                if error.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(error);
-            }
+            let received = match seqpacket::recv_queued(self.fd.as_raw_fd(), buf) {
+                Ok(received) => received,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(seqpacket::peer_gone_as_epipe(error)),
+            };
             if received == 0
                 && seqpacket::peer_hung_up(self.fd.as_raw_fd())
                 && seqpacket::bytes_queued(self.fd.as_raw_fd()) == 0
             {
                 return Err(io::Error::from_raw_os_error(libc::EPIPE));
             }
-            return Ok(received as usize);
+            return Ok(received);
         }
     }
 
@@ -864,7 +861,7 @@ mod tests {
     /// naming the flow rather than returning `WouldBlock`, because no caller
     /// here asked for a deadline and a `WouldBlock` they did not ask for would
     /// be read as the defect it is hiding.
-    fn recv_bounded(flow: &FipsStream, buf: &mut [u8]) -> io::Result<usize> {
+    pub(super) fn recv_bounded(flow: &FipsStream, buf: &mut [u8]) -> io::Result<usize> {
         let previous = flow.read_timeout().expect("the descriptor is open");
         flow.set_read_timeout(Some(DEADLINE))
             .expect("the descriptor is open");
@@ -904,7 +901,7 @@ mod tests {
     /// it directly rather than through [`recv_bounded`]. The flow half does not:
     /// two tests assert that a fresh flow has no deadline, which is the API's
     /// documented default, so the flow's bound is applied per call instead.
-    fn stream(max: usize) -> (FipsStream, UnixStream) {
+    pub(super) fn stream(max: usize) -> (FipsStream, UnixStream) {
         let (ours, theirs) = seqpacket::pair().expect("a socket pair should be available");
         let stream = FipsStream::wired(
             ours,
@@ -1581,3 +1578,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/close.rs"]
+mod close_tests;
