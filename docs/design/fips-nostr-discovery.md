@@ -210,14 +210,17 @@ grammar, which refuses numeric spellings of IPv4 addresses such as
 
 Results are kept in an in-memory cache keyed by author npub. Cache
 entries carry the advert's expiration time, and a periodic prune drops
-expired entries. When the cache holds `advert_cache_max_entries` valid
-adverts, an advert from a new author that is neither a configured peer
-nor linked to this node is refused until an entry expires; adverts
-already cached are not evicted for it. Configured and linked authors are
-always cached, taking the slot of the unprotected entry cached most
-recently. A parallel long-lived subscription on the advert relays
-populates the cache passively, so open-discovery candidates do not
-require per-dial fetches. Each open-discovery sweep considers the
+expired entries. When a peer cannot be reached, the node fetches its
+advert again: a newer one replaces the cached one, and the entry is
+dropped when at least one relay finishes its answer and none holds the
+advert. If no relay answers, the entry stays. When the cache holds
+`advert_cache_max_entries` valid adverts, an advert from a new author
+that is neither a configured peer nor linked to this node is refused
+until an entry expires; adverts already cached are not evicted for it.
+Configured and linked authors are always cached, taking the slot of the
+unprotected entry cached most recently. A parallel long-lived subscription on
+the advert relays populates the cache passively, so open-discovery candidates
+do not require per-dial fetches. Each open-discovery sweep considers the
 configured authors not yet linked and a fresh random draw of up to 64
 other cached authors that are neither linked nor already queued.
 

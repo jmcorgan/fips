@@ -75,10 +75,12 @@ publish.
   flood of events that are not our adverts costs no signature check, and a
   forged advert is never decoded. All three ingest paths call it: the
   subscription's stream, the targeted fetch on a dial, and the
-  stale-advert refetch, which calls it only after comparing `created_at`
-  with the cached entry's, and which drops events that are not `authentic`
-  before that comparison. The author test (`newest_by_author`, which reads
-  the `pubkey` field only, and the fetch's own test) stays with each path.
+  stale-advert refetch. The two fetches choose the newest among the peer's
+  events that pass it, so one it refuses cannot hide an older one that
+  passes; the refetch first drops every event that is not `authentic`,
+  whoever it names, and compares the one chosen with the cached entry. The
+  author test is theirs. `newest_by_author`, which reads the `pubkey` field
+  only, chooses a peer's inbox relay list.
   `parse`, `screen` then `decode` with no signature check, is test-only.
   Also the lifetime arithmetic (`max_age_ms`: two advert lifetimes) and
   `clamp_own`, which cuts our own advert's lists to the bound peers accept

@@ -601,10 +601,16 @@ loop:
   cooldown, whichever end began it.
 - **Stale-advert eviction on streak transition.** When a peer
   hits the failure-streak threshold, the daemon actively
-  re-fetches its advert from the configured advert relays. If the
-  advert has been removed or replaced, the cache entry is evicted
-  and the streak resets; if the advert is unchanged, the cooldown
-  applies.
+  re-fetches its advert from the configured advert relays. If a
+  newer advert is found, it replaces the cached one; if at least one
+  relay finished its answer and none held the advert, the cache entry
+  is evicted. Either way the streak resets. If the advert is unchanged,
+  the cooldown applies. Each retry of a queued peer re-fetches its
+  advert in the same way. If no relay answers, or every relay refuses,
+  the cache entry stays, and the streak resets unless the peer is
+  already in a cooldown. The relays carry the traversal signals, so
+  every traversal fails while they are out of reach, and those
+  failures alone do not put a peer in the cooldown.
 - **Per-peer skew estimate.** The NTP-style skew computed from
   `offerReceivedAt` is recorded so consistently-skewed peers don't
   trip the freshness check on every attempt.

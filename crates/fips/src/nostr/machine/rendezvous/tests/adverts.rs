@@ -306,7 +306,7 @@ fn the_cache_full_warning_is_released_a_minute_after_the_cache_drops_below_its_c
     }));
     h.input(Input::FetchDone {
         req: fetch[0].0,
-        outcome: Ok(Fetched::default()),
+        outcome: Ok(fetched(Vec::new())),
     });
     let below_at = h.ms;
     assert_eq!(h.m.poll_timeout(), Some(TestInstant(below_at + 60_000)));

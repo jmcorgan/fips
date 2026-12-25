@@ -43,7 +43,11 @@ A fetch streams what the relays send, keeps the newest four of each relay's
 events that match its filter, and reads until every relay has finished or its
 timeout. So no relay can make the node hold more than a few events, end the
 fetch early, or hide what another relay holds. The client itself still keeps
-the id of every event it saw until the fetch ends.
+the id of every event it saw until the fetch ends. A fetch also reports whether
+any relay finished its answer (EOSE), read from each relay's own notification
+channel, since the client's stream ends the same way for a relay that never
+answered: only a finished answer that held nothing is a sign that a peer's
+advert is gone.
 
 ## One task owning the machine
 

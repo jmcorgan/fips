@@ -86,9 +86,9 @@ Each file's module doc states what it covers, often with the FRC section
 it holds the node to. In outline:
 
 - **Node basics, lifecycle and control:** `unit.rs` (construction, the
-  receive loop, promotion and retry, `transport_mtu`, the IPv6 minimum,
-  the outbound admission gate, the app-owned BLE radio seam, crypto worker
-  liveness),
+  receive loop, promotion and retry, no traversal cooldown from an outage
+  of the relays, `transport_mtu`, the IPv6 minimum, the outbound admission
+  gate, the app-owned BLE radio seam, crypto worker liveness),
   `control.rs` (the control API's `connect` and `disconnect`),
   `update_peers.rs`, `retry_limit.rs` (the retry limit a configured peer
   is held to by its `auto_reconnect`, through the start-up dial and the

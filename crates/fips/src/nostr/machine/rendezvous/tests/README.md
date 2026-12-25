@@ -49,9 +49,13 @@ the actions the machine queues.
   newer advert does not displace the genuine one in a fetch; the
   stale-advert refetch's outcomes, with the peer's failure streak reset in
   the step that replies, a forged newer advert not holding back a refresh,
-  an answer of a forged advert alone evicting, and one that held only events
-  the fetch's filter left out changing nothing; open discovery after a
-  prune; and results for operations the machine no longer expects.
+  nor one that fails the ingest checks, an answer that holds only such a one
+  leaving the cache alone,
+  an answer of a forged advert alone evicting, one that held only events
+  the fetch's filter left out changing nothing, and one that no relay
+  finished keeping the cached advert, with the streak reset when nothing
+  came back, though a newer advert in it is still taken; open discovery
+  after a prune; and results for operations the machine no longer expects.
 - `auth.rs`: a NIP-42 challenge is answered with a kind 22242 event signed
   by the node key at the step's time.
 - `traversal.rs`: under `Offers::Configured` an offer from a sender outside

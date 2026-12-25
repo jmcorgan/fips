@@ -30,13 +30,13 @@ fn refetch(h: &mut Harness, hex: &str) -> (ReqId, ReplyId) {
     (fetch[0].0, reply)
 }
 
-/// The outcome of a refetch answered with `events`, and the actions.
-fn refetched(h: &mut Harness, hex: &str, events: Vec<Event>) -> (Vec<Action>, ReplyId) {
+/// The outcome of a refetch that found `found`, and the actions.
+fn refetched(h: &mut Harness, hex: &str, found: Fetched) -> (Vec<Action>, ReplyId) {
     let (req, reply) = refetch(h, hex);
     (
         h.input(Input::FetchDone {
             req,
-            outcome: Ok(fetched(events)),
+            outcome: Ok(found),
         }),
         reply,
     )
@@ -49,14 +49,24 @@ fn refetch_outcome(actions: Vec<Action>, reply: ReplyId) -> (usize, NostrRefetch
     }
 }
 
-/// The refetch of `hex`'s advert answered with `events`, after two
-/// recorded failures for the peer, and the peers whose failure streak the
-/// refetch's step reset. The reset and the reply are made in one step, so
-/// the reply's reader sees the reset streak.
+/// [`found_after_failures`] for a refetch whose finished answer held
+/// `events`.
 fn refetched_after_failures(
     h: &mut Harness,
     hex: &str,
     events: Vec<Event>,
+) -> (Vec<Action>, ReplyId, Vec<String>) {
+    found_after_failures(h, hex, fetched(events))
+}
+
+/// The refetch of `hex`'s advert that found `found`, after two recorded
+/// failures for the peer, and the peers whose failure streak the refetch's
+/// step reset. The reset and the reply are made in one step, so the reply's
+/// reader sees the reset streak.
+fn found_after_failures(
+    h: &mut Harness,
+    hex: &str,
+    found: Fetched,
 ) -> (Vec<Action>, ReplyId, Vec<String>) {
     for _ in 0..2 {
         let reply = h.reply();
@@ -66,7 +76,7 @@ fn refetched_after_failures(
         });
     }
     assert!(h.m.take_status().is_some(), "the failures are recorded");
-    let (actions, reply) = refetched(h, hex, events);
+    let (actions, reply) = refetched(h, hex, found);
     let reset =
         h.m.take_status()
             .map(|status| {
@@ -293,6 +303,90 @@ fn a_refetch_with_only_foreign_answers_is_skipped() {
     assert!(inspect(&mut h, &npub(NODE_B_SECRET)).created_at.is_some());
 }
 
+/// Whether or not it was given a forged advert, which counts as nothing.
+#[test]
+fn a_refetch_no_relay_finished_answering_keeps_the_cached_advert_and_resets_the_streak() {
+    let mut h = Harness::new(params(10));
+    let cached = h.unix_secs() - 30;
+    insert(
+        &mut h,
+        &advert_by(NODE_B_SECRET, cached, &body("8.8.8.8:443")),
+    );
+    let forged = forged_by(
+        NODE_B_SECRET,
+        cached + 10,
+        &body("8.8.8.8:443"),
+        &body("8.8.4.4:443"),
+    );
+    for events in [Vec::new(), vec![forged]] {
+        let found = Fetched {
+            answered: false,
+            ..fetched(events)
+        };
+        let (actions, reply, reset) = found_after_failures(&mut h, NODE_B_SECRET, found);
+        assert_eq!(reset, vec![npub(NODE_B_SECRET)], "the streak is reset");
+        assert_eq!(
+            refetch_outcome(actions, reply).1,
+            NostrRefetchOutcome::Skipped
+        );
+        assert_eq!(
+            inspect(&mut h, &npub(NODE_B_SECRET)).created_at,
+            Some(cached)
+        );
+    }
+}
+
+/// The relay sent something, so it is not out of reach.
+#[test]
+fn a_refetch_given_only_unusable_events_and_no_finished_answer_leaves_the_streak() {
+    let mut h = Harness::new(params(10));
+    let cached = h.unix_secs() - 30;
+    insert(
+        &mut h,
+        &advert_by(NODE_B_SECRET, cached, &body("8.8.8.8:443")),
+    );
+    for (events, unmatched) in [
+        (vec![for_another_app(cached + 20)], false),
+        (Vec::new(), true),
+    ] {
+        let found = Fetched {
+            events,
+            unmatched,
+            answered: false,
+        };
+        let (actions, reply, reset) = found_after_failures(&mut h, NODE_B_SECRET, found);
+        assert!(reset.is_empty(), "the streak stands");
+        assert_eq!(
+            refetch_outcome(actions, reply).1,
+            NostrRefetchOutcome::Skipped
+        );
+        assert_eq!(
+            inspect(&mut h, &npub(NODE_B_SECRET)).created_at,
+            Some(cached)
+        );
+    }
+}
+
+/// An advert is taken as soon as one relay has sent it, though none finished.
+#[test]
+fn a_refetch_no_relay_finished_answering_still_takes_a_newer_advert() {
+    let mut h = Harness::new(params(10));
+    let now = h.unix_secs();
+    insert(
+        &mut h,
+        &advert_by(NODE_B_SECRET, now - 30, &body("8.8.8.8:443")),
+    );
+    let found = Fetched {
+        answered: false,
+        ..fetched(vec![advert_by(NODE_B_SECRET, now, &body("8.8.8.1:443"))])
+    };
+    let (actions, reply, _) = found_after_failures(&mut h, NODE_B_SECRET, found);
+    assert_eq!(
+        refetch_outcome(actions, reply).1,
+        NostrRefetchOutcome::Refreshed
+    );
+}
+
 /// The fetch leaves out what its filter does not match, and says so.
 #[test]
 fn a_refetch_whose_answers_all_failed_its_filter_is_skipped() {
@@ -305,6 +399,7 @@ fn a_refetch_whose_answers_all_failed_its_filter_is_skipped() {
         outcome: Ok(Fetched {
             events: Vec::new(),
             unmatched: true,
+            answered: true,
         }),
     });
     assert_eq!(
@@ -312,6 +407,75 @@ fn a_refetch_whose_answers_all_failed_its_filter_is_skipped() {
         NostrRefetchOutcome::Skipped
     );
     assert!(inspect(&mut h, &npub(NODE_B_SECRET)).created_at.is_some());
+}
+
+/// An advert by node B created at `created_secs`, genuine and newer than what
+/// is cached, but for another application: the ingest checks refuse it.
+fn for_another_app(created_secs: u64) -> Event {
+    super::super::super::event::advert::advert_event(
+        &signer(NODE_B_SECRET),
+        serde_json::to_string(&body("8.8.4.4:443")).unwrap(),
+        ADVERT_IDENTIFIER,
+        "another-application",
+        3_600,
+        created_secs * 1000,
+        [0u8; 32],
+    )
+    .expect("an advert")
+}
+
+#[test]
+fn a_refetch_takes_the_newest_advert_that_passes_the_checks_past_a_newer_one_that_does_not() {
+    let mut h = Harness::new(params(10));
+    let now = h.unix_secs();
+    insert(
+        &mut h,
+        &advert_by(NODE_B_SECRET, now - 30, &body("8.8.8.8:443")),
+    );
+    let events = vec![
+        for_another_app(now - 10),
+        advert_by(NODE_B_SECRET, now - 20, &body("8.8.8.1:443")),
+        advert_by(NODE_B_SECRET, now - 25, &body("8.8.8.2:443")),
+    ];
+    let (actions, reply, reset) = refetched_after_failures(&mut h, NODE_B_SECRET, events);
+    assert_eq!(
+        refetch_outcome(actions, reply).1,
+        NostrRefetchOutcome::Refreshed
+    );
+    assert_eq!(reset, vec![npub(NODE_B_SECRET)], "the streak is reset");
+    assert_eq!(
+        inspect(&mut h, &npub(NODE_B_SECRET)).created_at,
+        Some(now - 20)
+    );
+    let (actions, reply) = endpoints(&mut h, NODE_B_SECRET);
+    assert!(matches!(
+        reply_to(actions, reply),
+        Some((_, Reply::Endpoints(Ok(e)))) if e == body("8.8.8.1:443").endpoints
+    ));
+}
+
+#[test]
+fn a_refetch_whose_only_answer_fails_the_checks_is_skipped() {
+    let mut h = Harness::new(params(10));
+    let cached = h.unix_secs() - 30;
+    insert(
+        &mut h,
+        &advert_by(NODE_B_SECRET, cached, &body("8.8.8.8:443")),
+    );
+    for created in [cached + 20, cached - 10] {
+        let answer = vec![for_another_app(created)];
+        let (actions, reply, reset) = refetched_after_failures(&mut h, NODE_B_SECRET, answer);
+        assert!(reset.is_empty(), "the streak stands");
+        assert_eq!(
+            refetch_outcome(actions, reply).1,
+            NostrRefetchOutcome::Skipped
+        );
+        assert_eq!(
+            inspect(&mut h, &npub(NODE_B_SECRET)).created_at,
+            Some(cached),
+            "the cached advert is kept"
+        );
+    }
 }
 
 #[test]

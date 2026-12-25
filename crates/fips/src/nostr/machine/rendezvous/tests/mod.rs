@@ -201,11 +201,13 @@ pub(super) fn publishes(actions: &[Action]) -> Vec<(ReqId, Vec<String>, Event, O
         .collect()
 }
 
-/// A fetch that found `events`, and nothing its filter does not match.
+/// A fetch a relay finished answering, which found `events` and nothing its
+/// filter does not match.
 pub(super) fn fetched(events: Vec<Event>) -> Fetched {
     Fetched {
         events,
         unmatched: false,
+        answered: true,
     }
 }
 

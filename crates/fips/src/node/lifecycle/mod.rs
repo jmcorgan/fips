@@ -1398,7 +1398,7 @@ impl Node {
                                 ),
                                 crate::nostr::NostrRefetchOutcome::Skipped => debug!(
                                     npub = %npub,
-                                    "stale-advert sweep: skipped (relay error or no advert_relays)"
+                                    "stale-advert sweep: skipped (no usable answer from advert_relays)"
                                 ),
                             }
                         });
