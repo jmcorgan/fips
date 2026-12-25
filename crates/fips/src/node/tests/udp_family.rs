@@ -189,7 +189,7 @@ async fn an_mdns_advert_of_an_ipv4_address_is_dialled_from_a_dual_stack_socket()
     let mut n = udp_node(Config::new(), vec![("main", socket("[::]:0", false))]).await;
     n.node.supervisor.state = NodeState::Running;
     let (sock, addr, identity) = super::udp_dns::peer();
-    let advert = crate::mdns::LanEvent::Discovered(crate::mdns::LanDiscoveredPeer {
+    let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),
         scope: None,
         addr,
@@ -234,7 +234,7 @@ async fn dialled_from_for_an_advert_on(arrived: u32, multipath: bool) -> (u16, u
 
     n.node.supervisor.state = NodeState::Running;
     let (sock, addr, identity) = super::udp_dns::peer();
-    let advert = crate::mdns::LanEvent::Discovered(crate::mdns::LanDiscoveredPeer {
+    let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),
         scope: None,
         addr,

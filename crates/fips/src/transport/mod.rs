@@ -1343,6 +1343,8 @@ impl TransportHandle {
             // An interface-bound instance has no socket while its interface
             // is missing; every other instance has one from start to stop.
             TransportHandle::Udp(t) => t.local_addr().is_some(),
+            #[cfg(test)]
+            TransportHandle::Loopback(t) => t.bound(),
             _ => true,
         }
     }

@@ -4,7 +4,7 @@ use std::time::Duration;
 use crate::Identity;
 use mdns_sd::ScopedIp;
 
-use super::{AdvertFamilies, LanEvent, LanRendezvous, LanRendezvousConfig};
+use super::{AdvertFamilies, LanChange, LanEvent, LanRendezvous, LanRendezvousConfig};
 
 /// Distinct service type per test run so concurrent cargo-test workers
 /// on the same machine don't cross-feed each other's adverts via the
@@ -585,4 +585,176 @@ fn the_advert_lists_the_families_the_udp_socket_receives() {
             "{addr} with IPV6_V6ONLY={only_v6}"
         );
     }
+}
+
+/// What mdns-sd reports when the service `name` resolves to `addrs`, comma
+/// separated, for `npub`, with the TXT protocol version `v`.
+fn service(name: &str, npub: &str, addrs: &str, v: &str) -> mdns_sd::ServiceEvent {
+    let txt = [("npub", npub), ("v", v)]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
+    let info = mdns_sd::ServiceInfo::new(
+        super::SERVICE_TYPE,
+        name,
+        &fips_host(npub),
+        addrs,
+        2121,
+        Some(txt),
+    )
+    .expect("valid service info");
+    mdns_sd::ServiceEvent::ServiceResolved(Box::new(info.as_resolved_service()))
+}
+
+/// What mdns-sd reports when the service `name` goes.
+fn removed(name: &str) -> mdns_sd::ServiceEvent {
+    let ty = super::SERVICE_TYPE.to_string();
+    let full = format!("{name}.{ty}");
+    mdns_sd::ServiceEvent::ServiceRemoved(ty, full)
+}
+
+/// A browser for a node of its own, in no scope.
+fn browser() -> super::Browser {
+    super::Browser::new(Identity::generate().npub(), None)
+}
+
+/// The addresses found and gone that `events` report, each sorted.
+fn split(events: Vec<LanChange>) -> (Vec<String>, Vec<String>) {
+    let (mut found, mut lost) = (Vec::new(), Vec::new());
+    for event in events {
+        match event {
+            LanChange::Discovered(peer) => found.push(peer.addr.ip().to_string()),
+            LanChange::Gone(gone) => lost.push(gone.addr.ip().to_string()),
+        }
+    }
+    found.sort();
+    lost.sort();
+    (found, lost)
+}
+
+/// The removal of a service names only the service, and the browser gives
+/// back each address it had given for it, once. Mutation: log the removal
+/// and give nothing.
+#[test]
+fn a_service_that_goes_gives_each_address_it_gave_as_gone() {
+    let npub = Identity::generate().npub();
+    let mut b = browser();
+    b.take(service("a", &npub, "10.0.0.1,10.0.0.2", "1"));
+    let gone = b.take(removed("a"));
+    let LanChange::Gone(first) = &gone[0] else {
+        panic!("not gone: {gone:?}");
+    };
+    assert_eq!((first.npub.as_str(), first.addr.port()), (&*npub, 2121));
+    let (found, lost) = split(gone);
+    assert!(found.is_empty());
+    assert_eq!(lost, ["10.0.0.1", "10.0.0.2"]);
+    assert!(b.take(removed("a")).is_empty(), "gone is said once");
+}
+
+/// `LanEvent` is public, and a program built on this crate may match it with
+/// no wildcard arm, as the `let` here does: another variant would stop this
+/// test from compiling. So an address gone is no event, and one found is.
+#[test]
+fn a_public_event_is_an_address_found_and_never_one_gone() {
+    let npub = Identity::generate().npub();
+    let mut b = browser();
+    let mut changes = b.take(service("a", &npub, "10.0.0.1", "1"));
+    changes.extend(b.take(removed("a")));
+    assert_eq!(changes.len(), 2, "precondition: found, then gone");
+    let events: Vec<LanEvent> = changes.into_iter().filter_map(LanChange::event).collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    for event in events {
+        let LanEvent::Discovered(peer) = event;
+        assert_eq!(peer.addr.ip().to_string(), "10.0.0.1");
+    }
+}
+
+/// One address of several that expires is reported by a new resolve without
+/// it, and by no removal: the browser gives it as gone, before what the
+/// resolve found. Mutation: read only the removals.
+#[test]
+fn an_address_a_new_resolve_leaves_out_is_gone() {
+    let npub = Identity::generate().npub();
+    let mut b = browser();
+    b.take(service("a", &npub, "10.0.0.1,10.0.0.2", "1"));
+    let events = b.take(service("a", &npub, "10.0.0.2,10.0.0.3", "1"));
+    assert!(
+        matches!(&events[0], LanChange::Gone(_)),
+        "gone comes first: {events:?}"
+    );
+    let (found, lost) = split(events);
+    assert_eq!(lost, ["10.0.0.1"]);
+    assert_eq!(found, ["10.0.0.2", "10.0.0.3"]);
+}
+
+/// A service that comes to advertise another protocol version, or another
+/// npub, no longer gives what it gave.
+#[test]
+fn a_service_the_node_no_longer_takes_gives_its_addresses_as_gone() {
+    let npub = Identity::generate().npub();
+    let mut b = browser();
+    b.take(service("a", &npub, "10.0.0.1", "1"));
+    let (found, lost) = split(b.take(service("a", &npub, "10.0.0.1", "2")));
+    assert!(found.is_empty());
+    assert_eq!(lost, ["10.0.0.1"], "another version");
+
+    b.take(service("a", &npub, "10.0.0.1", "1"));
+    let other = Identity::generate().npub();
+    let events = b.take(service("a", &other, "10.0.0.1", "1"));
+    assert!(
+        matches!(&events[0], LanChange::Gone(gone) if gone.npub == npub),
+        "another npub: {events:?}"
+    );
+}
+
+/// An address two services give for one npub is gone only when neither gives
+/// it. Mutation: report it when the first goes.
+#[test]
+fn an_address_another_service_still_gives_for_the_npub_is_not_gone() {
+    let npub = Identity::generate().npub();
+    let mut b = browser();
+    b.take(service("a", &npub, "10.0.0.1", "1"));
+    b.take(service("b", &npub.to_ascii_uppercase(), "10.0.0.1", "1"));
+    assert!(b.take(removed("a")).is_empty(), "b gives it");
+    assert_eq!(split(b.take(removed("b"))).1, ["10.0.0.1"]);
+}
+
+/// Services past the bound are not remembered, and the ones remembered before
+/// them stay: the first one's removal still gives its address. Mutations: no
+/// bound; displace the oldest.
+#[test]
+fn a_full_record_of_services_takes_no_more_and_keeps_those_it_has() {
+    use super::given::{Given, SERVICES_MAX};
+    let at = |n: usize| SocketAddr::from(([10, 0, 0, 1], 1000 + n as u16));
+    let mut g = Given::default();
+    g.resolved("first", "npub1first", &[at(0)]);
+    for n in 1..4 * SERVICES_MAX {
+        g.resolved(&format!("s{n}"), "npub1other", &[at(n)]);
+    }
+    let known = (1..4 * SERVICES_MAX)
+        .filter(|n| !g.removed(&format!("s{n}")).is_empty())
+        .count();
+    assert_eq!(known, SERVICES_MAX - 1);
+    assert_eq!(
+        g.removed("FIRST"),
+        [("npub1first".to_string(), at(0))],
+        "a name is one in any letter case"
+    );
+}
+
+/// Past the addresses remembered for one service, those that stay advertised
+/// are not taken for gone because the set came in another order. Mutation:
+/// keep the first ones of each resolve.
+#[test]
+fn a_service_of_too_many_addresses_loses_none_to_their_order() {
+    use super::given::{ADDRS_MAX, Given};
+    let mut addrs: Vec<SocketAddr> = (0..2 * ADDRS_MAX as u8)
+        .map(|n| SocketAddr::from(([10, 0, 0, n], 2121)))
+        .collect();
+    let mut g = Given::default();
+    g.resolved("a", "npub1a", &addrs);
+    addrs.reverse();
+    assert!(g.resolved("a", "npub1a", &addrs).is_empty());
+    let gone = g.removed("a");
+    assert_eq!(gone.len(), ADDRS_MAX, "the bound holds");
 }

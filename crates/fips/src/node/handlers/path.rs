@@ -208,15 +208,22 @@ enum Carrier {
     Up,
     /// No carrier at the last reading.
     Down,
-    /// No carrier at the last reading, and the transport has gone unread
-    /// since: the carrier may have come back and gone again meanwhile.
+    /// No carrier at the last reading, and a loss the link has not been told
+    /// of may lie behind it: the transport has gone unread since, so the
+    /// carrier may have come back and gone again, or it was read only for
+    /// the carrier's return.
     Lapsed,
 }
 
 impl Carrier {
-    /// The reading kept for `up`.
-    fn read(up: bool) -> Self {
-        if up { Self::Up } else { Self::Down }
+    /// The reading kept for `up` on a transport read for losses too, if
+    /// `losses`, or for returns alone.
+    fn read(up: bool, losses: bool) -> Self {
+        match (up, losses) {
+            (true, _) => Self::Up,
+            (false, true) => Self::Down,
+            (false, false) => Self::Lapsed,
+        }
     }
 
     /// Whether a reading of `up` after the reading kept, `was`, is a loss or
@@ -243,6 +250,23 @@ impl Carrier {
     }
 }
 
+/// The transports `bundle`'s link has a use for carrier on, each with whether
+/// the link takes a loss there too, or a return alone. A link of several
+/// paths takes both on the transport of each path, in path order. A link
+/// whose peer is capable takes a return on every other transport with a pair
+/// held back, which the return releases (draft Section 5.6), however many
+/// paths it holds. For a peer not known to be capable a pair is not read
+/// for: releasing one would open capability probing.
+fn carrier_uses(bundle: &PeerBundle) -> impl Iterator<Item = (TransportId, bool)> {
+    let several = bundle.paths().len() > 1;
+    let used = bundle.paths().paths().iter().filter(move |_| several);
+    let capable = bundle.capable();
+    let held = bundle.candidates().iter();
+    let held = held.filter(move |e| capable && e.held());
+    used.map(|p| (p.transport_id(), true))
+        .chain(held.map(|e| (e.transport(), false)))
+}
+
 /// The node's side of the links' path machines.
 #[derive(Debug, Default)]
 pub(in crate::node) struct PathDriver {
@@ -258,8 +282,8 @@ pub(in crate::node) struct PathDriver {
     #[cfg(test)]
     pub(in crate::node) polls: u64,
     /// The carrier last read for each link on each interface-bound transport
-    /// its paths use, to tell a loss or a return from no change at that link.
-    /// It goes with the link or the transport.
+    /// it has a use for ([`carrier_uses`]), to tell a loss or a return from
+    /// no change at that link. It goes with the link or the transport.
     carrier: HashMap<(LinkId, TransportId), Carrier>,
     /// The encrypt workers' reports of sends to unreachable addresses,
     /// until the event loop takes the receiver.
@@ -670,11 +694,17 @@ impl Node {
                         self.run_now(&mut run);
                     }
                 }
-                Output::Released { to, driver, keep } => match link {
-                    Some(link) => self.release_path(node_addr, link, to, driver, keep, false),
-                    None => clear_slot(driver),
-                },
+                Output::Released { to, driver, keep } => {
+                    self.paths.listings.left(node_addr, to.transport, &to.addr);
+                    match link {
+                        Some(link) => self.release_path(node_addr, link, to, driver, keep, false),
+                        None => clear_slot(driver),
+                    }
+                }
                 Output::Moved { from, to, driver } => {
+                    self.paths
+                        .listings
+                        .left(node_addr, from.transport, &from.addr);
                     clear_slot(driver);
                     let mut run = Run::followed(*node_addr, link, from, to);
                     self.run_now(&mut run);
@@ -964,32 +994,38 @@ impl Node {
         }
     }
 
-    /// Read carrier on the interface-bound transports the paths of links
-    /// holding more than one path use, and step each loss and each return
-    /// into the link it is one for (draft Section 5.6). The reading is kept
-    /// per link, since the rule it serves is about a link: a link that joins
-    /// it after another link read a loss sees that loss itself. A first
-    /// reading of no carrier is a loss; a first reading of carrier records
-    /// it without an edge, so a return that came while a link kept no
-    /// reading is not seen. A link and transport no longer read keep a
-    /// reading of no carrier, marked as lapsed, and drop a reading of
-    /// carrier, so that when they are read again a loss while they were not
-    /// read is seen, and so is a return since a loss. A link of one path is
-    /// left to the FMP heartbeat, and with multipath disabled no link holds
-    /// more than one. Several edges of one link step in its path order, since
-    /// that order decides whether the link switches when two carriers go.
+    /// Read carrier on the interface-bound transports the links have a use
+    /// for it on ([`carrier_uses`]), and step each loss and each return into
+    /// the link it is one for (draft Section 5.6). The reading is kept per
+    /// link, since the rule it serves is about a link: a link that joins it
+    /// after another link read a loss sees that loss itself. A first reading
+    /// of no carrier is a loss; a first reading of carrier records it without
+    /// an edge, so a return that came while a link kept no reading is not
+    /// seen. A link and transport no longer read keep a reading of no
+    /// carrier, marked as lapsed, and drop a reading of carrier, so that when
+    /// they are read again a loss while they were not read is seen, and so is
+    /// a return since a loss. A transport a link holds only a held-back pair
+    /// on is read for a return alone: a link of one path is left to the FMP
+    /// heartbeat, so a loss there steps nothing and is kept as lapsed, for a
+    /// later second path to be told of. It is read only while the transport
+    /// has a socket. With multipath disabled no link holds more than one path
+    /// or a pair held back. Several edges of one link step in its path order,
+    /// since that order decides whether the link switches when two carriers
+    /// go.
+    ///
+    /// Runs on each path tick and each link event of the kernel's, and on the
+    /// discovery tick, which serves a quiet link of one path where the link
+    /// events could not be watched.
     pub(in crate::node) async fn read_carrier(&mut self) {
         let mut used = Vec::new();
         let mut keys = HashSet::new();
         let mut links = HashSet::new();
         for (node_addr, peer) in &self.peers {
             links.insert(peer.link_id());
-            if let Some(bundle) = peer.bundle().filter(|b| b.paths().len() > 1) {
-                for path in bundle.paths().paths() {
-                    let key = (peer.link_id(), path.transport_id());
-                    if keys.insert(key) {
-                        used.push((key, *node_addr));
-                    }
+            for (transport, losses) in peer.bundle().into_iter().flat_map(carrier_uses) {
+                let key = (peer.link_id(), transport);
+                if keys.insert(key) {
+                    used.push((key, *node_addr, losses));
                 }
             }
         }
@@ -1010,8 +1046,17 @@ impl Node {
         });
         let mut read: HashMap<TransportId, Option<bool>> = HashMap::new();
         let mut edges = Vec::new();
-        for (key, node_addr) in used {
+        for (key, node_addr, losses) in used {
             let transport = key.1;
+            // With no socket yet the first probe of a released pair could not
+            // be sent. The interface's return releases it once there is one.
+            let bound = self
+                .transports
+                .get(&transport)
+                .is_some_and(TransportHandle::is_bound);
+            if !losses && !bound {
+                continue;
+            }
             let carrier = read.entry(transport).or_insert_with(|| {
                 self.transports
                     .get(&transport)
@@ -1021,16 +1066,20 @@ impl Node {
             let Some(up) = *carrier else {
                 continue;
             };
-            let was = self.paths.carrier.insert(key, Carrier::read(up));
+            let was = self.paths.carrier.insert(key, Carrier::read(up, losses));
             if Carrier::edge(was, up) {
                 edges.push((node_addr, transport, up));
             }
         }
         for (node_addr, transport, up) in edges {
-            let held = self.peers.get(&node_addr).is_some_and(|p| {
-                p.bundle().is_some_and(|b| b.paths().len() > 1) && p.uses(transport)
-            });
-            if held {
+            // Read afresh, since an earlier edge may have changed the link's
+            // paths. A loss where only a pair is held back is dropped here.
+            let bundle = self.peers.get(&node_addr).and_then(|p| p.bundle());
+            let wanted = bundle
+                .into_iter()
+                .flat_map(carrier_uses)
+                .any(|(t, losses)| t == transport && (up || losses));
+            if wanted {
                 self.step_path(&node_addr, Input::Carrier { transport, up })
                     .await;
             }

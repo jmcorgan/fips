@@ -37,6 +37,10 @@ use tracing::{debug, info, warn};
 
 use crate::Identity;
 
+mod given;
+
+use given::Given;
+
 /// DNS-SD service type for the FIPS LAN advert. RFC 6763 §4.1.2: must
 /// end with `.local.`. The `_udp` is the IP transport, not the upper
 /// protocol — both UDP and TCP FIPS endpoints announce under the same
@@ -86,10 +90,43 @@ pub struct LanDiscoveredPeer {
     pub observed_at: Instant,
 }
 
+/// An address a peer was advertised at and no longer is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LanGoneAddr {
+    /// The advertised npub, in lower case.
+    pub npub: String,
+    /// The address, as [`LanDiscoveredPeer::addr`] gave it.
+    pub addr: SocketAddr,
+}
+
 /// Browser-side events surfaced by `LanRendezvous::drain_events`.
 #[derive(Debug, Clone)]
 pub enum LanEvent {
     Discovered(LanDiscoveredPeer),
+}
+
+/// What the browser tells the node, through [`LanRendezvous::drain_changes`].
+/// Apart from [`LanEvent`], which is public and matched without a wildcard
+/// arm by programs built on this crate, so it cannot gain a variant.
+#[derive(Debug, Clone)]
+pub(crate) enum LanChange {
+    /// An advert gives a peer's address. An address still advertised is
+    /// reported again only when another record of its advert changes.
+    Discovered(LanDiscoveredPeer),
+    /// An address reported before is advertised no longer: its advert was
+    /// withdrawn, expired, or changed to leave it out. Unauthenticated, as
+    /// the advert is.
+    Gone(LanGoneAddr),
+}
+
+impl LanChange {
+    /// The public event this change is, if it is one.
+    fn event(self) -> Option<LanEvent> {
+        match self {
+            Self::Discovered(peer) => Some(LanEvent::Discovered(peer)),
+            Self::Gone(_) => None,
+        }
+    }
 }
 
 /// Runtime configuration for the mDNS responder + browser.
@@ -174,6 +211,118 @@ impl AdvertFamilies {
     }
 }
 
+/// The browsing side: turns what `mdns-sd` reports of the service type into
+/// [`LanChange`]s, and holds what the browser remembers.
+struct Browser {
+    own_npub: String,
+    /// The discovery scope adverts must carry, if we set one.
+    scope: Option<String>,
+    given: Given,
+}
+
+impl Browser {
+    /// A browser for the node `own_npub` in `scope`, an empty scope being
+    /// none.
+    fn new(own_npub: String, scope: Option<String>) -> Self {
+        Self {
+            own_npub,
+            scope: scope.filter(|s| !s.is_empty()),
+            given: Given::default(),
+        }
+    }
+
+    /// What `event` tells the node: the addresses gone first, then those
+    /// found. An advert that no longer passes the checks gives nothing, so
+    /// what it gave before is gone.
+    fn take(&mut self, event: ServiceEvent) -> Vec<LanChange> {
+        match event {
+            ServiceEvent::ServiceResolved(info) => {
+                match check_advert(&info, &self.own_npub, self.scope.as_deref()) {
+                    Ok(advert) => self.advert(&info, &advert),
+                    Err(skip) => {
+                        log_skipped_advert(&info, &skip, self.scope.as_deref());
+                        gone(self.given.removed(info.get_fullname()))
+                    }
+                }
+            }
+            ServiceEvent::ServiceRemoved(_, fullname) => {
+                debug!(fullname = %fullname, "lan: service removed");
+                gone(self.given.removed(&fullname))
+            }
+            other => {
+                debug!(?other, "lan: mDNS event");
+                Vec::new()
+            }
+        }
+    }
+
+    /// The addresses `info`, whose fields are `advert`, gives and no longer
+    /// gives.
+    ///
+    /// mdns-sd may report multiple interface IPs for a multi-homed
+    /// responder. Surface all routable candidates: the Node side
+    /// filters/dedups and only dials addresses compatible with an active UDP
+    /// socket family. IPv6 link-local addresses require an interface scope;
+    /// preserve it when mdns-sd provides one, and skip unusable scope-less
+    /// link-local records.
+    fn advert(&mut self, info: &ResolvedService, advert: &AdvertFields) -> Vec<LanChange> {
+        let observed_at = Instant::now();
+        let mut addrs = Vec::new();
+        let mut found = Vec::new();
+        for scoped in info.get_addresses() {
+            let Some(addr) = socket_addr_from_scoped_ip(scoped, advert.port) else {
+                debug!(
+                    npub = %short(&advert.npub),
+                    addr = %scoped.to_ip_addr(),
+                    "lan: skip scope-less IPv6 link-local advert"
+                );
+                continue;
+            };
+            addrs.push(addr);
+            found.push(LanChange::Discovered(LanDiscoveredPeer {
+                npub: advert.npub.clone(),
+                scope: advert.scope.clone(),
+                addr,
+                interfaces: arrival_interfaces(scoped),
+                observed_at,
+            }));
+        }
+        let mut out = gone(
+            self.given
+                .resolved(info.get_fullname(), &advert.npub, &addrs),
+        );
+        out.append(&mut found);
+        out
+    }
+}
+
+/// The changes for the npubs and addresses `lost`, which are advertised no
+/// longer.
+fn gone(lost: Vec<(String, SocketAddr)>) -> Vec<LanChange> {
+    lost.into_iter()
+        .map(|(npub, addr)| {
+            debug!(npub = %short(&npub), addr = %addr, "lan: address no longer advertised");
+            LanChange::Gone(LanGoneAddr { npub, addr })
+        })
+        .collect()
+}
+
+/// Pass the daemon's `events` through `browser` to `out`, until the daemon
+/// shuts down and its channel closes, or nothing reads `out` any more.
+async fn pump(
+    events: mdns_sd::Receiver<ServiceEvent>,
+    browser: &mut Browser,
+    out: &tokio::sync::mpsc::UnboundedSender<LanChange>,
+) {
+    while let Ok(event) = events.recv_async().await {
+        for change in browser.take(event) {
+            if out.send(change).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 /// Running mDNS browser, with a responder bound to the node's UDP advert
 /// port unless it was started browse-only.
 pub struct LanRendezvous {
@@ -181,7 +330,7 @@ pub struct LanRendezvous {
     own_npub: String,
     /// The registered advert's full name and port; `None` when browsing only.
     advert: Option<(String, u16)>,
-    events_rx: Mutex<tokio::sync::mpsc::UnboundedReceiver<LanEvent>>,
+    events_rx: Mutex<tokio::sync::mpsc::UnboundedReceiver<LanChange>>,
     event_pump: tokio::task::JoinHandle<()>,
 }
 
@@ -288,70 +437,9 @@ impl LanRendezvous {
             .map_err(|e| LanRendezvousError::Browse(e.to_string()))?;
 
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let own_npub = npub.clone();
-        let scope_filter = scope.clone().filter(|s| !s.is_empty());
+        let mut browser = Browser::new(npub.clone(), scope.clone());
         let event_pump = tokio::spawn(async move {
-            // mdns-sd browse returns a flume::Receiver; pump until the
-            // daemon shuts down and the channel closes.
-            loop {
-                let event = match browse_rx.recv_async().await {
-                    Ok(e) => e,
-                    Err(_) => break,
-                };
-                match event {
-                    ServiceEvent::ServiceResolved(info) => {
-                        let advert = match check_advert(&info, &own_npub, scope_filter.as_deref()) {
-                            Ok(advert) => advert,
-                            Err(skip) => {
-                                log_skipped_advert(&info, &skip, scope_filter.as_deref());
-                                continue;
-                            }
-                        };
-                        let AdvertFields {
-                            npub: peer_npub,
-                            scope: peer_scope,
-                            port,
-                        } = advert;
-                        let observed_at = Instant::now();
-                        // mdns-sd may report multiple interface IPs for
-                        // a multi-homed responder. Surface all routable
-                        // candidates — the Node side filters/dedups and
-                        // only dials addresses compatible with an active
-                        // UDP socket family. IPv6 link-local addresses
-                        // require an interface scope; preserve it when
-                        // mdns-sd provides one, and skip unusable
-                        // scope-less link-local records.
-                        for scoped in info.get_addresses() {
-                            let Some(addr) = socket_addr_from_scoped_ip(scoped, port) else {
-                                debug!(
-                                    npub = %short(&peer_npub),
-                                    addr = %scoped.to_ip_addr(),
-                                    "lan: skip scope-less IPv6 link-local advert"
-                                );
-                                continue;
-                            };
-                            if events_tx
-                                .send(LanEvent::Discovered(LanDiscoveredPeer {
-                                    npub: peer_npub.clone(),
-                                    scope: peer_scope.clone(),
-                                    addr,
-                                    interfaces: arrival_interfaces(scoped),
-                                    observed_at,
-                                }))
-                                .is_err()
-                            {
-                                return;
-                            }
-                        }
-                    }
-                    ServiceEvent::ServiceRemoved(_, fullname) => {
-                        debug!(fullname = %fullname, "lan: service removed");
-                    }
-                    other => {
-                        debug!(?other, "lan: mDNS event");
-                    }
-                }
-            }
+            pump(browse_rx, &mut browser, &events_tx).await;
         });
 
         match &advert {
@@ -432,14 +520,21 @@ impl LanRendezvous {
         &self.own_npub
     }
 
-    /// Drain pending browser events. Called once per Node tick.
+    /// Drain pending browser events.
     pub async fn drain_events(&self) -> Vec<LanEvent> {
+        let changes = self.drain_changes().await;
+        changes.into_iter().filter_map(LanChange::event).collect()
+    }
+
+    /// Drain what the browser found and what is gone, in the order it came.
+    /// Called once per Node tick.
+    pub(crate) async fn drain_changes(&self) -> Vec<LanChange> {
         let mut rx = self.events_rx.lock().await;
-        let mut events = Vec::new();
-        while let Ok(event) = rx.try_recv() {
-            events.push(event);
+        let mut changes = Vec::new();
+        while let Ok(change) = rx.try_recv() {
+            changes.push(change);
         }
-        events
+        changes
     }
 
     /// Tear down the responder, browser, and event pump.

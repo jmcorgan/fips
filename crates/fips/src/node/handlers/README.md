@@ -104,14 +104,19 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   (`path_message`), the executor of the machine's decisions (`step_path`,
   `release_path`, `drain_closes`), the path tick, which runs only while
   some link has work (`armed`), and the local transport events the
-  machines hear (carrier, interface presence, transport removal, and
-  through `send_failed` an unreachable send or one that found its
-  connection gone). With multipath disabled nothing is armed and no
-  carrier watcher is opened.
+  machines hear (carrier, read for each link where `carrier_uses` says,
+  interface presence, transport removal, and through `send_failed` an
+  unreachable send or one that found its connection gone). With multipath
+  disabled nothing is armed and no carrier watcher is opened.
 - `path_intake.rs`: turns what the node's sources say about a linked
   peer's addresses (beacons, configuration, Nostr adverts, mDNS) into the
   path machine's `Candidate` and `Unlisted` inputs, tracking per feed what
-  it lists (`Listings`). Runs only with multipath enabled, except
+  it lists (`Listings`). A feed's repeat of an address it lists offers
+  nothing, so an address a peer comes back to is offered again only
+  because the listing learned that it had gone: from the mDNS browser
+  (`withdraw`), or, for an address the peer is heard from, from the end or
+  the move of the link's path there (`left`). Both are limited in how
+  often they offer one address. Runs only with multipath enabled, except
   `mdns_lane`, the choice of the UDP instance an mDNS advert is dialled from
   or is a candidate on: the one bound to the interface it arrived on, if any.
 - `path_control.rs`: the `paths` array of a `show_peers` row, built from

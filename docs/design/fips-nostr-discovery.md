@@ -541,7 +541,7 @@ LAN discovery adds two capabilities, both confined to the local link:
   first.
 
 The mDNS service type is `_fips._udp.local.`
-(`crates/fips/src/mdns/mod.rs:45`). Per RFC 6763 the `_udp` label denotes
+(`crates/fips/src/mdns/mod.rs:49`). Per RFC 6763 the `_udp` label denotes
 the IP transport used for the advert, not the FIPS upper protocol —
 both UDP and TCP FIPS endpoints announce under the same service type
 because the link-layer handshake travels over UDP either way. (In
@@ -606,7 +606,11 @@ The runtime does two things concurrently:
    `LanRendezvous::launch`, `crates/fips/src/mdns/mod.rs`). IPv6
    unicast link-local addresses without an interface scope id are
    skipped, since they cannot be dialed unambiguously
-   (`socket_addr_from_scoped_ip`).
+   (`socket_addr_from_scoped_ip`). The browser remembers what each
+   service gave (`crates/fips/src/mdns/given.rs`), up to 256 services and
+   16 addresses each, so when a service goes, or resolves again without an
+   address, it tells the node of each address no service still gives for
+   that npub (`LanChange::Gone`).
 
 The TXT record carries three keys (the `TXT_KEY_*` constants in
 `crates/fips/src/mdns/mod.rs`). The browser matches their names without
@@ -627,7 +631,10 @@ advert arrived on, then one of the address's own family over a dual-stack
 `[::]` one, then the lowest `TransportId` (`mdns_lane` in
 `crates/fips/src/node/handlers/path_intake.rs`). It parses the `npub` into a
 `PeerIdentity`, skips peers it is already connected to or currently connecting
-to, and otherwise initiates a connection.
+to, and otherwise initiates a connection. For a peer it is linked to, with
+multipath on, the address is a path candidate, and one the browser says is
+gone stops being one, so that it is tried afresh when the peer returns (see
+[Liveness](fips-multi-path-switchover.md#liveness)).
 
 ### Handshake: Noise IK
 

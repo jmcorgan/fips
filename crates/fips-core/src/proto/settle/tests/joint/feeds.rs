@@ -13,7 +13,9 @@
 //! operator's request), which a start stands in for with a candidate act.
 //! Each feed's pairs are listed per peer, so a pair a feed already lists
 //! is not offered again, nor one another feed lists; a request is always
-//! fresh. With multipath disabled nothing is listed or offered.
+//! fresh. The node also offers again, at intervals, a heard pair the link's
+//! path left; that is not modelled. With multipath disabled nothing is
+//! listed or offered.
 //!
 //! The dial rule here is the node's capable clause alone: a peer that has
 //! shown it implements multipath, on a node with multipath enabled, is not

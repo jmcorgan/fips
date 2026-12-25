@@ -6,7 +6,7 @@ mod workers;
 use super::{Node, NodeError, NodeState};
 use supervisor::{Action, Child, Event, PeeringDesired, SupervisorFsm};
 
-use super::handlers::path_intake::{Feed, mdns_lane};
+use super::handlers::path_intake::{Advert, Feed, mdns_lane};
 use super::peering::lan::{
     KnownLabels, LanOffer, MAX_PENDING_LAN_CANDIDATES, PendingLan, PendingPair, lan_target_on_link,
 };
@@ -1155,6 +1155,7 @@ impl Node {
         }
         self.offer_configs().await;
         self.intake_expire().await;
+        self.read_carrier().await;
         self.reread().await;
 
         if transport_neighbors.is_empty() {
@@ -1489,7 +1490,7 @@ impl Node {
         let Some(runtime) = self.supervisor.lan_rendezvous.clone() else {
             return;
         };
-        let events = runtime.drain_events().await;
+        let events = runtime.drain_changes().await;
         let now_ms = self.uptime().as_millis() as u64;
         self.lan_tick(events, now_ms).await;
     }
@@ -1500,7 +1501,7 @@ impl Node {
     /// the budget. `now_ms` is the node's monotonic uptime in milliseconds.
     pub(in crate::node) async fn lan_tick(
         &mut self,
-        events: Vec<crate::mdns::LanEvent>,
+        events: Vec<crate::mdns::LanChange>,
         now_ms: u64,
     ) {
         if let Some(refused) = self.peering.lan.expire(now_ms) {
@@ -1553,13 +1554,16 @@ impl Node {
         )
     }
 
-    /// Hold each mDNS discovery that names an address on this node's links
-    /// as a pending candidate on the UDP instance [`mdns_lane`] gives, unless
-    /// its host label is a configured or connected peer's under another npub
-    /// (see [`KnownLabels`]), then dial what the budget allows.
+    /// Take the mDNS browser's `events`. An address advertised no longer is
+    /// unlisted for a linked peer, whatever this node's interfaces are now:
+    /// the one it was found on may have gone with it. For the rest, hold each
+    /// discovery that names an address on this node's links as a pending
+    /// candidate on the UDP instance [`mdns_lane`] gives, unless its host
+    /// label is a configured or connected peer's under another npub (see
+    /// [`KnownLabels`]), then dial what the budget allows.
     pub(in crate::node) async fn handle_lan_events(
         &mut self,
-        events: Vec<crate::mdns::LanEvent>,
+        events: Vec<crate::mdns::LanChange>,
         on_link: &OnLinkPrefixes,
     ) {
         self.prune_connected_lan();
@@ -1567,13 +1571,25 @@ impl Node {
         let known = self.known_lan_labels();
         let now_ms = self.uptime().as_millis() as u64;
         let lanes = self.udp_lanes();
-        let mut linked: Vec<(NodeAddr, TransportId, TransportAddr)> = Vec::new();
+        // In the order the events came: an address may go and come back.
+        let mut linked: Vec<(NodeAddr, Advert)> = Vec::new();
 
         // No await in this block: the thread-local generator is not `Send`.
         {
             let mut rng = rand::rng();
             for event in events {
-                let crate::mdns::LanEvent::Discovered(peer) = event;
+                let peer = match event {
+                    crate::mdns::LanChange::Discovered(peer) => peer,
+                    crate::mdns::LanChange::Gone(gone) => {
+                        let id = fips_core::identity::PeerIdentity::from_npub(&gone.npub);
+                        if let Ok(id) = id
+                            && self.peers.contains_key(id.node_addr())
+                        {
+                            linked.push((*id.node_addr(), Advert::Gone(gone.addr)));
+                        }
+                        continue;
+                    }
+                };
                 let Some((transport_id, dial_addr)) =
                     mdns_lane(&lanes, peer.addr, &peer.interfaces)
                 else {
@@ -1622,11 +1638,8 @@ impl Node {
                 // v1 draft, Section 5.4, the note); its offer to the LAN
                 // set below stays.
                 if self.peers.contains_key(identity.node_addr()) {
-                    linked.push((
-                        *identity.node_addr(),
-                        transport_id,
-                        TransportAddr::from_socket_addr(dial_addr),
-                    ));
+                    let addr = TransportAddr::from_socket_addr(dial_addr);
+                    linked.push((*identity.node_addr(), Advert::Found(transport_id, addr)));
                 }
                 let pair = PendingPair {
                     node: *identity.node_addr(),
@@ -1669,9 +1682,8 @@ impl Node {
             }
         }
 
-        for (node_addr, transport_id, addr) in linked {
-            self.intake(&node_addr, Feed::Mdns, transport_id, addr)
-                .await;
+        for (node_addr, advert) in linked {
+            self.intake_mdns(&node_addr, advert).await;
         }
         self.dial_pending_lan(on_link).await;
     }

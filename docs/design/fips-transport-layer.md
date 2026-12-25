@@ -1263,8 +1263,11 @@ A link holding more than one path does act on carrier (see
 interface-bound transport loses carrier, the peer is told of each of the
 link's paths on that transport, and those that are Live become Suspect.
 When carrier returns, the link's Dead paths on that transport can go back
-to Probing. A link of one path is left to the FMP heartbeat, and with
-multipath off no link holds more than one path.
+to Probing. A link of one path is left to the FMP heartbeat for a loss. A
+return, however many paths the link has, also releases the addresses held
+back on that transport if the peer has shown it implements multipath, so
+each is probed again. With multipath off no link holds more than one path
+or an address held back.
 
 The probe is `getifaddrs` plus `ifa_flags` rather than an `SIOCGIFFLAGS`
 ioctl: it needs no socket, so the watcher can probe before any file

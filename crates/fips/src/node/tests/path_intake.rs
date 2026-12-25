@@ -1,12 +1,13 @@
 //! Path candidate intake (`handlers/path_intake.rs`): which reports of a
-//! linked peer's pairs become `Candidate` and `Unlisted` inputs, which UDP
+//! linked peer's pairs become `Candidate` and `Unlisted` inputs, how a pair
+//! the peer left and came back to is offered again and how often, which UDP
 //! instance an mDNS advert is a candidate on, a linked peer's advert
 //! reaching its link, and which of these resolve an address without logging.
-//! One test opens a UDP socket, so this module is in the `node-synthetic`
+//! Some tests open a UDP socket, so this module is in the `node-synthetic`
 //! group.
 
 use crate::node::handlers::path_intake::{
-    BEACON_SILENCE, Feed, LISTED_MAX, Listings, UdpLane, mdns_lane,
+    BEACON_SILENCE, Feed, HEARD_REOFFER, LISTED_MAX, Listings, MDNS_REOFFER, UdpLane, mdns_lane,
 };
 use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Input, Source};
@@ -294,7 +295,7 @@ async fn a_linked_peers_mdns_advert_is_a_path_candidate_and_not_dialled() {
         .transports
         .insert(udp_id, TransportHandle::Udp(udp));
     let at: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
-    let advert = crate::mdns::LanEvent::Discovered(crate::mdns::LanDiscoveredPeer {
+    let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: nodes[1].node.npub(),
         scope: None,
         addr: at,
@@ -805,4 +806,385 @@ async fn a_connect_of_an_address_no_transport_carries_to_a_live_peer_logs_the_ad
         lines.len() == 1 && lines[0].contains(" addr=abcdefghijklmnop.onion:443"),
         "{lines:?}"
     );
+}
+
+/// The UDP transport the mDNS tests below give node A.
+fn udp() -> TransportId {
+    TransportId::new(7)
+}
+
+/// The address their peer advertises, which nothing answers at.
+const ADVERTISED: &str = "127.0.0.1:9";
+
+/// `node`'s advert as the browser reports it, at [`ADVERTISED`].
+fn advert_of(node: &super::spanning_tree::TestNode) -> crate::mdns::LanChange {
+    crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
+        npub: node.node.npub(),
+        scope: None,
+        addr: ADVERTISED.parse().unwrap(),
+        interfaces: vec![super::bootstrap::LAN_TEST_IF],
+        observed_at: std::time::Instant::now(),
+    })
+}
+
+/// `node`'s advert going, as the browser reports it.
+fn gone_of(node: &super::spanning_tree::TestNode) -> crate::mdns::LanChange {
+    crate::mdns::LanChange::Gone(crate::mdns::LanGoneAddr {
+        npub: node.node.npub(),
+        addr: ADVERTISED.parse().unwrap(),
+    })
+}
+
+/// The sources that list the advertised address for `peer` at A (node 0),
+/// if any does.
+fn advertised_sources(
+    nodes: &[super::spanning_tree::TestNode],
+    peer: &NodeAddr,
+) -> Option<fips_core::proto::path::Sources> {
+    let at = TransportAddr::from_socket_addr(ADVERTISED.parse().unwrap());
+    super::paths::sources_at(&nodes[0], peer, udp(), &at).filter(|s| !s.is_empty())
+}
+
+/// The state of A's (node 0) path to `peer` at the advertised address.
+fn advertised_state(
+    nodes: &[super::spanning_tree::TestNode],
+    peer: &NodeAddr,
+) -> Option<fips_core::proto::path::PathState> {
+    let at = TransportAddr::from_socket_addr(ADVERTISED.parse().unwrap());
+    super::paths::state_at(&nodes[0], peer, udp(), &at)
+}
+
+/// A capable pair, A (0) with a UDP transport besides, where B's mDNS
+/// advert gave A a path at an address nothing answers at. Returns the nodes
+/// and B's address.
+async fn advertised_pair() -> (Vec<super::spanning_tree::TestNode>, NodeAddr) {
+    use crate::config::UdpConfig;
+    use crate::transport::udp::UdpTransport;
+    use crate::transport::{TransportHandle, packet_channel};
+    use fips_core::proto::path::PathState;
+
+    let (mut nodes, b, _, _) = super::paths::two_transports(1280).await;
+    let config = UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        mtu: Some(1280),
+        ..Default::default()
+    };
+    let (packet_tx, _) = packet_channel(64);
+    let mut transport = UdpTransport::new(udp(), None, config, packet_tx);
+    transport.start_async().await.unwrap();
+    let node = &mut nodes[0].node;
+    node.transports
+        .insert(udp(), TransportHandle::Udp(transport));
+    let advert = advert_of(&nodes[1]);
+    lan(&mut nodes, vec![advert]).await;
+    assert_eq!(
+        advertised_state(&nodes, &b),
+        Some(PathState::Probing),
+        "precondition: the advert gives a path"
+    );
+    (nodes, b)
+}
+
+/// Hand A (node 0) `events` from its mDNS browser.
+async fn lan(nodes: &mut [super::spanning_tree::TestNode], events: Vec<crate::mdns::LanChange>) {
+    nodes[0]
+        .node
+        .handle_lan_events(events, &super::bootstrap::loopback_prefix())
+        .await;
+}
+
+/// Run A's path ticks until its path at the advertised address is gone:
+/// Dead unanswered, and discarded past its grace.
+async fn forget_advertised(nodes: &mut [super::spanning_tree::TestNode], b: &NodeAddr) {
+    use super::spanning_tree::process_available_packets;
+    use std::time::Duration;
+
+    for _ in 0..900 {
+        if advertised_state(nodes, b).is_none() {
+            return;
+        }
+        crate::time::advance(Duration::from_secs(1));
+        nodes[0].node.path_tick().await;
+        while process_available_packets(nodes).await > 0 {}
+    }
+    panic!("precondition: the path at the advertised address is discarded");
+}
+
+/// An address whose path was given up on while the peer was away is tried
+/// again when the peer's advert comes back: the browser says when the advert
+/// goes, so the one that follows is not taken for a repeat (multipath v1
+/// draft, Section 5.6, "No scheduled retry"). Mutation: an advert that goes
+/// leaves its address listed.
+#[tokio::test]
+async fn an_mdns_address_whose_path_was_forgotten_is_probed_again_when_its_advert_comes_back() {
+    let (mut nodes, b) = advertised_pair().await;
+    forget_advertised(&mut nodes, &b).await;
+    // The interface the advert was found on is gone too when it goes.
+    let gone = gone_of(&nodes[1]);
+    let none = fips_core::utils::onlink::OnLinkPrefixes::from_indexed([]);
+    nodes[0].node.handle_lan_events(vec![gone], &none).await;
+    assert_eq!(
+        advertised_sources(&nodes, &b),
+        None,
+        "no source lists the address while its advert is gone"
+    );
+    let advert = advert_of(&nodes[1]);
+    lan(&mut nodes, vec![advert]).await;
+    let back = advertised_state(&nodes, &b);
+    super::bootstrap::stop_transports(&mut nodes[0].node).await;
+    super::spanning_tree::cleanup_nodes(&mut nodes).await;
+    assert_eq!(back, Some(fips_core::proto::path::PathState::Probing));
+}
+
+/// An advert that goes and comes back between two ticks, soon after its address
+/// was offered, is not offered again at once, and is offered on a later
+/// discovery tick though the browser says nothing more. Mutations: take the
+/// adverts found before those gone; forget a return that came too soon.
+#[tokio::test]
+async fn an_mdns_address_back_too_soon_is_offered_on_a_later_discovery_tick() {
+    let (mut nodes, b) = advertised_pair().await;
+    let events = vec![gone_of(&nodes[1]), advert_of(&nodes[1])];
+    lan(&mut nodes, events).await;
+    let at_once = advertised_sources(&nodes, &b);
+    crate::time::advance(MDNS_REOFFER);
+    nodes[0].node.intake_expire().await;
+    let later = advertised_sources(&nodes, &b);
+    super::bootstrap::stop_transports(&mut nodes[0].node).await;
+    super::spanning_tree::cleanup_nodes(&mut nodes).await;
+    assert_eq!(at_once, None, "not offered again at once");
+    assert!(
+        later.is_some_and(|s| s.has(Source::Discovery)),
+        "offered once the interval has passed"
+    );
+}
+
+/// [`HEARD_REOFFER`] in milliseconds.
+fn heard_gap() -> u64 {
+    HEARD_REOFFER.as_millis() as u64
+}
+
+/// [`MDNS_REOFFER`] in milliseconds.
+fn mdns_gap() -> u64 {
+    MDNS_REOFFER.as_millis() as u64
+}
+
+/// The link's path at `pair(n)` of `peer(1)` ended or moved away.
+fn left(l: &mut Listings, n: u32) {
+    let (transport, addr) = pair(n);
+    l.left(&peer(1), transport, &addr);
+}
+
+/// mDNS withdraws `at` for `peer(1)`.
+fn withdraw(l: &mut Listings, at: &str) -> Vec<Input> {
+    l.withdraw(&peer(1), at.parse().unwrap())
+}
+
+/// The mDNS feed reports `at` for `peer(1)` on `transport` at `now`.
+fn advertised(l: &mut Listings, transport: u32, at: &str, now: u64) -> Vec<Input> {
+    let addr = TransportAddr::from_string(at);
+    l.report(peer(1), Feed::Mdns, TransportId::new(transport), addr, now)
+}
+
+/// The input local discovery gives for `at` on `transport`: a `Candidate`,
+/// or an `Unlisted` if `gone`.
+fn discovery(transport: u32, at: &str, gone: bool) -> Input {
+    let transport = TransportId::new(transport);
+    let addr = TransportAddr::from_string(at);
+    let source = Source::Discovery;
+    if gone {
+        Input::Unlisted {
+            transport,
+            addr,
+            source,
+        }
+    } else {
+        Input::Candidate {
+            transport,
+            addr,
+            source,
+        }
+    }
+}
+
+/// Frames from an address the link's path left offer it again once the
+/// interval since its last offer has passed, and only once. Mutation: offer
+/// at the first frame.
+#[test]
+fn a_heard_pair_the_path_left_is_offered_again_once_no_sooner_than_the_interval() {
+    let mut l = Listings::default();
+    report(&mut l, peer(1), Feed::Heard, 1, 0);
+    left(&mut l, 1);
+    let early = heard_gap() - 1;
+    assert_eq!(report(&mut l, peer(1), Feed::Heard, 1, 10), []);
+    assert_eq!(report(&mut l, peer(1), Feed::Heard, 1, early), []);
+    assert_eq!(
+        report(&mut l, peer(1), Feed::Heard, 1, heard_gap()),
+        [unlisted(1, Source::Heard), candidate(1, Source::Heard)],
+        "unlisted first, so the core takes the candidate as fresh"
+    );
+    assert_eq!(
+        report(&mut l, peer(1), Feed::Heard, 1, 10 * heard_gap()),
+        []
+    );
+}
+
+/// A peer whose path keeps leaving an address it keeps sending from gets one
+/// offer there per interval, not one per frame.
+#[test]
+fn a_peer_that_flaps_is_offered_no_more_than_once_an_interval() {
+    let mut l = Listings::default();
+    let mut offers = 0;
+    let span = 60_000;
+    for now in (0..span).step_by(10) {
+        let out = report(&mut l, peer(1), Feed::Heard, 1, now);
+        offers += out
+            .iter()
+            .filter(|i| matches!(i, Input::Candidate { .. }))
+            .count();
+        left(&mut l, 1);
+    }
+    assert_eq!(offers as u64, span / heard_gap());
+}
+
+/// A pair no path left stays a repeat however long the peer is heard there:
+/// a rule may have refused it, or there was no room, and offering it again
+/// would refuse it again. Neither does a path leaving another address, or
+/// another peer's, offer it. Mutation: offer every listed pair again.
+#[test]
+fn a_heard_pair_no_path_left_is_not_offered_again() {
+    let mut l = Listings::default();
+    report(&mut l, peer(1), Feed::Heard, 1, 0);
+    report(&mut l, peer(2), Feed::Heard, 1, 0);
+    left(&mut l, 2);
+    for now in (0..10 * heard_gap()).step_by(500) {
+        assert_eq!(report(&mut l, peer(1), Feed::Heard, 1, now), []);
+    }
+    left(&mut l, 1);
+    assert_eq!(
+        report(&mut l, peer(2), Feed::Heard, 1, 10 * heard_gap()),
+        []
+    );
+}
+
+/// An address mDNS withdrew is unlisted, and offered again when it comes
+/// back: at once if its last offer is long enough ago.
+#[test]
+fn a_withdrawn_mdns_address_is_offered_again_when_it_comes_back() {
+    let at = "192.0.2.7:2121";
+    let mut l = Listings::default();
+    assert_eq!(advertised(&mut l, 2, at, 0), [discovery(2, at, false)]);
+    assert_eq!(withdraw(&mut l, at), [discovery(2, at, true)]);
+    assert_eq!(l.listed(&peer(1), Feed::Mdns), []);
+    assert_eq!(withdraw(&mut l, at), [], "gone is said once");
+    assert_eq!(
+        advertised(&mut l, 2, at, mdns_gap()),
+        [discovery(2, at, false)]
+    );
+    assert_eq!(advertised(&mut l, 2, at, 10 * mdns_gap()), []);
+    assert_eq!(withdraw(&mut l, "192.0.2.7:2122"), [], "another port");
+    assert_eq!(
+        l.withdraw(&peer(2), at.parse().unwrap()),
+        [],
+        "another peer"
+    );
+}
+
+/// An advert that goes and comes back every second gets one offer an
+/// interval, whatever its sender: each return too soon is held until the
+/// interval has passed and offered then.
+#[test]
+fn an_mdns_advert_that_flaps_is_offered_no_more_than_once_an_interval() {
+    let at = "192.0.2.7:2121";
+    let mut l = Listings::default();
+    let mut offers = Vec::new();
+    for now in (0..5 * mdns_gap()).step_by(1000) {
+        withdraw(&mut l, at);
+        let mut out = advertised(&mut l, 2, at, now);
+        out.extend(l.expire(now, |_| true).into_iter().map(|(_, i)| i));
+        if out.contains(&discovery(2, at, false)) {
+            offers.push(now);
+        }
+    }
+    let expected: Vec<u64> = (0..5).map(|n| n * mdns_gap()).collect();
+    assert_eq!(offers, expected);
+}
+
+/// A return too soon followed by another withdrawal is offered by neither:
+/// the address is gone. Mutation: keep the offer that was due.
+#[test]
+fn an_mdns_address_gone_again_before_its_offer_was_due_is_not_offered() {
+    let at = "192.0.2.7:2121";
+    let mut l = Listings::default();
+    advertised(&mut l, 2, at, 0);
+    withdraw(&mut l, at);
+    assert_eq!(advertised(&mut l, 2, at, 1000), []);
+    assert_eq!(withdraw(&mut l, at), [], "the core was told already");
+    assert_eq!(l.expire(mdns_gap(), |_| true), []);
+}
+
+/// A withdrawal unlists the address on every transport it is listed on, in
+/// the IPv4-mapped form a dual-stack transport lists it by too, and leaves
+/// another scope of an IPv6 address alone. Mutations: compare the text;
+/// compare the IP alone.
+#[test]
+fn a_withdrawn_mdns_address_is_unlisted_on_every_transport_in_either_form() {
+    let mut l = Listings::default();
+    advertised(&mut l, 2, "192.0.2.7:2121", 0);
+    advertised(&mut l, 3, "[::ffff:192.0.2.7]:2121", 0);
+    advertised(&mut l, 3, "[fe80::7%3]:2121", 0);
+    advertised(&mut l, 3, "[fe80::7%4]:2121", 0);
+    assert_eq!(
+        withdraw(&mut l, "192.0.2.7:2121"),
+        [
+            discovery(2, "192.0.2.7:2121", true),
+            discovery(3, "[::ffff:192.0.2.7]:2121", true),
+        ]
+    );
+    assert_eq!(
+        withdraw(&mut l, "[fe80::7%4]:2121"),
+        [discovery(3, "[fe80::7%4]:2121", true)]
+    );
+    assert_eq!(l.listed(&peer(1), Feed::Mdns).len(), 1);
+}
+
+/// An address a beacon lists too is not unlisted when mDNS withdraws it, and
+/// a withdrawn one does not count as listed by mDNS when the beacon goes
+/// silent. Mutation: count a withdrawn address as listed.
+#[test]
+fn a_withdrawn_mdns_address_leaves_the_beacons_listing_alone() {
+    let mut l = Listings::default();
+    let at = "192.0.2.7:2121";
+    let (transport, addr) = (TransportId::new(2), TransportAddr::from_string(at));
+    l.report(peer(1), Feed::Beacon, transport, addr, 0);
+    assert_eq!(advertised(&mut l, 2, at, 0), []);
+    assert_eq!(withdraw(&mut l, at), [], "the beacon lists it still");
+    assert_eq!(
+        l.expire(silence(), |_| true),
+        [(peer(1), discovery(2, at, true))]
+    );
+}
+
+/// A sender that cycles forged addresses keeps no more than the bound
+/// listed, and displaces the addresses it withdrew before one still
+/// advertised. Mutation: drop the least recently reported whatever its
+/// standing.
+#[test]
+fn withdrawn_mdns_addresses_are_bounded_and_go_before_one_still_advertised() {
+    let honest = "192.0.2.7:2121";
+    let mut l = Listings::default();
+    advertised(&mut l, 2, honest, 0);
+    for n in 0..1000u64 {
+        let forged = format!("192.0.2.8:{}", 1000 + n);
+        assert_eq!(
+            advertised(&mut l, 2, &forged, 1 + n),
+            [discovery(2, &forged, false)],
+            "dropping a withdrawn address says nothing of it"
+        );
+        withdraw(&mut l, &forged);
+    }
+    let kept = [(TransportId::new(2), TransportAddr::from_string(honest))];
+    assert_eq!(l.listed(&peer(1), Feed::Mdns), kept);
+    assert!(l.held(&peer(1), Feed::Mdns) <= LISTED_MAX);
+    l.expire(1001 + mdns_gap(), |_| true);
+    assert_eq!(l.held(&peer(1), Feed::Mdns), 1, "the withdrawn ones go");
 }
