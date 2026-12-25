@@ -917,6 +917,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 published: MAX_ADVERT_LIST_ENTRIES,
             });
         }
+        let created = self.local.next_created(now.unix_ms / 1000);
         let signed = serde_json::to_string(&advert)
             .map_err(|e| format!("serde error: {e}"))
             .and_then(|content| {
@@ -926,7 +927,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                     ADVERT_IDENTIFIER,
                     &self.params.app,
                     self.params.advert_ttl_secs,
-                    now.unix_ms,
+                    created.saturating_mul(1000),
                     aux::<E>(),
                 )
                 .map_err(|e| e.to_string())
@@ -938,6 +939,7 @@ impl<I: Instant, E: EntropySource> Rendezvous<I, E> {
                 return self.publish_finished(now);
             }
         };
+        self.local.signed(created);
         if event.content.len() > MAX_ADVERT_CONTENT_BYTES {
             self.log(Log::AdvertTooLarge {
                 bytes: event.content.len(),

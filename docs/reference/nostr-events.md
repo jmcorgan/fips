@@ -38,7 +38,7 @@ under its identity.
   application string can evolve without breaking the replaceable
   event slot.
 - `version` — protocol version string (currently `"1"`).
-- `expiration` — NIP-40 expiration timestamp set to now +
+- `expiration` — NIP-40 expiration timestamp set to `created_at` +
   `node.rendezvous.nostr.advert_ttl_secs` (default 3600 seconds).
   Conforming relays stop serving the event after this time.
 
@@ -146,12 +146,21 @@ adds, and an address given to `fipsctl connect` are dialed as given.
 ### Replacement and deletion
 
 Because kind 37195 is replaceable, a new advert replaces the prior
-one in the same `(pubkey, d-tag)` slot. The node sends no NIP-09 deletion
-for its advert. An advert it stops publishing (advertising turned off
-at a restart, no publicly usable endpoint left, or shutdown) stays on
-relays until its NIP-40 expiration, `advert_ttl_secs` after it was
-published, unless a newer advert replaces it first. A deletion is not
-sent because, on relays that apply it strictly, it can also remove
+one in the same `(pubkey, d-tag)` slot. A relay keeps the advert with
+the later `created_at`, and of two with the same one, the one with the
+lower event id, which may be the older. The node therefore gives each
+advert a `created_at` later than the last one it published since it
+started, even within the same second. It dates an advert at most 5
+seconds ahead of its clock, so this does not hold after more than five
+further adverts in one second, or when the clock is set back by 5
+seconds or more.
+
+The node sends no NIP-09 deletion for its advert. An advert it stops
+publishing (advertising turned off at a restart, no publicly usable
+endpoint left, or shutdown) stays on relays until its NIP-40
+expiration, `advert_ttl_secs` after its `created_at`, unless a newer
+advert replaces it first. A deletion is not sent because, on relays
+that apply it strictly, it can also remove
 the replacement the next start publishes.
 
 ## Kind 21059 — Traversal Signaling

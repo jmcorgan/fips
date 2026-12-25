@@ -161,6 +161,28 @@ fn an_advert_publish_requested_while_one_is_in_flight_runs_once_after_it() {
     assert!(publishes(&third).is_empty(), "and no more");
 }
 
+/// A relay holding two adverts of equal `created_at` keeps the one with the
+/// lower id, which may be the older one.
+#[test]
+fn an_advert_published_within_the_same_second_as_the_last_has_a_later_created_at() {
+    let mut h = Harness::new(params(10));
+    let first = publishes(&h.input(transports(vec![bound("9.9.9.9:2121")])));
+    assert_eq!(first[0].2.created_at.as_secs(), h.unix_secs());
+    assert!(publishes(&h.input(transports(vec![bound("9.9.9.10:2121")]))).is_empty());
+    let second = publishes(&h.input(Input::PublishDone {
+        req: first[0].0,
+        outcome: Outcome::Ok { reached: 1 },
+    }));
+    assert_eq!(udp_endpoints(&second[0].2), vec!["9.9.9.10:2121"]);
+    assert_eq!(
+        second[0].2.created_at.as_secs(),
+        first[0].2.created_at.as_secs() + 1
+    );
+    let lifetime =
+        |event: &Event| event.tags.expiration().unwrap().as_secs() - event.created_at.as_secs();
+    assert_eq!(lifetime(&second[0].2), 3_600);
+}
+
 #[test]
 fn the_advert_is_republished_every_refresh_interval_after_start_and_not_at_start() {
     let mut h = Harness::new(params(10));

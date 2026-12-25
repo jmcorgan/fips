@@ -99,7 +99,10 @@ publish.
 - `publisher.rs`: `Publisher`, the advert this node wants to publish and
   whether it advertises at all, and `plan_publish`, which stamps our
   identifier and version, drops endpoints no peer could use, and applies the
-  `udp:nat` rule. `PublishSchedule`, when it is published: on request and
+  `udp:nat` rule. It also dates each advert after the last one signed
+  (`next_created`), at most 5 s ahead of the clock, since a relay that holds
+  two of one `created_at` may keep the older. The last time is not kept over
+  a restart. `PublishSchedule`, when it is published: on request and
   every refresh interval from start, one publish at a time, with requests
   made during one coalesced into one more after it. `LocalTransports`, the
   node's transports and the public addresses learned for them, observed one

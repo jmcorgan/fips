@@ -146,7 +146,7 @@ identity. The configurable `app` value populates a separate
 `protocol` tag, which scopes adverts within a relay set without
 splitting them across multiple `d`-tag streams. The event is signed
 with the node's FIPS identity key; there is no separate Nostr key. A
-NIP-40 `expiration` tag is set to now + `advert_ttl_secs`, and a
+NIP-40 `expiration` tag is set to `created_at` + `advert_ttl_secs`, and a
 `version` tag carries the protocol version. The advert content is a
 JSON document shaped as `OverlayAdvert` (see
 [../reference/nostr-events.md](../reference/nostr-events.md) for the
@@ -155,6 +155,8 @@ schema).
 Publication happens on startup, again whenever the set of advertised
 endpoints changes (for example, when a Tor onion hostname first
 becomes available), and on a refresh timer every `advert_refresh_secs`.
+Each advert is given a later `created_at` than the last one, so relays
+keep the newer one even when two are published within a second.
 The node sends no NIP-09 deletion for its advert: one it stops
 publishing stays on relays until its NIP-40 expiration, unless a newer
 advert replaces it first (see

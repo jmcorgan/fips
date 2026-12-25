@@ -20,7 +20,8 @@ the actions the machine queues.
 - `adverts.rs`: a relay's advert is cached and logged unless it is our own;
   a forged advert on the stream is not cached, and is counted and logged,
   with a warning at each power of two;
-  a publish requested while one is in flight runs once after it; the advert
+  a publish requested while one is in flight runs once after it, and its
+  advert is dated later though the second is the same; the advert
   is republished every refresh interval from start; a failed or timed-out
   publish is logged; a wildcard public UDP transport holds the publish until
   its address is learned, observed one transport at a time in snapshot

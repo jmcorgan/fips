@@ -43,7 +43,9 @@ Unit tests of `crates/fips/src/nostr/machine/adverts/`.
   - `publisher.rs`, of `publisher.rs`: a change of local advert is reported,
     and the publish decision strips or keeps the relay and STUN lists, refuses
     a `udp:nat` advert without relays, and publishes nothing when there is no
-    local advert or advertising is off.
+    local advert or advertising is off; and an advert is dated after the last
+    one, within five seconds of the clock, through a burst of adverts and a
+    clock set back by less or more than that.
 
 Besides the endpoint rule and the validity horizon tested in `ingest.rs`
 here, the rules in `adverts/mod.rs` are tested in `crates/fips/src/nostr/tests/mod.rs`,
