@@ -1332,6 +1332,13 @@ adapter but `ble0` is a config error on macOS.
 
 **Address format.** BLE peer addresses use the form
 `"adapter/device_address"` — for example, `"hci0/AA:BB:CC:DD:EE:FF"`.
+The adapter chooses the `ble` transport running on it, by the adapter's
+own name: an instance configured with `adapter: default` runs under the
+name of the adapter BlueZ picked. A node with one BLE instance uses it
+whatever adapter the address names. With several, an address naming an
+adapter none of them runs on, or one that failed to start, is not dialled.
+On Linux the dial leaves from the adapter the chosen instance runs on. The
+device address may be written in either letter case.
 
 **Advertising and scanning.** When `advertise` and `accept_connections`
 are enabled, the transport advertises the FIPS service UUID continuously so
@@ -1426,7 +1433,7 @@ Static peer list. Each entry defines a peer to connect to.
 | `peers[].alias` | string | *(none)* | Human-readable name for logging |
 | `peers[].addresses` | list | `[]` | Transport addresses for the peer. May be left empty (or omitted) when `via_nostr: true`, in which case the daemon resolves endpoints from the peer's Nostr advert at dial time. |
 | `peers[].addresses[].transport` | string | *(required)* | Transport type: `udp`, `tcp`, `ethernet`, `tor`, `nym`, or `ble`. A `udp` entry may be qualified with a named instance as `udp/<instance>` (see below). |
-| `peers[].addresses[].addr` | string | *(required)* | Transport address. UDP/TCP: `"host:port"` (IP or DNS hostname). Ethernet: `"interface/mac"` (e.g., `"eth0/aa:bb:cc:dd:ee:ff"`). BLE: `"adapter/device_address"` (e.g., `"hci0/AA:BB:CC:DD:EE:FF"`). Tor: `".onion:port"` or `"host:port"` |
+| `peers[].addresses[].addr` | string | *(required)* | Transport address. UDP/TCP: `"host:port"` (IP or DNS hostname). Ethernet: `"interface/mac"` (e.g., `"eth0/aa:bb:cc:dd:ee:ff"`). BLE: `"adapter/device_address"` (e.g., `"hci0/AA:BB:CC:DD:EE:FF"`), where the adapter chooses among several `ble` instances. Tor: `".onion:port"` or `"host:port"` |
 | `peers[].addresses[].priority` | u8 | `100` | Address priority (lower = preferred) |
 | `peers[].connect_policy` | string | `"auto_connect"` | Connection policy: `auto_connect`, `on_demand`, or `manual`. Note: `on_demand` and `manual` are reserved for future use; the only policy currently honored at runtime is `auto_connect`. |
 | `peers[].auto_reconnect` | bool | `true` | Retry this peer without limit (exponential backoff), both before its first connection and after MMP link-dead removal. With `node.retry.max_retries: 0` a failed dial schedules no retry, but a link-dead removal is still followed by redials, without backoff, until the peer connects. When `false`, a peer that never connects is given up after `node.retry.max_retries` retry rounds, and a peer removed as link-dead is not redialed |

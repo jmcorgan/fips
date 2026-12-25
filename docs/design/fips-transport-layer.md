@@ -932,7 +932,10 @@ On BlueZ a dial uses the address type BlueZ recorded for the device:
 random if it saw the device at a random address, and public otherwise,
 including for a configured address BlueZ has never seen. A phone that
 advertises from a resolvable private address is therefore dialled as
-the random address it is.
+the random address it is. On a host with several adapters the dialling
+socket is bound to the address of the transport's own adapter; left
+unbound, the kernel would send the dial out through the first adapter it
+lists.
 
 A peer with a verified link is identified by node address, not by link
 address. A link is verified once the node's FIPS session with that peer

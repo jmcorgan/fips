@@ -3659,11 +3659,11 @@ impl Node {
     /// The candidate is matched as a pair. Every transport its spec admits
     /// is tried, whether or not it is operational: the type must be equal,
     /// and so must the instance where the spec names one. On each, the
-    /// address is taken as its string, or as the IPv4-mapped address a
-    /// dual-stack UDP socket reaches it at, and the pair matches when the peer
-    /// holds it as its active path. An Ethernet address (`interface/mac`)
-    /// therefore never matches the MAC its path holds, as the string
-    /// comparison this replaces never matched it. Trying every admitted
+    /// address is taken as [`Node::path_addr`] gives it, or as the IPv4-mapped
+    /// address a dual-stack UDP socket reaches it at, and the pair matches
+    /// when the peer holds it as its active path. An Ethernet address
+    /// (`interface/mac`) therefore never matches the MAC its path holds, as
+    /// the string comparison this replaces never matched it. Trying every admitted
     /// transport, not only the one a dial would pick, keeps an unqualified
     /// address matching the instance the peer is on when two instances of a
     /// type share an address family. A peer held on a NAT-traversal
@@ -3689,7 +3689,7 @@ impl Node {
         {
             return false;
         }
-        let addr = TransportAddr::from_string(&candidate.addr);
+        let addr = self.path_addr(candidate);
         if peer
             .transport_id()
             .is_none_or(|id| !self.transports.contains_key(&id))

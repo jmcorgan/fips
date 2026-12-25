@@ -432,6 +432,13 @@ impl<I: BleIo> BleTransport<I> {
         self.name.as_deref()
     }
 
+    /// The name of the radio's adapter, which every link address here
+    /// carries. It can differ from the configured one: `default` stands for
+    /// a real adapter, and a radio driven by the platform names itself.
+    pub fn adapter(&self) -> &str {
+        self.io.adapter_name()
+    }
+
     /// This transport's configured part in a link's paths.
     pub fn role(&self) -> crate::config::TransportRole {
         self.config.role

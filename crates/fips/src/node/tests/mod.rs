@@ -13,6 +13,8 @@ mod app_tun;
 #[cfg(ble_available)]
 mod ble;
 #[cfg(ble_available)]
+mod ble_address;
+#[cfg(ble_available)]
 mod ble_lifecycle;
 #[cfg(ble_available)]
 mod ble_queue;

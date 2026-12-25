@@ -1363,6 +1363,16 @@ impl TransportHandle {
         }
     }
 
+    /// Get the name of the radio's adapter, as the addresses of the peers it
+    /// hears carry it (BLE only, returns None for other transports).
+    #[cfg(ble_available)]
+    pub fn ble_adapter(&self) -> Option<&str> {
+        match self {
+            TransportHandle::Ble(t) => Some(t.adapter()),
+            _ => None,
+        }
+    }
+
     /// Get the onion service address (Tor only, returns None for other transports).
     pub fn onion_address(&self) -> Option<&str> {
         match self {

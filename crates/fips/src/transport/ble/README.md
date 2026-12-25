@@ -81,7 +81,9 @@ that adds its backend and its arm in the cascade.
   `MockBleIo` family of test doubles.
 - `io_linux.rs` (glibc Linux): `BluerIo`, the BlueZ backend, and the
   128-bit `FIPS_SERVICE_UUID` and the PSM service-data UUID as BlueZ
-  wants them. Its scan-start and dial-address tests come from `tests/`.
+  wants them. On a host with several adapters a dial is bound to the
+  transport's own one, since the kernel otherwise picks one itself. Its
+  scan-start and dial-address tests come from `tests/`.
 - `io_radio.rs` (Android, macOS, tests): a backend over a radio someone
   else operates. `BleRadio` is the small command surface the embedder
   implements; `BleRadioBridge` is the channel machinery around one radio,
@@ -120,7 +122,9 @@ that adds its backend and its arm in the cascade.
   `discover()`, deduplicated by address, with the public key once an
   exchange has confirmed it.
 - `addr.rs`: `BleAddr` parsing and formatting, and conversion from
-  `bluer` addresses on BlueZ builds.
+  `bluer` addresses on BlueZ builds. A link's address is always the
+  formatted one, with the radio's own adapter name and upper-case hex; the
+  node puts a configured address in that form before it dials.
 - `stats.rs`: `BleStats`, the send and receive counters plus one counter
   per connect outcome (timeouts, errors, failed exchanges, evictions,
   duplicate declines and replacements, aborted handshakes), and the

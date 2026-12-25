@@ -20,10 +20,10 @@ and `reloadable.rs` (from `../reloadable.rs`).
 ## How the tests run
 
 - **Declaration.** `mod.rs` declares every other file. Some are gated:
-  `ble.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and `claim_dials.rs` on
-  `cfg(ble_available)` (set by `build.rs` where a BLE backend exists),
-  `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs` on Unix, and
-  `instr_capture.rs` on the `profiling` feature.
+  `ble.rs`, `ble_address.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and
+  `claim_dials.rs` on `cfg(ble_available)` (set by `build.rs` where a BLE
+  backend exists), `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs`
+  on Unix, and `instr_capture.rs` on the `profiling` feature.
 - **nextest groups.** `.config/nextest.toml` runs three groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
   UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
@@ -173,8 +173,9 @@ it holds the node to. In outline:
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
-- **Transports at node level:** `tcp.rs`, `ble.rs` and
-  `ble_lifecycle.rs`.
+- **Transports at node level:** `tcp.rs`, `ble.rs`, `ble_address.rs`
+  (which radio and which link address a configured BLE peer address
+  resolves to) and `ble_lifecycle.rs`.
 - **Diagnostics:** `probe.rs`.
 - `settle/`: peer settlement on real nodes (crossings, restarts, rekey
   moves, the shell audit); its own README describes its files.

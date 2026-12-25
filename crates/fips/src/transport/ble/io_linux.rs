@@ -95,6 +95,20 @@ fn dial_addr_type(reported: Option<AddressType>) -> AddressType {
     }
 }
 
+/// The local address to dial from on a host with `adapters` adapters, where
+/// `own` is this transport's one as BlueZ reports it. `None` when that is
+/// needed and unknown.
+///
+/// The kernel sends a dial out through the adapter whose address and address
+/// type the socket is bound to, and through the first it lists when the
+/// socket is bound to none. With one adapter those are the same.
+fn dial_source(adapters: usize, own: Option<(bluer::Address, AddressType)>) -> Option<SocketAddr> {
+    if adapters <= 1 {
+        return Some(SocketAddr::any_le());
+    }
+    own.map(|(addr, kind)| SocketAddr::new(addr, kind, 0))
+}
+
 /// Map a bluer error to a TransportError.
 fn map_err(context: &str, e: bluer::Error) -> TransportError {
     TransportError::Io(std::io::Error::other(format!("{}: {}", context, e)))
@@ -258,7 +272,6 @@ impl BleScanner for BluerScanner {
 
 /// Production BLE I/O implementation via BlueZ D-Bus (bluer crate).
 pub struct BluerIo {
-    #[allow(dead_code)] // Session must be kept alive for the adapter.
     session: bluer::Session,
     adapter: bluer::Adapter,
     adapter_name: String,
@@ -300,6 +313,28 @@ impl BluerIo {
             adapter_name: name,
             adv_handle: Mutex::new(None),
             mtu,
+        })
+    }
+
+    /// The local address to bind a dialling socket to: see [`dial_source`].
+    ///
+    /// The adapters are counted at each dial, because one plugged in later
+    /// can take the dials of an unbound socket. A failed count is taken as
+    /// one adapter.
+    async fn bind_addr(&self) -> Result<SocketAddr, TransportError> {
+        let adapters = self.session.adapter_names().await.map_or(1, |n| n.len());
+        let own = match (
+            self.adapter.address().await,
+            self.adapter.address_type().await,
+        ) {
+            (Ok(addr), Ok(kind)) => Some((addr, kind)),
+            _ => None,
+        };
+        dial_source(adapters, own).ok_or_else(|| {
+            TransportError::Io(std::io::Error::other(format!(
+                "no address known for adapter {}",
+                self.adapter_name
+            )))
         })
     }
 }
@@ -360,7 +395,7 @@ impl BleIo for BluerIo {
         let socket =
             Socket::<SeqPacket>::new_seq_packet().map_err(|e| map_io_err("new_seq_packet", e))?;
         socket
-            .bind(SocketAddr::any_le())
+            .bind(self.bind_addr().await?)
             .map_err(|e| map_io_err("bind", e))?;
         socket
             .set_recv_mtu(self.mtu)

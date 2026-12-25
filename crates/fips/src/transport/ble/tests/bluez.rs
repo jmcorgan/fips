@@ -1,6 +1,6 @@
-//! Tests for the two decisions the BlueZ backend makes without BlueZ: which
-//! cached device objects scan start removes, and which LE address type a
-//! dial uses.
+//! Tests for the decisions the BlueZ backend makes without BlueZ: which
+//! cached device objects scan start removes, which LE address type a dial
+//! uses, and which local address it leaves from.
 //!
 //! The D-Bus property reads and the kernel connect around these decisions
 //! are not exercised here; they need a Bluetooth adapter.
@@ -99,4 +99,35 @@ fn a_peer_bluez_reports_as_public_is_dialled_as_public() {
         AddressType::LePublic,
         "defect: a peer BlueZ reports as public is not dialled as public"
     );
+}
+
+/// The adapter's own address and address type, as BlueZ reports them.
+fn own(kind: AddressType) -> (bluer::Address, AddressType) {
+    (bluer::Address::new([0x02, 0, 0, 0, 0, 0x01]), kind)
+}
+
+/// The address type is part of the kernel's match: bound to the right address
+/// under the wrong type, a dial finds no adapter.
+#[test]
+fn a_dial_on_a_host_with_two_adapters_leaves_from_the_transports_own_one() {
+    for kind in [AddressType::LePublic, AddressType::LeRandom] {
+        let (addr, _) = own(kind);
+        assert_eq!(
+            dial_source(2, Some(own(kind))),
+            Some(SocketAddr::new(addr, kind, 0)),
+            "defect: the kernel is left to choose the adapter"
+        );
+    }
+}
+
+#[test]
+fn a_dial_on_a_host_with_one_adapter_is_bound_to_no_address() {
+    for own in [Some(own(AddressType::LePublic)), None] {
+        assert_eq!(dial_source(1, own), Some(SocketAddr::any_le()));
+    }
+}
+
+#[test]
+fn a_dial_among_two_adapters_is_not_left_to_the_kernel_when_its_own_address_is_unknown() {
+    assert_eq!(dial_source(2, None), None);
 }

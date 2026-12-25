@@ -82,7 +82,8 @@ can reach that file's private items.
   `mod.rs` as `mod advertise_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
-  removes, and which LE address type a dial uses. Declared from
+  removes, which LE address type a dial uses, and which local address it
+  is bound to on hosts with one and with several adapters. Declared from
   `io_linux.rs` as `mod bluez_tests`. It is an exception to the
   one-file-per-module rule, because `io_linux.rs` keeps its older inline
   `mod tests` block.
