@@ -16,8 +16,19 @@
 //! that already lists the pair is a repeat, not fresh, so without it a
 //! source that still hears the pair could never offer it again.
 //!
+//! A peer that comes back to an address therefore needs the feed to have
+//! said it left. Two feeds do not say so by silence or by a new list. mDNS
+//! says when an advert goes ([`Listings::withdraw`]). The addresses the peer
+//! is heard from are refreshed by every frame, so the node marks one there
+//! when the link's path at it ends or moves away ([`Listings::left`]), and
+//! the next frame from it offers it again. Both are offered again no more
+//! often than their [`Feed::reoffer`], so neither a peer that flaps nor a
+//! sender of forged adverts gets a probe out of every report.
+//!
 //! Every intake step runs only with multipath enabled; with it disabled
-//! the node reports nothing and lists nothing.
+//! the node reports nothing and lists nothing. [`mdns_lane`], which chooses
+//! the UDP instance of an mDNS advert, also serves the dial of a new peer and
+//! so runs either way.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -39,8 +50,21 @@ pub(in crate::node) const BEACON_SILENCE: Duration = Duration::from_secs(120);
 /// How long a pair the peer is heard from on no path may go unheard
 /// before it is unlisted. A pair the link admits is then heard on its path
 /// and no longer reported, so this only bounds how long a pair the peer
-/// has stopped sending from stays listed.
+/// has stopped sending from stays listed. A pair the link's path left is
+/// reported again, and offered again ([`HEARD_REOFFER`]).
 pub(in crate::node) const HEARD_SILENCE: Duration = Duration::from_secs(120);
+
+/// The least time between two offers of a pair the peer is heard from: half
+/// the default heartbeat interval, so a peer back at an address its path left
+/// gets a path there at its first heartbeat or the next, well inside the
+/// link-dead timeout, while frames arriving faster offer nothing more.
+pub(in crate::node) const HEARD_REOFFER: Duration = Duration::from_secs(5);
+
+/// The least time between two offers of an address mDNS withdrew and gave
+/// again. Adverts are not authenticated, and an offer from local discovery
+/// also tries again every other pair given up on over its transport, so an
+/// advert that comes and goes is worth at most one a minute.
+pub(in crate::node) const MDNS_REOFFER: Duration = Duration::from_secs(60);
 
 /// The most pairs one feed lists for one peer. Beacons are not
 /// authenticated, so a forged one could otherwise grow a peer's listing
@@ -62,7 +86,8 @@ pub(in crate::node) enum Feed {
     /// mDNS adverts: local discovery, one address at a time. mdns-sd
     /// reports a service again only when its records change, not while
     /// they stay current, so silence says nothing and an mDNS listing
-    /// lasts until the link goes or its machine starts again.
+    /// lasts until the browser says the address is advertised no longer, or
+    /// the link goes or its machine starts again.
     Mdns,
     /// Addresses the peer is heard from on no path: authentic frames, not
     /// path messages, from a pair the link holds no path at.
@@ -113,9 +138,37 @@ impl Feed {
             Self::Config | Self::Nostr | Self::Mdns => None,
         }
     }
+
+    /// The least milliseconds between two offers of one pair the feed keeps
+    /// listed; 0 for a feed whose pairs are offered again only once they
+    /// were unlisted, by silence or by a new list.
+    fn reoffer(self) -> u64 {
+        let least = match self {
+            Self::Heard => HEARD_REOFFER,
+            Self::Mdns => MDNS_REOFFER,
+            Self::Beacon | Self::Config | Self::Nostr => Duration::ZERO,
+        };
+        u64::try_from(least.as_millis()).unwrap_or(u64::MAX)
+    }
 }
 
-/// One pair a feed lists, with when the feed last reported it, in
+/// Where a pair stands with its feed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// The feed lists it.
+    Current,
+    /// The feed lists it, and the link's path at it has ended or moved away
+    /// since it was offered: the feed's next report offers it again.
+    Left,
+    /// The feed withdrew it. It is kept only to limit how soon a report
+    /// offers it again.
+    Withdrawn,
+    /// The feed withdrew it and reported it again too soon after its last
+    /// offer. No later report need come, so [`Listings::expire`] offers it.
+    Due,
+}
+
+/// One pair a feed lists or lately did. Instants are in
 /// [`crate::time::mono_ms`] milliseconds.
 #[derive(Clone, Debug)]
 struct Listed {
@@ -125,6 +178,34 @@ struct Listed {
     addr: TransportAddr,
     /// When the feed last reported the pair.
     at: u64,
+    /// When the pair was last offered, or would have been had another feed
+    /// of the same source not listed it.
+    offered: u64,
+    /// Where it stands with the feed.
+    standing: Standing,
+}
+
+impl Listed {
+    /// The pair as a feed first lists it, at `now`.
+    fn new(transport: TransportId, addr: TransportAddr, now: u64) -> Self {
+        Self {
+            transport,
+            addr,
+            at: now,
+            offered: now,
+            standing: Standing::Current,
+        }
+    }
+
+    /// Whether it is the pair (`transport`, `addr`).
+    fn is(&self, transport: TransportId, addr: &TransportAddr) -> bool {
+        self.transport == transport && self.addr == *addr
+    }
+
+    /// Whether the feed lists it now, as the core was told.
+    fn current(&self) -> bool {
+        matches!(self.standing, Standing::Current | Standing::Left)
+    }
 }
 
 /// What every feed lists for one peer.
@@ -140,9 +221,12 @@ pub(in crate::node) struct Listings {
 impl Listings {
     /// `feed` reports (`transport`, `addr`) for `peer` at `now`. A pair the
     /// feed did not list gives a `Candidate`, and if the feed then lists
-    /// more than [`LISTED_MAX`] pairs for the peer, its least recently
-    /// reported one is unlisted. A pair it lists already only has its
-    /// instant refreshed, and gives nothing.
+    /// more than [`LISTED_MAX`] pairs for the peer, one is dropped: one it
+    /// withdrew if there is one, else the least recently reported, which is
+    /// unlisted. A pair it lists already only has its instant refreshed, and
+    /// gives nothing, unless the link's path left it ([`Self::left`]): that
+    /// one is unlisted and offered again, once [`Feed::reoffer`] has passed
+    /// since its last offer. So is one the feed withdrew.
     pub(in crate::node) fn report(
         &mut self,
         peer: NodeAddr,
@@ -153,12 +237,19 @@ impl Listings {
     ) -> Vec<Input> {
         let listing = self.peers.entry(peer).or_default();
         let list = &mut listing[feed.index()];
-        if let Some(known) = list
-            .iter_mut()
-            .find(|l| l.transport == transport && l.addr == addr)
-        {
+        if let Some(slot) = list.iter().position(|l| l.is(transport, &addr)) {
+            let known = &mut list[slot];
             known.at = now;
-            return Vec::new();
+            if known.standing == Standing::Current {
+                return Vec::new();
+            }
+            if now.saturating_sub(known.offered) < feed.reoffer() {
+                if known.standing == Standing::Withdrawn {
+                    known.standing = Standing::Due;
+                }
+                return Vec::new();
+            }
+            return offer(listing, feed, slot, now);
         }
         let mut out = Vec::new();
         if !elsewhere(listing, feed, transport, &addr) {
@@ -169,22 +260,59 @@ impl Listings {
             });
         }
         let list = &mut listing[feed.index()];
-        list.push(Listed {
-            transport,
-            addr,
-            at: now,
-        });
+        list.push(Listed::new(transport, addr, now));
         if list.len() > LISTED_MAX
             && let Some(oldest) = list
                 .iter()
                 .enumerate()
-                .min_by_key(|(_, l)| l.at)
+                .min_by_key(|(_, l)| (l.standing != Standing::Withdrawn, l.at))
                 .map(|(i, _)| i)
         {
             let gone = list.remove(oldest);
             out.extend(unlisted(listing, feed, gone));
         }
         out
+    }
+
+    /// The link's path to `peer` at (`transport`, `addr`) ended or moved
+    /// away. If the peer is listed as heard from there, its next frame from
+    /// there offers the pair again: every frame refreshes that listing, so
+    /// it would otherwise stay a repeat for as long as the peer sends.
+    pub(in crate::node) fn left(
+        &mut self,
+        peer: &NodeAddr,
+        transport: TransportId,
+        addr: &TransportAddr,
+    ) {
+        let list = self
+            .peers
+            .get_mut(peer)
+            .map(|listing| &mut listing[Feed::Heard.index()]);
+        if let Some(known) = list.into_iter().flatten().find(|l| l.is(transport, addr)) {
+            known.standing = Standing::Left;
+        }
+    }
+
+    /// mDNS no longer gives `addr` for `peer`: unlist it on every transport
+    /// it is listed on, whichever of them an advert of it would be
+    /// attributed to now. Its next report is then an offer.
+    pub(in crate::node) fn withdraw(&mut self, peer: &NodeAddr, addr: SocketAddr) -> Vec<Input> {
+        let Some(listing) = self.peers.get_mut(peer) else {
+            return Vec::new();
+        };
+        let mut gone = Vec::new();
+        for known in &mut listing[Feed::Mdns.index()] {
+            if !names(&known.addr, addr) {
+                continue;
+            }
+            if known.current() {
+                gone.push(known.clone());
+            }
+            known.standing = Standing::Withdrawn;
+        }
+        gone.into_iter()
+            .filter_map(|l| unlisted(listing, Feed::Mdns, l))
+            .collect()
     }
 
     /// `feed` gives its whole list for `peer` at `now`: `pairs`, of which
@@ -209,31 +337,18 @@ impl Listings {
             if new.len() == LISTED_MAX {
                 break;
             }
-            if !new
-                .iter()
-                .any(|l| l.transport == *transport && l.addr == *addr)
-            {
-                new.push(Listed {
-                    transport: *transport,
-                    addr: addr.clone(),
-                    at: now,
-                });
+            if !new.iter().any(|l| l.is(*transport, addr)) {
+                new.push(Listed::new(*transport, addr.clone(), now));
             }
         }
         let fresh: Vec<(TransportId, TransportAddr)> = new
             .iter()
-            .filter(|l| {
-                !old.iter()
-                    .any(|o| o.transport == l.transport && o.addr == l.addr)
-            })
+            .filter(|l| !old.iter().any(|o| o.is(l.transport, &l.addr)))
             .map(|l| (l.transport, l.addr.clone()))
             .collect();
         let gone: Vec<Listed> = old
             .into_iter()
-            .filter(|o| {
-                !new.iter()
-                    .any(|l| l.transport == o.transport && l.addr == o.addr)
-            })
+            .filter(|o| !new.iter().any(|l| l.is(o.transport, &o.addr)))
             .collect();
         listing[feed.index()] = new;
         let mut out: Vec<Input> = gone
@@ -254,7 +369,10 @@ impl Listings {
 
     /// Unlist every pair a feed has not reported for its silence at `now`,
     /// and drop every peer `linked` no longer holds, whose machine is gone
-    /// with its link. Returns the `Unlisted` inputs, with their peers.
+    /// with its link. Offer each withdrawn pair reported again too soon whose
+    /// time has come, and forget each one withdrawn long enough ago that its
+    /// next report may offer it at once. Returns the inputs, with their
+    /// peers.
     pub(in crate::node) fn expire(
         &mut self,
         now: u64,
@@ -264,6 +382,16 @@ impl Listings {
         let mut out = Vec::new();
         for (peer, listing) in &mut self.peers {
             for feed in Feed::ALL {
+                let early = |l: &Listed| now.saturating_sub(l.offered) < feed.reoffer();
+                let list = &mut listing[feed.index()];
+                list.retain(|l| l.standing != Standing::Withdrawn || early(l));
+                for slot in 0..list.len() {
+                    let known = &listing[feed.index()][slot];
+                    if known.standing == Standing::Due && !early(known) {
+                        let inputs = offer(listing, feed, slot, now);
+                        out.extend(inputs.into_iter().map(|input| (*peer, input)));
+                    }
+                }
                 let Some(silence) = feed.silence() else {
                     continue;
                 };
@@ -288,6 +416,15 @@ impl Listings {
         self.peers.remove(peer);
     }
 
+    /// How many pairs are kept for `feed` and `peer`, withdrawn ones too, for
+    /// tests of the bound.
+    #[cfg(test)]
+    pub(in crate::node) fn held(&self, peer: &NodeAddr, feed: Feed) -> usize {
+        self.peers
+            .get(peer)
+            .map_or(0, |listing| listing[feed.index()].len())
+    }
+
     /// The pairs `feed` lists for `peer`, for tests.
     #[cfg(test)]
     pub(in crate::node) fn listed(
@@ -298,6 +435,7 @@ impl Listings {
         self.peers.get(peer).map_or_else(Vec::new, |listing| {
             listing[feed.index()]
                 .iter()
+                .filter(|l| l.current())
                 .map(|l| (l.transport, l.addr.clone()))
                 .collect()
         })
@@ -319,18 +457,67 @@ fn elsewhere(
         .any(|other| {
             listing[other.index()]
                 .iter()
-                .any(|l| l.transport == transport && l.addr == *addr)
+                .any(|l| l.current() && l.is(transport, addr))
         })
 }
 
-/// The `Unlisted` input for `gone`, which `feed` no longer lists, unless
-/// another feed of the same core source still lists it.
+/// The `Unlisted` input for `gone`, which `feed` listed and no longer does,
+/// unless it was withdrawn already or another feed of the same core source
+/// still lists it.
 fn unlisted(listing: &PeerListing, feed: Feed, gone: Listed) -> Option<Input> {
-    (!elsewhere(listing, feed, gone.transport, &gone.addr)).then_some(Input::Unlisted {
+    let told = gone.current() && !elsewhere(listing, feed, gone.transport, &gone.addr);
+    told.then_some(Input::Unlisted {
         transport: gone.transport,
         addr: gone.addr,
         source: feed.source(),
     })
+}
+
+/// Offer again the pair in `slot` of `feed`'s list at `now`: list it, and
+/// give a fresh `Candidate`, after the `Unlisted` that makes it fresh if the
+/// feed still listed it. Nothing is given while another feed of the same
+/// core source lists the pair.
+fn offer(listing: &mut PeerListing, feed: Feed, slot: usize, now: u64) -> Vec<Input> {
+    let known = &mut listing[feed.index()][slot];
+    let was = known.clone();
+    known.standing = Standing::Current;
+    known.offered = now;
+    let (transport, addr) = (was.transport, was.addr.clone());
+    let mut out: Vec<Input> = unlisted(listing, feed, was).into_iter().collect();
+    if !elsewhere(listing, feed, transport, &addr) {
+        out.push(Input::Candidate {
+            transport,
+            addr,
+            source: feed.source(),
+        });
+    }
+    out
+}
+
+/// Whether the listed address `listed` names the socket address `addr`. An
+/// IPv4 address is the same in its IPv4-mapped form, which is how a
+/// dual-stack transport lists it.
+fn names(listed: &TransportAddr, addr: SocketAddr) -> bool {
+    let plain = |a: SocketAddr| match a {
+        SocketAddr::V6(v6) => v6
+            .ip()
+            .to_ipv4_mapped()
+            .map_or(a, |v4| SocketAddr::new(v4.into(), v6.port())),
+        SocketAddr::V4(_) => a,
+    };
+    listed
+        .as_str()
+        .and_then(|text| text.parse().ok())
+        .is_some_and(|listed| plain(listed) == plain(addr))
+}
+
+/// What an mDNS event says of an address of a linked peer.
+#[derive(Debug)]
+pub(in crate::node) enum Advert {
+    /// It is advertised, and reached at this pair.
+    Found(TransportId, TransportAddr),
+    /// It is advertised no longer.
+    Gone(SocketAddr),
 }
 
 /// A UDP transport an mDNS advert may be attributed to.
@@ -347,10 +534,11 @@ pub(in crate::node) struct UdpLane {
 }
 
 /// The UDP transport an mDNS advert of `addr` that arrived on `interfaces`
-/// is a candidate on, and the address it reaches it at: among the `lanes`
-/// that can send to `addr`, one bound to one of those interfaces, or else
-/// the one a dial of the address takes. Either way a lane of `addr`'s own
-/// address family comes before a dual-stack one, and then the lowest id.
+/// is dialled from, and is a path candidate on for a linked peer, with the
+/// address it reaches it at: among the `lanes` that can send to `addr`, one
+/// bound to one of those interfaces, or else the one a configured address
+/// takes. Either way a lane of `addr`'s own address family comes before a
+/// dual-stack one, and then the lowest id.
 /// With two instances bound to two interfaces, the advert's own interface is
 /// the one its address is reachable on.
 pub(in crate::node) fn mdns_lane(
@@ -391,9 +579,8 @@ fn bound_index(handle: &TransportHandle) -> Option<u32> {
 }
 
 impl Node {
-    /// The UDP transports an mDNS advert may be attributed to: those a dial
-    /// of a LAN address may take, operational and not carrying a NAT
-    /// traversal, with their bound interfaces.
+    /// The UDP transports an mDNS advert may be attributed to: operational and
+    /// not carrying a NAT traversal, with their bound interfaces.
     pub(in crate::node) fn udp_lanes(&self) -> Vec<UdpLane> {
         self.transports
             .iter()
@@ -437,20 +624,37 @@ impl Node {
         }
     }
 
-    /// Unlist what the feeds have gone silent on and drop the listings of
-    /// peers no longer held, stepping each `Unlisted` into its peer's
-    /// machine. Runs on the discovery tick.
+    /// Take what an mDNS event says of an address of the linked peer `peer`.
+    pub(in crate::node) async fn intake_mdns(&mut self, peer: &NodeAddr, advert: Advert) {
+        match advert {
+            Advert::Found(transport, addr) => {
+                self.intake(peer, Feed::Mdns, transport, addr).await;
+            }
+            // With multipath disabled nothing is listed, so nothing is
+            // withdrawn.
+            Advert::Gone(addr) => {
+                for input in self.paths.listings.withdraw(peer, addr) {
+                    self.step_path(peer, input).await;
+                }
+            }
+        }
+    }
+
+    /// Unlist what the feeds have gone silent on, offer what was withdrawn
+    /// and came back once it may be, and drop the listings of peers no
+    /// longer held, stepping each input into its peer's machine. Runs on the
+    /// discovery tick.
     pub(in crate::node) async fn intake_expire(&mut self) {
         if !self.config().node.path.enabled {
             return;
         }
         let now = crate::time::mono_ms();
         let peers = &self.peers;
-        let gone = self
+        let inputs = self
             .paths
             .listings
             .expire(now, |peer| peers.contains_key(peer));
-        for (peer, input) in gone {
+        for (peer, input) in inputs {
             self.step_path(&peer, input).await;
         }
     }

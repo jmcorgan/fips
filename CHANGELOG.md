@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+#### Identity and config
+
+- Four more settings now run at a bound that other nodes depend on, with a
+  warning at start naming the key, the configured value and the value used.
+  `node.session.idle_timeout_secs` from 1 to 89 runs at 90: a shorter one
+  discarded a session the other end still used, whose traffic was then lost
+  until it rekeyed. `0` still turns the discard off.
+  `node.lookup.recent_expiry_secs` below 10 runs at 10: a shorter one
+  dropped lookup answers that came back slowly.
+  `node.lookup.forward_min_interval_secs` above 2 runs at 2: a longer one
+  refused other nodes' lookup retries. A value below 2 is kept, with a
+  warning. The `mtu` of any transport below 256 runs at 256: with a smaller
+  one, links might not form, or form and carry no traffic. The defaults are
+  not affected.
+
 #### Control tools
 
 - On a host with no `fips` group, only the daemon's own user and root can
@@ -36,6 +51,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+#### Identity and config
+
+- A key file that cannot be written in full, on a full disk for example, no
+  longer stops later starts or destroys an existing key. Before, the first
+  start of a node with `node.identity.persistent: true` could leave an empty
+  or partial `fips.key`, and every later start was refused until it was
+  deleted; `fipsctl keygen --force` could lose the old key the same way. The
+  key is now written to `fips.key.tmp` beside it and renamed into place, so
+  a failed write leaves the old key, or no key file, and the next start
+  saves one. `keygen --force` therefore needs write permission on the
+  directory. On Windows, saving a key now refuses a symlink at the key path,
+  as it already did elsewhere.
+
 #### Multipath
 
 - A backup path over TCP, Tor or Nym is opened again after its connection
@@ -54,6 +82,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   path whose connection was gone, and `why=Connect` now also covers a
   Suspect path whose new connections failed.
 
+- A peer that comes back to an address it had left gets a path there again.
+  In three cases the node took the return for a repeat and tried nothing.
+  When a peer moved to another address and back within two minutes, the node
+  went on sending to the address it had left, until the link timed out after
+  30 s and was dialed again. When a peer found by mDNS was away for more
+  than ten minutes and returned at the same address, or an Ethernet cable
+  was out that long and the link had one path left, traffic stayed on the
+  other path. An address the peer is heard from is now tried again at most
+  once every five seconds, and one from mDNS at most once a minute. Nothing
+  changes on the wire, and a peer without multipath is sent nothing new.
+
 #### Peer and link state
 
 - A peer's dial that is waiting when the link-dead timeout removes its old
@@ -66,6 +105,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in two cases: where the node had already answered it as a rekey of the old
   link, and where both of the peer's addresses were on the old link. Nothing
   on the wire changes.
+
+- A late or replayed copy of a peer's first handshake message no longer
+  costs the peer its reconnect. A node that has answered a peer that
+  restarted, or dialed again, holds that handshake for up to 30 s until the
+  peer's first frame. Before, a copy of a restarted peer's message from
+  another address was answered again after 15 s, which dropped the waiting
+  handshake; and once the old link was gone, any copy was answered, and set
+  the peer up at the copy's address. The node now drops such copies for as
+  long as the handshake is held. A resend from the peer's own address is
+  still answered.
 
 #### Sessions and rekey
 
@@ -83,6 +132,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or more behind the newest one. Keys are replaced long before that many
   frames are sent, so nothing reached this in ordinary use.
 
+- A node with `node.rate_limit.handshake_timeout_secs` below 30 no longer
+  stops answering messages under a session's previous keys too soon after a
+  rekey the peer started. It did so after 21 s at a timeout of 10, and a
+  peer at the default could then switch to the new keys without having heard
+  the node use them. It now answers for at least 41 s, whatever the timeout.
+
+- With `node.rate_limit.handshake_max_resends` at 0, a session whose opening
+  handshake loses its last message is repaired after about 30 s. Before,
+  everything the node sent on it was lost for as long as it kept sending: no
+  rekey started, and the node with the smaller address refused its peer's
+  new session setups.
+
 #### Transports
 
 - A UDP transport bound to `[::]`, as OpenWrt ships it, now dials a peer
@@ -94,10 +155,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`net.ipv6.bindv6only=1` on Linux), bind an instance to an IPv4 address
   instead. A node that also has a UDP instance on an IPv4 address keeps
   dialing IPv4 peers from that one, unless the peer's address names the
-  `[::]` instance as `udp/<instance>`. With multipath on, an IPv4 mDNS
-  advert from a peer already linked can now add a path on a `[::]` instance
-  bound to the interface it arrived on; before, it was offered only to an
-  instance on an IPv4 address.
+  `[::]` instance as `udp/<instance>`, or the peer's mDNS advert arrived on
+  an interface that only the `[::]` instance is bound to. With multipath on,
+  such an advert from a peer already linked now adds a path on that
+  instance; before, it was offered only to an instance on an IPv4 address.
 
 - An Ethernet transport whose interface goes away while the daemon is
   binding it now waits for the interface and binds when it returns. Before,
@@ -116,6 +177,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Bluetooth transport no longer stops accepting inbound links after one
   failed accept, which lasted until the next restart. It logs the failure
   and accepts again.
+
+- Two nodes that dial each other over Bluetooth at the same time now settle
+  on one connection whatever their `transports.ble.connect_timeout_ms`. That
+  setting also decided which connections counted as crossed, so two nodes
+  with different values could each close the one the other kept. The window
+  is now 10 s on every node, as it was at the default.
+
+- With several Bluetooth adapters, the one named in a peer's address
+  (`hci1/AA:BB:CC:DD:EE:FF`) is now the one the peer is dialed from. Before,
+  the node used any of its Bluetooth instances, and on Linux the kernel then
+  picked the adapter. A node with one instance still uses it whatever
+  adapter the address names. With several, an address that names an adapter
+  none of them runs on, or one that failed to start, is no longer dialed.
+  The address may also be written in either letter case: one in lower case
+  missed the port number the peer advertised.
+
+- A Bluetooth port number (PSM) outside `0x0080` to `0x00FF` that a peer
+  advertises is now ignored, and the configured `transports.ble.psm` is
+  dialed instead. Before, the node dialed whatever number it was given.
+
+- A node with `transports.ble.accept_connections: false` no longer
+  advertises over Bluetooth. Nothing listened there, so every neighbor that
+  saw the advertisement dialed, was refused and tried again.
+
+- A Bluetooth connection on which the peer takes fewer than 256 bytes at a
+  time is now closed before anything is sent on it, since such a link cannot
+  carry the messages the mesh relies on. A peer on v0.6.0 or earlier whose
+  `transports.ble.mtu` is set below 256 no longer links; the default is not
+  affected.
+
+- An Ethernet transport on an interface whose MTU is above 65535, such as
+  Linux loopback at 65536, now uses 65535 as the interface MTU. Before, the
+  value wrapped, to 0 for loopback, and the transport refused every frame it
+  was given to send.
+
+- An Ethernet interface whose MTU is below 259 is now refused, with a log
+  line naming the MTU it needs. Before, the transport came up, but links
+  over it might not form, or form and carry no traffic. Raise the
+  interface's MTU, and restart the daemon if it was too small when the
+  daemon started.
+
+- An inbound TCP or Tor connection now stays open for at least 64 s of
+  silence. With `node.rate_limit.handshake_max_resends` below its default of
+  5 it could be closed sooner, at 33 s with 0, while the peer still used it.
 
 - On Linux, the Ethernet transport's reads of an interface's MAC address and
   MTU no longer have the kernel write through a shared reference, which is
@@ -141,7 +246,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the filter it returns is still the latest sent, is accepted after the same
   wait. A filter replaced 99 s ago or longer is no longer compared.
   `node.bloom.child_echo_threshold` keeps its default of 0.8; a node that
-  set it to 1.0 to avoid these refusals can remove the setting.
+  set it to 1.0 to avoid these refusals can remove the setting. A value
+  below 0.8, at which the check refused honest filters by chance, now runs
+  at 0.8, with a warning at start.
 
 - A Nostr relay that ends one of the node's subscriptions with a CLOSED
   message no longer goes unheard until the daemon restarts. The node logs a
@@ -151,6 +258,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `advert_relays` or `dm_relays`. A relay that refuses a subscription with
   only a NOTICE is still not noticed.
 
+- A peer known only by its Nostr advert keeps its address while the node's
+  relays are down. When the node cannot reach a peer it fetches the advert
+  again, and it took an empty result as proof that the advert was gone, even
+  when no relay had answered. It now drops the advert it holds only when at
+  least one relay has finished its answer and none has the advert.
+
+- When the node fetches an unreachable peer's Nostr advert again, an
+  unusable event no longer hides an older one that is valid and newer than
+  the advert the node holds. Before, the node kept dialing the old address.
+
+- Two Nostr adverts the node publishes within one second no longer carry the
+  same `created_at`. A relay could keep the older of the two, and peers then
+  missed a new address until the next refresh, 30 minutes later by default.
+  Each advert is now dated at least a second after the last, and at most
+  five seconds ahead of the clock.
+
+- On a node with one UDP instance per interface
+  (`transports.udp.<name>.interface`), a new peer found by mDNS is now
+  dialed from the instance bound to the interface its advert arrived on.
+  Before, it could be dialed from an instance on another interface, and was
+  then not reached unless it dialed first.
+
+- LAN discovery skips an mDNS advert that names a protocol version other
+  than 1, and reads the advert's key names in any letter case. Every release
+  so far advertises version 1 with lowercase names.
+
+#### Native datagram API
+
+- An open native API flow no longer goes silent after one datagram that
+  cannot be written to its program. A datagram too long for the flow's
+  socket, possible with a low `node.native_api.pending_per_flow` and a
+  transport with a jumbo MTU, is dropped by itself and the flow goes on. On
+  any other write error the flow ends, and its port and its place under
+  `node.native_api.max_flows` are free again. Before, the program received
+  nothing more, with no error, and the flow held both until the program
+  closed it. A flow whose program has shut down only its reading side now
+  ends at the next datagram for it.
+
+- On Linux, closing a native API flow with a received datagram still unread
+  no longer loses what the program had just sent on it. In the other
+  direction, a program whose daemon goes away now receives the datagrams
+  already delivered before `recv` returns `EPIPE`; rebuild a program that
+  links the Rust client to get that part. macOS and FreeBSD are unchanged.
+
 #### Control tools
 
 - `fipsctl` no longer panics when the program reading its output closes the
@@ -159,6 +310,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earned. Before, it exited 101, which failed a script that sets `pipefail`
   after correct output, and `keygen` could report failure after writing its
   keys.
+
+- `fipsctl show transports` and `fipstop` show an MTU of 1497, not 1499, for
+  an Ethernet transport whose interface has not appeared yet.
 
 #### Logging
 
@@ -229,6 +383,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer says that maintenance releases open no UDP socket per peer. This
   one does, so the guide's descriptor count per peer applies to it.
 
+- The native API documents, the client's `recv` documentation and the echo
+  example no longer size a receive buffer at `max_payload()`. That is what
+  this node may send; a peer with a larger limit can send a longer datagram,
+  which such a buffer cuts short with no error. If your program does this,
+  read into 65535 bytes instead.
+
+- The wire format, mesh operation and MTU documents no longer overstate what
+  a lookup gives. A verified answer shows that the target signed its
+  coordinates, not that it holds that place in the tree. The path MTU in it
+  is measured from the target back to the requester, and is a first estimate
+  for the other direction. `min_mtu` in a lookup request is sent as 0 and
+  ignored.
+
 ### Security
 
 #### IPv6 adapter
@@ -242,6 +409,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packet it quotes went from this node to the error's sender, as is a packet
   cut off before it shows whether it is an error. Errors for LAN clients
   behind `fips-gateway` still arrive. Nothing on the wire changes.
+
+#### Sessions and rekey
+
+- A flood of session setups that are never completed no longer stops a node
+  from opening sessions of its own. Such setups may hold at most half of the
+  session table. Once they did, the node also refused its own new sessions,
+  for an IPv6 packet or native API datagram to a new destination or for
+  `fipsctl probe`, although the table had room. Its own sessions are now
+  refused only when the table is full, at `node.limits.max_sessions`. A
+  refused probe now reports `session not admitted (table full)`, and the
+  session counter `half_open_full` counts only setups received from other
+  nodes.
 
 #### Routing and discovery
 

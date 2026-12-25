@@ -2696,6 +2696,7 @@ fn the_machine_params_copy_each_value_from_its_own_config_key() {
     assert!(!Params::from(&config).share_local_candidates);
 }
 
+mod absent_advert;
 mod clock_skew;
 mod fixtures;
 mod inbox_read;

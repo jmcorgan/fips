@@ -19,7 +19,9 @@ source file's private items.
   interface is unregistered, and -1 after, even once the interface returns
   with the same index. A fifth deletes the interface under a bound socket and
   then puts another in its place: reading the MAC address or the MTU reports
-  the interface absent both times.
+  the interface absent both times. A sixth sets the interface's MTU to 200:
+  the start fails naming the least MTU, and a transport whose interface comes
+  back at 200 stays unbound until the MTU is raised to 1500.
 - `detach.rs` tests `../mod.rs` as module `detach_tests`: a beacon buffered
   before the interface detaches is dropped with the binding, not left for
   the next discovery tick to drain. It needs no root and runs in the normal
@@ -57,6 +59,11 @@ source file's private items.
   `group_drops`, and a send to a group destination is refused; the same
   frames from a unicast source are buffered or delivered. It is the only
   unprivileged test of the receive path, and runs in the normal test run.
+- `mtu.rs` tests `../mod.rs` as module `mtu_tests`: the MTU of a binding is
+  the interface MTU less 3 or a smaller configured one; an interface MTU of
+  259 is the least accepted, and the refusal of a smaller one names the
+  interface, its MTU and 259; a transport that has never bound reports 1497.
+  It needs no socket.
 - `io_macos.rs` tests `../io_macos.rs` as module `ioctl_tests`: each BPF
   ioctl request number it checks equals the `<sys/ioccom.h>` encoding of its
   `<net/bpf.h>` definition. The checks are `const` assertions, evaluated when

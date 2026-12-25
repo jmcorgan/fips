@@ -17,7 +17,9 @@
 //! that are not our adverts, or are oversized, costs no signature check, and
 //! a forged advert is never decoded. Every refusal is a silent discard, so
 //! the order is not visible to a peer. The author test and the choice among
-//! several adverts stay with each path, which take them in different orders.
+//! several adverts are the two fetches', which keep the newest by the peer
+//! that passes [`check`]: the choice comes last, so an event the checks
+//! refuse cannot hide an older one that passes.
 //!
 //! Also here: the bounds a node's own advert is cut to before it is
 //! published ([`clamp_own`]), and the advert lifetime arithmetic.

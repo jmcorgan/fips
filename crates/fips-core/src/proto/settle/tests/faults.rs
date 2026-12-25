@@ -987,6 +987,39 @@ pub const ROWS: &[Row] = &[
             "a_restart_held_as_a_leg_stamps_the_dampener_at_its_first_frame_not_at_its_msg1",
         )],
     ),
+    // No joint test, scripted start or sweep reds `CandidateCopyAnswered`:
+    // the joint world copies a msg1 only by duplicating or replaying it from
+    // the address it was first sent from, and no such copy reaches the check
+    // with the gates letting it through.
+    (
+        Fault::CandidateCopyAnswered,
+        &[
+            (
+                TABLE,
+                "a_copy_of_a_held_restarts_msg1_from_another_address_is_refused_for_as_long_as_the_restart_is_held",
+            ),
+            (
+                TABLE,
+                "a_copy_of_a_held_redials_msg1_from_another_address_is_refused_after_the_held_peer_is_lost",
+            ),
+            (
+                TABLE,
+                "a_copy_of_a_held_restarts_msg1_from_another_address_is_refused_after_the_held_peer_is_lost",
+            ),
+            (
+                TABLE,
+                "a_copy_of_a_held_restarts_msg1_is_refused_as_a_redial_of_the_peering_that_replaced_the_lost_one",
+            ),
+            (
+                TABLE,
+                "a_copy_of_a_held_restarts_msg1_does_not_replace_the_unheard_peering_that_replaced_the_lost_one",
+            ),
+            (
+                TABLE,
+                "a_copy_of_a_held_restarts_msg1_refused_as_a_replacement_of_a_heard_peering_does_not_stamp_the_dampener",
+            ),
+        ],
+    ),
     (
         Fault::RedialNeverExpires,
         &[(TABLE, "a_pending_redials_leg_is_reaped_at_its_deadline")],

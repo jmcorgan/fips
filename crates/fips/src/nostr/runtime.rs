@@ -356,8 +356,9 @@ impl NostrRendezvous {
     /// Stale-advert re-check (B6). Called by lifecycle on the
     /// streak-threshold transition. Actively re-queries the peer's
     /// Kind 37195 advert from `advert_relays`; evicts the cache entry
-    /// if absent, refreshes if newer than the cached `created_at`,
-    /// otherwise leaves the cache untouched.
+    /// if a relay finished its answer and none holds it, refreshes if
+    /// newer than the cached `created_at`, otherwise, as when no relay
+    /// answers, leaves the cache untouched.
     pub async fn refetch_advert_for_stale_check(&self, peer_npub: &str) -> NostrRefetchOutcome {
         // The caller passes the configured text; the cache and the failure
         // state are keyed by the canonical npub.

@@ -146,7 +146,7 @@ identity. The configurable `app` value populates a separate
 `protocol` tag, which scopes adverts within a relay set without
 splitting them across multiple `d`-tag streams. The event is signed
 with the node's FIPS identity key; there is no separate Nostr key. A
-NIP-40 `expiration` tag is set to now + `advert_ttl_secs`, and a
+NIP-40 `expiration` tag is set to `created_at` + `advert_ttl_secs`, and a
 `version` tag carries the protocol version. The advert content is a
 JSON document shaped as `OverlayAdvert` (see
 [../reference/nostr-events.md](../reference/nostr-events.md) for the
@@ -155,6 +155,8 @@ schema).
 Publication happens on startup, again whenever the set of advertised
 endpoints changes (for example, when a Tor onion hostname first
 becomes available), and on a refresh timer every `advert_refresh_secs`.
+Each advert is given a later `created_at` than the last one, so relays
+keep the newer one even when two are published within a second.
 The node sends no NIP-09 deletion for its advert: one it stops
 publishing stays on relays until its NIP-40 expiration, unless a newer
 advert replaces it first (see
@@ -210,14 +212,17 @@ grammar, which refuses numeric spellings of IPv4 addresses such as
 
 Results are kept in an in-memory cache keyed by author npub. Cache
 entries carry the advert's expiration time, and a periodic prune drops
-expired entries. When the cache holds `advert_cache_max_entries` valid
-adverts, an advert from a new author that is neither a configured peer
-nor linked to this node is refused until an entry expires; adverts
-already cached are not evicted for it. Configured and linked authors are
-always cached, taking the slot of the unprotected entry cached most
-recently. A parallel long-lived subscription on the advert relays
-populates the cache passively, so open-discovery candidates do not
-require per-dial fetches. Each open-discovery sweep considers the
+expired entries. When a peer cannot be reached, the node fetches its
+advert again: a newer one replaces the cached one, and the entry is
+dropped when at least one relay finishes its answer and none holds the
+advert. If no relay answers, the entry stays. When the cache holds
+`advert_cache_max_entries` valid adverts, an advert from a new author
+that is neither a configured peer nor linked to this node is refused
+until an entry expires; adverts already cached are not evicted for it.
+Configured and linked authors are always cached, taking the slot of the
+unprotected entry cached most recently. A parallel long-lived subscription on
+the advert relays populates the cache passively, so open-discovery candidates
+do not require per-dial fetches. Each open-discovery sweep considers the
 configured authors not yet linked and a fresh random draw of up to 64
 other cached authors that are neither linked nor already queued.
 
@@ -536,7 +541,7 @@ LAN discovery adds two capabilities, both confined to the local link:
   first.
 
 The mDNS service type is `_fips._udp.local.`
-(`crates/fips/src/mdns/mod.rs:45`). Per RFC 6763 the `_udp` label denotes
+(`crates/fips/src/mdns/mod.rs:49`). Per RFC 6763 the `_udp` label denotes
 the IP transport used for the advert, not the FIPS upper protocol —
 both UDP and TCP FIPS endpoints announce under the same service type
 because the link-layer handshake travels over UDP either way. (In
@@ -593,17 +598,23 @@ The runtime does two things concurrently:
    `crates/fips/src/mdns/mod.rs`).
 2. **Browser.** A background pump receives `ServiceResolved` events for
    the same service type. For each resolved advert it extracts the
-   `npub` and `scope` TXT values, drops adverts that echo the node's own
-   npub, drops cross-scope adverts (see scope filtering), drops records
-   without an `npub`, and surfaces one `LanDiscoveredPeer` per routable
+   `npub`, `scope` and `v` TXT values, drops records without an `npub`,
+   drops records whose `v` is present and is not `1`, drops adverts that
+   echo the node's own npub, drops cross-scope adverts (see scope
+   filtering), and surfaces one `LanDiscoveredPeer` per routable
    interface address (`check_advert` and the event pump in
    `LanRendezvous::launch`, `crates/fips/src/mdns/mod.rs`). IPv6
    unicast link-local addresses without an interface scope id are
    skipped, since they cannot be dialed unambiguously
-   (`socket_addr_from_scoped_ip`).
+   (`socket_addr_from_scoped_ip`). The browser remembers what each
+   service gave (`crates/fips/src/mdns/given.rs`), up to 256 services and
+   16 addresses each, so when a service goes, or resolves again without an
+   address, it tells the node of each address no service still gives for
+   that npub (`LanChange::Gone`).
 
 The TXT record carries three keys (the `TXT_KEY_*` constants in
-`crates/fips/src/mdns/mod.rs`):
+`crates/fips/src/mdns/mod.rs`). The browser matches their names without
+regard to ASCII case, and takes a record without `v` as version 1:
 
 | TXT key | Contents |
 | --- | --- |
@@ -615,10 +626,15 @@ Once per node tick, the node drains browser events and acts on them in
 `poll_lan_rendezvous()` (in `crates/fips/src/node/lifecycle/mod.rs`, called
 from the node's tick in `crates/fips/src/node/dataplane/rx_loop.rs`). For
 each discovered peer it finds a UDP transport whose socket can send to the
-peer address (one of the address's own family, or else, for an IPv4 address, a
-dual-stack `[::]` one), parses the `npub` into a `PeerIdentity`, skips peers
-it is already connected to or currently connecting to, and otherwise initiates
-a connection.
+peer address, preferring one bound (`udp.interface`) to the interface the
+advert arrived on, then one of the address's own family over a dual-stack
+`[::]` one, then the lowest `TransportId` (`mdns_lane` in
+`crates/fips/src/node/handlers/path_intake.rs`). It parses the `npub` into a
+`PeerIdentity`, skips peers it is already connected to or currently connecting
+to, and otherwise initiates a connection. For a peer it is linked to, with
+multipath on, the address is a path candidate, and one the browser says is
+gone stops being one, so that it is tried afresh when the peer returns (see
+[Liveness](fips-multi-path-switchover.md#liveness)).
 
 ### Handshake: Noise IK
 

@@ -197,18 +197,30 @@ impl Node {
     /// The address `text` on `transport` as `peer`'s link holds it: the
     /// address of a path held there that displays as `text`, so a pin
     /// takes an address as `path_show` prints it, whatever its bytes; else
-    /// `text` itself, for a path not held yet.
+    /// `text` itself, for a path not held yet. A BLE address is taken in
+    /// either letter case and under any adapter name, since `transport`
+    /// already says which radio it is on.
     fn held_addr(&self, peer: &NodeAddr, transport: TransportId, text: &str) -> TransportAddr {
-        self.peers[peer]
-            .bundle()
-            .and_then(|b| {
-                b.paths()
-                    .paths()
-                    .iter()
-                    .find(|p| p.transport_id() == transport && p.addr().to_string() == text)
-                    .map(|p| p.addr().clone())
-            })
-            .unwrap_or_else(|| TransportAddr::from_string(text))
+        let held = self.peers[peer].bundle().and_then(|b| {
+            b.paths()
+                .paths()
+                .iter()
+                .find(|p| p.transport_id() == transport && p.addr().to_string() == text)
+                .map(|p| p.addr().clone())
+        });
+        if let Some(held) = held {
+            return held;
+        }
+        #[cfg(ble_available)]
+        if let Some(adapter) = self
+            .transports
+            .get(&transport)
+            .and_then(|t| t.ble_adapter())
+            && let Ok(addr) = crate::transport::ble::addr::BleAddr::parse(text)
+        {
+            return addr.on(adapter).to_transport_addr();
+        }
+        TransportAddr::from_string(text)
     }
 
     /// The pin on the link to `peer` as a reply shows it, read now.

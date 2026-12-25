@@ -11,8 +11,8 @@ The daemon side of the same protocol is the parent directory
 (`../protocol.rs` for the commands, `../fdpass.rs` for the descriptor
 hand-off). This client reuses two of the parent's files directly: the
 blocking `fdpass::recv` to read a reply with its descriptor, and the
-flow socket helpers in `seqpacket` (`peer_gone_as_epipe`,
-`bytes_queued`). The example programs
+flow socket helpers in `seqpacket` (`recv_queued`, `peer_gone_as_epipe`,
+`peer_hung_up`, `bytes_queued`). The example programs
 `crates/fips/examples/native-echo.rs` and `crates/fips/examples/native-surface.rs` are built on
 this module, and `testing/native-api/` runs them against a live daemon.
 

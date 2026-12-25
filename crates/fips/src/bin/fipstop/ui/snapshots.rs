@@ -1704,7 +1704,7 @@ fn the_optional_marker_survives_an_80_column_terminal() {
             "transport_id": 2,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1499,
+            "mtu": 1497,
             "name": "mesh0",
             "interface": {
                 "name": "fips-mesh0",
@@ -1750,7 +1750,7 @@ fn an_absent_optional_interface_warns() {
             "transport_id": 2,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1499,
+            "mtu": 1497,
             "name": "mesh0",
             "interface": {
                 "name": "fips-mesh0",
@@ -1794,7 +1794,7 @@ fn an_absent_required_interface_errors() {
             "transport_id": 2,
             "type": "ethernet",
             "state": "up",
-            "mtu": 1499,
+            "mtu": 1497,
             "name": "wan",
             "interface": {
                 "name": "eth0",
@@ -1999,7 +1999,7 @@ fn the_state_column_is_right_aligned() {
                 "local_addr": "0.0.0.0:2121", "stats": {}
             },
             {
-                "transport_id": 2, "type": "ethernet", "state": "up", "mtu": 1499,
+                "transport_id": 2, "type": "ethernet", "state": "up", "mtu": 1497,
                 "name": "mesh0",
                 "interface": {
                     "name": "fips-mesh0", "presence": "absent", "carrier": false,

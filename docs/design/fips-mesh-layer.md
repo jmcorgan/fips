@@ -140,8 +140,10 @@ peering as a restart; the restart dampener is stamped then, never when the
 msg1 is answered, so a replay, which no frame follows, neither tears the
 peering down nor delays a genuine restart. The leg is reaped unheard after
 the handshake timeout. A copy of its msg1 draws only the stored msg2 at
-the leg's own address, and the ephemerals of recent restart legs are
-remembered, so a replayed restart msg1 from elsewhere draws no msg2 at all.
+the leg's own address; from elsewhere it draws nothing for as long as the
+leg is held, also after the peering is lost or replaced. The ephemerals of
+recent restart legs are remembered too, so a replayed restart msg1 whose leg
+another has displaced draws no msg2 either.
 
 A restart can also be revealed by the msg2 of this node's own link rekey:
 the restarted peer answers the rekey msg1 as a msg1 from a node it does

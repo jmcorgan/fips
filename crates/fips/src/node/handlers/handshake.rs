@@ -933,8 +933,7 @@ impl Node {
                     source,
                     ..
                 } => {
-                    let replacing = source == Some(Source::Replacement);
-                    self.refuse_restart(&peer_node_addr, &packet, &seen, replacing, refusal);
+                    self.refuse_restart(&peer_node_addr, &packet, &seen, source, refusal);
                     return;
                 }
                 Output::Reject { why: denial, .. } => {
@@ -1162,17 +1161,18 @@ impl Node {
             .record_reject(RejectReason::Handshake(HandshakeReject::Barred));
     }
 
-    /// Refuse `packet`'s msg1, a restart of the held `peer` or, when
-    /// `replacing`, a same-epoch replacement, which the restart gates
-    /// refused for `refusal`. Silent drop: the stored msg2 is bound to the
-    /// original msg1's ephemeral, and answering an address the sender chose
-    /// is free amplification.
+    /// Refuse `packet`'s msg1, which the core took as `source` and the
+    /// restart gates refused for `refusal`: a restart of the held `peer`, a
+    /// same-epoch replacement, or, from a peer not held, a copy of the msg1
+    /// of a redial or restart still pending. Silent drop: the stored msg2 is
+    /// bound to the original msg1's ephemeral, and answering an address the
+    /// sender chose is free amplification.
     fn refuse_restart(
         &mut self,
         peer: &NodeAddr,
         packet: &ReceivedPacket,
         seen: &Msg1Seen,
-        replacing: bool,
+        source: Option<Source>,
         refusal: Refusal,
     ) {
         if let Refusal::Replayed | Refusal::ReplayFull = refusal {
@@ -1195,14 +1195,21 @@ impl Node {
             Refusal::Heard => "heard-within-interval",
             Refusal::Unheard => "unheard-peering-young",
             Refusal::Silent => "silent-backoff",
-            // A restart held as a leg whose ephemeral armed a recent leg,
-            // or one of more such legs than the memory holds.
+            // A msg1 whose ephemeral armed a leg recently or armed the one
+            // still pending, or a restart past the legs the memory holds.
             Refusal::Redialed => "remembered-ephemeral",
             Refusal::Dampened | Refusal::Replayed | Refusal::ReplayFull => "dampened",
             // A bar is refused before this, by its own line.
             Refusal::Looped(_) | Refusal::Barred => "barred",
         };
-        if replacing {
+        if source == Some(Source::NotHeld) {
+            debug!(
+                peer = %self.peer_display_name(peer),
+                remote_addr = %packet.remote_addr,
+                reason,
+                "Msg1 from a peer not held is a copy of its pending redial's or restart's, dropping"
+            );
+        } else if source == Some(Source::Replacement) {
             if self.shown(peer, HsLine::Replace) {
                 debug!(
                     peer = %self.peer_display_name(peer),

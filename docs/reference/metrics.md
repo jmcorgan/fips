@@ -299,7 +299,7 @@ error texts that go with them, are in
 | `drop_listener_not_reading` | Arrivals that could not be written to a listener's client because it is not reading | A listener client not reading its descriptor |
 | `drop_listener_gone` | Arrivals lost because the listener's client closed between the arrival being queued and written | Listener clients exiting |
 | `drop_oversize` | Outbound datagrams larger than the node's limit or the session's path MTU, dropped without telling the client | A client sending above `max_payload()` or a narrower path |
-| `drop_not_admitted` | Outbound datagrams to a new destination whose session was refused, dropped. `session.table_full` and `session.half_open_full` say which limit refused it | The session table at its limits |
+| `drop_not_admitted` | Outbound datagrams to a new destination whose session was refused, dropped. `session.table_full` counts the same refusals | The session table at `node.limits.max_sessions` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -332,7 +332,7 @@ Reconnection and Rekey.
 <!-- markdownlint-disable MD013 -->
 | Counter | Counts | A sustained rate means |
 | ------- | ------ | ---------------------- |
-| `bad_state` | Handshake messages refused for any cause without a counter of its own: an `accept_connections: false` transport refusing a new peer, the peer ACL, a header that does not parse, a Noise step that fails, no free index, a send that fails, a msg1 refused inside a held peer's restart or replacement interval, and other refusals before any cryptography | On a node with `accept_connections: false` or a deny list, strangers dialling it. Otherwise a peer retrying a handshake this node cannot complete; DEBUG lines name the cause |
+| `bad_state` | Handshake messages refused for any cause without a counter of its own: an `accept_connections: false` transport refusing a new peer, the peer ACL, a header that does not parse, a Noise step that fails, no free index, a send that fails, a msg1 refused inside a held peer's restart or replacement interval, a copy of the msg1 of a restart still pending, or of a redial still pending whose peer has since been lost, and other refusals before any cryptography | On a node with `accept_connections: false` or a deny list, strangers dialling it. Otherwise a peer retrying a handshake this node cannot complete; DEBUG lines name the cause |
 | `unknown_connection` | Handshake messages that match nothing in progress: a msg2 for an index with no pending dial, a rekey msg2 with no rekey in flight, or a repeated msg1 with no stored answer to resend | Late resends of handshakes that already ended, or probing |
 | `silent_backoff` | Msg1s refused unanswered because the identity's last three or more link sessions at that startup epoch ended without one authenticated frame, and its back-off is running. A session replaced by another msg1 of its own dial is not counted | A peer whose handshakes complete but whose frames never arrive |
 | `max_peers` | Msg1s from a new identity refused at `node.limits.max_peers`, before any answer | The node full, or many new nodes dialling it |
@@ -341,7 +341,7 @@ Reconnection and Rekey.
 | `answered_before` | Msg1s refused as a copy of one this node answered or refused before, in a rekey cycle that has ended or on a link or session too young to rekey | Replayed msg1s, since a genuine peer does not resend one once answered. A few at link setup are normal where a peer dials several addresses at once: the resends of every msg1 but the one that set the link up |
 | `off_link` | Same-epoch msg1s refused because they arrived away from the peer's working link, and rekey msg2s dropped unread from away from the link once the rekey had refused its quota of them | Something dialling as the peer from another address while the link works, such as replayed msg1s |
 | `redial_held` | Redials refused because another redial or restart of the same peer is pending and young: under 1 s old, or under 2.5 s old when the msg1 first arrived and 2.5 s not yet passed since it was first refused | A peer dialling several addresses at once while this node still holds it, or dialling again in quick succession; a resend about three seconds later is answered |
-| `redial_seen` | Redials refused because their msg1 already started a redial of the peer in the last 15 s, or because the record of such msg1s is full | Replayed msg1s |
+| `redial_seen` | Redials refused because their msg1 already started a redial of the peer in the last 15 s, or set up a redial or restart of it still pending, or because the record of such msg1s is full | Replayed msg1s |
 | `redial_dampened` | Redials refused because the peer's peering was replaced within the last 15 s | A peer whose link keeps being replaced |
 | `redials` | Msg1s from a held peer, away from its working link, answered as a pending redial | The peer dialling from a new address, as after a network change |
 | `redials_proven` | Pending redials that a frame from the peer proved, replacing the peering | Completed redials |
@@ -382,7 +382,7 @@ SessionSetup that names an established peer is a rekey. See
 | `ack_handshake_failed` | SessionAcks that failed the handshake read for a session setup or rekey this node started; the attempt is kept and rolled back | A broken path to the responder, or forged acks holding a setup or rekey down |
 | `setup_rate_limited` | SessionSetups refused by the per-link-peer setup limit, before any state is created | A neighbour relaying setups faster than the limit allows |
 | `table_full` | Sessions not created because the table is at `node.limits.max_sessions` | The limit set below what this node carries, or something holding the table full |
-| `half_open_full` | Sessions not created because unauthenticated half-open sessions already hold their share of the table | A setup flood |
+| `half_open_full` | Received SessionSetups refused because unauthenticated half-open setups already hold their share of the table, half of `node.limits.max_sessions`. Sessions this node opens itself are not held to the share | A setup flood |
 | `pending_destinations_full` | Packets from the IPv6 adapter to a new destination dropped because `node.session.pending_max_destinations` destinations already have packets held | First packets to new destinations being lost |
 
 <!-- markdownlint-enable MD013 -->

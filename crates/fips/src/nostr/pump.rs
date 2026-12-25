@@ -40,7 +40,7 @@ use super::machine::rendezvous::{
     Action, ConnectId, Input, Interfaces, Now, Outcome, PeerKey, Read, Rendezvous, Reply, ReplyId,
     SubId,
 };
-use super::relay::{Notifications, RelayClient};
+use super::relay::{Notifications, RelayClient, subscription_id};
 use super::runtime::{Feed, received};
 use super::sockets::{DATAGRAM_BACKLOG, Datagram, Sockets};
 use super::traversal::now_ms;
@@ -474,16 +474,11 @@ impl Pump {
     }
 
     /// The relay subscription id for the machine's `sub`: drawn the first
-    /// time, as 16 random bytes in 32 hex characters (the shape the client's
-    /// own ids have), and the same on every retry.
+    /// time, and the same on every retry.
     fn subscription_id(&mut self, sub: SubId) -> SubscriptionId {
         self.subscriptions
             .entry(sub)
-            .or_insert_with(|| {
-                let mut bytes = [0u8; 16];
-                <OsEntropy as fips_core::entropy::EntropySource>::fill(&mut bytes);
-                SubscriptionId::new(hex::encode(bytes))
-            })
+            .or_insert_with(subscription_id)
             .clone()
     }
 

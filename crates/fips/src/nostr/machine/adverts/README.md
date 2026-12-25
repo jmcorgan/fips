@@ -75,10 +75,12 @@ publish.
   flood of events that are not our adverts costs no signature check, and a
   forged advert is never decoded. All three ingest paths call it: the
   subscription's stream, the targeted fetch on a dial, and the
-  stale-advert refetch, which calls it only after comparing `created_at`
-  with the cached entry's, and which drops events that are not `authentic`
-  before that comparison. The author test (`newest_by_author`, which reads
-  the `pubkey` field only, and the fetch's own test) stays with each path.
+  stale-advert refetch. The two fetches choose the newest among the peer's
+  events that pass it, so one it refuses cannot hide an older one that
+  passes; the refetch first drops every event that is not `authentic`,
+  whoever it names, and compares the one chosen with the cached entry. The
+  author test is theirs. `newest_by_author`, which reads the `pubkey` field
+  only, chooses a peer's inbox relay list.
   `parse`, `screen` then `decode` with no signature check, is test-only.
   Also the lifetime arithmetic (`max_age_ms`: two advert lifetimes) and
   `clamp_own`, which cuts our own advert's lists to the bound peers accept
@@ -97,7 +99,10 @@ publish.
 - `publisher.rs`: `Publisher`, the advert this node wants to publish and
   whether it advertises at all, and `plan_publish`, which stamps our
   identifier and version, drops endpoints no peer could use, and applies the
-  `udp:nat` rule. `PublishSchedule`, when it is published: on request and
+  `udp:nat` rule. It also dates each advert after the last one signed
+  (`next_created`), at most 5 s ahead of the clock, since a relay that holds
+  two of one `created_at` may keep the older. The last time is not kept over
+  a restart. `PublishSchedule`, when it is published: on request and
   every refresh interval from start, one publish at a time, with requests
   made during one coalesced into one more after it. `LocalTransports`, the
   node's transports and the public addresses learned for them, observed one

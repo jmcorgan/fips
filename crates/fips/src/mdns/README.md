@@ -16,7 +16,7 @@ an advert whose label belongs to a known peer under another npub.
 
 ## Files
 
-- `mod.rs`: the whole module.
+- `mod.rs`: the module itself.
   - Constants: `SERVICE_TYPE` and the TXT keys `npub`, `scope` and `v`.
     The `v` value is kept equal to the Nostr rendezvous protocol version.
   - `LanRendezvousConfig`: `enabled` (default `false`; LAN discovery is
@@ -39,20 +39,37 @@ an advert whose label belongs to a known peer under another npub.
     otherwise.
   - `LanDiscoveredPeer` and `LanEvent`: one candidate address per
     resolved address record, with the interface indexes it arrived on.
+  - `LanChange`, which the node reads through `drain_changes`:
+    `Discovered`, as in `LanEvent`, or `Gone`, an address no longer
+    advertised (`LanGoneAddr`). An address still advertised is not
+    reported again until some record of its advert changes, so the node
+    learns only from `Gone` that a later `Discovered` is a return and not
+    a repeat. It is private to the crate, because a new variant of the
+    public `LanEvent` would stop programs that match it from compiling;
+    `drain_events` leaves `Gone` out.
+  - `Browser` and `pump`: `Browser::take` maps one `mdns-sd` event to its
+    `LanChange`s, and `pump` passes the daemon's events through it.
   - The advert checks (`check_advert`): an advert is skipped when it has
-    no npub, carries this node's own npub in any letter case, has a scope
-    other than ours when we set one, names a service host other than the
-    one a FIPS responder for that npub registers (`host_is_advertisers`),
-    or gives port 0. A scope-less IPv6 link-local address is skipped
-    because it cannot be dialed.
+    no npub, has a `v` other than `1` (one without `v` is taken), carries
+    this node's own npub in any letter case, has a scope other than ours
+    when we set one, names a service host other than the one a FIPS
+    responder for that npub registers (`host_is_advertisers`), or gives
+    port 0. TXT key names match in any letter case. A scope-less IPv6
+    link-local address is skipped because it cannot be dialed.
   - `advert_label_of`: the instance and host label, `fips-` followed by
     the npub's first 16 characters, shared with `../node/peering/lan.rs`.
+- `given.rs`: `Given`, what each service gave. `mdns-sd` reports a
+  service that goes by its name alone, and one address of several that
+  goes by resolving the service again without it; `Given` turns either
+  into the addresses gone. An address another remembered service gives
+  for the same npub is not gone.
 - `tests.rs`: unit tests of the address conversion, the advert checks,
-  the host-name match and the advert's address families, plus tests that
-  start real `mdns-sd` daemons under a random per-run service type so
-  concurrent test processes do not hear each other. The test where two
-  scoped peers find each other is `#[ignore]`d, because two mDNS daemons
-  in one process depend on the host's multicast loopback.
+  the host-name match, the advert's address families and what the browser
+  gives as gone, plus tests that start real `mdns-sd` daemons under a
+  random per-run service type so concurrent test processes do not hear
+  each other. The test where two scoped peers find each other is
+  `#[ignore]`d, because two mDNS daemons in one process depend on the
+  host's multicast loopback.
 
 The positive end-to-end path, one daemon hearing another's advert, is
 covered by `testing/mdns/test.sh`, which runs two daemons in separate
@@ -72,6 +89,9 @@ containers on one Docker bridge.
   addresses by host name on every interface and does not say which
   interface the SRV record arrived on; without the check a sender on one
   link could aim this node's dials at a machine on another of its links.
+- **`Given` remembers at most 256 services, and 16 addresses of each.**
+  Past that a service or address is still reported when found and not when
+  gone. A service it holds keeps its place when others follow.
 - **TXT text is untrusted input.** It need not be ASCII; log lines cut it
   at a character boundary (`short`) rather than a byte offset.
 - **The advert lists only the address families the UDP socket

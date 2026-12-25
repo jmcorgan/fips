@@ -58,12 +58,32 @@ can reach that file's private items.
   `mod.rs`): a pooled link's own MTU while another task holds the pool's
   lock, the configured MTU for an address with no link, and that a link
   closed, ended by its peer, removed by its own writer after a failed write,
-  or evicted no longer reports its MTU.
+  or evicted no longer reports its MTU. Also the channels refused for their
+  MTU: accepted, dialled or probed, one whose send MTU is below 256 closes
+  with nothing written and is not pooled; one at 256, or whose radio reports
+  0, is kept, whatever its receive MTU.
   Its mock links carry an MTU other than the configured one, so the link's
   value and the fallback differ. Declared from `mod.rs` as `mod mtu_tests`.
+- `tie.rs`: tests for the tie window (`TIE_WINDOW` in `mod.rs`), on the
+  paused clock. Two whole transports dial each other, the second channel
+  completing up to 5 s after the first, and both end on the smaller node's
+  channel under every pairing of connect timeouts; and with a 60 s connect
+  timeout a channel 11 s late does not displace the settled one. Declared
+  from `mod.rs` as `mod tie_tests`.
+- `psm.rs`: tests for which listener PSMs learned from a peer are used:
+  the decoders of `../psm.rs` on numbers inside and outside the dynamic
+  range, and the scan loop on adverts handed to it decoded. A number
+  outside the range is not dialled and does not replace one learned
+  earlier; a configured one outside it is dialled. Declared from `mod.rs`
+  as `mod psm_tests`, because `psm.rs` keeps its older inline `mod tests`
+  block.
+- `advertise.rs`: a transport that accepts no connections does not
+  advertise, and one that does advertises its listener's PSM. Declared from
+  `mod.rs` as `mod advertise_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
-  removes, and which LE address type a dial uses. Declared from
+  removes, which LE address type a dial uses, and which local address it
+  is bound to on hosts with one and with several adapters. Declared from
   `io_linux.rs` as `mod bluez_tests`. It is an exception to the
   one-file-per-module rule, because `io_linux.rs` keeps its older inline
   `mod tests` block.

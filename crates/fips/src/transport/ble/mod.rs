@@ -75,8 +75,8 @@ pub mod stream_read;
 
 use super::framing::{StreamError, read_fmp_packet};
 use super::{
-    ConnectionState, DiscoveredPeer, Lane, PacketTx, ReceivedPacket, Transport, TransportError,
-    TransportState, TransportType,
+    ConnectionState, DiscoveredPeer, Lane, MTU_FLOOR, PacketTx, ReceivedPacket, Transport,
+    TransportError, TransportState, TransportType,
 };
 use crate::config::BleConfig;
 use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
@@ -205,7 +205,8 @@ pub struct BleTransport<I: BleIo> {
     /// dialled at a configured constant, so it publishes the number it
     /// actually bound and every dial to it — the scan loop's probe and the
     /// node's [`connect_async`](Self::connect_async) alike — goes there. A
-    /// peer that advertises nothing is dialled at the configured PSM.
+    /// peer that advertises nothing, or a number outside
+    /// [`psm::LEARNED_PSMS`], is dialled at the configured PSM.
     learned_psm: LearnedPsm,
     /// Link addresses the scan + probe loop has resolved to a node identity;
     /// a fresh memory for each loop started. See [`KnownNodes`].
@@ -259,6 +260,11 @@ fn forget_psm(learned: &LearnedPsm, addr: &BleAddr, dialled: u16) {
         learned.remove(addr);
     }
 }
+
+/// How close together two links to one peer must complete to count as a race
+/// (`BLE_TIE_WINDOW`, FRC-1301 Section 6.5.4). Not configurable: two nodes
+/// with different windows could each close the link the other keeps.
+const TIE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The wait after an address's first failed dial. Doubled per consecutive
 /// failure, up to [`DIAL_BACKOFF_MAX`]. A refused dial's wait runs from when
@@ -426,6 +432,13 @@ impl<I: BleIo> BleTransport<I> {
         self.name.as_deref()
     }
 
+    /// The name of the radio's adapter, which every link address here
+    /// carries. It can differ from the configured one: `default` stands for
+    /// a real adapter, and a radio driven by the platform names itself.
+    pub fn adapter(&self) -> &str {
+        self.io.adapter_name()
+    }
+
     /// This transport's configured part in a link's paths.
     pub fn role(&self) -> crate::config::TransportRole {
         self.config.role
@@ -453,7 +466,7 @@ impl<I: BleIo> BleTransport<I> {
     /// How close together two links to one peer must complete to count as a
     /// race — see `arbitrate`.
     fn tie_window(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(self.config.connect_timeout_ms())
+        TIE_WINDOW
     }
 
     /// Start the transport asynchronously.
@@ -465,8 +478,8 @@ impl<I: BleIo> BleTransport<I> {
 
         let configured_psm = self.config.psm();
         let adapter = self.io.adapter_name().to_string();
-        // Two links to one peer that complete within a connect timeout of
-        // each other raced, and are settled by node order — see `arbitrate`.
+        // Two links to one peer that complete within the tie window of each
+        // other raced, and are settled by node order — see `arbitrate`.
         let local_node = local_node_of(self.local_pubkey);
         let tie_window = self.tie_window();
 
@@ -513,8 +526,16 @@ impl<I: BleIo> BleTransport<I> {
             }
         }
 
-        // Start continuous advertising
-        if self.config.advertise() {
+        // Start continuous advertising. An advertisement names the PSM of the
+        // listener opened above; without one it would only draw dials that
+        // are refused. A listener that failed to open has already returned.
+        if self.config.advertise() && !self.config.accept_connections() {
+            info!(
+                adapter = %adapter,
+                "BLE advertising off: accept_connections is false, so there is no listener \
+                 to advertise"
+            );
+        } else if self.config.advertise() {
             if let Err(e) = self.io.start_advertising(listener_psm).await {
                 warn!(adapter = %adapter, error = %e, "failed to start BLE advertising");
             } else {
@@ -1742,6 +1763,12 @@ where
 /// Both sides send `[0x00][our_pubkey:32]` and receive the peer's.
 /// Returns the peer's XOnlyPublicKey on success.
 ///
+/// Refuses a channel whose peer takes fewer than [`MTU_FLOOR`] bytes at a
+/// time, with nothing written: such a link cannot carry the messages the mesh
+/// relies on, and not even this exchange may be sent on it (FRC-1301 Section
+/// 6.5.2). The caller drops the channel, which closes it. A send MTU of 0 is
+/// a radio that does not report one, and passes.
+///
 /// Reads through the connection's `BleStreamRead` rather than calling
 /// `recv` directly, for two reasons. It reassembles an exchange a
 /// stream-oriented backend fragmented, which a single `recv` with an
@@ -1753,6 +1780,13 @@ async fn pubkey_exchange<S: BleStream + 'static>(
     reader: &mut BleStreamRead<S>,
     local_pubkey: &[u8; 32],
 ) -> Result<XOnlyPublicKey, TransportError> {
+    let send_mtu = stream.send_mtu();
+    if (1..MTU_FLOOR).contains(&send_mtu) {
+        return Err(TransportError::SendFailed(format!(
+            "send MTU {send_mtu} is below the least link MTU, {MTU_FLOOR}"
+        )));
+    }
+
     let timeout = std::time::Duration::from_secs(PUBKEY_EXCHANGE_TIMEOUT_SECS);
 
     // Send our pubkey. The deadline matters as much as the one below it: a
@@ -2346,7 +2380,9 @@ async fn scan_probe_loop<I: io::BleIo>(
             result = scanner.next() => {
                 match result {
                     Some(advert) => {
-                        if let Some(psm) = advert.psm {
+                        // Checked here as well as in the decoders: a radio
+                        // the embedder drives hands over a decoded number.
+                        if let Some(psm) = advert.psm.filter(|p| psm::LEARNED_PSMS.contains(p)) {
                             trace!(addr = %advert.addr, psm, "BLE scan: learned peer PSM");
                             let pool_guard = pool.lock().await;
                             log_evicted(recall(&learned_psm).note(
@@ -2655,6 +2691,18 @@ mod dial_backoff_tests;
 #[cfg(test)]
 #[path = "tests/mtu.rs"]
 mod mtu_tests;
+
+#[cfg(test)]
+#[path = "tests/tie.rs"]
+mod tie_tests;
+
+#[cfg(test)]
+#[path = "tests/psm.rs"]
+mod psm_tests;
+
+#[cfg(test)]
+#[path = "tests/advertise.rs"]
+mod advertise_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4233,12 +4281,12 @@ mod tests {
 
     /// One side of the simultaneous-dial race: our probe to the peer at link
     /// address 2 stalls in its pubkey exchange while the peer's own dial
-    /// arrives on `inbound_addr` and is admitted; then, after `hold`, the
-    /// probe completes and is arbitrated against the inbound.
+    /// arrives on `inbound_addr` and is admitted; then the probe completes and
+    /// is arbitrated against the inbound, which is by then `age` older.
     async fn probe_completing_after_an_inbound(
         local_is_smaller: bool,
         inbound_addr: u8,
-        hold: std::time::Duration,
+        age: std::time::Duration,
     ) -> RaceOutcome {
         let (smaller, larger) = pubkeys_ordered_by_node_addr();
         let (ours_pk, theirs_pk) = if local_is_smaller {
@@ -4274,7 +4322,6 @@ mod tests {
 
         let config = BleConfig {
             scan: Some(true),
-            connect_timeout_ms: Some(500),
             ..identity_test_config()
         };
         let (tx, _rx) = tokio::sync::mpsc::channel(64);
@@ -4304,7 +4351,15 @@ mod tests {
             })
             .await;
         }
-        tokio::time::sleep(hold).await;
+        // Backdated, not waited out: a probe stalled that long would fail its
+        // key exchange first.
+        transport
+            .pool
+            .lock()
+            .await
+            .get_mut(&test_addr(inbound_addr).to_transport_addr())
+            .expect("the inbound is pooled")
+            .established_at -= age;
 
         // Now the probe completes: a second link to the same peer.
         let _ = release_tx.send(());
@@ -4387,8 +4442,8 @@ mod tests {
         }
     }
 
-    /// A second link to a peer whose link has settled — older than one
-    /// connect timeout — never displaces it, whichever node dialled it. This
+    /// A second link to a peer whose link has settled — older than the tie
+    /// window — never displaces it, whichever node dialled it. This
     /// is what stops address rotation, or a late redial, from churning a
     /// working link. At the same address the late probe is declined, since a
     /// second link there would overwrite the pool entry. At another address
@@ -4397,7 +4452,7 @@ mod tests {
     #[tokio::test]
     async fn test_a_settled_link_is_kept_against_a_late_probe() {
         let out =
-            probe_completing_after_an_inbound(true, 2, std::time::Duration::from_millis(600)).await;
+            probe_completing_after_an_inbound(true, 2, TIE_WINDOW + Duration::from_secs(1)).await;
         assert_eq!(out.snap.duplicate_node_declines, 1);
         assert_eq!(out.snap.duplicate_link_replacements, 0);
         assert_eq!(out.snap.connections_established, 0);
@@ -4408,7 +4463,7 @@ mod tests {
         );
 
         let mut out =
-            probe_completing_after_an_inbound(true, 3, std::time::Duration::from_millis(600)).await;
+            probe_completing_after_an_inbound(true, 3, TIE_WINDOW + Duration::from_secs(1)).await;
         assert_eq!(out.snap.duplicate_node_declines, 0);
         assert_eq!(out.snap.duplicate_link_replacements, 0);
         assert_eq!(out.snap.connections_established, 1);
@@ -5384,10 +5439,10 @@ mod tests {
         transport.stop_async().await.unwrap();
     }
 
-    /// An impostor that renews its claim from a new address inside every
-    /// connect timeout, so its claim is never old, still does not decline P.
+    /// An impostor that renews its claim from a new address inside every tie
+    /// window, so its claim is never old, still does not decline P.
     #[tokio::test(start_paused = true)]
-    async fn a_claim_renewed_inside_each_connect_timeout_does_not_decline_the_claimed_peer() {
+    async fn a_claim_renewed_inside_each_tie_window_does_not_decline_the_claimed_peer() {
         let keys = pubkeys_by_node_addr(2);
         let (p, ours) = (keys[0], keys[1]);
         let mut transport = accepting_transport(ours).await;

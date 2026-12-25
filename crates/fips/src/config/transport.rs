@@ -307,6 +307,19 @@ impl<T> TransportInstances<T> {
                 .into_iter(),
         }
     }
+
+    /// Iterate over all instances as (name, config) pairs, to change them.
+    /// Names are as `iter` gives them.
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (Option<&str>, &mut T)> {
+        match self {
+            TransportInstances::Single(config) => vec![(None, config)].into_iter(),
+            TransportInstances::Named(map) => map
+                .iter_mut()
+                .map(|(k, v)| (Some(k.as_str()), v))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        }
+    }
 }
 
 impl<T> Default for TransportInstances<T> {
@@ -877,7 +890,8 @@ pub struct BleConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect_timeout_ms: Option<u64>,
 
-    /// Broadcast BLE advertisements. Default: true.
+    /// Broadcast BLE advertisements. Default: true. Has no effect without
+    /// `accept_connections`: there is then no listener to advertise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advertise: Option<bool>,
 

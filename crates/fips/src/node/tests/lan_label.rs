@@ -11,7 +11,7 @@
 
 use super::bootstrap::{LAN_TEST_IF, lan_node, loopback_prefix, on_demand_peer, stop_transports};
 use super::*;
-use crate::mdns::{LanDiscoveredPeer, LanEvent};
+use crate::mdns::{LanChange, LanDiscoveredPeer};
 use secp256k1::XOnlyPublicKey;
 
 /// `n` valid identities other than `of` whose npubs share its first 16
@@ -37,8 +37,8 @@ fn label_twins(of: &PeerIdentity, n: usize) -> Vec<PeerIdentity> {
 }
 
 /// An on-link mDNS discovery of `npub` at `addr`.
-fn discovered(npub: String, addr: &str) -> LanEvent {
-    LanEvent::Discovered(LanDiscoveredPeer {
+fn discovered(npub: String, addr: &str) -> LanChange {
+    LanChange::Discovered(LanDiscoveredPeer {
         npub,
         scope: None,
         addr: addr.parse().unwrap(),
@@ -48,7 +48,7 @@ fn discovered(npub: String, addr: &str) -> LanEvent {
 }
 
 /// Adverts for `identities`, each at its own on-link address.
-fn adverts(identities: &[PeerIdentity], first_port: u16) -> Vec<LanEvent> {
+fn adverts(identities: &[PeerIdentity], first_port: u16) -> Vec<LanChange> {
     identities
         .iter()
         .enumerate()
@@ -58,7 +58,7 @@ fn adverts(identities: &[PeerIdentity], first_port: u16) -> Vec<LanEvent> {
 
 /// How many of `events` the node took up: held as pending LAN candidates
 /// or dialled at once.
-async fn taken_up(node: &mut Node, events: Vec<LanEvent>) -> usize {
+async fn taken_up(node: &mut Node, events: Vec<LanChange>) -> usize {
     let before = node.peering.lan.len() + node.connection_count();
     node.handle_lan_events(events, &loopback_prefix()).await;
     node.peering.lan.len() + node.connection_count() - before

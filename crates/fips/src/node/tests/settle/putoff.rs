@@ -1891,7 +1891,8 @@ async fn a_redial_behind_twelve_captures_put_off_beside_a_pending_links_at_its_s
 
 /// One capture put off beside a pending that another armed, played again
 /// every 15 s through the pending's 120 s hold while the pair's link works:
-/// it arms one redial, and every later play is a copy.
+/// it arms one redial, and every later play is a copy the link machine
+/// refuses, so none is left to the refusal of a pending redial's copies.
 #[tokio::test]
 async fn one_capture_played_every_15_s_through_a_pendings_hold_arms_one_redial() {
     let mut rig = Rig::new(both(false, 10)).await;
@@ -1914,9 +1915,10 @@ async fn one_capture_played_every_15_s_through_a_pendings_hold_arms_one_redial()
     }
     let c = since(&rig.counters(), &was);
     assert!(
-        c.redials == 1 && rig.held.len() == 1 && rig.works().await,
-        "defect: one capture armed {} redials over the pending's hold: {}",
+        c.redials == 1 && c.redial_seen == 0 && rig.held.len() == 1 && rig.works().await,
+        "defect: one capture armed {} redials over the pending's hold, and {} later plays were judged as redials: {}",
         c.redials,
+        c.redial_seen,
         rig.state()
     );
     cleanup_nodes(&mut rig.nodes).await;

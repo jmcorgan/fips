@@ -73,7 +73,8 @@ impl EstablishedTraversal {
         self
     }
 
-    /// Override UDP transport tuning for the adopted socket.
+    /// Override UDP transport tuning for the adopted socket. An `mtu` below
+    /// 256 runs as 256, with a warning.
     pub fn with_transport_config(mut self, config: UdpConfig) -> Self {
         self.transport_config = Some(config);
         self

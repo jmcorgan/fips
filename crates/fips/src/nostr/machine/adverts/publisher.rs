@@ -18,6 +18,11 @@ use super::super::types::{ADVERT_IDENTIFIER, ADVERT_VERSION, OverlayAdvert};
 use super::assemble::{self, AdvertTransportSnapshot};
 use super::{NatGap, apply_nat_rule, endpoint_advert_is_publicly_usable};
 
+/// The furthest ahead of the clock, in seconds, an advert is dated to make it
+/// later than the one before. Peers take a `created_at` up to a minute ahead
+/// as it is.
+const CREATED_AHEAD_SECS: u64 = 5;
+
 /// What a publish request comes to. Returned by
 /// [`Publisher::plan_publish`]: the pure decision of which advert body goes
 /// out, or nothing. The rendezvous machine clamps, signs and sends it.
@@ -38,6 +43,8 @@ pub struct Publisher {
     advertise: bool,
     /// The advert body we currently want to publish, if any.
     local_advert: Option<OverlayAdvert>,
+    /// The `created_at` of the last advert signed, in Unix seconds.
+    last_created: Option<u64>,
 }
 
 impl Publisher {
@@ -46,6 +53,7 @@ impl Publisher {
         Self {
             advertise,
             local_advert: None,
+            last_created: None,
         }
     }
 
@@ -58,6 +66,29 @@ impl Publisher {
             self.local_advert = advert;
             true
         }
+    }
+
+    /// The `created_at` for an advert signed at `now`, both in Unix seconds:
+    /// the current second, or the one after the last advert's when that is
+    /// later. Of two adverts with one `created_at` a relay keeps the one with
+    /// the lower event id, which may be the older one.
+    ///
+    /// It is never more than [`CREATED_AHEAD_SECS`] ahead of `now`. So it
+    /// only equals the last one when that is already at the limit, after a
+    /// burst of adverts or a step back of the clock, and is earlier than the
+    /// last one when the clock has stepped back further.
+    pub fn next_created(&self, now: u64) -> u64 {
+        let limit = now.saturating_add(CREATED_AHEAD_SECS);
+        match self.last_created {
+            Some(last) if last <= limit => last.saturating_add(1).clamp(now, limit),
+            _ => now,
+        }
+    }
+
+    /// Record that an advert was signed with this `created_at`. A relay may
+    /// hold it from then on, however its publish ends.
+    pub fn signed(&mut self, created: u64) {
+        self.last_created = Some(created);
     }
 
     /// Build the publish decision: which advert body to publish, or nothing.

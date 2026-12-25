@@ -53,15 +53,16 @@ pub enum NativeMessage {
         reply: oneshot::Sender<Result<Accepted, RegistryError>>,
     },
 
-    /// Give up a flow whose descriptor closed, or a listener whose port is
-    /// being unbound.
+    /// Give up a flow that has ended, or a listener whose port is being
+    /// unbound.
     ///
     /// Carries no reply: the sender is a task that is ending and has nothing
     /// left to do with the answer. It is sent from the task rather than from a
     /// `Drop`, so it can be awaited and cannot be silently lost to a full
     /// channel.
     Release {
-        /// Flows to forget.
+        /// Flows to forget. A flow's key is free for a later flow once it is
+        /// released, so each flow is released once.
         flows: Vec<FlowKey>,
         /// Listener ports to free, along with anything pending on them.
         listeners: Vec<u16>,
@@ -242,8 +243,7 @@ pub enum Served {
     Accepted,
     /// A flow the daemon wired and could not hand over was taken apart again.
     Discarded(DropReason),
-    /// This many established flows were given back when their descriptors
-    /// closed or their listener unbound.
+    /// This many established flows were given back when they ended.
     Released(usize),
     /// A datagram of this many bytes was dispatched by the debug arrival
     /// command, which runs the same rule the wire does and is counted the same

@@ -20,10 +20,10 @@ and `reloadable.rs` (from `../reloadable.rs`).
 ## How the tests run
 
 - **Declaration.** `mod.rs` declares every other file. Some are gated:
-  `ble.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and `claim_dials.rs` on
-  `cfg(ble_available)` (set by `build.rs` where a BLE backend exists),
-  `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs` on Unix, and
-  `instr_capture.rs` on the `profiling` feature.
+  `ble.rs`, `ble_address.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and
+  `claim_dials.rs` on `cfg(ble_available)` (set by `build.rs` where a BLE
+  backend exists), `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs`
+  on Unix, and `instr_capture.rs` on the `profiling` feature.
 - **nextest groups.** `.config/nextest.toml` runs three groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
   UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
@@ -86,9 +86,9 @@ Each file's module doc states what it covers, often with the FRC section
 it holds the node to. In outline:
 
 - **Node basics, lifecycle and control:** `unit.rs` (construction, the
-  receive loop, promotion and retry, `transport_mtu`, the IPv6 minimum,
-  the outbound admission gate, the app-owned BLE radio seam, crypto worker
-  liveness),
+  receive loop, promotion and retry, no traversal cooldown from an outage
+  of the relays, `transport_mtu`, the IPv6 minimum, the outbound admission
+  gate, the app-owned BLE radio seam, crypto worker liveness),
   `control.rs` (the control API's `connect` and `disconnect`),
   `update_peers.rs`, `retry_limit.rs` (the retry limit a configured peer
   is held to by its `auto_reconnect`, through the start-up dial and the
@@ -102,7 +102,8 @@ it holds the node to. In outline:
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
   instance a numeric address is dialled on: a dual-stack `[::]` one takes an
-  IPv4 address where no IPv4 one is up), `udp_iface.rs` (a UDP
+  IPv4 address where no IPv4 one is up; and a new peer found by mDNS, from the
+  instance bound to its advert's interface), `udp_iface.rs` (a UDP
   instance whose interface is missing at start), `advert_dial.rs` (an
   open-discovery advert's host name dialed only at an address the advert
   endpoint rule admits, by the retry schedule and by the fallback after a
@@ -155,22 +156,27 @@ it holds the node to. In outline:
   meshes, the trades and the one-hop moves are ignored as long-running),
   `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
   `bloom_send.rs`, `routing.rs`, `forwarding.rs`, `coord_forgery.rs`,
-  `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs` and
+  `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs`, `lookup_floors.rs`
+  (a request remembered for at least 10 s and a retry refused for at most
+  2 s, whatever is configured) and
   `route_clock.rs` (the routing tables and pending native flows against
   steps of the wall clock, and the Unix-millisecond times the control
   socket shows for them).
 - **End-to-end sessions:** `session.rs` (the largest file),
-  `session_peer_coords.rs`, `session_admission.rs` (native API and probe
-  sessions held to the session table cap), `nested_signal.rs` (no routing
-  signal answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host
-  packets held behind a lost route or a session in setup, and their
-  release) and `native_mtu.rs` (the native API's payload bound against a
-  session's path MTU).
+  `session_peer_coords.rs`, `session_admission.rs` (the node's own sessions
+  held to the session table cap and not to the half-open share that bounds
+  received setups), `session_idle_floor.rs` (an idle session held for at
+  least 90 s, whatever is configured), `nested_signal.rs` (no routing signal
+  answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host packets
+  held behind a lost route or a session in setup, and their release) and
+  `native_mtu.rs` (the native API's payload bound against a session's path
+  MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
-- **Transports at node level:** `tcp.rs`, `ble.rs` and
-  `ble_lifecycle.rs`.
+- **Transports at node level:** `tcp.rs`, `ble.rs`, `ble_address.rs`
+  (which radio and which link address a configured BLE peer address
+  resolves to) and `ble_lifecycle.rs`.
 - **Diagnostics:** `probe.rs`.
 - `settle/`: peer settlement on real nodes (crossings, restarts, rekey
   moves, the shell audit); its own README describes its files.

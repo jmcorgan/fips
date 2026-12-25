@@ -268,8 +268,8 @@ pub enum HandshakeReject {
     /// [`HandshakeStats::redial_held`](crate::node::stats::HandshakeStats).
     RedialHeld,
     /// A redial whose msg1 ephemeral already armed a redial of the peer in
-    /// the last 15 s, or with that memory full. A sustained rate is replayed
-    /// msg1s. Tracked via
+    /// the last 15 s, or armed the redial or restart of it still pending, or
+    /// with that memory full. A sustained rate is replayed msg1s. Tracked via
     /// [`HandshakeStats::redial_seen`](crate::node::stats::HandshakeStats).
     RedialSeen,
     /// A redial of a peer whose peering this node replaced within 15 s: the
@@ -359,9 +359,11 @@ pub enum SessionReject {
     /// Tracked via
     /// [`SessionStats::table_full`](crate::node::stats::SessionStats).
     TableFull,
-    /// A session would have been created but unauthenticated half-open
-    /// entries already hold their share of the table. Bounds what a
-    /// handshake flood can deny an established peer. Tracked via
+    /// A received setup would have opened a session, or joined one still
+    /// being set up, but unauthenticated half-open setups already hold their
+    /// share of the table. Bounds what a handshake flood can deny an
+    /// established peer; sessions this node opens itself are not held to the
+    /// share. Tracked via
     /// [`SessionStats::half_open_full`](crate::node::stats::SessionStats).
     HalfOpenFull,
     /// A TUN packet to a new destination was dropped because

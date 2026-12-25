@@ -11,7 +11,7 @@
           "presence": "absent",
           "since_secs": "<redacted>"
         },
-        "mtu": 1499,
+        "mtu": 1497,
         "name": "lab",
         "state": "up",
         "stats": {

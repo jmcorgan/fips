@@ -114,6 +114,9 @@ pub struct Fetched {
     /// Whether a relay sent an event the filter does not match, which was
     /// left out of `events`.
     pub unmatched: bool,
+    /// Whether a relay said it had sent every event it holds. Without that
+    /// word, finding nothing is no sign that the relays hold nothing.
+    pub answered: bool,
 }
 
 /// What the shell hands the machine.

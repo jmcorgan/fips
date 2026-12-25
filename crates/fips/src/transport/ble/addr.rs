@@ -35,6 +35,14 @@ impl BleAddr {
         })
     }
 
+    /// The same device as `adapter` hears it.
+    pub fn on(self, adapter: &str) -> Self {
+        Self {
+            adapter: adapter.to_string(),
+            device: self.device,
+        }
+    }
+
     /// Format as `"adapter/AA:BB:CC:DD:EE:FF"`.
     pub fn to_string_repr(&self) -> String {
         format!(

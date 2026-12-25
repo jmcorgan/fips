@@ -13,6 +13,8 @@ mod app_tun;
 #[cfg(ble_available)]
 mod ble;
 #[cfg(ble_available)]
+mod ble_address;
+#[cfg(ble_available)]
 mod ble_lifecycle;
 #[cfg(ble_available)]
 mod ble_queue;
@@ -60,6 +62,7 @@ mod link_index_audit;
 mod link_session_diag;
 mod link_setup_diag;
 mod lookup_echo;
+mod lookup_floors;
 mod mmp_accounting;
 mod mmp_chartests;
 mod msg2_refused_reads;
@@ -103,6 +106,7 @@ mod second_path_msg1;
 mod send_report;
 mod session;
 mod session_admission;
+mod session_idle_floor;
 mod session_peer_coords;
 mod settle;
 mod short_plaintext;

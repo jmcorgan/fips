@@ -128,7 +128,9 @@ Both endpoints need:
    and a node that has scanned a peer's advertisement dials the PSM
    it carries. A node dials its own configured PSM only when it has
    learned none for that peer. (macOS and Android choose the
-   listening PSM themselves, whatever is configured.)
+   listening PSM themselves, whatever is configured.) Choose a value
+   from `0x0080` to `0x00FF`: a scanning node ignores an advertised
+   PSM outside that range, and Linux refuses one above it.
 
 ## Configuration
 
@@ -155,7 +157,7 @@ side may dial, both ends must opt in explicitly.
 | `psm` | L2CAP PSM to listen on, and the dial fallback. Default: `0x0085`. |
 | `mtu` | Default L2CAP CoC MTU. Default: `2048`. The kernel may negotiate lower per link. |
 | `max_connections` | Concurrent BLE connections. Default: `7` (Bluetooth controllers typically support up to ~7 simultaneous L2CAP CoCs). |
-| `advertise` | Broadcast our BLE adverts so other FIPS nodes discover us. Default: `true`. |
+| `advertise` | Broadcast our BLE adverts so other FIPS nodes discover us. No effect with `accept_connections: false`. Default: `true`. |
 | `scan` | Listen for other FIPS nodes' BLE adverts. Default: `true`. |
 | `auto_connect` | Initiate a BLE connection to discovered FIPS adverts. Default: `false`. |
 | `accept_connections` | Accept inbound L2CAP connections. Default: `true`. |
@@ -427,7 +429,8 @@ will discover each other but never establish an L2CAP connection.
 A dialer uses the PSM in the peer's advertisement, so the two
 ends' `psm` values need not match. They must match only when the
 dialer has learned no PSM for the peer: its advertisement carries
-none, or the dialer runs with `scan: false`. A mismatch then
+none or one outside `0x0080` to `0x00FF`, which is ignored, or the
+dialer runs with `scan: false`. A mismatch then
 presents as adverts visible (in `fipstop` discovery counters) but
 every connect attempt fails.
 

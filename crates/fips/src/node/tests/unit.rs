@@ -2393,6 +2393,24 @@ async fn make_node_with_wide_transport_and_narrow_handoff() -> (Node, crate::Est
     (node, handoff)
 }
 
+/// The `UdpConfig` handed over with a traversal comes from the embedding
+/// application, not from the node's configuration, whose bounds are applied
+/// when the node is built.
+#[tokio::test]
+async fn an_adopted_traversal_transport_given_an_mtu_below_256_runs_at_256() {
+    let (mut node, handoff) = make_node_with_wide_transport_and_narrow_handoff().await;
+    let handoff = handoff.with_transport_config(crate::config::UdpConfig {
+        mtu: Some(200),
+        ..Default::default()
+    });
+
+    node.adopt_established_traversal(handoff)
+        .await
+        .expect("adoption succeeds");
+
+    assert_eq!(node.transport_mtu(), 256);
+}
+
 #[tokio::test]
 async fn adopting_a_narrower_traversal_transport_tightens_the_tun_mss_ceiling() {
     // An adopted traversal transport is bound the moment it is inserted, so
@@ -3196,17 +3214,20 @@ fn spawn_blackhole_relay() -> String {
 /// The author filter on advert selection must not swallow a genuine eviction.
 ///
 /// Dropping foreign-authored events narrows what the selection can return, and
-/// the eviction arm is guarded on the relays having answered with nothing at
-/// all. If that guard is written too broadly it also suppresses the real case
-/// this function exists for: the peer withdrew its advert and the cached entry
-/// has to go. Discriminator: a seeded cache entry plus relays that return
-/// nothing must still come back `Evicted` with the entry gone.
+/// the eviction arm is guarded on a relay having finished its answer with
+/// nothing at all. If that guard is written too broadly it also suppresses the
+/// real case this function exists for: the peer withdrew its advert and the
+/// cached entry has to go. Discriminator: a seeded cache entry plus a relay
+/// that holds nothing and says so must still come back `Evicted` with the
+/// entry gone.
 #[tokio::test]
 async fn refetch_still_evicts_a_cached_advert_when_the_relays_return_nothing() {
     let peer_npub = Identity::generate().npub();
     let bootstrap = crate::nostr::NostrRendezvous::new_for_test();
+    let relay = nostr_sdk::local_relay::LocalRelay::builder().build();
+    relay.run().await.expect("the in-process relay starts");
     bootstrap
-        .set_advert_relays_for_test(vec![spawn_blackhole_relay()])
+        .set_advert_relays_for_test(vec![relay.url().await.to_string()])
         .await;
 
     let endpoint = crate::nostr::OverlayEndpointAdvert {
@@ -4510,12 +4531,12 @@ async fn a_node_without_ble_config_draws_no_ble_warning() {
     );
 }
 
-/// The inbound idle deadline is the node's link-silence bound: 64 s at stock
-/// settings, moving one for one with the link-dead timeout, and never below
-/// the link-dead timeout plus a tick, the shortest silence after which the
-/// node itself would reap the link.
+/// The inbound idle deadline is the node's link-silence bound where that is
+/// above 64 s, its value at stock settings: it moves one for one with a raised
+/// link-dead timeout, and is never below the link-dead timeout plus a tick, the
+/// shortest silence after which the node itself would reap the link.
 #[test]
-fn the_inbound_idle_deadline_is_the_link_silence_bound_and_tracks_the_link_dead_timeout() {
+fn the_inbound_idle_deadline_is_the_link_silence_bound_and_tracks_a_raised_link_dead_timeout() {
     use crate::node::handlers::rekey::inbound_idle_timeout;
     use crate::transport::tcp::INBOUND_IDLE_TIMEOUT;
 
@@ -4574,6 +4595,30 @@ fn the_inbound_idle_deadline_is_the_link_silence_bound_and_tracks_the_link_dead_
             node.link_dead_timeout_secs,
             crate::node::TICK,
         );
+    }
+}
+
+/// A node must not close an inbound connection for want of its next frame
+/// sooner than 64 s after the last (FRC-1301, Section 6.2). Fewer handshake
+/// resends shorten the link-silence bound, not this deadline.
+#[test]
+fn the_inbound_idle_deadline_is_never_below_64_s_however_few_resends_are_configured() {
+    use crate::node::handlers::rekey::{inbound_idle_timeout, link_silence_ms};
+
+    for (resends, silence) in [(0, 33_000), (1, 34_000), (4, 48_000)] {
+        let node = crate::config::NodeConfig {
+            rate_limit: crate::config::RateLimitConfig {
+                handshake_max_resends: resends,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            inbound_idle_timeout(&node),
+            Duration::from_secs(64),
+            "{resends} resends"
+        );
+        assert_eq!(link_silence_ms(&node), silence, "{resends} resends");
     }
 }
 
@@ -6271,4 +6316,96 @@ async fn with_an_outbound_only_and_an_accepting_udp_binding_the_accepting_one_is
     assert_eq!(accepting.len(), 1, "setup: {bindings:?}");
     assert!(running, "LAN discovery must run");
     assert_eq!(advertised, Some(accepting[0]), "{bindings:?}");
+}
+
+/// A traversal needs a relay to carry its signals, so with every relay down
+/// each one fails, and the failures say nothing about the peer. Were they
+/// counted up to the threshold, the peer would be left alone for the extended
+/// cooldown, though a relay might be back in a minute.
+#[tokio::test]
+async fn failed_traversals_while_every_relay_is_unreachable_put_a_peer_in_no_cooldown() {
+    let relay = {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("ws://{}", closed.local_addr().unwrap())
+    };
+    let peer = make_peer_identity();
+    let mut config = Config::new();
+    config.node.rendezvous.nostr.enabled = true;
+    config.node.rendezvous.nostr.advert_relays = vec![relay.clone()];
+    config.node.rendezvous.nostr.dm_relays = vec![relay.clone()];
+    config.node.rendezvous.nostr.stun_servers = Vec::new();
+    config.node.rendezvous.nostr.failure_streak_threshold = 2;
+    // How long a traversal waits for an answer; a running node waits longer.
+    config.node.rendezvous.nostr.signal_ttl_secs = 1;
+    let nostr = config.node.rendezvous.nostr.clone();
+    let peer_config = crate::config::PeerConfig {
+        npub: peer.npub(),
+        alias: None,
+        addresses: Vec::new(),
+        connect_policy: crate::config::ConnectPolicy::AutoConnect,
+        auto_reconnect: true,
+        via_nostr: true,
+    };
+    config.peers = vec![peer_config.clone()];
+    let mut node = make_node_with(config);
+    node.supervisor.state = crate::node::NodeState::Running;
+
+    let bootstrap = Arc::new(NostrRendezvous::new_for_test_with_config(nostr.clone()));
+    bootstrap.set_advert_relays_for_test(vec![relay]).await;
+    let advert = NostrRendezvous::cached_advert_for_test(
+        peer.npub(),
+        crate::nostr::OverlayEndpointAdvert {
+            transport: crate::nostr::OverlayTransportKind::Udp,
+            addr: "nat".to_string(),
+        },
+        Node::now_ms() / 1000,
+    );
+    bootstrap.insert_advert_for_test(peer.npub(), advert).await;
+    node.supervisor
+        .nostr_rendezvous
+        .set_engine(bootstrap.clone());
+    let mut state = super::super::peering::retry::RetryState::new(peer_config);
+    state.reconnect = true;
+    node.peering
+        .reconciler
+        .retry_pending
+        .insert(*peer.node_addr(), state);
+
+    let addr = *peer.node_addr();
+    for round in 1..=nostr.failure_streak_threshold {
+        let retry = node
+            .peering
+            .reconciler
+            .retry_pending
+            .get_mut(&addr)
+            .unwrap();
+        retry.retry_after = None;
+        let failed = retry.retry_count;
+        node.process_pending_retries(Node::peering_now()).await;
+        assert_eq!(
+            node.peering.reconciler.retry_pending[&addr].retry_count, failed,
+            "setup: the retry started a traversal"
+        );
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while node.peering.reconciler.retry_pending[&addr].retry_count == failed {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                node.poll_nostr_rendezvous().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("setup: traversal {round} did not fail"));
+        bootstrap.settled_for_test().await;
+        assert_eq!(
+            bootstrap.cooldown_until(&peer.npub(), Node::now_ms()),
+            None,
+            "after {round} failed traversals"
+        );
+    }
+    assert!(
+        bootstrap
+            .cached_created_at_for_test(&peer.npub())
+            .await
+            .is_some(),
+        "the advert is still there to dial"
+    );
 }

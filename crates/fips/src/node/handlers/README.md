@@ -66,7 +66,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
 - `session.rs`: the end-to-end (FSP) layer: dispatch of locally delivered
   session payloads by phase (SessionSetup, SessionAck, SessionMsg3, data,
   and the CoordsRequired, PathBroken and MtuExceeded signals), session
-  admission against the table cap and its half-open share, initiation,
+  admission (the table cap for every session, the half-open share for
+  received setups only), initiation,
   sending data, the shim port (256) used by the IPv6 adapter, session
   messages and CoordsWarmup, datagram routing, the routing hold and the
   held TUN packets queued while a destination is looked up or while a
@@ -84,7 +85,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   `run_session_outputs` and `send_rekey_message` carry out what they ask for;
   `poll_overdue` polls a session whose deadline has passed before a setup is
   stepped into it. `link_silence_ms` is the longest silence the node tolerates
-  on a link, and stream transports' inbound idle timeout is set from it.
+  on a link, and stream transports' inbound idle timeout is set from it, but
+  never below 64 s (`inbound_idle_timeout`).
   `REKEY_HANDSHAKE` (30 s) caps a link rekey attempt whatever the configured
   handshake timeout says, because a peer holding a pending rekey assumes an
   unanswered attempt is given up within it.
@@ -102,14 +104,21 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   (`path_message`), the executor of the machine's decisions (`step_path`,
   `release_path`, `drain_closes`), the path tick, which runs only while
   some link has work (`armed`), and the local transport events the
-  machines hear (carrier, interface presence, transport removal, and
-  through `send_failed` an unreachable send or one that found its
-  connection gone). With multipath disabled nothing is armed and no
-  carrier watcher is opened.
+  machines hear (carrier, read for each link where `carrier_uses` says,
+  interface presence, transport removal, and through `send_failed` an
+  unreachable send or one that found its connection gone). With multipath
+  disabled nothing is armed and no carrier watcher is opened.
 - `path_intake.rs`: turns what the node's sources say about a linked
   peer's addresses (beacons, configuration, Nostr adverts, mDNS) into the
   path machine's `Candidate` and `Unlisted` inputs, tracking per feed what
-  it lists (`Listings`). Runs only with multipath enabled.
+  it lists (`Listings`). A feed's repeat of an address it lists offers
+  nothing, so an address a peer comes back to is offered again only
+  because the listing learned that it had gone: from the mDNS browser
+  (`withdraw`), or, for an address the peer is heard from, from the end or
+  the move of the link's path there (`left`). Both are limited in how
+  often they offer one address. Runs only with multipath enabled, except
+  `mdns_lane`, the choice of the UDP instance an mDNS advert is dialled from
+  or is a candidate on: the one bound to the interface it arrived on, if any.
 - `path_control.rs`: the `paths` array of a `show_peers` row, built from
   the machine's view so the loop's render and the published snapshot's
   cannot drift, and the control socket's `path_show`, `path_pin` and

@@ -582,6 +582,9 @@ impl Node {
         }
         self.paths.fold(wake);
         if let Some((link, from, standby)) = roamed {
+            if let Some((transport, addr)) = &from {
+                self.paths.listings.left(node_addr, *transport, addr);
+            }
             let to = (frame.transport_id, frame.remote_addr.clone());
             self.roamed(*node_addr, link, from, &to, standby);
         }

@@ -6,7 +6,7 @@ mod workers;
 use super::{Node, NodeError, NodeState};
 use supervisor::{Action, Child, Event, PeeringDesired, SupervisorFsm};
 
-use super::handlers::path_intake::{Feed, mdns_lane};
+use super::handlers::path_intake::{Advert, Feed, mdns_lane};
 use super::peering::lan::{
     KnownLabels, LanOffer, MAX_PENDING_LAN_CANDIDATES, PendingLan, PendingPair, lan_target_on_link,
 };
@@ -565,14 +565,14 @@ impl Node {
     /// Find a UDP transport whose bound socket can send to `remote_addr`, and
     /// the address it reaches it at.
     ///
-    /// LAN discovery can surface both IPv4 and IPv6 addresses for the same
-    /// service. A wildcard IPv4 socket cannot send to an IPv6 link-local
-    /// target, so callers must choose by socket family rather than by
-    /// transport type alone. A dual-stack `[::]` socket sends to an IPv4
-    /// target at its IPv4-mapped address, which is then the address returned,
-    /// but only where no IPv4 socket can: an IPv4 socket is preferred, so
-    /// adding a `[::]` instance does not move the IPv4 peers of one that is
-    /// already there.
+    /// A peer can be configured at both IPv4 and IPv6 addresses. An IPv4
+    /// socket cannot send to an IPv6 target, so callers must choose by socket
+    /// family rather than by transport type alone. A dual-stack `[::]` socket
+    /// sends to an IPv4 target at its IPv4-mapped address, which is then the
+    /// address returned, but only where no IPv4 socket can: an IPv4 socket is
+    /// preferred, so adding a `[::]` instance does not move the IPv4 peers of
+    /// one that is already there. A peer found by mDNS takes [`mdns_lane`]
+    /// instead, which also weighs the interface its advert arrived on.
     ///
     /// `instance` names a specific configured UDP instance
     /// ([`TransportSpec`](crate::config::TransportSpec)) and is the only way to
@@ -1155,6 +1155,7 @@ impl Node {
         }
         self.offer_configs().await;
         self.intake_expire().await;
+        self.read_carrier().await;
         self.reread().await;
 
         if transport_neighbors.is_empty() {
@@ -1398,7 +1399,7 @@ impl Node {
                                 ),
                                 crate::nostr::NostrRefetchOutcome::Skipped => debug!(
                                     npub = %npub,
-                                    "stale-advert sweep: skipped (relay error or no advert_relays)"
+                                    "stale-advert sweep: skipped (no usable answer from advert_relays)"
                                 ),
                             }
                         });
@@ -1489,7 +1490,7 @@ impl Node {
         let Some(runtime) = self.supervisor.lan_rendezvous.clone() else {
             return;
         };
-        let events = runtime.drain_events().await;
+        let events = runtime.drain_changes().await;
         let now_ms = self.uptime().as_millis() as u64;
         self.lan_tick(events, now_ms).await;
     }
@@ -1500,7 +1501,7 @@ impl Node {
     /// the budget. `now_ms` is the node's monotonic uptime in milliseconds.
     pub(in crate::node) async fn lan_tick(
         &mut self,
-        events: Vec<crate::mdns::LanEvent>,
+        events: Vec<crate::mdns::LanChange>,
         now_ms: u64,
     ) {
         if let Some(refused) = self.peering.lan.expire(now_ms) {
@@ -1553,33 +1554,44 @@ impl Node {
         )
     }
 
-    /// Hold each mDNS discovery that names an address on this node's links
-    /// as a pending candidate, unless its host label is a configured or
-    /// connected peer's under another npub (see [`KnownLabels`]), then dial
-    /// what the budget allows.
+    /// Take the mDNS browser's `events`. An address advertised no longer is
+    /// unlisted for a linked peer, whatever this node's interfaces are now:
+    /// the one it was found on may have gone with it. For the rest, hold each
+    /// discovery that names an address on this node's links as a pending
+    /// candidate on the UDP instance [`mdns_lane`] gives, unless its host
+    /// label is a configured or connected peer's under another npub (see
+    /// [`KnownLabels`]), then dial what the budget allows.
     pub(in crate::node) async fn handle_lan_events(
         &mut self,
-        events: Vec<crate::mdns::LanEvent>,
+        events: Vec<crate::mdns::LanChange>,
         on_link: &OnLinkPrefixes,
     ) {
         self.prune_connected_lan();
         let configured = self.configured_node_addrs();
         let known = self.known_lan_labels();
         let now_ms = self.uptime().as_millis() as u64;
-        let lanes = if self.config().node.path.enabled {
-            self.udp_lanes()
-        } else {
-            Vec::new()
-        };
-        let mut linked: Vec<(NodeAddr, TransportId, TransportAddr)> = Vec::new();
+        let lanes = self.udp_lanes();
+        // In the order the events came: an address may go and come back.
+        let mut linked: Vec<(NodeAddr, Advert)> = Vec::new();
 
         // No await in this block: the thread-local generator is not `Send`.
         {
             let mut rng = rand::rng();
             for event in events {
-                let crate::mdns::LanEvent::Discovered(peer) = event;
+                let peer = match event {
+                    crate::mdns::LanChange::Discovered(peer) => peer,
+                    crate::mdns::LanChange::Gone(gone) => {
+                        let id = fips_core::identity::PeerIdentity::from_npub(&gone.npub);
+                        if let Ok(id) = id
+                            && self.peers.contains_key(id.node_addr())
+                        {
+                            linked.push((*id.node_addr(), Advert::Gone(gone.addr)));
+                        }
+                        continue;
+                    }
+                };
                 let Some((transport_id, dial_addr)) =
-                    self.find_udp_transport_for_remote_addr(peer.addr, None)
+                    mdns_lane(&lanes, peer.addr, &peer.interfaces)
                 else {
                     debug!(
                         addr = %peer.addr,
@@ -1622,17 +1634,12 @@ impl Node {
                     );
                     continue;
                 }
-                // A linked peer's advert is a path candidate on the UDP
-                // instance on its interface (multipath v1 draft, Section
-                // 5.4, the note); its offer to the LAN set below stays.
-                if self.peers.contains_key(identity.node_addr())
-                    && let Some((lane, addr)) = mdns_lane(&lanes, peer.addr, &peer.interfaces)
-                {
-                    linked.push((
-                        *identity.node_addr(),
-                        lane,
-                        TransportAddr::from_socket_addr(addr),
-                    ));
+                // A linked peer's advert is a path candidate too (multipath
+                // v1 draft, Section 5.4, the note); its offer to the LAN
+                // set below stays.
+                if self.peers.contains_key(identity.node_addr()) {
+                    let addr = TransportAddr::from_socket_addr(dial_addr);
+                    linked.push((*identity.node_addr(), Advert::Found(transport_id, addr)));
                 }
                 let pair = PendingPair {
                     node: *identity.node_addr(),
@@ -1675,8 +1682,8 @@ impl Node {
             }
         }
 
-        for (node_addr, lane, addr) in linked {
-            self.intake(&node_addr, Feed::Mdns, lane, addr).await;
+        for (node_addr, advert) in linked {
+            self.intake_mdns(&node_addr, advert).await;
         }
         self.dial_pending_lan(on_link).await;
     }
@@ -2178,8 +2185,8 @@ impl Node {
                     // keeps the choice independent of HashMap iteration
                     // order. With UDP up but none accepting, browse only:
                     // the node can still dial what it finds, from the
-                    // lowest-id binding as find_udp_transport_for_remote_addr
-                    // does. With no UDP up, the runtime refuses to start.
+                    // binding mdns_lane gives. With no UDP up, the runtime
+                    // refuses to start.
                     let mut udp: Vec<_> = self
                         .transports
                         .iter()
@@ -3659,11 +3666,11 @@ impl Node {
     /// The candidate is matched as a pair. Every transport its spec admits
     /// is tried, whether or not it is operational: the type must be equal,
     /// and so must the instance where the spec names one. On each, the
-    /// address is taken as its string, or as the IPv4-mapped address a
-    /// dual-stack UDP socket reaches it at, and the pair matches when the peer
-    /// holds it as its active path. An Ethernet address (`interface/mac`)
-    /// therefore never matches the MAC its path holds, as the string
-    /// comparison this replaces never matched it. Trying every admitted
+    /// address is taken as [`Node::path_addr`] gives it, or as the IPv4-mapped
+    /// address a dual-stack UDP socket reaches it at, and the pair matches
+    /// when the peer holds it as its active path. An Ethernet address
+    /// (`interface/mac`) therefore never matches the MAC its path holds, as
+    /// the string comparison this replaces never matched it. Trying every admitted
     /// transport, not only the one a dial would pick, keeps an unqualified
     /// address matching the instance the peer is on when two instances of a
     /// type share an address family. A peer held on a NAT-traversal
@@ -3689,7 +3696,7 @@ impl Node {
         {
             return false;
         }
-        let addr = TransportAddr::from_string(&candidate.addr);
+        let addr = self.path_addr(candidate);
         if peer
             .transport_id()
             .is_none_or(|id| !self.transports.contains_key(&id))
@@ -4056,7 +4063,7 @@ impl Node {
         //
         // Bind / external address fields are cleared since the socket is
         // already bound.
-        let inherited_config = traversal.transport_config.clone().unwrap_or_else(|| {
+        let mut udp_config = traversal.transport_config.clone().unwrap_or_else(|| {
             let mut cfg = self
                 .lookup_udp_config(traversal.transport_name.as_deref())
                 .or_else(|| self.lookup_udp_config(None))
@@ -4066,10 +4073,13 @@ impl Node {
             cfg.external_addr = None;
             cfg
         });
+        // A config the embedder passed has not been through
+        // `Config::apply_floors`.
+        crate::config::raise_mtu("transport_config.mtu", &mut udp_config.mtu);
         let mut transport = crate::transport::udp::UdpTransport::new(
             transport_id,
             traversal.transport_name.clone(),
-            inherited_config,
+            udp_config,
             packet_tx,
         );
         transport.set_classifier(crate::nostr::classify_datagram);

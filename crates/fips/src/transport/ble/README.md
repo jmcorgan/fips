@@ -42,10 +42,13 @@ that adds its backend and its arm in the cascade.
 - `mod.rs`: `BleTransport<I: BleIo>` and its background tasks.
   - Lifecycle: `start_async` listens, starts continuous advertising of the
     UUID and the bound PSM, and starts the scan and probe loop;
-    `stop_async` stops them and every connection.
+    `stop_async` stops them and every connection. With
+    `accept_connections` off there is no listener, and so no advertising.
   - Pubkey exchange: each side sends `[0x00][x-only public key:32]` on a
     new channel and reads the other's, each under a 5 s timeout, so a
-    peer that neither drains nor answers cannot hold the task.
+    peer that neither drains nor answers cannot hold the task. A channel
+    whose send MTU is known and below `MTU_FLOOR` (256, in `../mod.rs`) is
+    refused before anything is written, and counts as a failed exchange.
   - Admission (`arbitrate`, `admit_inbound`, `settle_dialled`): what to do
     with a newly identified link given the other links claiming the same
     node, described under the rules below.
@@ -69,16 +72,18 @@ that adds its backend and its arm in the cascade.
   - `send_loop` and `receive_loop`: the per-connection writer and the
     framed reader.
   - It declares `accept_tests` (Unix only), `close_tests`, `lane_tests`,
-    `admission_tests`, `retry_tests`, `dial_backoff_tests` and `mtu_tests`
-    from `tests/`, and
-    still carries an inline `mod tests` block.
+    `admission_tests`, `retry_tests`, `dial_backoff_tests`, `mtu_tests`,
+    `tie_tests`, `psm_tests` and `advertise_tests` from `tests/`, and still
+    carries an inline `mod tests` block.
 - `io.rs`: the seam. `BleIo` (listen and report the PSM actually bound,
   connect, start and stop advertising and scanning, local address),
   `BleStream`, `BleAcceptor`, `BleScanner` and `ScanAdvert`, and the
   `MockBleIo` family of test doubles.
 - `io_linux.rs` (glibc Linux): `BluerIo`, the BlueZ backend, and the
   128-bit `FIPS_SERVICE_UUID` and the PSM service-data UUID as BlueZ
-  wants them. Its scan-start and dial-address tests come from `tests/`.
+  wants them. On a host with several adapters a dial is bound to the
+  transport's own one, since the kernel otherwise picks one itself. Its
+  scan-start and dial-address tests come from `tests/`.
 - `io_radio.rs` (Android, macOS, tests): a backend over a radio someone
   else operates. `BleRadio` is the small command surface the embedder
   implements; `BleRadioBridge` is the channel machinery around one radio,
@@ -117,7 +122,9 @@ that adds its backend and its arm in the cascade.
   `discover()`, deduplicated by address, with the public key once an
   exchange has confirmed it.
 - `addr.rs`: `BleAddr` parsing and formatting, and conversion from
-  `bluer` addresses on BlueZ builds.
+  `bluer` addresses on BlueZ builds. A link's address is always the
+  formatted one, with the radio's own adapter name and upper-case hex; the
+  node puts a configured address in that form before it dials.
 - `stats.rs`: `BleStats`, the send and receive counters plus one counter
   per connect outcome (timeouts, errors, failed exchanges, evictions,
   duplicate declines and replacements, aborted handshakes), and the
@@ -142,11 +149,17 @@ that adds its backend and its arm in the cascade.
 - A simultaneous dial is settled the same way at both ends: inside the
   tie window, with the links in opposite directions, both keep the link
   the smaller node dialled. Arrival order differs between the two ends;
-  the node ordering does not.
+  the node ordering does not. The window is `TIE_WINDOW`, 10 s, and no
+  setting changes it: ends with different windows could each close the
+  link the other keeps.
 - The pubkey exchange's `0x00` prefix reads to the framer as an FMP
   frame with an arbitrary length, so the framer must not run on a channel
   until the exchange has been consumed. One reader is threaded through
   both phases to keep that order.
+- A PSM is learned from a peer only inside the LE dynamic range, `0x0080`
+  to `0x00FF` (`psm::LEARNED_PSMS`): the decoders and the scan loop ignore
+  any other number, which leaves one learned earlier in place. The
+  configured PSM is not checked.
 - A learned PSM is forgotten only when a dial at that PSM is refused,
   never on a timeout: on BlueZ nothing would re-learn it, since
   `DeviceAdded` fires once per discovery session.

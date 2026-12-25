@@ -14,8 +14,9 @@ child module and reaches its private items.
 - `election.rs`, of `election.rs`: initiator election, outbound initiator
   dedup, and the replay cache's expiry and cap.
 - `failures.rs`, of `failures.rs`: the per-npub failure streaks, the warning
-  window, cooldowns, protocol-mismatch cooldowns, observed skew and the size
-  cap.
+  window, cooldowns, protocol-mismatch cooldowns, a refetch no relay answered
+  starting the streak over but ending neither cooldown, observed skew and the
+  size cap.
 - `rules.rs`, of `rules.rs`: the specification's worked example (the offer
   and answer bodies, the answer's checks, the freshness table, the node-address
   ordering of a dual initiation and the replayed copy), and the text and

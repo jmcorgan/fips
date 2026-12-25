@@ -714,7 +714,7 @@ async fn crossed_handshakes_on_one_of_two_links_keep_the_pair_peered() {
 
 /// Two identified nodes, node 1 the larger, peered over one link node 0
 /// dialled, with the link verified at node 1 by node 0's frames.
-async fn peered_pair() -> Vec<TestNode> {
+pub(super) async fn peered_pair() -> Vec<TestNode> {
     let mut nodes = vec![
         make_test_node_ble_identified(1).await,
         make_test_node_ble_identified(2).await,

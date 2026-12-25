@@ -100,7 +100,7 @@ Nym is outbound-only (no inbound listener), so there are no
 | `handshakes_aborted` | Inbound handshakes aborted to free an in-flight slot |
 | `connect_timeouts` | Connection timeout count |
 | `connect_errors` | Outbound connects that failed with an error rather than timing out |
-| `pubkey_exchange_failures` | Connections dropped because the pre-handshake pubkey exchange failed |
+| `pubkey_exchange_failures` | Connections dropped because the pre-handshake pubkey exchange failed, or was not started because the peer takes fewer than 256 bytes at a time |
 | `pool_evictions` | Connection-pool entries evicted |
 | `advertisements_sent` | BLE advertisements emitted |
 | `scan_results` | BLE scan results observed |

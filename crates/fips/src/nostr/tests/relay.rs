@@ -287,6 +287,10 @@ async fn the_adapter_answers_a_relay_that_requires_authentication() {
         "the advert did not reach the relay and come back: {} events",
         fetched.events.len()
     );
+    assert!(
+        fetched.answered,
+        "the relay's answer after the authentication was not taken as finished"
+    );
 }
 
 /// The break test of the one before: a client with no authenticator cannot
@@ -463,6 +467,7 @@ async fn a_flooding_relay_adds_only_its_newest_few_matches_beside_an_honest_rela
     let ids = |events: &[Event]| events.iter().map(|e| e.id).collect::<Vec<_>>();
     assert_eq!(ids(&found.events), ids(&expected));
     assert!(found.unmatched, "the strangers' adverts were not noted");
+    assert!(found.answered, "the relays finished their answers");
 }
 
 /// The same relay never saying it is done: the fetch ends at its timeout

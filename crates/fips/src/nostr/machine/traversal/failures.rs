@@ -187,6 +187,21 @@ impl FailureState {
         }
     }
 
+    /// Reset the streak after an advert refresh that no relay answered. The
+    /// relays carry a traversal's signals, so failures while they are out of
+    /// reach say nothing about the peer. A cooldown still running stands, a
+    /// protocol mismatch's among them: their silence is no reason to end it.
+    pub fn reset_unanswered(&mut self, npub: &str, now_ms: u64) {
+        let running = |until: Option<u64>| until.is_some_and(|t| t > now_ms);
+        let held = self
+            .inner
+            .get(npub)
+            .is_some_and(|e| running(e.cooldown_until_ms) || running(e.mismatch_until_ms));
+        if !held {
+            self.reset_streak_after_refresh(npub);
+        }
+    }
+
     /// Record a fatal protocol mismatch against `npub` and apply
     /// `cooldown_ms` immediately (independent of the streak threshold).
     ///

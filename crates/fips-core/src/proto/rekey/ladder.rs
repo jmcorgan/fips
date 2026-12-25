@@ -27,7 +27,8 @@ pub(crate) fn later<I: Instant>(t: I, d: Duration) -> I {
 pub(crate) enum Rung {
     /// A resend, or for the rekey msg3 ladder a probe rung.
     Send,
-    /// A keepalive under the current epoch and nothing else.
+    /// No resend: on the rekey msg3 ladder a keepalive under the current
+    /// epoch and nothing else, on a retained msg3's ladder nothing at all.
     Keepalive,
 }
 
@@ -46,6 +47,13 @@ impl Schedule {
         keepalive: 0,
         len: 0,
     };
+
+    /// One rung at `at` that resends nothing.
+    pub(crate) fn quiet(at: Duration) -> Self {
+        let mut sched = Self::EMPTY;
+        sched.push(millis(at), Rung::Keepalive);
+        sched
+    }
 
     /// The offset of resend `i` (from 0) of a doubling ladder whose first
     /// interval is `first`: `first`, `3 first`, `7 first`, and so on.

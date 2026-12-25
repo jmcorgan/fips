@@ -454,7 +454,7 @@ filter's set bits that the announced filter also sets. An unrelated
 filter overlaps at about its own fill ratio, and a returned one at 1.0.
 The announce is rejected when its overlap with any of them exceeds
 `fill + δ × (1 − fill)`, with δ = `node.bloom.child_echo_threshold`
-(default `0.8`, `1.0` disables it). The scaled form rejects a full
+(default and least `0.8`, `1.0` disables it). The scaled form rejects a full
 return at any fill below the FPR cap while still merging a subtree that
 holds no more than the bound's share of any of those filters, as
 happens when a peer with descendants becomes a child. An echo of a

@@ -43,16 +43,19 @@ the node key the Nostr code signs with.
   - A peer's event whose id or signature does not verify is counted in
     `forged` and logged at debug (`EventForged`), with a warning
     (`EventsForged`) each time the count reaches a power of two, as shed
-    signals are. The stream counts every forged advert. The dial fetch
-    tests the author first, so it counts a forged advert under the peer's
-    key only. The refetch drops every forged event before choosing the
-    newest, counting each, so what is dropped is treated as if no relay had
-    sent it: a forged newer advert does not hold back a genuine refresh,
-    and an answer of forged events alone evicts. A fetch reports whether it
-    left out events its filter does not match; a refetch that found nothing
-    else is skipped, not taken as the advert's absence. A traversal's inbox
-    lookup drops a forged inbox relay list the same way, counting each, so
-    a forged newer list cannot choose the relays our signals go to.
+    signals are. The stream counts every forged advert. The dial fetch and
+    the refetch take the newest advert by the peer that passes the ingest
+    checks (`newest_checked`), so an event those refuse, a forged one among
+    them, does not hide an older one that passes. The dial fetch tests the
+    author first, so it counts a forged advert under the peer's key only.
+    The refetch drops every forged event before that, counting each, as if
+    no relay had sent it, so an answer of forged events alone evicts. A
+    fetch reports whether it left out events its filter does not match, and
+    whether any relay finished its answer; a refetch that found nothing
+    evicts only when a relay finished and none was left out, and is
+    otherwise skipped, not taken as the advert's absence. A traversal's
+    inbox lookup drops a forged inbox relay list the same way, counting
+    each, so a forged newer list cannot choose the relays our signals go to.
   - Every step ends with a prune once the earliest entry is due to go, and
     the release of the cache-full warning's latch; a deadline at the
     earliest expiry makes the prune happen on time with no input.
@@ -101,7 +104,9 @@ the node key the Nostr code signs with.
   action whose result the machine no longer expects is ignored when the
   result arrives.
 - A refetch that refreshes or evicts a peer's advert resets the peer's
-  failure streak in the same step as its reply.
+  failure streak in the same step as its reply. So does one that no relay
+  answered, unless the peer is in a cooldown: with the relays out of reach
+  every traversal fails, and those failures must not put the peer in one.
 - Every check of a traversal keeps the order the code before the machine
   gave it, the skew noted before the answer is checked and the admission
   slot taken before the capacity check among them.

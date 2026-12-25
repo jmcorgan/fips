@@ -42,6 +42,7 @@ __pycache__/
 # Root-anchored so legitimately-tracked fips.yaml under packaging/ and
 # examples/ stays included.
 /fips.key
+/fips.key.tmp
 /fips.pub
 /fips.yaml
 

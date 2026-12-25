@@ -235,7 +235,7 @@ async fn lan_setup(claims: u8) -> LanSetup {
 
     let held = dial_claims(&mut nodes, claims, true).await;
 
-    let advert = crate::mdns::LanEvent::Discovered(crate::mdns::LanDiscoveredPeer {
+    let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: nodes[0].node.identity().npub(),
         scope: None,
         addr: LAN_ADDR.parse().unwrap(),
