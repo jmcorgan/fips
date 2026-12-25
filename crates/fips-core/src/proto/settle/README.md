@@ -63,7 +63,11 @@ or are compiled for the unit tests alone.
   new epoch from a held peer is held beside the peering as a leg, and is judged
   by `Gates::admit_leg` instead: the same floors, replay memory and dampener,
   then the redial memory, with no stamp, which the leg's swap takes
-  (`Gates::swapped`). The node holds one, in its `Table`, as its own restart
+  (`Gates::swapped`). The gates forget an ephemeral after `Params::interval`,
+  sooner than a leg is reaped, so the table itself (`Table::copied`) refuses a
+  copy of a pending leg's msg1 for as long as the leg is held, whichever source
+  the copy comes as; one that comes as a replacement never reaches the gate, so
+  it stamps nothing. The node holds one, in its `Table`, as its own restart
   gates. The memory holds only identities with something live: a question about
   an identity with no memory inserts none, and an identity whose stamp,
   replays, msg1s put off, silence, redial memory, chains and bar have all

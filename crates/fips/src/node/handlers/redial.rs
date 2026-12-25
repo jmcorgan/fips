@@ -46,15 +46,16 @@
 //! under the identity's silent-session back-off, holds one back while
 //! another redial of the peer is pending and under 1 s old (an older one
 //! gives way), refuses one whose ephemeral armed a redial of the peer in the
-//! last 15 s or when the memory of them is full, and one the dampener
-//! holds; it asks for the answer of the rest, beside the held peering. The
-//! node runs the ACL and draws the leg's session index; only once the ACL
-//! has passed it is the msg1's ephemeral noted, by the node in the held
-//! link's replay record and by the core in the redial memory, so a genuine
-//! dial refused by a gate is judged again at its next resend. A redial the ACL
-//! refuses, or one no session index is left for, has its connection closed
-//! at once unless a live link uses it, as any msg1 refused after its answer
-//! is asked for does. The core keeps the pending redials; the node's
+//! last 15 s or armed the leg still pending, or when the memory of them is
+//! full, and one the dampener holds; it asks for the answer of the rest,
+//! beside the held peering. The node runs the ACL and draws the leg's
+//! session index; only once the ACL has passed it is the msg1's ephemeral
+//! noted, by the node in the held link's replay record and by the core in
+//! the redial memory, so a genuine dial refused by a gate is judged again at
+//! its next resend. A redial the ACL refuses, or one no session index is left
+//! for, has its connection closed at once unless a live link uses it, as any
+//! msg1 refused after its answer is asked for does. The core keeps the
+//! pending redials; the node's
 //! [`RedialMap`](crate::node::settle::RedialMap) is a cache of them, by
 //! the index each leg's msg2 named, rebuilt after every step.
 
@@ -90,8 +91,8 @@ use tracing::{debug, warn};
 enum Held {
     /// Another redial of the peer is pending and under 1 s old.
     Slot,
-    /// Its ephemeral armed a redial of the peer in the last 15 s, or the
-    /// memory of them is full.
+    /// Its ephemeral armed a redial of the peer in the last 15 s or the leg
+    /// still pending, or the memory of them is full.
     Seen,
     /// The restart dampener holds the peer.
     Dampened,

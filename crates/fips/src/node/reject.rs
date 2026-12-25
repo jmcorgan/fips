@@ -268,8 +268,8 @@ pub enum HandshakeReject {
     /// [`HandshakeStats::redial_held`](crate::node::stats::HandshakeStats).
     RedialHeld,
     /// A redial whose msg1 ephemeral already armed a redial of the peer in
-    /// the last 15 s, or with that memory full. A sustained rate is replayed
-    /// msg1s. Tracked via
+    /// the last 15 s, or armed the redial or restart of it still pending, or
+    /// with that memory full. A sustained rate is replayed msg1s. Tracked via
     /// [`HandshakeStats::redial_seen`](crate::node::stats::HandshakeStats).
     RedialSeen,
     /// A redial of a peer whose peering this node replaced within 15 s: the

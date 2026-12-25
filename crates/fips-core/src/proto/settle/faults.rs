@@ -207,6 +207,10 @@ pub(crate) enum Fault {
     RestartTearsDownAtMsg1,
     /// A restart held as a leg stamps the dampener at its admission.
     RestartStampsAtOpen,
+    /// A copy of a held redial's or restart's msg1 from another address
+    /// is answered once the redial memory has let its ephemeral go or the
+    /// peering it was held beside is lost or replaced.
+    CandidateCopyAnswered,
     /// A redial's leg is never reaped.
     RedialNeverExpires,
     /// A redial the ACL passed and no session index could be drawn for
@@ -605,6 +609,7 @@ impl Fault {
         Self::RedialTearsDownAtMsg1,
         Self::RestartTearsDownAtMsg1,
         Self::RestartStampsAtOpen,
+        Self::CandidateCopyAnswered,
         Self::RedialNeverExpires,
         Self::AuthorizedRedialUnnoted,
         Self::RedialMemoryLapses,

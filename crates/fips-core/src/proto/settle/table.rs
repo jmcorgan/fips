@@ -894,10 +894,15 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         // Read before the gate, which changes the memory it is read from.
         let spared = source == Source::Replacement
             && self.gates.spares(&peer, &read.ephemeral, now, &self.params);
+        let copied = self.copied(&peer, &read.ephemeral);
         let refused = if self.full() {
             Some(Denial::Full)
         } else if source == Source::Replacement && fault!(ReplacementUngated) {
             None
+        } else if source == Source::Replacement && copied.is_some() {
+            // Not left to the gate, which stamps the dampener as it accepts
+            // a replacement of a heard peering, nor put off by its floor.
+            copied.map(Denial::Gate)
         } else {
             let ask = Ask {
                 source,
@@ -908,6 +913,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             };
             self.gates
                 .gate(peer, ask, now, &self.params)
+                .or(copied)
                 .map(Denial::Gate)
         };
         if let Some(why) = refused {
@@ -964,6 +970,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             };
             self.gates
                 .admit_leg(peer, ask, now, &self.params)
+                .or_else(|| self.copied(&peer, &read.ephemeral))
                 .map(Denial::Gate)
         };
         if let Some(why) = refused {
@@ -1384,7 +1391,9 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
                 {
                     None
                 }
-                r => r.map(Denial::Gate),
+                r => r
+                    .or_else(|| self.copied(&peer, &read.ephemeral))
+                    .map(Denial::Gate),
             }
         };
         if let Some(why) = refused {
@@ -1411,6 +1420,27 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         };
         let age = now.saturating_duration_since(*at);
         self.gates.slot(peer, ephemeral, age, now, &self.params)
+    }
+
+    /// The refusal of a msg1 whose `ephemeral` the msg1 of `peer`'s pending
+    /// leg, a redial or a restart, carried. Any copy of that msg1 other than
+    /// a resend from the leg's address, which its stored answer meets first,
+    /// is discarded for as long as the leg is held (FRC-1201 Section 5.7):
+    /// past the redial memory's interval, and after the peering it was held
+    /// beside is lost or replaced.
+    fn copied(
+        &self,
+        peer: &NodeAddr,
+        ephemeral: &EphemeralDigest,
+    ) -> Option<super::gates::Refusal> {
+        if fault!(CandidateCopyAnswered) || node_fault!(CandidateCopyAnswered) {
+            return None;
+        }
+        self.redials
+            .get(peer)
+            .and_then(|(link, _)| self.answered.get(link))
+            .filter(|a| a.ephemeral == *ephemeral)
+            .map(|_| super::gates::Refusal::Redialed)
     }
 
     /// Whether the leg on `link` answers a restart held as a leg.

@@ -218,7 +218,8 @@ pub struct HandshakeStats {
     /// first arrived and 2.5 s not yet passed since its first refusal.
     pub redial_held: u64,
     /// Redials refused as a msg1 ephemeral that already armed a redial of
-    /// the peer in the last 15 s, or over that memory's bound.
+    /// the peer in the last 15 s, or armed the redial or restart of it still
+    /// pending, or over that memory's bound.
     pub redial_seen: u64,
     /// Redials refused while the restart dampener held the peer: its
     /// peering was replaced within 15 s.

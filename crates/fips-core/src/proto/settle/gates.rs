@@ -185,8 +185,10 @@ pub enum Refusal {
     ReplayFull,
     /// The identity's silent-session back-off is running at this epoch.
     Silent,
-    /// The redial's ephemeral already armed a redial of the identity within
-    /// [`Params::interval`], or [`Params::replays`] of them did.
+    /// The msg1's ephemeral already armed a redial or a restart leg of the
+    /// identity within [`Params::interval`], or [`Params::replays`] of them
+    /// did; or it armed the leg still pending, which the table refuses from
+    /// its own record and not from this memory.
     Redialed,
     /// The redial's proof would have made [`Params::loops`] split redial
     /// swaps, or [`Params::flips`] alternating ones, of the identity in a

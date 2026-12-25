@@ -473,3 +473,157 @@ async fn a_rekey_msg1_at_the_pair_a_restart_leg_shares_with_the_held_link_is_ans
     );
     assert_eq!(left, Some(leg), "the restart leg is left as it was");
 }
+
+/// A capture of A's earlier run held at B as a restart leg, still pending
+/// when B, hearing nothing from A for its 30 s link-dead timeout, loses the
+/// peering: the capture and the leg's link.
+async fn leg_outliving_the_peering(pair: &mut Pair) -> (Vec<u8>, LinkId) {
+    let a = pair.a_addr();
+    let data = capture(pair, EARLIER_EPOCH, 0xC0FFEE);
+    quiet_for_16_s(pair).await;
+    let mut first = replay(pair, data.clone()).await;
+    let leg = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    for _ in 0..20 {
+        if !pair.b_holds_a() {
+            break;
+        }
+        pair.run(1).await;
+    }
+    assert!(
+        msg2s(&mut first) == 1 && !pair.b_holds_a(),
+        "precondition: the capture was answered once and B has lost A"
+    );
+    let leg = leg.expect("precondition: the capture is held as a leg");
+    assert_eq!(
+        pair.nodes[1].node.redials.of(&a).map(|r| r.link),
+        Some(leg),
+        "precondition: the leg is still pending after the loss"
+    );
+    (data, leg)
+}
+
+/// A replayed restart msg1 of A's earlier run, held as a leg, and sent again
+/// from another address after B has lost A and while the leg is still
+/// pending: B sends nothing there, does not hold A again, and logs the msg1
+/// as a copy, not as a restart of a peering it no longer has.
+#[tokio::test]
+async fn a_replayed_restart_msg1_sent_again_from_another_address_after_the_peering_is_lost_draws_no_second_msg2()
+ {
+    const COPY: &str =
+        "Msg1 from a peer not held is a copy of its pending redial's or restart's, dropping";
+    const RESTART: &str = "Epoch mismatch inside the peering's restart interval, dropping msg1";
+
+    let mut pair = Pair::new(Multipath::On, true).await;
+    pair.run(60).await;
+    let a = pair.a_addr();
+    let (data, leg) = leg_outliving_the_peering(&mut pair).await;
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    let mut second = replay(&mut pair, data).await;
+    drop(guard);
+    let drawn = msg2s(&mut second);
+    let held = pair.b_holds_a();
+    let after = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    cleanup_nodes(&mut pair.nodes).await;
+    assert!(
+        drawn == 0 && !held && after == Some(leg),
+        "defect: the copy drew {drawn} msg2s, B holds A: {held}, leg {leg:?} then {after:?}"
+    );
+    assert!(
+        logs.line(COPY).is_some() && logs.line(RESTART).is_none(),
+        "defect: the copy was not logged as one, or was logged as a restart of a held peering"
+    );
+}
+
+/// The same copy once another msg1 of A's earlier run has set A up again at
+/// B, unheard: it does not replace that peering, and draws no msg2.
+#[tokio::test]
+async fn a_replayed_restart_msg1_sent_again_from_another_address_does_not_replace_the_unheard_peering_set_up_since()
+ {
+    let mut pair = Pair::new(Multipath::On, true).await;
+    pair.run(60).await;
+    let a = pair.a_addr();
+    let (data, leg) = leg_outliving_the_peering(&mut pair).await;
+    let another = capture(&pair, EARLIER_EPOCH, 0xC0FFEF);
+    let _tap = replay(&mut pair, another).await;
+    let before = b_session(&pair);
+    // Past the floor under which an unheard peering is never replaced.
+    pair.run(3).await;
+    let pending = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let stood = b_session(&pair);
+    let mut copied = replay(&mut pair, data).await;
+    let drawn = msg2s(&mut copied);
+    let after = b_session(&pair);
+    cleanup_nodes(&mut pair.nodes).await;
+    assert!(
+        before.is_some() && stood == before && pending == Some(leg),
+        "precondition: B holds A anew beside the pending leg: {before:?}, {stood:?}, {pending:?}"
+    );
+    assert!(
+        drawn == 0 && after == before,
+        "defect: the copy drew {drawn} msg2s and B's peering went from {before:?} to {after:?}"
+    );
+}
+
+/// The same copy, from A's own address, once A's dial has set A up again at
+/// B, B has heard it, and nothing has reached B for 16 s: it does not
+/// replace that peering, and A's next genuine restart is answered at its
+/// first msg1, as if the copy had not come.
+#[tokio::test]
+async fn a_restart_after_a_refused_copy_of_a_pending_restarts_msg1_is_answered_at_its_first_msg1() {
+    const REFUSED: &str = "Same-epoch msg1 inside the peering's replacement interval, dropping";
+
+    let mut pair = Pair::new(Multipath::On, true).await;
+    pair.run(60).await;
+    let a = pair.a_addr();
+    pair.cut_b(true);
+    // Late in B's 30 s link-dead timeout, so the leg is young at the loss.
+    pair.run(27).await;
+    let epoch = restart_a(&mut pair).await;
+    let a_at = pair.nodes[0].addr.clone();
+    let dial = std::iter::from_fn(|| pair.nodes[1].packet_rx.try_recv().ok())
+        .find(|p| phase(p) == Some(PHASE_MSG1))
+        .expect("precondition: A's new run dialed B");
+    let data = capture(&pair, epoch, 0xC0FFEE);
+    let mut tap = replay(&mut pair, data.clone()).await;
+    let leg = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    pair.cut_b(true);
+    for _ in 0..8 {
+        if !pair.b_holds_a() {
+            break;
+        }
+        pair.run(1).await;
+    }
+    assert!(
+        msg2s(&mut tap) == 1 && leg.is_some() && !pair.b_holds_a(),
+        "precondition: the capture is held as a leg and B has lost A"
+    );
+    pair.cut_b(false);
+    replay_at(&mut pair, &a_at, dial.data).await;
+    assert!(
+        pair.b_holds_a() && pair.heartbeat(0, 1).await,
+        "precondition: A's dial set A up again, and B has heard it"
+    );
+    quiet_for_16_s(&mut pair).await;
+    let before = b_session(&pair);
+    let pending = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    assert_eq!(pending, leg, "precondition: the leg is still pending");
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    replay_at(&mut pair, &a_at, data).await;
+    drop(guard);
+    let after = b_session(&pair);
+    let refused = logs.line(REFUSED).is_some();
+    let was = pair.nodes[1].node.stats().handshake.snapshot();
+    restart_a(&mut pair).await;
+    let msg1s = hand(&mut pair, 1, PHASE_MSG1).await;
+    let r = since(&pair.nodes[1].node.stats().handshake.snapshot(), &was);
+    cleanup_nodes(&mut pair.nodes).await;
+    assert_eq!(msg1s, 1, "precondition: A's second restart dialed B");
+    assert!(
+        refused && after == before,
+        "defect: the copy was not refused as a replacement: {before:?} then {after:?}"
+    );
+    assert_eq!(
+        r.restarts_held, 1,
+        "defect: A's restart after the refused copy was not answered at its first msg1: {r:?}"
+    );
+}
