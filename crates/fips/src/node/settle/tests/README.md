@@ -18,10 +18,12 @@ tests.
   `../table.rs` denies wildcard arms and holds none, with `wildcard_arms` and
   `denies_wildcards` for another file that does the same. It is a child module
   of `../table.rs`, declared there with `#[path]`, as `node::settle::table::tests`.
-- `census.rs`: every field of `Node` and of the path driver, each with what
-  holds it (a map wrapper of this module, the facets of the table whose rows
-  it holds, or an exemption with its reason), read against the structs'
-  source; that every facet has a field and every map wrapper is the table's;
+- `census.rs`: every field of `Node`, of the path driver, and of the node's
+  runtime and its parts, each with what holds it (a map wrapper of this
+  module, the facets of the table whose rows it holds, or an exemption with
+  its reason), read against the structs' source; that every facet has a field
+  and every map wrapper is the table's; that a struct inside another names the
+  facets of the field that holds it;
   that `ActivePeer` has no setter but the listed ones; and that every field of
   the peer's record is `pub(super)`. Each scan finds a planted line. The
   sources are read with LF line endings, and a test reads and plants in a
@@ -98,9 +100,9 @@ by line, so a CRLF checkout reads as an LF one.
 
 ## Rules for this level
 
-- A new field of `Node` or of the path driver takes a line in `census.rs`
-  in the same change; a new exemption states why no change to a held peer
-  writes the field.
+- A new field of `Node`, of the path driver or of a part of the runtime
+  takes a line in `census.rs` in the same change, and a new part a list; a new
+  exemption states why no change to a held peer writes the field.
 - A test that builds a state no writer builds goes through `raw` and marks the
   map, as `crates/fips/src/node/settle/README.md` says; a test of a writer does not.
 - A scan that compares a file with a path written in the test names it with

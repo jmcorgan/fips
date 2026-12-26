@@ -2317,8 +2317,9 @@ async fn a_presence_edge_refreshes_the_tun_mss_ceiling_without_being_asked() {
     node.packet_rx = Some(packet_rx);
 
     let (presence_tx, presence_rx) = tokio::sync::mpsc::channel(4);
-    node.transport_presence_tx = Some(presence_tx.clone());
-    node.transport_presence_rx = Some(presence_rx);
+    node.runtime
+        .inlets
+        .stage_presence(presence_tx.clone(), presence_rx);
 
     // Nothing bound: the conservative seed.
     node.refresh_tun_mss_ceiling();
@@ -6001,8 +6002,9 @@ async fn a_narrow_transport_binding_after_start_draws_one_ipv6_minimum_warning_f
         "precondition: the late transport leaves the node short of the IPv6 minimum"
     );
     let presence = node
-        .transport_presence_tx
-        .clone()
+        .runtime
+        .inlets
+        .presence_tx()
         .expect("a started node holds the presence sender");
     for _ in 0..2 {
         presence
@@ -6125,8 +6127,9 @@ async fn a_node_whose_tun_thread_ended_draws_no_ipv6_minimum_warning_when_a_narr
     let late = node.allocate_transport_id();
     let narrow = make_udp_transport_with_mtu(late.as_u32(), 1280).await;
     node.transports.insert(late, narrow);
-    node.transport_presence_tx
-        .clone()
+    node.runtime
+        .inlets
+        .presence_tx()
         .expect("a started node holds the presence sender")
         .send(crate::transport::TransportPresence {
             transport_id: late,

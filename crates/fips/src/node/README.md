@@ -151,6 +151,9 @@ here bind to the host clock.
   outbound dial, and the discovery polls.
 - `peering/`: the sans-IO reconciler that decides which peers to dial, and
   its driver.
+- `runtime/`: the node's plumbing beside its protocol state, in parts with
+  private fields: channels the receive loop reads, and the network change
+  detector's task and trigger.
 - `settle/`: one owner per per-peer map, the transition table of what each
   change to a held peer does to its state, the executor of the settlement
   core's plans, and the live audit.

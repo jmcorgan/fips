@@ -32,6 +32,7 @@ mod peering;
 mod rate_limit;
 pub(crate) mod reject;
 mod reloadable;
+mod runtime;
 pub(crate) mod session;
 pub(crate) mod settle;
 pub(crate) use handlers::probe::ProbeJob;
@@ -608,10 +609,6 @@ pub struct Node {
     /// removal is one of its callers, so a peer that never comes back leaves
     /// nothing behind.
     path_mtu_seeded_by: HashMap<fips_core::identity::Ipv6Address, TransportId>,
-    /// The embedder's wake-up for the medium-change detector, handed out by
-    /// [`Node::netmon_trigger`] and into the detector at `start()`. Always
-    /// allocated so the trigger works whenever it is fetched.
-    netmon_trigger: netmon::NetmonTrigger,
 
     // === Transports & Links ===
     /// Active transports (owned by Node).
@@ -626,32 +623,10 @@ pub struct Node {
     /// Packet receiver (for event loop).
     packet_rx: Option<PacketRx>,
 
-    // === Child Exit Channel ===
-    /// Sender half of the runtime child-liveness channel. Cloned into the
-    /// mDNS/Nostr liveness monitor so it self-reports its
-    /// [`Child`](crate::node::lifecycle::supervisor::Child) when it exits; the
-    /// IPv6 adapter's TUN threads and DNS task report on the adapter's own exit
-    /// channel instead. Held on `self` for the rx_loop's lifetime as the
-    /// keep-alive sender so the receiver never observes a spuriously-closed
-    /// channel.
-    child_exit_tx: Option<tokio::sync::mpsc::Sender<crate::node::lifecycle::supervisor::Child>>,
-    /// Receiver half of the runtime child-liveness channel, `take()`-en by the
-    /// rx_loop select arm that feeds `Event::ChildExited` to the supervisor FSM.
-    child_exit_rx: Option<tokio::sync::mpsc::Receiver<crate::node::lifecycle::supervisor::Child>>,
-
-    // === Interface Presence Channel ===
-    /// Sender half of the interface-presence channel, cloned into every
-    /// interface-bound transport so its binder task can report attach and
-    /// detach. Held on `self` for the rx_loop's lifetime as the keep-alive
-    /// sender, exactly like [`Self::child_exit_tx`].
-    ///
-    /// Separate from the child-exit channel because presence is *reversible*:
-    /// an exit is one-way, an interface comes back.
-    transport_presence_tx: Option<crate::transport::PresenceTx>,
-    /// Receiver half of the interface-presence channel, `take()`-en by the
-    /// rx_loop select arm that feeds `Event::ChildAbsent` / `Event::ChildPresent`
-    /// to the supervisor FSM.
-    transport_presence_rx: Option<crate::transport::PresenceRx>,
+    // === Runtime ===
+    /// The node's plumbing beside its protocol state: the channels the
+    /// receive loop reads and the network change detector.
+    runtime: runtime::Runtime,
 
     // === Handshakes in flight ===
     /// The node's entries for the handshakes in flight, keyed by `LinkId`:
@@ -1149,6 +1124,7 @@ impl Node {
                     adapter_settings(&config),
                 ),
             ),
+            runtime: runtime::Runtime::default(),
             tree_state,
             bloom_state,
             coord_cache,
@@ -1156,10 +1132,6 @@ impl Node {
             transport_drops: HashMap::new(),
             links: settle::LinkTable::default(),
             packet_rx: None,
-            child_exit_tx: None,
-            child_exit_rx: None,
-            transport_presence_tx: None,
-            transport_presence_rx: None,
             handshakes: settle::HandshakeMap::default(),
             peers: settle::PeerMap::default(),
             sessions: HashMap::new(),
@@ -1252,7 +1224,6 @@ impl Node {
             // the TUN threads start and on every change to the bound set.
             node_mtu: handlers::host_link::NodeMtuFeed::new(),
             path_mtu_seeded_by: HashMap::new(),
-            netmon_trigger: netmon::NetmonTrigger::new(),
             #[cfg(unix)]
             decrypt_registered_sessions: std::collections::HashSet::new(),
             open_buf: Vec::new(),
@@ -1294,7 +1265,7 @@ impl Node {
             let mut udp = UdpTransport::new(transport_id, name, udp_config, packet_tx.clone());
             // An instance bound to an interface reports it coming and going,
             // as an Ethernet transport does, so node health tracks it.
-            if bound_to_interface && let Some(tx) = self.transport_presence_tx.clone() {
+            if bound_to_interface && let Some(tx) = self.runtime.inlets.presence_tx() {
                 udp.set_presence_tx(tx);
             }
             transports.push(TransportHandle::Udp(udp));
@@ -1318,7 +1289,7 @@ impl Node {
                 eth.set_local_pubkey(xonly);
                 // The binder task reports attach and detach here, so node
                 // health tracks the interface in both directions.
-                if let Some(tx) = self.transport_presence_tx.clone() {
+                if let Some(tx) = self.runtime.inlets.presence_tx() {
                     eth.set_presence_tx(tx);
                 }
                 transports.push(TransportHandle::Ethernet(eth));
@@ -4661,7 +4632,7 @@ impl Node {
     /// so the poke does nothing. A new `Node` has a new trigger — an embedder
     /// that rebuilds the node must fetch it again.
     pub fn netmon_trigger(&self) -> NetmonTrigger {
-        self.netmon_trigger.clone()
+        self.runtime.watch.trigger()
     }
 
     // === Sending ===

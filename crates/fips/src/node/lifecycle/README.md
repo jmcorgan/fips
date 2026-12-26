@@ -78,12 +78,15 @@ and the DNS responder.
 - `supervisor.rs`: `SupervisorFsm` with its `Child`, `Event`, `Action`,
   `Health`, `FailReason` and `SupState`, and `Supervisor`, the node's
   `supervisor` field: the published `NodeState`, the runtime handles of
-  every child (packet channel, IPv6 adapter handles and host link, Nostr
-  and LAN rendezvous, worker pools, netmon receiver and task), the UDP
-  sockets a teardown waits on, and the machine. Its module doc describes
-  the bring-up and teardown order, the bounded drain, the health policy and
-  interface presence. Its tests are an inline `mod tests`
-  block driving synthetic event sequences.
+  every child (packet sender, IPv6 adapter handles and host link, Nostr
+  and LAN rendezvous, worker pools), the UDP sockets a teardown waits on,
+  and the machine. Its module doc describes the bring-up and teardown
+  order, the bounded drain, the health policy and interface presence. The
+  channels the children report their exits and presence on, and the netmon
+  receiver and task, are in `../runtime/`. A start fills it; a teardown
+  drops the netmon receiver and task and leaves the exit and presence
+  channels for the next start to replace. The tests are an inline
+  `mod tests` block driving synthetic event sequences.
 - `workers.rs`: what a crypto worker pool that started short, or lost
   workers since, means for the node. `pool_start` keeps a pool with any
   live worker and reports its child up only if every worker started;

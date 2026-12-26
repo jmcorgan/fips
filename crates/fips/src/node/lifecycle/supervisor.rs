@@ -829,10 +829,6 @@ pub(crate) struct Supervisor {
     /// attach until the receive loop takes it, or teardown drops it.
     pub(in crate::node) learned_rx: Option<crate::ipv6tun::link::LearnedRx>,
 
-    /// The receiver of the adapter's children's exits: `Some` from the start
-    /// that opened it until the receive loop takes it.
-    pub(in crate::node) exit_rx: Option<crate::ipv6tun::lifecycle::ExitRx>,
-
     /// Sender for each UDP listen socket the transport spawn binds — its raw
     /// fd and the instance name it was configured under — armed by
     /// [`Node::enable_app_owned_udp_fd`](crate::Node::enable_app_owned_udp_fd)
@@ -881,19 +877,6 @@ pub(crate) struct Supervisor {
     #[cfg(all(test, unix))]
     pub(in crate::node) staged_pools: StagedPools,
 
-    /// Transport-medium change detection: the receiver the rx loop drains and
-    /// the detector task behind it.
-    ///
-    /// Deliberately **not** a [`Child`]. The FSM's children are the substrate
-    /// the node's health is defined against — a detector that dies makes
-    /// recovery slower, not the node unhealthy, and giving it a `Child` would
-    /// put it in the start plan, the teardown order and the N-of-M health
-    /// policy for no gain. It is spawned after bring-up and aborted in
-    /// teardown, like the runtime child-liveness monitor.
-    pub(in crate::node) netmon_rx: Option<crate::node::netmon::NetChangeRx>,
-    /// Handle for the detector task, aborted at teardown.
-    pub(in crate::node) netmon_task: Option<tokio::task::JoinHandle<()>>,
-
     /// The sans-IO lifecycle FSM authoring spawn/teardown ordering.
     pub(in crate::node) fsm: SupervisorFsm,
 }
@@ -924,7 +907,6 @@ impl Supervisor {
             host_link: None,
             datagram_rx: None,
             learned_rx: None,
-            exit_rx: None,
             #[cfg(unix)]
             udp_fd_tx: None,
             nostr_rendezvous: crate::nostr::RendezvousDriver::default(),
@@ -937,8 +919,6 @@ impl Supervisor {
             udp_sockets: Vec::new(),
             #[cfg(all(test, unix))]
             staged_pools: StagedPools::default(),
-            netmon_rx: None,
-            netmon_task: None,
             fsm: SupervisorFsm::new(),
         }
     }

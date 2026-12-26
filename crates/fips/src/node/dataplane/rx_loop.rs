@@ -137,7 +137,7 @@ impl Node {
         // node was seeded straight into Running without a start()). Holding the
         // dummy sender in the guard keeps the channel open. Same pattern as TUN
         // outbound / DNS identity.
-        let (mut child_exit_rx, _child_exit_guard) = match self.child_exit_rx.take() {
+        let (mut child_exit_rx, _child_exit_guard) = match self.runtime.inlets.take_exits() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -147,7 +147,7 @@ impl Node {
 
         // The IPv6 adapter's exit receiver, or a dummy channel: the same
         // pattern, for the same reason, as the child-liveness receiver above.
-        let (mut exit_rx, _exit_guard) = match self.supervisor.exit_rx.take() {
+        let (mut exit_rx, _exit_guard) = match self.runtime.inlets.take_adapter_exits() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -157,7 +157,7 @@ impl Node {
 
         // Interface-presence receiver, or a dummy channel — same pattern and
         // same reason as the child-liveness receiver above.
-        let (mut presence_rx, _presence_guard) = match self.transport_presence_rx.take() {
+        let (mut presence_rx, _presence_guard) = match self.runtime.inlets.take_presence() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -280,7 +280,7 @@ impl Node {
         // is disabled (or the node was seeded straight into Running without a
         // start()). Same guard pattern as TUN outbound and DNS identity: the
         // held sender keeps the channel open so the arm never sees it closed.
-        let (mut netmon_rx, _netmon_guard) = match self.supervisor.netmon_rx.take() {
+        let (mut netmon_rx, _netmon_guard) = match self.runtime.inlets.take_netmon() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);

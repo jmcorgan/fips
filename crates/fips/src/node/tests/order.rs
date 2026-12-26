@@ -864,8 +864,10 @@ async fn the_receive_loop_polls_its_arms_in_the_written_order() {
     });
     assert!(node.decrypt_fallback_tx.send(failure).is_ok());
     let (_children, rx) = primed(Child::Mdns);
-    node.child_exit_rx = Some(rx);
-    node.supervisor.exit_rx = Some(node.supervisor.ipv6tun.exits());
+    node.runtime.inlets.stage_exits(rx);
+    node.runtime
+        .inlets
+        .set_adapter_exits(node.supervisor.ipv6tun.exits());
     let exits = node.supervisor.ipv6tun.exit_sender().unwrap();
     exits.try_send(Exit::Dns).unwrap();
     // A transport no peer uses: an edge that takes the held peer's away
@@ -875,7 +877,7 @@ async fn the_receive_loop_polls_its_arms_in_the_written_order() {
         present: true,
         health_relevant: true,
     });
-    node.transport_presence_rx = Some(rx);
+    node.runtime.inlets.stage_presence(None, rx);
     let (_datagrams, rx) = primed(Datagram {
         peer: PeerKey::from_xonly(&stranger()),
         payload: vec![0; 40],
@@ -884,7 +886,7 @@ async fn the_receive_loop_polls_its_arms_in_the_written_order() {
     let (_app, rx) = primed(vec![0; 40]);
     node.supervisor.ipv6tun.install_outbound(rx);
     let (_netmon, rx) = primed(NetChange::for_test(1));
-    node.supervisor.netmon_rx = Some(rx);
+    node.runtime.inlets.set_netmon(rx);
     let (_reports, rx) = primed(SendReport {
         transport: TransportId::new(1),
         dest: "127.0.0.1:9".parse().unwrap(),
@@ -958,7 +960,7 @@ async fn learned_keys_are_read_before_a_network_change() {
     });
     node.supervisor.learned_rx = Some(rx);
     let (_netmon, rx) = primed(crate::node::netmon::NetChange::for_test(1));
-    node.supervisor.netmon_rx = Some(rx);
+    node.runtime.inlets.set_netmon(rx);
 
     holds(
         "the receive loop with a learned key",
@@ -990,7 +992,7 @@ async fn a_passed_drain_deadline_waits_for_an_arm_that_is_ready() {
     let (_packets, rx) = packet_channel(8);
     node.packet_rx = Some(rx);
     let (presence, rx) = tokio::sync::mpsc::channel(4);
-    node.transport_presence_rx = Some(rx);
+    node.runtime.inlets.stage_presence(None, rx);
 
     let edge = presence.clone();
     let arms = served(node, async move {

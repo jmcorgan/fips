@@ -1,11 +1,13 @@
 //! The census of the node's state, and the scan that keeps a peer's record
 //! closed.
 //!
-//! Every field of `Node` and of the path driver is listed here with what holds
-//! it: one of this module's per-peer map wrappers, the facets of the transition
-//! table whose rows it holds, or an exemption with its reason. The list is read
-//! against the struct's source, so a field added with no line, or a line left
-//! for a field that is gone, fails whatever the field's type. That catches what
+//! Every field of `Node`, of the path driver, and of the runtime and its parts
+//! is listed here with what holds it: one of this module's per-peer map
+//! wrappers, the facets of the transition table whose rows it holds, or an
+//! exemption with its reason. The list is read against the struct's source, so
+//! a field added with no line, or a line left for a field that is gone, fails
+//! whatever the field's type. A struct inside another has a list of its own, and
+//! the facets of the two lists are the same. That catches what
 //! a scan for types naming a peer cannot: a per-peer map inside a new struct,
 //! or behind a type alias. What it still cannot catch is a field put on the
 //! exempt list wrongly; the reason beside it is what a reader checks.
@@ -33,6 +35,9 @@ enum Held {
 
 use Held::{Exempt, Facets, Table};
 
+/// A struct's fields, each with what holds it.
+type List<'a> = &'a [(&'a str, Held)];
+
 const NODE_WIDE: &str = "node-wide: it holds nothing per peer";
 const CHANNEL: &str = "a channel end: it carries events, not state";
 const LATCH: &str = "a node-wide log latch or budget";
@@ -58,15 +63,11 @@ const NODE: &[(&str, Held)] = &[
     ("path_mtu_lookup", Facets(&[Facet::PathMtu])),
     ("node_mtu", Exempt(NODE_WIDE)),
     ("path_mtu_seeded_by", Facets(&[Facet::PathMtu])),
-    ("netmon_trigger", Exempt(NODE_WIDE)),
     ("transports", Facets(&[Facet::Verified, Facet::Connection])),
     ("transport_drops", Exempt("keyed by transport, not by peer")),
     ("links", Table),
     ("packet_rx", Exempt(CHANNEL)),
-    ("child_exit_tx", Exempt(CHANNEL)),
-    ("child_exit_rx", Exempt(CHANNEL)),
-    ("transport_presence_tx", Exempt(CHANNEL)),
-    ("transport_presence_rx", Exempt(CHANNEL)),
+    ("runtime", Exempt(NODE_WIDE)),
     ("handshakes", Table),
     ("peers", Table),
     ("sessions", Facets(&[Facet::Session])),
@@ -178,6 +179,25 @@ const PATH_DRIVER: &[(&str, Held)] = &[
     ("listings", Facets(&[Facet::PathListings])),
 ];
 
+/// Every field of the runtime, with what holds it.
+const RUNTIME: &[(&str, Held)] = &[("inlets", Exempt(CHANNEL)), ("watch", Exempt(NODE_WIDE))];
+
+/// Every field of the runtime's inlets, with what holds it.
+const INLETS: &[(&str, Held)] = &[
+    ("child_exit_tx", Exempt(CHANNEL)),
+    ("child_exit_rx", Exempt(CHANNEL)),
+    ("presence_tx", Exempt(CHANNEL)),
+    ("presence_rx", Exempt(CHANNEL)),
+    ("exit_rx", Exempt(CHANNEL)),
+    ("netmon_rx", Exempt(CHANNEL)),
+];
+
+/// Every field of the runtime's watch, with what holds it.
+const WATCH: &[(&str, Held)] = &[
+    ("task", Exempt("the network detector's task")),
+    ("trigger", Exempt(NODE_WIDE)),
+];
+
 /// The setters `ActivePeer` has, the last three only under `cfg(test)`. A
 /// peer's state changes by the event that changes it, not by a setter, so a
 /// new setter takes a line here only with a reason its state has no event.
@@ -198,6 +218,12 @@ const SETTERS: &[&str] = &[
 static NODE_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../mod.rs")));
 static PATH_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../handlers/path.rs")));
+static RUNTIME_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/mod.rs")));
+static INLETS_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/inlets.rs")));
+static WATCH_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/watch.rs")));
 static ACTIVE_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../../peer/active.rs")));
 static DATA_SOURCE: LazyLock<String> =
@@ -264,6 +290,42 @@ fn gaps(source: &str, name: &str, census: &[(&str, Held)]) -> Vec<String> {
         }
         if census[..index].iter().any(|(earlier, _)| earlier == listed) {
             wrong.push(format!("{name}.{listed} is listed twice"));
+        }
+    }
+    wrong
+}
+
+/// Where the facets of a struct's list differ from those of the field that
+/// holds the struct, each list given with its struct's name: each facet only
+/// one of the two names. A field that is not listed by facets holds none.
+fn split(outer: (&str, List), field: &str, inner: (&str, List)) -> Vec<String> {
+    let (outer, listed) = outer;
+    let (inner, parts) = inner;
+    let Some((_, held)) = listed.iter().find(|(name, _)| *name == field) else {
+        return vec![format!("{outer}.{field} has no line")];
+    };
+    let whole = match held {
+        Facets(facets) => *facets,
+        Table | Exempt(_) => &[],
+    };
+    let mut wrong = Vec::new();
+    for (part, held) in parts {
+        if let Facets(facets) = held {
+            for facet in facets.iter().filter(|facet| !whole.contains(facet)) {
+                wrong.push(format!(
+                    "{inner}.{part} holds {facet:?}, which {outer}.{field} does not list"
+                ));
+            }
+        }
+    }
+    for facet in whole {
+        if !parts
+            .iter()
+            .any(|(_, held)| matches!(held, Facets(facets) if facets.contains(facet)))
+        {
+            wrong.push(format!(
+                "{outer}.{field} lists {facet:?}, which no field of {inner} holds"
+            ));
         }
     }
     wrong
@@ -392,8 +454,77 @@ fn every_path_driver_field_has_an_owner() {
 }
 
 #[test]
+fn every_field_of_the_runtime_and_its_parts_has_an_owner_and_the_scan_finds_a_planted_one() {
+    let parts: [(&str, &str, List); 3] = [
+        (&RUNTIME_SOURCE, "Runtime", RUNTIME),
+        (&INLETS_SOURCE, "Inlets", INLETS),
+        (&WATCH_SOURCE, "Watch", WATCH),
+    ];
+    for (source, name, census) in parts {
+        assert_eq!(
+            gaps(source, name, census),
+            Vec::<String>::new(),
+            "defect: the census of {name}"
+        );
+        let planted = plant(source, name, "    by_peer: HashMap<NodeAddr, u64>,");
+        assert_eq!(
+            gaps(&planted, name, census),
+            [format!("{name}.by_peer has no line")],
+            "defect: a planted per-peer map is not found in {name}"
+        );
+        let (gone, _) = census[0];
+        assert_eq!(
+            gaps(&without(source, gone), name, census),
+            [format!("{name}.{gone} is listed and is not a field")],
+            "defect: a removed field of {name} still listed is not found"
+        );
+    }
+}
+
+#[test]
+fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
+    for (outer, field, inner) in [
+        (("Node", NODE), "paths", ("PathDriver", PATH_DRIVER)),
+        (("Node", NODE), "runtime", ("Runtime", RUNTIME)),
+        (("Runtime", RUNTIME), "inlets", ("Inlets", INLETS)),
+        (("Runtime", RUNTIME), "watch", ("Watch", WATCH)),
+    ] {
+        assert_eq!(
+            split(outer, field, inner),
+            Vec::<String>::new(),
+            "defect: the facets of {}.{field}",
+            outer.0
+        );
+    }
+
+    let held: List = &[("x", Facets(&[Facet::Session]))];
+    let exempt: List = &[("x", Exempt(NODE_WIDE))];
+    assert_eq!(
+        split(("Outer", exempt), "x", ("Inner", held)),
+        ["Inner.x holds Session, which Outer.x does not list"],
+        "defect: a facet inside an exempt field is not found"
+    );
+    assert_eq!(
+        split(("Outer", held), "x", ("Inner", exempt)),
+        ["Outer.x lists Session, which no field of Inner holds"],
+        "defect: a facet nothing inside the field holds is not found"
+    );
+    assert_eq!(
+        split(("Outer", held), "y", ("Inner", held)),
+        ["Outer.y has no line"],
+        "defect: a field that is not listed is not found"
+    );
+}
+
+#[test]
 fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_table() {
-    for (field, held) in NODE.iter().chain(PATH_DRIVER) {
+    for (field, held) in NODE
+        .iter()
+        .chain(PATH_DRIVER)
+        .chain(RUNTIME)
+        .chain(INLETS)
+        .chain(WATCH)
+    {
         if let Exempt(reason) = held {
             assert!(
                 !reason.trim().is_empty(),
@@ -407,28 +538,6 @@ fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_ta
             NODE.iter()
                 .any(|(_, held)| matches!(held, Facets(facets) if facets.contains(facet))),
             "defect: {facet:?} is held by no field of Node"
-        );
-    }
-
-    let Some((_, Facets(paths))) = NODE.iter().find(|(field, _)| *field == "paths") else {
-        panic!("defect: Node.paths holds no facets");
-    };
-    for (field, held) in PATH_DRIVER {
-        if let Facets(facets) = held {
-            for facet in *facets {
-                assert!(
-                    paths.contains(facet),
-                    "defect: PathDriver.{field} holds {facet:?}, which Node.paths does not list"
-                );
-            }
-        }
-    }
-    for facet in *paths {
-        assert!(
-            PATH_DRIVER
-                .iter()
-                .any(|(_, held)| matches!(held, Facets(facets) if facets.contains(facet))),
-            "defect: Node.paths lists {facet:?}, which no field of PathDriver holds"
         );
     }
 

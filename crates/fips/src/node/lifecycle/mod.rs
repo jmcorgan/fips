@@ -2058,16 +2058,16 @@ impl Node {
 
         // Runtime child-liveness channel. Created before any child is
         // spawned so the mDNS/Nostr liveness monitor can clone the sender and
-        // self-report its `Child` on exit. The sender stored on `self` is the
+        // self-report its `Child` on exit. The sender the inlets keep is the
         // keep-alive; the rx_loop takes only the receiver, so the channel
         // never closes spuriously while the node runs.
-        let (child_exit_tx, child_exit_rx) = tokio::sync::mpsc::channel(16);
-        self.child_exit_tx = Some(child_exit_tx);
-        self.child_exit_rx = Some(child_exit_rx);
+        self.runtime.inlets.open_exits();
         // The IPv6 adapter's TUN threads and DNS task report on a channel of
         // the adapter's own, opened for this start in the same way; the
         // receive loop maps each exit to its child.
-        self.supervisor.exit_rx = Some(self.supervisor.ipv6tun.exits());
+        self.runtime
+            .inlets
+            .set_adapter_exits(self.supervisor.ipv6tun.exits());
 
         // Interface-presence channel. Created before `create_transports` so
         // every interface-bound transport gets the sender at construction and
@@ -2076,9 +2076,7 @@ impl Node {
         // it is still `Starting`, and start-completion health resolves to
         // `Degraded` on the first publish rather than publishing `Full` and
         // correcting it a moment later.
-        let (presence_tx, presence_rx) = tokio::sync::mpsc::channel(16);
-        self.transport_presence_tx = Some(presence_tx);
-        self.transport_presence_rx = Some(presence_rx);
+        self.runtime.inlets.open_presence();
 
         // Initialize transports first (before TUN, before Nostr discovery).
         // Creation allocates each transport's id; the supervisor FSM authors
@@ -2531,7 +2529,7 @@ impl Node {
         // least one of them is actually running.
         let mon_lan = self.supervisor.lan_rendezvous.clone();
         let mon_nostr = self.supervisor.nostr_rendezvous.engine_arc();
-        if let Some(mon_tx) = self.child_exit_tx.clone()
+        if let Some(mon_tx) = self.runtime.inlets.exit_tx()
             && (mon_lan.is_some() || mon_nostr.is_some())
         {
             tokio::spawn(async move {
@@ -2554,8 +2552,7 @@ impl Node {
         // Transport-medium change detection. Spawned after bring-up so its
         // first sample sees the transports the node actually came up with, and
         // outside the FSM's child set for the reason documented on
-        // `Supervisor::netmon_rx`: a detector that dies costs recovery latency,
-        // not health.
+        // `Watch`: a detector that dies costs recovery latency, not health.
         let netmon_cfg = self.config().node.netmon.clone();
         if netmon_cfg.enabled {
             let (rx, task) = ordered!(
@@ -2563,11 +2560,11 @@ impl Node {
                 crate::node::netmon::spawn_detector(
                     netmon_cfg,
                     self.entities_snapshot.clone(),
-                    self.netmon_trigger.clone(),
+                    self.runtime.watch.trigger(),
                 )
             );
-            self.supervisor.netmon_rx = Some(rx);
-            self.supervisor.netmon_task = Some(task);
+            self.runtime.inlets.set_netmon(rx);
+            self.runtime.watch.set(task);
         } else {
             crate::node::handlers::netmon::warn_detection_disabled();
         }
@@ -2755,15 +2752,10 @@ impl Node {
         #[cfg(unix)]
         self.close_udp_sockets().await;
 
-        // The medium-change detector is a bare task with no teardown protocol
-        // of its own: it holds no node state and owns nothing but a timer, so
-        // aborting it is the whole shutdown. Dropping the receiver would also
-        // end it at its next send, but only after one more poll interval, and a
-        // stopped node should not still be sampling the network.
-        if let Some(task) = self.supervisor.netmon_task.take() {
-            ordered!(Mark::WatchEnd, task.abort());
-        }
-        self.supervisor.netmon_rx.take();
+        // The medium-change detector goes last, the task before the receiver
+        // it sends to.
+        self.runtime.watch.end();
+        self.runtime.inlets.drop_netmon();
     }
 
     /// Tell the supervisor FSM that `child` exited on its own at runtime, and
@@ -2792,12 +2784,7 @@ impl Node {
         mark!(Mark::Presence {
             transports: self.transports.len(),
         });
-        let mut edges = Vec::new();
-        if let Some(rx) = self.transport_presence_rx.as_mut() {
-            while let Ok(edge) = rx.try_recv() {
-                edges.push(edge);
-            }
-        }
+        let edges = self.runtime.inlets.edges();
 
         let mut published = None;
         let saw_edge = !edges.is_empty();

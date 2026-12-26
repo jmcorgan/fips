@@ -1,0 +1,162 @@
+//! The channels the receive loop reads, from the start that opens them to the
+//! loop that takes their receivers.
+
+use tokio::sync::mpsc;
+
+use crate::ipv6tun::lifecycle::ExitRx;
+use crate::node::lifecycle::supervisor::Child;
+use crate::node::netmon::NetChangeRx;
+use crate::transport::{PresenceRx, PresenceTx, TransportPresence};
+
+/// How many children's exits can wait for the receive loop.
+const EXITS: usize = 16;
+
+/// How many interface-presence edges can wait for the receive loop.
+const EDGES: usize = 16;
+
+/// The ends the node holds of the channels its receive loop reads.
+///
+/// A start opens a channel or is handed its receiver; the loop takes each
+/// receiver once and reads a channel nothing sends on in place of one that
+/// is not there. Where a sender is held here too, it is the keep-alive: the
+/// loop takes only the receiver, so the channel never closes while the node
+/// runs.
+#[derive(Default)]
+pub(in crate::node) struct Inlets {
+    // === Child Exit Channel ===
+    /// Sender half of the runtime child-liveness channel. Cloned into the
+    /// mDNS/Nostr liveness monitor so it self-reports its [`Child`] when it
+    /// exits; the IPv6 adapter's TUN threads and DNS task report on the
+    /// adapter's own exit channel instead. Held for the rx_loop's lifetime as
+    /// the keep-alive sender so the receiver never observes a
+    /// spuriously-closed channel.
+    child_exit_tx: Option<mpsc::Sender<Child>>,
+    /// Receiver half of the runtime child-liveness channel, taken by the
+    /// rx_loop select arm that feeds `Event::ChildExited` to the supervisor FSM.
+    child_exit_rx: Option<mpsc::Receiver<Child>>,
+
+    // === Interface Presence Channel ===
+    /// Sender half of the interface-presence channel, cloned into every
+    /// interface-bound transport so its binder task can report attach and
+    /// detach. Held for the rx_loop's lifetime as the keep-alive sender,
+    /// exactly like [`Self::child_exit_tx`].
+    ///
+    /// Separate from the child-exit channel because presence is *reversible*:
+    /// an exit is one-way, an interface comes back.
+    presence_tx: Option<PresenceTx>,
+    /// Receiver half of the interface-presence channel, taken by the rx_loop
+    /// select arm that feeds `Event::ChildAbsent` / `Event::ChildPresent` to
+    /// the supervisor FSM.
+    presence_rx: Option<PresenceRx>,
+
+    /// The receiver of the IPv6 adapter's children's exits: `Some` from the
+    /// start that opened it until the receive loop takes it. The adapter
+    /// holds the sender.
+    exit_rx: Option<ExitRx>,
+
+    /// The receiver of the changes the network detector reports: `Some` from
+    /// the start that spawned the detector until the receive loop takes it, or
+    /// teardown drops it. The detector's task holds the sender.
+    netmon_rx: Option<NetChangeRx>,
+}
+
+impl Inlets {
+    /// Open the channel the children's exits are reported on.
+    pub(in crate::node) fn open_exits(&mut self) {
+        let (tx, rx) = mpsc::channel(EXITS);
+        self.child_exit_tx = Some(tx);
+        self.child_exit_rx = Some(rx);
+    }
+
+    /// Open the channel interface-bound transports report their presence on.
+    pub(in crate::node) fn open_presence(&mut self) {
+        let (tx, rx) = mpsc::channel(EDGES);
+        self.presence_tx = Some(tx);
+        self.presence_rx = Some(rx);
+    }
+
+    /// Hold the receiver of this start's exits of the IPv6 adapter's
+    /// children.
+    pub(in crate::node) fn set_adapter_exits(&mut self, rx: ExitRx) {
+        self.exit_rx = Some(rx);
+    }
+
+    /// Hold the receiver of the network detector's changes.
+    pub(in crate::node) fn set_netmon(&mut self, rx: NetChangeRx) {
+        self.netmon_rx = Some(rx);
+    }
+
+    /// Drop the receiver of the network detector's changes, if the receive
+    /// loop has not taken it.
+    pub(in crate::node) fn drop_netmon(&mut self) {
+        self.netmon_rx = None;
+    }
+
+    /// A sender on which a child's exit is reported, once a start has opened
+    /// the channel.
+    pub(in crate::node) fn exit_tx(&self) -> Option<mpsc::Sender<Child>> {
+        self.child_exit_tx.clone()
+    }
+
+    /// A sender for an interface-bound transport's presence, once a start has
+    /// opened the channel.
+    pub(in crate::node) fn presence_tx(&self) -> Option<PresenceTx> {
+        self.presence_tx.clone()
+    }
+
+    /// The presence edges queued by now, oldest first, without waiting for
+    /// more. None once the receive loop has taken the receiver.
+    pub(in crate::node) fn edges(&mut self) -> Vec<TransportPresence> {
+        let mut edges = Vec::new();
+        if let Some(rx) = self.presence_rx.as_mut() {
+            while let Ok(edge) = rx.try_recv() {
+                edges.push(edge);
+            }
+        }
+        edges
+    }
+
+    /// Take the receiver of the children's exits.
+    pub(in crate::node) fn take_exits(&mut self) -> Option<mpsc::Receiver<Child>> {
+        self.child_exit_rx.take()
+    }
+
+    /// Take the receiver of the presence edges.
+    pub(in crate::node) fn take_presence(&mut self) -> Option<PresenceRx> {
+        self.presence_rx.take()
+    }
+
+    /// Take the receiver of the IPv6 adapter's children's exits.
+    pub(in crate::node) fn take_adapter_exits(&mut self) -> Option<ExitRx> {
+        self.exit_rx.take()
+    }
+
+    /// Take the receiver of the network detector's changes.
+    pub(in crate::node) fn take_netmon(&mut self) -> Option<NetChangeRx> {
+        self.netmon_rx.take()
+    }
+
+    /// Hold `rx` as the receiver of the children's exits, for a test that
+    /// keeps the sender.
+    #[cfg(test)]
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(in crate::node) fn stage_exits(&mut self, rx: mpsc::Receiver<Child>) {
+        self.child_exit_rx = Some(rx);
+    }
+
+    /// Hold the ends of a presence channel a test has made; with no sender,
+    /// only the receiver.
+    #[cfg(test)]
+    pub(in crate::node) fn stage_presence(
+        &mut self,
+        tx: impl Into<Option<PresenceTx>>,
+        rx: PresenceRx,
+    ) {
+        self.presence_tx = tx.into();
+        self.presence_rx = Some(rx);
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/inlets.rs"]
+mod tests;
