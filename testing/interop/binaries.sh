@@ -24,7 +24,9 @@
 # set, so one build serves every later run. Anything else, and everything when
 # it is not set, goes to binaries/ under FIPS_INTEROP_RUNS_DIR (default: this
 # directory). Two runs may build one commit at once: each builds in a
-# directory of its own, and the first rename wins.
+# directory of its own, and the first rename wins. A build that was killed
+# leaves that directory, .build.*, behind; the next build in the same place
+# removes any older than two hours.
 #
 # The source is `git archive` of the commit, so uncommitted changes are never
 # in a build, and nothing is checked out or left registered as a worktree.
@@ -37,6 +39,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SET=(fips fipsctl fipstop fips-gateway)
+# shared_tmpdir
+# shellcheck source=SCRIPTDIR/../lib/image-build.sh
+source "$SCRIPT_DIR/../lib/image-build.sh"
 
 say() { echo "binaries: $*" >&2; }
 
@@ -118,8 +123,7 @@ build_set() {
         echo "$dir"
         return 0
     fi
-    mkdir -p "$root"
-    work="$(mktemp -d "$root/.build.XXXXXX")"
+    work="$(shared_tmpdir --sweep "$root" .build)" || return 1
     say "building $version (${commit:0:12}); the output is in $work/build.log until it is done"
     if ! compile "$commit" "$work"; then
         say "building $version (${commit:0:12}) failed:"

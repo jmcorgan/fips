@@ -283,6 +283,7 @@ EVIDENCE=""
 # directory, which a CI run removes.
 keep_evidence() {
     if [ -z "$EVIDENCE" ]; then
+        mkdir -p "${FIPS_INTEROP_EVIDENCE_DIR:-/tmp}" || return 1
         EVIDENCE="$(mktemp -d "${FIPS_INTEROP_EVIDENCE_DIR:-/tmp}/ci-compat-evidence${FIPS_CI_NAME_SUFFIX:-}.XXXXXX")" || return 1 # mount-tmpdir: copies for a reader, never a bind mount
     fi
     # The keys are throwaway, but nothing needs them.

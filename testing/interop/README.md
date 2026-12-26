@@ -704,25 +704,28 @@ interop-relevant log tails for all nodes).
 
 ## CI integration
 
-The scenarios (`compat.sh`) are made to run unattended; the text below is
-about the mesh with refs of one's own choosing.
+The nightly run of each trunk tip runs the mixed-version scenarios:
+`testing/ci-local.sh --tier 3`, or its part `--tier 3 --part compat` on its
+own. `COMPAT_SUITES` in `ci-local.sh` lists them, and a guard fails when that
+list and `scenarios.py` differ. It passes the version under test as its own
+integration build, keeps the releases' binaries in `FIPS_CI_ARTIFACT_DIR`
+when that is set, and records one result a scenario. To run one the same way:
 
-The harness is self-contained and slots into `.github/workflows/ci.yml`
-alongside the existing `integration` matrix suites. A future matrix entry
-would, per push to a PR branch:
+```bash
+bash testing/ci-local.sh --rerun compat-redial
+```
 
-1. Resolve the three refs — e.g. `A = github.sha`,
-   `B = git rev-parse github.sha^`, `C = $(git describe --tags --abbrev=0)` or
-   a pinned release tag.
-2. `bash testing/interop/build-images.sh "$A" "$B" "$C"`.
-3. `bash testing/interop/interop-test.sh a a b c` for the control topology,
-   or `interop-stress.sh` for a loss sweep.
-4. On failure, upload the diagnostic dump (or `.stress-runs/`) as an artifact.
+A scenario with no verdict line is red there, and so is every scenario when
+`compat.sh` fails without naming one.
 
-The three `cargo build --release` passes are the cost driver; on a CI runner
-this suite is heavier than the single-image suites. Reasonable options are to
-run it only on release branches / tags, gate it behind a label, or cache the
-`fips-interop:c` (release) image since the release tag rarely moves.
+A branch whose link handshake no release speaks sets `COMPAT_SUITES=()`: these
+scenarios could only fail on it. It then has no `compat` part, and nothing
+else needs to change.
 
-Until then the harness runs on demand locally — the same way the flake-lab is
-used today.
+On every commit both CI systems run `interop-checks` instead, in seconds and
+without a container: the release list against `CHANGELOG.md`, and the
+self-tests above. GitHub CI has no nightly run, so it runs no scenario
+(`testing/check-ci-parity.sh` lists each with its reason).
+
+The mesh with refs of one's own choosing, the netem stress loop and the
+multipath modes run by hand.
