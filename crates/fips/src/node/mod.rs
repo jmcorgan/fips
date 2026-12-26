@@ -954,7 +954,9 @@ pub struct Node {
     /// authenticated-FMP-plaintext back here for the rx_loop to
     /// finish the per-peer side-effects (stats, MMP, ECN
     /// propagation, dispatch_link_message). `Option` so the receive
-    /// end can be `take()`-en by the rx_loop arm.
+    /// end can be `take()`-en by the rx_loop arm, which drops it when the
+    /// loop returns; `start_decrypt_workers` makes a new channel when it
+    /// is gone, so a node started again has one.
     #[cfg(unix)]
     pub(crate) decrypt_fallback_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<decrypt_worker::DecryptWorkerEvent>>,
@@ -4434,7 +4436,10 @@ impl Node {
     /// device, the embedder (e.g. an Android `VpnService`) owns the fd and
     /// exchanges IPv6 packet bytes with FIPS over the returned channels. Call
     /// this after [`Node::new`] and **before** [`Self::start`] — and before
-    /// moving the node into a background task.
+    /// moving the node into a background task. To start a stopped node again,
+    /// call it again first: the receive loop drops its end of the app's
+    /// packets when it returns, so without a new pair the node takes none of
+    /// the packets the app sends.
     ///
     /// Returns `(app_outbound_tx, app_inbound_rx)`:
     /// - push IPv6 packets read from the app's TUN fd into `app_outbound_tx`

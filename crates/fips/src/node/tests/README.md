@@ -23,7 +23,8 @@ and `reloadable.rs` (from `../reloadable.rs`).
   `ble.rs`, `ble_address.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and
   `claim_dials.rs` on `cfg(ble_available)` (set by `build.rs` where a BLE
   backend exists), `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs`
-  on Unix, and `instr_capture.rs` on the `profiling` feature.
+  and `second_start.rs` on Unix, and `instr_capture.rs` on the `profiling`
+  feature.
 - **nextest groups.** `.config/nextest.toml` runs three groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
   UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
@@ -98,6 +99,14 @@ it holds the node to. In outline:
   control socket, and `show_status`'s `published_at_ms` at the control
   socket: it advances while the receive loop runs and holds once the loop
   stops, while the socket still answers),
+  `second_start.rs` (a node stopped and started again: whether its receive
+  loop reads what the second start's decrypt workers return, and whether a
+  new peer's packet reaches its app, with a node started once and a restart
+  with no decrypt worker as controls; the same after a restart with the
+  decrypt workers turned off, and after a stop with a linked peer on a fixed
+  UDP port; and whether a stop has freed that port when it returns, with a
+  send still holding the listen socket, a peer's connected socket, or that
+  of a peer already removed),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
@@ -107,7 +116,13 @@ it holds the node to. In outline:
   instance whose interface is missing at start), `advert_dial.rs` (an
   open-discovery advert's host name dialed only at an address the advert
   endpoint rule admits, by the retry schedule and by the fallback after a
-  failed NAT traversal), `bootstrap.rs` (the
+  failed NAT traversal), `advert_lookup.rs` (a dial of a `via_nostr` peer
+  waits on no relay; an advert that arrives is dialed at once, beside
+  a dial in flight or a quiet link, by making the retry due, or itself when
+  retries are off, but not while the node drains; and a peer with no address
+  yet is warned about once a fetch has come back without its advert, not at
+  the dial that starts the first fetch),
+  `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs` and `task_wait.rs`.

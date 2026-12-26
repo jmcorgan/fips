@@ -2209,7 +2209,7 @@ async fn a_refetch_that_finds_a_newer_advert_refreshes_the_cached_entry() {
         .await
         .expect("the relay stores the advert");
 
-    runtime.set_advert_relays_for_test(vec![url]).await;
+    runtime.set_advert_relays_for_test(vec![url.clone()]).await;
     let older = NostrRendezvous::cached_advert_for_test(
         peer_npub.clone(),
         OverlayEndpointAdvert {
@@ -2229,6 +2229,23 @@ async fn a_refetch_that_finds_a_newer_advert_refreshes_the_cached_entry() {
         Some(now_secs),
         "the newer advert did not replace the cached one"
     );
+
+    // A dial's refetch reports a new advert, and not one it had already.
+    let runtime = std::sync::Arc::new(NostrRendezvous::new_for_test());
+    runtime.set_advert_relays_for_test(vec![url]).await;
+    let mut seen = Vec::new();
+    runtime.refetch_advert_for_dial(&peer_npub);
+    for _ in 0..500 {
+        seen.extend(runtime.take_refreshed());
+        if !seen.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(seen, std::slice::from_ref(&peer_npub));
+    runtime.refetch_advert_for_dial(&peer_npub);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(runtime.take_refreshed().is_empty());
 }
 
 /// The cache read path intake uses parses a peer's npub as it always has,

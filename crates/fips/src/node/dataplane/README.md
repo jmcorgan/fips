@@ -28,7 +28,9 @@ per-message behaviour the router hands off to lives in `../handlers/`,
    node's local sockets (control, the IPv6 adapter's status socket and the
    native API) and holds their accept loops in `Listeners`; when it returns
    it ends them and waits until each socket file is gone, so a node started
-   next on the same runtime can bind the same paths.
+   next on the same runtime can bind the same paths. The receivers end with
+   the loop, so `start` makes new channels for a node that runs again; an
+   app-owned TUN's are the embedder's to make before each start.
 2. `process_packet` checks the 4-byte common prefix (length, FMP version,
    declared payload length) and dispatches by phase: established frames to
    `handle_encrypted_frame`, msg1 and msg2 to `../handlers/handshake.rs`.
@@ -82,7 +84,11 @@ per-message behaviour the router hands off to lives in `../handlers/`,
 - `connected_udp.rs` (Unix): the tick-driven, idempotent installation of a
   per-peer connected UDP socket for each established UDP peer on Linux and
   macOS, with its drain thread feeding the same packet channel as the
-  listen socket, and `clear_connected_udp_for_peer`. On by default;
+  listen socket; `clear_connected_udp_for_peer`; and, on every Unix target,
+  `close_udp_sockets`, which a stopping node calls to close every peer's
+  socket and wait, for at most 1 s, until those, the sockets of peers
+  already removed and the listen sockets are closed, so its next start can
+  bind the same port. The connected sockets are on by default;
   `FIPS_CONNECTED_UDP=0` (or `FIPS_MACOS_CONNECTED_UDP=0` on macOS) turns
   it off.
 - `relink.rs`: `relink`, which tells the transports which link carries an

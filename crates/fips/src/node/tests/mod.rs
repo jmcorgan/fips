@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod acl;
 mod advert_dial;
+mod advert_lookup;
 mod app_tun;
 #[cfg(ble_available)]
 mod ble;
@@ -103,6 +104,8 @@ mod route_clock;
 mod routing;
 mod rx_stall;
 mod second_path_msg1;
+#[cfg(unix)]
+mod second_start;
 mod send_report;
 mod session;
 mod session_admission;
@@ -218,17 +221,15 @@ pub(super) fn make_node_with(config: Config) -> Node {
     Node::new(config).unwrap()
 }
 
-/// Install a real `connect()`-ed UDP socket on a peer, the way the tick-driven
-/// activation in `dataplane::connected_udp` does.
-///
-/// The socket is opened against the loopback discard port: nothing is ever sent
-/// through it, and the callers only care whether the handle is still installed
-/// afterwards.
+/// A real `connect()`-ed UDP socket and its running drain, opened against the
+/// loopback discard port: nothing is ever sent through it, and the callers
+/// only care whether the handle is still installed afterwards.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) fn install_connected_udp(
-    node: &mut Node,
-    addr: &NodeAddr,
+pub(super) fn connected_pair(
     transport_id: fips_core::transport::TransportId,
+) -> (
+    std::sync::Arc<crate::transport::udp::ConnectedPeerSocket>,
+    crate::transport::udp::PeerRecvDrain,
 ) {
     let local: std::net::SocketAddr = "0.0.0.0:0".parse().unwrap();
     let peer_sa: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
@@ -248,7 +249,19 @@ pub(super) fn install_connected_udp(
         None,
     )
     .expect("spawn the peer recv drain");
+    (socket, drain)
+}
 
+/// Install a [`connected_pair`] on a peer's active path, the way the
+/// tick-driven activation in `dataplane::connected_udp` does.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn install_connected_udp(
+    node: &mut Node,
+    addr: &NodeAddr,
+    transport_id: fips_core::transport::TransportId,
+) {
+    let (socket, drain) = connected_pair(transport_id);
+    node.supervisor.watch_socket(socket.watch());
     node.get_peer_mut(addr)
         .expect("peer present")
         .set_connected_udp(socket, drain);

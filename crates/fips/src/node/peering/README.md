@@ -22,8 +22,11 @@ discovery) are in `../lifecycle/mod.rs`.
 `PeeringReconciler` with its durable retry schedule (`retry_pending`), the
 links waiting for a transport-level connect before their handshake
 (`pending_connects`), the advert authors last pushed to the Nostr engine
-(`advert_protected`), the offer peer set last pushed to it (`offer_peers`)
-and the held LAN candidates (`lan`).
+(`advert_protected`), the offer peer set last pushed to it (`offer_peers`),
+the `via_nostr` peers whose dial no retry follows because
+`node.retry.max_retries` is 0, so that a new advert is dialled itself
+(`sole_dials`; a peer leaves it when it links), and the held LAN candidates
+(`lan`).
 
 ## Files
 
@@ -72,7 +75,10 @@ and the held LAN candidates (`lan`).
   link while it is still registered, and neither timeout wrapper counts a
   failure while another outbound leg or pending connect toward the peer is
   in flight; `process_pending_retries`,
-  the retry-dial cadence; and `push_advert_protection` and
+  the retry-dial cadence; `first_failure`, by which the first failed dial of
+  a peer whose advert is still being fetched is logged at debug and every
+  later one at WARN; `expedite_retry`, which makes a retry due when a
+  new advert of its peer arrives; and `push_advert_protection` and
   `install_advert_protection`, which tell the Nostr engine which advert
   authors (configured and connected peers) survive a full advert cache;
   and `push_offer_peers` and `install_offer_peers`, which tell it the

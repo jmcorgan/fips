@@ -6,6 +6,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::os::unix::io::{AsRawFd, OwnedFd, RawFd};
+use std::sync::{Arc, Weak};
 
 /// A `connect()`-ed UDP socket for one established peer.
 ///
@@ -26,6 +27,9 @@ use std::os::unix::io::{AsRawFd, OwnedFd, RawFd};
 #[derive(Debug)]
 pub(crate) struct ConnectedPeerSocket {
     fd: OwnedFd,
+    /// Dropped after `fd`, since fields drop in the order written, so a
+    /// [`Self::watch`] that finds it gone knows the descriptor is closed.
+    open: Arc<()>,
     peer_addr: SocketAddr,
     local_addr: SocketAddr,
     /// The source address `connect(2)` actually pinned, read back once at
@@ -41,10 +45,17 @@ impl ConnectedPeerSocket {
         let pinned_source = pinned_source_of(fd.as_raw_fd());
         Self {
             fd,
+            open: Arc::new(()),
             peer_addr,
             local_addr,
             pinned_source,
         }
+    }
+
+    /// A handle that does not keep the socket open and tells whether it
+    /// still is: its strong count is 0 once the descriptor is closed.
+    pub(crate) fn watch(&self) -> Weak<()> {
+        Arc::downgrade(&self.open)
     }
 
     pub fn peer_addr(&self) -> SocketAddr {

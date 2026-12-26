@@ -319,7 +319,10 @@ impl RendezvousDriver {
 
     /// Whether `peer_config`'s advert is to be read for candidates: Nostr
     /// rendezvous is on and the peer is configured to use it.
-    fn nostr_wanted(peer_config: &PeerConfig, nostr_cfg: &NostrRendezvousConfig) -> bool {
+    pub(crate) fn nostr_wanted(
+        peer_config: &PeerConfig,
+        nostr_cfg: &NostrRendezvousConfig,
+    ) -> bool {
         nostr_cfg.enabled
             && peer_config.via_nostr
             && nostr_cfg.policy != NostrRendezvousPolicy::Disabled

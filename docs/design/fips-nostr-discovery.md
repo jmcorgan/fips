@@ -185,7 +185,16 @@ When the node decides to dial a peer that is eligible for Nostr
 resolution (a `via_nostr` peer, or any peer under `policy: open`), it
 issues a Nostr REQ filtered by `author = peer_pubkey`, `kind = 37195`,
 `#d = fips-overlay-v1`. The fetch is time-bounded (~2 s) and runs
-against all configured `advert_relays` in parallel. The node keeps only
+against all configured `advert_relays` in parallel. A dial never waits
+for it, since a dial runs on the node's event loop: it uses the cached
+advert and starts the fetch in the background. When a new advert arrives
+its addresses join the dial if one is still in flight, are dialed beside
+the link if the peer is linked but quiet, and otherwise the peer's retry
+is made due at once. With `node.retry.max_retries` at 0 no retry follows a
+failed dial, and the new addresses are dialed directly, unless the peer has
+linked since. A node that is shutting down dials none of them. A peer that has no address until its advert is found
+is logged at debug at its first failed dial, and at WARN at each later
+one, or at the first when no retry follows it. The node keeps only
 events that match what it asked for, and of those the newest four from
 each relay, so a relay that sends more, or something else, can neither
 make the node hold it all nor hide another relay's answer. The newest
