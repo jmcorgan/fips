@@ -9,7 +9,9 @@
 # nothing, or the explorers, or cannot fail, the explorers in a package
 # workflow, and a nightly-only chaos scenario without its reason, back in
 # tier 2 or on GitHub, or out of tier 3's batch must each fail it, naming
-# what diverged.
+# what diverged. The same goes for the mixed-version scenarios, planted on a
+# copy that has them all, whether or not this tree does; and a copy with none
+# must pass.
 #
 # Hermetic: nothing is built or started, and the tree under test is never
 # written. Each case runs the check once, which runs ci-local.sh --tier 2
@@ -396,6 +398,75 @@ fresh && plant testing/ci-local.sh \
         for (( i = 1;'
 expect_red "the nightly-only scenarios dropped from tier 3's batch" \
     "two-bound-udp-bulk is nightly-only but tier 3's chaos part does not batch it"
+
+# The mixed-version scenarios. A tree has them all or, where no release speaks
+# its link handshake, none, so each case sets the copy's list first and every
+# tree tests both.
+COMPAT_ALL="$(python3 -B "$ROOT/testing/interop/scenarios.py" --names | tr '\n' ' ')"
+# compat_list <names>: a fresh copy whose COMPAT_SUITES holds these.
+compat_list() {
+    fresh || return 1
+    python3 - "$SCRATCH/tree/testing/ci-local.sh" "$1" <<'PY'
+import re
+import sys
+path, names = sys.argv[1:3]
+text, n = re.subn(r"^COMPAT_SUITES=\(.*?\)$", f"COMPAT_SUITES=({' '.join(names.split())})",
+                  open(path).read(), flags=re.M | re.S)
+if n != 1:
+    sys.exit(f"ci-parity-test: {n} COMPAT_SUITES arrays in {path}, not 1")
+open(path, "w").write(text)
+PY
+}
+
+compat_list "$COMPAT_ALL"
+run_check
+check "a tree with every mixed-version scenario passes" \
+    "$([ "$RC" -eq 0 ] && grep -qF "plus $(wc -w <<<"$COMPAT_ALL") nightly-only mixed-version" <<<"$OUT" && echo 0 || echo 1)" "rc=$RC"
+
+compat_list ""
+run_check
+check "a tree with no mixed-version scenario passes" \
+    "$([ "$RC" -eq 0 ] && grep -qF "mixed-version scenarios: this tree has none" <<<"$OUT" && echo 0 || echo 1)" "rc=$RC"
+
+compat_list "$COMPAT_ALL compat-new"
+expect_red "a mixed-version scenario added without a reason" \
+    "compat-new is in ci-local.sh's COMPAT_SUITES but has no entry in NIGHTLY_COMPAT"
+
+compat_list "${COMPAT_ALL/compat-mesh /}"
+expect_red "a reason for a mixed-version scenario that is not listed" \
+    "NIGHTLY_COMPAT names compat-mesh, which COMPAT_SUITES in ci-local.sh does not list"
+
+compat_list "$COMPAT_ALL" && plant testing/ci-local.sh \
+    "        SKIP_INTEGRATION=false
+" \
+    "        SKIP_INTEGRATION=false
+        COMPAT=true
+"
+expect_red "the mixed-version scenarios in tier 2" \
+    "compat-mesh is nightly-only but tier 2 lists it"
+
+compat_list "$COMPAT_ALL" && plant .github/workflows/ci.yml \
+    "          - suite: gateway" \
+    "          - suite: compat-mesh
+          - suite: gateway"
+expect_red "a mixed-version scenario on GitHub" \
+    "compat-mesh is nightly-only but a GitHub leg runs it on every push"
+
+# shellcheck disable=SC2016  # the plant is ci-local.sh's text, not this shell's
+compat_list "$COMPAT_ALL" && plant testing/ci-local.sh \
+    '            (( ${#COMPAT_SUITES[@]} )) && printf '"'%s\\n'"' "${COMPAT_SUITES[@]}"' \
+    '            (( ${#COMPAT_SUITES[@]} )) && printf '"'%s\\n'"' "${COMPAT_SUITES[@]:1}"'
+expect_red "a mixed-version scenario dropped from tier 3's compat part" \
+    "compat-one-way is nightly-only but tier 3's compat part does not run it"
+
+fresh && plant testing/ci-local.sh "COMPAT_SUITES=(" "COMPAT_LIST=("
+expect_red "no list of mixed-version scenarios at all" "ci-local.sh has no COMPAT_SUITES array"
+
+fresh && plant .github/workflows/ci.yml \
+    "          python3 -B testing/interop/judge.py --self-test
+" ""
+expect_red "the judge's self-test dropped from GitHub's step" \
+    "'Check the mixed-version scenarios' release list and judge' does not run 'testing/interop/judge.py --self-test'"
 
 echo ""
 if [ "$FAILURES" -eq 0 ]; then

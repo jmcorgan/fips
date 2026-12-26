@@ -11,3 +11,8 @@ generated-configs/
 
 # Per-run directories of named runs (FIPS_INTEROP_NAME; names.sh)
 runs/
+
+# The mixed-version scenarios (compat.sh) and the builds they keep
+# (binaries.sh)
+compat/
+binaries/

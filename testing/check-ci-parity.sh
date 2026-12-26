@@ -43,6 +43,16 @@
 #                    one, a reason for a scenario neither lists, a scenario
 #                    also in CHAOS_SUITES or on a GitHub leg, and one tier
 #                    3's chaos part does not run each fail.
+#   compat-*       — the mixed-version scenarios (ci-local.sh's COMPAT_SUITES,
+#                    testing/interop/compat.sh), which tier 3 and its compat
+#                    part run. The table NIGHTLY_COMPAT holds the reason for
+#                    each, under the same rules: a scenario without a reason,
+#                    a reason without a scenario, and one in tier 2's plan, on
+#                    a GitHub leg or missing from the compat part's plan each
+#                    fail. A tree with an empty COMPAT_SUITES runs none and
+#                    has no such part, so there nothing is asked of the table.
+#                    What GitHub does run is the check of their judge and
+#                    release list (interop-checks), as a mapped step.
 #
 # Deliberate GitHub-only (NOT in the local run), with reason:
 #   deb-install ubuntu22 on arm64 — the local host is x86_64 and cannot run an
@@ -272,7 +282,8 @@ local_rpm = set(m.group(1).split()) if m else set()
 # Everything else: suite names, with NAT stored bare and prefixed at use.
 local = set()
 for name, entries in arrays.items():
-    if name in ("CHAOS_SUITES", "DEB_INSTALL_SUITES", "RPM_INSTALL_SUITES"):
+    if name in ("CHAOS_SUITES", "DEB_INSTALL_SUITES", "RPM_INSTALL_SUITES",
+                "COMPAT_SUITES"):
         continue
     names = [e.split()[0] for e in entries]
     if name == "NAT_SUITES":
@@ -382,6 +393,10 @@ for m in arm_re.finditer(body.group(0)):
             # Dispatches any chaos-<name> through a fallback, so its vocabulary
             # is unbounded; the chaos scenario comparison covers it instead.
             continue
+        if arm == "compat-*":
+            # Dispatches the names COMPAT_SUITES lists and refuses the rest;
+            # the nightly-only comparison below covers those.
+            continue
         if arm not in known:
             dispatch_uncovered.append(arm)
 
@@ -452,6 +467,37 @@ for name in sorted(set(NIGHTLY_ONLY) - set(local_nightly)):
     nightly_problems.append(f"NIGHTLY_ONLY names {name}, which neither NIGHTLY_CHAOS "
                             "nor NIGHTLY_LONG in ci-local.sh lists")
 
+# ── Nightly-only mixed-version scenarios ─────────────────────────────────────
+# Each entry of ci-local.sh's COMPAT_SUITES, with why it runs only in the
+# nightly run. All of them also need the last two releases' binaries, which
+# take about 6 minutes to build where none are kept.
+NIGHTLY_COMPAT = {
+    "compat-one-way": "42 pairs of daemons at three runs a cell",
+    "compat-redial": "42 pairs, each about 137 s, because a link must age past "
+        "its first rekey and then be given up",
+    "compat-redial-single": "36 pairs, each about 137 s, for the same reason",
+    "compat-second-transport": "42 pairs, each watched for 60 s",
+    "compat-restart": "15 pairs, each about 95 s",
+    "compat-mesh": "a four-node mesh through a rekey of every pair, about 370 s",
+    "compat-mesh-reversed": "the same mesh in the other order, about 370 s",
+}
+compat_problems = []
+if "COMPAT_SUITES" not in arrays:
+    compat_problems.append("ci-local.sh has no COMPAT_SUITES array; a tree with no "
+                           "mixed-version scenarios sets it to ()")
+local_compat = arrays.get("COMPAT_SUITES", [])
+for name in local_compat:
+    if name not in NIGHTLY_COMPAT:
+        compat_problems.append(f"{name} is in ci-local.sh's COMPAT_SUITES but has no "
+                               "entry in NIGHTLY_COMPAT (add one with its reason)")
+    if name in github:
+        compat_problems.append(f"{name} is nightly-only but a GitHub leg runs it on "
+                               "every push")
+if local_compat:
+    for name in sorted(set(NIGHTLY_COMPAT) - set(local_compat)):
+        compat_problems.append(f"NIGHTLY_COMPAT names {name}, which COMPAT_SUITES in "
+                               "ci-local.sh does not list")
+
 # ── Steps, per tier ──────────────────────────────────────────────────────────
 import fnmatch
 import subprocess
@@ -463,6 +509,7 @@ STEPS = {
         "Check local and GitHub runners cover the same work": "ci-parity",
         "Check test log matchers against the strings the crate sources emit": "log-strings",
         "Check the interop zero checks against the levels their lines are logged at": "log-levels",
+        "Check the mixed-version scenarios' release list and judge": "interop-checks",
         "Check no tested function's exit status is a log call's": "trailing-log",
         "Check the chaos draws do not depend on Python's hash seed": "sim-schedule",
         "Check the chaos path assertions against planted input": "sim-assertions",
@@ -607,6 +654,10 @@ CMDS = {
         ["testing/check-log-strings.py"],
     ("ci-parity", "Check the interop zero checks against the levels their lines are logged at"):
         ["testing/interop/check-log-levels.py"],
+    ("ci-parity", "Check the mixed-version scenarios' release list and judge"):
+        ["testing/interop/releases.py --check", "testing/interop/releases.py --self-test",
+         "testing/interop/binaries.sh --self-test", "testing/interop/judge.py --self-test",
+         "testing/interop/checks.sh --rekey-controls"],
     ("ci-parity", "Check no tested function's exit status is a log call's"):
         ["testing/check-trailing-log.py"],
     ("ci-parity", "Check the chaos draws do not depend on Python's hash seed"):
@@ -1078,7 +1129,9 @@ suite_records = (set(local)
                  | {"chaos-" + e.split()[0] for e in arrays.get("CHAOS_SUITES", [])}
                  | {e.split()[0] for e in arrays.get("DEB_INSTALL_SUITES", [])}
                  | {e.split()[0] for e in arrays.get("RPM_INSTALL_SUITES", [])})
-local_steps = tier2 - suite_records
+for name in sorted(set(local_compat) & tier2):
+    compat_problems.append(f"{name} is nightly-only but tier 2 lists it")
+local_steps = tier2 - suite_records - set(local_compat)
 used_local_only = set()
 for r in sorted(local_steps):
     for pat in LOCAL_ONLY:
@@ -1114,10 +1167,28 @@ for name, (array, _, _) in sorted(local_nightly.items()):
         nightly_problems.append(f"{name} is nightly-only but tier 3's chaos part does "
                                 "not run it")
 
+# Each mixed-version scenario must still be run by tier 3's compat part, which
+# a tree without any does not have.
+if local_compat:
+    part = subprocess.run(["bash", ci_local_path, "--tier", "3", "--part", "compat", "--plan"],
+                          capture_output=True, text=True,
+                          env={k: v for k, v in __import__("os").environ.items()
+                               if k != "FIPS_CI_TIER"})
+    if part.returncode != 0:
+        print("check-ci-parity: ci-local.sh --tier 3 --part compat --plan failed: "
+              f"{part.stderr.strip()}", file=sys.stderr)
+        sys.exit(2)
+    planned = {l.strip() for l in part.stdout.splitlines()}
+    for name in local_compat:
+        if name not in planned:
+            compat_problems.append(f"{name} is nightly-only but tier 3's compat part "
+                                   "does not run it")
+
 problems = (local_only or github_only or chaos_local_only or chaos_github_only
             or chaos_flag_drift or deb_local_only or deb_github_only
             or rpm_local_only or rpm_github_only
-            or dispatch_uncovered or malformed or step_problems or nightly_problems)
+            or dispatch_uncovered or malformed or step_problems or nightly_problems
+            or compat_problems)
 
 if problems:
     print("CI parity FAILED: the two runners do not cover the same work.\n")
@@ -1166,6 +1237,10 @@ if problems:
         print("  Nightly-only chaos scenarios out of place:")
         for n in nightly_problems:
             print(f"    - {n}")
+    if compat_problems:
+        print("  Nightly-only mixed-version scenarios out of place:")
+        for n in compat_problems:
+            print(f"    - {n}")
     if step_problems:
         print("  Steps that do not match between ci.yml and ci-local.sh --tier 2:")
         for n in step_problems:
@@ -1194,6 +1269,8 @@ print(f"  {len(used_cmds)} mapped steps run what ci-local.sh runs for their resu
       "and no step runs the explorers.")
 print(f"  plus {len(local_nightly)} nightly-only chaos scenarios, run by tier 3 "
       f"alone ({', '.join(sorted(local_nightly))}).")
+print(f"  plus {len(local_compat)} nightly-only mixed-version scenarios"
+      + (", run by tier 3 alone." if local_compat else ": this tree has none."))
 for arch, distros in sorted(github_deb_extra.items()):
     legs = "leg" if len(distros) == 1 else "legs"
     print(f"  plus {len(distros)} GitHub-only {arch} install {legs} "

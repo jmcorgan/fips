@@ -1,10 +1,10 @@
 #!/bin/bash
 # Mixed-version interop harness: the names and paths one run owns.
 #
-# Sourced by build-images.sh, generate-configs.sh, interop-test.sh and
-# interop-stress.sh after each has set RUNS_BASE, so that every script
-# derives the same names from the same settings. Two runs on one host that
-# use different FIPS_INTEROP_NAME values (and different subnets) share no
+# Sourced by build-images.sh, generate-configs.sh, interop-test.sh,
+# interop-stress.sh and compat.sh after each has set RUNS_BASE, so that every
+# script derives the same names from the same settings. Two runs on one host
+# that use different FIPS_INTEROP_NAME values (and different subnets) share no
 # container, compose project, network, generated config or capture; runs
 # that also share FIPS_INTEROP_IMAGE share its three images, read-only.
 #
@@ -19,6 +19,9 @@
 #                        named runs from one build.
 #   FIPS_INTEROP_SUBNET  First three octets of the mesh network's /24
 #                        (default 172.30.0).
+#
+# compat.sh sets two of them before it sources this: its run name is
+# fips-compat and its subnet 10.44.0 unless the caller says otherwise.
 #
 # Sets:
 #   INTEROP_NAME, INTEROP_IMAGE, INTEROP_SUBNET

@@ -49,6 +49,9 @@ env:
 #                    chaos scenarios run only in the nightly run of each
 #                    trunk tip (ci-local.sh --tier 3, NIGHTLY_CHAOS), and
 #                    this workflow has no nightly run.
+#   compat-*       — the mixed-version scenarios (testing/interop/compat.sh),
+#                    run only in the same nightly run (COMPAT_SUITES). Their
+#                    release list and judge are checked here, in ci-parity.
 #
 # Deliberate local-only static guard: testing/check-carried.py, run by
 # ci-local.sh's run_carried on this line. It reads the master commit last merged
@@ -124,6 +127,17 @@ jobs:
         run: python3 testing/check-log-strings.py
       - name: Check the interop zero checks against the levels their lines are logged at
         run: python3 testing/interop/check-log-levels.py
+      # The mixed-version scenarios run in no job here, only their judge on
+      # recorded runs and their release list against CHANGELOG.md. Hermetic,
+      # no containers. Kept in step with ci-local.sh's run_interop_checks by
+      # hand.
+      - name: Check the mixed-version scenarios' release list and judge
+        run: |
+          python3 -B testing/interop/releases.py --check
+          python3 -B testing/interop/releases.py --self-test
+          bash testing/interop/binaries.sh --self-test
+          python3 -B testing/interop/judge.py --self-test
+          bash testing/interop/checks.sh --rekey-controls
       - name: Check no tested function's exit status is a log call's
         run: python3 testing/check-trailing-log.py
       # Runs the chaos simulator's managers under several hash seeds; needs

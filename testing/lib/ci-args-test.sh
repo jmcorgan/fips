@@ -12,10 +12,12 @@
 # branch push runs, lists no explorer, tier 2 and tier 3 list
 # fips-mesh's walks and their mutation lines on a tree that builds them (on next
 # neither), and no tier lists fips-core's retired explorers. --part takes
-# chaos, the one part of tier 3, and needs that tier, and the part's plan
-# lists exactly its own results; the retired explorer parts,
+# chaos or compat, the parts of tier 3, and needs that tier, and each part's
+# plan lists exactly its own results; the retired explorer parts,
 # fips-mesh's and fips-core's, are refused with exit 2, which the builder's
-# nightly probe of each reads. A few checks read ci-local.sh's source for
+# nightly probe of each reads, and so is compat on a tree with no
+# mixed-version scenarios, which is tested in both states on every tree.
+# A few checks read ci-local.sh's source for
 # wiring no parse shows. The integration stage's wiring: run_integration runs
 # its suites through lanes_run with the integration build as its prep lane,
 # every suite in a lane function goes through lane_step, veth-host comes just
@@ -28,7 +30,7 @@
 #
 # Every case invokes ci-local.sh with arguments that end during parsing, before
 # the load sampler, traps, containers or any build, so the suite is hermetic and
-# takes about a second. Should a parse fall through into a real run, cargo,
+# takes a few seconds. Should a parse fall through into a real run, cargo,
 # docker and sudo are stand-ins that fail at once, and each invocation is
 # bounded by a timeout, so the case fails without building or starting anything.
 #
@@ -72,10 +74,12 @@ check() {
     return 0
 }
 
-# Run ci-local.sh with the given arguments; sets RC, OUT and ERR.
+# Run ci-local.sh with the given arguments; sets RC, OUT and ERR. INVOKED is
+# the copy to run, this tree's own unless a case sets another.
+INVOKED="$CI_LOCAL"
 invoke() {
     RC=0
-    PATH="$STUB_DIR:$PATH" timeout 30 bash "$CI_LOCAL" "$@" \
+    PATH="$STUB_DIR:$PATH" timeout 30 bash "$INVOKED" "$@" \
         >"$OUT_FILE" 2>"$ERR_FILE" || RC=$?
     OUT="$(cat "$OUT_FILE")"
     ERR="$(cat "$ERR_FILE")"
@@ -323,13 +327,13 @@ check "--tier 1 under FIPS_CI_SLOW_TESTS=1: says the switches are ignored" \
 # suites go with the chaos part alone.
 expect_usage_error "--part without a value" "--part needs a value" --tier 3 --part
 expect_usage_error "--part with an unknown name" \
-    "--part takes chaos, not: bogus" --tier 3 --part bogus
+    "--part takes chaos or compat, not: bogus" --tier 3 --part bogus
 expect_usage_error "--part root-explorers, retired into tier 2" \
-    "--part takes chaos, not: root-explorers" --tier 3 --part root-explorers
+    "--part takes chaos or compat, not: root-explorers" --tier 3 --part root-explorers
 expect_usage_error "--part root-explorers --plan, the builder's nightly probe" \
-    "--part takes chaos, not: root-explorers" --tier 3 --part root-explorers --plan
+    "--part takes chaos or compat, not: root-explorers" --tier 3 --part root-explorers --plan
 expect_usage_error "--part core-explorers --plan, the builder's nightly probe of the retired part" \
-    "--part takes chaos, not: core-explorers" --tier 3 --part core-explorers --plan
+    "--part takes chaos or compat, not: core-explorers" --tier 3 --part core-explorers --plan
 expect_usage_error "--part without a tier" "--part needs --tier 3" --part chaos
 expect_usage_error "--part with --tier 2" "--part needs --tier 3" --tier 2 --part chaos
 expect_usage_error "--part --plan without a tier" "--part needs --tier 3" --part chaos --plan
@@ -357,6 +361,70 @@ check "--part chaos --plan: lists no Tor suite" \
     "$(grep -qx tor-socks5 <<<"$plan_lines" && echo 1 || echo 0)"
 expect_plan "--part chaos --with-tor --plan" "tor-socks5 tor-directory chaos-maelstrom build-integration" \
     "unit-tests ci-parity" --tier 3 --part chaos --with-tor --plan
+
+# The compat part, on a copy of ci-local.sh whose COMPAT_SUITES holds every
+# scenario interop/scenarios.py names, and on one where it is empty, whichever
+# of the two this tree has. The rest of each copy's tree is links to this one.
+compat_tree() {
+    local root="$STUB_DIR/tree-$1" f
+    mkdir -p "$root/testing"
+    ln -s "$(cd "$SCRIPT_DIR/../.." && pwd)/Cargo.toml" "$root/Cargo.toml"
+    for f in "$SCRIPT_DIR"/../*; do
+        [ "$(basename "$f")" = ci-local.sh ] || ln -s "$(realpath "$f")" "$root/testing/"
+    done
+    python3 - "$CI_LOCAL" "$root/testing/ci-local.sh" "$2" <<'PY' || return 1
+import re
+import sys
+source, copy, names = sys.argv[1:4]
+text, n = re.subn(r"^COMPAT_SUITES=\(.*?\)$", f"COMPAT_SUITES=({' '.join(names.split())})",
+                  open(source).read(), flags=re.M | re.S)
+if n != 1:
+    sys.exit(f"ci-args-test: {n} COMPAT_SUITES arrays in {source}, not 1")
+open(copy, "w").write(text)
+PY
+    INVOKED="$root/testing/ci-local.sh"
+    return 0
+}
+compat_names="$(python3 -B "$SCRIPT_DIR/../interop/scenarios.py" --names)"
+n_compat=$(grep -c '^compat-' <<<"$compat_names")
+check "interop/scenarios.py names the mixed-version scenarios" \
+    "$([ "$n_compat" -gt 0 ] && echo 0 || echo 1)" "$n_compat"
+
+compat_tree all "$compat_names" || check "a copy with every mixed-version scenario" 1
+invoke --tier 3 --part compat -j 2 --plan
+check "--part compat -j 2 --plan: exits 0" "$([ "$RC" -eq 0 ] && echo 0 || echo 1)" "rc=$RC"
+check "--part compat --plan: lists the integration build and the $n_compat scenarios, nothing else" \
+    "$([ "$(grep -v '^#' <<<"$OUT")" = "$(printf '%s\n' build-integration "$compat_names")" ] && echo 0 || echo 1)" \
+    "got $(grep -vc '^#' <<<"$OUT")"
+expect_plan "--tier 3 --plan, with mixed-version scenarios" \
+    "$(tr '\n' ' ' <<<"$compat_names")chaos-maelstrom" "" --tier 3 --plan
+expect_plan "--tier 2 --plan, with mixed-version scenarios" \
+    "chaos-tcp-mesh" "$(tr '\n' ' ' <<<"$compat_names")" --tier 2 --plan
+expect_plan "--part chaos --plan, with mixed-version scenarios" \
+    "chaos-maelstrom" "$(tr '\n' ' ' <<<"$compat_names")" --tier 3 --part chaos --plan
+expect_usage_error "--part compat with --with-tor" \
+    "--with-tor goes with --part chaos, not --part compat" --tier 3 --part compat --with-tor
+expect_usage_error "--part compat without a tier" "--part needs --tier 3" --part compat
+expect_usage_error "--rerun compat-mesh is a known suite" \
+    "--rerun cannot be combined with --build-only" --rerun compat-mesh --build-only
+
+compat_tree none "" || check "a copy with no mixed-version scenario" 1
+expect_usage_error "--part compat --plan on a tree with no mixed-version scenarios" \
+    "--part compat: this tree has no mixed-version scenarios" --tier 3 --part compat --plan
+expect_usage_error "--part compat on a tree with no mixed-version scenarios" \
+    "--part compat: this tree has no mixed-version scenarios" --tier 3 --part compat
+expect_plan "--tier 3 --plan, with no mixed-version scenario" \
+    "chaos-maelstrom" "$(tr '\n' ' ' <<<"$compat_names")" --tier 3 --plan
+check "--tier 3 --plan, with no mixed-version scenario: no blank line" \
+    "$(grep -qx '' <<<"$OUT" && echo 1 || echo 0)"
+expect_usage_error "--rerun compat-mesh with no mixed-version scenario" \
+    "Unknown suite: compat-mesh" --rerun compat-mesh
+INVOKED="$CI_LOCAL"
+
+# compat.sh takes many minutes and is one command, so it runs through run_bg
+# like the mutation lane, for a signal's trap to run at once.
+check "run_compat runs interop/compat.sh through run_bg" \
+    "$(fn_body run_compat | grep -v '^ *#' | tr -d '\\\n' | grep -qE 'run_bg env [^;|&]*bash "\$SCRIPT_DIR/interop/compat\.sh"' && echo 0 || echo 1)"
 
 check "--tier 1 --plan: core-fence-tests without slow-tests" \
     "$(invoke --tier 1 --plan; grep -qF -- "slow-tests feature" <<<"$OUT" && echo 1 || echo 0)"

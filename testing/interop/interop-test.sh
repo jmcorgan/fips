@@ -25,6 +25,7 @@
 #
 # Usage:
 #   ./interop-test.sh [--topology <name>] [node-spec...]
+#   ./interop-test.sh --pair-rekeys [node-spec...]
 #   ./interop-test.sh --multipath[=request|config] a c
 #   ./interop-test.sh --probe-hour a c
 #
@@ -33,6 +34,10 @@
 #               (6 nodes, 2 of each version, one cycle, two leaves —
 #               exercises cross-version forwarding + mesh-size). Without
 #               it the mesh is a full mesh from the positional node-spec.
+#   --pair-rekeys  after Phase 7, require a link and a session rekey between
+#               every pair with a slot a node in it, waiting up to three more
+#               rekey intervals (Phase 7b). Without it one rekey anywhere in
+#               the mesh is enough. compat.sh runs its meshes this way.
 #   --multipath a multipath-enabled node (slot a) against a release node
 #               (slot c), joined on a second network as well as the first:
 #               the new node is given the old node's second-network address
@@ -99,6 +104,9 @@
 #                          172.30.0); checked free before the mesh starts.
 #                          See names.sh.
 #   FIPS_INTEROP_SUBNET2   the multipath mode's second /24 (default 172.30.1).
+#
+# Exit: 0 every check passed, 1 one did not, 2 bad usage or no Docker or
+# images, 4 the subnet is taken, so nothing ran and another may be tried.
 
 set -uo pipefail
 
@@ -146,6 +154,7 @@ source "$SCRIPT_DIR/checks.sh"
 TOPOLOGY_NAME=""
 MULTIPATH=""
 PROBE_HOUR=0
+PAIR_REKEYS=0
 _ARGS=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -154,6 +163,7 @@ while [ "$#" -gt 0 ]; do
         --multipath)   MULTIPATH="request"; shift ;;
         --multipath=*) MULTIPATH="${1#--multipath=}"; shift ;;
         --probe-hour)  PROBE_HOUR=1; shift ;;
+        --pair-rekeys) PAIR_REKEYS=1; shift ;;
         *)             _ARGS+=("$1"); shift ;;
     esac
 done
@@ -1707,14 +1717,18 @@ fi
 for _net in "$INTEROP_SUBNET" ${INTEROP_SUBNET2:+"$INTEROP_SUBNET2"}; do
     if ! subnet_why="$(interop_subnet_free "$_net.0/24")"; then
         echo "  FAIL  subnet $_net.0/24 is not free: ${subnet_why:-networks or routes unreadable}"
-        exit 1
+        exit 4
     fi
 done
 MP_MESH_EPOCH="$(date +%s.%6N)"
-if ! compose up -d; then
+if ! up_said="$(compose up -d 2>&1)"; then
+    printf '%s\n' "$up_said"
     echo "  FAIL  compose up failed"
+    # Another run can take the subnet between the check above and here.
+    case "$up_said" in *[Pp]"ool overlaps"*) exit 4 ;; esac
     exit 1
 fi
+printf '%s\n' "$up_said"
 # Phase 7 measures bloom-filter warmup from node start, not from its own
 # start, so the clock has to be taken here.
 MESH_UP_AT=$SECONDS
@@ -2150,6 +2164,33 @@ for n in "${NODES[@]}"; do
 done
 phase_result "Mesh-size estimate convergence and link continuity"
 echo ""
+
+# ── Phase 7b: a rekey between every pair with a slot a node ──────────
+#
+# After Phase 7, because the mesh has then been up for several intervals and
+# the check seldom has to wait.
+if [ "$PAIR_REKEYS" -eq 1 ]; then
+    echo "Phase 7b: Rekeys of each pair with the version under test (waiting up to $((3 * REKEY_AFTER_SECS))s)"
+    PASSED=0; FAILED=0
+    rk_deadline=$((SECONDS + 3 * REKEY_AFTER_SECS))
+    until check_pair_rekeys || [ "$SECONDS" -ge "$rk_deadline" ]; do
+        sleep "$LOG_POLL_INTERVAL"
+    done
+    printf '    %s\n' ${RK_LINES[@]+"${RK_LINES[@]}"}
+    if [ "${#RK_LINES[@]}" -eq 0 ]; then
+        echo "    FAIL  no pair has a slot a node, so there was nothing to check"
+        FAILED=$((FAILED + 1))
+    fi
+    PASSED=$((${#RK_LINES[@]} - ${#RK_BAD[@]}))
+    for rk in ${RK_BAD[@]+"${RK_BAD[@]}"}; do
+        read -r n1 n2 rk_what <<<"$rk"
+        echo "    FAIL  $n1 $n2: $rk_what"
+        FAILED=$((FAILED + 1))
+        INTEROP_FAILURES+=("[rekey] $(pair_kind "$n1" "$n2") pair $(pair_label "$n1" "$n2"): $rk_what")
+    done
+    phase_result "Rekeys of each pair"
+    echo ""
+fi
 
 # ── Phase 8: whole-run log health ────────────────────────────────────
 #

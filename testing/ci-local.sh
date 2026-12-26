@@ -30,9 +30,10 @@
 #                             (veth-host) run beside the suites it serves.
 #                          3  the nightly run of each trunk tip: tier 2, a
 #                             chaos batch of each CI scenario and of the
-#                             nightly-only ones (NIGHTLY_CHAOS), and the long
-#                             scenarios no other run takes. --with-tor adds
-#                             the Tor suites.
+#                             nightly-only ones (NIGHTLY_CHAOS), the long
+#                             scenarios no other run takes, and this tree
+#                             beside the last two releases (COMPAT_SUITES).
+#                             --with-tor adds the Tor suites.
 #                        Under a tier the root tests run in a container
 #                        (run_root_tests), never under sudo, and the
 #                        environment switches below (FIPS_CI_BAREMETAL,
@@ -47,15 +48,22 @@
 #                        part, with --tier 2, records together exactly what
 #                        --tier 3 records (testing/lib/ci-plan-test.sh holds
 #                        them to that), and runs alone on a fresh checkout.
-#                        There is one part:
+#                        The parts:
 #                          chaos           the integration build, the chaos
 #                                          batch and the long scenarios; with
 #                                          --with-tor, the Tor suites too
+#                          compat          the integration build and the
+#                                          mixed-version scenarios. A tree
+#                                          that has none (an empty
+#                                          COMPAT_SUITES) refuses the part
+#                                          with exit 2, as it does a part it
+#                                          does not know
 #                        A part runs no guards and no build stage: the
 #                        nightly's tier 2 part runs those on the same tree.
-#                        --plan prints a part's results. -j, --plan and
-#                        --with-tor combine with it. A part whose plan lists
-#                        nothing of its own exits 1.
+#                        --plan prints a part's results. -j and --plan combine
+#                        with it, and --with-tor with the chaos part (-j is
+#                        the chaos scenarios' and changes nothing in compat).
+#                        A part whose plan lists nothing of its own exits 1.
 #   --plan               With --tier, print the stages the run would record,
 #                        in order, and exit without running anything. A green
 #                        tier run fails if what it recorded differs from this
@@ -151,6 +159,18 @@
 # Nightly only, long (tier 3 runs each once after its batch; NIGHTLY_LONG):
 #   dead-grace-long (780 s), maelstrom and maelstrom-sparse (600 s each)
 #
+# Nightly only, mixed versions (tier 3 and its compat part; COMPAT_SUITES;
+# known to --only and --rerun; none on next, whose link handshake no release
+# speaks): this tree beside the last two releases, by
+# interop/compat.sh. Pairs of nodes through late, lost and one-way answers,
+# and the four-node mesh in two orders:
+#   compat-one-way, compat-redial, compat-redial-single,
+#   compat-second-transport, compat-restart, compat-mesh, compat-mesh-reversed
+#   About 12 minutes. The releases' binaries are built first, about 6 minutes
+#   more, unless FIPS_CI_ARTIFACT_DIR is set and has them already. What the
+#   failing pairs left is copied to ci-compat-evidence* under
+#   FIPS_INTEROP_EVIDENCE_DIR (default /tmp).
+#
 # Opt-in (require --with-tor; depend on live Tor network):
 #   tor-socks5, tor-directory
 #
@@ -164,10 +184,12 @@
 # Deliberately not run by either runner, with the reason for each. Recorded
 # here so that "not in the suite list" stops being indistinguishable from
 # "forgotten", which is what it was until 2026-07-23:
-#   interop/         Manual. Driven by interop-stress.sh, which runs N
-#                    repetitions serially under netem and takes far longer
-#                    than a CI slot. No CI-sized entry point exists yet;
-#                    writing one is the work, not adding a line here.
+#   interop/ stress loop and multipath modes
+#                    Manual. interop-stress.sh runs N repetitions serially
+#                    under netem and takes far longer than a CI slot, and
+#                    interop-test.sh --multipath and --probe-hour are for
+#                    work on the multipath draft. The rest of interop/ runs
+#                    in the nightly (COMPAT_SUITES).
 #   boringtun/       Comparative benchmark against a non-FIPS implementation.
 #                    Measures rather than asserts, and needs a boringtun
 #                    build CI does not have.
@@ -262,9 +284,10 @@
 #         an option --rerun cannot be combined with, --build-only with
 #         --root-tests or --explorers, a tier other than 1, 2 or 3, an
 #         option --tier cannot be combined with, --plan without --tier, an
-#         unknown --part, --part without --tier 3, --with-tor with a part
-#         other than chaos, or --explorers on a tree with no real-node
-#         explorer); nothing ran
+#         unknown --part, --part without --tier 3, --part compat on a tree
+#         with no mixed-version scenarios, --with-tor with a part other than
+#         chaos, or --explorers on a tree with no real-node explorer);
+#         nothing ran
 #   130 — interrupted by SIGINT  (128 + 2;  run was cancelled, not a failure)
 #   143 — terminated by SIGTERM  (128 + 15; run was cancelled, not a failure)
 #
@@ -304,6 +327,9 @@
 #                    assertion itself in tcp-mesh; the lane proves the guard.
 #                    On next it is not run by default by either runner
 #                    (AGREEMENT_BREAK_SUITES below says why).
+#   the nightly-only chaos scenarios and the mixed-version ones
+#                  — GitHub has no nightly run; check-ci-parity.sh has the
+#                    reason for each.
 #
 # Deliberate GitHub-only (NOT in this local run), with reason:
 #   deb-install ubuntu22 on arm64 — this host is x86_64 and cannot run an
@@ -397,6 +423,7 @@ GIVEN=()
 MUTATIONS=true
 MUSL=false
 NIGHTLY=false
+COMPAT=false
 # Stages that were due but could not run on this host, each with its reason.
 SKIPPED=()
 # The image the root tests run in under a tier, built from
@@ -430,6 +457,14 @@ NIGHTLY_LONG=(
     "maelstrom maelstrom"
     "maelstrom-sparse maelstrom-sparse"
 )
+# The mixed-version scenarios (testing/interop/compat.sh): every name
+# interop/scenarios.py --names prints, run by tier 3 and its compat part, by
+# no other tier and not on GitHub. Empty on next, whose link handshake no
+# release speaks, so next has no compat part.
+COMPAT_SUITES=()
+# How many pairs of nodes those run at once. They mostly wait: the whole set
+# keeps less than one core busy.
+COMPAT_JOBS=24
 
 # All integration suites matching ci.yml
 STATIC_SUITES=(static-mesh static-chain)
@@ -580,6 +615,9 @@ list_suites() {
         echo "    chaos-${parts[0]}  (${parts[*]:1})"
     done
     echo ""
+    echo "  Mixed versions, nightly only (tier 3 and its compat part):"
+    for s in "${COMPAT_SUITES[@]}"; do echo "    $s"; done
+    echo ""
     echo "  Chaos agreement break lane (off on next; opt-in via --only):"
     for s in "${AGREEMENT_BREAK_SUITES[@]}"; do echo "    $s"; done
     echo ""
@@ -642,6 +680,7 @@ GUARDS=(
     "run_ci_parity ci-parity"
     "run_log_strings log-strings"
     "run_log_levels log-levels"
+    "run_interop_checks interop-checks"
     "run_trailing_log trailing-log"
     "run_chaos_schedule sim-schedule"
     "run_simassert sim-assertions"
@@ -702,8 +741,8 @@ nightly_chaos() {
 
 # The results a green run of one part of tier 3 ($PART) records, in the form
 # print_plan uses. With --tier 2, the parts record exactly what tier 3
-# records, and no two share a result but build-integration, which the chaos
-# part builds for itself on a fresh checkout.
+# records, and no two share a result but build-integration, which each part
+# builds for itself on a fresh checkout.
 print_part_plan() {
     local entry
     echo "# ci-local.sh --tier 3 --part $PART: the results a green run records, in order"
@@ -712,6 +751,11 @@ print_part_plan() {
             echo build-integration
             while read -r entry; do echo "chaos-${entry%% *}"; done < <(nightly_chaos)
             [[ "$WITH_TOR" == true ]] && printf '%s\n' "${TOR_SUITES[@]}"
+            ;;
+        compat)
+            echo build-integration
+            # Guarded: printf with no arguments still prints one empty line.
+            (( ${#COMPAT_SUITES[@]} )) && printf '%s\n' "${COMPAT_SUITES[@]}"
             ;;
     esac
     return 0
@@ -779,6 +823,9 @@ print_plan() {
     if [[ "$NIGHTLY" == true ]]; then
         while read -r entry; do echo "chaos-${entry%% *}"; done < <(nightly_chaos)
     fi
+    if [[ "$COMPAT" == true ]] && (( ${#COMPAT_SUITES[@]} )); then
+        printf '%s\n' "${COMPAT_SUITES[@]}"
+    fi
     return 0
 }
 
@@ -799,6 +846,7 @@ apply_tier() {
     SKIP_INTEGRATION=true
     EXPLORERS=""
     NIGHTLY=false
+    COMPAT=false
     if [[ "$TIER" -ge 2 ]]; then
         BUILD_PROFILING=true
         SLOW_TESTS=true
@@ -809,6 +857,7 @@ apply_tier() {
     fi
     if [[ "$TIER" -eq 3 ]]; then
         NIGHTLY=true
+        COMPAT=true
     fi
     return 0
 }
@@ -840,8 +889,10 @@ apply_part() {
     SKIP_INTEGRATION=true
     EXPLORERS=""
     NIGHTLY=false
+    COMPAT=false
     case "$PART" in
         chaos)          NIGHTLY=true ;;
+        compat)         COMPAT=true ;;
     esac
     return 0
 }
@@ -895,14 +946,22 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# A part is one share of tier 3, so it needs that tier. Chaos is the only
-# part, and the Tor suites are its own.
+# A part is one share of tier 3, so it needs that tier. The Tor suites are the
+# chaos part's. A tree without mixed-version scenarios refuses the compat part
+# as it would a part it does not know, with exit 2: a caller that asks each
+# tree for its parts reads any other failure as a broken tree.
 if [[ -n "$PART" ]]; then
     case "$PART" in
-        chaos) ;;
-        *) usage_error "--part takes chaos, not: $PART" ;;
+        chaos|compat) ;;
+        *) usage_error "--part takes chaos or compat, not: $PART" ;;
     esac
     [[ "$TIER" == 3 ]] || usage_error "--part needs --tier 3"
+    if [[ "$PART" == compat ]]; then
+        (( ${#COMPAT_SUITES[@]} )) \
+            || usage_error "--part compat: this tree has no mixed-version scenarios"
+        [[ "$WITH_TOR" != true ]] \
+            || usage_error "--with-tor goes with --part chaos, not --part compat"
+    fi
 fi
 
 # A tier is a fixed set of stages, so an option that changes what runs is
@@ -1113,6 +1172,8 @@ load_sampler() {
 ci_chaos_suffix() { printf -- '-%s%s' "$1" "$CI_RUN_NAME_SUFFIX"; }
 
 CI_CLEANED=0
+# The mixed-version scenarios' working directory, while they run (run_compat).
+CI_COMPAT_DIR=""
 
 # Best-effort, BOUNDED teardown of every docker resource THIS run may have
 # created. Idempotent (guarded), so the signal and EXIT paths don't double-run.
@@ -1217,6 +1278,9 @@ ci_teardown() {
     if [[ -n "${CI_BUILD_CONTEXT:-}" && "$CI_BUILD_CONTEXT" != "$SCRIPT_DIR/docker-" ]]; then
         rm -rf "$CI_BUILD_CONTEXT"
     fi
+    #    So is the mixed-version scenarios' directory, which is left only when
+    #    a signal ended them.
+    [[ -n "$CI_COMPAT_DIR" ]] && rm -rf "$CI_COMPAT_DIR"
 
     # 5. The live marker goes last, once nothing of this run is left for the
     #    builder to spare.
@@ -3261,6 +3325,14 @@ run_suite() {
                 run_chaos "$chaos_name" "$chaos_name"
             fi
             ;;
+        compat-*)
+            if [[ " ${COMPAT_SUITES[*]} " == *" $suite "* ]]; then
+                run_compat "$suite"
+            else
+                fail "Unknown suite: $suite"
+                record "$suite" 1
+            fi
+            ;;
         agreement-break)
             run_agreement_break ;;
         dns-resolver)
@@ -3302,10 +3374,71 @@ run_nightly() {
     return 0
 }
 
+# Run the mixed-version scenarios named, and record each. The version under
+# test is this run's integration build. compat.sh ends with a verdict line per
+# scenario; one with no line, or with anything but PASS, is red, and so is
+# every one when compat.sh reports a failure that no line names.
+#
+# Its containers, networks and images carry this run's label and project
+# prefix, so the teardown finds them, and its working directory is in the
+# worktree, where the Docker daemon can see it (shared_tmpdir). With
+# FIPS_CI_ARTIFACT_DIR set the releases' binaries are kept there for every
+# later run. Run through run_bg, so a signal's trap runs at once.
+run_compat() {
+    local name rc=0 red=0 project verdicts
+    local -A verdict=()
+    # Each result covers the same stretch of time, so each gets a load window
+    # of its own, under its name in place of a lane's.
+    for name in "$@"; do CI_LANE="$name" load_mark barrier; done
+    info "[compat] Running this tree beside the last releases: $*"
+    project="$(ci_project compat)"
+    # shellcheck source=SCRIPTDIR/lib/image-build.sh
+    if CI_COMPAT_DIR="$(. "$SCRIPT_DIR/lib/image-build.sh" \
+            && shared_tmpdir --sweep "$PROJECT_ROOT/target" interop-compat)"; then
+        # COMPOSE_PROJECT_NAME would override the name the meshes give theirs.
+        run_bg env -u COMPOSE_PROJECT_NAME FIPS_INTEROP_RUNS_DIR="$CI_COMPAT_DIR" \
+            FIPS_INTEROP_NAME="$project" FIPS_INTEROP_IMAGE="$project" \
+            bash "$SCRIPT_DIR/interop/compat.sh" --tip-binaries "$CI_BUILD_CONTEXT" \
+            --jobs "$COMPAT_JOBS" "$@" 2>&1 || rc=$?
+    else
+        rc=2
+    fi
+    verdicts="$CI_COMPAT_DIR/runs/$project/compat/verdicts"
+    for name in "$@"; do
+        verdict[$name]="$(sed -n "s/^compat: $name //p" "$verdicts" 2>/dev/null)"
+        [[ "${verdict[$name]}" == PASS ]] && continue
+        red=1
+        [[ -n "${verdict[$name]}" ]] || fail "[compat] $name has no verdict (compat.sh ended with status $rc)"
+    done
+    if [[ $rc -ne 0 && $red -eq 0 ]]; then
+        fail "[compat] compat.sh ended with status $rc though every verdict is PASS"
+        verdict=()
+    fi
+    for name in "$@"; do
+        if [[ "${verdict[$name]:-}" == PASS ]]; then
+            CI_LANE="$name" record "$name" 0
+        else
+            CI_LANE="$name" record "$name" 1
+        fi
+    done
+    [[ -n "$CI_COMPAT_DIR" ]] && rm -rf "$CI_COMPAT_DIR"
+    CI_COMPAT_DIR=""
+    return 0
+}
+
+# Tier 3 and its compat part only: every mixed-version scenario this tree has.
+run_compat_all() {
+    [[ "$COMPAT" == true ]] && (( ${#COMPAT_SUITES[@]} )) || return 0
+    stage "Mixed versions"
+    run_compat "${COMPAT_SUITES[@]}"
+    return 0
+}
+
 # One part of tier 3 (--part): only that part's stages, with none of the
 # guards or the build stage, which the nightly's tier 2 part runs on the same
-# tree. The chaos part makes its own integration build and images first, as
-# a fresh checkout has none, and fails before that when it has no scenario.
+# tree. Each part makes its own integration build and images first, as a
+# fresh checkout has none, and the chaos part fails before that when it has no
+# scenario.
 run_part() {
     local entries=()
     stage "Tier 3, part $PART"
@@ -3323,6 +3456,10 @@ run_part() {
                 run_tor_socks5
                 run_tor_directory
             fi
+            ;;
+        compat)
+            prepare_images || return 1
+            run_compat_all
             ;;
         *)
             fail "unknown part: $PART"
@@ -3622,6 +3759,24 @@ run_log_levels() {
     record "log-levels" "$rc"
 }
 
+# The mixed-version scenarios only run in the nightly, so what decides their
+# verdicts is checked here on every run: that the releases they run beside
+# this tree are the two newest in CHANGELOG.md, the pair judge and the mesh's
+# rekey check on recorded sound and defective runs with one input at a time
+# missing or wrong, and the check that a kept build is the one its manifest
+# records. Hermetic, a few seconds. Mirrored in ci.yml's ci-parity job by hand.
+run_interop_checks() {
+    local rc=0
+    info "[interop-checks] Checking the mixed-version scenarios' release list and judge"
+    python3 -B "$SCRIPT_DIR/interop/releases.py" --check || rc=1
+    python3 -B "$SCRIPT_DIR/interop/releases.py" --self-test || rc=1
+    bash "$SCRIPT_DIR/interop/binaries.sh" --self-test || rc=1
+    python3 -B "$SCRIPT_DIR/interop/judge.py" --self-test || rc=1
+    bash "$SCRIPT_DIR/interop/checks.sh" --rekey-controls || rc=1
+    record "interop-checks" "$rc"
+    return 0
+}
+
 # A shell function's exit status is its last command's. One ending in a log
 # call returns 0 whatever it did, so a caller testing that status has a dead
 # gate — the run_chaos and build_fips_for_e2e defects, one of which certified
@@ -3832,7 +3987,7 @@ run_node_context() {
 
 # This script's own argument handling: an unknown option or a missing value
 # exits 2 before anything runs, and --help exits 0. Each case ends during
-# parsing, so it is static and takes about a second.
+# parsing, so it is static and takes a few seconds.
 run_ciargs() {
     local rc=0
     info "[ci-args] Checking ci-local.sh's argument handling"
@@ -3842,7 +3997,7 @@ run_ciargs() {
 }
 
 # This script's plan check: a green tier run must record exactly what --plan
-# lists for its tier, less the stages it skipped. Hermetic, about a second.
+# lists for its tier, less the stages it skipped. Hermetic, about two seconds.
 # Mirrored in ci.yml's ci-parity job by hand.
 run_ciplan() {
     local rc=0
@@ -4005,6 +4160,7 @@ main() {
                     run_integration
                 fi
                 run_nightly
+                run_compat_all
             fi
         fi
         if [[ -n "$TIER" && $OVERALL -eq 0 ]]; then
