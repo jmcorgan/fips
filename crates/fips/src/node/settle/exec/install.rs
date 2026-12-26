@@ -274,6 +274,7 @@ impl Node {
             .reconciler
             .retry_pending
             .remove(&peer_node_addr);
+        self.peering.sole_dials.remove(&peer_node_addr);
         self.register_identity(peer_node_addr, verified_identity.pubkey_full());
         Ok(())
     }

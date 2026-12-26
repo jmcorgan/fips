@@ -258,8 +258,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   retry, so with a relay down a few such peers could stop all traffic for
   seconds at a time. A dial now uses what is cached and the advert is
   fetched in the background. A new one is dialed within about a second of
-  arriving, beside a dial still in flight to the peer's configured address
-  or by making its retry due at once.
+  arriving, beside a dial still in flight to the peer's configured address,
+  beside the link of a peer that has gone quiet, or by making its retry due
+  at once. With `node.retry.max_retries: 0`, where no retry follows, it is
+  dialed itself. A peer with no address until its advert is found is no
+  longer warned about at its first dial, only when a retry still finds none,
+  or at the first when retries are off.
 
 - A Nostr relay that ends one of the node's subscriptions with a CLOSED
   message no longer goes unheard until the daemon restarts. The node logs a

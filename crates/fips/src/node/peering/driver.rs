@@ -20,7 +20,7 @@ use fips_core::identity::NodeAddr;
 use fips_core::identity::PeerIdentity;
 use fips_core::time::Clock;
 use fips_core::transport::LinkId;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use super::reconcile::{DiscoveryPools, Gate, PeeringAction};
 use super::retry::{PeeringClock, PeeringInstant};
@@ -212,6 +212,7 @@ impl Node {
                 });
             }
 
+            let awaits_advert = self.awaits_advert(&peer_config).await;
             match self.dial_peer(&peer_config, source).await {
                 // The core already pushed `retry_after` past the handshake
                 // window; a successful promotion clears the entry, a later
@@ -225,17 +226,35 @@ impl Node {
                         .barred(&node_addr, Self::settle_now())
                         .is_some() => {}
                 Err(e) => {
-                    warn!(
-                        peer = %self.peer_display_name(&node_addr),
-                        error = %e,
-                        "Retry connection initiation failed"
-                    );
                     // Immediate failure counts as an attempt: overwrite the
                     // optimistic re-fire suppression with backoff.
                     self.note_handshake_timeout(node_addr, now);
+                    // A peer lost with no advert cached is looked up for the
+                    // first time here. At a later failure a fetch has already
+                    // come back without one, and the peer is unreachable.
+                    if awaits_advert && self.first_failure(&node_addr) {
+                        debug!(
+                            peer = %self.peer_display_name(&node_addr),
+                            "Peer has no address yet, fetching its advert"
+                        );
+                    } else {
+                        warn!(
+                            peer = %self.peer_display_name(&node_addr),
+                            error = %e,
+                            "Retry connection initiation failed"
+                        );
+                    }
                 }
             }
         }
+    }
+
+    /// Whether the dial failure just counted for `peer` is its first, with a
+    /// retry to follow. A peer with no retry scheduled, or whose failures are
+    /// not counted because `node.retry.max_retries` is 0, never has one.
+    pub(in crate::node) fn first_failure(&self, peer: &NodeAddr) -> bool {
+        let retry = self.peering.reconciler.retry_pending.get(peer);
+        retry.is_some_and(|state| state.retry_count == 1)
     }
 
     /// Make the scheduled retry of `peer` due at `now`: no dial of it is

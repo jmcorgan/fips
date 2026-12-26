@@ -201,6 +201,7 @@ impl Node {
                     "Dropping retry entry for peer removed from runtime peer list"
                 );
             }
+            self.peering.sole_dials.remove(node_addr);
             self.peer_aliases.remove(node_addr);
             outcome.removed += 1;
         }
@@ -422,17 +423,30 @@ impl Node {
             let Some(peer_config) = configs_by_addr.get(&node_addr).cloned() else {
                 continue;
             };
+            // Asked before the dial, so an advert that lands during it is
+            // not taken for a failure.
+            let awaits_advert = self.awaits_advert(&peer_config).await;
             if let Err(e) = self.initiate_peer_connection(&peer_config).await {
-                warn!(
-                    npub = %peer_config.npub,
-                    alias = ?peer_config.alias,
-                    error = %e,
-                    "Failed to initiate peer connection"
-                );
                 // Schedule a retry so transient address-resolution failures
                 // (e.g. cached endpoints stale, NAT rebinds, all addresses
                 // currently unreachable) recover without a daemon restart.
                 self.note_handshake_timeout(node_addr, now);
+                // The advert cache is empty at start, so a peer known only by
+                // its advert has nothing to dial until the fetch brings it.
+                if awaits_advert && self.first_failure(&node_addr) {
+                    debug!(
+                        npub = %peer_config.npub,
+                        alias = ?peer_config.alias,
+                        "Peer has no address yet, fetching its advert"
+                    );
+                } else {
+                    warn!(
+                        npub = %peer_config.npub,
+                        alias = ?peer_config.alias,
+                        error = %e,
+                        "Failed to initiate peer connection"
+                    );
+                }
                 // No-transport failures most often mean the cached overlay
                 // advert is pointing at a dead post-NAT-rebind address. The
                 // dial of a `via_nostr` peer has started a re-fetch itself;
@@ -497,6 +511,16 @@ impl Node {
         }
 
         self.refetch_advert_for_dial(peer_config);
+        if peer_config.via_nostr
+            && self.config().node.retry.max_retries == 0
+            && !self
+                .peering
+                .reconciler
+                .retry_pending
+                .contains_key(&peer_node_addr)
+        {
+            self.peering.sole_dials.insert(peer_node_addr);
+        }
         self.try_peer_addresses(peer_config, peer_identity, true, source)
             .await
     }
@@ -512,21 +536,42 @@ impl Node {
         }
     }
 
-    /// A new advert of `npub`, a peer being dialled, has arrived. While the
-    /// dial is in flight the advertised addresses join it; otherwise it had
-    /// no usable address, and its retry is made due at once.
+    /// Whether a dial of `peer_config` has nothing to dial until its advert
+    /// is found: it is a `via_nostr` peer with no configured address and no
+    /// advert cached, and the Nostr engine is there to fetch one.
+    pub(in crate::node) async fn awaits_advert(&self, peer_config: &PeerConfig) -> bool {
+        peer_config.addresses.is_empty()
+            && RendezvousDriver::nostr_wanted(peer_config, &self.config().node.rendezvous.nostr)
+            && self.supervisor.nostr_rendezvous.engine_arc().is_some()
+            && self.peer_address_candidates(peer_config).await.is_empty()
+    }
+
+    /// A new advert of `npub`, a peer being dialled, has arrived. While a
+    /// handshake with the peer is in flight, the advertised addresses join
+    /// it. A peer we hold is dialled on them beside its link when that link
+    /// is quiet, and left alone when it is live. Any other peer's retry is
+    /// made due at once: its dial had no usable address, has ended since, or
+    /// left only a NAT traversal under way, which the engine does not start
+    /// a second time. With retries off that peer has none, and is dialled
+    /// here, unless it has linked since its dial. A draining node dials
+    /// nobody.
     async fn dial_refreshed_advert(&mut self, npub: &str) {
+        if Gate::from_state(self.supervisor.state) == Gate::Suspended {
+            return;
+        }
         let Ok(identity) = PeerIdentity::from_npub(npub) else {
             return;
         };
         let node_addr = *identity.node_addr();
-        if self.peers.contains_key(&node_addr) {
+        let sole_dial = self.peering.sole_dials.remove(&node_addr);
+        let held = self.peers.contains_key(&node_addr);
+        if held && self.active_peer_link_is_live(&node_addr) {
             return;
         }
         let in_flight = self
             .dials_in_flight()
             .any(|dial| !dial.is_claim() && dial.peer == node_addr);
-        if !in_flight {
+        if !held && !in_flight && !sole_dial {
             self.expedite_retry(&node_addr, Self::peering_now());
             return;
         }
@@ -536,12 +581,21 @@ impl Node {
         let Some(peer_config) = configured.cloned() else {
             return;
         };
-        let candidates = self.peer_address_candidates(&peer_config).await;
-        // Paths already being dialled are passed over.
-        if let Err(e) = self
-            .attempt_peer_address_list(&peer_config, identity, true, Provenance::Held, &candidates)
+        // Either way, paths already being dialled are passed over.
+        let dialed = if held {
+            self.dial_quiet_peer(&peer_config, identity).await.map(drop)
+        } else {
+            let candidates = self.peer_address_candidates(&peer_config).await;
+            self.attempt_peer_address_list(
+                &peer_config,
+                identity,
+                true,
+                Provenance::Held,
+                &candidates,
+            )
             .await
-        {
+        };
+        if let Err(e) = dialed {
             debug!(npub = %npub, error = %e, "No further address in the new advert");
         }
     }
@@ -3604,6 +3658,10 @@ impl Node {
     ///
     /// [`Self::active_peer_link_is_live`] holds for a peer we do not hold, so
     /// callers must check `self.peers` first; both do.
+    ///
+    /// The candidates are those known now. The dial also starts a fetch of a
+    /// `via_nostr` peer's advert, and [`Self::dial_refreshed_advert`] dials
+    /// what a new one adds.
     async fn try_active_peer_alternative_addresses(
         &mut self,
         peer_config: &PeerConfig,
@@ -3614,6 +3672,18 @@ impl Node {
             return Ok(AltDial::PeerLive);
         }
         self.refetch_advert_for_dial(peer_config);
+        self.dial_quiet_peer(peer_config, peer_identity).await
+    }
+
+    /// The dial of [`Self::try_active_peer_alternative_addresses`], for a
+    /// caller that has found the held peer's link no longer live. Starts no
+    /// advert fetch.
+    async fn dial_quiet_peer(
+        &mut self,
+        peer_config: &PeerConfig,
+        peer_identity: PeerIdentity,
+    ) -> Result<AltDial, NodeError> {
+        let peer_node_addr = *peer_identity.node_addr();
         let candidates = self.peer_address_candidates(peer_config).await;
 
         if candidates.is_empty() {
