@@ -42,9 +42,9 @@ more than once. The slots resolve to the three images built by
 | `b`  | parent / comparison | parent commit on the same branch |
 | `c`  | release baseline    | latest release tag               |
 
-`build-images.sh` is **unchanged** — it always builds exactly three images
-from three refs. A node-spec like `a a b c` resolves to the *same* three
-images; only the mesh topology grows.
+`build-images.sh` always builds exactly three images from three refs. A
+node-spec like `a a b c` resolves to the *same* three images; only the mesh
+topology grows.
 
 ### Node identity vs image slot
 
@@ -96,6 +96,9 @@ loss-induced instability with no version variable at all.
 
 | File                    | Purpose                                                        |
 | ----------------------- | -------------------------------------------------------------- |
+| `releases.env`          | The last two releases, pinned by commit.                        |
+| `releases.py`           | Checks that list against the changelog and the history.         |
+| `binaries.sh`           | Builds a commit's binaries once and keeps them with their sums. |
 | `build-images.sh`       | Build `fips-interop:a/b/c`, one Docker image per git ref.       |
 | `generate-configs.sh`   | Generate per-node configs, the generated compose, manifests.    |
 | `interop-test.sh`       | Test driver: bring up, converge, rekey, analyze, attribute.     |
@@ -119,7 +122,7 @@ per node-spec into `generated-configs/docker-compose.generated.yml`.
 
 ## How per-node images work
 
-`build-images.sh <ref-a> <ref-b> <ref-c>` (unchanged — always three refs):
+`build-images.sh <ref-a> <ref-b> <ref-c>` (always three refs):
 
 1. For each ref, `git worktree add --detach` a temp checkout of the repo.
 2. `cargo build --release` the four binaries (`fips`, `fipsctl`, `fipstop`,
@@ -134,6 +137,25 @@ It also writes `.build/refs.env`, recording each slot's ref and the short SHA
 of the commit it resolves to (an annotated tag is peeled to its commit). The
 driver reads it to know which pairs are mixed-version. (If absent, it falls
 back to the image labels.)
+
+By default it compiles every ref again, whatever was built before.
+`build-images.sh --binaries <dir-a> <dir-b> <dir-c>` compiles nothing: it
+makes the three images from sets `binaries.sh` keeps, after checking each set
+against its manifest.
+
+### Kept builds and the release list
+
+`binaries.sh build <commit>` builds a commit once, from `git archive` with
+`--locked`, and keeps the binaries with a manifest of their sums. Kept
+binaries that do not match their manifest are built again. Only the sums tell
+two builds apart: these name no commit in `fips --version`, so all between
+two releases print the same.
+
+`releases.env` pins the last two releases by commit. On a `-dev` tree
+`releases.py --check` fails unless they are the two newest in `CHANGELOG.md`,
+so **the commit that opens the next `-dev` version after a release has to
+update the list**. `releases.py --self-test` and `binaries.sh --self-test`
+show each check refusing planted input.
 
 ## How to run it
 
@@ -226,6 +248,7 @@ expected and is not by itself a failure, so every other outcome exits 0.
 | `FIPS_INTEROP_IMAGE`         | Image repository (default: the run name).         |
 | `FIPS_INTEROP_SUBNET`        | Mesh `/24`, three octets (default `172.30.0`).    |
 | `FIPS_INTEROP_SUBNET2`       | Multipath mode's second `/24` (default `172.30.1`). |
+| `FIPS_CI_ARTIFACT_DIR`       | Where `binaries.sh` keeps a release's binaries, one directory each, for later runs. Unset, they go with the rest of the scratch. |
 | `FIPS_CI_RUN_ID`             | Run label on the multipath mode's control and hand-back containers, the ones it starts outside compose (default `manual`). |
 
 The netem hook reuses the flake-lab mechanism (`docker exec ... tc qdisc` on
@@ -235,17 +258,17 @@ containers.
 
 ### Scratch directory location
 
-The three scratch dirs the harness writes — `.build/` (per-ref build
-contexts and `refs.env`), `generated-configs/` (per-node configs +
-generated compose + manifests), and `.stress-runs/` (stress-loop
-artefacts) — are rooted under `FIPS_INTEROP_RUNS_DIR` when that
-environment variable is set. With
+The scratch dirs the harness writes — `.build/` (per-ref build contexts and
+`refs.env`), `generated-configs/` (per-node configs + generated compose +
+manifests), `.stress-runs/` (stress-loop artefacts) and `binaries/` (kept
+builds) — are rooted under `FIPS_INTEROP_RUNS_DIR` when that environment
+variable is set. With
 
 ```bash
 export FIPS_INTEROP_RUNS_DIR=/var/lib/fips-interop
 ```
 
-all three land under `/var/lib/fips-interop/`, and the source tree
+they all land under `/var/lib/fips-interop/`, and the source tree
 stays clean.
 
 When `FIPS_INTEROP_RUNS_DIR` is unset, each harness script falls back

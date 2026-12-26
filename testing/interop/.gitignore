@@ -11,3 +11,6 @@ generated-configs/
 
 # Per-run directories of named runs (FIPS_INTEROP_NAME; names.sh)
 runs/
+
+# Kept builds (binaries.sh)
+binaries/
