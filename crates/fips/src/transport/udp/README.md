@@ -54,11 +54,12 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   retried with `presence::bind_backoff`; a failed bind at start on a
   present interface still fails the start.
 - `classify.rs`: what happens to each received datagram before FMP sees
-  it, `Fmp` or `Discard`. A subsystem registers a `Classifier` (a plain
-  `fn`, so the receive loop and every drain thread can copy it) with
-  `set_classifier`; an instance with none uses the default filter, which
-  discards the two reserved punch-packet prefixes. The node registers
-  `crate::nostr::classify_datagram` when Nostr rendezvous is enabled.
+  it, `Fmp` or `Discard`. The default filter discards the two reserved
+  punch-packet prefixes (`fips_core::utils::punch`), and every instance
+  the node creates or adopts uses it, with or without Nostr rendezvous. A
+  `Classifier` (a plain `fn`, so the receive loop and every drain thread
+  can copy it) registered with `set_classifier` decides in its place, and
+  must discard those prefixes itself.
 - `dns.rs`: hostname resolution off the caller's task. Every caller of
   the send and resolve paths runs on the node's receive loop, so a lookup
   runs in a spawned task and the caller that started it waits at most

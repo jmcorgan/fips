@@ -33,6 +33,8 @@ a user of the `fips` library names as `fips_core::...` or
 - `utils::onlink::OnLinkPrefixes`, the set of this node's interface
   prefixes, and `read_suspect`. Reading the set from the system stays in
   fips-mesh, as `fips::utils::onlink::read_system`;
+- `utils::punch`, the two prefixes reserved for punch packets and the
+  test for them, which the UDP transport and the Nostr rendezvous share;
 - the rate limiters (`node::rate_limit`) and the stats history
   (`node::stats_history`), generic over `time::Clock`, with crate-private
   aliases over fips-mesh's `HostClock` in its `node::rate_limit` and
@@ -389,11 +391,11 @@ in any release:
   the multipath draft's named constants, the FMP and FSP lifecycle
   cores, the spanning tree's state and `proto::bloom::BloomState`), the
   node's rate limiters and statistics history (`node`), the per-address
-  limiter (`proto::rate_limit`), `utils::hash` and `utils::onlink`, and
-  single items elsewhere, such as the Noise session's worker hand-outs.
-  `#[doc(hidden)]` is a convention: the compiler still lets any crate
-  use such an item, and a crate that does takes on the risk of it
-  changing.
+  limiter (`proto::rate_limit`), `utils::hash`, `utils::onlink` and
+  `utils::punch`, and single items elsewhere, such as the Noise session's
+  worker hand-outs. `#[doc(hidden)]` is a convention: the compiler still
+  lets any crate use such an item, and a crate that does takes on the risk
+  of it changing.
 - Items compiled only with the `test-hooks` feature, which exists for
   fips-mesh's tests and its chaos break image. No package build enables
   it.

@@ -1286,17 +1286,39 @@ async fn an_unknown_version_datagram_on_a_real_adopted_socket_sets_the_cooldown(
     stop_transports(&mut node).await;
 }
 
-/// Whether `handle` is a UDP transport with a registered datagram classifier.
-fn has_classifier(handle: &TransportHandle) -> Option<bool> {
-    match handle {
-        TransportHandle::Udp(t) => Some(t.classifier().is_some()),
-        _ => None,
+/// A datagram that is no punch packet.
+const ORDINARY: &[u8] = b"an-ordinary-datagram";
+
+/// Send a punch probe, a punch ack and then an ordinary datagram from `from`
+/// to `to`, and return what reached `rx` up to and including the ordinary
+/// one. One socket sends all three and loopback keeps their order, so a punch
+/// packet that was let through is in the list ahead of the ordinary datagram,
+/// whose arrival shows that the instance was receiving.
+async fn past_the_filter(
+    from: &std::net::UdpSocket,
+    to: std::net::SocketAddr,
+    rx: &mut PacketRx,
+) -> Vec<Vec<u8>> {
+    use crate::nostr::{PUNCH_ACK_MAGIC, PUNCH_MAGIC};
+    for magic in [PUNCH_MAGIC, PUNCH_ACK_MAGIC] {
+        let mut punch = [0u8; 24];
+        punch[..4].copy_from_slice(&magic.to_be_bytes());
+        from.send_to(&punch, to).unwrap();
     }
+    from.send_to(ORDINARY, to).unwrap();
+    let mut got = Vec::new();
+    while got.last().map(Vec::as_slice) != Some(ORDINARY) {
+        let packet = timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("the ordinary datagram should arrive")
+            .expect("the packet channel should stay open");
+        got.push(packet.data);
+    }
+    got
 }
 
 #[tokio::test]
-async fn every_configured_udp_instance_carries_the_nostr_classifier_only_while_rendezvous_is_enabled()
- {
+async fn a_configured_udp_instance_keeps_punch_packets_from_the_node_with_rendezvous_on_or_off() {
     for enabled in [true, false] {
         let mut named = HashMap::new();
         for name in ["primary", "secondary"] {
@@ -1312,39 +1334,45 @@ async fn every_configured_udp_instance_carries_the_nostr_classifier_only_while_r
         config.transports.udp = TransportInstances::Named(named);
         config.node.rendezvous.nostr.enabled = enabled;
         let mut node = make_node_with(config);
-        let (packet_tx, _packet_rx) = packet_channel(8);
-        let handles = node.create_transports(&packet_tx).await;
-        let registered: Vec<_> = handles.iter().filter_map(has_classifier).collect();
-        assert_eq!(
-            registered,
-            vec![enabled; 2],
-            "rendezvous enabled: {enabled}"
-        );
+        let (packet_tx, mut packet_rx) = packet_channel(8);
+        let mut handles = node.create_transports(&packet_tx).await;
+        assert_eq!(handles.len(), 2);
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        for handle in &mut handles {
+            handle.start().await.unwrap();
+            let to = handle.local_addr().unwrap();
+            assert_eq!(
+                past_the_filter(&sender, to, &mut packet_rx).await,
+                vec![ORDINARY.to_vec()],
+                "rendezvous enabled: {enabled}"
+            );
+            handle.stop().await.unwrap();
+        }
     }
 }
 
 #[tokio::test]
-async fn a_punched_udp_instance_carries_the_nostr_classifier() {
+async fn an_adopted_udp_instance_keeps_punch_packets_from_the_node() {
     let mut node = make_node();
-    let (packet_tx, packet_rx) = packet_channel(64);
+    let (packet_tx, mut packet_rx) = packet_channel(64);
     node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let peer = make_node();
+    let peer_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let adopted_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let adopted_addr = adopted_socket.local_addr().unwrap();
     let handoff = EstablishedTraversal::new(
-        "sess-classifier",
+        "sess-late-punch",
         peer.npub(),
-        "127.0.0.1:9".parse().unwrap(),
+        peer_socket.local_addr().unwrap(),
         adopted_socket,
     );
-    let result = node.adopt_established_traversal(handoff).await.unwrap();
-    let adopted = node
-        .get_transport(&result.transport_id)
-        .expect("adopted transport present");
-    assert_eq!(has_classifier(adopted), Some(true));
-    for (_, transport) in node.transports.iter_mut() {
-        transport.stop().await.ok();
-    }
+    node.adopt_established_traversal(handoff).await.unwrap();
+
+    assert_eq!(
+        past_the_filter(&peer_socket, adopted_addr, &mut packet_rx).await,
+        vec![ORDINARY.to_vec()]
+    );
+    stop_transports(&mut node).await;
 }

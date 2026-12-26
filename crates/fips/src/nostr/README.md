@@ -106,9 +106,9 @@ behind the socket's sends, so the ack to the probe a traversal adopts goes
 out first, and then the task stops and hands the socket to the node as a
 punched link (the node's `EstablishedTraversal`, in `node/handoff.rs`, with
 the transport name `nostr-nat`); the pump closes every socket when it ends.
-`classify.rs` holds the punch-packet test and the datagram classifier
-registered with every UDP transport instance, so a punch packet that
-arrives on an adopted socket is dropped before FMP sees it.
+The UDP transport's default filter drops a punch packet that arrives on a
+socket after its adoption, before FMP sees it; nothing here registers with
+the transport for that.
 `stun.rs` reads the host for a traversal's local candidates (the interface
 list, and the local address of each probe and wildcard bind) and hands them
 to the machine raw; the machine selects. `traversal.rs` is the wall clock

@@ -23,3 +23,7 @@ Unit tests for the files one level up.
   failed or left no usable prefix, not when some zero-length prefixes were
   dropped beside usable ones. The test of the system read stays in
   fips-mesh, in `crates/fips/src/utils/tests/onlink.rs`.
+- `punch.rs`: the test for `punch.rs`, attached from there with
+  `#[cfg(test)] #[path = "tests/punch.rs"] mod tests;` (names
+  `utils::punch::tests::...`). It checks the punch-packet test against the
+  two prefixes' bytes, another packet, and data too short to hold one.

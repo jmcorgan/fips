@@ -77,14 +77,6 @@ fn a_registered_classifier_decides_in_place_of_the_default_filter() {
     assert_eq!(classify(Some(discard_marked), &PROBE), DatagramClass::Fmp);
 }
 
-#[test]
-fn the_nostr_classifier_discards_both_punch_packets() {
-    let nostr: Classifier = crate::nostr::classify_datagram;
-    assert_eq!(classify(Some(nostr), &PROBE), DatagramClass::Discard);
-    assert_eq!(classify(Some(nostr), &ACK), DatagramClass::Discard);
-    assert_eq!(classify(Some(nostr), FMP), DatagramClass::Fmp);
-}
-
 #[tokio::test]
 async fn a_started_instance_applies_its_registered_classifier() {
     let (tx, mut rx) = packet_channel(16);
@@ -97,10 +89,9 @@ async fn a_started_instance_applies_its_registered_classifier() {
 }
 
 #[tokio::test]
-async fn a_started_instance_with_the_nostr_classifier_keeps_punch_packets_from_fmp() {
+async fn a_started_instance_without_a_classifier_keeps_punch_packets_from_fmp() {
     let (tx, mut rx) = packet_channel(16);
     let mut t = UdpTransport::new(TransportId::new(1), None, loopback(), tx);
-    t.set_classifier(crate::nostr::classify_datagram);
     t.start_async().await.unwrap();
     let got = deliver(t.local_addr().unwrap(), &mut rx, &[&PROBE, &ACK, FMP]).await;
     assert_eq!(got, vec![FMP.to_vec()]);

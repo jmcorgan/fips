@@ -7,7 +7,7 @@ as `fips_core::utils::...`.
 
 ## Files
 
-- `mod.rs`: declares the submodules. `hash` and `onlink` are
+- `mod.rs`: declares the submodules. `hash`, `onlink` and `punch` are
   `#[doc(hidden)]`: public because fips-mesh uses them, and outside the
   crate's semver promise. `index` is documented.
 - `hash.rs`: `HashMap`, `hashbrown`'s map with `KeyedHasher`, which
@@ -41,6 +41,13 @@ as `fips_core::utils::...`.
   `read_suspect`, which says whether a read produced a set that cannot
   be trusted. Reading the set from the system needs `getifaddrs`, so
   that stays in fips-mesh as `utils::onlink::read_system`.
+- `punch.rs`: the two four-byte prefixes FRC-1301 reserves for punch
+  packets (`PUNCH_MAGIC`, `PUNCH_ACK_MAGIC`) and `is_punch_packet`, the
+  test for either. In fips-mesh the UDP transport's default filter
+  discards what it matches, and the Nostr rendezvous's punch codec writes
+  and reads the prefixes; both take them from here, so each value is
+  written once. fips-mesh re-exports all three from `fips::nostr`, and
+  the test from its crate root too.
 - `tests/`: the unit tests for the files here; its README describes it.
 
 ## Invariants
@@ -65,3 +72,6 @@ as `fips_core::utils::...`.
   addresses with an `OnLinkPrefixes` refuses every one when the set is
   empty, including the set a failed read yields (`failed()`, told apart
   from a read that found nothing by `read_failed()`).
+- **The punch prefixes are reserved on every UDP instance**, with or
+  without a Nostr rendezvous. They are wire format, and changing either
+  also changes what the UDP transport keeps from FMP.

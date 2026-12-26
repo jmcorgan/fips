@@ -1,7 +1,10 @@
-//! The punch packet: its two reserved prefixes, its codec, and the check a
-//! receive path makes on a datagram before FMP sees it.
+//! The punch packet's codec. Its two reserved prefixes, and the check a
+//! receive path makes for them before FMP sees a datagram, are
+//! `fips_core::utils::punch`'s, which the UDP transport reads too.
 
 use alloc::string::ToString;
+
+use fips_core::utils::punch::{PUNCH_ACK_MAGIC, PUNCH_MAGIC};
 
 use super::error::Error;
 use super::types::{PunchPacket, PunchPacketKind};
@@ -9,30 +12,6 @@ use super::types::{PunchPacket, PunchPacketKind};
 pub mod attempt;
 pub mod plan;
 pub mod refusal;
-
-/// Punch-probe magic ("NPTC", network byte order). First byte `0x4E`
-/// collides with FMP's prefix-version high-nibble check, so the UDP
-/// transport silently filters packets carrying this magic to keep
-/// post-adoption handshake logs clean. Defined in the nostr rendezvous
-/// home so the UDP filter and the nostr submodule's punch sender share
-/// the same constant.
-pub const PUNCH_MAGIC: u32 = 0x4E505443;
-
-/// Punch-probe-ack magic ("NPTA", network byte order). Same filter as
-/// [`PUNCH_MAGIC`].
-pub const PUNCH_ACK_MAGIC: u32 = 0x4E505441;
-
-/// Returns `true` if the first four bytes of `data` match a punch-probe or
-/// punch-ack magic. Used by the UDP transport's receive loop to silently
-/// drop stray probes that arrive on an adopted socket after the remote
-/// peer's punch attempt has already timed out.
-pub fn is_punch_packet(data: &[u8]) -> bool {
-    if data.len() < 4 {
-        return false;
-    }
-    let magic = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-    magic == PUNCH_MAGIC || magic == PUNCH_ACK_MAGIC
-}
 
 pub fn session_hash(session_id: &str) -> [u8; 16] {
     use sha2::{Digest, Sha256};

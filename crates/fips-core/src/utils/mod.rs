@@ -5,3 +5,5 @@ pub mod hash;
 pub mod index;
 #[doc(hidden)]
 pub mod onlink;
+#[doc(hidden)]
+pub mod punch;
