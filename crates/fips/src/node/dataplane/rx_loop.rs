@@ -942,6 +942,9 @@ impl Node {
     /// packet through the dispatch, the same reach `handle_msg1` and
     /// `handle_msg2` already have.
     pub(in crate::node) async fn process_packet(&mut self, packet: ReceivedPacket) {
+        #[cfg(all(test, unix))]
+        crate::node::tests::link_bench::added_clones(&self.context);
+
         if packet.data.len() < COMMON_PREFIX_SIZE {
             return; // Drop packets too short for common prefix
         }

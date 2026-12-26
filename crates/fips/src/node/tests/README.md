@@ -23,8 +23,8 @@ and `reloadable.rs` (from `../reloadable.rs`).
   `ble.rs`, `ble_address.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and
   `claim_dials.rs` on `cfg(ble_available)` (set by `build.rs` where a BLE
   backend exists), `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs`,
-  `refused_start.rs` and `second_start.rs` on Unix, and `instr_capture.rs` on
-  the `profiling` feature.
+  `link_bench.rs`, `refused_start.rs` and `second_start.rs` on Unix, and
+  `instr_capture.rs` on the `profiling` feature.
 - **nextest groups.** `.config/nextest.toml` runs three groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
   UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
@@ -206,6 +206,15 @@ it holds the node to. In outline:
   (which radio and which link address a configured BLE peer address
   resolves to) and `ble_lifecycle.rs`.
 - **Diagnostics:** `probe.rs`.
+- **Measurements:** `link_bench.rs` (the instructions and time one frame
+  costs the node's loop to send, receive and forward, inline and with crypto
+  workers; an ignored test run by hand in a release build, whose module doc
+  gives the command and the environment variables). The node calls its
+  `added_clones` in `send_frame`, `process_packet` and
+  `try_send_session_data_pipelined`, in test builds only, so a run can add
+  clones to each frame and show what the measurement notices. It calls the
+  node's methods and names no field of `Node`, so that one copy of the file
+  can measure two builds whose fields differ.
 - `settle/`: peer settlement on real nodes (crossings, restarts, rekey
   moves, the shell audit); its own README describes its files.
 

@@ -93,7 +93,10 @@ and the DNS responder.
   receive loop took the receiver, so a node stopped and started again hears
   its workers; a start that runs no decrypt workers drops the pool an
   earlier one left. Unix only in effect: off Unix the pools are never started.
-  Its tests are an inline block.
+  `frames_to_encrypt`, `wait_for_decrypts` and `next_opened`, in test builds
+  only, let a node test count what the encrypt pool took, wait for the
+  decrypt pool and take what it opened without naming the fields that hold
+  them. Its tests are an inline block.
 
 The peering decisions the discovery polls feed are in `../peering/`; the
 receive loop that calls the polls on its tick is `../dataplane/rx_loop.rs`.

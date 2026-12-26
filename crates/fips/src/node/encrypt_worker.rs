@@ -608,6 +608,8 @@ impl EncryptWorkerPool {
     pub fn dispatch(&self, job: FmpSendJob) -> Result<(), Box<FmpSendJob>> {
         let (idx, job) = self.prepare_dispatch(job);
         let Err(refused) = self.dispatch_to_worker(idx, job) else {
+            #[cfg(test)]
+            self.workers.note_taken();
             return Ok(());
         };
         let n = self.workers.note_refused();
@@ -725,6 +727,11 @@ impl EncryptWorkerPool {
     /// production loop.
     pub(crate) fn for_test(plan: Vec<TestWorker>) -> Self {
         Self::start_with(plan.len(), test_spawner(plan, spawn_worker))
+    }
+
+    /// How many jobs the pool's workers have been given and did not refuse.
+    pub(crate) fn taken(&self) -> u64 {
+        self.workers.taken()
     }
 
     /// The worker a job to `dest` is dispatched to, where that depends on

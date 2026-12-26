@@ -2725,6 +2725,9 @@ impl Node {
             return Ok(false);
         };
 
+        #[cfg(test)]
+        crate::node::tests::link_bench::added_clones(&self.context);
+
         let Some(next_hop_addr) = self.find_next_hop(dest_addr).map(|peer| *peer.node_addr())
         else {
             return Err(NodeError::SendFailed {

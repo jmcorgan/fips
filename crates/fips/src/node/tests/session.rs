@@ -6118,6 +6118,32 @@ async fn make_routable_pair() -> Vec<TestNode> {
     nodes
 }
 
+/// A test node on a real UDP socket of the given MTU: the worker path
+/// needs one.
+#[cfg(unix)]
+pub(super) async fn make_test_node_udp(mtu: u16) -> TestNode {
+    let mut node = make_node();
+    let transport_id = TransportId::new(1);
+    let config = crate::config::UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        mtu: Some(mtu),
+        ..Default::default()
+    };
+    let (packet_tx, packet_rx) = packet_channel(256);
+    let mut transport =
+        crate::transport::udp::UdpTransport::new(transport_id, None, config, packet_tx);
+    transport.start_async().await.unwrap();
+    let addr = TransportAddr::from_string(&transport.local_addr().unwrap().to_string());
+    node.transports
+        .insert(transport_id, TransportHandle::Udp(transport));
+    TestNode {
+        node,
+        transport_id,
+        packet_rx: crate::node::tests::spanning_tree::bridge_to_unbounded(packet_rx),
+        addr,
+    }
+}
+
 /// How long the session tests' setup waits for both sides to be established.
 ///
 /// Sized for a loaded host, the same figure the bootstrap tests give peering.
@@ -6127,7 +6153,7 @@ const SESSION_SETUP_BOUND: Duration = Duration::from_secs(10);
 
 /// Establish an FSP session from nodes[0] to nodes[1] and assert both sides
 /// reached Established.
-async fn establish_pair_session(nodes: &mut [TestNode]) {
+pub(super) async fn establish_pair_session(nodes: &mut [TestNode]) {
     establish_pair_session_within(nodes, SESSION_SETUP_BOUND).await;
 }
 
@@ -10275,34 +10301,7 @@ async fn a_path_broken_flood_releases_the_stored_path_mtu_only_once_per_interval
 #[cfg(unix)]
 mod dead_encrypt_worker {
     use super::*;
-    use crate::config::UdpConfig;
     use crate::node::tests::pool_with_dead_worker_for;
-    use crate::transport::udp::UdpTransport;
-    use crate::transport::{TransportHandle, packet_channel};
-    use fips_core::transport::{TransportAddr, TransportId};
-
-    /// A test node on a real UDP socket: the worker path needs one.
-    async fn make_test_node_udp() -> TestNode {
-        let mut node = make_node();
-        let transport_id = TransportId::new(1);
-        let config = UdpConfig {
-            bind_addr: Some("127.0.0.1:0".to_string()),
-            mtu: Some(1280),
-            ..Default::default()
-        };
-        let (packet_tx, packet_rx) = packet_channel(256);
-        let mut transport = UdpTransport::new(transport_id, None, config, packet_tx);
-        transport.start_async().await.unwrap();
-        let addr = TransportAddr::from_string(&transport.local_addr().unwrap().to_string());
-        node.transports
-            .insert(transport_id, TransportHandle::Udp(transport));
-        TestNode {
-            node,
-            transport_id,
-            packet_rx: crate::node::tests::spanning_tree::bridge_to_unbounded(packet_rx),
-            addr,
-        }
-    }
 
     fn fsp_send_counter(node: &Node, dest: &NodeAddr) -> u64 {
         let entry = node.get_session(dest).expect("session");
@@ -10320,7 +10319,10 @@ mod dead_encrypt_worker {
 
     #[tokio::test]
     async fn session_data_for_a_dead_workers_next_hop_is_still_delivered() {
-        let mut nodes = vec![make_test_node_udp().await, make_test_node_udp().await];
+        let mut nodes = vec![
+            make_test_node_udp(1280).await,
+            make_test_node_udp(1280).await,
+        ];
         initiate_handshake(&mut nodes, 0, 1).await;
         drain_all_packets(&mut nodes, false).await;
         verify_tree_convergence(&nodes);

@@ -57,6 +57,8 @@ mod host_link;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;
+#[cfg(unix)]
+pub(in crate::node) mod link_bench;
 mod link_created_at;
 mod link_dead_floor;
 mod link_index_audit;

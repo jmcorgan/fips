@@ -4772,6 +4772,9 @@ impl Node {
         via: Option<&fips_core::proto::path::PathRef>,
         failed: &mut Option<fips_core::proto::path::Input>,
     ) -> Result<(), NodeError> {
+        #[cfg(all(test, unix))]
+        tests::link_bench::added_clones(&self.context);
+
         let peer = self
             .peers
             .get_mut(node_addr)

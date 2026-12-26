@@ -148,6 +148,31 @@ impl Node {
         start
     }
 
+    /// How many frames the encrypt pool has taken to seal and send, 0
+    /// without one. A frame it takes is not sealed on the loop.
+    #[cfg(test)]
+    pub(in crate::node) fn frames_to_encrypt(&self) -> u64 {
+        let pool = self.supervisor.encrypt_workers.as_ref();
+        pool.map_or(0, |pool| pool.taken())
+    }
+
+    /// Wait until the decrypt pool, if there is one, has handled every frame
+    /// it was given.
+    #[cfg(test)]
+    pub(in crate::node) fn wait_for_decrypts(&self) {
+        if let Some(pool) = &self.supervisor.decrypt_workers {
+            pool.barrier();
+        }
+    }
+
+    /// The next frame a decrypt worker has opened for the loop, if any.
+    #[cfg(test)]
+    pub(in crate::node) fn next_opened(
+        &mut self,
+    ) -> Option<crate::node::decrypt_worker::DecryptWorkerEvent> {
+        self.decrypt_fallback_rx.as_mut()?.try_recv().ok()
+    }
+
     /// The tick's worker-liveness sweep. For each pool that has lost a worker
     /// since the last sweep, log the loss with the live count and report the
     /// pool's child as exited. The FSM republishes `Degraded` the first time;
