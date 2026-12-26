@@ -13,14 +13,14 @@
 
 use std::collections::HashSet;
 
-use crate::node::{Node, NodeError};
+use crate::node::Node;
 use crate::nostr::NostrRendezvous;
 use crate::peer::ActivePeer;
 use fips_core::identity::NodeAddr;
 use fips_core::identity::PeerIdentity;
 use fips_core::time::Clock;
 use fips_core::transport::LinkId;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use super::reconcile::{DiscoveryPools, Gate, PeeringAction};
 use super::retry::{PeeringClock, PeeringInstant};
@@ -192,41 +192,65 @@ impl Node {
             // due peer. So the dial below uses whatever advert is cached now
             // and the refreshed one lands for the *next* retry of this peer.
             // Retries are backoff-paced, so that defers the benefit by one
-            // backoff interval rather than losing it.
-            if let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc() {
+            // backoff interval rather than losing it. The dial of a
+            // `via_nostr` peer starts this refresh itself, and a new advert is
+            // then dialed as soon as it lands.
+            if !peer_config.via_nostr
+                && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
+            {
                 let npub = peer_config.npub.clone();
                 tokio::spawn(async move {
                     let _ = bootstrap.refetch_advert_for_stale_check(&npub).await;
                 });
             }
 
+            let awaits_advert = self.awaits_advert(&peer_config).await;
             match self.dial_peer(&peer_config, source).await {
                 // The core already pushed `retry_after` past the handshake
                 // window; a successful promotion clears the entry, a later
                 // timeout re-fires the reflex with proper backoff.
                 Ok(()) => {}
                 Err(e) => {
-                    warn!(
-                        peer = %self.peer_display_name(&node_addr),
-                        error = %e,
-                        "Retry connection initiation failed"
-                    );
-                    // No-transport failures usually mean the cached overlay
-                    // advert is stale; force a re-fetch so the next tick picks up
-                    // fresh endpoints.
-                    if matches!(e, NodeError::NoTransportForType(_))
-                        && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
-                    {
-                        let npub = peer_config.npub.clone();
-                        tokio::spawn(async move {
-                            let _ = bootstrap.refetch_advert_for_stale_check(&npub).await;
-                        });
-                    }
                     // Immediate failure counts as an attempt: overwrite the
                     // optimistic re-fire suppression with backoff.
                     self.note_handshake_timeout(node_addr, now);
+                    // A peer lost with no advert cached is looked up for the
+                    // first time here. At a later failure a fetch has already
+                    // come back without one, and the peer is unreachable.
+                    if awaits_advert && self.first_failure(&node_addr) {
+                        debug!(
+                            peer = %self.peer_display_name(&node_addr),
+                            "Peer has no address yet, fetching its advert"
+                        );
+                    } else {
+                        warn!(
+                            peer = %self.peer_display_name(&node_addr),
+                            error = %e,
+                            "Retry connection initiation failed"
+                        );
+                    }
                 }
             }
+        }
+    }
+
+    /// Whether the dial failure just counted for `peer` is its first, with a
+    /// retry to follow. A peer with no retry scheduled, or whose failures are
+    /// not counted because `node.retry.max_retries` is 0, never has one.
+    pub(in crate::node) fn first_failure(&self, peer: &NodeAddr) -> bool {
+        let retry = self.peering.reconciler.retry_pending.get(peer);
+        retry.is_some_and(|state| state.retry_count == 1)
+    }
+
+    /// Make the scheduled retry of `peer` due at `now`: no dial of it is
+    /// in flight, and a new advert has arrived. A retry that is due already
+    /// is left as it is; a peer linked by then is passed over by the retry
+    /// slot itself.
+    pub(in crate::node) fn expedite_retry(&mut self, peer: &NodeAddr, now: PeeringInstant) {
+        if let Some(state) = self.peering.reconciler.retry_pending.get_mut(peer)
+            && state.retry_after.is_some_and(|at| at > now)
+        {
+            state.retry_after = Some(now);
         }
     }
 

@@ -324,7 +324,8 @@ after an MMP link-dead removal.
 
 With `max_retries: 0` a failed dial schedules no retry for any peer,
 whatever its `auto_reconnect`, so a peer whose start-up dial fails is not
-dialed again. This does not turn off reconnection after an MMP link-dead
+dialed again, except that a `via_nostr` peer is dialed once more when the
+advert that dial started to fetch arrives. This does not turn off reconnection after an MMP link-dead
 removal: a peer with `auto_reconnect: true` that is removed as link-dead is
 still redialed until it connects, and with `0` those redials do not back off,
 so the peer is redialed about once per handshake timeout. Peers queued by

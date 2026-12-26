@@ -246,7 +246,7 @@ happens in four cases:
 | `auto_reconnect: false` | It never connected: its dial at start-up failed, and so did each retry | Retried for `node.retry.max_retries` rounds (5 by default), then given up |
 | `auto_reconnect: false` | It was connected and lost its link: the link was removed as dead, or the peer sent a disconnect, as it does when it is stopped or restarted | Not dialled again |
 | any | It was disconnected with `fipsctl disconnect` | Not dialled again |
-| any, with `node.retry.max_retries: 0` | Its dial at start-up failed | Not dialled again. A peer with `auto_reconnect: true` that was connected and loses its link is still redialled, unless it was disconnected with `fipsctl disconnect` |
+| any, with `node.retry.max_retries: 0` | Its dial at start-up failed | Not dialled again, except that a `via_nostr` peer is dialled once when the advert its start-up dial asked for arrives. A peer with `auto_reconnect: true` that was connected and loses its link is still redialled, unless it was disconnected with `fipsctl disconnect` |
 
 A given-up peer is no longer dialled from its `peers` entry. A link to it
 can still come up when the peer dials this node, or when this node

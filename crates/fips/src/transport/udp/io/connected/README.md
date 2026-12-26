@@ -40,7 +40,8 @@ socket's pinned source address to tell when its route has gone stale.
   `getsockname`). That address never changes for the life of the socket,
   which is why the node compares it against the routing table's current
   choice; an unspecified or unreadable source is `None` and means "draw no
-  conclusion".
+  conclusion". `watch` returns a handle that does not keep the socket open
+  and tells when its descriptor is closed.
 - `drain.rs`: `PeerRecvDrain`, one OS thread per connected socket. The
   thread blocks in `poll(2)` on the socket and on the read end of a
   self-pipe, reads up to 32 datagrams per call (`recvmmsg` on Linux,
@@ -66,7 +67,11 @@ socket's pinned source address to tell when its route has gone stale.
   so a join there deadlocks the daemon. The comment in `Drop` explains the
   cycle.
 - The drain thread holds an `Arc` of the socket, so the descriptor stays
-  open until both the thread and the owner have let go of it.
+  open until both the thread and the owner have let go of it. Whoever needs
+  the port free after clearing a socket waits on its `watch`, as a stopping
+  node does; the listen socket cannot bind while one is open. The node keeps
+  the `watch` from when it opens the socket, since the peer may be removed
+  before the socket closes.
 - A socket bound to a named interface must be bound before it connects, or
   its traffic can leave by another interface while the node believes the
   path uses the named one.

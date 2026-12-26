@@ -584,6 +584,21 @@ impl ActivePeer {
         }
     }
 
+    /// Clear the connected UDP socket + drain of every path, active or not.
+    /// A drain thread or a queued send may hold a socket open a little
+    /// longer.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn release_sockets(&mut self) {
+        let Some(bundle) = self.send.bundle.as_mut() else {
+            return;
+        };
+        for index in 0..bundle.paths().len() {
+            if let Some(slot) = bundle.driver_mut(index) {
+                slot.clear_connected_udp();
+            }
+        }
+    }
+
     /// Whether the path at `index` holds a connected socket, active or not.
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn socket_at(&self, index: usize) -> bool {

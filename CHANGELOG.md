@@ -626,6 +626,19 @@ with v0.6.x or earlier peers.
   below 0.8, at which the check refused honest filters by chance, now runs
   at 0.8, with a warning at start.
 
+- Looking up a peer's advert no longer holds up traffic. Each dial of a
+  `via_nostr` peer whose advert was not cached waited up to 2 s for the
+  relays on the node's event loop, once a peer at start and again at every
+  retry, so with a relay down a few such peers could stop all traffic for
+  seconds at a time. A dial now uses what is cached and the advert is
+  fetched in the background. A new one is dialed within about a second of
+  arriving, beside a dial still in flight to the peer's configured address,
+  beside the link of a peer that has gone quiet, or by making its retry due
+  at once. With `node.retry.max_retries: 0`, where no retry follows, it is
+  dialed itself. A peer with no address until its advert is found is no
+  longer warned about at its first dial, only when a retry still finds none,
+  or at the first when retries are off.
+
 - A Nostr relay that ends one of the node's subscriptions with a CLOSED
   message no longer goes unheard until the daemon restarts. The node logs a
   warning with the relay's reason and subscribes again on that relay alone,
@@ -677,6 +690,23 @@ with v0.6.x or earlier peers.
   direction, a program whose daemon goes away now receives the datagrams
   already delivered before `recv` returns `EPIPE`; rebuild a program that
   links the Rust client to get that part. macOS and FreeBSD are unchanged.
+
+#### Node lifecycle
+
+- A program that embeds a node can stop it and start the same `Node` again,
+  and the node receives traffic. Before, links came up after the second start,
+  but the traffic peers sent over them was lost. A node with a fixed UDP port,
+  as the default 2121 is, could also fail to start again, because the port was
+  still in use, and the failed node could not be started once more: on Linux
+  and macOS if a peer was linked over UDP at the stop, and on any Unix system
+  if packets were still being sent when the stop returned. A stop now waits,
+  for at most 1 s, until the port is free. On macOS with
+  `FIPS_MACOS_ORDERED_SENDER` set the port can still be in use after it. A
+  peer that was still linked at the stop can take up to about 35 s to carry
+  traffic again. A program that owns the TUN must, as before, call
+  `Node::enable_app_owned_tun` again before each start, or the node does not
+  take the packets it sends. The daemon starts its node once and was not
+  affected, nor was Windows.
 
 #### Control tools
 

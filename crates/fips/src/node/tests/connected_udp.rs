@@ -28,7 +28,8 @@
 //! inline path does. One checks that a connected socket's drain applies
 //! the datagram classifier registered with its UDP transport. Another
 //! checks that a won crossed handshake, which starts the link's path
-//! machine again, keeps the active path's socket.
+//! machine again, keeps the active path's socket, and one that a stopping
+//! node closes the socket of every path, not the active one's alone.
 //!
 //! The last ones check the receive side against the configured MTU: a
 //! connected socket's drain reads a frame as long as `udp.mtu` allows whole,
@@ -1213,4 +1214,37 @@ async fn a_datagram_longer_than_the_listen_sockets_buffer_is_dropped_and_counted
     assert_eq!(counted.recv_truncated, 1, "the dropped datagram is counted");
     assert_eq!(counted.packets_recv, 1, "and is not counted as a receive");
     stop_udp_peer(node, node_addr).await;
+}
+
+/// A stopping node closes the connected socket of each path of a peer: one
+/// left open on a path that is not active would hold the listen port too.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_stopping_node_closes_the_connected_socket_of_every_path() {
+    let transport_id = TransportId::new(1);
+    let (mut node, node_addr, _, _) = promoted_peer_with_the_far_side_session(transport_id);
+    install_connected_udp(&mut node, &node_addr, transport_id);
+    let (socket, drain) = connected_pair(transport_id);
+    let standby = socket.watch();
+    node.supervisor.watch_socket(standby.clone());
+    let peer = node.get_peer_mut(&node_addr).expect("the peer is held");
+    peer.admit_path(transport_id, TransportAddr::from_string(ROAMED_ADDR));
+    peer.seat_socket(1, socket, drain);
+    assert!(
+        peer.socket_at(0) && peer.socket_at(1),
+        "precondition: both paths hold a connected socket"
+    );
+    let active = peer
+        .connected_udp()
+        .expect("precondition: the active path's socket")
+        .watch();
+    assert!(
+        active.strong_count() > 0 && standby.strong_count() > 0,
+        "precondition: both sockets are open"
+    );
+
+    node.close_udp_sockets().await;
+
+    assert_eq!(active.strong_count(), 0, "the active path's socket closed");
+    assert_eq!(standby.strong_count(), 0, "the other path's socket closed");
 }

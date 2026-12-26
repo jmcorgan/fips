@@ -1045,6 +1045,11 @@ pub(crate) struct Peering {
     /// The offer peer set last pushed to the Nostr engine, so the per-tick
     /// push sends only changes.
     pub(in crate::node) offer_peers: HashSet<String>,
+    /// The `via_nostr` peers dialled with `node.retry.max_retries` at 0,
+    /// which no retry follows, that have neither linked nor had a new advert
+    /// since. The advert is dialled when it arrives. A peer leaves when it
+    /// links, so one disconnected afterwards is not dialled again.
+    pub(in crate::node) sole_dials: HashSet<NodeAddr>,
     /// Held LAN discovery candidates awaiting a dial.
     pub(in crate::node) lan: super::lan::PendingLan,
 }
@@ -1057,6 +1062,7 @@ impl Peering {
             pending_connects: Vec::new(),
             advert_protected: HashSet::new(),
             offer_peers: HashSet::new(),
+            sole_dials: HashSet::new(),
             lan: super::lan::PendingLan::default(),
         }
     }

@@ -87,7 +87,9 @@ name.
 - `udp_slot.rs`: `UdpSlot`, the driver slot each of a peer's paths
   carries: the path's connected UDP socket and its drain thread on Linux
   and macOS, nothing on other targets. The path machine holds one per path
-  and never touches it; the peer and the node install, read and clear it.
+  and never touches it; the peer and the node install, read and clear it,
+  and `ActivePeer::release_sockets` clears it on every path when the node
+  stops.
 - `tests/`: the unit tests of `active.rs`, `data.rs` and `handshake.rs`,
   each a child module of its source file; its own README names what each
   covers.

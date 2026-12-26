@@ -215,6 +215,7 @@ impl Node {
                     "Dropping retry entry for peer removed from runtime peer list"
                 );
             }
+            self.peering.sole_dials.remove(node_addr);
             self.peer_aliases.remove(node_addr);
             outcome.removed += 1;
         }
@@ -436,23 +437,37 @@ impl Node {
             let Some(peer_config) = configs_by_addr.get(&node_addr).cloned() else {
                 continue;
             };
+            // Asked before the dial, so an advert that lands during it is
+            // not taken for a failure.
+            let awaits_advert = self.awaits_advert(&peer_config).await;
             if let Err(e) = self.initiate_peer_connection(&peer_config).await {
-                warn!(
-                    npub = %peer_config.npub,
-                    alias = ?peer_config.alias,
-                    error = %e,
-                    "Failed to initiate peer connection"
-                );
                 // Schedule a retry so transient address-resolution failures
                 // (e.g. cached endpoints stale, NAT rebinds, all addresses
                 // currently unreachable) recover without a daemon restart.
                 self.note_handshake_timeout(node_addr, now);
+                // The advert cache is empty at start, so a peer known only by
+                // its advert has nothing to dial until the fetch brings it.
+                if awaits_advert && self.first_failure(&node_addr) {
+                    debug!(
+                        npub = %peer_config.npub,
+                        alias = ?peer_config.alias,
+                        "Peer has no address yet, fetching its advert"
+                    );
+                } else {
+                    warn!(
+                        npub = %peer_config.npub,
+                        alias = ?peer_config.alias,
+                        error = %e,
+                        "Failed to initiate peer connection"
+                    );
+                }
                 // No-transport failures most often mean the cached overlay
                 // advert is pointing at a dead post-NAT-rebind address. The
-                // advert cache is read-only inside fetch_advert, so retries
-                // would loop on the same dead address until expiry. Force a
-                // re-fetch so the next retry tick picks up fresh endpoints.
+                // dial of a `via_nostr` peer has started a re-fetch itself;
+                // force one for any other peer, so the next retry tick picks
+                // up fresh endpoints.
                 if matches!(e, crate::node::NodeError::NoTransportForType(_))
+                    && !peer_config.via_nostr
                     && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
                 {
                     let npub = peer_config.npub.clone();
@@ -509,8 +524,94 @@ impl Node {
             return Ok(());
         }
 
+        self.refetch_advert_for_dial(peer_config);
+        if peer_config.via_nostr
+            && self.config().node.retry.max_retries == 0
+            && !self
+                .peering
+                .reconciler
+                .retry_pending
+                .contains_key(&peer_node_addr)
+        {
+            self.peering.sole_dials.insert(peer_node_addr);
+        }
         self.try_peer_addresses(peer_config, peer_identity, true, source)
             .await
+    }
+
+    /// Fetch the advert of a `via_nostr` peer about to be dialled, in the
+    /// background: the dial itself reads only the cache. A new one comes back
+    /// to [`Self::dial_refreshed_advert`].
+    fn refetch_advert_for_dial(&self, peer_config: &PeerConfig) {
+        if peer_config.via_nostr
+            && let Some(engine) = self.supervisor.nostr_rendezvous.engine_arc()
+        {
+            engine.refetch_advert_for_dial(&peer_config.npub);
+        }
+    }
+
+    /// Whether a dial of `peer_config` has nothing to dial until its advert
+    /// is found: it is a `via_nostr` peer with no configured address and no
+    /// advert cached, and the Nostr engine is there to fetch one.
+    pub(in crate::node) async fn awaits_advert(&self, peer_config: &PeerConfig) -> bool {
+        peer_config.addresses.is_empty()
+            && RendezvousDriver::nostr_wanted(peer_config, &self.config().node.rendezvous.nostr)
+            && self.supervisor.nostr_rendezvous.engine_arc().is_some()
+            && self.peer_address_candidates(peer_config).await.is_empty()
+    }
+
+    /// A new advert of `npub`, a peer being dialled, has arrived. While a
+    /// handshake with the peer is in flight, the advertised addresses join
+    /// it. A peer we hold is dialled on them beside its link when that link
+    /// is quiet, and left alone when it is live. Any other peer's retry is
+    /// made due at once: its dial had no usable address, has ended since, or
+    /// left only a NAT traversal under way, which the engine does not start
+    /// a second time. With retries off that peer has none, and is dialled
+    /// here, unless it has linked since its dial. A draining node dials
+    /// nobody.
+    async fn dial_refreshed_advert(&mut self, npub: &str) {
+        if Gate::from_state(self.supervisor.state) == Gate::Suspended {
+            return;
+        }
+        let Ok(identity) = PeerIdentity::from_npub(npub) else {
+            return;
+        };
+        let node_addr = *identity.node_addr();
+        let sole_dial = self.peering.sole_dials.remove(&node_addr);
+        let held = self.peers.contains_key(&node_addr);
+        if held && self.active_peer_link_is_live(&node_addr) {
+            return;
+        }
+        let in_flight = self
+            .dials_in_flight()
+            .any(|dial| !dial.is_claim() && dial.peer == node_addr);
+        if !held && !in_flight && !sole_dial {
+            self.expedite_retry(&node_addr, Self::peering_now());
+            return;
+        }
+        let configured = self.config().auto_connect_peers().find(|peer| {
+            PeerIdentity::from_npub(&peer.npub).is_ok_and(|id| *id.node_addr() == node_addr)
+        });
+        let Some(peer_config) = configured.cloned() else {
+            return;
+        };
+        // Either way, paths already being dialled are passed over.
+        let dialed = if held {
+            self.dial_quiet_peer(&peer_config, identity).await.map(drop)
+        } else {
+            let candidates = self.peer_address_candidates(&peer_config).await;
+            self.attempt_peer_address_list(
+                &peer_config,
+                identity,
+                true,
+                Provenance::Held,
+                &candidates,
+            )
+            .await
+        };
+        if let Err(e) = dialed {
+            debug!(npub = %npub, error = %e, "No further address in the new advert");
+        }
     }
 
     /// Whether a handshake leg expecting `peer_node_addr` is in flight, on
@@ -1467,6 +1568,10 @@ impl Node {
             debug!(error = %err, "Failed to refresh local Nostr overlay advert");
         }
 
+        for npub in bootstrap.take_refreshed() {
+            self.dial_refreshed_advert(&npub).await;
+        }
+
         for event in bootstrap.drain_events().await {
             match event {
                 BootstrapEvent::Established { traversal } => {
@@ -2281,6 +2386,13 @@ impl Node {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(cpu_default);
+            #[cfg(test)]
+            let decrypt_worker_count =
+                if std::mem::take(&mut self.supervisor.staged_pools.no_decrypt) {
+                    0
+                } else {
+                    decrypt_worker_count
+                };
             (
                 true,
                 decrypt_worker_count != 0,
@@ -2406,6 +2518,9 @@ impl Node {
                     // before nostr).
                     #[cfg(unix)]
                     if decrypt_worker_count == 0 {
+                        // A pool left by an earlier start answers on a
+                        // channel nothing reads any more.
+                        self.supervisor.decrypt_workers = None;
                         info!("FIPS_DECRYPT_WORKERS=0 → in-line decrypt in rx_loop");
                     }
                     start.event(child)
@@ -2783,6 +2898,14 @@ impl Node {
                     // Shutdown transport (they're packet producers)
                     if let Some(mut handle) = self.transports.remove(&id) {
                         let transport_type = handle.transport_type().name;
+                        // A send queued on an encrypt worker holds the
+                        // listen socket past the transport's stop.
+                        #[cfg(unix)]
+                        if let crate::transport::TransportHandle::Udp(udp) = &handle
+                            && let Some(socket) = udp.async_socket()
+                        {
+                            self.supervisor.watch_socket(socket.watch());
+                        }
                         match handle.stop().await {
                             Ok(()) => {
                                 info!(transport_id = %id, transport_type, "Transport stopped");
@@ -2823,6 +2946,12 @@ impl Node {
             self.packet_rx.take();
             self.detach_host().await;
         }
+
+        // A socket still open would hold the listen port against the next
+        // start. After the transports and the packet channel, which a
+        // connected socket's drain thread may be waiting on.
+        #[cfg(unix)]
+        self.close_udp_sockets().await;
 
         // The medium-change detector is a bare task with no teardown protocol
         // of its own: it holds no node state and owns nothing but a timer, so
@@ -3814,6 +3943,10 @@ impl Node {
     ///
     /// [`Self::active_peer_link_is_live`] holds for a peer we do not hold, so
     /// callers must check `self.peers` first; both do.
+    ///
+    /// The candidates are those known now. The dial also starts a fetch of a
+    /// `via_nostr` peer's advert, and [`Self::dial_refreshed_advert`] dials
+    /// what a new one adds.
     async fn try_active_peer_alternative_addresses(
         &mut self,
         peer_config: &PeerConfig,
@@ -3823,6 +3956,19 @@ impl Node {
         if self.active_peer_link_is_live(&peer_node_addr) {
             return Ok(AltDial::PeerLive);
         }
+        self.refetch_advert_for_dial(peer_config);
+        self.dial_quiet_peer(peer_config, peer_identity).await
+    }
+
+    /// The dial of [`Self::try_active_peer_alternative_addresses`], for a
+    /// caller that has found the held peer's link no longer live. Starts no
+    /// advert fetch.
+    async fn dial_quiet_peer(
+        &mut self,
+        peer_config: &PeerConfig,
+        peer_identity: PeerIdentity,
+    ) -> Result<AltDial, NodeError> {
+        let peer_node_addr = *peer_identity.node_addr();
         let candidates = self.peer_address_candidates(peer_config).await;
 
         if candidates.is_empty() {
@@ -3862,13 +4008,23 @@ impl Node {
         Ok(AltDial::Started)
     }
 
+    /// The addresses to dial `peer_config` at now: its configured ones and
+    /// its cached advert's. Every dial runs on the node's event loop, which
+    /// must not wait on a relay, so a peer whose advert is not cached has only
+    /// its configured addresses until the dial's background fetch brings it.
     async fn peer_address_candidates(&self, peer_config: &PeerConfig) -> Vec<PeerAddress> {
         let static_addresses = self.static_peer_addresses(peer_config);
+        // The cache read takes the canonical npub alone, and a configuration
+        // may spell it in upper case.
+        let mut looked_up = peer_config.clone();
+        if let Ok(identity) = PeerIdentity::from_npub(&peer_config.npub) {
+            looked_up.npub = identity.npub();
+        }
         let overlay_addresses = self
             .supervisor
             .nostr_rendezvous
-            .nostr_peer_fallback_addresses(
-                peer_config,
+            .cached_addresses(
+                &looked_up,
                 &static_addresses,
                 &self.config().node.rendezvous.nostr,
                 Self::now_ms(),

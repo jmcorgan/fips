@@ -44,8 +44,11 @@ What each target gets, read from the files:
 - `unix.rs`: `UdpRawSocket` (`open`, `open_on_interface`, `adopt`,
   `send_to`, `recv_from`, `recv_batch`, `into_async`) and
   `AsyncUdpSocket`, plus `sockaddr_to_socket_addr`, which the connected
-  socket also uses. Buffer sizes go through `crate::transport::sockbuf`,
-  which forces past the kernel ceiling where the process may.
+  socket also uses. `AsyncUdpSocket::watch` returns a handle that does not
+  keep the socket open and tells when its descriptor is closed; a stopping
+  node waits on it, since a queued send may hold a clone. Buffer sizes go
+  through `crate::transport::sockbuf`, which forces past the kernel ceiling
+  where the process may.
   `BATCH_SIZE` is 32 on Linux and macOS. It carries an inline `mod tests`
   block.
 - `linux.rs`: the Linux `sys`: `SO_RXQ_OVFL` and its control message,

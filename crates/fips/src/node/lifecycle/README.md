@@ -39,12 +39,17 @@ and the DNS responder.
   `Running` from the children observed present
   (`reconstruct_supervised_up`) and executes the teardown plan
   (`execute_teardown`: DNS, the shutdown `Disconnect` to every peer, Nostr,
-  mDNS, transports by ascending id, the packet channels, then TUN). The
-  graceful path is `enter_drain`, called by the receive loop when its
-  shutdown signal fires: it publishes `Draining`, broadcasts one
-  `Disconnect`, and clears the peering retry schedule; the receive loop
-  owns the bounded wait, and `finish_shutdown` then runs the same teardown
-  without broadcasting again.
+  mDNS, transports by ascending id, the packet channels, then TUN, and last
+  the UDP sockets). The peers stay in the table across a stop, so what they
+  hold that a later start needs, as their connected sockets hold the listen
+  port, is let go here. A send still queued on an encrypt worker holds the
+  listen socket too, and a removed peer's connected socket, so the teardown
+  waits on `Supervisor::udp_sockets`, the sockets themselves, and not on
+  what the node still refers to. The graceful path is `enter_drain`, called
+  by the receive loop when its shutdown signal fires: it publishes
+  `Draining`, broadcasts one `Disconnect`, and clears the peering retry
+  schedule; the receive loop owns the bounded wait, and `finish_shutdown`
+  then runs the same teardown without broadcasting again.
 - **Outside the child set.** The netmon detector (`../netmon/`) is
   spawned after bring-up and aborted at teardown, like the runtime
   child-liveness monitor, and is not a `Child`: its death slows recovery
@@ -80,22 +85,28 @@ and the DNS responder.
   `Health`, `FailReason` and `SupState`, and `Supervisor`, the node's
   `supervisor` field: the published `NodeState`, the runtime handles of
   every child (packet channel, IPv6 adapter handles and host link, Nostr
-  and LAN rendezvous, worker pools, netmon receiver and task) and the
-  machine. Its module doc describes the bring-up and teardown order, the
-  bounded drain, the health policy and interface presence. Its tests are an
-  inline `mod tests` block driving synthetic event sequences.
+  and LAN rendezvous, worker pools, netmon receiver and task), the UDP
+  sockets a teardown waits on, and the machine. Its module doc describes
+  the bring-up and teardown order, the bounded drain, the health policy and
+  interface presence. Its tests are an inline `mod tests`
+  block driving synthetic event sequences.
 - `workers.rs`: what a crypto worker pool that started short, or lost
   workers since, means for the node. `pool_start` keeps a pool with any
   live worker and reports its child up only if every worker started;
   `poll_worker_liveness`, run on the tick, reports each further loss as
-  the child exiting. Nothing restarts a worker. Unix only in effect: off
-  Unix the pools are never started. Its tests are an inline block.
+  the child exiting. Nothing restarts a worker. `start_decrypt_workers`
+  also makes a new channel for what the workers return when an earlier
+  receive loop took the receiver, so a node stopped and started again hears
+  its workers; a start that runs no decrypt workers drops the pool an
+  earlier one left. Unix only in effect: off Unix the pools are never started.
+  Its tests are an inline block.
 
 The peering decisions the discovery polls feed are in `../peering/`; the
 receive loop that calls the polls on its tick is `../dataplane/rx_loop.rs`.
 Node-level tests of this level's behaviour are in `../tests/`, among them
 `update_peers.rs` (the runtime peer list), `bootstrap.rs` (the traversal
-hand-over) and `unit.rs`.
+hand-over), `second_start.rs` (a node stopped and started again) and
+`unit.rs`.
 
 ## Rules for this level
 
