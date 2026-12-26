@@ -23,8 +23,8 @@ call are in `../scripts/`.
     `test-musl` and `test-windows`. The nextest jobs use the `ci` profile in
     `.config/nextest.toml` and report retried-but-passed tests through
     `testing/check-nextest-flaky.sh`.
-  - `core-baremetal`, `android-check` and `windows-lint` (PSScriptAnalyzer
-    over the Windows package's scripts).
+  - `core-baremetal`, `android-check`, `ios-check` and `windows-lint`
+    (PSScriptAnalyzer over the Windows package's scripts).
   - `openwrt-scripts` and `tarball-install`: packaging script tests that need
     no FIPS build (`testing/openwrt/`, `testing/tarball-install/`).
   - `integration`: one matrix leg per Docker suite (static topologies,
