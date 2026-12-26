@@ -2115,6 +2115,13 @@ impl Node {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(cpu_default);
+            #[cfg(test)]
+            let decrypt_worker_count =
+                if std::mem::take(&mut self.supervisor.staged_pools.no_decrypt) {
+                    0
+                } else {
+                    decrypt_worker_count
+                };
             (
                 true,
                 decrypt_worker_count != 0,
@@ -2240,6 +2247,9 @@ impl Node {
                     // before nostr).
                     #[cfg(unix)]
                     if decrypt_worker_count == 0 {
+                        // A pool left by an earlier start answers on a
+                        // channel nothing reads any more.
+                        self.supervisor.decrypt_workers = None;
                         info!("FIPS_DECRYPT_WORKERS=0 → in-line decrypt in rx_loop");
                     }
                     start.event(child)
@@ -2618,6 +2628,14 @@ impl Node {
                     // Shutdown transport (they're packet producers)
                     if let Some(mut handle) = self.transports.remove(&id) {
                         let transport_type = handle.transport_type().name;
+                        // A send queued on an encrypt worker holds the
+                        // listen socket past the transport's stop.
+                        #[cfg(unix)]
+                        if let crate::transport::TransportHandle::Udp(udp) = &handle
+                            && let Some(socket) = udp.async_socket()
+                        {
+                            self.supervisor.watch_socket(socket.watch());
+                        }
                         match handle.stop().await {
                             Ok(()) => {
                                 info!(transport_id = %id, transport_type, "Transport stopped");
@@ -2658,6 +2676,12 @@ impl Node {
             self.packet_rx.take();
             self.detach_host().await;
         }
+
+        // A socket still open would hold the listen port against the next
+        // start. After the transports and the packet channel, which a
+        // connected socket's drain thread may be waiting on.
+        #[cfg(unix)]
+        self.close_udp_sockets().await;
 
         // The medium-change detector is a bare task with no teardown protocol
         // of its own: it holds no node state and owns nothing but a timer, so

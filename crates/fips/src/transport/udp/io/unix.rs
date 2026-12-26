@@ -12,7 +12,7 @@ use crate::transport::sockbuf::{self, Buffer};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::SocketAddr;
 use std::os::unix::io::{AsRawFd, RawFd};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tokio::io::unix::AsyncFd;
 use tracing::warn;
 
@@ -90,6 +90,10 @@ impl CmsgBuf {
 pub struct UdpRawSocket {
     inner: Socket,
     local_addr: SocketAddr,
+    /// Dropped after `inner`, since fields drop in the order written, so an
+    /// [`AsyncUdpSocket::watch`] that finds it gone knows the descriptor is
+    /// closed.
+    open: Arc<()>,
 }
 
 impl UdpRawSocket {
@@ -175,6 +179,7 @@ impl UdpRawSocket {
         Ok(Self {
             inner: sock,
             local_addr,
+            open: Arc::new(()),
         })
     }
 
@@ -217,6 +222,7 @@ impl UdpRawSocket {
         Ok(Self {
             inner: sock,
             local_addr,
+            open: Arc::new(()),
         })
     }
 
@@ -350,6 +356,12 @@ impl AsRawFd for AsyncUdpSocket {
 }
 
 impl AsyncUdpSocket {
+    /// A handle that does not keep the socket open and tells whether it
+    /// still is: its strong count is 0 once the descriptor is closed.
+    pub(crate) fn watch(&self) -> Weak<()> {
+        Arc::downgrade(&self.inner.get_ref().open)
+    }
+
     /// Send a payload to a destination address.
     pub async fn send_to(&self, data: &[u8], dest: &SocketAddr) -> Result<usize, TransportError> {
         loop {

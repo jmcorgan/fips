@@ -112,7 +112,18 @@ impl Node {
     /// [`StagedPools`](super::supervisor::StagedPools) is installed instead of
     /// spawning one, so a pool that starts short can be driven through
     /// start-up.
+    ///
+    /// The channel the workers answer on is made with the node, and a receive
+    /// loop takes its receiver for good. A node started again after a loop has
+    /// run gets a new channel here, or its loop would hear nothing from the
+    /// workers. Each job carries its own sender, so a job left over from the
+    /// earlier run answers on the old channel, never into the new loop.
     pub(in crate::node) fn start_decrypt_workers(&mut self, n: usize) -> PoolStart {
+        if self.decrypt_fallback_rx.is_none() {
+            let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
+            self.decrypt_fallback_tx = events_tx;
+            self.decrypt_fallback_rx = Some(events_rx);
+        }
         #[cfg(test)]
         if let Some(pool) = self.supervisor.staged_pools.decrypt.take() {
             return self.install_decrypt_workers(pool);

@@ -51,7 +51,8 @@ nothing here decides a handshake, a restart, a crossing or a removal.
   itself (msg1, resends, deadline and lease).
 - `udp_slot.rs`: `UdpSlot`, the driver slot each of a peer's paths
   carries: the path's connected UDP socket and its drain on Linux and
-  macOS, nothing on other targets.
+  macOS, nothing on other targets. `ActivePeer::release_sockets` clears it
+  on every path when the node stops.
 - `tests/`: the unit tests of the files here, each a child module of its
   source file; its own README names each file.
 

@@ -868,6 +868,14 @@ pub(crate) struct Supervisor {
     #[cfg(unix)]
     pub(crate) decrypt_workers: Option<crate::node::decrypt_worker::DecryptWorkerPool>,
 
+    /// A watch on each UDP socket that may hold a listen port past the stop
+    /// of its transport: every connected socket from when it is opened, so
+    /// one whose peer has since been removed is here too, and each listen
+    /// socket from when its transport stops. The teardown waits on them. A
+    /// strong count of 0 means the socket is closed.
+    #[cfg(unix)]
+    pub(in crate::node) udp_sockets: Vec<std::sync::Weak<()>>,
+
     /// Pools a test has built for start-up to install in place of spawning
     /// its own.
     #[cfg(all(test, unix))]
@@ -897,6 +905,10 @@ pub(crate) struct Supervisor {
 pub(in crate::node) struct StagedPools {
     pub encrypt: Option<crate::node::encrypt_worker::EncryptWorkerPool>,
     pub decrypt: Option<crate::node::decrypt_worker::DecryptWorkerPool>,
+    /// Makes the next start run no decrypt workers, as
+    /// `FIPS_DECRYPT_WORKERS=0` does, without a change to the environment
+    /// every test shares.
+    pub no_decrypt: bool,
 }
 
 impl Supervisor {
@@ -921,12 +933,22 @@ impl Supervisor {
             encrypt_workers: None,
             #[cfg(unix)]
             decrypt_workers: None,
+            #[cfg(unix)]
+            udp_sockets: Vec::new(),
             #[cfg(all(test, unix))]
             staged_pools: StagedPools::default(),
             netmon_rx: None,
             netmon_task: None,
             fsm: SupervisorFsm::new(),
         }
+    }
+
+    /// Have the next teardown wait until `socket` is closed, and forget the
+    /// sockets that already are.
+    #[cfg(unix)]
+    pub(in crate::node) fn watch_socket(&mut self, socket: std::sync::Weak<()>) {
+        self.udp_sockets.retain(|held| held.strong_count() > 0);
+        self.udp_sockets.push(socket);
     }
 }
 

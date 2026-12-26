@@ -11,6 +11,9 @@
 //!   skip. Replaces stale sockets lazily by clearing them on
 //!   address change from elsewhere (see
 //!   `clear_connected_udp_for_peer`).
+//! - **Closed at a stop:** `close_udp_sockets` closes every peer's socket
+//!   and waits for it and for the listen socket, so the listen port is free
+//!   for the node's next start.
 //!
 //! Implementation note: only the **listen socket → wildcard** demux
 //! path delivers the very first packets of a session (handshakes).
@@ -36,7 +39,13 @@ use fips_core::identity::NodeAddr;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use portable_atomic::{AtomicU64, Ordering::Relaxed};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use tracing::{debug, warn};
+use tracing::debug;
+#[cfg(unix)]
+use tracing::warn;
+
+/// How long a stopping node waits for its UDP sockets to close.
+#[cfg(unix)]
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Node {
     /// Tick-driven activation of per-peer connected UDP sockets.
@@ -177,6 +186,7 @@ impl Node {
             peer_socket_addr,
             local_addr,
         ));
+        self.supervisor.watch_socket(socket.watch());
 
         // Spawn the drain thread. It feeds `packet_tx`, counts into the
         // transport's stats and applies the transport's datagram
@@ -231,6 +241,44 @@ impl Node {
         {
             peer.clear_connected_udp();
             debug!(peer = %self.peer_display_name(node_addr), "connected UDP socket cleared");
+        }
+    }
+
+    /// Clear every peer's connected UDP sockets and wait until every UDP
+    /// socket the node had is closed, for a node that is stopping. An open
+    /// one holds the listen port: the listen socket takes its reuse flags
+    /// only after its own bind, so the next start could not bind the same
+    /// port.
+    ///
+    /// Letting go of a socket does not close it at once. An encrypt worker
+    /// may still have a send queued, which holds the listen socket and the
+    /// peer's connected socket, and a connected socket's drain thread is
+    /// detached. They end by themselves once the transports and the packet
+    /// channel are gone, so this is called after those, and gives up after
+    /// [`CLOSE_WAIT`]. The peer may be gone before its socket is, so the wait
+    /// is on the supervisor's list and not on the sockets cleared here.
+    #[cfg(unix)]
+    pub(in crate::node) async fn close_udp_sockets(&mut self) {
+        // The peers stay in the table across a stop, with their sockets.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        for peer in self.peers.values_mut() {
+            peer.release_sockets();
+        }
+        let mut open = std::mem::take(&mut self.supervisor.udp_sockets);
+        let deadline = tokio::time::Instant::now() + CLOSE_WAIT;
+        loop {
+            open.retain(|socket| socket.strong_count() > 0);
+            if open.is_empty() {
+                return;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                warn!(
+                    sockets = open.len(),
+                    "UDP sockets still open after the stop; starting this node again on the same port may fail"
+                );
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
     }
 

@@ -317,6 +317,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already delivered before `recv` returns `EPIPE`; rebuild a program that
   links the Rust client to get that part. macOS and FreeBSD are unchanged.
 
+#### Node lifecycle
+
+- A program that embeds a node can stop it and start the same `Node` again,
+  and the node receives traffic. Before, links came up after the second start,
+  but the traffic peers sent over them was lost. A node with a fixed UDP port,
+  as the default 2121 is, could also fail to start again, because the port was
+  still in use, and the failed node could not be started once more: on Linux
+  and macOS if a peer was linked over UDP at the stop, and on any Unix system
+  if packets were still being sent when the stop returned. A stop now waits,
+  for at most 1 s, until the port is free. On macOS with
+  `FIPS_MACOS_ORDERED_SENDER` set the port can still be in use after it. A
+  peer that was still linked at the stop can take up to about 35 s to carry
+  traffic again. A program that owns the TUN must, as before, call
+  `Node::enable_app_owned_tun` again before each start, or the node does not
+  take the packets it sends. The daemon starts its node once and was not
+  affected, nor was Windows.
+
 #### Control tools
 
 - `fipsctl` no longer panics when the program reading its output closes the
