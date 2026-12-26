@@ -3,10 +3,14 @@
 # and the multipath mode's checks with their planted-input controls.
 #
 # Sourced by interop-test.sh. It can also be run on its own to show the
-# multipath checks failing on planted input without bringing up a mesh:
+# checks failing on planted input without bringing up a mesh:
 #
 #   bash testing/interop/checks.sh --controls <image> <work-dir>
+#   bash testing/interop/checks.sh --rekey-controls
 #
+# The second is the per-pair rekey check's (check_pair_rekeys): it reads the
+# cutover lines of a recorded mesh from fixtures/ and needs no container. For
+# the first, the multipath checks',
 # <image> is any interop image (it supplies tcpdump and a shell for the
 # planted logs and captures); <work-dir> is a scratch directory. The run
 # names its containers <FIPS_INTEROP_NAME>-ctl-<k> and removes them.
@@ -605,6 +609,144 @@ chk_control() {
     fi
 }
 
+# ── Per-pair rekeys ──────────────────────────────────────────────────
+#
+# The phases that wait for a rekey want one anywhere in the mesh, so a pair of
+# versions whose rekeys never complete can hide behind the others. This check
+# asks each pair that has a slot a node in it for a link cutover and a session
+# cutover, logged by either end.
+#
+# A pattern holds only text every version the mesh runs writes; the peer is
+# then matched as a whole word, so a1 is not found in a11.
+
+# peer_lines <node> <lines>: how many of <lines> name <node> as the peer.
+peer_lines() {
+    if [ -z "$2" ]; then echo 0; return; fi
+    grep -cE "(^|[[:space:]])peer=$1([[:space:]]|\$)" <<<"$2" || true
+}
+
+# pair_rekeys <node> <node>: set PR_LINK and PR_SESSION to the cutovers the
+# two ends logged for each other. Returns 1, with PR_WHY, when either log
+# could not be read or is empty, which a daemon's never is.
+pair_rekeys() {
+    local end other lines
+    PR_LINK=0
+    PR_SESSION=0
+    PR_WHY=""
+    for end in "$1" "$2"; do
+        other="$1"
+        [ "$end" = "$1" ] && other="$2"
+        if ! lines="$(docker logs "${CONTAINER[$end]:-}" 2>&1)" || [ -z "$lines" ]; then
+            PR_WHY="unreadable:${CONTAINER[$end]:-$end}"
+            return 1
+        fi
+        if ! lines="$(matching_lines 'Rekey cutover complete \(initiator\), K-bit flipped' "$end")"; then
+            PR_WHY="$lines"
+            return 1
+        fi
+        PR_LINK=$((PR_LINK + $(peer_lines "$other" "$lines")))
+        if ! lines="$(matching_lines 'FSP rekey cutover complete' "$end")"; then
+            PR_WHY="$lines"
+            return 1
+        fi
+        PR_SESSION=$((PR_SESSION + $(peer_lines "$other" "$lines")))
+    done
+    return 0
+}
+
+# check_pair_rekeys: check every pair in PAIRS with a slot a node. Sets
+# RK_LINES to one line per pair and RK_BAD to one "<node> <node> <what is
+# missing>" per pair that lacks something. Returns 0 only when at least one
+# pair was checked and none lacks anything.
+check_pair_rekeys() {
+    local p n1 n2 what
+    RK_LINES=()
+    RK_BAD=()
+    for p in "${PAIRS[@]}"; do
+        read -r n1 n2 <<<"$p"
+        [ "${SLOT_OF[$n1]}" = "a" ] || [ "${SLOT_OF[$n2]}" = "a" ] || continue
+        what=""
+        if ! pair_rekeys "$n1" "$n2"; then
+            what="logs not read ($PR_WHY)"
+        elif [ "$PR_LINK" -eq 0 ] && [ "$PR_SESSION" -eq 0 ]; then
+            what="no link and no session rekey"
+        elif [ "$PR_LINK" -eq 0 ]; then
+            what="no link rekey"
+        elif [ "$PR_SESSION" -eq 0 ]; then
+            what="no session rekey"
+        fi
+        RK_LINES+=("$n1 $n2: $PR_LINK link and $PR_SESSION session cutovers${what:+; $what}")
+        [ -z "$what" ] || RK_BAD+=("$n1 $n2 $what")
+    done
+    [ "${#RK_LINES[@]}" -gt 0 ] && [ "${#RK_BAD[@]}" -eq 0 ]
+}
+
+# rekey_controls <fixtures-dir>: the check on a recorded mesh of three
+# versions, whole and with lines taken away. `docker` is a function here that
+# prints a node's recorded log, or fails when there is none.
+rekey_controls() {
+    local from="$1" work n bad=0
+    work="$(mktemp -d)" # mount-tmpdir: holds edited copies of the recorded logs, never a bind mount
+    # shellcheck disable=SC2329  # called by the checks under test
+    docker() { [ "$1" = "logs" ] && cat "$work/$2.log" 2>/dev/null; }
+    NODES=(a1 a2 b1 c1)
+    PAIRS=("a1 a2" "a1 b1" "a1 c1" "a2 b1" "a2 c1" "b1 c1")
+    declare -gA SLOT_OF=([a1]=a [a2]=a [b1]=b [c1]=c)
+    for n in "${NODES[@]}"; do CONTAINER[$n]="$n"; done
+
+    # want <name> <expected RK_BAD, one entry a line>: judge, compare, and
+    # put the recording back.
+    want() {
+        local got
+        check_pair_rekeys
+        got="$(printf '%s\n' ${RK_BAD[@]+"${RK_BAD[@]}"})"
+        if [ "$got" = "$2" ]; then
+            [ -n "$got" ] && got="reported ${got//$'\n'/; }"
+            echo "    ok    $1: ${got:-nothing missing}"
+        else
+            echo "    WRONG $1: expected '${2:-nothing missing}', got '${got:-nothing missing}'"
+            bad=1
+        fi
+        cp "$from"/mesh-a1.log "$work/a1.log"
+        cp "$from"/mesh-a2.log "$work/a2.log"
+        cp "$from"/mesh-b1.log "$work/b1.log"
+        cp "$from"/mesh-c1.log "$work/c1.log"
+    }
+    # cut_lines <node> <node> <text>: remove both ends' lines with <text> that name
+    # the other end.
+    cut_lines() {
+        sed -i "/$3/{/peer=$2 /d;/peer=$2\$/d}" "$work/$1.log"
+        sed -i "/$3/{/peer=$1 /d;/peer=$1\$/d}" "$work/$2.log"
+    }
+    want "no recording at all" "$(printf '%s logs not read (unreadable:%s)\n' \
+        'a1 a2' a1 'a1 b1' a1 'a1 c1' a1 'a2 b1' a2 'a2 c1' a2)"
+    want "the recording, whole" ""
+    cut_lines a1 b1 'Rekey cutover complete'
+    want "one pair's link cutovers gone" "a1 b1 no link rekey"
+    cut_lines a2 c1 'FSP rekey cutover complete'
+    want "one pair's session cutovers gone" "a2 c1 no session rekey"
+    cut_lines a1 a2 'cutover complete'
+    want "both gone from the pair of one version" "a1 a2 no link and no session rekey"
+    cut_lines b1 c1 'cutover complete'
+    want "both gone from the pair without the version under test" ""
+    sed -i 's/peer=b1/peer=b11/' "$work/a1.log" "$work/a2.log"
+    sed -i 's/peer=a1/peer=a11/' "$work/b1.log"
+    want "a pair's lines naming another node that starts the same" "a1 b1 no link and no session rekey"
+    rm "$work/b1.log"
+    want "one node's log missing" "$(printf '%s logs not read (unreadable:b1)\n' 'a1 b1' 'a2 b1')"
+    : > "$work/c1.log"
+    want "one node's log empty" "$(printf '%s logs not read (unreadable:c1)\n' 'a1 c1' 'a2 c1')"
+    PAIRS=("b1 c1")
+    if check_pair_rekeys; then
+        echo "    WRONG no pair with the version under test: passed"
+        bad=1
+    else
+        echo "    ok    no pair with the version under test: refused"
+    fi
+    rm -rf "$work"
+    return "$bad"
+}
+
 # ── Controls (planted input) ─────────────────────────────────────────
 
 CTL_RESULTS=()
@@ -949,8 +1091,18 @@ sampler_read() {
 # ── Stand-alone controls ─────────────────────────────────────────────
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    if [ "${1:-}" = "--rekey-controls" ] && [ "$#" -eq 1 ]; then
+        declare -A CONTAINER=()
+        echo "Per-pair rekey check on a recorded mesh"
+        if rekey_controls "$(dirname "$0")/fixtures"; then
+            echo "PASS: every control gave its expected verdict"
+            exit 0
+        fi
+        echo "FAIL: a control gave the wrong verdict"
+        exit 1
+    fi
     if [ "${1:-}" != "--controls" ] || [ "$#" -ne 3 ]; then
-        echo "Usage: $0 --controls <image> <work-dir>" >&2
+        echo "Usage: $0 --controls <image> <work-dir> | --rekey-controls" >&2
         exit 2
     fi
     # The driver sources this for a run. Unset, CI_LABELS expands to

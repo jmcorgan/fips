@@ -29,6 +29,11 @@ mixed-version-only (a genuine interop regression), both mixed and same
 (general instability), or same-version-only (a build is unstable even
 against itself).
 
+The mesh is one of two forms the harness takes. The other,
+[the mixed-version scenarios](#the-mixed-version-scenarios-compatsh), runs
+pairs of versions through late, lost and one-way answers, which a healthy
+mesh never produces.
+
 ## The node-spec
 
 The harness is parameterized by a **node-spec**: a multiset of image slots,
@@ -96,15 +101,20 @@ loss-induced instability with no version variable at all.
 
 | File                    | Purpose                                                        |
 | ----------------------- | -------------------------------------------------------------- |
-| `releases.env`          | The last two releases, pinned by commit.                        |
+| `compat.sh`             | The mixed-version scenarios: run, judge, one verdict each.      |
+| `scenarios.py`          | What each scenario runs, between which versions, with its limits.|
+| `pair.py`               | Runs one pair of daemons and its relays in a container, and records it. |
+| `judge.py`              | Judges those records; `--self-test` shows each rule failing.    |
+| `releases.env`          | The releases the scenarios run beside the version under test.   |
 | `releases.py`           | Checks that list against the changelog and the history.         |
 | `binaries.sh`           | Builds a commit's binaries once and keeps them with their sums. |
+| `fixtures/`             | Recorded runs the self-tests judge ([README](fixtures/README.md)). |
 | `build-images.sh`       | Build `fips-interop:a/b/c`, one Docker image per git ref.       |
 | `generate-configs.sh`   | Generate per-node configs, the generated compose, manifests.    |
 | `interop-test.sh`       | Test driver: bring up, converge, rekey, analyze, attribute.     |
 | `interop-stress.sh`     | Netem stress loop: N reps, pass rate, mixed-vs-same attribution.|
 | `names.sh`              | Run name, image repository, subnet and their paths (sourced).  |
-| `checks.sh`             | Log and capture readers, multipath checks and their controls.  |
+| `checks.sh`             | Log and capture readers, the per-pair rekey check, multipath checks, and the controls of both. |
 | `capture-entry.sh`      | Multipath mode: start packet captures, then the entrypoint.    |
 | `check-log-levels.py`   | Guard: Phase 8 patterns are logged at levels RUST_LOG enables.  |
 | `fsp-refusals.py`       | Judge: which session decrypt failures a session rekey explains. |
@@ -141,21 +151,7 @@ back to the image labels.)
 By default it compiles every ref again, whatever was built before.
 `build-images.sh --binaries <dir-a> <dir-b> <dir-c>` compiles nothing: it
 makes the three images from sets `binaries.sh` keeps, after checking each set
-against its manifest.
-
-### Kept builds and the release list
-
-`binaries.sh build <commit>` builds a commit once, from `git archive` with
-`--locked`, and keeps the binaries with a manifest of their sums. Kept
-binaries that do not match their manifest are built again. Only the sums tell
-two builds apart: these name no commit in `fips --version`, so all between
-two releases print the same.
-
-`releases.env` pins the last two releases by commit. On a `-dev` tree
-`releases.py --check` fails unless they are the two newest in `CHANGELOG.md`,
-so **the commit that opens the next `-dev` version after a release has to
-update the list**. `releases.py --self-test` and `binaries.sh --self-test`
-show each check refusing planted input.
+against its manifest. `compat.sh` builds its images that way.
 
 ## How to run it
 
@@ -192,6 +188,11 @@ The driver regenerates configs automatically whenever the requested
 node-spec differs from the one on disk, so changing the spec just works.
 A run takes a few minutes (driven by `REKEY_AFTER_SECS`, default 35, times
 two rekey cycles).
+
+With `--pair-rekeys` the run also requires a link and a session rekey between
+every pair that has a slot `a` node in it (Phase 7b). Without it one rekey
+anywhere in the mesh is enough, so a pair of versions whose rekeys never
+complete can go unnoticed as long as its link stays up.
 
 ### Run the netem stress loop
 
@@ -249,6 +250,7 @@ expected and is not by itself a failure, so every other outcome exits 0.
 | `FIPS_INTEROP_SUBNET`        | Mesh `/24`, three octets (default `172.30.0`).    |
 | `FIPS_INTEROP_SUBNET2`       | Multipath mode's second `/24` (default `172.30.1`). |
 | `FIPS_CI_ARTIFACT_DIR`       | Where `binaries.sh` keeps a release's binaries, one directory each, for later runs. Unset, they go with the rest of the scratch. |
+| `FIPS_INTEROP_EVIDENCE_DIR`  | Where `compat.sh` copies what a red run's failing pairs left (default `/tmp`). |
 | `FIPS_CI_RUN_ID`             | Run label on the multipath mode's control and hand-back containers, the ones it starts outside compose (default `manual`). |
 
 The netem hook reuses the flake-lab mechanism (`docker exec ... tc qdisc` on
@@ -258,11 +260,12 @@ containers.
 
 ### Scratch directory location
 
-The scratch dirs the harness writes — `.build/` (per-ref build contexts and
-`refs.env`), `generated-configs/` (per-node configs + generated compose +
-manifests), `.stress-runs/` (stress-loop artefacts) and `binaries/` (kept
-builds) — are rooted under `FIPS_INTEROP_RUNS_DIR` when that environment
-variable is set. With
+The scratch dirs the harness writes — `.build/` (per-ref build
+contexts and `refs.env`), `generated-configs/` (per-node configs +
+generated compose + manifests), `.stress-runs/` (stress-loop
+artefacts), `binaries/` (kept builds) and `compat/` (the last scenario
+run) — are rooted under `FIPS_INTEROP_RUNS_DIR` when that
+environment variable is set. With
 
 ```bash
 export FIPS_INTEROP_RUNS_DIR=/var/lib/fips-interop
@@ -325,6 +328,179 @@ docker compose -p generated-configs \
     -f "$FIPS_INTEROP_RUNS_DIR/generated-configs/docker-compose.generated.yml" \
     down --volumes --remove-orphans
 ```
+
+## The mixed-version scenarios (`compat.sh`)
+
+```bash
+export FIPS_INTEROP_RUNS_DIR=/var/lib/fips-interop
+bash testing/interop/compat.sh                       # everything
+bash testing/interop/compat.sh compat-redial         # one scenario
+```
+
+This runs the version under test (`HEAD`, as committed) beside the last two
+releases. Each scenario makes one moment go wrong between two real daemons, a
+dialler and an answerer, and checks that their link comes up and stays up:
+
+| Scenario | What happens |
+| --- | --- |
+| `compat-one-way` | The answerer has two addresses, and nothing comes back from the one dialled first. Both on one socket (`same`), and on two UDP transports (`two`). |
+| `compat-redial` | The link has aged past its first rekey time. Nothing gets back to the dialler until it gives the link up, while the answerer still has it. Then all is well again: the dialler dials both addresses, and the first answer arrives after the second dial has gone out. |
+| `compat-redial-single` | The same with multipath off at both ends. |
+| `compat-second-transport` | A UDP address and a TCP one, whose data arrives 300 ms late, so that the TCP dial comes in on a link already up. |
+| `compat-restart` | The dialler is killed and comes back 20 s later, with 700 ms each way, and nothing comes back from the second address. |
+| `compat-mesh`, `compat-mesh-reversed` | The four-node mesh above, `a a b c` and `c b a a`, with a rekey between every pair that has the version under test in it. |
+
+A run by hand takes the run name `fips-compat`, not the harness's own default,
+so it leaves alone the `fips-interop:a/b/c` images and the `refs.env` that
+`build-images.sh` made. Its images, `<image>:a/b/c` and `<image>:pairs`, belong
+to the run: the next one of the same name replaces them, and they carry the CI
+label, so a cleanup of all CI images (`testing/ci-cleanup.sh`) removes them.
+The pairs' records are in `runs/fips-compat/compat/` under the runs directory.
+
+A scenario of pairs runs each of these cells three times in each of its
+settings: the version under test with itself; the version under test dialling
+each of the two releases, and being dialled by each; and each release with
+itself, as the controls. `scenarios.py` has the settings, the limits, and the
+cells left out with the reason for each.
+Where the settings do not name it, which end has the smaller node address
+alternates from run to run, because that decides which of two crossing
+handshakes wins.
+
+In every scenario but the second transport's, what the dialler sends to the
+second address arrives 20 ms after what it sends to the first. Left to
+chance, the two dials race, and a build with the defect can connect at once
+when the wrong one wins.
+
+The redial scenarios need one more thing in order: the link that is lost must
+have rested on the first address, and the second must have been open. An
+answerer that hears from the dialler before the second dial arrives moves the
+link to the second address, and from there a build with the defect can recover
+at once. So the first answer of the run's first dial is held back too. Closing
+the second address until the redial would order the dials as well, but then the
+answerer does not know that address, and between two nodes of one version the
+displaced answer never happens.
+
+**What the redial scenarios cover.** They reach two different faults, and
+which one depends on the pair. Between two nodes of one version with
+multipath on, the second dial used to displace the answer to the first, which
+the answerer had taken for a rekey. With multipath off, or with v0.5.4
+dialling, it used to take the second dial for a redial, beside the rekey it
+had just answered, and the two ends kept different sessions. So
+`compat-redial` covers the first in its same-version cells and the second in
+its mixed ones, and `compat-redial-single` covers the second.
+
+**What is not covered.** v0.5.4 is slow to answer a restarted peer: 17 to
+20 s when a later version dials, and 40 s or more when it dials itself. So
+`compat-restart`, whose limit is 12 s, leaves out the cells where it answers,
+and a version that stopped reconnecting to a v0.5.4 node after a restart
+would not be seen here. The other scenarios and the meshes still pair the
+two.
+
+### How a pair runs
+
+Both daemons, a relay for each of the answerer's two addresses, and the
+script that drives them (`pair.py`) share one container that has no network
+but its own loopback. It needs no privileges and no address, port or subnet
+of the host's, so any number run at once (`--jobs`, 24 by default). The
+relays delay or drop what passes, one address and one direction at a time.
+One loop with one queue serves both UDP addresses, and it keeps the distance
+between two frames even when the host holds it up, so a busy host makes a run
+later but does not change which frame comes first.
+That is what the scenarios need and what netem on a shared bridge cannot do:
+one answer some tens of milliseconds later than another, and one direction
+cut at a set moment. The meshes run beside the pairs, on Docker networks of
+their own.
+
+`pair.py` only records: what each daemon says of its peer every 0.4 s, each
+handshake frame with when it reached a relay and when and how it left, the
+steps taken, and the sha256 of each binary it started. No daemon log is read
+for a verdict.
+
+### How a pair is judged
+
+`judge.py` calls a link healthy while both ends hold the peer, both have
+received something, and neither receive count has stood still for 4 s. Each
+scenario has a time to become healthy within and a longest gap after that.
+The second-transport scenario also wants both ends on one transport at the
+end.
+
+A run that could not have shown the fault is **not observed**, which is as red
+as a failure:
+
+- its record is missing, cut short, or short of polls or of a field, or a
+  daemon could not be asked for more than 5 s, by the clock and not by the
+  number of polls, since one that hangs takes 5 s to be given up on;
+- a daemon exited, or was not the build it should have been, by its sum
+  (`fips --version` cannot tell: these builds name no commit, so all between
+  two releases print the same);
+- the relays did not deliver the scenario's fault, or delivered the dials in
+  the other order, or a redial's link may have rested on the second address.
+  This is read from the frames they delivered and dropped. How often the
+  answerer answered is printed, but a sound node may answer once where a
+  faulty one answers three times, so it decides nothing.
+
+Nothing is run again to turn a red green. Every cell that did not pass makes
+its scenario red, and one with the version under test in it is labelled from
+its control, the old release with itself (the newest one, for the version
+under test with itself):
+
+| Label | Meaning |
+| --- | --- |
+| `REGRESSION` | It failed, and the control passed. |
+| `BOTH` | It failed, and so did the control. |
+| `FAILED: nothing to compare with` | It failed, and the control was not observed or not run. |
+| `NOT OBSERVED` | The run says nothing. Look at the harness or the host first. |
+| `CONTROL FAILED`, `CONTROL NOT OBSERVED` | An old release with itself did not pass. |
+
+A red run prints a timeline, and what it left (its record and both daemons'
+logs, about 1 MB for a redial) is copied to `ci-compat-evidence.*` under
+`FIPS_INTEROP_EVIDENCE_DIR`.
+
+### Which builds it runs
+
+`releases.env` pins the two releases by commit. On a `-dev` tree
+`releases.py --check` fails unless they are the two newest in `CHANGELOG.md`,
+so **the commit that opens the next `-dev` version after a release has to
+update the list**. An entry in `scenarios.py` that names a version no longer
+listed fails the self-test, so exceptions go when their release does.
+
+The list names v0.5.4 a second time, as the fixed dialler of
+`compat-second-transport`. The defect that scenario exists for shows only
+when v0.5.4 or older dials, so when v0.5.4 leaves the list its pairs stay in
+that one scenario.
+
+`binaries.sh` builds each commit once, from `git archive` with `--locked`,
+and keeps the binaries with a manifest of their sums. Kept binaries that do
+not match their manifest are built again. A CI run hands over the version
+under test already built, with `--tip-binaries <dir>`.
+
+### Showing that a scenario can fail
+
+`--cell <dialler>:<answerer>` replaces the cells by one pairing of any two
+commits, so a scenario can be run against a build with the defect it is for:
+
+```bash
+bash testing/interop/compat.sh --cell 6b9768fa:6b9768fa \
+    compat-one-way compat-redial compat-redial-single compat-restart
+bash testing/interop/compat.sh --cell 0.5.4:67c4c60e6 compat-second-transport
+```
+
+Both must come out red. In `compat-second-transport` only the setting where
+the dialler has the smaller address (`dsmall`) fails.
+
+After changing a rule, a limit or a scenario, run the self-tests, which need
+no container:
+
+```bash
+python3 testing/interop/releases.py --self-test
+bash testing/interop/binaries.sh --self-test
+python3 testing/interop/judge.py --self-test
+bash testing/interop/checks.sh --rekey-controls
+```
+
+The judge's takes a recorded sound run and a recorded run of the defect for
+each scenario, and then the same two with one input at a time missing or
+wrong, each of which must come out not observed.
 
 ## The multipath mode (manual)
 
@@ -429,6 +605,7 @@ streams are on:
 | 5     | All pairs still ping after the second rekey.                     |
 | 6     | Per-node / per-pair interop log analysis.                        |
 | 7     | Every node's mesh-size estimate within ±25% of N after warmup, and every node lists all its direct peers in every poll round, warmup included (one isolated round in which a node cannot be asked is tolerated). |
+| 7b    | With `--pair-rekeys`: each pair with a slot `a` node has logged a link and a session rekey cutover, at either end. Waits up to three more rekey intervals. An unreadable or empty log is a failure. |
 | 8     | Whole-run log health (the global negative checks below).         |
 
 When data-plane streams are on (`--topology`, or `FIPS_INTEROP_STREAMS`),
@@ -521,10 +698,14 @@ The final verdict lists every failure attributed to a specific
 - **same-version only** → a build is unstable even against itself.
 
 Exit code is `0` only if every check passed and no per-pair failure was
-recorded; non-zero otherwise, with a diagnostic dump (peer/link snapshots and
+recorded; `4` when the mesh's subnet was taken, so nothing ran and another
+can be tried; other non-zero codes otherwise, with a diagnostic dump (peer/link snapshots and
 interop-relevant log tails for all nodes).
 
 ## CI integration
+
+The scenarios (`compat.sh`) are made to run unattended; the text below is
+about the mesh with refs of one's own choosing.
 
 The harness is self-contained and slots into `.github/workflows/ci.yml`
 alongside the existing `integration` matrix suites. A future matrix entry

@@ -1,0 +1,13 @@
+2026-12-26T00:14:00.919863Z DEBUG fips::node::handlers::rekey: FSP rekey cutover complete (responder), new session keys current peer=a1 epoch=6 evidence=Proof
+2026-12-26T00:14:02.306504Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a1 epoch=dae853f9 kbit_ours=true
+2026-12-26T00:14:05.705560Z DEBUG fips::node::handlers::rekey: FSP rekey cutover complete (initiator), new session keys current peer=b1 epoch=8 evidence=Frame
+2026-12-26T00:14:14.719799Z DEBUG fips::node::handlers::rekey: FSP rekey cutover complete (responder), new session keys current peer=c1 epoch=11 evidence=Proof
+2026-12-26T00:14:53.306998Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a1 epoch=050cb06d kbit_ours=false
+2026-12-26T00:14:59.705590Z DEBUG fips::node::handlers::rekey: FSP rekey cutover complete (responder), new session keys current peer=b1 epoch=14 evidence=Proof
+2026-12-26T00:15:00.920268Z DEBUG fips::node::handlers::rekey: FSP rekey cutover complete (responder), new session keys current peer=a1 epoch=15 evidence=Proof
+2026-12-26T00:15:13.720204Z DEBUG fips::node::handlers::rekey: FSP rekey cutover complete (responder), new session keys current peer=c1 epoch=17 evidence=Proof
+2026-12-26T00:15:42.306421Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a1 epoch=edea1ab4 kbit_ours=true
+2026-12-26T00:17:01.306411Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=b1 epoch=c9dd9233 kbit_ours=false
+2026-12-26T00:17:49.306949Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=b1 epoch=a625f5a7 kbit_ours=true
+2026-12-26T00:18:36.306348Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=b1 epoch=4dfcb137 kbit_ours=false
+2026-12-26T00:19:22.306369Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=c1 epoch=87f3d44c kbit_ours=true

@@ -1,0 +1,15 @@
+2026-12-26T00:14:05.307793Z  INFO fips::node::handlers::session: Peer FSP new-epoch frame authenticated, FSP rekey cutover complete, promoting new session peer=a2
+2026-12-26T00:14:10.707427Z  INFO fips::node::handlers::session: Peer FSP new-epoch frame authenticated, FSP rekey cutover complete, promoting new session peer=a1
+2026-12-26T00:14:15.705277Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a2
+2026-12-26T00:14:17.706070Z  INFO fips::node::handlers::session: Peer FSP new-epoch frame authenticated, FSP rekey cutover complete, promoting new session peer=c1
+2026-12-26T00:14:59.705702Z  INFO fips::node::handlers::session: Peer FSP new-epoch frame authenticated, FSP rekey cutover complete, promoting new session peer=a2
+2026-12-26T00:15:06.920087Z  INFO fips::node::handlers::session: Peer FSP new-epoch frame authenticated, FSP rekey cutover complete, promoting new session peer=a1
+2026-12-26T00:15:11.704518Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a2
+2026-12-26T00:15:11.719171Z  INFO fips::node::handlers::session: Peer FSP new-epoch frame authenticated, FSP rekey cutover complete, promoting new session peer=c1
+2026-12-26T00:16:02.705215Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a2
+2026-12-26T00:16:11.704458Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a1
+2026-12-26T00:17:18.705229Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a1
+2026-12-26T00:17:32.705035Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=c1
+2026-12-26T00:18:06.705284Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a1
+2026-12-26T00:18:32.705269Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=c1
+2026-12-26T00:19:14.704575Z DEBUG fips::node::handlers::rekey: Rekey cutover complete (initiator), K-bit flipped peer=a1
