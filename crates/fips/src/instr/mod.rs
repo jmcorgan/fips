@@ -56,6 +56,10 @@ pub(crate) use recorder::{Domain, Step, now, record};
 //
 // `$e` is evaluated exactly once in both forms, which is what makes nesting the
 // whole-tick span around the per-step spans safe.
+//
+// In test builds both forms also record the step's name in the order trace
+// (`node::order`), so a test can compare the tick's steps with the written
+// order without the feature.
 // ---------------------------------------------------------------------------
 
 /// Time `$e` as one step of `$domain`, when `$on` is true.
@@ -67,6 +71,8 @@ pub(crate) use recorder::{Domain, Step, now, record};
 #[cfg(feature = "profiling")]
 macro_rules! instr_step {
     ($on:expr, $domain:expr, $step:expr, $e:expr) => {{
+        #[cfg(test)]
+        $crate::node::order::step(stringify!($step));
         let t0 = if $on {
             Some($crate::instr::now())
         } else {
@@ -86,6 +92,8 @@ macro_rules! instr_step {
 #[cfg(not(feature = "profiling"))]
 macro_rules! instr_step {
     ($on:expr, $domain:expr, $step:expr, $e:expr) => {{
+        #[cfg(test)]
+        $crate::node::order::step(stringify!($step));
         let _ = &$on;
         $e
     }};

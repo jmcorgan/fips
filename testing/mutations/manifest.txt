@@ -553,3 +553,12 @@ DroppedStaysLinked	red	fips-core	proto::settle::tests::joint::pins::a_proven_pat
 DroppedStaysLinked	red	fips-mesh	node::tests::tcp::a_tcp_backup_path_whose_connection_drops_is_opened_again_and_live_at_both_ends
 ReopenUnbounded	red	fips-core	proto::path::tests::connect::a_connection_that_opens_and_drops_is_opened_again_at_a_growing_gap
 SourcePortDialled	red	fips-core	proto::path::tests::connect::a_path_whose_address_only_the_peer_sent_from_is_not_dialled_and_moves_to_its_next_connection
+TickFiltersFirst	red	fips-mesh	node::tests::order::the_tick_runs_its_steps_in_the_written_order
+StartDrainsLate	red	fips-mesh	node::tests::order::a_start_runs_its_steps_in_the_written_order
+StartDrainsLate	red	fips-mesh	node::tests::order::a_start_with_no_tun_or_dns_connects_peers_after_the_last_child
+StartDrainsLate	red	fips-mesh	node::tests::order::a_start_with_no_transport_tears_down_without_a_disconnect
+StartConnectsLate	red	fips-mesh	node::tests::order::a_start_runs_its_steps_in_the_written_order
+StopSkipsSeam	red	fips-mesh	node::tests::order::a_stop_runs_its_steps_in_the_written_order
+StopSkipsSeam	red	fips-mesh	node::tests::order::a_peer_receives_the_disconnect_of_a_stopping_node
+StopDropsLate	red	fips-mesh	node::tests::order::a_stop_runs_its_steps_in_the_written_order
+StopDropsLate	red	fips-mesh	node::tests::order::a_drain_broadcasts_once_and_its_teardown_does_not

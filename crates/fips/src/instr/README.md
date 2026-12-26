@@ -23,7 +23,10 @@ control socket commands `profile_tick_on`, `profile_tick_off` and
   that exists in both feature states: `gate`, `tick_entry`, `tick_gauges`
   and `shutdown`. With the feature off, `instr_step!` expands to the
   measured expression alone, `gate` is a `const fn` returning `false`, and
-  the others are empty, so a default build contains no timing code. It
+  the others are empty, so a default build contains no timing code. In a
+  test build both forms also record the step's name for the order trace
+  (`../node/order.rs`), which `../node/tests/order.rs` compares with the
+  written order of the tick. It
   also holds `TEST_SERIAL`, the one lock every test in this tree takes.
 - `recorder.rs`: the counters. `Domain` (only `Tick` today), `Step` (the
   tick's sub-steps and `WholeTick`) and `Gauge` (ticks per interval, peer

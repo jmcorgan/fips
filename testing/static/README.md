@@ -328,6 +328,22 @@ or `RUNS` in the environment when needed. `RUNS` is the total number of
 measurements per ref; for example, `RUNS=3` runs each ref three times and
 prints both per-run and aggregate tables.
 
+Set `FIXED_IMAGE` to an image built earlier to measure it beside the two refs,
+so that a change can be compared with a fixed point as well as with its base:
+
+```bash
+FIXED_IMAGE=fips-kept:start RUNS=4 \
+    ./testing/static/scripts/iperf-compare-refs.sh origin/master HEAD mesh
+```
+
+Tag the image under a repository name of its own, as here: the comparison and
+the test image builds retag `fips-test`. It runs twice in every run, as the
+arms `fixed-1` and `fixed-2`, and the difference between those two is the
+session's own noise. The order of the arms moves on by one with each run. The
+aggregate table gives each path's median and its difference in percent from
+the base ref and from the fixed image. A run that has no bandwidth for a path,
+or a bandwidth of zero, is listed at the end and makes the script exit 1.
+
 ## Network Impairment
 
 The `netem.sh` script simulates adverse network conditions using `tc`/`netem`

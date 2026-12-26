@@ -29,6 +29,8 @@ use crate::ipv6tun::link::{self, Attach, Datagram, FromMesh, PeerKey, Refusal};
 use crate::ipv6tun::mtu::mss_ceiling;
 use crate::ipv6tun::outbound::can_split;
 use crate::ipv6tun::tun::IPV6_MIN_MTU;
+#[cfg(test)]
+use crate::node::order::Mark;
 use crate::node::path_mtu::payload_limit;
 use crate::node::{Node, NodeError};
 use fips_core::identity::NodeAddr;
@@ -147,6 +149,7 @@ impl Node {
     /// Runs inside `start()`, where the receive loop is not yet running, so
     /// the adapter has the whole reply before its device opens.
     pub(in crate::node) fn attach_host(&mut self) {
+        mark!(Mark::Attach);
         let request = self.supervisor.ipv6tun.attach_request();
         self.attach_with(request);
     }
@@ -158,6 +161,7 @@ impl Node {
     /// `start()` calls this before [`Node::attach_host`], so a refused
     /// adapter is never attached.
     pub(in crate::node) fn check_attach(&self) -> Result<(), NodeError> {
+        mark!(Mark::CheckAttach);
         let request = self.supervisor.ipv6tun.attach_request();
         granted(&request, &self.config().node.native_api.effective_grants())
     }
@@ -175,12 +179,18 @@ impl Node {
         let buffers = &self.config().node.buffers;
         let (mesh_link, host_link, datagrams, learned) =
             link::pair(buffers.tun_channel, buffers.dns_channel);
-        host_link.send(FromMesh::Attached {
-            node: PeerKey::from_xonly(&self.identity().pubkey()),
-            payload_limit: self.node_mtu.published.load(Ordering::Relaxed),
-        });
+        ordered!(
+            Mark::Part("attached message"),
+            host_link.send(FromMesh::Attached {
+                node: PeerKey::from_xonly(&self.identity().pubkey()),
+                payload_limit: self.node_mtu.published.load(Ordering::Relaxed),
+            })
+        );
         if feeds.path_mtu {
-            self.path_mtu_lookup.attach(host_link.clone());
+            ordered!(
+                Mark::Part("path MTU feed"),
+                self.path_mtu_lookup.attach(host_link.clone())
+            );
         }
         if feeds.identity {
             // A session that holds its peer's key answers for the cache, so
@@ -190,24 +200,49 @@ impl Node {
                 .iter()
                 .filter_map(|(addr, entry)| entry.key().map(|key| (key, *addr)))
                 .collect();
-            self.identity_cache.attach(host_link.clone(), held);
+            ordered!(
+                Mark::Part("identity feed"),
+                self.identity_cache.attach(host_link.clone(), held)
+            );
         }
-        host_link.send(FromMesh::Synced);
-        self.supervisor.host_link = Some(host_link);
-        self.supervisor.datagram_rx = Some(datagrams);
-        self.supervisor.learned_rx = Some(learned);
-        self.supervisor.ipv6tun.attached(mesh_link, feeds);
+        ordered!(
+            Mark::Part("synced message"),
+            host_link.send(FromMesh::Synced)
+        );
+        ordered!(Mark::Part("node's ends held"), {
+            self.supervisor.host_link = Some(host_link);
+            self.supervisor.datagram_rx = Some(datagrams);
+            self.supervisor.learned_rx = Some(learned);
+        });
+        ordered!(
+            Mark::Part("adapter attached"),
+            self.supervisor.ipv6tun.attached(mesh_link, feeds)
+        );
     }
 
     /// End the link and wait for the adapter to apply what was still queued
     /// on it: its receiver closes once both senders go.
     pub(in crate::node) async fn detach_host(&mut self) {
-        self.supervisor.host_link = None;
-        self.supervisor.datagram_rx = None;
-        self.supervisor.learned_rx = None;
-        self.identity_cache.detach();
-        self.path_mtu_lookup.detach();
-        self.supervisor.ipv6tun.detached().await;
+        mark!(Mark::Detach {
+            packets_gone: self.supervisor.packet_tx.is_none() && self.packet_rx.is_none(),
+        });
+        ordered!(Mark::Part("node's ends dropped"), {
+            self.supervisor.host_link = None;
+            self.supervisor.datagram_rx = None;
+            self.supervisor.learned_rx = None;
+        });
+        ordered!(
+            Mark::Part("identity feed ended"),
+            self.identity_cache.detach()
+        );
+        ordered!(
+            Mark::Part("path MTU feed ended"),
+            self.path_mtu_lookup.detach()
+        );
+        ordered!(
+            Mark::Part("adapter detached"),
+            self.supervisor.ipv6tun.detached().await
+        );
     }
 
     /// Push the node-wide payload limit if it differs from the last one

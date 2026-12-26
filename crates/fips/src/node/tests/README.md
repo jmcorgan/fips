@@ -22,8 +22,8 @@ and `reloadable.rs` (from `../reloadable.rs`).
 - **Declaration.** `mod.rs` declares every other file. Some are gated:
   `ble.rs`, `ble_address.rs` and `ble_queue.rs` on `cfg(ble_available)`
   (set by `build.rs` where a BLE backend exists), `tun_warning.rs` on Linux,
-  `status.rs` and `second_start.rs` on Unix, and `instr_capture.rs` on the
-  `profiling` feature.
+  `status.rs`, `link_bench.rs`, `refused_start.rs` and `second_start.rs` on
+  Unix, and `instr_capture.rs` on the `profiling` feature.
   `restart_replay.rs` is compiled out (`#[cfg(any())]`): its captures are
   of the two-message IK msg1, and on this line a restart is decided at the
   msg3, which a replayed msg1 cannot reach. `testing/left-off-next.txt`
@@ -105,6 +105,8 @@ it holds the node to. In outline:
   UDP port; and whether a stop has freed that port when it returns, with a
   send still holding the listen socket, a peer's connected socket, or that
   of a peer already removed),
+  `refused_start.rs` (a start refused after its transports came up: the
+  state it ends in and whether the transports are closed),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
@@ -123,7 +125,18 @@ it holds the node to. In outline:
   `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
-  `instr_capture.rs` and `task_wait.rs`.
+  `instr_capture.rs`, `task_wait.rs` and `order.rs` (the steps of the tick,
+  the arms of the receive loop and the steps of a start, a stop and a
+  drain, each compared with a written list through the marks of
+  `../order.rs`, with the lifecycle's log lines by level, target and
+  message; that a passed drain deadline still waits for an arm that is
+  ready and for a tick due with it; that each step of the tick is named
+  after the method it calls, read from the source; the steps inside an adapter attach and detach, a
+  failed adoption of a traversal and the start of Nostr rendezvous; and a
+  stopping node's peer hearing of it. The start, stop and drain of a node
+  with the full set of children run on Linux alone; the start and stop with
+  no TUN or DNS child, the start with no transport and the loop's arms on
+  Unix; the rest everywhere).
 - **Link handshake and admission:** `handshake.rs`, `handshake_lines.rs`,
   `forged_initial_msg2.rs`, `msg2_refused_reads.rs`, `crossed_dial.rs`,
   `silent_backoff.rs`, `silent_replay.rs`, `discovery_msg1_cap.rs`,
@@ -184,6 +197,15 @@ it holds the node to. In outline:
   (which radio and which link address a configured BLE peer address
   resolves to).
 - **Diagnostics:** `probe.rs`.
+- **Measurements:** `link_bench.rs` (the instructions and time one frame
+  costs the node's loop to send, receive and forward, inline and with crypto
+  workers; an ignored test run by hand in a release build, whose module doc
+  gives the command and the environment variables). The node calls its
+  `added_clones` in `send_frame`, `process_packet` and
+  `try_send_session_data_pipelined`, in test builds only, so a run can add
+  clones to each frame and show what the measurement notices. It calls the
+  node's methods and names no field of `Node`, so that one copy of the file
+  can measure two builds whose fields differ.
 - `settle/`: peer settlement on real nodes (crossings, restarts, rekey
   moves, the shell audit); its own README describes its files.
 
@@ -205,10 +227,19 @@ it holds the node to. In outline:
 
 ## Known gaps
 
-- No node test drives the Nostr engine start (`Child::Nostr` in
-  `lifecycle/mod.rs`) through the node's start sequence. The restart tests in
-  `bootstrap.rs` call `install_advert_protection` and
-  `install_offer_peers` themselves, so nothing fails if the start path
-  stops calling either one. Without the offer peer set, a node under
+- No node test starts a node whose TUN device opens but whose TUN threads do
+  not start. `refused_start.rs` reaches the other two places where `start()`
+  gives up partway; this one needs a real device.
+- No node test checks what the start of the Nostr engine (`Child::Nostr`
+  in `lifecycle/mod.rs`) leaves in the engine. `order.rs` shows that a start
+  calls `install_advert_protection` and `install_offer_peers`, and in which
+  order; the restart tests in `bootstrap.rs` check what the two install,
+  but call them themselves. Without the offer peer set, a node under
   `configured_only` or `disabled` drops every traversal offer, configured
   peers included, until its first tick pushes the set.
+- `order.rs` cannot reach a TUN that opens (it needs privileges) or mDNS (it
+  needs multicast), and says nothing about how long a later arm of the
+  receive loop waits, or about the order inside any other step. On Windows
+  it checks the tick, the adapter's attach and detach, the failed adoption
+  and the start of Nostr rendezvous, but no whole start, stop or drain and
+  not the arms of the receive loop.

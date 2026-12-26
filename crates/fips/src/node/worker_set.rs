@@ -34,6 +34,12 @@ pub(crate) struct WorkerSet<S> {
     /// reported once, at spawn, and not again by the sweep. It lives with the
     /// workers so that a pool replaced by another starts from its own count.
     reported_live: AtomicUsize,
+    /// Dispatches queued on a worker, for a test that has to know its frames
+    /// went through the pool. Only the encrypt pool counts them. It lives
+    /// here, behind the pool's one `Arc`, so that it adds nothing to the
+    /// clone of the pool made for each packet.
+    #[cfg(test)]
+    taken: AtomicU64,
 }
 
 impl<S> WorkerSet<S> {
@@ -68,6 +74,8 @@ impl<S> WorkerSet<S> {
             workers: workers.into(),
             refused: AtomicU64::new(0),
             reported_live: AtomicUsize::new(started),
+            #[cfg(test)]
+            taken: AtomicU64::new(0),
         }
     }
 
@@ -85,6 +93,18 @@ impl<S> WorkerSet<S> {
     /// this one.
     pub(crate) fn note_refused(&self) -> u64 {
         self.refused.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Count one dispatch a worker has queued.
+    #[cfg(test)]
+    pub(crate) fn note_taken(&self) {
+        self.taken.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The dispatches counted by [`Self::note_taken`].
+    #[cfg(test)]
+    pub(crate) fn taken(&self) -> u64 {
+        self.taken.load(Ordering::Relaxed)
     }
 }
 

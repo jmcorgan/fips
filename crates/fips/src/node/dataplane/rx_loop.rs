@@ -2,6 +2,8 @@
 
 use crate::control::{ControlSocket, commands};
 use crate::node::diag;
+#[cfg(test)]
+use crate::node::order::{Arm, Lent, Mark};
 use crate::node::{Node, NodeError};
 use crate::nostr::MismatchEvidence;
 use crate::proto::fmp::wire::{
@@ -210,6 +212,8 @@ impl Node {
                 }
             }));
         }
+        #[cfg(test)]
+        let lent = control_tx.clone();
         // Drop unused sender to avoid keeping channel open if control is disabled
         drop(control_tx);
 
@@ -261,6 +265,16 @@ impl Node {
             let guard = Some(tx.clone());
             (rx, guard)
         };
+
+        // A test reaches the control and native arms only through senders
+        // this function makes. They are lent and gone before the first round,
+        // so the channels close as they do outside tests.
+        #[cfg(test)]
+        crate::node::order::lend(Lent {
+            control: lent,
+            out: _native_out_guard.clone(),
+            native: _native_guard.clone(),
+        });
 
         // Transport-medium change receiver, or a dummy channel when detection
         // is disabled (or the node was seeded straight into Running without a
@@ -327,6 +341,7 @@ impl Node {
                 // cwnd collapse). Promoting fallback gives the kernel's
                 // TCP machinery a fair chance to ACK in time.
                 Some(event) = decrypt_fallback_rx.recv() => {
+                    mark!(Mark::Arm(Arm::Fallback));
                     #[cfg(unix)]
                     {
                         self.process_decrypt_worker_event(event).await;
@@ -346,6 +361,7 @@ impl Node {
                     let _ = event;
                 }
                 packet = packet_rx.recv() => {
+                    mark!(Mark::Arm(Arm::Packets));
                     match packet {
                         Some(p) => self.process_packet(p).await,
                         None => break, // channel closed
@@ -422,6 +438,7 @@ impl Node {
                 // always has ≥1 transport up). `on_child_exited` only ever emits
                 // `PublishState`; other variants are ignored defensively.
                 maybe_child = child_exit_rx.recv() => {
+                    mark!(Mark::Arm(Arm::ChildExit));
                     if let Some(child) = maybe_child {
                         self.step_child_exited(child);
                         // A transport child exiting leaves the bound set, so
@@ -434,6 +451,7 @@ impl Node {
                 // The IPv6 adapter's TUN threads and DNS task, reported on the
                 // adapter's own channel and handled as the child each maps to.
                 maybe_exit = exit_rx.recv() => {
+                    mark!(Mark::Arm(Arm::AdapterExit));
                     if let Some(exit) = maybe_exit {
                         // The adapter takes back what the child published (the
                         // DNS responder's bound address) before health is
@@ -444,7 +462,7 @@ impl Node {
                         // for, so the IPv6-minimum warning is not judged again
                         // until a later start's TUN comes up.
                         if exit == crate::ipv6tun::lifecycle::Exit::Tun {
-                            self.node_mtu.idle_short();
+                            ordered!(Mark::Idle, self.node_mtu.idle_short());
                         }
                         self.step_child_exited(exit.into());
                         self.refresh_tun_mss_ceiling();
@@ -457,6 +475,7 @@ impl Node {
                 // the whole point of `Degraded` being a level rather than a
                 // latch.
                 maybe_presence = presence_rx.recv() => {
+                    mark!(Mark::Arm(Arm::Presence));
                     if let Some(edge) = maybe_presence {
                         // Health is policy-filtered; the MTU floor below is
                         // not. An `optional` interface's absence is normal and
@@ -471,13 +490,14 @@ impl Node {
                             } else {
                                 crate::node::lifecycle::supervisor::Event::ChildAbsent { child }
                             };
-                            let actions = self.supervisor.fsm.step(event);
+                            let actions =
+                                ordered!(Mark::Fsm("presence"), self.supervisor.fsm.step(event));
                             for action in actions {
                                 if let crate::node::lifecycle::supervisor::Action::PublishState(
                                     ns,
                                 ) = action
                                 {
-                                    self.supervisor.state = ns;
+                                    ordered!(Mark::State(ns), self.supervisor.state = ns);
                                 }
                             }
                         }
@@ -513,6 +533,7 @@ impl Node {
                     }
                 }
                 Some(datagram) = datagram_rx.recv() => {
+                    mark!(Mark::Arm(Arm::Datagrams));
                     // A name the DNS responder resolved is registered before
                     // any packet that follows it, though its arm comes later.
                     self.register_waiting(&mut learned_rx);
@@ -531,6 +552,7 @@ impl Node {
                     handled += 1 + drained;
                 }
                 Some(ipv6_packet) = tun_outbound_rx.recv() => {
+                    mark!(Mark::Arm(Arm::AppTun));
                     self.register_waiting(&mut learned_rx);
                     self.handle_app(&ipv6_packet).await;
                     let mut drained = 0;
@@ -547,6 +569,7 @@ impl Node {
                     handled += 1 + drained;
                 }
                 Some(report) = learned_rx.recv() => {
+                    mark!(Mark::Arm(Arm::Learned));
                     self.register_learned(report);
                 }
                 // A transport medium change (WLAN -> LAN -> 5G, a BLE adapter
@@ -555,12 +578,14 @@ impl Node {
                 // detector coalesces into a single-slot channel, so this arm
                 // never sees a burst and needs no drain loop.
                 Some(change) = netmon_rx.recv() => {
+                    mark!(Mark::Arm(Arm::NetChange));
                     self.handle_net_change(change).await;
                 }
                 // Native API datagrams a client wrote to its descriptor. Drained
                 // in a burst like the TUN arm, for the same reason: one wake-up
                 // should clear what a client handed over, not one datagram.
                 Some(out) = native_outbound_rx.recv() => {
+                    mark!(Mark::Arm(Arm::NativeOut));
                     self.handle_native_outbound(out.key, out.peer, out.payload).await;
                     let mut drained = 0;
                     while drained < 256 {
@@ -580,9 +605,11 @@ impl Node {
                 // one, so the channel exists on every platform and only the
                 // listener that feeds it is gated.
                 Some(message) = native_rx.recv() => {
+                    mark!(Mark::Arm(Arm::NativeRequest));
                     self.handle_native(message);
                 }
                 Some((request, response_tx)) = control_rx.recv() => {
+                    mark!(Mark::Arm(Arm::Control));
                     // Only mutating COMMAND requests (`connect` / `disconnect`,
                     // the probe commands, `path_pin` / `path_unpin`) and
                     // `path_show`, which reads the live path machines the
@@ -601,15 +628,19 @@ impl Node {
                     let _ = response_tx.send(response);
                 }
                 _ = path_tick.tick(), if self.paths.armed() => {
+                    mark!(Mark::Arm(Arm::PathTick));
                     self.path_tick().await;
                 }
                 _ = crate::node::handlers::path::changed(&watch), if watch.is_some() => {
+                    mark!(Mark::Arm(Arm::Carrier));
                     self.read_carrier().await;
                 }
                 Some(report) = report_rx.recv() => {
+                    mark!(Mark::Arm(Arm::Reports));
                     self.path_unreachable(report.transport, report.dest).await;
                 }
                 deadline = tick.tick() => {
+                    mark!(Mark::Arm(Arm::Tick));
                     // Tick-body instrumentation. The gate is read ONCE per tick
                     // into `instr_on`, which is then passed explicitly to every
                     // `instr_step!` invocation — macro hygiene makes a call-site
@@ -638,6 +669,7 @@ impl Node {
                 // window. Placed after the real arms so their `biased` priority
                 // is unchanged, and inert while serving with `pending()`.
                 _ = &mut shutdown, if drain_deadline.is_none() => {
+                    mark!(Mark::Arm(Arm::Shutdown));
                     self.enter_drain().await;
                     drain_deadline =
                         Some(tokio::time::Instant::now() + self.config().node.drain_timeout());
@@ -649,6 +681,7 @@ impl Node {
                 _ = tokio::time::sleep_until(
                     drain_deadline.unwrap_or_else(tokio::time::Instant::now)
                 ), if drain_deadline.is_some() => {
+                    mark!(Mark::Arm(Arm::Deadline));
                     info!("Drain deadline elapsed, ending drain loop");
                     break;
                 }
@@ -708,9 +741,11 @@ impl Node {
                 // Cheap: it walks only the pending flow map, which the
                 // backlog bounds, and the held-datagram map, which
                 // `pending_max_destinations` bounds.
-                self.native_expire();
-                let session_now = Self::session_now();
-                let peering_now = Self::peering_now();
+                ordered!(Mark::Step("NativeExpire"), self.native_expire());
+                let (session_now, peering_now) = ordered!(
+                    Mark::Step("Clocks"),
+                    (Self::session_now(), Self::peering_now())
+                );
                 instr_step!(
                     instr_on,
                     crate::instr::Domain::Tick,
@@ -781,18 +816,28 @@ impl Node {
                     crate::instr::Step::ProcessPendingRetries,
                     self.process_pending_retries(peering_now).await
                 );
+                if node_fault!(TickFiltersFirst) {
+                    instr_step!(
+                        instr_on,
+                        crate::instr::Domain::Tick,
+                        crate::instr::Step::CheckBloomState,
+                        self.check_bloom_state().await
+                    );
+                }
                 instr_step!(
                     instr_on,
                     crate::instr::Domain::Tick,
                     crate::instr::Step::CheckTreeState,
                     self.check_tree_state().await
                 );
-                instr_step!(
-                    instr_on,
-                    crate::instr::Domain::Tick,
-                    crate::instr::Step::CheckBloomState,
-                    self.check_bloom_state().await
-                );
+                if !node_fault!(TickFiltersFirst) {
+                    instr_step!(
+                        instr_on,
+                        crate::instr::Domain::Tick,
+                        crate::instr::Step::CheckBloomState,
+                        self.check_bloom_state().await
+                    );
+                }
                 instr_step!(
                     instr_on,
                     crate::instr::Domain::Tick,
@@ -807,8 +852,8 @@ impl Node {
                 );
                 // Catches any change to the node's egress limit that
                 // no transport-change site saw, within one tick.
-                self.publish_mtu();
-                self.sweep_identities();
+                ordered!(Mark::Step("PublishMtu"), self.publish_mtu());
+                ordered!(Mark::Step("SweepIdentities"), self.sweep_identities());
                 instr_step!(
                     instr_on,
                     crate::instr::Domain::Tick,
@@ -893,6 +938,9 @@ impl Node {
     ///
     /// Dispatches based on the phase field in the 4-byte common prefix.
     pub(in crate::node) async fn process_packet(&mut self, packet: ReceivedPacket) {
+        #[cfg(all(test, unix))]
+        crate::node::tests::link_bench::added_clones(&self.context);
+
         if packet.data.len() < COMMON_PREFIX_SIZE {
             return; // Drop packets too short for common prefix
         }

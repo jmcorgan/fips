@@ -1178,7 +1178,14 @@ pub(in crate::node) fn carrier_watch(enabled: bool) -> CarrierWatch {
 }
 
 /// Resolve when `watch` reports a link change; never without a watcher.
+///
+/// In tests, one wait ends at once after [`crate::node::order::plug`], since
+/// only a kernel link event ends one otherwise.
 pub(in crate::node) async fn changed(watch: &CarrierWatch) {
+    #[cfg(test)]
+    if crate::node::order::plugged() {
+        return;
+    }
     match watch {
         #[cfg(unix)]
         Some(watcher) => watcher.changed().await,

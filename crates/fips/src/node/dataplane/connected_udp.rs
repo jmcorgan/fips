@@ -33,6 +33,8 @@
 //! `FIPS_MACOS_CONNECTED_UDP=0` or `FIPS_CONNECTED_UDP=0` for A/B tests.
 
 use crate::node::Node;
+#[cfg(all(test, unix))]
+use crate::node::order::Mark;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::transport::TransportHandle;
 use fips_core::identity::NodeAddr;
@@ -259,6 +261,7 @@ impl Node {
     /// is on the supervisor's list and not on the sockets cleared here.
     #[cfg(unix)]
     pub(in crate::node) async fn close_udp_sockets(&mut self) {
+        mark!(Mark::CloseUdp);
         // The peers stay in the table across a stop, with their sockets.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         for peer in self.peers.values_mut() {

@@ -74,14 +74,20 @@ Assertions run by hand (retired from CI as redundant; the header of
   on `d` in the generated configs, which the compose file mounts, so it
   runs after `generate-configs.sh` and before the containers start.
 
-Measurements, with no pass or fail:
+Measurements, which judge no figure:
 
 - `iperf-test.sh <topology> [--live]`: iperf3 over TCP and IPv6 between
   nodes by `<npub>.fips`, reporting each path's aggregate sender bandwidth. A
   path whose bandwidth cannot be read counts as failed.
 - `iperf-compare-refs.sh <base-ref> <candidate-ref> [topology]`: builds each
   ref into its own image in its own worktree (through `testing/scripts/build.sh`)
-  and runs `iperf-test.sh` against both with the same settings. `RUNS`,
+  and runs `iperf-test.sh` against both with the same settings, in an order
+  that moves on by one with each run. `FIXED_IMAGE` adds an image built
+  earlier, measured twice in every run so that its two arms show the
+  session's noise. It prints each path's median with its difference from the
+  base ref and from the fixed image, and exits 1 when a run has no bandwidth,
+  or a bandwidth of zero, for one of the paths it lists in `PATHS`, which are
+  those `iperf-test.sh` measures: change the two together. `RUNS`,
   `DURATION`, `PARALLEL`, `SETTLE_SECONDS` and `IPERF_TIMEOUT` tune it.
 - `bench-multirun.sh <topology>`: repeats iperf3 and ping per path, reporting
   median, minimum and maximum, flagging outliers, and counting TCP

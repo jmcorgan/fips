@@ -52,6 +52,8 @@ mod host_link;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;
+#[cfg(unix)]
+pub(in crate::node) mod link_bench;
 mod link_created_at;
 mod link_dead_floor;
 mod link_index_audit;
@@ -68,6 +70,7 @@ mod native_mtu;
 mod nested_signal;
 mod netmon;
 mod npub_spelling;
+mod order;
 mod path_accept;
 mod path_control;
 mod path_intake;
@@ -80,6 +83,8 @@ mod paths;
 mod peer_restart;
 mod probe;
 mod redial_split;
+#[cfg(unix)]
+mod refused_start;
 mod rekey_answer;
 mod rekey_attempt_ceiling;
 mod rekey_clock;

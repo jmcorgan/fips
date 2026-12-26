@@ -46,11 +46,16 @@ pub(crate) fn with_lf(text: &str) -> String {
 #[derive(Clone, Default)]
 pub(crate) struct LogCapture(std::sync::Arc<std::sync::Mutex<Vec<Captured>>>);
 
-/// One captured event: its target, and its line as [`LogCapture::lines`]
-/// gives it.
+/// One captured event: its level, target and message, and its line as
+/// [`LogCapture::lines`] gives it.
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Captured {
+    /// The event's level.
+    level: tracing::Level,
     /// The event's target, by default the module that emitted it.
     target: &'static str,
+    /// The event's message, without its fields.
+    message: String,
     /// The level, then each field as ` name=value`.
     line: String,
 }
@@ -63,6 +68,19 @@ impl LogCapture {
             .unwrap()
             .iter()
             .map(|event| event.line.clone())
+            .collect()
+    }
+
+    /// The level, target and message of every captured line, in order, for a
+    /// test that compares a run's whole log and not the values in it. Only
+    /// tests that run on Unix do.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn records(&self) -> Vec<(tracing::Level, &'static str, String)> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| (event.level, event.target, event.message.clone()))
             .collect()
     }
 
@@ -143,18 +161,31 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCapture {
         event: &tracing::Event<'_>,
         _ctx: tracing_subscriber::layer::Context<'_, S>,
     ) {
-        struct Fields(String);
+        struct Fields {
+            line: String,
+            message: String,
+        }
         impl tracing::field::Visit for Fields {
             fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                self.0.push_str(&format!(" {}={:?}", field.name(), value));
+                self.line
+                    .push_str(&format!(" {}={:?}", field.name(), value));
+                if field.name() == "message" {
+                    self.message = format!("{value:?}");
+                }
             }
         }
 
-        let mut fields = Fields(event.metadata().level().to_string());
+        let level = *event.metadata().level();
+        let mut fields = Fields {
+            line: level.to_string(),
+            message: String::new(),
+        };
         event.record(&mut fields);
         self.0.lock().unwrap().push(Captured {
+            level,
             target: event.metadata().target(),
-            line: fields.0,
+            message: fields.message,
+            line: fields.line,
         });
     }
 }

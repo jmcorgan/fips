@@ -870,6 +870,21 @@ faults! {
     /// This node's own dial to a barred identity opens its link. The node
     /// half of the table's switch of the same name.
     BarredConnecting,
+    /// The tick sends the filter announces before it checks the tree.
+    TickFiltersFirst,
+    /// A start tells the supervisor's machine how a child's start went
+    /// before the interface presence edges that start produced.
+    StartDrainsLate,
+    /// A start dials the configured peers after the TUN child, where the
+    /// node dials them before it.
+    StartConnectsLate,
+    /// A teardown passes the point where it tells the peers it is leaving,
+    /// so they are told only at its end, with no transport left to tell
+    /// them on.
+    StopSkipsSeam,
+    /// A teardown drops the packet channels and detaches the IPv6 adapter
+    /// after the TUN child, where the node does both before it.
+    StopDropsLate,
 }
 
 impl Fault {
