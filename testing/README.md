@@ -70,13 +70,22 @@ analysis.
 
 ### [interop/](interop/) -- Mixed-Version Interop Harness
 
-On-demand harness that runs an N-node full mesh from a node-spec where
-each node can run a different build of the FIPS daemon, then attributes
-every FMP/FSP/rekey/connectivity failure to a specific version pair
-(same-version vs MIXED). Used to catch interop regressions between
-builds, not as a per-commit CI gate; not part of `ci-local.sh`, apart from
-its static guard `interop/check-log-levels.py`, which local CI runs as
-`log-levels` and GitHub CI's `ci-parity` job runs too.
+Runs nodes of different FIPS builds together, in two forms:
+
+- **The mixed-version scenarios** (`interop/compat.sh`): the tree under test
+  beside the last two releases, in pairs of nodes taken through late, lost
+  and one-way answers, and in a four-node mesh. The nightly runs them
+  (`ci-local.sh --tier 3`, part `compat`), and one scenario runs by name with
+  `--only` or `--rerun`.
+- **The mesh with builds of one's own choosing**: an N-node full mesh from a
+  node-spec, where every FMP, FSP, rekey and connectivity failure is
+  attributed to a version pair (same-version vs MIXED). By hand, as are its
+  netem stress loop and multipath modes.
+
+Neither is a per-commit gate. What runs on every commit, in local CI and in
+GitHub CI's `ci-parity` job, are two static guards: `log-levels`
+(`interop/check-log-levels.py`) and `interop-checks`, the scenarios' release
+list and the self-tests of their judge.
 
 ### [mesh-lab/](mesh-lab/) -- Mesh Reliability Lab
 
@@ -353,6 +362,7 @@ what it cannot see.
 | `check-ci-labels.py` | Every container, network, volume and image a CI script creates carries the run label beside the generic CI label. | `ci-labels` |
 | `check-log-strings.py` | Every daemon log string a test matches on still occurs in some `crates/*/src/`, apart from an allow-list with reasons. | `log-strings` |
 | [`interop/check-log-levels.py`](interop/check-log-levels.py) | Every pattern the interop harness's Phase 8 zero checks count is logged, in non-test code under `crates/*/src/`, at a level the RUST_LOG `interop/generate-configs.sh` writes enables, apart from a named list of error Display texts. | `log-levels` |
+| [`interop/`](interop/): `releases.py`, `binaries.sh`, `judge.py`, `checks.sh` | The mixed-version scenarios, which only the nightly runs: their two releases are the newest in `CHANGELOG.md`, and their judge and rekey check give the right verdict on recorded sound and defective runs. | `interop-checks` |
 | `check-trailing-log.py` | A shell function whose exit status a caller tests ends in an explicit `return`, not a logging call. | `trailing-log` |
 | `check-chaos-schedule.py` | A chaos scenario's seeded draws do not change with Python's string hash seed. | `sim-schedule` |
 | `check-package-versions.sh` | The package workflows' version steps, run from their own text, give a release candidate a `~` version that dpkg and opkg sort below the release. | `package-versions` |
@@ -410,11 +420,12 @@ self-hosted CI runner runs for each kind of commit:
   batch of every CI chaos scenario, three runs each, the same batch of the
   nightly-only chaos scenarios (`dual-udp-flap`, `two-bound-udp-bulk`,
   `churn-mixed-10` and `congestion-stress`, which no tier 1 or tier 2 run
-  and no GitHub job takes), and the long scenarios no other run takes
-  (`dead-grace-long`, `maelstrom`, `maelstrom-sparse`). `--with-tor` adds
-  the Tor suites. The parity check lists the nightly-only scenarios, the long
-  ones included, as exceptions with a reason each, since GitHub CI has no
-  nightly run.
+  and no GitHub job takes), the long scenarios no other run takes
+  (`dead-grace-long`, `maelstrom`, `maelstrom-sparse`), and the
+  mixed-version scenarios (`compat-*`, [`interop/`](interop/)). `--with-tor`
+  adds the Tor suites. The parity check lists the nightly-only scenarios, the
+  long and the mixed-version ones included, as exceptions with a reason each,
+  since GitHub CI has no nightly run.
 
 Tier 1, which every branch push runs, runs no explorer and no
 `build-profiling`: its `--all-features` clippy type-checks the profiling code
@@ -433,12 +444,22 @@ alone on a fresh checkout:
 - `testing/ci-local.sh --tier 2`: tier 2, guards and build stage included.
 - `testing/ci-local.sh --tier 3 --part chaos`: `build-integration`, the
   chaos batch and the long scenarios (with `--with-tor`, the Tor suites).
+- `testing/ci-local.sh --tier 3 --part compat`: `build-integration` and the
+  mixed-version scenarios, about 12 minutes, using less than one core.
 
-Together the two record exactly what `--tier 3` records, and
+Together the three record exactly what `--tier 3` records, and
 [`lib/ci-plan-test.sh`](lib/ci-plan-test.sh) holds them to that: no result of
-tier 3 is missing from both, neither lists a result tier 3 does not, and
-the two share no result but `build-integration`, which the chaos part
-builds for itself. The `root-explorers` part went when tier 2 took the
+tier 3 is missing from all of them, none lists a result tier 3 does not, and
+no two share a result but `build-integration`, which each part
+builds for itself.
+
+A tree whose link handshake no release speaks has no mixed-version scenario:
+its `COMPAT_SUITES` in `ci-local.sh` is empty, its tier 3 lists none, and it
+refuses `--part compat` with exit 2, like a part it does not know. The tests
+of the plan, the options and the parity check cover both kinds of tree on
+either, so a merge between them changes that one list.
+
+The `root-explorers` part went when tier 2 took the
 real-node walks (2026-11-24), and the `core-explorers` part when
 fips-core's settlement explorers were retired: each is now an unknown part
 (`--part core-explorers`, `--part root-explorers`) and exits 2, which the
@@ -447,9 +468,9 @@ have. A part
 runs no guards and no build stage, since the nightly's tier 2 part runs
 those on the same tree; a part whose plan lists nothing of its own exits
 1, and the chaos part fails before building when it has no scenario.
-`-j`, `--plan` and `--with-tor` combine with the chaos part. A
-builder can test a tree for parts with `testing/ci-local.sh --tier 3
---part chaos --plan`, which exits 0 on a tree that has them and 2 on one
+`-j` and `--plan` combine with either part, and `--with-tor` with the chaos
+part. A builder can test a tree for a part with `testing/ci-local.sh --tier 3
+--part <name> --plan`, which exits 0 on a tree that has it and 2 on one
 that does not.
 
 `--tier <n> --plan` prints the results a green run of that tier records, in
@@ -604,6 +625,21 @@ one commit that both keep: the one whose binaries are kept is the only one
 whose images are tagged. The teardown never removes a commit tag
 (`ci-cleanup.sh`); pruning them and `<dir>` is the builder's. Unset, or on a
 tree with uncommitted changes, nothing is kept or reused.
+
+The mixed-version scenarios keep the releases they run in the same place, in
+`<dir>/release-<version>-<sha12>`, about 40 MB each, with a manifest of the
+binaries' sums that every reuse checks. These belong to no one commit's runs:
+a prune should leave them until the release leaves
+[`interop/releases.env`](interop/releases.env), since without them each run
+builds both releases again, about 6 minutes.
+
+### What a red mixed-version run leaves (`FIPS_INTEROP_EVIDENCE_DIR`)
+
+The run's log has each failing pair's timeline. Its record and both daemons'
+logs, about 1 MB for a redial, are copied to `ci-compat-evidence*` under
+`FIPS_INTEROP_EVIDENCE_DIR`, and the path is printed. The default is `/tmp`,
+which is no use to a service with a private `/tmp`: there the copy goes when
+the service stops, so such a runner should name a directory of its own.
 
 ### Base images
 
