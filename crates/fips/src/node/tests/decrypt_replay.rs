@@ -192,7 +192,7 @@ fn full_feed(
     Option<crate::transport::PacketTx>,
 ) {
     let (packet_tx, packet_rx) = packet_channel(1024);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(None, packet_rx);
     match arm {
         Arm::Packet => {
             let packet = || {
@@ -383,7 +383,7 @@ fn short_feed(
     Option<crate::transport::PacketTx>,
 ) {
     let (packet_tx, packet_rx) = packet_channel(1024);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(None, packet_rx);
     match arm {
         Arm::Packet => {
             let packet = || {

@@ -102,7 +102,7 @@ async fn node_with_udp_and_tcp(connect_timeout_ms: u64) -> (Node, PacketTx, Sock
         .insert(TransportId::new(UDP_ID), TransportHandle::Udp(udp));
     node.transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     node.supervisor.state = NodeState::Running;
     (node, tx, udp_addr)
 }
@@ -316,7 +316,7 @@ async fn msg1_over_real_tcp(node: &mut Node) -> (tokio::net::TcpStream, Received
     let mut client = tokio::net::TcpStream::connect(listen).await.unwrap();
     let data = craft_msg1(node, &Identity::generate(), 0x51);
     client.write_all(&data).await.unwrap();
-    let rx = node.packet_rx.as_mut().expect("packet channel");
+    let rx = node.packet_rx().expect("packet channel");
     let packet = timeout(Duration::from_secs(2), rx.recv())
         .await
         .expect("msg1 never reached the packet channel")

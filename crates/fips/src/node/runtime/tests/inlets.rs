@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::node::netmon::NetChange;
-use fips_core::transport::TransportId;
+use crate::transport::ReceivedPacket;
+use fips_core::transport::{TransportAddr, TransportId};
 use tokio::sync::mpsc::error::TryRecvError;
 
 /// An edge of the transport `id`.
@@ -13,6 +14,89 @@ fn edge(id: u32) -> TransportPresence {
         present: true,
         health_relevant: true,
     }
+}
+
+/// A packet from the transport `id`.
+fn packet(id: u32) -> ReceivedPacket {
+    ReceivedPacket::new(
+        TransportId::new(id),
+        TransportAddr::from_string("nobody"),
+        vec![0; 2],
+    )
+}
+
+#[test]
+fn the_packet_channel_holds_the_size_asked_for_and_every_sender_feeds_the_receiver_taken() {
+    let mut inlets = Inlets::default();
+    assert!(
+        inlets.packets_gone() && inlets.packet_tx().is_none(),
+        "defect: a packet channel exists before a start opens it"
+    );
+
+    let first = inlets.open_packets(2);
+    let late = inlets.packet_tx().expect("defect: no sender to clone");
+    first.try_send(packet(1)).unwrap();
+    late.try_send(packet(2))
+        .expect("defect: the channel holds fewer packets than asked for");
+    assert!(
+        first.try_send(packet(3)).is_err(),
+        "defect: the channel holds more packets than asked for"
+    );
+
+    assert_eq!(
+        inlets.packets().map(|rx| rx.len()),
+        Some(2),
+        "defect: the packets are not on the receiver the node holds"
+    );
+    let mut rx = inlets.take_packets().expect("defect: no receiver to take");
+    assert!(
+        inlets.packets().is_none() && inlets.take_packets().is_none(),
+        "defect: the receiver is taken twice"
+    );
+    for id in [1, 2] {
+        assert_eq!(
+            rx.try_recv().map(|p| p.transport_id).ok(),
+            Some(TransportId::new(id)),
+            "defect: a packet is lost or out of order"
+        );
+    }
+    drop((first, late));
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(TryRecvError::Empty),
+        "defect: the channel closed with its last transport"
+    );
+}
+
+#[test]
+fn a_drop_of_the_packet_channel_lets_go_of_both_ends() {
+    let mut inlets = Inlets::default();
+    let transport = inlets.open_packets(1);
+    inlets.drop_packets();
+    assert!(
+        inlets.packets_gone() && inlets.packet_tx().is_none(),
+        "defect: the node still holds an end of the packet channel"
+    );
+    assert!(
+        transport.is_closed(),
+        "defect: a transport can still send to a node that dropped the channel"
+    );
+
+    // Once the receive loop has taken the receiver, the sender is the only end
+    // left to drop.
+    let transport = inlets.open_packets(1);
+    let mut rx = inlets.take_packets().unwrap();
+    assert!(
+        !inlets.packets_gone(),
+        "defect: a channel whose sender is held reads as gone"
+    );
+    inlets.drop_packets();
+    drop(transport);
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(TryRecvError::Disconnected),
+        "defect: a sender outlives the drop"
+    );
 }
 
 #[test]

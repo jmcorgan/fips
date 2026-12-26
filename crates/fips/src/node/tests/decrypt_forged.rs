@@ -259,14 +259,14 @@ async fn node_with_tcp() -> Node {
     tcp.start_async().await.unwrap();
     node.transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     node.supervisor.state = NodeState::Running;
     node
 }
 
 /// The next frame the node's TCP transport delivered.
 async fn next_tcp_packet(node: &mut Node) -> ReceivedPacket {
-    let rx = node.packet_rx.as_mut().expect("packet channel");
+    let rx = node.packet_rx().expect("packet channel");
     let packet = tokio::time::timeout(Duration::from_secs(2), rx.recv())
         .await
         .expect("frame never reached the packet channel")

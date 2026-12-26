@@ -268,8 +268,8 @@ async fn test_run_rx_loop_handshake() {
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
     // Store packet_rx on nodes for run_rx_loop
-    node_a.packet_rx = Some(packet_rx_a);
-    node_b.packet_rx = Some(packet_rx_b);
+    node_a.runtime.inlets.stage_packets(None, packet_rx_a);
+    node_b.runtime.inlets.stage_packets(None, packet_rx_b);
 
     // Set node state to Running (transports need to be operational)
     node_a.supervisor.state = NodeState::Running;

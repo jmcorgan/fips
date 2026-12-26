@@ -99,7 +99,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::node::NodeState;
-use crate::transport::PacketTx;
 use fips_core::transport::TransportId;
 
 /// A supervised substrate child.
@@ -797,9 +796,9 @@ impl SupervisorFsm {
 /// [`SupervisorFsm`] that authors their spawn/teardown ordering.
 ///
 /// The fields moved here off `Node` are exactly the children the supervisor
-/// governs — the packet-send channel, the TUN reader/writer plumbing, the DNS
-/// responder task, the Nostr/LAN rendezvous drivers, and (on unix) the
-/// encrypt/decrypt worker pools — together with the published `NodeState`.
+/// governs — the TUN reader/writer plumbing, the DNS responder task, the
+/// Nostr/LAN rendezvous drivers, and (on unix) the encrypt/decrypt worker
+/// pools — together with the published `NodeState`.
 /// This is a pure relocation: the driver (`start()`/`stop()`) reaches each
 /// field through `self.supervisor.*`, and the initializers are the same ones
 /// `Node::new` used.
@@ -807,9 +806,6 @@ pub(crate) struct Supervisor {
     /// Node operational state (the published `NodeState`; the driver keeps its
     /// verbatim writes here at their current positions).
     pub(in crate::node) state: NodeState,
-
-    /// Packet sender for transports.
-    pub(in crate::node) packet_tx: Option<PacketTx>,
 
     /// TUN and DNS child state and handles: our address, the TUN state and
     /// the ICMPv6 rate limiter; the TUN device name, channels, reader and
@@ -902,7 +898,6 @@ impl Supervisor {
     pub(crate) fn new(ipv6tun: crate::ipv6tun::lifecycle::Handles) -> Self {
         Self {
             state: NodeState::Created,
-            packet_tx: None,
             ipv6tun,
             host_link: None,
             datagram_rx: None,

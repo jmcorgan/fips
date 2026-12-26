@@ -75,8 +75,7 @@ async fn node_with_peer(addresses: Vec<PeerAddress>, auto_reconnect: bool) -> (N
 
     let mut node = Node::new(config).unwrap();
     let (tx, rx) = packet_channel(1024);
-    node.supervisor.packet_tx = Some(tx.clone());
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(tx.clone(), rx);
     let mut transport = UdpTransport::new(
         TransportId::new(1),
         Some("main".to_string()),

@@ -224,7 +224,7 @@ impl Node {
     /// on it: its receiver closes once both senders go.
     pub(in crate::node) async fn detach_host(&mut self) {
         mark!(Mark::Detach {
-            packets_gone: self.supervisor.packet_tx.is_none() && self.packet_rx.is_none(),
+            packets_gone: self.runtime.inlets.packets_gone(),
         });
         ordered!(Mark::Part("node's ends dropped"), {
             self.supervisor.host_link = None;

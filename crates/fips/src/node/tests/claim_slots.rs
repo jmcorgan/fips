@@ -126,7 +126,6 @@ struct Victim {
     p: PeerIdentity,
     q: NodeAddr,
     udp: TransportId,
-    _rx: crate::transport::PacketRx,
 }
 
 /// Build the [`Victim`] with admission closed at its peer limit.
@@ -142,7 +141,9 @@ async fn victim() -> Victim {
         .push(PeerConfig::new(q_identity.npub(), "udp", Q_ADDR));
     let mut node = Node::new(config).unwrap();
     let (packet_tx, packet_rx) = packet_channel(8192);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let eth_id = TransportId::new(1);
@@ -195,7 +196,6 @@ async fn victim() -> Victim {
         p,
         q: *q.node_addr(),
         udp,
-        _rx: packet_rx,
     }
 }
 

@@ -97,8 +97,9 @@ async fn test_nat_bootstrap_failure_falls_back_to_direct_udp_address() {
     let peer_identity = Identity::generate();
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
 
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
@@ -143,8 +144,9 @@ async fn test_try_peer_addresses_races_all_concrete_udp_candidates() {
     let peer_identity = Identity::generate();
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
 
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
@@ -903,13 +905,13 @@ async fn test_node_rx_loop_takes_channel() {
     node.start().await.unwrap();
 
     // packet_rx should be available after start
-    assert!(node.packet_rx.is_some());
+    assert!(node.packet_rx().is_some());
 
     // After run_rx_loop takes ownership, it should be None
     // We can't actually run the loop (it blocks), but we can test the take
-    let rx = node.packet_rx.take();
+    let rx = node.runtime.inlets.take_packets();
     assert!(rx.is_some());
-    assert!(node.packet_rx.is_none());
+    assert!(node.packet_rx().is_none());
 
     node.stop().await.unwrap();
 }
@@ -1750,8 +1752,9 @@ async fn held_peer_with_new_address(last_seen_ms: u64) -> HeldPeerUpdate {
     config.peers = vec![old_peer.clone()];
     let mut node = make_node_with(config);
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
 
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
@@ -2223,8 +2226,7 @@ async fn test_transport_mtu_returns_min_across_operational() {
     // iteration order. This is the core regression test for that.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp1 = make_udp_transport_with_mtu(1, 1497).await;
     let udp2 = make_udp_transport_with_mtu(2, 1280).await;
@@ -2259,8 +2261,7 @@ async fn the_tun_mss_ceiling_follows_a_transport_arriving_and_leaving() {
     // node over-clamped until it restarts.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let wide = make_udp_transport_with_mtu(1, 1452).await;
     node.transports.insert(TransportId::new(1), wide);
@@ -2313,8 +2314,7 @@ async fn a_presence_edge_refreshes_the_tun_mss_ceiling_without_being_asked() {
     // is the defect in its original form.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let (presence_tx, presence_rx) = tokio::sync::mpsc::channel(4);
     node.runtime
@@ -2365,8 +2365,7 @@ async fn a_presence_edge_refreshes_the_tun_mss_ceiling_without_being_asked() {
 async fn make_node_with_wide_transport_and_narrow_handoff() -> (Node, crate::EstablishedTraversal) {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let wide_id = node.allocate_transport_id();
@@ -2701,8 +2700,7 @@ async fn test_transport_mtu_min_with_single_operational() {
     // operational.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.transports.insert(TransportId::new(1), udp);
@@ -2734,8 +2732,7 @@ fn seed_peer() -> (NodeAddr, crate::ipv6tun::link::PeerKey) {
 async fn test_seed_path_mtu_inserts_when_empty() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.transports.insert(TransportId::new(1), udp);
@@ -2769,8 +2766,7 @@ async fn test_seeded_narrow_link_mtu_reaches_the_clamp_as_a_tight_ceiling() {
     // pins that the clamp honours what the seed actually stores.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 240).await;
     node.transports.insert(TransportId::new(1), udp);
@@ -2805,8 +2801,7 @@ async fn test_seeded_narrow_link_mtu_reaches_the_clamp_as_a_tight_ceiling() {
 async fn test_seed_path_mtu_keeps_tighter_existing_value() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.transports.insert(TransportId::new(1), udp);
@@ -2838,8 +2833,7 @@ async fn test_seed_path_mtu_keeps_tighter_existing_value() {
 async fn test_seed_path_mtu_tightens_looser_existing_value() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1280).await;
     node.transports.insert(TransportId::new(1), udp);
@@ -2894,8 +2888,7 @@ async fn test_seed_path_mtu_noop_for_unknown_transport() {
 async fn test_seed_path_mtu_reseeds_when_peer_moves_to_wider_transport() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let narrow = make_udp_transport_with_mtu(1, 1280).await;
     let wide = make_udp_transport_with_mtu(2, 1452).await;
@@ -2934,8 +2927,7 @@ async fn test_seed_path_mtu_reseeds_when_peer_moves_to_wider_transport() {
 async fn test_seed_path_mtu_discards_learned_value_from_abandoned_link() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let narrow = make_udp_transport_with_mtu(1, 1280).await;
     let wide = make_udp_transport_with_mtu(2, 1452).await;
@@ -2971,8 +2963,7 @@ async fn test_seed_path_mtu_discards_learned_value_from_abandoned_link() {
 async fn test_seed_path_mtu_keeps_tighter_value_when_reseeding_same_transport() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.transports.insert(TransportId::new(1), udp);
@@ -3009,8 +3000,7 @@ async fn test_seed_path_mtu_keeps_tighter_value_when_reseeding_same_transport() 
 async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.transports.insert(TransportId::new(1), udp);
@@ -3051,8 +3041,7 @@ async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value
 async fn test_releasing_a_path_for_a_still_linked_peer_reseeds_both_stores() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.transports.insert(TransportId::new(1), udp);

@@ -784,7 +784,7 @@ async fn arms(node: &mut Node) -> Vec<Arm> {
     // The first tick is the only one this test wants.
     node.test_tick = Some(Duration::from_secs(3600));
     let (packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     packets
         .try_send(ReceivedPacket::new(
             TransportId::new(99),
@@ -990,7 +990,7 @@ async fn a_passed_drain_deadline_waits_for_an_arm_that_is_ready() {
     let node = &mut nodes[0].node;
     node.test_tick = Some(Duration::from_secs(3600));
     let (_packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     let (presence, rx) = tokio::sync::mpsc::channel(4);
     node.runtime.inlets.stage_presence(None, rx);
 
@@ -1024,7 +1024,7 @@ async fn a_tick_due_at_the_drain_deadline_runs_before_it() {
     let node = &mut nodes[0].node;
     node.test_tick = Some(Duration::from_secs(1));
     let (_packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
 
     let mut arms = served(node, std::future::ready(())).await;
     // The loop goes idle here until its timers fall due, and it watches the
@@ -1089,8 +1089,7 @@ async fn an_attach_and_a_detach_keep_their_inner_order() {
 async fn a_failed_adoption_undoes_itself_in_the_written_order() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
     // No session index can be allocated, so the dial that ends the adoption
     // fails.

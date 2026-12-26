@@ -6,7 +6,9 @@ use tokio::sync::mpsc;
 use crate::ipv6tun::lifecycle::ExitRx;
 use crate::node::lifecycle::supervisor::Child;
 use crate::node::netmon::NetChangeRx;
-use crate::transport::{PresenceRx, PresenceTx, TransportPresence};
+use crate::transport::{
+    PacketRx, PacketTx, PresenceRx, PresenceTx, TransportPresence, packet_channel,
+};
 
 /// How many children's exits can wait for the receive loop.
 const EXITS: usize = 16;
@@ -23,6 +25,12 @@ const EDGES: usize = 16;
 /// runs.
 #[derive(Default)]
 pub(in crate::node) struct Inlets {
+    // === Packet Channel ===
+    /// Packet sender for transports.
+    packet_tx: Option<PacketTx>,
+    /// Packet receiver (for event loop).
+    packet_rx: Option<PacketRx>,
+
     // === Child Exit Channel ===
     /// Sender half of the runtime child-liveness channel. Cloned into the
     /// mDNS/Nostr liveness monitor so it self-reports its [`Child`] when it
@@ -61,6 +69,15 @@ pub(in crate::node) struct Inlets {
 }
 
 impl Inlets {
+    /// Open the channel transports deliver packets on, which holds `size` of
+    /// them, and return a sender for the transports of this start.
+    pub(in crate::node) fn open_packets(&mut self, size: usize) -> PacketTx {
+        let (tx, rx) = packet_channel(size);
+        self.packet_tx = Some(tx.clone());
+        self.packet_rx = Some(rx);
+        tx
+    }
+
     /// Open the channel the children's exits are reported on.
     pub(in crate::node) fn open_exits(&mut self) {
         let (tx, rx) = mpsc::channel(EXITS);
@@ -92,6 +109,25 @@ impl Inlets {
         self.netmon_rx = None;
     }
 
+    /// Drop the node's ends of the packet channel, the sender first. The
+    /// channel closes with this unless the receive loop has the receiver.
+    pub(in crate::node) fn drop_packets(&mut self) {
+        self.packet_tx = None;
+        self.packet_rx = None;
+    }
+
+    /// A sender for a transport made while the node runs, or `None` when no
+    /// start has opened the packet channel or a stop has dropped it.
+    pub(in crate::node) fn packet_tx(&self) -> Option<PacketTx> {
+        self.packet_tx.clone()
+    }
+
+    /// The packet receiver, left where it is. `None` once the receive loop has
+    /// taken it.
+    pub(in crate::node) fn packets(&mut self) -> Option<&mut PacketRx> {
+        self.packet_rx.as_mut()
+    }
+
     /// A sender on which a child's exit is reported, once a start has opened
     /// the channel.
     pub(in crate::node) fn exit_tx(&self) -> Option<mpsc::Sender<Child>> {
@@ -116,6 +152,11 @@ impl Inlets {
         edges
     }
 
+    /// Take the packet receiver.
+    pub(in crate::node) fn take_packets(&mut self) -> Option<PacketRx> {
+        self.packet_rx.take()
+    }
+
     /// Take the receiver of the children's exits.
     pub(in crate::node) fn take_exits(&mut self) -> Option<mpsc::Receiver<Child>> {
         self.child_exit_rx.take()
@@ -134,6 +175,20 @@ impl Inlets {
     /// Take the receiver of the network detector's changes.
     pub(in crate::node) fn take_netmon(&mut self) -> Option<NetChangeRx> {
         self.netmon_rx.take()
+    }
+
+    /// Whether the node holds neither end of the packet channel.
+    #[cfg(test)]
+    pub(in crate::node) fn packets_gone(&self) -> bool {
+        self.packet_tx.is_none() && self.packet_rx.is_none()
+    }
+
+    /// Hold the ends of a packet channel a test has made; with no sender, only
+    /// the receiver, as for a node whose transports the test makes itself.
+    #[cfg(test)]
+    pub(in crate::node) fn stage_packets(&mut self, tx: impl Into<Option<PacketTx>>, rx: PacketRx) {
+        self.packet_tx = tx.into();
+        self.packet_rx = Some(rx);
     }
 
     /// Hold `rx` as the receiver of the children's exits, for a test that

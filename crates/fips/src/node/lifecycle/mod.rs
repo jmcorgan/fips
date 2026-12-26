@@ -27,7 +27,7 @@ use crate::peer::handshake::{DialOrigin, Handshake, HandshakeCrypto};
 use crate::proto::fmp::wire::build_msg1;
 use crate::proto::fmp::{Disconnect, DisconnectReason};
 use crate::proto::settle::output::Why;
-use crate::transport::{Link, packet_channel};
+use crate::transport::Link;
 use fips_core::identity::{NodeAddr, PeerIdentity};
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use fips_core::utils::onlink::OnLinkPrefixes;
@@ -2052,9 +2052,7 @@ impl Node {
 
         // Create packet channel for transport -> Node communication
         let packet_buffer_size = self.config().node.buffers.packet_channel;
-        let (packet_tx, packet_rx) = packet_channel(packet_buffer_size);
-        self.supervisor.packet_tx = Some(packet_tx.clone());
-        self.packet_rx = Some(packet_rx);
+        let packet_tx = self.runtime.inlets.open_packets(packet_buffer_size);
 
         // Runtime child-liveness channel. Created before any child is
         // spawned so the mDNS/Nostr liveness monitor can clone the sender and
@@ -2662,8 +2660,7 @@ impl Node {
             // Seam (b): drop the packet channels after all transports have
             // stopped and before the TUN teardown.
             if !packet_taken && matches!(child, Child::Tun) && !node_fault!(StopDropsLate) {
-                self.supervisor.packet_tx.take();
-                self.packet_rx.take();
+                self.runtime.inlets.drop_packets();
                 self.detach_host().await;
                 packet_taken = true;
             }
@@ -2741,8 +2738,7 @@ impl Node {
                 .await;
         }
         if !packet_taken {
-            self.supervisor.packet_tx.take();
-            self.packet_rx.take();
+            self.runtime.inlets.drop_packets();
             self.detach_host().await;
         }
 
@@ -4254,9 +4250,9 @@ impl Node {
         }
 
         let packet_tx = self
-            .supervisor
-            .packet_tx
-            .clone()
+            .runtime
+            .inlets
+            .packet_tx()
             .ok_or(NodeError::NotStarted)?;
         let peer_identity = PeerIdentity::from_npub(&traversal.peer_npub).map_err(|e| {
             NodeError::InvalidPeerNpub {

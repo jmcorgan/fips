@@ -64,8 +64,7 @@ fn assert_replica(
 /// A node with one UDP transport of `mtu` bytes registered as transport 1.
 async fn with_udp(node: &mut Node, mtu: u16) {
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     let (tx, _rx) = packet_channel(64);
     let mut udp = crate::transport::udp::UdpTransport::new(
         fips_core::transport::TransportId::new(1),

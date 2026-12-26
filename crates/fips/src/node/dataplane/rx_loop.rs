@@ -98,7 +98,11 @@ impl Node {
         tokio::pin!(shutdown);
         // `None` = serving; `Some(deadline)` = draining (bounded window).
         let mut drain_deadline: Option<tokio::time::Instant> = None;
-        let mut packet_rx = self.packet_rx.take().ok_or(NodeError::NotStarted)?;
+        let mut packet_rx = self
+            .runtime
+            .inlets
+            .take_packets()
+            .ok_or(NodeError::NotStarted)?;
 
         // Take the receiver of an app-owned TUN's packets, or create a dummy
         // channel that never produces messages (when the embedder owns no

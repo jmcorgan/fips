@@ -262,8 +262,9 @@ async fn update_peers_applies_the_rebuilt_acl_before_dialing_an_added_peer() {
         None,
     );
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
         transport_id,

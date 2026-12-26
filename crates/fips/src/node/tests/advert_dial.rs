@@ -239,7 +239,7 @@ async fn tcp_node() -> Node {
     tcp.start_async().await.unwrap();
     node.transports
         .insert(TransportId::new(1), TransportHandle::Tcp(tcp));
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     node.supervisor.state = NodeState::Running;
     node
 }

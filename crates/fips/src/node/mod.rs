@@ -562,11 +562,10 @@ pub struct Node {
     context: Arc<context::NodeContext>,
 
     // === Lifecycle Supervisor ===
-    /// Owner of the lifecycle-managed substrate handles (packet-send channel,
-    /// TUN plumbing, DNS task, Nostr/LAN rendezvous, encrypt/decrypt worker
-    /// pools) plus the published `NodeState` and the sans-IO supervisor FSM
-    /// that authors their spawn/teardown ordering. Reached via
-    /// `self.supervisor.*`.
+    /// Owner of the lifecycle-managed substrate handles (TUN plumbing, DNS
+    /// task, Nostr/LAN rendezvous, encrypt/decrypt worker pools) plus the
+    /// published `NodeState` and the sans-IO supervisor FSM that authors their
+    /// spawn/teardown ordering. Reached via `self.supervisor.*`.
     supervisor: lifecycle::supervisor::Supervisor,
 
     // === Spanning Tree ===
@@ -618,10 +617,6 @@ pub struct Node {
     /// Active links, with the reverse lookup from (transport_id, remote_addr)
     /// to link_id.
     links: settle::LinkTable,
-
-    // === Packet Channel ===
-    /// Packet receiver (for event loop).
-    packet_rx: Option<PacketRx>,
 
     // === Runtime ===
     /// The node's plumbing beside its protocol state: the channels the
@@ -1131,7 +1126,6 @@ impl Node {
             transports: HashMap::new(),
             transport_drops: HashMap::new(),
             links: settle::LinkTable::default(),
-            packet_rx: None,
             handshakes: settle::HandshakeMap::default(),
             peers: settle::PeerMap::default(),
             sessions: HashMap::new(),
@@ -3054,7 +3048,7 @@ impl Node {
 
     /// Get the packet receiver for the event loop.
     pub fn packet_rx(&mut self) -> Option<&mut PacketRx> {
-        self.packet_rx.as_mut()
+        self.runtime.inlets.packets()
     }
 
     // === Link Management ===

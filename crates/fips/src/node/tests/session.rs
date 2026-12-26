@@ -4865,8 +4865,7 @@ async fn node_with_link_seed(
 
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let (transport_packet_tx, _transport_packet_rx) = packet_channel(64);
     let transport_id = TransportId::new(1);
@@ -5651,8 +5650,7 @@ async fn test_idle_session_purge_keeps_link_peer_path_mtu_seed() {
     // conservative ceiling for every later flow until the link re-handshakes.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let (transport_packet_tx, _transport_packet_rx) = packet_channel(64);
     let transport_id = TransportId::new(1);

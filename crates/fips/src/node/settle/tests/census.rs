@@ -66,7 +66,6 @@ const NODE: &[(&str, Held)] = &[
     ("transports", Facets(&[Facet::Verified, Facet::Connection])),
     ("transport_drops", Exempt("keyed by transport, not by peer")),
     ("links", Table),
-    ("packet_rx", Exempt(CHANNEL)),
     ("runtime", Exempt(NODE_WIDE)),
     ("handshakes", Table),
     ("peers", Table),
@@ -184,6 +183,8 @@ const RUNTIME: &[(&str, Held)] = &[("inlets", Exempt(CHANNEL)), ("watch", Exempt
 
 /// Every field of the runtime's inlets, with what holds it.
 const INLETS: &[(&str, Held)] = &[
+    ("packet_tx", Exempt(CHANNEL)),
+    ("packet_rx", Exempt(CHANNEL)),
     ("child_exit_tx", Exempt(CHANNEL)),
     ("child_exit_rx", Exempt(CHANNEL)),
     ("presence_tx", Exempt(CHANNEL)),
