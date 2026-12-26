@@ -74,6 +74,14 @@ here bind to the host clock.
 - `acl.rs`: peer access control from `peers.allow` and `peers.deny`, keyed
   by npub or alias, evaluated in TCP Wrappers order (allow first, then
   deny, else allow), with the reloader the tick calls.
+- `order.rs`: the macros `mark!` and `ordered!`, which name each step of
+  the tick, of the receive loop's arms, and of a start and a stop. In a
+  test build they write to a thread-local list that `tests/order.rs`
+  compares with the written order; in any other, `mark!` is empty and
+  `ordered!` is the expression it wraps. The rest of the file (the marks,
+  the list, and what a test needs to make every arm of the loop ready)
+  exists only in test builds. `mod.rs` declares it first, so the macros
+  are in scope in every module here.
 - `reloadable.rs`: the `Reloadable` trait, an `ArcSwap` snapshot with one
   writer through `&mut Node` and lock-free readers, and the host map
   reloader. Its module doc says which resources are deliberately not
@@ -172,6 +180,12 @@ Each has its own README.
   them) and the native API's pending flows read `Node::route_now()` (`mod.rs`), the
   host's monotonic clock, and the control socket shows their times as
   Unix milliseconds through `crate::time::shown_ms`.
+- The order of the tick, of the receive loop's arms, and of a start and a
+  stop is written down in `tests/order.rs`. A new step carries a mark, at
+  the entry of its own method or around the call, never beside it: a mark
+  beside a call stays put when only the call moves. A mark moves with its
+  step. In the tick a step is around one call and has that method's name.
+  Editing a list there says the behaviour changed.
 - Test-only switches use `node_fault!` (defined in `../lib.rs`), which is
   the literal `false` outside test builds and the `test-hooks` feature.
 - New unit tests go in a `tests/` file or a module's own test file, never

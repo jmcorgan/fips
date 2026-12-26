@@ -73,6 +73,7 @@ mod native_mtu;
 mod nested_signal;
 mod netmon;
 mod npub_spelling;
+mod order;
 mod path_accept;
 mod path_control;
 mod path_intake;

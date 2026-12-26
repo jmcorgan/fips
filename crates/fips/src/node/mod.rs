@@ -4,6 +4,10 @@
 //! holds all state required for mesh routing: identity, tree state,
 //! Bloom filters, coordinate caches, transports, links, and peers.
 
+// First, so its macros are in scope in every module after it.
+#[macro_use]
+pub(crate) mod order;
+
 pub(crate) mod acl;
 #[cfg(any(target_os = "macos", target_os = "freebsd"))]
 pub use acl::warn_on_legacy_config_paths;
@@ -42,6 +46,8 @@ pub(crate) mod unsent;
 #[cfg(unix)]
 pub(crate) mod worker_set;
 
+#[cfg(test)]
+use self::order::Mark;
 use self::peer_budget::PeerBudget;
 use self::rate_limit::{HandshakeRateLimiter, LookupSignRateLimiter, SessionSetupRateLimiter};
 use self::reloadable::Reloadable;
@@ -1269,6 +1275,7 @@ impl Node {
     ///
     /// Returns a vector of TransportHandles for all configured transports.
     async fn create_transports(&mut self, packet_tx: &PacketTx) -> Vec<TransportHandle> {
+        mark!(Mark::Transports);
         let mut transports = Vec::new();
 
         // Collect UDP configs with optional names to avoid borrow conflicts
