@@ -22,9 +22,9 @@ and `reloadable.rs` (from `../reloadable.rs`).
 - **Declaration.** `mod.rs` declares every other file. Some are gated:
   `ble.rs`, `ble_address.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and
   `claim_dials.rs` on `cfg(ble_available)` (set by `build.rs` where a BLE
-  backend exists), `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs`
-  and `second_start.rs` on Unix, and `instr_capture.rs` on the `profiling`
-  feature.
+  backend exists), `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs`,
+  `refused_start.rs` and `second_start.rs` on Unix, and `instr_capture.rs` on
+  the `profiling` feature.
 - **nextest groups.** `.config/nextest.toml` runs three groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
   UDP, TCP or Ethernet transport, an OS socket, or a node's `start()` or
@@ -107,6 +107,8 @@ it holds the node to. In outline:
   UDP port; and whether a stop has freed that port when it returns, with a
   send still holding the listen socket, a peer's connected socket, or that
   of a peer already removed),
+  `refused_start.rs` (a start refused after its transports came up: the
+  state it ends in and whether the transports are closed),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
   IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
@@ -225,6 +227,9 @@ it holds the node to. In outline:
 
 ## Known gaps
 
+- No node test starts a node whose TUN device opens but whose TUN threads do
+  not start. `refused_start.rs` reaches the other two places where `start()`
+  gives up partway; this one needs a real device.
 - No node test checks what the start of the Nostr engine (`Child::Nostr`
   in `lifecycle/mod.rs`) leaves in the engine. `order.rs` shows that a start
   calls `install_advert_protection` and `install_offer_peers`, and in which

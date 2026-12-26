@@ -86,6 +86,8 @@ mod paths;
 mod peer_restart;
 mod probe;
 mod redial_loop;
+#[cfg(unix)]
+mod refused_start;
 mod rekey_answer;
 mod rekey_attempt_ceiling;
 mod rekey_clock;

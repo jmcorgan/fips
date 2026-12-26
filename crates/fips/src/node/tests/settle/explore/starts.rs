@@ -543,10 +543,17 @@ pub(super) enum Reach {
 /// its defect. The first entries were written before the explorer's first
 /// run, so a miss cannot be reclassified afterwards; later ones name where
 /// the explorer found the defect their test reproduces.
-pub(super) const PINS: &[(&str, bool, Reach)] = &[(
-    "transport::ethernet::io::tests::blocking_send_parks_past_a_shutdown_request_when_the_channel_is_full",
-    false,
-    Reach::None(
-        "a defect of the Ethernet transport's blocking send, not of settlement: no start runs that transport",
+pub(super) const PINS: &[(&str, bool, Reach)] = &[
+    (
+        "transport::ethernet::io::tests::blocking_send_parks_past_a_shutdown_request_when_the_channel_is_full",
+        false,
+        Reach::None(
+            "a defect of the Ethernet transport's blocking send, not of settlement: no start runs that transport",
+        ),
     ),
-)];
+    (
+        "node::tests::refused_start::a_start_refused_midway_is_torn_down",
+        false,
+        Reach::None("a defect of a start that is refused, not of settlement: no start here is"),
+    ),
+];

@@ -124,3 +124,4 @@ helper        fips-mesh  node::tests::settle::lane::a_planted_failure_at_its_def
 helper        fips-mesh  node::tests::settle::lane::a_planted_test_that_passes  crates/fips/src/node/tests/settle/lane.rs
 helper        fips-mesh  node::tests::settle::lane::a_planted_switch_reds_at_its_defect_assertion  crates/fips/src/node/tests/settle/lane.rs
 known-defect  fips-mesh  transport::ethernet::io::tests::blocking_send_parks_past_a_shutdown_request_when_the_channel_is_full  crates/fips/src/transport/ethernet/io.rs
+known-defect  fips-mesh  node::tests::refused_start::a_start_refused_midway_is_torn_down  crates/fips/src/node/tests/refused_start.rs
