@@ -25,10 +25,10 @@
 //!   and FSP lifecycle cores, the spanning tree's state and
 //!   `proto::bloom::BloomState`), the node's rate limiters and
 //!   statistics history (`node`), the per-address limiter
-//!   (`proto::rate_limit`), `utils::hash`, `utils::onlink` and
-//!   `utils::punch`, and single items elsewhere, such as the Noise session's
-//!   worker hand-outs. The compiler does not stop another crate from using
-//!   them, so a crate that does takes on that risk.
+//!   (`proto::rate_limit`), `utils::hash`, `utils::onlink`,
+//!   `utils::punch` and `utils::routable`, and single items elsewhere, such
+//!   as the Noise session's worker hand-outs. The compiler does not stop
+//!   another crate from using them, so a crate that does takes on that risk.
 //! - Items compiled only with the `test-hooks` feature, which exists for
 //!   fips-mesh's tests and its chaos test image. No package build enables
 //!   it.

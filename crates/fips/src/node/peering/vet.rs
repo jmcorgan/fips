@@ -12,10 +12,10 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use fips_core::transport::{TransportAddr, TransportId};
+use fips_core::utils::routable::is_unroutable_direct_advert_ip;
 use tracing::debug;
 
 use crate::node::Node;
-use crate::nostr::machine::adverts::is_unroutable_direct_advert_ip;
 use crate::transport::{TransportHandle, resolve_socket_addrs};
 
 /// The longest a TCP host name's lookup holds the dial, the same bound the

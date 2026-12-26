@@ -16,9 +16,10 @@ publish.
     a Tor endpoint naming a version 3 onion with a port (56 base32
     characters and `.onion`, checked for syntax only, so no IP address or
     DNS name for Tor), and a UDP or TCP address with a nonzero port whose host is
-    not one `is_unroutable_direct_advert_ip` refuses (the never-punchable,
-    private and documentation ranges of `punch/plan.rs`, and the advert's
-    own reserved term, `is_reserved_ip`: `0.0.0.0/8`, `240.0.0.0/4` and
+    not one `is_unroutable_direct_advert_ip` refuses (it is in
+    `fips_core::utils::routable`, and refuses the never-punchable, private
+    and documentation ranges and the advert's own reserved term,
+    `is_reserved_ip`: `0.0.0.0/8`, `240.0.0.0/4` and
     `2001:db8::/32`, which the punch planner does not use; `198.18.0.0/15`
     is left out, since the NAT lab uses it as its public internet). An IP
     literal is judged by the address it names, so an IPv4-mapped or NAT64
@@ -138,7 +139,7 @@ The assembly, the cache and the publisher are tested in `tests/`. Two rules
 in `mod.rs` are also tested there, in `tests/ingest.rs`: the endpoint rule
 (`endpoint_advert_is_publicly_usable`) directly, and the validity horizon
 through `ingest.rs`. The rules in `mod.rs` are tested through the shell too,
-in `crates/fips/src/nostr/tests/mod.rs`: validation, the
-endpoint filter, the never-routable ranges, the clamp and the validity
-horizon; so are the cache's lapse grace (its `advert_lapse` module) and the
-runtime's use of the cache.
+in `crates/fips/src/nostr/tests/mod.rs`: validation, the endpoint filter, the
+clamp and the validity horizon; so are the cache's lapse grace (its
+`advert_lapse` module) and the runtime's use of the cache. The address ranges
+have their own table, in fips-core beside `utils/routable.rs`.

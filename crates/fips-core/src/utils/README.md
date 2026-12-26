@@ -7,9 +7,9 @@ as `fips_core::utils::...`.
 
 ## Files
 
-- `mod.rs`: declares the submodules. `hash`, `onlink` and `punch` are
-  `#[doc(hidden)]`: public because fips-mesh uses them, and outside the
-  crate's semver promise. `index` is documented.
+- `mod.rs`: declares the submodules. `hash`, `onlink`, `punch` and
+  `routable` are `#[doc(hidden)]`: public because fips-mesh uses them, and
+  outside the crate's semver promise. `index` is documented.
 - `hash.rs`: `HashMap`, `hashbrown`'s map with `KeyedHasher`, which
   builds SipHash-1-3 hashers under a 128-bit key drawn from the host's
   `EntropySource`. That is how `std` builds its own `HashMap`, which
@@ -48,6 +48,16 @@ as `fips_core::utils::...`.
   and reads the prefixes; both take them from here, so each value is
   written once. fips-mesh re-exports all three from `fips::nostr`, and
   the test from its crate root too.
+- `routable.rs`: which addresses a direct dial or a punch packet may be
+  sent to. `is_never_punchable_ip` (loopback, link-local, unspecified,
+  multicast, broadcast and carrier-grade NAT), `is_private_ip`,
+  `is_doc_ip` (the IPv4 documentation ranges) and `is_reserved_ip`
+  (`0.0.0.0/8`, `240.0.0.0/4` and `2001:db8::/32`) each hold one set of
+  ranges, and `is_unroutable_direct_advert_ip` is all four, for an address
+  an overlay advert names, judging an IPv6 address that carries an IPv4
+  one by where a dial to it lands. In fips-mesh the Nostr rendezvous's
+  advert rule and punch planner use them, and so does the node's check of
+  the address an advert's host name resolves to.
 - `tests/`: the unit tests for the files here; its README describes it.
 
 ## Invariants
@@ -75,3 +85,8 @@ as `fips_core::utils::...`.
 - **The punch prefixes are reserved on every UDP instance**, with or
   without a Nostr rendezvous. They are wire format, and changing either
   also changes what the UDP transport keeps from FMP.
+- **The advert rule and the punch planner differ on purpose.** The planner
+  uses `is_never_punchable_ip` and `is_private_ip` alone, and still
+  punches a private IPv4 address that shares a link with one of ours; the
+  documentation and reserved terms are the advert's. A range added to
+  `is_never_punchable_ip` changes both.

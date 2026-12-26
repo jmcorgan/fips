@@ -29,8 +29,9 @@ on the traversal socket and hands it what arrives.
   interface prefixes), bounds the candidate list and the target list, pairs
   our addresses with the peer's in order (reflexive to reflexive, same-LAN,
   then mixed), ranks the source of a received punch packet against the plan,
-  and keeps the per-class tally of what it refused. The IP classes here are
-  also the advert endpoint filter's.
+  and keeps the per-class tally of what it refused. The IP classes it
+  refuses by are in `fips_core::utils::routable`, which the advert endpoint
+  filter reads too.
 - `refusal.rs`: `RefusalWarnGate`, which lets one refused-offer warning
   through a minute and counts the rest. The rendezvous machine holds two, one
   for suspicious punch candidates and one for offers from senders the policy

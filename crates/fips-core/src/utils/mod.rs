@@ -7,3 +7,5 @@ pub mod index;
 pub mod onlink;
 #[doc(hidden)]
 pub mod punch;
+#[doc(hidden)]
+pub mod routable;
