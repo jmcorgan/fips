@@ -1360,51 +1360,58 @@ impl Node {
                             continue;
                         }
                         if self.is_connecting_to_peer(&peer_addr) {
-                            // Dual cross-init: both nodes' Nostr-mediated punches
-                            // completed simultaneously, and each side already
-                            // holds in-flight handshake state for the other.
-                            // Apply the deterministic NodeAddr tie-breaker —
-                            // smaller NodeAddr wins as adopter (same convention
-                            // as cross_connection_winner and the rekey dual-
-                            // init resolution at handshake.rs:269). The winner
-                            // tears down its in-flight state and adopts the
-                            // fresh traversal socket; the loser keeps continue
-                            // semantics, and its existing cross-connection
-                            // logic in handle_msg1 reconciles when the winner's
-                            // fresh msg1 arrives over the adopted socket.
+                            // This node is dialling the peer in another way
+                            // too: at another address, or over an earlier
+                            // traversal. Whether that dial will be answered
+                            // is not known, and the traversed path exists
+                            // only on this socket, so both nodes dial over
+                            // it. The smaller NodeAddr gives up its other
+                            // handshakes first; the larger keeps them beside
+                            // the new one. If both msg1s cross on the path,
+                            // or another dial is answered as well, the
+                            // handshake settles which session the link keeps,
+                            // as for any crossed dials
+                            // (`cross_connection_winner`).
                             let our_addr = self.identity().node_addr();
                             if our_addr >= &peer_addr {
+                                if !self.has_traversal_room(&peer_addr) {
+                                    debug!(
+                                        peer_npub = %peer_npub,
+                                        "Dropping established NAT traversal: no room for another dial to this peer"
+                                    );
+                                    continue;
+                                }
                                 debug!(
                                     peer_npub = %peer_npub,
-                                    "Dual cross-init NAT traversal: we lose (larger addr), keeping in-flight handshake"
+                                    "NAT traversal finished during another dial to the peer: dialing over it too (larger addr)"
                                 );
-                                continue;
-                            }
-                            debug!(
-                                peer_npub = %peer_npub,
-                                "Dual cross-init NAT traversal: we win (smaller addr), tearing down in-flight handshake to adopt fresh socket"
-                            );
-                            let now_ms = Self::now_ms();
-                            let stale: Vec<LinkId> = self
-                                .connections()
-                                .filter(|(_, entry)| {
-                                    entry
-                                        .conn_expected_identity()
-                                        .map(|id| id.node_addr() == &peer_addr)
-                                        .unwrap_or(false)
-                                })
-                                .map(|(link, _)| *link)
-                                .collect();
-                            for link_id in stale {
-                                // An adoption gives up the dial for a cause
-                                // the core has no timer for, by the cleanup;
-                                // the connection closes by the core's close
-                                // rule.
-                                self.cleanup_stale_connection(link_id, now_ms).await;
+                            } else {
+                                debug!(
+                                    peer_npub = %peer_npub,
+                                    "NAT traversal finished during another dial to the peer: giving up that dial (smaller addr)"
+                                );
+                                let now_ms = Self::now_ms();
+                                let stale: Vec<LinkId> = self
+                                    .connections()
+                                    .filter(|(_, entry)| {
+                                        entry
+                                            .conn_expected_identity()
+                                            .map(|id| id.node_addr() == &peer_addr)
+                                            .unwrap_or(false)
+                                    })
+                                    .map(|(link, _)| *link)
+                                    .collect();
+                                for link_id in stale {
+                                    // An adoption gives up the dial for a cause
+                                    // the core has no timer for, by the cleanup;
+                                    // the connection closes by the core's close
+                                    // rule.
+                                    self.cleanup_stale_connection(link_id, now_ms).await;
+                                }
                             }
                         }
                     }
-                    match self.adopt_established_traversal(traversal).await {
+                    match self.adopt_traversal(traversal).await {
                         Ok(handoff) => {
                             // `local_addr` lets an operator join a host socket
                             // table (ss/netstat) against our adoption events.
@@ -3511,6 +3518,31 @@ impl Node {
             .min(MAX_PARALLEL_PATH_CANDIDATES_PER_PEER.saturating_sub(in_flight_for_peer))
     }
 
+    /// Whether a finished NAT traversal to `peer` may be adopted while this
+    /// node is dialling `peer` in another way: the node has a handshake and
+    /// a link to spare, and fewer than
+    /// `MAX_PARALLEL_PATH_CANDIDATES_PER_PEER` of its dials to `peer` are over
+    /// adopted sockets. A peer can finish traversals and answer no handshake,
+    /// and each adopted socket is held until its dial ends. Dials at the
+    /// peer's addresses do not count: however many go unanswered, the
+    /// traversed path is still tried.
+    fn has_traversal_room(&self, peer: &NodeAddr) -> bool {
+        let traversed = self
+            .connections()
+            .filter(|(_, entry)| {
+                entry
+                    .conn_expected_identity()
+                    .is_some_and(|id| id.node_addr() == peer)
+                    && entry.conn_transport_id().is_some_and(|id| {
+                        self.supervisor.nostr_rendezvous.is_bootstrap_transport(&id)
+                    })
+            })
+            .count();
+        self.outbound_handshake_slots() > 0
+            && self.outbound_link_slots() > 0
+            && traversed < MAX_PARALLEL_PATH_CANDIDATES_PER_PEER
+    }
+
     /// Capture the advertisable-endpoint inputs of every operational
     /// transport into a snapshot the rendezvous driver can turn into an
     /// `OverlayAdvert` without borrowing the transport table across the
@@ -4150,7 +4182,30 @@ impl Node {
     /// This is intended for integration with an external rendezvous runtime
     /// that has already completed relay signaling, STUN observation, and UDP
     /// hole punching. After handoff, the adopted socket is owned by FIPS.
+    ///
+    /// A peer that is linked, or that this node is already dialling, is
+    /// refused as [`NodeError::PeerAlreadyExists`].
     pub async fn adopt_established_traversal(
+        &mut self,
+        traversal: EstablishedTraversal,
+    ) -> Result<BootstrapHandoffResult, NodeError> {
+        if self.supervisor.state.is_operational()
+            && let Ok(peer) = PeerIdentity::from_npub(&traversal.peer_npub)
+            && self.is_connecting_to_peer(peer.node_addr())
+        {
+            debug!(
+                peer_npub = %traversal.peer_npub,
+                "Ignoring NAT traversal handoff while peer handshake is already in progress"
+            );
+            return Err(NodeError::PeerAlreadyExists(*peer.node_addr()));
+        }
+        self.adopt_traversal(traversal).await
+    }
+
+    /// The body of [`Self::adopt_established_traversal`], which also takes
+    /// a peer this node is dialling already: the adopted socket is a path of
+    /// its own, so the dial over it runs beside the others.
+    async fn adopt_traversal(
         &mut self,
         traversal: EstablishedTraversal,
     ) -> Result<BootstrapHandoffResult, NodeError> {
@@ -4181,13 +4236,6 @@ impl Node {
             debug!(
                 peer_npub = %traversal.peer_npub,
                 "Ignoring NAT traversal handoff for already-connected peer"
-            );
-            return Err(NodeError::PeerAlreadyExists(peer_node_addr));
-        }
-        if self.is_connecting_to_peer(&peer_node_addr) {
-            debug!(
-                peer_npub = %traversal.peer_npub,
-                "Ignoring NAT traversal handoff while peer handshake is already in progress"
             );
             return Err(NodeError::PeerAlreadyExists(peer_node_addr));
         }

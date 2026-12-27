@@ -73,8 +73,11 @@ and the DNS responder.
   `update_peers`; `api_connect`, `api_disconnect` and `api_unbar` (clear a
   peer's redial-loop bar); `admin_removal`, the removal an operator
   disconnect and a redial-loop bar share; and
-  `adopt_established_traversal`, the hand-over of a hole-punched UDP path
-  (`../handoff.rs`).
+  `adopt_traversal`, the hand-over of a hole-punched UDP path
+  (`../handoff.rs`), which `poll_nostr_rendezvous` calls also for a peer
+  being dialled in another way, and the public
+  `adopt_established_traversal`, for a rendezvous outside the node, which
+  refuses such a peer.
 - `supervisor.rs`: `SupervisorFsm` with its `Child`, `Event`, `Action`,
   `Health`, `FailReason` and `SupState`, and `Supervisor`, the node's
   `supervisor` field: the published `NodeState`, the runtime handles of

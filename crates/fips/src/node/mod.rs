@@ -3398,22 +3398,7 @@ impl Node {
         {
             return;
         }
-
-        let transport_in_use = self
-            .links
-            .values()
-            .any(|link| link.transport_id() == transport_id)
-            || self.handshakes.values().any(|entry| {
-                entry.leg().is_some() && entry.conn_transport_id() == Some(transport_id)
-            })
-            || self.peers.values().any(|peer| peer.uses(transport_id))
-            || self
-                .peering
-                .pending_connects
-                .iter()
-                .any(|pending| pending.transport_id == transport_id);
-
-        if transport_in_use {
+        if self.transport_in_use(transport_id) {
             return;
         }
 
@@ -3428,6 +3413,23 @@ impl Node {
         self.transport_drops.remove(&transport_id);
         self.transports.remove(&transport_id);
         self.refresh_tun_mss_ceiling();
+    }
+
+    /// Whether a link, a handshake, a pending dial or a path of any peer's
+    /// link is on `transport_id`.
+    pub(crate) fn transport_in_use(&self, transport_id: TransportId) -> bool {
+        self.links
+            .values()
+            .any(|link| link.transport_id() == transport_id)
+            || self.handshakes.values().any(|entry| {
+                entry.leg().is_some() && entry.conn_transport_id() == Some(transport_id)
+            })
+            || self.peers.values().any(|peer| peer.uses(transport_id))
+            || self
+                .peering
+                .pending_connects
+                .iter()
+                .any(|pending| pending.transport_id == transport_id)
     }
 
     /// Iterate over all links.

@@ -119,7 +119,8 @@ shell's tests use; the machine seals and opens signals itself.
 
 `driver.rs` holds `RendezvousDriver`, the rendezvous state the node keeps
 (the handle to the pump, its start time, the start-up sweep latch and the
-bootstrap transports adopted from traversals, each with its `BootstrapPeer`),
+bootstrap transports adopted from traversals, each with its `BootstrapPeer`,
+which also says since when nothing has been on the transport),
 and the calls the node makes through it: the overlay addresses it dials a
 peer at, publishing the first advert, and sending the capacity.
 `signal_route.rs` holds `SignalRouter`, the relay client's event admission

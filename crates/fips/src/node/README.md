@@ -130,7 +130,8 @@ here bind to the host clock.
   `HostClock`. Their public types are named by their `fips_core` paths.
 - `handoff.rs`: `EstablishedTraversal` and `BootstrapHandoffResult`, the
   hand-over of a UDP path a rendezvous beside the node hole-punched;
-  `Node::adopt_established_traversal` in `lifecycle/` adopts it.
+  `lifecycle/` adopts it, `adopt_traversal` for the node's own rendezvous
+  and `Node::adopt_established_traversal` for an embedder's.
 
 ## Subdirectories
 
