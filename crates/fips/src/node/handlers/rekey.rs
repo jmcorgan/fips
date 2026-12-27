@@ -75,7 +75,7 @@ pub(in crate::node) fn link_silence_ms(node: &crate::config::NodeConfig) -> u64 
 /// settings are; a connection carrying no live link is reclaimed. Fewer
 /// handshake resends shorten that bound, but not this deadline below
 /// [`INBOUND_IDLE_TIMEOUT`], which is the least a peer may be given
-/// (FRC-1301 Section 6.2).
+/// (FRC-1301).
 pub(in crate::node) fn inbound_idle_timeout(
     node: &crate::config::NodeConfig,
 ) -> std::time::Duration {
@@ -85,7 +85,7 @@ pub(in crate::node) fn inbound_idle_timeout(
 /// The most seconds a link rekey attempt's handshake term may run, whatever
 /// `node.rate_limit.handshake_timeout_secs` says: a peer holding a pending
 /// rekey assumes an unanswered attempt is given up within one check of this
-/// (FRC-1201 Section 5.8).
+/// (FRC-1201).
 pub(crate) const REKEY_HANDSHAKE: u64 = 30;
 
 /// The parameters each link's rekey machine is built with, from the node's
@@ -449,14 +449,17 @@ impl Node {
                 }
                 LinkOutput::Reject(reason) => report.rejects.push(reason),
                 LinkOutput::Abandoned(cause) => self.log_link_abandon(node_addr, cause),
-                // A msg1 this node answered may be the peer's redial after it
-                // dropped the old peering and this node's filter with it,
-                // which the record of the filter last sent cannot show, so
-                // the filter goes again on the session the peer now holds.
-                // The table marks it at a cutover this node answered.
+                // The peer may have dropped the old peering, and what this
+                // node announced with it, without this node noticing: a msg1
+                // this node answered may be its redial, and a peer that no
+                // longer held this node takes this node's own msg1 as a new
+                // peer's. No record held here can show it, so the filter
+                // goes again on the session the peer now holds, whichever
+                // end began the rekey. The tree announce does too: settling
+                // the record at the cutover marked it pending.
                 LinkOutput::Rekeyed { role } => {
                     if cell(Row::FilterSend, &Transition::Cutover { role }) == Cell::Marked
-                        && !node_fault!(ResponderCutoverSkipsFilterMark)
+                        && !node_fault!(CutoverSkipsFilterMark)
                     {
                         self.bloom_state.mark_update_needed(*node_addr);
                     }

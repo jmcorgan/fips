@@ -399,7 +399,7 @@ impl<S> ConnectionPool<S> {
     /// The channels on which no handshake has completed and that have gone
     /// `timeout` at `now` since the node last held them, or since their
     /// admission: unverified, never proven, and past `timeout` since
-    /// `held_from`. These are the channels FRC-1301 Section 6.5.4 says to
+    /// `held_from`. These are the channels FRC-1301 says to
     /// close.
     pub fn unproven(&self, now: tokio::time::Instant, timeout: Duration) -> Vec<TransportAddr> {
         let timeout = match (

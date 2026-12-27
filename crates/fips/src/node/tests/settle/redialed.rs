@@ -9,7 +9,7 @@
 //! smaller node's link ran on, and dials the smaller node again at its
 //! listening address. The smaller node still holds the larger, and its link's
 //! connection is gone, so the msg1, off that link and on a link old enough
-//! to rekey, is its peer's rekey (FRC-1201 Section 5.7, rule 4.1), answered
+//! to rekey, is its peer's rekey (FRC-1201), answered
 //! on the msg1's connection; the larger node, holding no peer, installs the
 //! answer as a new peer it dialed.
 //!
@@ -162,8 +162,7 @@ async fn lone_drop(on: bool) {
 /// The larger node dials the smaller, which then drops the larger and
 /// redials it, so the larger node's link turns from its dial to the
 /// smaller's; then the larger node dials the smaller again. That later
-/// dial is no longer its own dial on a link it dialed (FRC-1201 Section
-/// 5.6, "A held link this node dialed", second paragraph),
+/// dial is no longer its own dial on a link it dialed (FRC-1201),
 /// so the node address ordering keeps the smaller node's dial: the
 /// pair stays on one session, the smaller node holding the link
 /// `Outbound` and the larger `Inbound`. Moving onto the larger node's new

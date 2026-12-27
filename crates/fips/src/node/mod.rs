@@ -64,7 +64,7 @@ pub(crate) const REKEY_JITTER_SECS: i64 = 15;
 ///
 /// Fixed, not configured: a link rekey initiator cuts over on the first tick
 /// after its rekey completes, and the protocol requires that within one
-/// second (FRC-1201 Section 7.4); a zero period is also not one the loop's
+/// second (FRC-1201); a zero period is also not one the loop's
 /// timer accepts. It lives at the root of the node module because every
 /// reader is below it (the receive loop, the rekey and session parameter
 /// builders, the timeout and probe handlers), and the control read handle
@@ -3405,22 +3405,7 @@ impl Node {
         {
             return;
         }
-
-        let transport_in_use = self
-            .links
-            .values()
-            .any(|link| link.transport_id() == transport_id)
-            || self.handshakes.values().any(|entry| {
-                entry.leg().is_some() && entry.conn_transport_id() == Some(transport_id)
-            })
-            || self.peers.values().any(|peer| peer.uses(transport_id))
-            || self
-                .peering
-                .pending_connects
-                .iter()
-                .any(|pending| pending.transport_id == transport_id);
-
-        if transport_in_use {
+        if self.transport_in_use(transport_id) {
             return;
         }
 
@@ -3435,6 +3420,23 @@ impl Node {
         self.transport_drops.remove(&transport_id);
         self.transports.remove(&transport_id);
         self.refresh_tun_mss_ceiling();
+    }
+
+    /// Whether a link, a handshake, a pending dial or a path of any peer's
+    /// link is on `transport_id`.
+    pub(crate) fn transport_in_use(&self, transport_id: TransportId) -> bool {
+        self.links
+            .values()
+            .any(|link| link.transport_id() == transport_id)
+            || self.handshakes.values().any(|entry| {
+                entry.leg().is_some() && entry.conn_transport_id() == Some(transport_id)
+            })
+            || self.peers.values().any(|peer| peer.uses(transport_id))
+            || self
+                .peering
+                .pending_connects
+                .iter()
+                .any(|pending| pending.transport_id == transport_id)
     }
 
     /// Iterate over all links.

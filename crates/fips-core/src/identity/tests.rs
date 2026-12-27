@@ -832,7 +832,7 @@ fn a_node_address_from_a_prefix_is_the_prefix_followed_by_a_zero_byte() {
     );
 }
 
-/// The npub of the FRC-1703 Appendix C.1 key in its canonical NIP-19 form:
+/// The npub of the FRC-1703 key in its canonical NIP-19 form:
 /// bech32, zero padding bits, lower case.
 const CANONICAL_NPUB: &str = "npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266";
 

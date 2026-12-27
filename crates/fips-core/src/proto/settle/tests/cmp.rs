@@ -14,8 +14,8 @@
 //!   [`resync_close`] computes, and the judge's fallback is cleared;
 //! - where the core's replay memory or silent-session back-off refuses a
 //!   msg1 the model accepts, the history's comparison stops;
-//! - where the model discards a copy of a held candidate's msg1 (FRC-1201
-//!   Section 5.7) and the core's memory of the candidate's ephemeral
+//! - where the model discards a copy of a held candidate's msg1
+//!   (FRC-1201) and the core's memory of the candidate's ephemeral
 //!   refuses it, both silent, the class, reply, change and closes are
 //!   compared and the comparison goes on;
 //! - where the rekey machine names a msg1 a copy or recorded and leaves it
@@ -1510,8 +1510,8 @@ fn run(mode: Mode, me: Node, peer: Node, history: &[Event]) -> Ran {
             && did.reply == Some(Reply::Silent)
             && did.change.is_none()
         {
-            // The model discards a copy of a held candidate's msg1 (FRC-1201
-            // Section 5.7) where the core's memory of the candidate's
+            // The model discards a copy of a held candidate's msg1
+            // (FRC-1201) where the core's memory of the candidate's
             // ephemeral refuses it: both silent, the same class and closes.
             let model = (s.class, s.reply, s.change, &s.closes);
             let core = (did.class, did.reply, did.change, &did.closes);

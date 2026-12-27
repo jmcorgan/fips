@@ -11,7 +11,7 @@ live under `src/` because the published crate carries `src/` and not
   answer wrap). The code built on a later nostr version must open and parse
   them, since they are what deployed nodes send. They are frozen: the code
   that captured them is gone. The README in `v044/` describes each file.
-- `frc1601/`: test vectors published in FRC-1601 Appendix C, which the event
+- `frc1601/`: test vectors published in FRC-1601, which the event
   codecs are checked against. The README in `frc1601/` describes each file.
 
 A new directory is added for another library version's events rather than

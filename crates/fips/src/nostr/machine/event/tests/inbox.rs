@@ -1,12 +1,12 @@
-//! Tests of the inbox relay list codec against FRC-1601 Appendix C.4.
+//! Tests of the inbox relay list codec against FRC-1601.
 
 use nostr::event::Kind;
 
 use super::super::tests::{C1_SECS, NODE_B_SECRET, signer};
 use super::*;
 
-/// Node B's list of C.4, published at C.1's time, has the id C.4 gives, and
-/// reads back as the relays it names.
+/// Node B's list, published at the vectors' time, has the id FRC-1601 gives,
+/// and reads back as the relays it names.
 #[test]
 fn the_inbox_codec_gives_the_frc_1601_c4_id() {
     let b = signer(NODE_B_SECRET);

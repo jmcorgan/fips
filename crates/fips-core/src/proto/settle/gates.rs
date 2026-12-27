@@ -1,12 +1,12 @@
-//! The restart and replacement gates (FRC-1201 Section 5.5), as one
+//! The restart and replacement gates (FRC-1201), as one
 //! function every restart source calls, and the memory per peer identity
 //! they read.
 //!
 //! A restart or replacement tears a working peering down, and a captured
 //! msg1 stays authentic after capture, so [`Gates::gate`] bounds when one
-//! may. The sources are a msg1 from an identity not held (rule 1), a msg1
-//! at a new epoch (rule 2), a same-epoch msg1 that would replace the
-//! peering (rule 3.3), a new epoch in the msg2 of this node's own dial, and
+//! may. The sources are a msg1 from an identity not held, a msg1
+//! at a new epoch, a same-epoch msg1 that would replace the
+//! peering, a new epoch in the msg2 of this node's own dial, and
 //! a new epoch revealed in a rekey msg2. They are judged as the current
 //! node judges them:
 //!
@@ -15,7 +15,8 @@
 //!   authenticated frame has its msg1s at that epoch refused for a back-off
 //!   that starts at [`Params::silentbase`] and doubles with each further
 //!   silent session up to [`Params::silentcap`]. It is asked only where the
-//!   msg1 would promote a new session without a restart: rules 1 and 3.3.
+//!   msg1 would promote a new session without a restart: from an identity
+//!   not held, and at a replacement.
 //! - **The replay memory.** A msg1 that would tear down an unheard peering
 //!   is refused when its ephemeral already promoted an unheard peering of
 //!   that peer within [`Params::interval`], or when the peer has spent
@@ -66,10 +67,10 @@
 //! off, and no later one comes.
 //!
 //! A redial (a fresh same-epoch msg1 off the established link of a held
-//! peering that has been heard from, FRC-1201 Section 5.7) is judged by
+//! peering that has been heard from, FRC-1201) is judged by
 //! the silent-session refusal, its own memory of the ephemerals that armed
 //! a redial of the peer within [`Params::interval`] (at most
-//! [`Params::replays`] of them; Section 5.7's example of a decline) and the
+//! [`Params::replays`] of them; FRC-1201 allows such a limit) and the
 //! dampener, and not by the heard floor or the replay memory of unheard
 //! promotions: it tears nothing down when it is answered, and the peering
 //! it would replace is one the peer was heard on. A peering not yet heard
@@ -138,15 +139,15 @@ pub type Epoch = [u8; 8];
 /// What asks the gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// A msg1 from an identity not held (rule 1).
+    /// A msg1 from an identity not held.
     NotHeld,
-    /// A msg1 at an epoch other than the one on record (rule 2).
+    /// A msg1 at an epoch other than the one on record.
     Restart,
-    /// A same-epoch msg1 that would replace the peering (rule 3.3).
+    /// A same-epoch msg1 that would replace the peering.
     Replacement,
     /// A fresh same-epoch msg1 off the held peer's established link, to be
     /// answered into a redial that replaces the peering only at the peer's
-    /// first frame under it (FRC-1201 Section 5.7).
+    /// first frame under it (FRC-1201).
     Redial,
     /// A new epoch in the msg2 of this node's own dial.
     OwnMsg2,
@@ -497,7 +498,7 @@ impl<I: Instant> Gates<I> {
     /// brings that swap, and a replayer sends none. The one exception needs
     /// no frame under the leg: when this node's own dial completes at the
     /// leg's epoch and this node has the larger address, the leg wins the
-    /// dial tie-break (FRC-1201 Section 5.6) and is swapped in at that
+    /// dial tie-break (FRC-1201) and is swapped in at that
     /// dial's msg2.
     pub fn admit_leg(
         &mut self,

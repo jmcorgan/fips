@@ -7,7 +7,8 @@
 //! that session, while B replaces its peering with the redial's leg at A's
 //! first frame under it. Both ends must come out holding one session, with
 //! B still holding A's tree declaration and filter and its own parent, and
-//! A re-announcing nothing.
+//! A sending B its unchanged declaration once, as after any rekey, and no
+//! new one.
 //!
 //! The pair is the one of `roam_redial`. A's rekey is brought due by
 //! backdating its session, so its msg1 goes out from its new address at
@@ -69,10 +70,14 @@ async fn rekey_from(mp: Multipath, workers: bool, probing: bool) {
         .get_peer(&a)
         .map(|p| (p.declaration().is_some(), p.inbound_filter().is_some()));
     let was = pair.nodes[1].node.stats().handshake.snapshot();
-    let announces = pair.nodes[0]
-        .node
-        .get_peer(&b)
-        .and_then(|p| p.last_tree_announce_sent_ms());
+    // B is A's only peer, so every announce A sends goes to B.
+    let announces = |p: &Pair| {
+        (
+            p.nodes[0].node.metrics().tree.sent.get(),
+            p.nodes[0].node.tree_state().my_declaration().sequence(),
+        )
+    };
+    let (sent, seq) = announces(&pair);
     pair.nodes[0]
         .node
         .get_peer_mut(&b)
@@ -96,10 +101,7 @@ async fn rekey_from(mp: Multipath, workers: bool, probing: bool) {
         .map(|p| (p.declaration().is_some(), p.inbound_filter().is_some()));
     let parent = *pair.nodes[1].node.tree_state().my_declaration().parent_id();
     let a_kept = pair.nodes[0].node.get_peer(&b).map(|p| p.link_id()) == a_link;
-    let announced = pair.nodes[0]
-        .node
-        .get_peer(&b)
-        .and_then(|p| p.last_tree_announce_sent_ms());
+    let announced = announces(&pair);
     let o = pair.outcome().await;
     assert!(
         r.redials == 1
@@ -109,11 +111,12 @@ async fn rekey_from(mp: Multipath, workers: bool, probing: bool) {
             && held == had
             && held == Some((true, true))
             && parent == b_parent
-            && announced == announces
+            && announced == (sent + 1, seq)
             && o.works,
         "defect: {r:?} held {held:?} had {had:?} parent kept {} A kept its link {a_kept} \
-         announces {announces:?} -> {announced:?} {o:?}",
-        parent == b_parent
+         announces and sequence {:?} -> {announced:?} {o:?}",
+        parent == b_parent,
+        (sent, seq)
     );
     cleanup_nodes(&mut pair.nodes).await;
 }

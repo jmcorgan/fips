@@ -162,7 +162,7 @@ fn test_mtu_exceeded_boundary_mtu_values() {
     }
 }
 
-// ===== Reserved flags and trailing bytes (FRC-1501 Sections 5.1 and 5.7) =====
+// ===== Reserved flags and trailing bytes (FRC-1501) =====
 
 /// The body of each routing signal, as the dispatcher hands it to the
 /// decoder: the FSP prefix and the type byte already consumed.

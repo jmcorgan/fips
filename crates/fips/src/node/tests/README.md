@@ -83,7 +83,7 @@ and `reloadable.rs` (from `../reloadable.rs`).
 
 ## Files by subject
 
-Each file's module doc states what it covers, often with the FRC section
+Each file's module doc states what it covers, often with the FRC
 it holds the node to. In outline:
 
 - **Node basics, lifecycle and control:** `unit.rs` (construction, the
@@ -125,7 +125,8 @@ it holds the node to. In outline:
   yet is warned about once a fetch has come back without its advert, not at
   the dial that starts the first fetch),
   `bootstrap.rs` (the
-  hole-punched traversal hand-over and its adopted transports, the inputs
+  hole-punched traversal hand-over and its adopted transports, a traversal
+  that finishes while the peer is being dialled in another way, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs`, `task_wait.rs` and `order.rs` (the steps of the tick,
   the arms of the receive loop and the steps of a start, a stop and a

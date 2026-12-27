@@ -399,7 +399,7 @@ fn the_advert_checks_keep_their_other_refusals() {
 }
 
 /// A record whose `v` is present and is not `1` belongs to another protocol
-/// version and names no peer to dial (FRC-1301 Section 4.9.3). An empty `v`
+/// version and names no peer to dial (FRC-1301). An empty `v`
 /// is present and is not `1`. Mutation: read no version.
 #[test]
 fn an_advert_of_another_protocol_version_yields_no_lan_candidate() {
@@ -434,9 +434,9 @@ fn an_advert_of_version_1_or_of_no_stated_version_is_taken() {
     }
 }
 
-/// TXT key names match without regard to ASCII case (FRC-1301 Section
-/// 4.9.3), so a sender that writes `NPUB` or `Scope` is read like any other:
-/// it is found on its own scope and refused on another.
+/// TXT key names match without regard to ASCII case (FRC-1301), so a sender
+/// that writes `NPUB` or `Scope` is read like any other: it is found on its
+/// own scope and refused on another.
 #[test]
 fn an_adverts_txt_keys_are_read_in_any_letter_case() {
     let npub = Identity::generate().npub();

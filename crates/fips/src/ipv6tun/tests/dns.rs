@@ -1242,7 +1242,7 @@ fn an_npub_fips_name_resolves_in_lower_upper_and_mixed_case() {
 
 #[test]
 fn a_bech32m_or_padded_npub_fips_name_gets_nxdomain() {
-    // The FRC-1703 Appendix C.1 key under a bech32m checksum, under non-zero
+    // The FRC-1703 key under a bech32m checksum, under non-zero
     // padding bits (`0001`), and under both (`1111`); its canonical npub ends
     // `mus6gq266`.
     for label in [

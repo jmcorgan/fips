@@ -1,6 +1,6 @@
 //! Tests for the floor on `ATTEMPT_TIMEOUT`, which
 //! `node.rendezvous.nostr.attempt_timeout_secs` holds: at least 10 s
-//! (FRC-1601, Section 3.4). Below it a node ends its punch attempt for want
+//! (FRC-1601). Below it a node ends its punch attempt for want
 //! of an address to adopt sooner than the floor allows. A node given less
 //! runs at 10 s.
 

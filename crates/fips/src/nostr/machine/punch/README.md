@@ -14,8 +14,8 @@ on the traversal socket and hands it what arrives.
   `build_punch_packet`, `parse_punch_packet` and `classify_punch_packet`,
   which tells the punch loop whether a datagram is to be ignored, acked or
   taken as the peer's answer.
-- `attempt.rs`: `Attempt`, one punch attempt as a machine (FRC-1601
-  Section 6.3). It converts the punch hint's start, in Unix time, once to a
+- `attempt.rs`: `Attempt`, one punch attempt as a machine
+  (FRC-1601). It converts the punch hint's start, in Unix time, once to a
   monotonic deadline, then probes every planned target once a round, every
   `max(interval, 20 ms)`, until the start plus `max(duration, 1 ms)`. It
   reads a datagram in the FRC's order: a source that is no planned target's

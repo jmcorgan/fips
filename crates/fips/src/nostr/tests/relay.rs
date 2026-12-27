@@ -2,7 +2,7 @@
 //! calls the shell makes (subscribe, the notification stream, fetch, send),
 //! the signal router on a real relay connection, the answer to a relay that
 //! requires NIP-42 authentication, and the order of the stream against a
-//! subscribe. The keys are those of FRC-1601 Appendix C.1; nothing here uses
+//! subscribe. The keys are those of FRC-1601; nothing here uses
 //! nostr's own clock or random source.
 
 use std::time::Duration;
@@ -28,9 +28,9 @@ use super::super::traversal::now_ms;
 use super::super::types::{ADVERT_IDENTIFIER, ADVERT_KIND, SIGNAL_KIND};
 use super::*;
 
-/// Node A's secret key, FRC-1601 C.1.
+/// Node A's secret key, FRC-1601.
 const NODE_A_SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
-/// Node B's secret key, FRC-1601 C.1.
+/// Node B's secret key, FRC-1601.
 const NODE_B_SECRET: &str = "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
 
 /// How long a test waits for a relay to deliver what it should.
@@ -39,7 +39,7 @@ const DELIVERY: Duration = Duration::from_secs(5);
 /// The signer for the secret key written as `hex`.
 fn signer(hex: &str) -> Arc<NodeSigner> {
     Arc::new(NodeSigner::new(
-        SecretKey::from_hex(hex).expect("a C.1 secret key"),
+        SecretKey::from_hex(hex).expect("a secret key"),
     ))
 }
 

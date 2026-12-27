@@ -832,7 +832,7 @@ module of that file, sees its private items and keeps its test names.
 - `set.rs`: tests for `set.rs` (`proto::path::set::tests::...`), the set
   of paths to one peer: path identity by (transport, address), the
   per-transport and per-peer limits with Dead paths counted, the one-path
-  limit of a BLE binding (FRC-1301 Section 6.5.4), the eviction order
+  limit of a BLE binding (FRC-1301), the eviction order
   and which limit an evicted path must relieve, path identifiers, when an
   authentic frame may move an address and what its roam reports
   (nothing, a first bind, the pair the active path left, or a path that

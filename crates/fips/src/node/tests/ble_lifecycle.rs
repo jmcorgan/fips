@@ -1,6 +1,6 @@
 //! The BLE connection lifecycle at node level: a deliberate close still
 //! sends what was queued, and a channel that never carries a handshake is
-//! closed once the handshake timeout has passed (FRC-1301 Section 6.5.4).
+//! closed once the handshake timeout has passed (FRC-1301).
 //!
 //! Two `MockBleIo` nodes, through the helpers `ble.rs` exports. The ageing
 //! tests advance every clock the node and the BLE pool read together:
@@ -220,7 +220,7 @@ async fn a_dialled_claim_that_never_answers_is_closed_by_the_handshake_reaper() 
 }
 
 /// A claim the node dials late, 25 s after its key exchange, is kept a full
-/// handshake timeout after the dial's msg1, as FRC-1301 Section 6.5.4 asks,
+/// handshake timeout after the dial's msg1, as FRC-1301 asks,
 /// and is closed with the leg's reap.
 #[tokio::test(start_paused = true)]
 async fn a_channel_whose_first_msg1_comes_late_is_kept_a_full_timeout_after_it() {

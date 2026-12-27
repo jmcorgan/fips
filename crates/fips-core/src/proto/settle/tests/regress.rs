@@ -8,10 +8,11 @@
 //!
 //! - A late second dial answered in the other order: the dialer reads its
 //!   second dial's msg2 first and then moves onto the first, which the
-//!   responder has replaced, so the two ends split. The split is accepted,
-//!   as FRC-1201 Section 5.6 accepts it ("Late orderings that leave two
-//!   sessions", ordering 1): neither end hears the other, one end's link-dead timer removes the
-//!   peer, and the redial settles both ends on a session of its own. Its
+//!   responder has replaced, so the two ends split. The split
+//!   is accepted, as FRC-1201 accepts it among the cases in
+//!   which the two sides do not agree: neither end hears
+//!   the other, one end's link-dead timer removes the peer, and
+//!   the redial settles both ends on a session of its own. Its
 //!   tests bound that recovery by one heal and show the timer and the
 //!   redial did it (`TimerNever` turns them red). Its control is the same
 //!   dials answered in order, which settle at once.

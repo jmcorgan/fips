@@ -1,5 +1,5 @@
 //! Tests that a responder remembers a recorded `sessionId` for as long as
-//! FRC-1601 Section 5.4 asks: until its wall-clock time is later than the
+//! FRC-1601 asks: until its wall-clock time is later than the
 //! offer's `issuedAt` plus its own `SIGNAL_TTL` and
 //! `FRESHNESS_SKEW_TOLERANCE`. Until then the freshness rule still accepts a
 //! copy of the offer, so the memory is all that refuses it.

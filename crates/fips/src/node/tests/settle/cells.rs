@@ -59,7 +59,7 @@ async fn crossed_and_moved(on: bool) -> (Vec<TestNode>, usize, usize, (bool, usi
 /// not yet hearing from it, moves onto its own outbound handshake. The
 /// peer's msg2 answered a dial of the node's own, so the peering is one it
 /// set up as initiator and counts as heard at once, before any frame of the
-/// peer's (FRC-1201, Section 5.5).
+/// peer's (FRC-1201).
 async fn crossing_heard(on: bool) {
     let (mut nodes, s, l, (heard, _)) = crossed_and_moved(on).await;
     assert!(

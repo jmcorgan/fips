@@ -78,6 +78,23 @@ fn set_spin(node: &mut Node, peer: &NodeAddr) {
     assert!(m.spin_bit.tx_bit(), "precondition: the spin bit is set");
 }
 
+/// Clear the pending mark [`dirty`] left on `peer`'s tree announce on
+/// `node`, keeping the stamp of the last one sent: a cutover sets the mark,
+/// which reads as a change only from a clear one.
+fn clear_pending(node: &mut Node, peer: &NodeAddr) {
+    let p = node
+        .get_peer_mut(peer)
+        .expect("precondition: the node holds the peer");
+    let sent = p
+        .last_tree_announce_sent_ms()
+        .expect("precondition: the peer was sent a tree announce");
+    p.record_tree_announce_sent(sent);
+    assert!(
+        !p.has_pending_tree_announce(),
+        "precondition: no tree announce is pending"
+    );
+}
+
 /// Count a failed frame on every path of `peer`'s link on `node` that
 /// counts one, beyond the one [`dirty`] counts on the active path.
 fn charge_every_path(node: &mut Node, peer: &NodeAddr) {
@@ -188,7 +205,8 @@ fn assert_pair_cells(
 }
 
 /// Node 0 starts a rekey of its link to node 1, node 1 answers it, and node
-/// 0 cuts over on its next tick. Read at node 0 across that tick.
+/// 0 cuts over on its next tick. Read at node 0 across that tick, which
+/// marks its tree announce and its filter to be sent to node 1 again.
 async fn an_initiators_cutover(on: bool) {
     let mut nodes = rekeying_pair(on).await;
     let b = *nodes[1].node.node_addr();
@@ -196,6 +214,7 @@ async fn an_initiators_cutover(on: bool) {
     rekey_to_pending(&mut nodes, 0, 1).await;
     dirty(&mut nodes[0].node, &b).await;
     set_spin(&mut nodes[0].node, &b);
+    clear_pending(&mut nodes[0].node, &b);
     let before = Seen::of(&nodes[0].node, &b, &[]).await;
     cutover(&mut nodes[0], &b).await;
     let after = Seen::of(&nodes[0].node, &b, &[]).await;
@@ -207,7 +226,11 @@ async fn an_initiators_cutover(on: bool) {
         &before,
         &after,
         &t,
-        &[(Row::RekeyMachine, Outcome::Changed)],
+        &[
+            (Row::RekeyMachine, Outcome::Changed),
+            (Row::Data(DataRow::TreePending), Outcome::Changed),
+            (Row::FilterSend, Outcome::Changed),
+        ],
     );
 }
 
@@ -227,9 +250,9 @@ async fn an_initiators_cutover_does_what_its_cells_say_with_multipath_on() {
 /// Node 0 rekeys its link to node 1 and cuts over; node 1, the responder,
 /// cuts over when node 0's first frame on the new session reaches it. Read
 /// at node 1 across the handling of that frame. The responder marks its
-/// filter to be sent again, since the msg1 it answered may have been a
-/// redial from a peer that dropped it, and its rekey machine files that
-/// msg1's ephemeral in its record as the pending ends.
+/// tree announce and its filter to be sent again, since the msg1 it answered
+/// may have been a redial from a peer that dropped it, and its rekey machine
+/// files that msg1's ephemeral in its record as the pending ends.
 ///
 /// The frame authenticates, which clears the failure count of the path it
 /// came on whatever the cutover does, so that row is held here path by
@@ -245,6 +268,7 @@ async fn a_responders_cutover(on: bool) {
     cutover(&mut nodes[0], &b).await;
     dirty(&mut nodes[1].node, &a).await;
     set_spin(&mut nodes[1].node, &a);
+    clear_pending(&mut nodes[1].node, &a);
     charge_every_path(&mut nodes[1].node, &a);
     let framed = nodes[1].node.get_peer(&a).and_then(|p| {
         let t = p.transport_id()?;
@@ -295,6 +319,7 @@ async fn a_responders_cutover(on: bool) {
         &[
             (Row::RekeyMachine, Outcome::Changed),
             (Row::SetupRecord, Outcome::Changed),
+            (Row::Data(DataRow::TreePending), Outcome::Changed),
             (Row::FilterSend, Outcome::Changed),
         ],
     );
@@ -389,6 +414,7 @@ async fn a_restart_at_a_rekey(on: bool) {
     reveal(&mut nodes, on).await;
     dirty(&mut nodes[0].node, &b).await;
     set_spin(&mut nodes[0].node, &b);
+    clear_pending(&mut nodes[0].node, &b);
     hold_announce(&mut nodes[0].node, &b);
     let npub = nodes[1].node.npub();
     let pinned = nodes[0].node.pin_path(&npub, "1", None).await;
@@ -432,6 +458,7 @@ async fn a_restart_at_a_rekey(on: bool) {
             (Row::RekeyMachine, Outcome::Changed),
             (Row::Pin, pin_outcome),
             (Row::PathMtu, Outcome::Changed),
+            (Row::Data(DataRow::TreePending), Outcome::Changed),
             (Row::FilterSend, Outcome::Changed),
             (Row::Tree, Outcome::Changed),
         ],

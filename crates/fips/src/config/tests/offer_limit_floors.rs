@@ -1,7 +1,7 @@
 //! Tests for the floors on `MAX_INCOMING_OFFERS` (at least 16) and
 //! `MAX_OFFERS_PER_SENDER` (at least 4), which
 //! `node.rendezvous.nostr.max_concurrent_incoming_offers` and
-//! `max_concurrent_offers_per_npub` hold (FRC-1601, Section 3.4). Below them
+//! `max_concurrent_offers_per_npub` hold (FRC-1601). Below them
 //! a node discards an offer unchecked while it handles fewer offers than the
 //! protocol allows. A node given less runs at the floor; a per-sender limit
 //! of 0 is raised too, not refused.

@@ -18,16 +18,16 @@ Unit tests of `crates/fips/src/nostr/machine/adverts/`.
     parsed (seen through a counting decode), a forged advert (its content
     changed after signing, or a signature by another key than its
     `pubkey`) is refused as `Forged` before it is decoded, the FRC-1601
-    C.2 advert and the nostr 0.44 fixture advert pass the signature check,
+    advert and the nostr 0.44 fixture advert pass the signature check,
     an event without our `protocol` tag or over the content bound is
     refused before its signature is checked, an advert for another app and
     an oversized one are refused (the latter before decoding), a future
     `created_at` is clamped, the newest event is chosen only among the
     author's, our own advert's long lists are cut and named, and the
-    validity horizon holds FRC-1601 Appendix C.3's rows. The endpoint rule
-    holds C.8's rows where the node follows them, and a second test holds
-    each C.8 row the node is stricter on, with C.8's verdict and the
-    node's; then the forms each tightening refuses, with the deployed forms
+    validity horizon holds the rows of FRC-1601's table. The endpoint
+    rule holds rows of addresses that pass and that do not, and a second test
+    holds the forms an earlier draft of FRC-1601 admitted, with that draft's
+    verdict and the node's; then the forms each tightening refuses, with the deployed forms
     beside them still accepted: an excluded address in IPv4-mapped form,
     and a zoned IPv6 address; IPv4-compatible and IPv4-translated
     addresses, and NAT64 addresses judged by the IPv4 address they carry;

@@ -1,6 +1,5 @@
 //! Which listener port numbers (PSMs) learned from a peer are used: those in
-//! the LE dynamic range, `0x0080` to `0x00FF`, and no others (FRC-1301
-//! Section 6.5.1).
+//! the LE dynamic range, `0x0080` to `0x00FF`, and no others (FRC-1301).
 //!
 //! The adverts here are handed to the scan loop decoded, so its own check is
 //! tested apart from the decoders', as it is for a radio that decodes adverts

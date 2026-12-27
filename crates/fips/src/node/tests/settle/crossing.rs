@@ -809,7 +809,7 @@ async fn a_second_msg1_more_than_1s_later_on_another_transport_leaves_a_working_
 /// After its second dial is answered, the dialer holds the responder on
 /// that dial's link: the link it dialed, `Outbound`, set up at the address
 /// it dialed, on the second transport where the dial took it; and the link
-/// it held the peer on before is gone (FRC-1201, Section 5.6).
+/// it held the peer on before is gone (FRC-1201).
 async fn own_dial_holds(on: bool, dialer_larger: bool, second: Second) {
     let mut late = second_msg1_late(on, dialer_larger, second).await;
     let (d, r) = (late.d, late.r);
@@ -2014,8 +2014,8 @@ async fn answered_from(nodes: &mut [TestNode], dialed: TransportAddr, answered: 
 
 /// A dial answered from another address than the one dialed: the dialer
 /// holds the dial's link, `Outbound` and set up at the address it dialed,
-/// which a redial needs (FRC-1201, Section 5.7, rule 4.1), and the peer at
-/// the msg2's pair, a path of the link's bundle (Section 5.6). The index
+/// which tells a msg1 on the link from a redial (FRC-1201), and the peer at
+/// the msg2's pair, a path of the link's bundle. The index
 /// names the link at both, and the pair of the link it left at neither.
 async fn adopted_address(on: bool) {
     let mut nodes = dialed_pair(on).await;
@@ -2081,7 +2081,7 @@ async fn a_moved_links_address_is_the_one_dialed_and_the_msg2s_pair_is_its_path_
 /// held link is then the first dial's, a link it dialed, so the second is
 /// this node's own dial to a peer it holds on a link it dialed, and its
 /// move ends the pin, as the peer's answer to it is the replacement or the
-/// rekey that ends one (FRC-1201, Section 5.6).
+/// rekey that ends one (FRC-1201).
 async fn second_ends_pin(on: bool) {
     use fips_core::proto::path::{Input, Pin};
 
@@ -2233,12 +2233,12 @@ async fn until_at(tn: &mut TestNode, done: impl Fn(&TestNode) -> bool) {
 /// flight when the larger node's msg1 arrives, so the smaller node installs
 /// the peer as responder and the larger as initiator. The smaller node's
 /// msg1 then reaches the larger node on its own connection, off the link
-/// the larger node holds, and is answered into a redial (FRC-1201 Section
-/// 5.7), while the smaller node moves onto its own dial at
+/// the larger node holds, and is answered into a redial (FRC-1201), while
+/// the smaller node moves onto its own dial at
 /// its msg2 by the tie-break. The smaller node's first frame on that
 /// session installs the candidate in place of the larger node's peering,
-/// so both ends end on the smaller node's dial (Section 5.6, "A msg1 that
-/// arrives after the peer is held", second paragraph). The link the smaller node moved off
+/// so both ends end on the smaller node's dial, as for any crossed dials.
+/// The link the smaller node moved off
 /// is retired by the close rule, closing its connection.
 async fn connect_window(on: bool) {
     let mut nodes = tcp_pair(on, false).await;

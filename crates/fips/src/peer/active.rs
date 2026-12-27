@@ -738,7 +738,7 @@ impl ActivePeer {
     /// the other started; the smaller node's outbound handshake wins, and it
     /// moves to that session when the peer's msg2 arrives. The node that
     /// keeps its outbound handshake takes the msg2's transport and source
-    /// address as the peer's (FRC-1201, Sections 5.3 and 5.6): the moved
+    /// address as the peer's (FRC-1201): the moved
     /// session's binding is recorded on `to`'s transport, and the peer is
     /// held at `to`, across transports if need be, as the original path of
     /// the renewed path machine. The link's rekey
@@ -756,8 +756,8 @@ impl ActivePeer {
     /// `dial` is the link of the dial whose session the peer moves onto, and
     /// `own` says the dial answered was this node's own or a later one
     /// rather than a crossing won on the tie-break. A move that rebuilt the
-    /// machine holds the peer on `dial`, the link it dialed (FRC-1201,
-    /// Section 5.6), and the caller tears down the link it left.
+    /// machine holds the peer on `dial`, the link it dialed
+    /// (FRC-1201), and the caller tears down the link it left.
     ///
     /// Returns the outputs that unbind, revoke and release what the closed
     /// machine held and bind (and offer) the new session, and the outputs of
@@ -1681,13 +1681,16 @@ impl ActivePeer {
         self.data.pending_tree_announce = false;
     }
 
-    /// Mark that a tree announce is pending (deferred by the rate limit or by
-    /// a failed link send).
+    /// Mark a tree announce to be sent to this peer on the next tick the rate
+    /// limit allows: one the rate limit held back, one whose send failed, or
+    /// one the receiver reports show lost or cannot confirm. A completed
+    /// rekey marks one too, in [`after_cutover`](Self::after_cutover).
     pub fn mark_tree_announce_pending(&mut self) {
         self.data.pending_tree_announce = true;
     }
 
-    /// Check if a deferred tree announce is waiting to be sent.
+    /// Check if a tree announce is waiting to be sent, for any of these
+    /// reasons.
     pub fn has_pending_tree_announce(&self) -> bool {
         self.data.pending_tree_announce
     }
@@ -2152,7 +2155,8 @@ impl ActivePeer {
     /// Reset what a cutover this node made as `role` resets beside the
     /// machine, by the transition table: the replay suppression and
     /// handshake line counts, the frames counted on the previous session,
-    /// and the link MMP counters. The node runs it for each cutover the link
+    /// and the link MMP counters. It also marks this node's tree announce to
+    /// be sent to the peer again. The node runs it for each cutover the link
     /// machine reports.
     pub(crate) fn after_cutover(&mut self, role: Role) {
         self.settle(&Transition::Cutover { role });

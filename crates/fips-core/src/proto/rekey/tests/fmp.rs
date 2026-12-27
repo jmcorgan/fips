@@ -329,7 +329,7 @@ fn every_ik_msg1_cell_takes_its_rows_action() {
     assert_eq!(b.digest(), before);
 
     // Eligible (link 40 s, session 40 s). The peering was never heard from,
-    // so a fresh msg1 off the link keeps rule 4.1 rather than a redial.
+    // so a fresh msg1 off the link is refused rather than taken as a redial.
     let off = fresh(&a.local, &b.local);
     let before = view(&b);
     assert_eq!(
@@ -466,7 +466,7 @@ fn larger_node_with_an_attempt_abandons_it_and_answers_a_fresh_eligible_msg1() {
     b.poll(T);
     let ma = last(&mut a.wire, MsgKind::Msg1);
     let mb = last(&mut b.wire, MsgKind::Msg1);
-    // The smaller node keeps its attempt and records the msg1 (rule 4.4).
+    // The smaller node keeps its attempt and records the msg1.
     let before = view(&a);
     assert_eq!(a.recv(T + 10, &mb), vec![Ev::Reject(Reason::DualInitWon)]);
     assert_eq!(view(&a), before, "only the record changed");
@@ -1540,7 +1540,7 @@ fn cross_connection_move_keeps_the_link_and_session_anchors() {
 }
 
 /// A msg1 refused while this node's own completed attempt is held is
-/// recorded (rule 4.2), so once that attempt has cut over a copy of it is
+/// recorded, so once that attempt has cut over a copy of it is
 /// refused as answered before and never arms a pending.
 #[test]
 fn refused_msg1_copy_never_arms_a_pending() {
@@ -1924,8 +1924,8 @@ fn a_rekey_or_replacement_beside_an_answered_redial_waits_from_its_own_first_ref
 
 #[test]
 fn a_rekey_beside_an_answered_redial_waits_while_this_nodes_own_rekey_is_in_flight() {
-    // Past the wait rule 4.4 decides: the larger node gives its own rekey up
-    // and answers, and the smaller keeps its own.
+    // Past the wait the node addresses decide: the larger node gives its own
+    // rekey up and answers, and the smaller keeps its own.
     for larger in [true, false] {
         let (mut a, mut b) = link();
         a.poll(T);

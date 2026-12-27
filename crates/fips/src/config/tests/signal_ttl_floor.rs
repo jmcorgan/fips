@@ -1,6 +1,6 @@
 //! Tests for the floor on `SIGNAL_TTL`, which
-//! `node.rendezvous.nostr.signal_ttl_secs` holds: at least 120 s (FRC-1601,
-//! Section 3.4). Below it a node judges an offer stale, and stops waiting for
+//! `node.rendezvous.nostr.signal_ttl_secs` holds: at least 120 s (FRC-1601).
+//! Below it a node judges an offer stale, and stops waiting for
 //! an answer, sooner than the floor allows. A node given less runs at 120 s,
 //! and the replay-window check sees the value the node runs with.
 

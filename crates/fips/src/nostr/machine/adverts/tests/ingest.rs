@@ -11,11 +11,11 @@ use super::*;
 
 const APP: &str = "fips-overlay-v1";
 
-/// Node A's secret key, FRC-1601 C.1.
+/// Node A's secret key, FRC-1601.
 const NODE_A_SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
-/// Node B's secret key, FRC-1601 C.1.
+/// Node B's secret key, FRC-1601.
 const NODE_B_SECRET: &str = "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
-/// The time of publication of FRC-1601 C.1, in seconds.
+/// The time of publication in FRC-1601's vectors, in seconds.
 const C1_SECS: u64 = 1_830_297_600;
 
 /// A signer for the secret key written as `hex`.
@@ -23,10 +23,10 @@ fn signer(hex: &str) -> NodeSigner {
     NodeSigner::new(SecretKey::from_hex(hex).expect("a secret key"))
 }
 
-/// FRC-1601 Section 4.2's advert content.
+/// FRC-1601's advert content.
 const SECTION_4_2: &str = r#"{"identifier":"fips-overlay-v1","version":1,"endpoints":[{"transport":"udp","addr":"nat"},{"transport":"tcp","addr":"fips.example.com:8443"}],"signalRelays":["wss://relay.damus.io","wss://nos.lol"],"stunServers":["stun:stun.l.google.com:19302"]}"#;
 
-/// The time FRC-1601 C.3 judges each row at, in ms.
+/// The time FRC-1601 judges each advert's freshness at, in ms.
 const C3_NOW_MS: u64 = 1_830_297_660_000;
 
 /// An advert event signed by the secret key written as `secret`, created at
@@ -55,7 +55,7 @@ fn advert_with(
         .expect("an advert")
 }
 
-/// Node A's advert created at C.1's time, expiring at `expiration`.
+/// Node A's advert created at the vectors' time, expiring at `expiration`.
 fn advert_a(expiration: u64) -> Event {
     advert_with(
         NODE_A_SECRET,
@@ -73,7 +73,7 @@ fn tampered(mut event: Event, content: &str) -> Event {
     event
 }
 
-/// Node B's advert carrying `content`, created at C.1's time, with the
+/// Node B's advert carrying `content`, created at the vectors' time, with the
 /// signature of node A's advert of the same content: its id is right for
 /// what it carries, and its signature is not B's over that id.
 fn signed_by_another_key(content: &str) -> Event {
@@ -90,7 +90,7 @@ fn signed_by_another_key(content: &str) -> Event {
     )
 }
 
-/// A body naming one TCP endpoint other than Section 4.2's.
+/// A body naming one TCP endpoint other than that advert's.
 const ELSEWHERE: &str = r#"{"identifier":"fips-overlay-v1","version":1,"endpoints":[{"transport":"tcp","addr":"8.8.8.8:443"}]}"#;
 
 #[test]
@@ -169,7 +169,7 @@ fn an_advert_signed_by_another_key_than_its_pubkey_is_forged() {
 
 #[test]
 fn a_genuine_advert_passes_the_signature_check() {
-    // FRC-1601 C.2's advert of Section 4.2, by node A.
+    // The advert of FRC-1601, by node A.
     let c2 = super::super::super::event::advert::advert_event(
         &signer(NODE_A_SECRET),
         SECTION_4_2.to_string(),
@@ -183,10 +183,11 @@ fn a_genuine_advert_passes_the_signature_check() {
     assert_eq!(
         c2.id.to_hex(),
         "8f7476a38d5f5ea8c139b8cef70a215f9733a5ee36dd2fab0f164e7123c9436e",
-        "C.2's id"
+        "the published id"
     );
     assert!(authentic(&c2));
-    let checked = check(&c2, APP, 7_200_000, C1_SECS * 1000).expect("C.2's advert is admitted");
+    let checked =
+        check(&c2, APP, 7_200_000, C1_SECS * 1000).expect("the published advert is admitted");
     assert_eq!(checked.advert.endpoints.len(), 2);
 
     // The advert a node running the nostr 0.44 code sent, captured then.
@@ -386,17 +387,14 @@ fn the_frc_c3_validity_horizon_holds() {
         assert_eq!(
             valid_until_ms(event, *max_age_ms, C3_NOW_MS),
             *horizon,
-            "C.3 row {}",
+            "row {}",
             i + 1
         );
         let checked = check(event, APP, *max_age_ms, C3_NOW_MS).expect("admitted");
-        assert_eq!(Some(checked.valid_until_ms), *horizon, "C.3 row {}", i + 1);
+        assert_eq!(Some(checked.valid_until_ms), *horizon, "row {}", i + 1);
     }
     let clamped = check(&rows[2].0, APP, 3_600_000, C3_NOW_MS).expect("admitted");
-    assert_eq!(
-        clamped.created_at, 1_830_297_720,
-        "C.3 row 3's clamped created"
-    );
+    assert_eq!(clamped.created_at, 1_830_297_720, "row 3's clamped created");
 }
 
 /// Whether the endpoint rule keeps `addr` over `transport`, read from JSON
@@ -437,11 +435,7 @@ fn the_frc_c8_endpoint_rule_holds_where_the_node_follows_it() {
         ("tor", " NaT ", false),
     ];
     for (transport, addr, passes) in rows {
-        assert_eq!(
-            usable(transport, addr),
-            *passes,
-            "C.8: {transport} {addr:?}"
-        );
+        assert_eq!(usable(transport, addr), *passes, "{transport} {addr:?}");
     }
     // A NAT endpoint with white space around it passes the rule, but is not
     // a NAT endpoint.
@@ -458,11 +452,10 @@ fn the_frc_c8_endpoint_rule_holds_where_the_node_follows_it() {
     assert!(!spaced.has_udp_nat_endpoint());
 }
 
-/// The rows of FRC-1601 Appendix C.8 whose verdict the node does not
-/// follow: each is a form Section 8.1 of that document lists as admitted by
-/// its endpoint rule though meant to be excluded. The node refuses them; the
-/// document's endpoint rule and C.8 are to be brought in line. Each row is
-/// its transport, its address, C.8's verdict and the node's.
+/// Forms an earlier draft of FRC-1601 admitted by its endpoint rule though
+/// they were meant to be excluded. The node refuses them, and so does the
+/// document now. Each row is its transport, its address, that draft's
+/// verdict and the node's.
 #[test]
 fn the_endpoint_rule_is_stricter_than_frc_c8_for_these_forms() {
     let rows: &[(&str, &str, bool, bool)] = &[
@@ -476,7 +469,7 @@ fn the_endpoint_rule_is_stricter_than_frc_c8_for_these_forms() {
         ("tor", "anything else", true, false),
     ];
     for (transport, addr, c8, node) in rows {
-        assert_ne!(c8, node, "{transport} {addr:?} differs from C.8");
+        assert_ne!(c8, node, "{transport} {addr:?} differs from the draft");
         assert_eq!(usable(transport, addr), *node, "{transport} {addr:?}");
     }
 }

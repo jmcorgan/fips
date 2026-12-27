@@ -1,6 +1,6 @@
 //! Tests that a punch attempt is not ended early by a receive error, such as
 //! an ICMP port-unreachable reported on the traversal socket. FRC-1601
-//! Section 6.2 forbids ending the attempt for want of an address to adopt
+//! forbids ending the attempt for want of an address to adopt
 //! sooner than 10 s after it starts, and the socket can still receive.
 //!
 //! Windows reports a port-unreachable as `WSAECONNRESET` on the socket's next

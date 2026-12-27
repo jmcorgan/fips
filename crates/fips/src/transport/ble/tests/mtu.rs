@@ -240,7 +240,7 @@ async fn opened(how: Opened, mtu: u16) -> Outcome {
 }
 
 /// A peer that takes fewer than 256 bytes at a time gets not even the key
-/// exchange (FRC-1301 Section 6.5.2), whichever side opened the channel.
+/// exchange (FRC-1301), whichever side opened the channel.
 #[tokio::test(start_paused = true)]
 async fn a_channel_whose_peer_takes_under_256_bytes_is_closed_with_nothing_sent() {
     let closed = Outcome {

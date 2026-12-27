@@ -34,6 +34,9 @@ pub struct BootstrapPeer {
     pub remote_addr: SocketAddr,
     /// Set once a link to this peer has been seen on any transport.
     linked: bool,
+    /// Monotonic ms ([`crate::time::mono_ms`]) when the transport was first
+    /// seen with nothing on it, `None` while something is.
+    unused_since: Option<u64>,
 }
 
 /// Whether an unknown-version datagram may set the protocol-mismatch
@@ -95,7 +98,7 @@ pub struct RendezvousDriver {
     /// Per-peer UDP transports adopted from NAT traversal handoff.
     bootstrap_transports: HashSet<TransportId>,
     /// The originating peer of each adopted bootstrap transport, captured
-    /// at `adopt_established_traversal` time. Populated alongside
+    /// when the node adopts its traversal. Populated alongside
     /// `bootstrap_transports`; cleared in
     /// `cleanup_bootstrap_transport_if_unused`. Used by the rx loop to
     /// route fatal-protocol-mismatch observations back to the
@@ -190,6 +193,7 @@ impl RendezvousDriver {
                 node_addr,
                 remote_addr,
                 linked: false,
+                unused_since: None,
             },
         );
     }
@@ -223,6 +227,30 @@ impl RendezvousDriver {
                 peer.linked = true;
             }
         }
+    }
+
+    /// The adopted bootstrap transports that nothing has been on for
+    /// `limit_ms` at `now_ms`, a reading of [`crate::time::mono_ms`].
+    /// `used` says whether something is on a transport now; one it says so of
+    /// starts its time over.
+    pub fn unused_bootstraps(
+        &mut self,
+        now_ms: u64,
+        limit_ms: u64,
+        used: impl Fn(TransportId) -> bool,
+    ) -> Vec<TransportId> {
+        let mut unused = Vec::new();
+        for (id, peer) in &mut self.bootstrap_peers {
+            if used(*id) {
+                peer.unused_since = None;
+                continue;
+            }
+            let since = *peer.unused_since.get_or_insert(now_ms);
+            if now_ms.saturating_sub(since) >= limit_ms {
+                unused.push(*id);
+            }
+        }
+        unused
     }
 
     /// Drop an adopted bootstrap transport from both bookkeeping maps.

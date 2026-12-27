@@ -597,7 +597,7 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
             DataRow::Mmp | DataRow::Spin if *built => DataCell::Reset,
             // The peer answered this node's dial, so the peering is one it
             // set up as initiator, heard once that handshake completed
-            // (FRC-1201, Section 5.5).
+            // (FRC-1201).
             DataRow::Heard if *built => DataCell::Set,
             DataRow::HsLines => DataCell::Roll,
             DataRow::ReplayBase => DataCell::Base,
@@ -618,9 +618,12 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
             DataRow::Mmp | DataRow::Spin | DataRow::PrevFrames => DataCell::Reset,
             DataRow::HsLines => DataCell::Roll,
             DataRow::ReplayBase => DataCell::Base,
+            // The peer may have dropped the link and forgotten this node's
+            // announce with it: its new dial, or its taking this node's rekey
+            // as a new peer's, looks like any other rekey here.
+            DataRow::TreePending => DataCell::Set,
             DataRow::PeerFilter
             | DataRow::TreePosition
-            | DataRow::TreePending
             | DataRow::TreeStamp
             | DataRow::TreeInterval
             | DataRow::Heard
@@ -658,7 +661,7 @@ pub(crate) fn cell(row: Row, t: &Transition) -> Cell {
         Row::Link => match t {
             T::Promote { .. } => Cell::HandshakeLink,
             T::Replace { .. } => Cell::OldClosedNewAdopted,
-            // The peer holds the link it dialed (FRC-1201, Section 5.6).
+            // The peer holds the link it dialed (FRC-1201).
             T::Move { built: true, .. } => Cell::DialHeldLeftClosed,
             T::Move { built: false, .. } | T::Keep { .. } => Cell::DialClosed,
             T::Cutover { .. }
@@ -929,10 +932,10 @@ pub(crate) fn cell(row: Row, t: &Transition) -> Cell {
                 why: Why::Redial, ..
             } => Cell::Marked,
             T::Replace { .. } => Cell::RemovedOthersMarkedThenMarked,
-            T::Cutover { role } => match role {
-                Role::Responder => Cell::Marked,
-                Role::Initiator => Cell::Keep,
-            },
+            // Whichever end began the rekey, the peer may have dropped the
+            // link and forgotten this node's filter without this node
+            // noticing.
+            T::Cutover { .. } => Cell::Marked,
             T::Restarted => Cell::ForgottenAllMarked,
             T::Roam | T::Follow | T::Switch | T::Release { .. } => Cell::Keep,
             T::Remove { .. } => Cell::RemovedOthersMarked,

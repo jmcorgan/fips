@@ -442,7 +442,7 @@ impl Node {
 
     /// Count a transit routing signal this node could not forward, and send
     /// nothing about it: a node never sends a routing signal about a routing
-    /// signal (FRC-1501 Section 4.6.1). Answering one would send a signal
+    /// signal (FRC-1501). Answering one would send a signal
     /// naming the original source to the node that emitted the first one,
     /// which almost never holds a session with that source and drops it.
     fn drop_undeliverable_signal(&mut self) {

@@ -58,7 +58,7 @@
 //!
 //! An LE listener's PSM lies in the dynamic range, [`LEARNED_PSMS`]. A reader
 //! ignores any other number a peer gives, in the advertisement or over GATT,
-//! as if the peer had given none (FRC-1301 Section 6.5.1). The configured PSM
+//! as if the peer had given none (FRC-1301). The configured PSM
 //! is not checked: it is the operator's word, not a peer's.
 //!
 //! ## Compatibility

@@ -128,7 +128,7 @@ impl Node {
         // Send
         if let Err(e) = self.send_encrypted_link_message(peer_addr, &encoded).await {
             self.metrics().bloom.send_failed.inc();
-            // The send is retried every tick (FRC-1402 Section 4.5.4), and on
+            // The send is retried every tick (FRC-1402), and on
             // this link every retry is refused too, so say so once.
             if let NodeError::MtuExceeded {
                 packet_size, mtu, ..

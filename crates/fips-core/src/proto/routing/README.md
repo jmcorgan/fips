@@ -22,7 +22,7 @@ the outcome.
 - `wire.rs`: the error signals (`CoordsRequired`, `PathBroken`,
   `MtuExceeded`) and their message type registry. Only a session endpoint
   decodes a signal, so the decoders refuse one with a reserved flag bit
-  set or with bytes after its body, as FRC-1501 Section 5.1 requires.
+  set or with bytes after its body, as FRC-1501 requires.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants
