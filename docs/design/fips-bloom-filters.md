@@ -210,11 +210,17 @@ New filter content is sent only on these events, never periodically:
 - The tree changes around this node: it switches parent or becomes
   root, or a peer starts or stops naming it as parent, which changes
   the set of tree peers whose filters are merged
-- This node answers a peer's link rekey and moves to its new session.
-  The rekey may be the peer dialling again after it dropped the old
-  peering, and this node's filter with it, so the filter is sent again
-  even when it has not changed. A rekey this node starts sends nothing
-  extra
+- A link rekey completes, whichever end began it. The peer may have
+  dropped the old peering, and this node's filter with it, without this
+  node noticing: a rekey this node answers may be the peer dialling again,
+  and a peer that dropped this node takes a rekey this node starts as a
+  new peer's. So the filter is sent again even when it has not changed, to
+  that peer only. The peer is sent this node's TreeAnnounce again for the
+  same reason. Each is sent once per rekey, and may be resent once more:
+  an end that announces before it has a receiver report of the new session,
+  as the end that moves to it first usually does, cannot have the announce
+  checked by the first report, which draws the unchecked resend below about
+  a second later
 
 An announce to a newly promoted peer waits until that peer's first
 authenticated frame arrives. A peer that completes a handshake and then

@@ -59,8 +59,16 @@ files run off, which is what they test.
   genuine msg2 still completes the dial. How many forged msg2s are read is
   not asserted.
 - `carry.rs`: per-peer state across a change of the peer's link or
-  session: a new or restart-replaced peer is sent a TreeAnnounce at once, a
-  redial answered as a rekey resends the filter (both orders), a restart,
+  session: a new or restart-replaced peer is sent a TreeAnnounce at once; a
+  redial answered as a rekey, and this node's own rekey at a peer that had
+  dropped it, resend the tree announce and the filter (both orders), after
+  which the node is again in the filter its peer sends on; an ordinary rekey
+  sends each of the two once, to that peer only, within the send limits and
+  with no change to what any node holds, and once more at most when the two
+  nodes' timers run apart and the first receiver report cannot confirm it.
+  All these run with multipath off and on, but for the send limits, which
+  run with it off. A rekey that reveals a restart sends no second pair; a
+  restart,
   at the first frame of the leg its msg1 is held in, releases the clamp
   entry of the session it clears, and, over the BLE
   mock, the initiator's link is verified when it promotes on its msg2.

@@ -1681,13 +1681,16 @@ impl ActivePeer {
         self.data.pending_tree_announce = false;
     }
 
-    /// Mark that a tree announce is pending (deferred by the rate limit or by
-    /// a failed link send).
+    /// Mark a tree announce to be sent to this peer on the next tick the rate
+    /// limit allows: one the rate limit held back, one whose send failed, or
+    /// one the receiver reports show lost or cannot confirm. A completed
+    /// rekey marks one too, in [`after_cutover`](Self::after_cutover).
     pub fn mark_tree_announce_pending(&mut self) {
         self.data.pending_tree_announce = true;
     }
 
-    /// Check if a deferred tree announce is waiting to be sent.
+    /// Check if a tree announce is waiting to be sent, for any of these
+    /// reasons.
     pub fn has_pending_tree_announce(&self) -> bool {
         self.data.pending_tree_announce
     }
@@ -2152,7 +2155,8 @@ impl ActivePeer {
     /// Reset what a cutover this node made as `role` resets beside the
     /// machine, by the transition table: the replay suppression and
     /// handshake line counts, the frames counted on the previous session,
-    /// and the link MMP counters. The node runs it for each cutover the link
+    /// and the link MMP counters. It also marks this node's tree announce to
+    /// be sent to the peer again. The node runs it for each cutover the link
     /// machine reports.
     pub(crate) fn after_cutover(&mut self, role: Role) {
         self.settle(&Transition::Cutover { role });

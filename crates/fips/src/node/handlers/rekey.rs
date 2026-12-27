@@ -449,14 +449,17 @@ impl Node {
                 }
                 LinkOutput::Reject(reason) => report.rejects.push(reason),
                 LinkOutput::Abandoned(cause) => self.log_link_abandon(node_addr, cause),
-                // A msg1 this node answered may be the peer's redial after it
-                // dropped the old peering and this node's filter with it,
-                // which the record of the filter last sent cannot show, so
-                // the filter goes again on the session the peer now holds.
-                // The table marks it at a cutover this node answered.
+                // The peer may have dropped the old peering, and what this
+                // node announced with it, without this node noticing: a msg1
+                // this node answered may be its redial, and a peer that no
+                // longer held this node takes this node's own msg1 as a new
+                // peer's. No record held here can show it, so the filter
+                // goes again on the session the peer now holds, whichever
+                // end began the rekey. The tree announce does too: settling
+                // the record at the cutover marked it pending.
                 LinkOutput::Rekeyed { role } => {
                     if cell(Row::FilterSend, &Transition::Cutover { role }) == Cell::Marked
-                        && !node_fault!(ResponderCutoverSkipsFilterMark)
+                        && !node_fault!(CutoverSkipsFilterMark)
                     {
                         self.bloom_state.mark_update_needed(*node_addr);
                     }

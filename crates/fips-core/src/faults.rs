@@ -183,9 +183,12 @@ faults! {
     /// A peer replaced by a restart keeps the old peer's record of when it
     /// was last sent a tree announce.
     TreeCarryAcrossRestart,
-    /// A rekey this node answered as responder does not mark its filter to
-    /// be sent again.
-    ResponderCutoverSkipsFilterMark,
+    /// A completed rekey does not mark this node's filter to be sent to the
+    /// peer again.
+    CutoverSkipsFilterMark,
+    /// A completed rekey does not mark this node's tree announce to be sent
+    /// to the peer again.
+    CutoverSkipsTreeMark,
     /// A peer restart found at a rekey leaves the peer in the spanning
     /// tree's state, so the declaration its previous run sent stays held.
     RestartSkipsTreeReset,

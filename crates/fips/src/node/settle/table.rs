@@ -618,9 +618,12 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
             DataRow::Mmp | DataRow::Spin | DataRow::PrevFrames => DataCell::Reset,
             DataRow::HsLines => DataCell::Roll,
             DataRow::ReplayBase => DataCell::Base,
+            // The peer may have dropped the link and forgotten this node's
+            // announce with it: its new dial, or its taking this node's rekey
+            // as a new peer's, looks like any other rekey here.
+            DataRow::TreePending => DataCell::Set,
             DataRow::PeerFilter
             | DataRow::TreePosition
-            | DataRow::TreePending
             | DataRow::TreeStamp
             | DataRow::TreeInterval
             | DataRow::Heard
@@ -929,10 +932,10 @@ pub(crate) fn cell(row: Row, t: &Transition) -> Cell {
                 why: Why::Redial, ..
             } => Cell::Marked,
             T::Replace { .. } => Cell::RemovedOthersMarkedThenMarked,
-            T::Cutover { role } => match role {
-                Role::Responder => Cell::Marked,
-                Role::Initiator => Cell::Keep,
-            },
+            // Whichever end began the rekey, the peer may have dropped the
+            // link and forgotten this node's filter without this node
+            // noticing.
+            T::Cutover { .. } => Cell::Marked,
             T::Restarted => Cell::ForgottenAllMarked,
             T::Roam | T::Follow | T::Switch | T::Release { .. } => Cell::Keep,
             T::Remove { .. } => Cell::RemovedOthersMarked,
