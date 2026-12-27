@@ -195,6 +195,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each logs one `accept failed` warning a second and accepts again once a
   descriptor is free, as the control and native API sockets already did.
 
+- The TCP transport no longer loses an inbound slot when a peer's new
+  connection takes the place of its last one. Before, a node could run out
+  of its `max_inbound_connections` slots (256 by default) with few
+  connections open, and then refused every new inbound TCP connection until
+  it was restarted.
+
 - The Bluetooth transport no longer stops accepting inbound links after one
   failed accept, which lasted until the next restart. It logs the failure
   and accepts again.
