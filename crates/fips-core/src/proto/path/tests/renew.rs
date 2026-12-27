@@ -67,8 +67,8 @@ fn a_renewed_link_keeps_its_active_paths_pair_slot_and_failure_count() {
 }
 
 /// A link renewed at the pair of a standby path it holds, as when a peer
-/// capable of multipath answers a redial from that path's pair (FRC-1201,
-/// Section 5.6; multipath v1 draft, Section 5.4), keeps that path as the
+/// capable of multipath answers a redial from that path's pair (FRC-1201;
+/// multipath v1 draft, Section 5.4), keeps that path as the
 /// new link's original path, under a new `path_id`, Live, acked and
 /// active, with its slot and its count of failed frames, and does not
 /// release it: a release would close the connection the link now sends

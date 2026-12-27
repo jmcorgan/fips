@@ -30,7 +30,7 @@
 #
 # Also a comment only: testing/chaos/scenarios/tcp-mesh.yaml and churn-mixed.yaml are master's
 # text byte for byte, kept so that later merges take master's edits to them. Their comments
-# state master's facts: tcp-mesh cites FRC-1201 Section 5.6 where next follows FRC-2201
+# state master's facts: tcp-mesh cites FRC-1201 where next follows FRC-2201
 # Section 5.7, names the adoption of a rekey answer on the msg1's connection, which next does
 # not have, and both quote master's 20-run crossing measurements. On next one run per setting
 # was made on 2026-11-22: tcp-mesh recorded 4 crossed edges at both settings, and
@@ -290,8 +290,6 @@ test          next-rule  a_rekey_msg2_answers_on_the_peers_established_link_when
 test          next-rule  a_resent_rekey_msg1_draws_the_held_msg2_and_the_rekey_completes  crates/fips/src/node/tests/session.rs
 test          next-rule  a_responder_retires_an_unadopted_rekey_and_the_next_rekey_completes  crates/fips/src/node/tests/session.rs
 test          next-rule  record_survives_re_peering_in_the_same_peer_epoch  crates/fips/src/node/tests/session.rs
-test          next-rule  redial_from_the_larger_node_answered_as_a_rekey_resends_the_filter  crates/fips/src/node/tests/settle/carry.rs
-test          next-rule  redial_from_the_smaller_node_answered_as_a_rekey_resends_the_filter  crates/fips/src/node/tests/settle/carry.rs
 test          next-rule  a_forward_wall_clock_step_does_not_let_a_msg1_replace_a_loopback_peering_heard_just_now  crates/fips/src/node/tests/settle/clock.rs
 test          next-rule  a_forward_wall_clock_step_does_not_let_a_msg1_replace_an_unheard_peering_promoted_just_now  crates/fips/src/node/tests/settle/clock.rs
 test          next-rule  a_forward_wall_step_does_not_empty_the_replay_memory  crates/fips/src/node/tests/settle/clock.rs
@@ -907,10 +905,24 @@ test          replaced   every_msg1_dropped_by_winning_a_dual_rekey_initiation_i
 # Switches of master's msg1 handling: the restart gates a link machine asks for. Its site is
 # not on next.
 switch        no-site    ReplaceNotRouted  crates/fips-core/src/faults.rs
-# The filter mark at a rekey cutover. The guarded mark is on next (crates/fips/src/node/handlers/rekey.rs),
-# but next's table keeps the filter's send state at a cutover of either role, since a redial is
-# never answered as a rekey there, so there is no responder-only mark to skip.
-switch        next-rule  ResponderCutoverSkipsFilterMark  crates/fips-core/src/faults.rs
+# What a node announces again after a rekey or a redial. On next a redial is not answered as a
+# rekey: a node that still holds the peer moves onto it as a crossing at its msg3, and announces
+# there. A rekey's msg3 names the session the two hold, so a peer that began one has dropped
+# nothing and only the end that began it announces. next's tests hold the same behavior in that form.
+test          replaced   redial_from_the_larger_node_answered_as_a_rekey_resends_the_filter  crates/fips/src/node/tests/settle/carry.rs  redial_from_the_larger_node_resends_the_tree_announce_and_the_filter
+test          replaced   redial_from_the_larger_node_answered_as_a_rekey_resends_the_tree_announce  crates/fips/src/node/tests/settle/carry.rs  redial_from_the_larger_node_resends_the_tree_announce_and_the_filter
+test          replaced   redial_from_the_larger_node_answered_as_a_rekey_resends_both_with_multipath_on  crates/fips/src/node/tests/settle/carry.rs  redial_from_the_larger_node_resends_both_with_multipath_on
+test          replaced   redial_from_the_smaller_node_answered_as_a_rekey_resends_the_filter  crates/fips/src/node/tests/settle/carry.rs  redial_from_the_smaller_node_resends_the_tree_announce_and_the_filter
+test          replaced   redial_from_the_smaller_node_answered_as_a_rekey_resends_the_tree_announce  crates/fips/src/node/tests/settle/carry.rs  redial_from_the_smaller_node_resends_the_tree_announce_and_the_filter
+test          replaced   redial_from_the_smaller_node_answered_as_a_rekey_resends_both_with_multipath_on  crates/fips/src/node/tests/settle/carry.rs  redial_from_the_smaller_node_resends_both_with_multipath_on
+test          replaced   a_rekey_by_the_larger_node_sends_each_end_one_announce_and_one_filter  crates/fips/src/node/tests/settle/carry.rs  a_rekey_by_the_larger_node_sends_one_announce_and_one_filter
+test          replaced   a_rekey_by_the_larger_node_sends_each_end_one_announce_and_one_filter_with_multipath_on  crates/fips/src/node/tests/settle/carry.rs  a_rekey_by_the_larger_node_sends_one_announce_and_one_filter_with_multipath_on
+test          replaced   a_rekey_by_the_smaller_node_sends_each_end_one_announce_and_one_filter  crates/fips/src/node/tests/settle/carry.rs  a_rekey_by_the_smaller_node_sends_one_announce_and_one_filter
+test          replaced   a_rekey_by_the_smaller_node_sends_each_end_one_announce_and_one_filter_with_multipath_on  crates/fips/src/node/tests/settle/carry.rs  a_rekey_by_the_smaller_node_sends_one_announce_and_one_filter_with_multipath_on
+test          replaced   timed_rekeys_send_one_announce_and_one_filter_each  crates/fips/src/node/tests/settle/carry.rs  timed_rekeys_send_one_announce_and_one_filter
+test          replaced   timed_rekeys_with_timers_apart_send_each_message_at_most_twice  crates/fips/src/node/tests/settle/carry.rs  timed_rekeys_with_timers_apart_send_one_announce_and_one_filter
+test          replaced   timed_rekeys_send_one_announce_and_one_filter_each_with_multipath_on  crates/fips/src/node/tests/settle/carry.rs  timed_rekeys_send_one_announce_and_one_filter_with_multipath_on
+test          replaced   timed_rekeys_with_timers_apart_send_each_message_at_most_twice_with_multipath_on  crates/fips/src/node/tests/settle/carry.rs  timed_rekeys_with_timers_apart_send_one_announce_and_one_filter_with_multipath_on
 
 # Setting an ended session aside. next sets no session aside.
 switch        no-site    KeptSessionNotSetAside  crates/fips-core/src/faults.rs

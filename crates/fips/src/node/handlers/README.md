@@ -138,7 +138,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   carries its own deadline, so it cleans itself up when the client goes.
 - `timeout.rs`: the stale handshake sweep (`check_timeouts`,
   `cleanup_stale_connection`), the handshake legs' deadlines and msg1
-  resends (`drive_peer_timers`), the release of TUN packets nothing is
+  resends (`drive_peer_timers`), the drop of adopted NAT traversal
+  transports nothing is on, the release of TUN packets nothing is
   still working to deliver, the idle session purge, and the expiry of
   path MTU entries nothing else releases. Its `stranded_tests` module is
   inline.

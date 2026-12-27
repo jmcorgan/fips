@@ -11,7 +11,7 @@
 //! - [`Oracle::RightLink`]: the peer's link record is the link its
 //!   session's handshake was set up on, and the smaller node of a pair
 //!   whose own dial of the peer was answered is not left on an inbound
-//!   link (FRC-1201 Section 5.6's tie-break).
+//!   link (FRC-1201's tie-break).
 //! - [`Oracle::MapsAgree`]: the party's own maps agree with each other.
 //! - [`Oracle::ConnectionsInUse`]: once healed, every open connection is
 //!   one a live link of its node uses, and every connection a live link

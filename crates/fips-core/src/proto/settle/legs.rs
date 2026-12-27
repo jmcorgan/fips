@@ -2,7 +2,7 @@
 //! its resend schedule and the session index it holds.
 //!
 //! A dial leg is this node's own initial handshake: it holds the msg1 it
-//! sent, resends it byte for byte (FRC-1201 Section 5.8) a second after
+//! sent, resends it byte for byte (FRC-1201) a second after
 //! the dial, as the node does whatever its configured interval, and then at
 //! waits of the configured interval growing by the configured multiplier, up to the configured count or the dial's own lower cap, and
 //! is reaped at its handshake deadline. A responder

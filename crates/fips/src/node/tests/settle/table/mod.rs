@@ -135,6 +135,8 @@ pub(super) fn expect(cell: Cell) -> Expect {
         | Cell::NotRun
         | Cell::NotReseeded
         | Cell::NotStamped => Expect::Kept,
+        // A flag: changed where it was clear, kept where it was set already.
+        Cell::Data(DataCell::Set) => Expect::Stated,
         Cell::Data(
             DataCell::Reset
             | DataCell::Roll

@@ -206,6 +206,14 @@ const MOVE_LEG: &[(Effect, &str)] = &[
     ),
     (Effect::LoserClose, "self.close_unused(left).await"),
     (Effect::LoserRemoved, "self.remove_link(&left)"),
+    (
+        Effect::TreeAnnounce,
+        "self.send_tree_announce_to_peer(&peer).await",
+    ),
+    (
+        Effect::BloomMark,
+        "self.bloom_state.mark_update_needed(peer)",
+    ),
 ];
 
 /// The tail of `handle_msg2`'s crossing arm when the peer keeps its inbound
@@ -430,14 +438,16 @@ fn each_announcing_transition_logs_its_own_failure_line() {
                 | Case::PromoteResponder
                 | Case::ReplaceRestart
                 | Case::ReplaceOwnRestart => Some("Failed to send initial TreeAnnounce"),
-                Case::MoveCrossing | Case::MoveCrossingRefused | Case::Keep => {
+                Case::MoveCrossing
+                | Case::MoveCrossingRefused
+                | Case::MoveInbound
+                | Case::MoveInboundRefused
+                | Case::Keep => {
                     Some("Failed to send TreeAnnounce after cross-connection resolution")
                 }
                 Case::Restarted => Some("Failed to send TreeAnnounce"),
-                // A crossing settled at the peer's msg3 sends no announce.
-                Case::MoveInbound
-                | Case::MoveInboundRefused
-                | Case::KeepInbound
+                // A crossing kept at the peer's msg3 sends no announce.
+                Case::KeepInbound
                 | Case::CutoverInitiator
                 | Case::CutoverResponder
                 | Case::Roam

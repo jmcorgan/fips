@@ -531,7 +531,7 @@ fn test_all_message_types_through_prefix() {
     assert_eq!(prefix.phase, 3);
 }
 
-// ===== What a transit reads (FRC-1501 Section 4.7) =====
+// ===== What a transit reads (FRC-1501) =====
 //
 // A transit reads the coordinates of every SessionSetup and SessionAck, and
 // those of an established message whose header shows version 0, phase 0 and
@@ -580,7 +580,7 @@ fn the_encrypted_header_parser_still_reads_a_header_with_reserved_prefix_bits_se
     assert_eq!(header.counter, 7);
 }
 
-// ===== Endpoint checks (FRC-1501 Section 5.1) =====
+// ===== Endpoint checks (FRC-1501) =====
 
 /// Whether a handshake phase's strict decoder accepts a body.
 type Strict = fn(&[u8]) -> bool;

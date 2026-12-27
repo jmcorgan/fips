@@ -1,5 +1,5 @@
 //! The punch attempt on a test instant of whole milliseconds, with Unix time
-//! at C.1's time of publication.
+//! at the time of publication of FRC-1601's vectors.
 
 use super::super::super::tests::TestInstant;
 use super::*;

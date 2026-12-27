@@ -46,7 +46,10 @@ pub(super) struct PeerData {
     /// When we last sent a TreeAnnounce to this peer, in milliseconds of the
     /// monotonic clock (`crate::time::mono_ms`); `None` if we never have.
     pub(super) last_tree_announce_sent_ms: Option<u64>,
-    /// Whether a tree announce is pending (deferred due to rate limit).
+    /// Whether a tree announce is to be sent to this peer on the next tick
+    /// the rate limit allows: one the rate limit held back, one whose send
+    /// failed, one the receiver reports show lost or cannot confirm, or the
+    /// one a completed rekey this node began owes.
     pub(super) pending_tree_announce: bool,
 
     // === Bloom Filter ===
@@ -171,7 +174,7 @@ impl PeerData {
             ancestry,
             tree_announce_min_interval_ms: _,
             last_tree_announce_sent_ms: _,
-            pending_tree_announce: _,
+            pending_tree_announce,
             inbound_filter,
             filter_sequence,
             filter_received_at,
@@ -209,7 +212,8 @@ impl PeerData {
                             mmp.reset_for_rekey(now_ms);
                         }
                     }
-                    DataCell::Roll
+                    DataCell::Set
+                    | DataCell::Roll
                     | DataCell::Base
                     | DataCell::Clear
                     | DataCell::New
@@ -223,6 +227,7 @@ impl PeerData {
                         *filter_received_at = 0;
                     }
                     DataCell::Reset
+                    | DataCell::Set
                     | DataCell::Roll
                     | DataCell::Base
                     | DataCell::New
@@ -235,6 +240,7 @@ impl PeerData {
                         *ancestry = None;
                     }
                     DataCell::Reset
+                    | DataCell::Set
                     | DataCell::Roll
                     | DataCell::Base
                     | DataCell::New
@@ -243,7 +249,8 @@ impl PeerData {
                 DataRow::PrevFrames => match cell {
                     DataCell::Keep => {}
                     DataCell::Reset => *prev_frames = 0,
-                    DataCell::Roll
+                    DataCell::Set
+                    | DataCell::Roll
                     | DataCell::Base
                     | DataCell::Clear
                     | DataCell::New
@@ -253,6 +260,7 @@ impl PeerData {
                     DataCell::Keep => {}
                     DataCell::Roll => hs_lines.roll(),
                     DataCell::Reset
+                    | DataCell::Set
                     | DataCell::Base
                     | DataCell::Clear
                     | DataCell::New
@@ -264,14 +272,29 @@ impl PeerData {
                     // worker holds: only the base moves.
                     DataCell::Base => *replay_base = replay_total.load(Ordering::Relaxed),
                     DataCell::Reset
+                    | DataCell::Set
                     | DataCell::Roll
                     | DataCell::Clear
                     | DataCell::New
                     | DataCell::Drop => unsettled(row, t),
                 },
+                DataRow::TreePending => match cell {
+                    DataCell::Keep => {}
+                    // The next tick the rate limit allows sends it.
+                    DataCell::Set => {
+                        if !node_fault!(CutoverSkipsTreeMark) {
+                            *pending_tree_announce = true;
+                        }
+                    }
+                    DataCell::Reset
+                    | DataCell::Roll
+                    | DataCell::Base
+                    | DataCell::Clear
+                    | DataCell::New
+                    | DataCell::Drop => unsettled(row, t),
+                },
                 // Rows only a new record or the record's end changes.
-                DataRow::TreePending
-                | DataRow::TreeStamp
+                DataRow::TreeStamp
                 | DataRow::TreeInterval
                 | DataRow::Heard
                 | DataRow::StoredSetup
@@ -280,6 +303,7 @@ impl PeerData {
                 | DataRow::ReplayTotal => match cell {
                     DataCell::Keep => {}
                     DataCell::Reset
+                    | DataCell::Set
                     | DataCell::Roll
                     | DataCell::Base
                     | DataCell::Clear

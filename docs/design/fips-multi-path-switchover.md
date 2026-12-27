@@ -27,8 +27,8 @@
 > datagrams still arrive on its path conforms as written, since the draft
 > leaves the probe timeout to the node. Taking a path's MTU from a smaller
 > size the path has proven it carries (Proving a path, below) is not yet
-> described in the draft's Section 5.11, and whether FRC-1201's path-MTU
-> rules (Section 3.6) admit it is still open.
+> described in the draft's Section 5.11, but FRC-1201's path-MTU rules
+> allow it.
 >
 > The draft is the reference for what a peer can observe. This document
 > explains why the design is what it is and records the choices the draft

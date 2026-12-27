@@ -467,6 +467,7 @@ fn expected(mut data: PeerData, t: &Transition) -> PeerData {
                 }
             }
             (DataRow::PrevFrames, DataCell::Reset) => data.prev_frames = 0,
+            (DataRow::TreePending, DataCell::Set) => data.pending_tree_announce = true,
             (DataRow::HsLines, DataCell::Roll) => data.hs_lines.roll(),
             (DataRow::ReplayBase, DataCell::Base) => {
                 data.replay_base = data.replay_total.load(Ordering::Relaxed);
@@ -581,6 +582,22 @@ fn a_cutover_resets_what_its_cells_say_and_carries_the_rest() {
             "defect: {t:?} kept the link's MMP counters"
         );
         assert!(after.inbound_filter.is_some() && after.declaration.is_some());
+
+        let mut new = PeerData::new(AUTHENTICATED_AT, peer_now());
+        assert!(
+            !new.pending_tree_announce,
+            "precondition: a new record owes no tree announce"
+        );
+        new.settle(&t, NOW_MS);
+        assert_eq!(
+            new.pending_tree_announce,
+            role == Role::Initiator,
+            "defect: {t:?} does not leave a tree announce to send exactly when this node began the rekey"
+        );
+        assert_eq!(
+            after.last_tree_announce_sent_ms, before.last_tree_announce_sent_ms,
+            "defect: {t:?} changed when a tree announce last went, which the rate limit reads"
+        );
     }
 
     // Through the peer, as a site will call it: the counts a cutover resets,

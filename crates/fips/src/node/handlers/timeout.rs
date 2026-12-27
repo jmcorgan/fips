@@ -12,6 +12,7 @@ use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Input, Source};
 use fips_core::time::Instant;
 use fips_core::transport::{LinkId, TransportAddr, TransportId};
+use std::collections::HashSet;
 use std::time::Duration;
 use tracing::{debug, info};
 
@@ -46,6 +47,9 @@ impl Node {
         // First, and not behind the connection check below: a node with no
         // handshake in progress still holds TUN packets.
         self.release_stranded_tun_packets(crate::time::mono_now());
+        // Not behind it either: a transport nothing is on has no handshake
+        // to count.
+        self.drop_unused_bootstraps().await;
         self.check_timeouts_at(Self::interval_ms()).await;
     }
 
@@ -131,6 +135,41 @@ impl Node {
                 }
             }
             self.cleanup_stale_connection(link, now_ms).await;
+        }
+    }
+
+    /// Drop each adopted NAT traversal transport that nothing has been on for
+    /// the link-dead timeout.
+    ///
+    /// A dial or a link that ends drops its transport itself, unless
+    /// something else is on it. A crossing that moves a peer's link to
+    /// another handshake leaves the traversed transport with nothing on it
+    /// and nothing that will end. It is not dropped there: the peer's own
+    /// dial on that path may still be in flight, and its messages are then
+    /// what brings both ends onto one session. By default a dial ends after
+    /// 30 s, which is the least that timeout can be.
+    async fn drop_unused_bootstraps(&mut self) {
+        let limit_ms = self
+            .config()
+            .node
+            .link_dead_timeout_secs
+            .saturating_mul(1000);
+        let used: HashSet<TransportId> = self
+            .transports
+            .keys()
+            .filter(|id| self.transport_in_use(**id))
+            .copied()
+            .collect();
+        let unused = self.supervisor.nostr_rendezvous.unused_bootstraps(
+            Self::interval_ms(),
+            limit_ms,
+            |id| used.contains(&id),
+        );
+        for id in unused {
+            // A peer may still hold an address on the transport as a path
+            // candidate, which could not be reached again.
+            self.path_removed(id).await;
+            self.cleanup_bootstrap_transport_if_unused(id);
         }
     }
 
@@ -411,6 +450,11 @@ impl Node {
     /// address goes with the dial and nothing tries it again until whatever
     /// supplied it supplies it anew, which a discovery feed reporting only
     /// changes never does.
+    ///
+    /// A dial over an adopted NAT traversal socket was the socket's only use,
+    /// so the transport went with it, and an address on it is not held:
+    /// nothing could reach it again, and it would keep its place in the
+    /// peer's candidate table.
     async fn hold_lost_dial(
         &mut self,
         peer: NodeAddr,
@@ -420,6 +464,7 @@ impl Node {
     ) {
         // `active_peer_link_is_live` answers true for a peer not held.
         if !self.config().node.path.enabled
+            || !self.transports.contains_key(&transport)
             || !self.peers.contains_key(&peer)
             || !self.active_peer_link_is_live(&peer)
         {

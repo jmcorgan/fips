@@ -37,8 +37,8 @@ publish.
     only at an address `is_unroutable_direct_advert_ip` does not refuse
     (`crates/fips/src/node/peering/vet.rs`). The same
     rule trims our own advert before it is published (`publisher.rs`).
-    Where it is stricter than FRC-1601 Appendix C.8, the tests say so row by
-    row;
+    Where it is stricter than an earlier draft of FRC-1601 was, the tests say
+    so row by row;
   - `apply_nat_rule`, the rule for a `udp:nat` endpoint, written once for
     publishing and validation: an advert with one must name signal relays
     and STUN servers, and one without carries neither. It returns which is

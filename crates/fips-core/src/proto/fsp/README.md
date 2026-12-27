@@ -54,10 +54,10 @@ profile; outside `rekey/` this module has no cryptography.
   lines.
 - **The shared decoders stay lenient.** A transit reads the coordinates
   of a `SessionSetup`, a `SessionAck` and an established message
-  (FRC-1501 Section 4.7) and is not required to make the endpoint's
+  (FRC-1501) and is not required to make the endpoint's
   discards, so `decode`, `FspEncryptedHeader::parse` and
   `FspCommonPrefix::parse` accept reserved bits and trailing bytes. A
-  session endpoint applies the checks beside them (FRC-1501 Section 5.1);
+  session endpoint applies the checks beside them (FRC-1501);
   moving a check into a shared decoder would change what a transit
   writes.
 - **The quorum counts links, not reporters.** A vote is keyed on the

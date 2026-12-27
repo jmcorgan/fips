@@ -1,12 +1,12 @@
 //! The FSP receive envelope: what a session endpoint discards, and what a
 //! transit still reads.
 //!
-//! FRC-1501 Section 5.1 requires a receiver to discard silently a message
+//! FRC-1501 requires a receiver to discard silently a message
 //! whose `payload_len` is not the length its phase gives, that sets a reserved
 //! bit, or that is a handshake message or routing signal with bytes after its
-//! body; Section 5.6 adds an inner plaintext shorter than its 6-byte header.
-//! Section 4.7 names what a transit reads from the same messages and requires
-//! none of those checks of it.
+//! body, and an inner plaintext shorter than its 6-byte header. It names what a
+//! transit reads from the same messages and requires none of those checks of
+//! it.
 //!
 //! FRC-2501 keeps those discards with two differences this branch follows:
 //! every bit of `inner_flags` is reserved, bit 0 included (Section 5.9), and a

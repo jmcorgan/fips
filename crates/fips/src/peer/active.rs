@@ -781,7 +781,7 @@ impl ActivePeer {
     /// handshake is an inbound leg the peer's msg3 completed rather than this
     /// node's own dial. A move that rebuilt the machine holds the peer on
     /// `dial`, the link of the handshake it moved onto: this node's own dial
-    /// at its msg2 (FRC-1201, Section 5.6), or at the peer's msg3 the
+    /// at its msg2 (FRC-1201), or at the peer's msg3 the
     /// inbound leg, the link the smaller node dialed (FRC-2201, Section
     /// 5.7). The caller tears down the link it left. A move that
     /// rebuilt the machine records `caps.mark` as the session's install mark
@@ -1666,13 +1666,17 @@ impl ActivePeer {
         self.data.pending_tree_announce = false;
     }
 
-    /// Mark that a tree announce is pending (deferred by the rate limit or by
-    /// a failed link send).
+    /// Mark a tree announce to be sent to this peer on the next tick the rate
+    /// limit allows: one the rate limit held back, one whose send failed, or
+    /// one the receiver reports show lost or cannot confirm. A completed
+    /// rekey this node began marks one too, in
+    /// [`after_cutover`](Self::after_cutover).
     pub fn mark_tree_announce_pending(&mut self) {
         self.data.pending_tree_announce = true;
     }
 
-    /// Check if a deferred tree announce is waiting to be sent.
+    /// Check if a tree announce is waiting to be sent, for any of these
+    /// reasons.
     pub fn has_pending_tree_announce(&self) -> bool {
         self.data.pending_tree_announce
     }
@@ -2138,8 +2142,9 @@ impl ActivePeer {
     /// Reset what a cutover this node made as `role` resets beside the
     /// machine, by the transition table: the replay suppression and
     /// handshake line counts, the frames counted on the previous session,
-    /// and the link MMP counters. The node runs it for each cutover the link
-    /// machine reports.
+    /// and the link MMP counters. As the rekey's initiator it also marks this
+    /// node's tree announce to be sent to the peer again. The node runs it for
+    /// each cutover the link machine reports.
     pub(crate) fn after_cutover(&mut self, role: Role) {
         self.settle(&Transition::Cutover { role });
     }

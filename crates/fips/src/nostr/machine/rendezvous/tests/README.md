@@ -2,8 +2,8 @@
 
 Tests of the rendezvous machine, stepped by hand. `mod.rs` is
 `rendezvous::tests`, declared from `rendezvous/mod.rs` as
-`#[cfg(test)] mod tests;`. It holds the harness: a machine for FRC-1601
-Appendix C.1's node A, stepped at a scripted monotonic instant
+`#[cfg(test)] mod tests;`. It holds the harness: a machine for FRC-1601's
+node A, stepped at a scripted monotonic instant
 (`TestInstant`) and Unix time, with randomness from `SeededEntropy` and
 settings (`params`) that answer offers from any npub, so a test of a later
 check need not name its senders, and

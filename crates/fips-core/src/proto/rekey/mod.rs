@@ -129,11 +129,12 @@ pub struct Arrival {
     pub on_link: bool,
     /// The established link is reachable.
     pub reachable: bool,
-    /// The held peering has been heard from (FRC-1201 Section 5.5): a frame
+    /// The held peering has been heard from (FRC-1201): a frame
     /// of it has authenticated, or this node dialed it. Only a fresh msg1
     /// off the link of a heard peering is answered into a redial; one off
     /// the link of an unheard peering, such as one a replayed msg1 promoted
-    /// or the first of a dial over two paths, keeps rules 3.3 and 4.1.
+    /// or the first of a dial over two paths, is a replacement on a link
+    /// too young to rekey and is refused on an older one that is reachable.
     pub heard: bool,
     /// The msg1 resends one the restart gates put off at the unheard floor,
     /// long enough ago that they judge it again

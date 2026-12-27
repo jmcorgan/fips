@@ -1,9 +1,7 @@
 //! The ceiling on a link rekey attempt: a node must end a rekey attempt that
-//! has not completed no later than one `REKEY_CHECK_INTERVAL` after
-//! `HANDSHAKE_TIMEOUT` has passed since its first msg1, with
-//! `HANDSHAKE_TIMEOUT` at most 30 s and `REKEY_CHECK_INTERVAL` at most 1 s
-//! for this bound (FRC-1201, Sections 3.5 and 5.8). So no attempt runs past
-//! 31 s, and no msg1 of it goes out after that.
+//! has not completed within 31 s of its first msg1 (FRC-1201). The node
+//! reaches that with a handshake timeout of at most 30 s and a check once a
+//! second. No msg1 of the attempt goes out after that.
 //!
 //! The peer is never driven, so nothing answers. A node given a longer
 //! handshake timeout still ends its link rekey attempts by then.
@@ -14,7 +12,7 @@ use super::*;
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1};
 
 /// The most a rekey attempt may run after its first msg1: the 30 s ceiling
-/// on `HANDSHAKE_TIMEOUT` plus the 1 s ceiling on `REKEY_CHECK_INTERVAL`.
+/// on the handshake timeout plus one check, at most 1 s.
 const ATTEMPT_CEILING_SECS: u64 = 31;
 
 /// The rekey msg1s queued at `tn`, taking every packet off its queue.

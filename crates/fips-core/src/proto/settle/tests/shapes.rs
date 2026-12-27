@@ -5,8 +5,8 @@
 //! is still there. It replays the schedule with the model at both ends,
 //! heals, and asserts that the world saw the shape and that the two ends
 //! split; then it replays the same schedule with the model of `master` at
-//! both ends and asserts that they do not split, which is where the FRC's
-//! rules and the current node differ. A further test shows that each
+//! both ends and asserts that they do not split, which is where the model
+//! and the current node differ. A further test shows that each
 //! start's own script shows only the shape that start carries by design,
 //! with the model and with joint nodes, so an exemption is spent on its
 //! shape alone, and another that the two pinned shapes, the late second
@@ -28,12 +28,12 @@
 //!   sends, so the two schedules that showed it show neither the shape nor
 //!   a split: those two tests assert its absence.
 //! - [`Shape::RekeyInstall`]: a restarted node installed from the peer's
-//!   rekey msg1, which FRC-1201 Section 5.5 has the peer complete as a
+//!   rekey msg1, which FRC-1201 has the peer complete as a
 //!   restart revealed in its rekey msg2. The schedule that found it once
 //!   showed the pair parted by the restarted node's late crossing dial,
 //!   while the peer waited for its check to cut over; the peer now cuts
-//!   over at the restarted node's first frame under the new session
-//!   (Section 7.4), so the schedule shows the shape and no split.
+//!   over at the restarted node's first frame under the new session,
+//!   so the schedule shows the shape and no split.
 //! - [`Shape::LaterDialFirst`] and [`Shape::DialAsRekey`]: the late second
 //!   dial answered in the other order and the dial on the peer's aged
 //!   link, two accepted behaviours (a split the link-dead timer and the

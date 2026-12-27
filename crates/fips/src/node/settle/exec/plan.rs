@@ -212,8 +212,9 @@ const MOVE_DIAL: &[Effect] = &[
 /// A crossing settled at the peer's msg3 by moving onto the inbound leg it
 /// completed: the rekey machine moved onto the leg's session and the path
 /// machine renewed, the leg's entry dropped and the peer held on the leg's
-/// link, what follows a move to another pair, the note, and the link the
-/// peer held, its own dial's, ends with its connection.
+/// link, what follows a move to another pair, the note, the link the peer
+/// was held on ends with its connection, and the peer is announced to: it may
+/// have dropped that link, and what this node had told it, and dialed again.
 const MOVE_LEG: &[Effect] = &[
     Effect::RunLinkOutputs,
     Effect::RunRenewed,
@@ -227,6 +228,8 @@ const MOVE_LEG: &[Effect] = &[
     Effect::MoveNote,
     Effect::LoserClose,
     Effect::LoserRemoved,
+    Effect::TreeAnnounce,
+    Effect::BloomMark,
 ];
 
 /// A crossing lost at this node's dial's msg2: the peer kept on the session

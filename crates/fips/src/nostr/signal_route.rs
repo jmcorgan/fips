@@ -6,7 +6,7 @@
 //! may publish adverts to the advert relays, so a flood of them could
 //! overwrite a signal queued among them before the notify loop read it. A node
 //! may discard a signal unopened only while it is opening at least five a
-//! second (FRC-1601 Section 5.4), and a signal lost in the channel cannot be
+//! second (FRC-1601), and a signal lost in the channel cannot be
 //! fetched again: its kind is ephemeral, so relays do not store it.
 //!
 //! [`SignalRouter`] is the relay client's event admission policy. The pool

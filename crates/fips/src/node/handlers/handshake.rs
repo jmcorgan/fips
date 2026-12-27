@@ -1704,8 +1704,8 @@ impl Node {
 
         // === Net-new outbound establish. ===
         // Reached with no existing peer, or with one the msg2 shows has
-        // restarted, which is removed before the promotion (FRC-1201 Section
-        // 5.5: no tie-break). Either way `install_handshake` finds no
+        // restarted, which is removed before the promotion (FRC-1201: no
+        // tie-break). Either way `install_handshake` finds no
         // existing peer and returns `Promoted`; a held one would be refused,
         // which the executor asserts never happens.
         //

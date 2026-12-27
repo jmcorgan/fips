@@ -20,7 +20,7 @@ Unit tests of `crates/fips/src/nostr/machine/punch/`.
   later one supersedes it without moving the settle; an attempt with nothing
   to adopt times out once and counts its receive errors; the rounds go to
   every target from the hinted start until the duration ends, at no less
-  than 20 ms apart; and FRC-1601 Appendix C.7's packets.
+  than 20 ms apart; and FRC-1601's packets.
 
 The round trip of `build_punch_packet` and `parse_punch_packet` and punch
 planning and vetting (`plan.rs`) are tested in `crates/fips/src/nostr/tests/mod.rs`, the

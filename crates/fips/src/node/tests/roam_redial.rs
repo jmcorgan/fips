@@ -152,8 +152,8 @@ pub(super) struct Outcome {
 }
 
 /// A and B, the record of what passed between them, and the clocks.
-struct Pair {
-    nodes: Vec<TestNode>,
+pub(super) struct Pair {
+    pub(super) nodes: Vec<TestNode>,
     /// Time since the pair was built, in ms.
     t: u64,
     /// When A's address changed.
@@ -186,7 +186,7 @@ struct Pair {
 /// whole tick (`Node::tick`, every timer in its production order), then the
 /// path machines' tick, which the loop runs on its own timer arm, when any
 /// is armed.
-async fn tick(node: &mut Node) {
+pub(super) async fn tick(node: &mut Node) {
     node.tick(false).await;
     if node.paths.armed() {
         node.path_tick().await;
@@ -207,7 +207,7 @@ impl Pair {
     /// A dialling B with the multipath setting `mp`, A's node address the
     /// smaller when `a_smaller`. B is configured at A as an auto-connect
     /// peer at its address, so A redials it after losing it.
-    async fn new(mp: Multipath, a_smaller: bool) -> Pair {
+    pub(super) async fn new(mp: Multipath, a_smaller: bool) -> Pair {
         crate::time::freeze();
         let (a_id, b_id) = ordered_ids(a_smaller, Identity::generate);
         let b = node_as(b_id, with_path(Config::new(), mp.b()), 1280).await;
@@ -265,7 +265,7 @@ impl Pair {
         *self.nodes[0].node.node_addr()
     }
 
-    fn b_addr(&self) -> NodeAddr {
+    pub(super) fn b_addr(&self) -> NodeAddr {
         *self.nodes[1].node.node_addr()
     }
 
@@ -279,7 +279,7 @@ impl Pair {
 
     /// Hand each node what it was sent, recording what passes, until a
     /// round moves nothing.
-    async fn pump(&mut self) {
+    pub(super) async fn pump(&mut self) {
         for _ in 0..1000 {
             let mut moved = 0;
             for at in 0..2 {

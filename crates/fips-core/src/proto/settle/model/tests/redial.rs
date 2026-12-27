@@ -1,10 +1,10 @@
-//! FRC-1201 Section 5.7, "A redial": a fresh same-epoch msg1 off the
-//! established link of a held peering that has been heard from is answered
+//! FRC-1201's redial: a fresh same-epoch msg1 off the established
+//! link of a held peering that has been heard from is answered
 //! into a candidate peering beside the peering, which only the peer's first
 //! frame under the candidate's session replaces. A peering not yet heard
 //! from keeps the replacement at the msg1. A first frame on the held link
 //! from another transport than the candidate's moves the held peering onto
-//! the candidate's session instead ("A redial proven at the held link").
+//! the candidate's session instead: the peer took it but did not move.
 //! The slot and the dampener that decline a redial, and the timeout that
 //! drops a candidate, are `LocalRule::DeferredRedial`.
 
@@ -143,7 +143,7 @@ fn a_redial_beside_an_answered_rekey_is_put_off_and_is_a_copy_once_the_rekey_is_
 
 #[test]
 fn a_rekey_or_replacement_beside_an_answered_candidate_is_put_off_until_its_own_wait_ends() {
-    // `LocalRule::CandidateFirst`, where FRC-1201 Section 5.7 answers it: on
+    // `LocalRule::CandidateFirst`, the wait FRC-1201 recommends: on
     // a link old enough to rekey and on one too young, the candidate renewed
     // before the resend, so only the msg1's own wait lets it through.
     for (idle, class) in [(AGED, Class::Rekey), (17_000, Class::Replacement)] {
@@ -288,10 +288,10 @@ fn a_redial_whose_peering_is_lost_first_installs_the_peer_at_its_frame() {
 
 #[test]
 fn a_redial_whose_peering_is_lost_first_installs_the_peer_at_the_next_send_of_its_msg2() {
-    // FRC-1201 Section 5.7: once the held peer is lost, the candidate is
+    // FRC-1201: once the held peer is lost, the candidate is
     // installed as a new peer at its first frame or at the first successful
     // send of its msg2 after the loss, such as one answering a resend of the
-    // candidate's msg1 (Section 5.8).
+    // candidate's msg1.
     let mut j = responder(SMALL, LARGE);
     j.run(&[wait(AGED), redial(11), Event::Lost]);
     let resend = j.step(redial(11));
@@ -305,8 +305,8 @@ fn a_redial_whose_peering_is_lost_first_installs_the_peer_at_the_next_send_of_it
 
 #[test]
 fn a_redial_candidate_stays_held_when_this_nodes_own_rekey_msg2_reveals_a_restart() {
-    // FRC-1201 Section 5.7: a held candidate stays held when a msg2 of this
-    // node's own rekey reveals a restart (Section 5.5), through the cutover
+    // FRC-1201: a held candidate stays held when a msg2 of this
+    // node's own rekey reveals a restart, through the cutover
     // that reports it.
     let mut j = responder(SMALL, LARGE);
     j.run(&[
@@ -365,9 +365,9 @@ fn a_redial_proven_at_its_own_address_on_another_transport_replaces_the_peering(
 
 #[test]
 fn a_redial_proven_from_a_third_transport_not_of_the_held_link_replaces_the_peering() {
-    // FRC-1201 Section 5.3 sets the installed peer's address from the
+    // FRC-1201 sets the installed peer's address from the
     // candidate's msg1, and a frame from another transport than the link's
-    // moves no address (Sections 6.4 and 4.3).
+    // moves no address.
     let mut j = responder(SMALL, LARGE);
     j.run(&[wait(AGED), redial_second(11)]);
     let third = Addr {
@@ -381,7 +381,7 @@ fn a_redial_proven_from_a_third_transport_not_of_the_held_link_replaces_the_peer
 
 #[test]
 fn a_redial_proven_from_a_new_address_on_its_own_transport_installs_there() {
-    // FRC-1201 Section 6.4: the frame that installs the candidate moves
+    // FRC-1201: the frame that installs the candidate moves
     // the address set from its msg1 as any frame on the link's transport
     // does.
     let mut j = responder(SMALL, LARGE);
@@ -419,9 +419,9 @@ fn a_redial_within_the_dampener_of_an_adoption_is_refused() {
 
 #[test]
 fn an_adoption_drops_this_nodes_own_rekey_attempt_so_its_msg2_later_cuts_nothing_over() {
-    // FRC-1201 Section 5.7, "A redial proven at the held link": Sections
-    // 7.2 and 7.5 treat the adoption as a move of the peer, which discards
-    // its pending session, and Section 7.2 discards the attempt still
+    // FRC-1201: a redial that did not move changes the session
+    // as a move of the peer to another dial does, which
+    // discards its pending session and the rekey attempt still
     // awaiting its msg2 with the session it was made on.
     let mut j = responder(SMALL, LARGE);
     j.run(&[
@@ -444,8 +444,8 @@ fn an_adoption_drops_this_nodes_own_rekey_attempt_so_its_msg2_later_cuts_nothing
 
 #[test]
 fn a_redial_candidates_install_drops_this_nodes_own_rekey_attempt() {
-    // FRC-1201 Section 7.2: the candidate is installed in place of the
-    // held peering (Section 5.7), and the attempt made on the held session,
+    // FRC-1201: the candidate is installed in place of the
+    // held peering, and the attempt made on the held session,
     // still awaiting its msg2, is discarded with it.
     let mut j = responder(SMALL, LARGE);
     j.run(&[wait(31_000), Event::RekeyStart { hs: Hs(20) }, redial(11)]);
@@ -464,9 +464,9 @@ fn a_redial_candidates_install_drops_this_nodes_own_rekey_attempt() {
 #[test]
 fn a_copy_of_a_redial_candidates_msg1_after_the_peer_is_lost_is_discarded_and_its_resend_draws_its_msg2()
  {
-    // FRC-1201 Section 5.7: any copy of a candidate's msg1 other than its
+    // FRC-1201: any copy of a candidate's msg1 other than its
     // resend, byte for byte, from its address is discarded silently, here
-    // with no peer held, where rule 1 would otherwise install it.
+    // with no peer held, where a msg1 would otherwise install it.
     let mut j = responder(SMALL, LARGE);
     j.run(&[wait(AGED), redial(11), Event::Lost]);
     let copy = j.step(msg1(11, 110, E1, 13, at(7), Binding::Connectionless));
@@ -480,9 +480,9 @@ fn a_copy_of_a_redial_candidates_msg1_after_the_peer_is_lost_is_discarded_and_it
 
 #[test]
 fn a_copy_of_a_redial_candidates_msg1_the_held_peerings_record_holds_keeps_its_rule() {
-    // FRC-1201 Section 5.7: while the held peering's record holds the
-    // candidate's ephemeral, rules 3.2, 4.1 and 4.3 discard a copy of its
-    // msg1 silently under their own classes.
+    // FRC-1201: while the held peering's record holds the
+    // candidate's ephemeral, a copy of its msg1 is discarded
+    // silently under the class it has without the candidate.
     let cases = [
         (500, at(9), Class::Copy),
         (AGED, at(7), Class::OffLink),
@@ -500,8 +500,8 @@ fn a_copy_of_a_redial_candidates_msg1_the_held_peerings_record_holds_keeps_its_r
 
 #[test]
 fn a_copy_of_a_redial_candidates_msg1_held_across_a_replacement_changes_nothing() {
-    // FRC-1201 Section 5.7: a held candidate stays held when the peering
-    // beside it is replaced (rule 3.3). It is not in the new peering's
+    // FRC-1201: a held candidate stays held when the peering
+    // beside it is replaced. It is not in the new peering's
     // record, and a copy of its msg1 is still discarded silently, not taken
     // for a replacement.
     let mut j = responder(SMALL, LARGE);
@@ -529,8 +529,8 @@ fn a_copy_of_a_redial_candidates_msg1_held_across_a_replacement_changes_nothing(
 #[test]
 fn a_copy_of_a_redial_candidates_msg1_held_across_an_own_msg2_restart_is_not_answered_as_a_restart()
 {
-    // FRC-1201 Section 5.7: a held candidate stays held when a msg2 of this
-    // node's own initial handshake reveals a restart (Section 5.5), and a
+    // FRC-1201: a held candidate stays held when a msg2 of this
+    // node's own initial handshake reveals a restart, and a
     // copy of its msg1 at the old epoch is then discarded silently, not
     // answered into a restart candidate.
     let mut j = responder(SMALL, LARGE);
@@ -557,8 +557,8 @@ fn a_copy_of_a_redial_candidates_msg1_held_across_an_own_msg2_restart_is_not_ans
 
 #[test]
 fn an_adoption_discards_the_previous_session_so_a_frame_under_it_is_not_heard() {
-    // FRC-1201 Section 5.7: Sections 7.2 and 7.5 treat an adoption as a
-    // move of the peer, which discards the previous session (Section 5.6),
+    // FRC-1201: an adoption changes the session as a move
+    // of the peer, which discards the previous session,
     // so a later frame under it no longer counts.
     let mut j = responder(SMALL, LARGE);
     j.run(&[

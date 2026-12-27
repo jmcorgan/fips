@@ -230,6 +230,16 @@ This means TreeAnnounce cascades through the tree proportional to depth,
 not network size. A change at depth D affects at most D nodes along the
 branch, and each only re-announces to its peers.
 
+The rules above are about changes. A node also sends its unchanged
+declaration to one peer again when a link rekey it began with that peer
+completes, and when it moves the link onto a dial of the peer's at that
+dial's msg3. The peer may have dropped the link and forgotten the declaration
+without this node noticing, and its own announce, if unchanged, draws no
+answer. A peer that still holds the declaration ignores the copy as not
+fresher. A rekey the peer began needs no copy, since its msg3 names the
+session both nodes hold. Like any announce, the copy is resent once when the
+receiver reports cannot check it.
+
 ### Rate Limiting
 
 - **Minimum interval**: 500ms between announcements to the same peer
@@ -242,12 +252,13 @@ The transport accepting a TreeAnnounce is not delivery. Each announce stays
 outstanding until the link's receiver reports confirm it, by the same rule
 as a FilterAnnounce (see "Update Triggers" in
 [fips-bloom-filters.md](fips-bloom-filters.md)). It is resent when the
-reports show a loss, and once after 30 s when they cannot confirm it, with
-the same budgets and backoff: per declaration sequence per session, one
-unchecked resend and three on loss, spaced by a per-peer backoff of 1, 2,
-4 ... up to 60 s. A resend carries the current declaration, so a peer that
-missed an older one gets the newer position, and one that already holds it
-ignores it as not fresher. The periodic re-evaluation under Stability
+reports show a loss, and once when they cannot check it, as soon as a
+usable report arrives or after 30 s if none does, with the same budgets and
+backoff: per declaration sequence per session, one unchecked resend and
+three on loss, spaced by a per-peer backoff of 1, 2, 4 ... up to 60 s. A
+resend carries the current declaration, so a peer that missed an older one
+gets the newer position, and one that already holds it ignores it as not
+fresher. The periodic re-evaluation under Stability
 Mechanisms, which re-broadcasts an unchanged declaration, stays as the
 backstop on a node with two or more peers.
 

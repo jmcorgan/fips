@@ -1,4 +1,4 @@
-//! Where the peer is: FRC-1201 Section 6.4 ("The peer's address"), which
+//! Where the peer is: FRC-1201's rule for the peer's address, which
 //! the multipath v1 draft extends: the peer's current address follows the
 //! path bundle of its link, as the node holds it (the README's "Where the
 //! peer is"). A node with no bundle models the v0.5.3 release.
@@ -180,7 +180,7 @@ fn cut_from(from: Addr, paths: u8) -> (Judge, Step) {
 
 #[test]
 fn a_frame_that_cuts_a_rekey_over_from_a_new_address_on_the_links_transport_moves_the_peer() {
-    // FRC-1201 Section 6.4: the most recent authenticated frame on the
+    // FRC-1201: the most recent authenticated frame on the
     // transport of the peer's link sets its address, under any of its
     // sessions, the one that cuts a rekey over included. The step reports
     // the cutover.
@@ -191,7 +191,7 @@ fn a_frame_that_cuts_a_rekey_over_from_a_new_address_on_the_links_transport_move
 
 #[test]
 fn a_frame_that_cuts_a_rekey_over_from_another_transport_leaves_the_address() {
-    // FRC-1201 Section 6.4: a frame that arrived on another transport
+    // FRC-1201: a frame that arrived on another transport
     // moves no address.
     let other = Addr {
         transport: 2,
@@ -213,9 +213,9 @@ fn a_frame_that_cuts_a_rekey_over_on_a_link_of_several_paths_leaves_the_address(
 
 #[test]
 fn a_frame_under_the_previous_session_from_a_new_address_on_the_links_transport_moves_the_peer() {
-    // FRC-1201 Section 6.4: a frame under any of the peer's sessions sets
-    // its address, the previous session's while the drain holds it
-    // (Section 7.5). It neither cuts over nor ends the drain.
+    // FRC-1201: a frame under any of the peer's sessions sets
+    // its address, the previous session's while the drain holds it.
+    // It neither cuts over nor ends the drain.
     let mut j = responder(LARGE, SMALL);
     j.run(&[
         wait(31_000),

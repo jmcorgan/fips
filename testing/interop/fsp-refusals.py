@@ -3,7 +3,7 @@
 
 An initiator that completes a session rekey sends an empty probe under the new
 keys right behind its last handshake message, and another with each resend of
-that message (FRC-1501 Section 4.3.4). The receiver cannot open a probe that
+that message (FRC-1501). The receiver cannot open a probe that
 arrives before the message, whose message was lost, or whose rekey lost to a
 crossing one, and logs the line. The probe carries no application data, and
 the initiator seals data under the old keys until the peer answers under the

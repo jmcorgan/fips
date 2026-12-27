@@ -1356,11 +1356,26 @@ async fn rekey_cutover(fx: &mut FlipFixture) {
     cutover(&mut fx.nodes, M, P).await;
 }
 
+/// The sequence of the last filter `peer` accepted from M, which grows by one
+/// with each announce M sends it.
+fn accepted_seq(fx: &FlipFixture, peer: &NodeAddr) -> u64 {
+    fx.nodes[index_of(&fx.nodes, peer)]
+        .node
+        .get_peer(&fx.m)
+        .expect("setup: the peer holds M")
+        .filter_sequence()
+}
+
 /// An announce lost just before a link rekey is resent on the new session.
+/// M rekeys its links to both P and C, and a rekey sends the peer the filter
+/// once in any case: P is sent one announce, which is the resend too, and C
+/// one.
 #[tokio::test]
 async fn test_bloom_announce_lost_before_a_link_rekey_reaches_the_peer_after_the_cutover() {
     let mut fx = flip_fixture(true).await;
     let sent = lose_marker(&mut fx).await;
+    let (p, c) = (fx.p, fx.c);
+    let held = (accepted_seq(&fx, &p), accepted_seq(&fx, &c));
 
     arm_rekey(&mut fx);
     rekey_cutover(&mut fx).await;
@@ -1374,9 +1389,14 @@ async fn test_bloom_announce_lost_before_a_link_rekey_reaches_the_peer_after_the
     assert_unswitched(&fx, &guard);
 
     assert_eq!(
+        (accepted_seq(&fx, &p), accepted_seq(&fx, &c)),
+        (held.0 + 2, held.1 + 1),
+        "M must send P the announce after the lost one, and C one, and no more"
+    );
+    assert_eq!(
         sent_count(&fx),
-        sent + 1,
-        "M must resend to P exactly once after the loss"
+        sent + 2,
+        "M must resend to P exactly once after the loss, and send C one for its own rekey"
     );
     assert!(
         holds_marker(&fx),
@@ -1971,6 +1991,9 @@ async fn test_tree_announce_lost_by_a_node_with_one_peer_reaches_the_peer_after_
 }
 
 /// An announce lost just before a link rekey is resent on the new session.
+/// S rekeys its links to both R and its child, and a rekey sends the peer the
+/// declaration once in any case: R is sent one announce, which is the resend
+/// too, and the child one.
 #[tokio::test]
 async fn test_tree_announce_lost_before_a_link_rekey_reaches_the_peer_after_the_cutover() {
     let mut line = tree_line(4).await;
@@ -1980,14 +2003,21 @@ async fn test_tree_announce_lost_before_a_link_rekey_reaches_the_peer_after_the_
     hold_fallback(&mut line);
 
     let (seq, sent) = lose_bump(&mut line).await;
+    let taken = |line: &TreeLine| line.nodes[r].node.metrics().tree.received.get();
+    let received = taken(&line);
     arm_rekeys(&mut line.nodes, s);
     cutover(&mut line.nodes, s, r).await;
     tree_rounds(&mut line, 5).await;
 
     assert_eq!(
-        tree_sent(&line.nodes, s),
-        sent + 1,
+        taken(&line),
+        received + 1,
         "S must resend to R exactly once after the loss"
+    );
+    assert_eq!(
+        tree_sent(&line.nodes, s),
+        sent + 2,
+        "S must send its child one announce for its own rekey, and nothing more"
     );
     assert_eq!(
         held_seq(&line.nodes, r, s),

@@ -158,25 +158,27 @@ TreeAnnounce messages carry each node's signed parent declaration and
 its path to the root. A node sends one to every peer when its position
 changes. With two or more peers it also sends one every
 `node.tree.reeval_interval_secs` (60 by default) when nothing has
-changed, and it resends one a peer has not confirmed.
+changed. After each link rekey, about every two minutes by default, the
+end that began it sends the other one, changed or not. A node also resends
+one a peer has not confirmed.
 
 <!-- markdownlint-disable MD013 -->
 | Counter | Counts | A sustained rate means |
 | ------- | ------ | ---------------------- |
-| `received` | TreeAnnounces received from peers | Tree changes, on top of the steady periodic re-announcements |
+| `received` | TreeAnnounces received from peers | Tree changes, on top of the steady re-announcements, periodic and after link rekeys |
 | `decode_error` | Received announces that could not be parsed, dropped | A peer sending malformed announces |
 | `unknown_peer` | Received announces from a node this node does not hold as a peer, dropped | Announces racing a peer's removal |
 | `addr_mismatch` | Received announces whose declaration names a node other than the peer that sent it, dropped | A misbehaving peer |
 | `sig_failed` | Received announces whose declaration signature did not verify, dropped and logged at WARN | A misbehaving or forging peer |
 | `ancestry_invalid` | Received announces whose path to the root is structurally invalid, dropped and logged at WARN | A misbehaving peer |
-| `stale` | Received announces no newer than the declaration already held, ignored | Periodic re-announcements and resends of an unchanged declaration land here, so a stable tree has a steady rate of up to about one per peer per re-evaluation interval |
+| `stale` | Received announces no newer than the declaration already held, ignored | Re-announcements of an unchanged declaration, periodic and after link rekeys, and their resends land here, so a stable tree has a steady rate: up to about one per peer per re-evaluation interval, and about one per link rekey the peer began |
 | `accepted` | Received announces stored as the peer's new declaration | Tree changes reaching this node |
 | `loop_detected` | Times this node's parent's path to the root contained this node and no other peer could be its parent, so it became root; logged at WARN. When another peer could, the move to it counts in `parent_switches`, and so does becoming root when that path ends at this node itself and no peer names a smaller root | Tree instability |
 | `ancestry_changed` | Times this node kept its parent but its own path to the root changed, so it announced again | Changes above this node in the tree |
 | `parent_switches` | Times this node changed parent or became the root, after an announce, a periodic re-evaluation, the first link measurement to a peer, or dropping a parent that has sent nothing since it was taken. Becoming root after a loop is counted in `loop_detected` instead, with the exception given there, and any change after the parent's removal in `parent_losses` | Tree churn. A steady rise is flapping; see `flap_dampened` |
 | `parent_losses` | Times this node's parent was removed as a peer | An unstable link to the parent |
 | `flap_dampened` | Times flap dampening engaged, suppressing parent changes this node could defer for a while, logged at WARN | Parent flapping |
-| `sent` | TreeAnnounces sent | Tree changes, plus the periodic re-announcements and resends |
+| `sent` | TreeAnnounces sent | Tree changes, plus the re-announcements, periodic and after link rekeys, and resends |
 | `rate_limited` | Announces to a peer held back by the per-peer rate limit and sent later | Tree changes arriving faster than announces may go out |
 | `send_failed` | Announces whose send failed; each is retried on the next tick | A link refusing them; one too small for the announce is logged once at WARN |
 | `outbound_sign_failed` | Times signing this node's own declaration failed | Should stay at zero; any count is a fault on this node |
@@ -193,7 +195,7 @@ filters. The settings named here are in
 <!-- markdownlint-disable MD013 -->
 | Counter | Counts | A sustained rate means |
 | ------- | ------ | ---------------------- |
-| `received` | FilterAnnounces received from peers | Filter changes reaching this node |
+| `received` | FilterAnnounces received from peers | Filter changes reaching this node, on top of about one per link rekey the peer began |
 | `decode_error` | Received announces that could not be parsed, dropped | A peer sending malformed announces |
 | `non_v1` | Received announces with a filter size or hash count other than version 1's, dropped | A peer running an incompatible filter format |
 | `invalid` | Always zero. A decoded filter always matches its own size and hash count | — |
@@ -201,8 +203,8 @@ filters. The settings named here are in
 | `stale` | Received announces whose sequence number is not newer than the one held, dropped | Replayed or reordered announces |
 | `fill_exceeded` | Received announces whose false-positive rate is above `node.bloom.max_inbound_fpr`, dropped and logged at WARN. The peer's previous filter is kept | A peer whose filter is saturated or poisoned |
 | `child_role_rejected` | Received announces from a tree child that return a filter this node recently sent it; the child's previous filter stays in use, and the refused one is accepted 99 to about 200 s later if no later announce has replaced it (`node.bloom.child_echo_threshold`) | Most often a child that changed parent whose new TreeAnnounce has not arrived yet, or one that a large part of the mesh just moved under. A lasting rate is logged at WARN once per interval |
-| `accepted` | Received announces stored as the peer's filter | Filter changes reaching this node |
-| `sent` | FilterAnnounces sent | Changes in what this node can reach |
+| `accepted` | Received announces stored as the peer's filter | Filter changes reaching this node, on top of about one per link rekey the peer began |
+| `sent` | FilterAnnounces sent | Changes in what this node can reach, on top of about one per link rekey this node began |
 | `debounce_suppressed` | Announces held back by the per-peer debounce at the moment of sending. Stays at zero in practice, because the send pass already skips a peer whose debounce has not expired | — |
 | `send_failed` | Announces whose send failed; each is retried on the next tick | A link refusing them; one too small for the announce is logged once at WARN |
 

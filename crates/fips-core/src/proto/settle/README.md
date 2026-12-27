@@ -47,7 +47,7 @@ or are compiled for the unit tests alone.
   (`Gates::gate`) that every restart source asks: a msg1 from an identity
   not held, a msg1 at a new epoch, a same-epoch replacement, a redial (a
   fresh same-epoch msg1 off the link of a held peering heard from,
-  FRC-1201 Section 5.7), and a new epoch found at this node's own msg2 or a rekey
+  FRC-1201), and a new epoch found at this node's own msg2 or a rekey
   msg2. It holds the memory per identity the gates
   read (the dampener's stamp, the replay memory, the msg1s the unheard
   floor put off, the ephemerals that armed a redial and the silent-session
@@ -119,7 +119,7 @@ or are compiled for the unit tests alone.
   lease, and a dial the link its peer was held on when the dial's link
   opened, which decides whether a move onto it ends an operator's pin. A
   stored msg2 not yet sent answers any msg1 from its address
-  (FRC-1201 Section 5.8); once sent, only its own msg1, byte for byte. A poll returns the resends due and the legs reaped, and
+  (FRC-1201); once sent, only its own msg1, byte for byte. A poll returns the resends due and the legs reaped, and
   `close` returns every lease. A dial resend whose send failed is tried
   again at the next poll, as the node retries one at its next tick, and
   the wake reported meanwhile is one tick on (`Params::retry`). `iter`
@@ -280,8 +280,7 @@ or are compiled for the unit tests alone.
   parameters stay `Eq`), and the deadline and back-off arithmetic its
   timers share. The node maps its configuration onto these in
   `crates/fips/src/node/settle/params.rs`.
-- `model/`: the reference model, written from FRC-1201 Sections 5.5 to
-  5.8, with Sections 3.3, 5.3, 6.4, 7.3, 7.4 and 7.5, and the local
+- `model/`: the reference model, written from FRC-1201 and the local
   rules, without reference to the code. See its README.
 - `parity.rs`: the schedules a real node and the joint world both run
   (`SCRIPTS`), each step by node index and packet kind, never by an index
@@ -374,8 +373,8 @@ to the model, and nothing in `model/` refers to a core item; the scans in
   which the node removes through its link-dead path, and a restart (at
   the first frame of the leg it is held in), a replacement and an own-dial
   restart, whose loss the node notes before the new session is promoted.
-- A move sets the peering heard, as FRC-1201 Section 5.5 counts a
-  peering this node set up as initiator, and as the node does. A move
+- A move sets the peering heard, as FRC-1201 counts a peering
+  this node set up as initiator, and as the node does. A move
   that makes an unheard peering heard forgets the identity's replay
   memory (`Gates::forget`), as the node does at the move, and keeps its
   silent sessions, which only an authenticated frame forgets. A frame
@@ -404,9 +403,9 @@ to the model, and nothing in `model/` refers to a core item; the scans in
   replay cannot keep a genuine restart out. A restart tears the peering
   down, and stamps, only when a frame under the leg it is held in proves
   it, or when this node's own dial's msg2 at the leg's epoch proves it and
-  the leg wins the dial tie-break over that dial (FRC-1201 Section 5.6),
+  the leg wins the dial tie-break over that dial (FRC-1201),
   so a replay, which no frame follows, stamps nothing and tears nothing
-  down.
+  down except at such a msg2.
 - A core file's unit tests sit in `tests/<file>.rs`, attached from the
   file with `#[path]`; a core file that holds a test fails a scan.
 - No core type has a `set_` method, and a new source file here or in

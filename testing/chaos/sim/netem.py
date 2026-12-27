@@ -38,7 +38,7 @@ IFACE = "eth0"
 # other, so each end's first msg1 is still in flight when the other end dials.
 # Each end then answers the other's msg1 while its own dial is open, both
 # handshakes complete, and the crossing resolves by the node address ordering
-# (FRC-1201 Section 5.6). Unshaped, the first end to start dials a port that is
+# (FRC-1201). Unshaped, the first end to start dials a port that is
 # not bound yet, its later attempts meet a peer already held, and the edge
 # never crosses. The delay must exceed the spread between the two ends'
 # starts; two of it, the TCP connect's round trip, must stay under the TCP

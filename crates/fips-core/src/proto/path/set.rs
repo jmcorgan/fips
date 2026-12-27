@@ -5,8 +5,8 @@
 //! two paths with the same pair. The set enforces the multipath v1 draft's
 //! limits (Section 5.1, Appendix A) and its eviction order, and owns the rule
 //! for when an authentic frame may move a path's address. A BLE binding holds
-//! at most one path to a peer, as FRC-1301 Section 6.5.4 keeps one verified
-//! BLE channel to a node per binding; two BLE bindings still give two paths.
+//! at most one path to a peer, as FRC-1301 keeps one verified BLE channel to a
+//! node per binding; two BLE bindings still give two paths.
 //!
 //! The rules are sans-IO: the set never reads a clock or performs I/O. Times
 //! are passed in as instants of the host's clock, the type parameter `I`,
@@ -37,8 +37,8 @@ pub const PATH_MAX_PER_TRANSPORT: usize = 4;
 /// of the active path on how fast a known medium is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Medium {
-    /// A BLE binding: it holds at most one path to a peer (FRC-1301 Section
-    /// 6.5.4 keeps one verified BLE channel to a node per binding).
+    /// A BLE binding: it holds at most one path to a peer (FRC-1301 keeps one
+    /// verified BLE channel to a node per binding).
     Ble,
     /// A cable: up to `PATH_MAX_PER_TRANSPORT` paths to a peer.
     Wired,

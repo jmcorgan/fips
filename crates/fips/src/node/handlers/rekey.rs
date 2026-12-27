@@ -76,7 +76,7 @@ pub(in crate::node) fn link_silence_ms(node: &crate::config::NodeConfig) -> u64 
 /// settings are; a connection carrying no live link is reclaimed. Fewer
 /// handshake resends shorten that bound, but not this deadline below
 /// [`INBOUND_IDLE_TIMEOUT`], which is the least a peer may be given
-/// (FRC-1301 Section 6.2).
+/// (FRC-1301).
 pub(in crate::node) fn inbound_idle_timeout(
     node: &crate::config::NodeConfig,
 ) -> std::time::Duration {
@@ -86,7 +86,7 @@ pub(in crate::node) fn inbound_idle_timeout(
 /// The most seconds a link rekey attempt's handshake term may run, whatever
 /// `node.rate_limit.handshake_timeout_secs` says: a peer holding a pending
 /// rekey assumes an unanswered attempt is given up within one check of this
-/// (FRC-1201 Section 5.8).
+/// (FRC-1201).
 pub(crate) const REKEY_HANDSHAKE: u64 = 30;
 
 /// The parameters each link's rekey machine is built with, from the node's
@@ -414,12 +414,19 @@ impl Node {
                 }
                 LinkOutput::Reject(reason) => report.rejects.push(reason),
                 LinkOutput::Abandoned(cause) => self.log_link_abandon(node_addr, cause),
-                // A peer's redial is a fresh link setup on this line, never
-                // answered as a rekey, so a cutover carries nothing other
-                // layers resend: the table keeps the filter's send state at
-                // a cutover of either role.
+                // The peer may have dropped the old peering, and what this
+                // node announced with it, without this node noticing: a peer
+                // that no longer held this node takes this node's own rekey
+                // as a new peer's dial. No record held here can show it, so
+                // the filter goes again on the session the peer now holds.
+                // The tree announce does too: settling the record at the
+                // cutover marked it pending. A rekey the peer began needs
+                // neither: its msg3 named the session the two hold, so the
+                // peer had dropped nothing. The table says which.
                 LinkOutput::Rekeyed { role } => {
-                    if cell(Row::FilterSend, &Transition::Cutover { role }) == Cell::Marked {
+                    if cell(Row::FilterSend, &Transition::Cutover { role }) == Cell::Marked
+                        && !node_fault!(CutoverSkipsFilterMark)
+                    {
                         self.bloom_state.mark_update_needed(*node_addr);
                     }
                 }

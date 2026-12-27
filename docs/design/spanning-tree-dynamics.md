@@ -678,9 +678,13 @@ Once converged, what does the network look like and how does it behave?
   while the link's receiver reports do not confirm them; a node with two or more
   peers also re-broadcasts its unchanged declaration every
   `reeval_interval_secs` (60 s by default) as a backstop
-- No periodic root refresh — the re-broadcast repeats the declaration
-  without changing or re-signing it
-- In a stable network, gossip traffic falls to that backstop
+- Each link rekey, about every two minutes by default, makes the end that began
+  it send the other its unchanged declaration again, since the peer may have
+  dropped the link and forgotten it
+- No periodic root refresh — the re-broadcast and the rekey's announce repeat
+  the declaration without changing or re-signing it
+- In a stable network, gossip traffic falls to that backstop and the rekeys'
+  announces
 - Bandwidth usage proportional to tree depth, not network size
 
 **Consistent coordinates**:
@@ -696,20 +700,23 @@ does not refresh its timestamp — its declaration changes only when its own
 state changes. Every other node behaves the same way, announcing a new
 declaration only on parent selection change or peer link up/down. When the
 topology is stable, change-driven gossip stops; what remains is the resend of
-any announce that the link's receiver reports have not confirmed, and, on a
-node with two or more peers, a re-broadcast of the unchanged declaration every
-`reeval_interval_secs`.
+any announce that the link's receiver reports have not confirmed, the unchanged
+declaration that the end that began a link rekey sends the other after it, and,
+on a node with two or more peers, a re-broadcast of the unchanged declaration
+every `reeval_interval_secs`.
 
 ### Expected Steady State Properties
 
 **Gossip volume.** Each topology change event produces an update of roughly 100
 bytes for the node's own declaration, plus a variable delta for changed
 ancestors, giving a total ranging from O(100 bytes) to O(depth * 100 bytes). In
-steady state with no topology changes, the only gossip is the re-broadcast of
-unchanged declarations by nodes with two or more peers, one TreeAnnounce per
-peer every `reeval_interval_secs`. Change-driven traffic resumes only when
-links change or nodes join and depart, and remains negligible compared to
-application traffic.
+steady state with no topology changes, the only gossip is of unchanged
+declarations: the re-broadcast by nodes with two or more peers, one TreeAnnounce
+per peer every `reeval_interval_secs`, and one TreeAnnounce per link rekey from
+the end that began it, about every two minutes by default, which is resent once
+where the link's reports are too slow to check it.
+Change-driven traffic resumes only when links change or nodes join and depart,
+and remains negligible compared to application traffic.
 
 **Memory usage.** Each node's `TreeState` stores its own entry (~100 bytes),
 direct peer entries (~100 bytes each), and ancestry entries (~100 bytes each,
@@ -779,7 +786,9 @@ peer with a path to A) and sits at depth 2.
 - B, C, D are direct children of A
 - E is child of C (one hop to A through C)
 - No change-driven gossip; TreeAnnounce traffic is the periodic
-  re-broadcast backstop only (from A, B, C and D; E has one peer)
+  re-broadcast backstop (from A, B, C and D; E has one peer) and one
+  announce after each link rekey, from the end that began it, on E's link
+  too
 
 **Link failure scenario**:
 

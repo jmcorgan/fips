@@ -1,4 +1,4 @@
-//! The traversal signal (FRC-1601 Section 5.1): a private message rumor,
+//! The traversal signal (FRC-1601): a private message rumor,
 //! kind 14, sealed by the node key, kind 13, and gift-wrapped by a one-time
 //! key as kind 21059, each layer NIP-44 encrypted to the receiver. Composed
 //! here rather than with nostr's NIP-59 builders, which emit kind 1059 and

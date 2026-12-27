@@ -29,16 +29,18 @@ use fips_core::utils::hash::{HashMap, KeyedHasher};
 /// Two peers that each have the other as `auto_connect` simultaneously run an
 /// initiator traversal *and* a responder traversal for the same peer, binding a
 /// separate UDP socket per session. Each node then emits two
-/// `BootstrapEvent::Established` events and `adopt_established_traversal` keeps
-/// only the first on a non-deterministic race; when the two nodes' independent
-/// races resolve to mismatched sessions, each side's Noise msg1 lands on a peer
-/// port the peer already stopped draining and both handshakes stall.
+/// `BootstrapEvent::Established` events, and the node adopts and dials over
+/// each: the smaller `NodeAddr` keeps the socket of the later event, and the
+/// larger keeps both unless it has linked over the first by the time the second
+/// finishes. A larger node that holds only the first, for that reason or
+/// because its release keeps one, holds the one its peer dropped: each side's
+/// Noise msg1 lands on a peer port the peer already stopped draining, and the
+/// handshake stalls or the link just made goes silent.
 ///
 /// To collapse the four-socket dance to a single, guaranteed-matching socket
 /// pair, both nodes deterministically keep the session **initiated by the
 /// smaller `NodeAddr`** — reusing the project's existing NodeAddr tie-breaker
-/// convention (`cross_connection_winner`, the rekey dual-init resolution, and
-/// the dual-cross-init adopt path in `crates/fips/src/node/lifecycle/mod.rs`).
+/// convention (`cross_connection_winner` and the rekey dual-init resolution).
 ///
 /// This is evaluated on the responder path, where the session being handled is
 /// *peer-initiated*. It returns `true` (suppress this responder session) only

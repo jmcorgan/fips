@@ -1,7 +1,7 @@
 //! A session peer's own authenticated coordinates against verified
 //! precedence, and the endpoint's write of them.
 //!
-//! FRC-1404 Section 4.5.2: a node must not refuse under verified precedence
+//! FRC-1404: a node must not refuse under verified precedence
 //! the hint write a session endpoint makes, under the address of the
 //! session's peer, from the coordinates the peer states for itself in a
 //! message of the session that has authenticated, when those coordinates

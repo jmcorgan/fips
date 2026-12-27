@@ -1,6 +1,5 @@
 //! The ceiling on the initiator's cutover: an initiator must cut over no
-//! later than `REKEY_CHECK_INTERVAL`, at most 1 s, after its rekey msg2
-//! completes (FRC-1201, Sections 3.5 and 7.4).
+//! later than 1 s after its rekey msg2 completes (FRC-1201).
 //!
 //! The node cuts over only when it polls its link rekey machines, and the
 //! receive loop polls them once per [`TICK`] (`dataplane/rx_loop.rs`, the

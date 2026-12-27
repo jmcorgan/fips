@@ -14,7 +14,7 @@
 # Source of this file's first version, the two crossings (starts 1 and 3 of
 # the settlement tests), each in both address orders and at both settings:
 #
-# - The core's lines: FRC-1201 Section 5.6. The smaller node moves onto its
+# - The core's lines: FRC-1201. The smaller node moves onto its
 #   own dial's session, takes the msg2's source as the peer's address and
 #   holds the link as the link it dialed, set up at the address it dialed;
 #   the larger keeps its inbound handshake. The joint world's
@@ -26,7 +26,7 @@
 #   dialed (`legacy/findings.rs`, the two crossings, smaller node first),
 #   at the pair it dialed. A peering promoted on a msg1 is unheard until a
 #   frame arrives or a move onto the node's own dial, which counts it heard
-#   (FRC-1201 Section 5.5); the `heard` of each line from a move on was read
+#   (FRC-1201); the `heard` of each line from a move on was read
 #   from a run of real nodes, once the node set it there, and in the
 #   crossings over two transports, which no real pair ran then, follows
 #   the same rule. Real nodes on fips-mesh's mixed world (the
@@ -44,7 +44,7 @@
 # crossing; each in both address orders and, but start 18's, at both
 # settings. Their lines were taken the same way: the node's from a run of
 # the model of the node, the `core` lines where joint nodes differed, and
-# both read line by line against FRC-1201 Section 5.6 and the model. Joint
+# both read line by line against FRC-1201 and the model. Joint
 # nodes again differed only at the smaller node of a crossing, from the step
 # it reads its own msg2: its link record's direction, and its setup pair
 # where the two dials' pairs differ. A start no step can express is listed
@@ -64,14 +64,13 @@
 # address its link does not hold, in both address orders and at both
 # settings. Its lines were written from the model's `DeferredRedial` rule
 # before any side ran them: the responder answers the second msg1 and keeps
-# its peering, unheard, through the dialer's move onto its own second dial
-# (FRC-1201 Section 5.6's own-dial rule), and holds the dialer's TCP
-# connection, heard, once the heal delivers the dialer's first frame under
+# its peering, unheard, through the dialer's move onto its own
+# second dial (FRC-1201), and holds the dialer's TCP connection,
+# heard, once the heal delivers the dialer's first frame under
 # it. The joint world and real nodes then gave the same lines. FRC-1201
-# now states these outcomes: the redial answered into a candidate peering
-# that the dialer's first frame installs (Section 5.7, "A redial"), and
-# the dialer's move onto its own second dial (Section 5.6, "A held link
-# this node dialed").
+# now states these outcomes: the redial answered into a
+# candidate peering that the dialer's first frame installs,
+# and the dialer's move onto its own second dial.
 #
 # A redial proven by a frame from another transport than the redial's, at
 # the held link's address, moves the held link onto the redial's session

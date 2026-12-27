@@ -17,7 +17,8 @@ plain name runs multipath off, and its `_with_multipath_on` sibling runs it
 on. They are two tests and not one loop, since a pin that fails in a loop's
 first pass would never reach the second, and each pin has a line of its own
 in `testing/ignored-tests.txt`. `readings.rs` runs on, but for its one test
-named for off. The other files run off, which is what they test.
+named for off, and the redial and rekey tests of `carry.rs` run both ways
+under the same naming. The other files run off, which is what they test.
 
 ## Files
 
@@ -51,9 +52,19 @@ named for off. The other files run off, which is what they test.
   replayed: the dial is kept, no handshake or per-peer map grows, and the
   genuine msg2 still completes the dial. How many forged msg2s are read is
   not asserted.
-- `carry.rs`: per-peer state across a change of the peer's link: a peer
-  promoted for an identity announced to just now, or replaced by a restart at
-  a msg3 or a msg2, is sent a TreeAnnounce at once.
+- `carry.rs`: per-peer state across a change of the peer's link or
+  session: a peer promoted for an identity announced to just now, or
+  replaced by a restart at a msg3 or a msg2, is sent a TreeAnnounce at once;
+  a redial by a peer that had dropped the link, which the node moves onto at
+  its msg3 (from either address order, and off a link either end dialed),
+  and this node's own rekey at a peer that had dropped it (both orders),
+  send that peer the tree announce and the filter again, after which the
+  node is again in the filter its peer sends on; an ordinary rekey sends
+  each of the two once, from the end that began it and to the other alone,
+  within the send limits and with no change to what any node holds, on the
+  full timers too. All these run with multipath off and on, but for the send
+  limits, which run with it off. A rekey that reveals a restart sends no
+  second pair.
 - `clock.rs`: settlement intervals against steps of the wall clock:
   handshake timers against forward and backward steps, an inbound leg
   holding its msg2 reaped at its timeout, the shown start and idle times of

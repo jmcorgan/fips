@@ -10,7 +10,7 @@
 /// Milliseconds on the node's clock.
 pub type Ms = u64;
 
-/// A node's address, compared as FRC-1201 Section 5.6 orders node
+/// A node's address, compared as FRC-1201 orders node
 /// addresses. Only the order matters to the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Node(pub u8);
@@ -33,7 +33,7 @@ pub struct Hs(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bytes(pub u32);
 
-/// A peer's startup epoch (FRC-1201 Section 5.5).
+/// A peer's startup epoch (FRC-1201).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Epoch(pub u32);
 

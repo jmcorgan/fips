@@ -20,7 +20,7 @@
 //! identity the msg1 is to prove, whether it is a resend to an answered
 //! msg1's leg, and whether it is on a held peer's link.
 //!
-//! The close rule (FRC-1201 Section 5.6, and the multipath draft's release
+//! The close rule (FRC-1201, and the multipath draft's release
 //! rule): a connection at a transport and address is in use while some
 //! live link other than the one being retired uses it, as its setup
 //! address while its handshake is in flight or before it has a bundle, or

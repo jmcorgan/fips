@@ -825,8 +825,8 @@ async fn answered_from(nodes: &mut [TestNode], dialed: TransportAddr, answered: 
 
 /// A dial answered from another address than the one dialed: the dialer
 /// holds the dial's link, `Outbound` and set up at the address it dialed,
-/// which a redial needs (FRC-1201, Section 5.7, rule 4.1), and the peer at
-/// the msg2's pair, a path of the link's bundle (Section 5.6). The index
+/// which tells a msg1 on the link from a redial (FRC-1201), and the peer at
+/// the msg2's pair, a path of the link's bundle. The index
 /// names the link at both, and the pair of the link it left at neither.
 async fn adopted_address(on: bool) {
     let mut nodes = dialed_pair(on).await;

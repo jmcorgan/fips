@@ -13,9 +13,10 @@
 //! [`Output::Free`](super::output::Output::Free).
 //!
 //! A same-epoch msg1 from a held identity goes to that peer's rekey
-//! machine, which keeps FRC-1201 Section 5.7 rules 3.1, 3.2 and 4.1 to
-//! 4.5. The machine's replacement request, redial request, restart report
-//! and teardown come back as [`Input::Replace`], [`Input::Redial`],
+//! machine, which keeps what FRC-1201 says of a resend, a copy, and a msg1
+//! on a link old enough to rekey. The machine's replacement
+//! request, redial request, restart report and teardown
+//! come back as [`Input::Replace`], [`Input::Redial`],
 //! [`Input::Restarted`] and [`Input::Ended`]. A frame that authenticates
 //! under a redial's answer, which no peer holds yet, comes back as
 //! [`Input::LegHeard`]. The path inputs mirror the path bundle's outputs with
@@ -143,13 +144,13 @@ pub enum Input<X = Infallible> {
         reachable: bool,
     },
     /// The rekey machine asked for this same-epoch msg1 to replace the
-    /// peering (rule 3.3): a fresh msg1, or a resend of one the unheard
+    /// peering: a fresh msg1, or a resend of one the unheard
     /// floor put off ([`super::gates::Gates::again`]).
     Replace(Read),
     /// The rekey machine asked for this fresh same-epoch msg1, which arrived
-    /// off the held peer's established link, to be answered into a redial
-    /// (FRC-1201 Section 5.7). The held peer is left as it is. An
-    /// admitted redial is asked for its answer as any msg1 is; when the
+    /// off the held peer's established link, to be answered into a
+    /// redial (FRC-1201). The held peer is left as it is. An admitted
+    /// redial is asked for its answer as any msg1 is; when the
     /// [`Input::Hello`] that follows draws a fresh
     /// [`Output::Answer`](super::output::Output::Answer), the shell records
     /// the msg1's ephemeral in the held link's machine
@@ -255,7 +256,7 @@ pub enum Input<X = Infallible> {
     /// A frame of the held peer authenticated under the session its rekey
     /// machine answered a msg1 into, where that answer went out on the
     /// connection the msg1 arrived on because the link's own connection
-    /// had gone (FRC-1201 Section 5.7): the peer opened that connection,
+    /// had gone (FRC-1201): the peer opened that connection,
     /// and the link now runs on it.
     Adopted {
         /// The peer.

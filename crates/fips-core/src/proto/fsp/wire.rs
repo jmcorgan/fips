@@ -348,10 +348,10 @@ pub fn parse_encrypted_coords(
 // Endpoint Checks
 // ============================================================================
 //
-// FRC-1501 Section 5.1: a session endpoint discards silently a message whose
+// FRC-1501: a session endpoint discards silently a message whose
 // `payload_len` is not the length its phase gives, that sets a reserved bit,
 // or that is a handshake message or routing signal with bytes after its body.
-// A transit reads the coordinates of the same messages (Section 4.7) and is
+// A transit reads the coordinates of the same messages and is
 // not required to make these checks, so the decoders and parsers it shares
 // with the endpoint stay as lenient as they are, and the checks sit beside
 // them for the endpoint to call. The routing-signal decoders, which only the
@@ -710,7 +710,7 @@ impl SessionSetup {
     }
 
     /// Decode as a session endpoint must: refuse a body that sets a flag bit
-    /// or has bytes after its Noise message (FRC-1501 Section 5.1).
+    /// or has bytes after its Noise message (FRC-1501).
     pub fn decode_strict(payload: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(payload);
         let setup = Self::read(&mut reader)?;
@@ -827,7 +827,7 @@ impl SessionAck {
     }
 
     /// Decode as a session endpoint must: refuse a body that sets a flag bit
-    /// or has bytes after its Noise message (FRC-1501 Section 5.1).
+    /// or has bytes after its Noise message (FRC-1501).
     pub fn decode_strict(payload: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(payload);
         let ack = Self::read(&mut reader)?;
@@ -924,7 +924,7 @@ impl SessionMsg3 {
     }
 
     /// Decode as a session endpoint must: refuse a body that sets a flag bit
-    /// or has bytes after its Noise message (FRC-1501 Section 5.1).
+    /// or has bytes after its Noise message (FRC-1501).
     pub fn decode_strict(payload: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(payload);
         let msg3 = Self::read(&mut reader)?;

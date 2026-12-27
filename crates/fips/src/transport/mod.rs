@@ -89,7 +89,7 @@ pub(crate) use stats_common::PoolCounters;
 // ============================================================================
 
 /// Least MTU in bytes a transport may run with, configured or taken from its
-/// interface (FRC-1301 Section 4.3.1). FRC-2301 states no such floor of its
+/// interface (FRC-1301). FRC-2301 states no such floor of its
 /// own, so this line keeps version 1's. A Bluetooth channel whose peer takes
 /// less is refused by the same bound.
 pub(crate) const MTU_FLOOR: u16 = 256;

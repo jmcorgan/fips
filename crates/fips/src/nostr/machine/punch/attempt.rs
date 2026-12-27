@@ -1,4 +1,4 @@
-//! A punch attempt, as a machine (FRC-1601 Section 6.3).
+//! A punch attempt, as a machine (FRC-1601).
 //!
 //! The attempt probes every planned target once a round, from the start the
 //! punch hint names until its duration has passed, and reads what arrives on

@@ -1,4 +1,4 @@
-//! Tests of the traversal signal codec: FRC-1601 Appendix C.9 opened, the
+//! Tests of the traversal signal codec: the sample of FRC-1601 opened, the
 //! wrap's signature check, the seal's backdating, and who can open a wrap.
 
 use nostr::event::Kind;
@@ -9,13 +9,13 @@ use super::super::tests::{
 };
 use super::*;
 
-/// The sample wrap of FRC-1601 C.9, from node A to node B.
+/// The sample wrap of FRC-1601, from node A to node B.
 const C9: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/nostr/fixtures/frc1601/c9.json"
 ));
 
-/// A wrap from node A to node B carrying `body`, built at C.1's time with
+/// A wrap from node A to node B carrying `body`, built at the vectors' time with
 /// draws from a generator seeded with `seed`.
 fn wrap_from_a_to_b(body: &str, seed: u64) -> Event {
     let a = signer(NODE_A_SECRET);
@@ -36,8 +36,8 @@ fn wrap_from_a_to_b(body: &str, seed: u64) -> Event {
     .expect("wrap")
 }
 
-/// Node B opens C.9's sample: the seal is the one C.9 step 2 gives, signed
-/// by node A, and the rumor inside is C.6's.
+/// Node B opens the sample: the seal is the one FRC-1601 gives, signed by
+/// node A, and so is the rumor inside.
 #[test]
 fn opening_the_frc_1601_c9_sample_gives_its_seal_and_the_c6_rumor() {
     let wrap = Event::from_json(C9).expect("the sample parses");

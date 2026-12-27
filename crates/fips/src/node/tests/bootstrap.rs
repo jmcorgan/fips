@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::EstablishedTraversal;
-use crate::config::{TransportInstances, UdpConfig};
+use crate::config::{TcpConfig, TransportInstances, UdpConfig};
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2, PHASE_MSG3};
+use crate::transport::tcp::TcpTransport;
 use crate::transport::udp::UdpTransport;
 use crate::utils::index::IndexAllocator;
 use std::collections::{HashMap, HashSet};
@@ -1390,4 +1391,633 @@ async fn a_punched_udp_instance_carries_the_nostr_classifier() {
     for (_, transport) in node.transports.iter_mut() {
         transport.stop().await.ok();
     }
+}
+
+/// How long the tests below wait for packets that cross real sockets.
+///
+/// A wait, not a window: a healthy run returns in milliseconds. The bound is
+/// sized for a loaded host.
+const PEERING_BOUND: Duration = Duration::from_secs(10);
+
+/// One end of the traversal tests below: a running node with a UDP
+/// transport of its own, whose received packets the test hands on, so it can
+/// say in which order the two ends' packets are taken.
+struct End {
+    node: Node,
+    rx: crate::transport::PacketRx,
+    engine: std::sync::Arc<crate::nostr::NostrRendezvous>,
+    /// The node's own UDP transport and its address.
+    own: TransportId,
+    addr: std::net::SocketAddr,
+}
+
+/// How far one [`run`] step moves the clocks.
+const STEP: Duration = Duration::from_millis(500);
+
+/// The seconds a dial stays in flight when nothing answers it.
+const DIAL_SECS: u64 = 30;
+
+impl End {
+    async fn new(identity: Identity, config: Config) -> End {
+        let mut node = Node::with_identity(identity, config).unwrap();
+        let (tx, rx) = packet_channel(256);
+        let own = node.allocate_transport_id();
+        let udp = UdpConfig {
+            bind_addr: Some("127.0.0.1:0".to_string()),
+            mtu: Some(1280),
+            ..Default::default()
+        };
+        let mut udp = UdpTransport::new(own, None, udp, tx.clone());
+        udp.start_async().await.unwrap();
+        let addr = udp.local_addr().unwrap();
+        node.transports.insert(own, TransportHandle::Udp(udp));
+        node.supervisor.packet_tx = Some(tx);
+        node.supervisor.state = NodeState::Running;
+        let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+        node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+        End {
+            node,
+            rx,
+            engine,
+            own,
+            addr,
+        }
+    }
+
+    fn id(&self) -> PeerIdentity {
+        PeerIdentity::from_pubkey_full(self.node.identity().pubkey_full())
+    }
+
+    /// Dial `peer` at `addr` from the node's own transport.
+    async fn dial(&mut self, peer: PeerIdentity, addr: std::net::SocketAddr) {
+        self.node
+            .initiate_connection(self.own, TransportAddr::from_socket_addr(addr), Some(peer))
+            .await
+            .expect("precondition: the dial starts");
+    }
+
+    /// A traversal to `peer` at `remote` on `socket` finishes: queue its
+    /// event, which the next [`End::poll`] takes.
+    fn traversed(
+        &self,
+        peer: PeerIdentity,
+        remote: std::net::SocketAddr,
+        socket: std::net::UdpSocket,
+    ) {
+        self.engine
+            .push_event_for_test(crate::nostr::BootstrapEvent::Established {
+                traversal: EstablishedTraversal::new("sess", peer.npub(), remote, socket),
+            });
+    }
+
+    /// Give the node a listening TCP transport and return its id and
+    /// address.
+    async fn listen_tcp(&mut self) -> (TransportId, TransportAddr) {
+        let id = self.node.allocate_transport_id();
+        let config = TcpConfig {
+            bind_addr: Some("127.0.0.1:0".to_string()),
+            ..Default::default()
+        };
+        let tx = self.node.supervisor.packet_tx.clone().unwrap();
+        let mut tcp = TcpTransport::new(id, None, config, tx);
+        tcp.start_async().await.unwrap();
+        let addr = TransportAddr::from_socket_addr(tcp.local_addr().unwrap());
+        self.node.transports.insert(id, TransportHandle::Tcp(tcp));
+        (id, addr)
+    }
+
+    async fn poll(&mut self) {
+        self.node.poll_nostr_rendezvous().await;
+    }
+
+    /// Hand `packet` to the node. It is stamped with the test's wall clock:
+    /// a UDP transport stamps what it reads on a thread of its own, which
+    /// the test's steps do not move.
+    async fn take(&mut self, mut packet: crate::transport::ReceivedPacket) {
+        packet.timestamp_ms = Node::now_ms();
+        self.node.process_packet(packet).await;
+    }
+
+    /// Wait until `n` msg1s have arrived and return them, untaken.
+    async fn msg1s(&mut self, n: usize) -> Vec<crate::transport::ReceivedPacket> {
+        let mut got = Vec::new();
+        while got.len() < n {
+            let packet = timeout(PEERING_BOUND, self.rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{} of {n} msg1s arrived", got.len()))
+                .expect("the packet channel is open");
+            assert_eq!(packet.data[0] & 0x0f, PHASE_MSG1, "a msg1 arrives");
+            got.push(packet);
+        }
+        got
+    }
+
+    /// The transports adopted from traversals that are still held.
+    fn adopted(&self) -> Vec<TransportId> {
+        let udp = |handle: &TransportHandle| matches!(handle, TransportHandle::Udp(_));
+        let held = self.node.transports.iter().filter(|(_, h)| udp(h));
+        let mut ids: Vec<_> = held.map(|(id, _)| *id).collect();
+        ids.retain(|id| *id != self.own);
+        for id in &ids {
+            assert!(
+                self.node
+                    .supervisor
+                    .nostr_rendezvous
+                    .is_bootstrap_transport(id),
+                "{id} is held but not recorded as adopted"
+            );
+        }
+        ids
+    }
+}
+
+/// The adopted transports of `end` that nothing is on.
+fn unused(end: &End) -> Vec<TransportId> {
+    let mut ids = end.adopted();
+    ids.retain(|id| !end.node.transport_in_use(*id));
+    ids
+}
+
+/// How many path candidates on `transport` the link of `end` with `other`
+/// holds.
+fn candidates_on(end: &End, other: &End, transport: TransportId) -> usize {
+    let peer = end.node.get_peer(other.node.node_addr()).unwrap();
+    peer.bundle()
+        .iter()
+        .flat_map(|bundle| bundle.candidates().iter())
+        .filter(|c| c.transport() == transport)
+        .count()
+}
+
+/// The larger and the smaller of two nodes, and a socket nothing answers at.
+async fn larger_smaller_hole(multipath: bool) -> (End, End, std::net::UdpSocket) {
+    let config = super::settle::with_path(Config::new(), multipath);
+    larger_smaller_with(config.clone(), config).await
+}
+
+/// [`larger_smaller_hole`] with a configuration for each node.
+async fn larger_smaller_with(larger: Config, smaller: Config) -> (End, End, std::net::UdpSocket) {
+    crate::time::freeze();
+    let (small, large) = super::spanning_tree::ordered_ids(true, Identity::generate);
+    let l = End::new(large, larger).await;
+    let s = End::new(small, smaller).await;
+    assert!(l.node.node_addr() > s.node.node_addr());
+    (l, s, loopback_socket().0)
+}
+
+/// A bound loopback socket and its address.
+fn loopback_socket() -> (std::net::UdpSocket, std::net::SocketAddr) {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap();
+    (socket, addr)
+}
+
+/// Hand both nodes what they are sent until nothing has arrived for a while.
+async fn pump(a: &mut End, b: &mut End) {
+    let mut quiet = 0;
+    while quiet < 3 {
+        let mut moved = false;
+        for end in [&mut *a, &mut *b] {
+            while let Ok(packet) = end.rx.try_recv() {
+                end.take(packet).await;
+                moved = true;
+            }
+        }
+        quiet = if moved { 0 } else { quiet + 1 };
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// Run both nodes for `secs` seconds of their clocks.
+async fn run(a: &mut End, b: &mut End, secs: u64) {
+    pump(a, b).await;
+    for _ in 0..secs * 1000 / STEP.as_millis() as u64 {
+        tick_both(a, b).await;
+        pump(a, b).await;
+    }
+}
+
+/// Move the clocks one [`STEP`] and tick both nodes.
+async fn tick_both(a: &mut End, b: &mut End) {
+    crate::time::advance(STEP);
+    crate::time::step_wall(STEP.as_millis() as i64);
+    super::roam_redial::tick(&mut a.node).await;
+    super::roam_redial::tick(&mut b.node).await;
+}
+
+/// Assert that each node holds the other as its one peer, both on the same
+/// session, with no handshake left and no link but the peer's.
+fn assert_one_link(a: &End, b: &End, when: &str) {
+    for (end, other) in [(a, b), (b, a)] {
+        assert_eq!(end.node.peer_count(), 1, "{when}: one peer");
+        assert_eq!(end.node.link_count(), 1, "{when}: one link");
+        assert_eq!(end.node.connection_count(), 0, "{when}: no handshake left");
+        let mine = end.node.get_peer(other.node.node_addr()).unwrap();
+        let theirs = other.node.get_peer(end.node.node_addr()).unwrap();
+        assert!(mine.has_session(), "{when}: a session");
+        assert!(mine.our_index().is_some(), "{when}: an index");
+        assert_eq!(
+            mine.our_index(),
+            theirs.their_index(),
+            "{when}: the same session at both ends"
+        );
+    }
+}
+
+/// The link of `end` with `other` runs on an adopted transport.
+fn on_adopted(end: &End, other: &End) -> bool {
+    let at = end
+        .node
+        .get_peer(other.node.node_addr())
+        .and_then(|peer| peer.transport_id());
+    at.is_some_and(|id| end.adopted().contains(&id))
+}
+
+async fn stop_ends(ends: [End; 2]) {
+    for mut end in ends {
+        stop_transports(&mut end.node).await;
+    }
+}
+
+/// The larger node has dials to dead addresses in flight, one or as many as
+/// it may have at once, when a traversal to the same peer finishes. The
+/// smaller node, which dials over its end of the traversed path and nowhere
+/// else, reaches it there.
+#[tokio::test]
+async fn the_larger_node_with_a_dead_dial_in_flight_links_over_the_traversed_path() {
+    for (multipath, dials) in [(false, 1), (true, 1), (true, 4)] {
+        let (mut l, mut s, _hole) = larger_smaller_hole(multipath).await;
+        let holes: Vec<_> = (0..dials).map(|_| loopback_socket()).collect();
+        for (_, at) in &holes {
+            l.dial(s.id(), *at).await;
+        }
+        assert_eq!(l.node.connection_count(), dials, "precondition: the dials");
+
+        let ((sl, at_l), (ss, at_s)) = (loopback_socket(), loopback_socket());
+        l.traversed(s.id(), at_s, sl);
+        s.traversed(l.id(), at_l, ss);
+        l.poll().await;
+        s.poll().await;
+        run(&mut l, &mut s, DIAL_SECS - 5).await;
+
+        assert!(
+            on_adopted(&l, &s) && on_adopted(&s, &l),
+            "no link over the traversed path (multipath {multipath}, {dials} dials): \
+             larger {} peers {} transports, smaller {} peers {} transports",
+            l.node.peer_count(),
+            l.node.transport_count(),
+            s.node.peer_count(),
+            s.node.transport_count(),
+        );
+        run(&mut l, &mut s, 10).await;
+        assert_one_link(&l, &s, "after the dead dial ended");
+        assert!(on_adopted(&l, &s) && on_adopted(&s, &l));
+        stop_ends([l, s]).await;
+    }
+}
+
+/// Both nodes have a dead dial in flight and finish a traversal at once, so
+/// their msg1s cross on the traversed path. Whichever is taken first, they
+/// end with one link on it and the same session at both ends.
+#[tokio::test]
+async fn two_nodes_that_dial_over_one_traversed_path_at_once_end_with_one_session() {
+    for multipath in [false, true] {
+        for larger_first in [false, true] {
+            let (mut l, mut s, hole) = larger_smaller_hole(multipath).await;
+            l.dial(s.id(), hole.local_addr().unwrap()).await;
+            s.dial(l.id(), hole.local_addr().unwrap()).await;
+
+            let ((sl, at_l), (ss, at_s)) = (loopback_socket(), loopback_socket());
+            l.traversed(s.id(), at_s, sl);
+            s.traversed(l.id(), at_l, ss);
+            l.poll().await;
+            s.poll().await;
+            let to_l = l.msg1s(1).await;
+            let to_s = s.msg1s(1).await;
+            for l_turn in [larger_first, !larger_first] {
+                let (end, packets) = if l_turn {
+                    (&mut l, &to_l)
+                } else {
+                    (&mut s, &to_s)
+                };
+                for packet in packets {
+                    end.take(packet.clone()).await;
+                }
+            }
+            run(&mut l, &mut s, DIAL_SECS + 5).await;
+            assert_one_link(&l, &s, "after the crossed dials");
+            assert!(on_adopted(&l, &s) && on_adopted(&s, &l));
+            stop_ends([l, s]).await;
+        }
+    }
+}
+
+/// The larger node's direct dial and its dial over the traversed path both
+/// reach the smaller node, whose own dial crosses them. In every order the
+/// smaller node can take them in, both ends settle on one session.
+#[tokio::test]
+async fn a_live_direct_dial_beside_a_traversed_path_ends_with_one_session() {
+    for multipath in [false, true] {
+        for larger_first in [false, true] {
+            for reversed in [false, true] {
+                let (mut l, mut s, _hole) = larger_smaller_hole(multipath).await;
+                let ((sl, at_l), (ss, at_s)) = (loopback_socket(), loopback_socket());
+                l.dial(s.id(), s.addr).await;
+                l.traversed(s.id(), at_s, sl);
+                s.traversed(l.id(), at_l, ss);
+                s.poll().await;
+                l.poll().await;
+                let to_l = l.msg1s(1).await;
+                let mut to_s = s.msg1s(2).await;
+                to_s.sort_by_key(|packet| (packet.transport_id == s.own) == reversed);
+                for l_turn in [larger_first, !larger_first] {
+                    let (end, packets) = if l_turn {
+                        (&mut l, &to_l)
+                    } else {
+                        (&mut s, &to_s)
+                    };
+                    for packet in packets {
+                        end.take(packet.clone()).await;
+                    }
+                }
+                run(&mut l, &mut s, DIAL_SECS + 5).await;
+                assert_one_link(
+                    &l,
+                    &s,
+                    &format!(
+                        "multipath {multipath}, larger first {larger_first}, reversed {reversed}"
+                    ),
+                );
+                stop_ends([l, s]).await;
+            }
+        }
+    }
+}
+
+/// The larger node's direct dial succeeds while its dial over the traversed
+/// path gets no answer, because the smaller node was linked already when its
+/// own traversal finished and dropped it. The traversed socket is held until
+/// that dial ends, and then the transport, its record, the handshake, the
+/// link, the address as a path candidate and the socket itself are gone.
+#[tokio::test]
+async fn an_unused_traversed_socket_goes_when_its_dial_ends() {
+    for multipath in [false, true] {
+        let (mut l, mut s, _hole) = larger_smaller_hole(multipath).await;
+        let ((sl, at_l), (ss, at_s)) = (loopback_socket(), loopback_socket());
+        l.dial(s.id(), s.addr).await;
+        l.traversed(s.id(), at_s, sl);
+        l.poll().await;
+        let adopted = l.adopted();
+        assert_eq!(adopted.len(), 1, "the traversed socket is adopted");
+
+        let msg1s = s.msg1s(1).await;
+        // The link comes up some seconds into the dials, so it has been
+        // heard from within the heartbeat interval when the unused one ends.
+        crate::time::advance(Duration::from_secs(4));
+        crate::time::step_wall(4000);
+        for packet in msg1s {
+            s.take(packet).await;
+        }
+        // The smaller node holds the peer once the msg3 has reached it.
+        timeout(PEERING_BOUND, async {
+            while s.node.peer_count() == 0 {
+                pump(&mut l, &mut s).await;
+            }
+        })
+        .await
+        .expect("precondition: the direct dial links the two");
+        s.traversed(l.id(), at_l, ss);
+        s.poll().await;
+        assert!(s.adopted().is_empty(), "precondition: dropped when linked");
+        run(&mut l, &mut s, 5).await;
+        assert_eq!(l.node.peer_count(), 1, "linked by the direct dial");
+        assert_eq!(l.node.connection_count(), 1, "the other dial goes on");
+        assert_eq!(l.adopted(), adopted);
+
+        run(&mut l, &mut s, DIAL_SECS).await;
+        assert_one_link(&l, &s, "after the unused dial ended");
+        let peer = l.node.get_peer(s.node.node_addr()).unwrap();
+        assert_eq!(peer.transport_id(), Some(l.own));
+        assert!(l.adopted().is_empty(), "the transport is gone");
+        let rendezvous = &l.node.supervisor.nostr_rendezvous;
+        assert!(!rendezvous.is_bootstrap_transport(&adopted[0]));
+        assert!(rendezvous.bootstrap_peer(&adopted[0]).is_none());
+        assert_eq!(candidates_on(&l, &s, adopted[0]), 0, "candidates left");
+        std::net::UdpSocket::bind(at_l).expect("the socket is closed");
+        stop_ends([l, s]).await;
+    }
+}
+
+/// Two nodes finish a traversal while the smaller one's TCP connection to the
+/// larger is still opening, and run for 5 s. The dial over that connection is
+/// answered once they are linked over the traversed path, and moves the link
+/// to it. Returns the larger node, the smaller one, and the traversed
+/// transport, which nothing is on any more at the smaller one.
+async fn crossed_off_a_traversal(
+    larger_path: bool,
+    smaller_path: bool,
+    larger_first: bool,
+) -> (End, End, TransportId) {
+    let config = |on| super::settle::with_path(Config::new(), on);
+    let (mut l, mut s, hole) = larger_smaller_with(config(larger_path), config(smaller_path)).await;
+    let (_, tcp_l) = l.listen_tcp().await;
+    let (tcp_s, _) = s.listen_tcp().await;
+    l.dial(s.id(), hole.local_addr().unwrap()).await;
+    let to = l.id();
+    let dial = s.node.initiate_connection(tcp_s, tcp_l.clone(), Some(to));
+    dial.await.unwrap();
+    assert_eq!(s.node.connection_count(), 0, "precondition: connecting");
+
+    let ((sl, at_l), (ss, at_s)) = (loopback_socket(), loopback_socket());
+    l.traversed(s.id(), at_s, sl);
+    s.traversed(l.id(), at_l, ss);
+    if larger_first {
+        l.poll().await;
+        s.poll().await;
+    } else {
+        s.poll().await;
+        l.poll().await;
+    }
+    // The connection opens and packets arrive in real time, which the steps
+    // of the test's clocks do not wait for, so each part is waited for here.
+    let on = |end: &End, other: &End| {
+        let peer = end.node.get_peer(other.node.node_addr());
+        peer.and_then(|peer| peer.transport_id())
+    };
+    let open = |s: &End| {
+        let tcp = s.node.get_transport(&tcp_s).unwrap();
+        tcp.connection_state(&tcp_l) == crate::transport::ConnectionState::Connected
+    };
+    timeout(PEERING_BOUND, async {
+        while !(open(&s) && on(&l, &s).is_some() && on(&s, &l).is_some()) {
+            pump(&mut l, &mut s).await;
+        }
+        // On its next tick the smaller node dials over the connection and
+        // sends its first frames on the link. They come over two sockets, in
+        // either order. The larger node is handed the frames first, only so
+        // that every run takes them in the same order.
+        tick_both(&mut l, &mut s).await;
+        let is_msg1 =
+            |packet: &crate::transport::ReceivedPacket| packet.data[0] & 0x0f == PHASE_MSG1;
+        let mut came = Vec::new();
+        while !(came.iter().any(is_msg1) && came.iter().any(|packet| !is_msg1(packet))) {
+            came.push(l.rx.recv().await.expect("the packet channel is open"));
+        }
+        came.sort_by_key(is_msg1);
+        for packet in came {
+            l.take(packet).await;
+        }
+        while on(&s, &l) != Some(tcp_s) {
+            pump(&mut l, &mut s).await;
+        }
+    })
+    .await
+    .expect("precondition: the dial over the connection moved the link");
+    run(&mut l, &mut s, 4).await;
+    let peer = s.node.get_peer(l.node.node_addr()).unwrap();
+    assert_eq!(peer.transport_id(), Some(tcp_s), "precondition: moved");
+    assert_eq!(unused(&s).len(), 1, "precondition: left with nothing on it");
+    let left = unused(&s)[0];
+    (l, s, left)
+}
+
+/// A crossing that moves the link to another dial leaves the traversed
+/// socket on nobody's link, with no dial left on it that will end. With
+/// multipath off it goes once it has been so for a dial's length, with its
+/// record. With multipath on at both ends the link takes the pair it left up
+/// again as a second path before that, so the socket is in use and stays.
+#[tokio::test]
+async fn a_traversed_socket_goes_after_a_crossing_moved_the_link_off_it() {
+    for multipath in [false, true] {
+        for larger_first in [false, true] {
+            let when = format!("multipath {multipath}, larger first {larger_first}");
+            let (mut l, mut s, left) =
+                crossed_off_a_traversal(multipath, multipath, larger_first).await;
+            run(&mut l, &mut s, DIAL_SECS + 5).await;
+            assert_one_link(&l, &s, &when);
+            assert_eq!(
+                s.adopted().contains(&left),
+                multipath,
+                "{when}: whether {left} is held is not whether the link has a path on it"
+            );
+            assert_eq!(s.node.transport_in_use(left), multipath, "{when}");
+            let rendezvous = &s.node.supervisor.nostr_rendezvous;
+            assert_eq!(
+                rendezvous.bootstrap_peer(&left).is_some(),
+                multipath,
+                "{when}"
+            );
+            assert!(unused(&s).is_empty(), "{when}: {:?} left", unused(&s));
+            assert!(unused(&l).is_empty(), "{when}: {:?} left", unused(&l));
+            stop_ends([l, s]).await;
+        }
+    }
+}
+
+/// The path candidates a link holds on an unused traversed socket, the pair
+/// it left and another, go with the socket. A peer without multipath has none
+/// of them opened, so they would keep their places in its table for as long
+/// as the link lasts.
+#[tokio::test]
+async fn an_unused_traversed_socket_takes_its_path_candidates_with_it() {
+    let (mut l, mut s, left) = crossed_off_a_traversal(false, true, true).await;
+    let candidate = fips_core::proto::path::Input::Candidate {
+        transport: left,
+        addr: TransportAddr::from_string("127.0.0.1:9"),
+        source: fips_core::proto::path::Source::Request,
+    };
+    let to = *l.node.node_addr();
+    s.node.step_path(&to, candidate).await;
+    assert_eq!(candidates_on(&s, &l, left), 2, "precondition: held");
+    assert_eq!(unused(&s), vec![left], "precondition: not opened");
+
+    run(&mut l, &mut s, DIAL_SECS + 5).await;
+    assert_one_link(&l, &s, "after the transport went");
+    assert!(!s.adopted().contains(&left));
+    assert_eq!(candidates_on(&s, &l, left), 0, "a candidate is left");
+    stop_ends([l, s]).await;
+}
+
+/// The smaller node gives up its own dial for a finished traversal, so it
+/// has one dial in flight, on the traversed path.
+#[tokio::test]
+async fn the_smaller_node_gives_up_its_dial_for_a_traversed_path() {
+    let (mut l, mut s, hole) = larger_smaller_hole(true).await;
+    s.dial(l.id(), hole.local_addr().unwrap()).await;
+    let dialled: Vec<_> = s.node.links().map(|link| link.link_id()).collect();
+
+    let ((sl, at_l), (ss, at_s)) = (loopback_socket(), loopback_socket());
+    s.traversed(l.id(), at_l, ss);
+    s.poll().await;
+    assert_eq!(s.node.connection_count(), 1, "one dial in flight");
+    assert_eq!(s.node.link_count(), 1);
+    let link = s.node.links().next().unwrap();
+    assert!(!dialled.contains(&link.link_id()), "its first dial is gone");
+    assert_eq!(vec![link.transport_id()], s.adopted());
+
+    l.traversed(s.id(), at_s, sl);
+    l.poll().await;
+    run(&mut l, &mut s, 5).await;
+    assert_one_link(&l, &s, "after the traversal");
+    assert!(on_adopted(&l, &s) && on_adopted(&s, &l));
+    stop_ends([l, s]).await;
+}
+
+/// Each node finishes two traversals with the other, as when each asked for
+/// one. The smaller node keeps only the later, so the larger one links only
+/// if it did not drop that one for having dialled over the earlier.
+#[tokio::test]
+async fn two_traversals_to_one_peer_end_with_one_link_over_the_one_the_smaller_node_kept() {
+    let (mut l, mut s, _hole) = larger_smaller_hole(true).await;
+    for _ in 0..2 {
+        let ((sl, at_l), (ss, at_s)) = (loopback_socket(), loopback_socket());
+        l.traversed(s.id(), at_s, sl);
+        s.traversed(l.id(), at_l, ss);
+    }
+    l.poll().await;
+    s.poll().await;
+    assert_eq!(s.adopted().len(), 1, "the smaller node keeps one");
+    run(&mut l, &mut s, 5).await;
+    assert!(on_adopted(&l, &s) && on_adopted(&s, &l), "linked");
+    run(&mut l, &mut s, DIAL_SECS).await;
+    assert_one_link(&l, &s, "after the other dial ended");
+    assert_eq!(l.adopted().len(), 1, "the unused one is gone");
+    stop_ends([l, s]).await;
+}
+
+/// A peer that keeps finishing traversals and never answers a handshake
+/// holds at most as many sockets as one peer may have addresses dialled at
+/// once, and none beyond the node's handshake limit.
+#[tokio::test]
+async fn traversals_beside_a_dial_are_bounded() {
+    for (max_connections, most) in [(256, 4), (2, 2)] {
+        let mut config = Config::new();
+        config.node.limits.max_connections = max_connections;
+        let (mut l, s, hole) = larger_smaller_with(config.clone(), config).await;
+        for _ in 0..6 {
+            let (socket, _) = loopback_socket();
+            l.traversed(s.id(), hole.local_addr().unwrap(), socket);
+        }
+        l.poll().await;
+        assert_eq!(l.adopted().len(), most, "limit {max_connections}");
+        assert_eq!(l.node.connection_count(), most);
+        stop_ends([l, s]).await;
+    }
+}
+
+/// The public hand-over still refuses a peer this node is dialling, whichever
+/// address is the larger.
+#[tokio::test]
+async fn the_public_handover_refuses_a_peer_being_dialled() {
+    let (mut l, mut s, hole) = larger_smaller_hole(true).await;
+    let (l_id, s_id) = (l.id(), s.id());
+    for (end, peer) in [(&mut l, s_id), (&mut s, l_id)] {
+        end.dial(peer, hole.local_addr().unwrap()).await;
+        let (socket, _) = loopback_socket();
+        let handoff = EstablishedTraversal::new("sess", peer.npub(), end.addr, socket);
+        let result = end.node.adopt_established_traversal(handoff).await;
+        assert!(matches!(result, Err(NodeError::PeerAlreadyExists(_))));
+        assert!(end.adopted().is_empty());
+    }
+    stop_ends([l, s]).await;
 }

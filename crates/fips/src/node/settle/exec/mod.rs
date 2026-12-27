@@ -81,13 +81,13 @@ pub(in crate::node) fn announce_line(t: &Transition) -> Option<&'static str> {
         Transition::Promote { .. } | Transition::Replace { .. } => {
             Some("Failed to send initial TreeAnnounce")
         }
-        Transition::Move { inbound: false, .. } | Transition::Keep { inbound: false, .. } => {
+        Transition::Move { .. } | Transition::Keep { inbound: false, .. } => {
             Some("Failed to send TreeAnnounce after cross-connection resolution")
         }
         Transition::Restarted => Some("Failed to send TreeAnnounce"),
-        // A crossing settled at the peer's msg3 sends no announce.
-        Transition::Move { inbound: true, .. }
-        | Transition::Keep { inbound: true, .. }
+        // A crossing kept at the peer's msg3 sends no announce: the peer
+        // was announced to when this node's own dial completed.
+        Transition::Keep { inbound: true, .. }
         | Transition::Cutover { .. }
         | Transition::Roam
         | Transition::Follow
@@ -146,6 +146,7 @@ impl Node {
                 let peers: Vec<NodeAddr> = self.peers.keys().copied().collect();
                 self.bloom_state.mark_all_updates_needed(peers);
             }
+            Effect::TreeAnnounce | Effect::BloomMark if skips_announces(&r.t) => {}
             Effect::TreeAnnounce => self.announce(r).await,
             Effect::Unpin => {
                 self.step_path(&r.peer, fips_core::proto::path::Input::Unpin)
@@ -224,6 +225,12 @@ impl Node {
             );
         }
     }
+}
+
+/// Whether a test's switch takes out what `t`, a move onto the peer's dial at
+/// its msg3, announces to the peer.
+fn skips_announces(t: &Transition) -> bool {
+    node_fault!(LegMoveSkipsAnnounces) && matches!(t, Transition::Move { inbound: true, .. })
 }
 
 /// Drop the peer's connected UDP socket if the pair it is on moved: a socket

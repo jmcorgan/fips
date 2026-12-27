@@ -10,30 +10,30 @@
 //! The rules, each as the current node has it unless said otherwise:
 //!
 //! - **A msg1** from an address whose answer could not be sent draws that
-//!   stored answer, whatever its bytes (FRC-1201 Section 5.8); once sent,
+//!   stored answer, whatever its bytes (FRC-1201); once sent,
 //!   only the msg1 it answered, byte for byte, draws it again. Otherwise,
-//!   from an identity not held (rule 1), it asks the gate and, if
+//!   from an identity not held, it asks the gate and, if
 //!   accepted, asks the shell for its answer. At an epoch other than the
-//!   one on record (rule 2), a msg1 from a held peer asks the gate and
+//!   one on record, a msg1 from a held peer asks the gate and
 //!   the slot rule and, if accepted, is asked for its answer and held as
-//!   a leg beside the peering until its first frame (FRC-1201 Section
-//!   5.5). The answer the shell gives opens a responder leg, which is
+//!   a leg beside the peering until its first frame (FRC-1201).
+//!   The answer the shell gives opens a responder leg, which is
 //!   installed once it is sent; the shell may refuse instead, and the
 //!   link the msg1 opened is retired. A same-epoch msg1 from a held
 //!   identity goes to the peer's rekey machine with where it arrived: on
 //!   the link when it comes from one of the link's paths that is Live or
 //!   acknowledged, or, from a pair the link holds no path at, when the
 //!   peer is not capable and the index names the link there. A
-//!   replacement the machine asks for (rule 3.3) comes back and asks the
+//!   replacement the machine asks for comes back and asks the
 //!   gate the same way.
-//! - **A redial** (FRC-1201 Section 5.7): a fresh same-epoch msg1
-//!   off the established link, which the machine asks to have answered as
+//! - **A redial** (FRC-1201): a fresh same-epoch msg1 off the
+//!   established link, which the machine asks to have answered as
 //!   one, asks the gate as a redial and is answered by a responder leg on
 //!   its own link beside the held peer, which it leaves as it is. At most
 //!   one is pending per identity, and a later one replaces it. One that
 //!   arrives while the pending one is young is held back first, until 2.5 s
-//!   after its own first refusal ([`Gates::slot`]), a decline Section 5.7
-//!   allows, since the peer may hold the answer already sent. Like any
+//!   after its own first refusal ([`Gates::slot`]), as FRC-1201
+//!   recommends, since the peer may hold the answer already sent. Like any
 //!   admitted msg1 it is asked for its answer first, and its memory is noted
 //!   and an older pending redial abandoned only when the answer comes. Its
 //!   answer, once sent, installs nothing while the peer is held. The first
@@ -56,10 +56,10 @@
 //!   comes back and its link is retired. A held identity is judged as
 //!   below whatever the count.
 //! - **A msg2** of this node's own dial installs the peer if none is held,
-//!   and replaces it if its epoch changed (FRC-1201 Section 5.5), which the
+//!   and replaces it if its epoch changed (FRC-1201), which the
 //!   gate accepts without a stamp. Otherwise this node holds the peer
 //!   already: if the held link is one this node dialed, it moves onto the
-//!   new dial (Section 5.6, "A held link this node dialed"); if not, the
+//!   new dial (FRC-1201), whatever the address ordering; if not, the
 //!   smaller node moves and the larger keeps its inbound handshake (the
 //!   tie-break). The link a move leaves, and the
 //!   dial the larger node gives up, are retired by the close rule.
@@ -72,7 +72,7 @@
 //!   its install.
 //! - **Heard**: a frame sets the peering heard and its last frame and
 //!   makes the gates forget its replay memory and silent sessions. A move
-//!   onto this node's own dial sets heard too (FRC-1201 Section 5.5); the
+//!   onto this node's own dial sets heard too (FRC-1201); the
 //!   gates forget at the peer's next frame.
 //! - **Where the peer is** moves only where its bundle moves it, as the
 //!   node has it: a move of the path the peer is at takes it to the new
@@ -224,7 +224,7 @@ pub struct Table<I, F = Ik> {
     /// The held link of each identity whose session there is a redial of
     /// the peer's this node adopted ([`Table::hold_redial`]): the peer's
     /// dial, whoever set up the link's connection, so a later dial of this
-    /// node is not its own dial on a link it dialed (FRC-1201 Section 5.6).
+    /// node is not its own dial on a link it dialed (FRC-1201).
     adopted: BTreeMap<NodeAddr, LinkNo>,
     gates: Gates<I>,
     /// The handshake flow and what it keeps.
@@ -864,8 +864,9 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             .on_link(h.link)
     }
 
-    /// Rules 1, 2 and 3.3: through the cap and the gate, tear down any
-    /// held peer, and ask for the answer. A replacement asked for an
+    /// A msg1 from an identity not held, a restart or a replacement:
+    /// through the cap and the gate, tear down any held peer, and
+    /// ask for the answer. A replacement asked for an
     /// identity no longer held is a msg1 from an identity not held, and the
     /// max-peers cap refuses it as [`Table::msg1`] does, before any answer.
     fn admit(&mut self, source: Source, read: Read, now: I, out: &mut Vec<Outs<I, F>>) {
@@ -950,7 +951,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         self.ask(read, held.is_some(), false, out);
     }
 
-    /// Rule 2 for a held peer: the restart is held beside the peering as a
+    /// A restart of a held peer: it is held beside the peering as a
     /// leg, which the peer's first frame under it swaps in. Through the
     /// admission cap, the slot rule and the gate's floors, dampener and
     /// redial memory, none of which stamps: the swap stamps the dampener.
@@ -1425,7 +1426,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
     /// The refusal of a msg1 whose `ephemeral` the msg1 of `peer`'s pending
     /// leg, a redial or a restart, carried. Any copy of that msg1 other than
     /// a resend from the leg's address, which its stored answer meets first,
-    /// is discarded for as long as the leg is held (FRC-1201 Section 5.7):
+    /// is discarded for as long as the leg is held (FRC-1201):
     /// past the redial memory's interval, and after the peering it was held
     /// beside is lost or replaced.
     fn copied(
@@ -1484,12 +1485,12 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
 
     /// The held peer adopted a rekey answer that went out on the connection
     /// its msg1 arrived on, in place of the link's own connection, which had
-    /// gone (FRC-1201 Section 5.7). The peer opened that connection, so the
+    /// gone (FRC-1201). The peer opened that connection, so the
     /// held link's record now says the peer set it up: a peer that dropped
     /// the peering and dialed afresh, which this end cannot tell from one
-    /// that dialed again to rekey, holds it as the link it dialed.
-    /// FRC-1201 Section 5.6 ("A held link this node dialed") says the held
-    /// link stops counting as one this node dialed after such a cutover.
+    /// that dialed again to rekey, holds it as the link it
+    /// dialed. FRC-1201 says the held link stops counting
+    /// as one this node dialed after such a cutover.
     /// The record's setup pair is left as it is, and a later dial of this
     /// node for the peer is no longer its own dial on a link it dialed, so
     /// the node address ordering decides it.
@@ -1676,7 +1677,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
 
     /// Give up `peer`'s redial leg on `link`, which crossed this node's own
     /// dial the peering was moved onto and lost the dial tie-break to it
-    /// (FRC-1201 Section 5.6): the peer moves onto this node's dial at the
+    /// (FRC-1201): the peer moves onto this node's dial at the
     /// leg's own frame, as this node's dial wins at its msg2 there. The
     /// held peer stays as it is; the leg's lease returns and its link is
     /// retired, closing each of its pairs no remaining link uses.
@@ -1762,7 +1763,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
         self.rehold(peer, held, pair, leg.lease(), out);
         // The session the peer is held on now is the peer's dial: a later
         // dial of this node is decided by the tie-break, not as a dial on a
-        // link it dialed (FRC-1201 Section 5.6). The link's direction, which
+        // link it dialed (FRC-1201). The link's direction, which
         // says who set up its connection, stays as it is.
         if !(fault!(AdoptedRedialCountsOwn) || node_fault!(AdoptedRedialCountsOwn)) {
             self.adopted.insert(peer, held);
@@ -1931,7 +1932,7 @@ impl<I: Instant, F: Flow<I>> Table<I, F> {
             }
             // A restart leg of the peer's at the epoch this msg2 proves
             // crossed this dial: the dial tie-break decides between the two
-            // (FRC-1201 Section 5.6), so both ends take the same session.
+            // (FRC-1201), so both ends take the same session.
             let leg = self.restart_crossing(peer, epoch);
             if let Some(leg) = leg
                 && !crossed_dial_wins(self.me, peer)
@@ -2820,7 +2821,7 @@ impl<I: Instant> Flow<I> for Ik {
 
     fn installed(_: &mut Ops<'_, I, Self>, _: NodeAddr) {}
 
-    /// FRC-1201 Section 5.5: a peering this node set up as initiator is
+    /// FRC-1201: a peering this node set up as initiator is
     /// heard once that handshake completed, and the move holds this node's
     /// own dial.
     fn moved(ops: &mut Ops<'_, I, Self>, peer: NodeAddr) {
@@ -2869,7 +2870,7 @@ fn removable(r: &LinkRec) -> Vec<Pair> {
 }
 
 /// Whether this node's dial wins a crossing with `peer`'s dial: the
-/// smaller node's dial wins (FRC-1201 Section 5.6). It reads only what
+/// smaller node's dial wins (FRC-1201). It reads only what
 /// both ends hold, the two addresses, so the two ends agree on the winner.
 fn crossed_dial_wins(me: NodeAddr, peer: NodeAddr) -> bool {
     me < peer

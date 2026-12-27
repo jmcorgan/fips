@@ -2,7 +2,7 @@
 //! `node.session.idle_timeout_secs`.
 //!
 //! A node must not discard a session as idle sooner than 90 s after its last
-//! `Data` message (FRC-1501, Section 4.4), since the other end may send on it
+//! `Data` message (FRC-1501), since the other end may send on it
 //! until then. A node given a shorter timeout runs at 90 s; 0 turns the
 //! discard off.
 

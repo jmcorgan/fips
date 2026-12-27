@@ -1,6 +1,6 @@
 //! The floor on declaring a link dead: a node must not declare a link dead
 //! sooner than 30 s after the last frame that authenticated on it, whatever
-//! its own link-dead timeout (FRC-1201, Section 6.4).
+//! its own link-dead timeout (FRC-1201).
 //!
 //! A node given a timeout below the floor runs at the floor, so a peer that
 //! falls silent for less than 30 s keeps its link.

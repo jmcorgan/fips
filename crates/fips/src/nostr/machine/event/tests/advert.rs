@@ -1,19 +1,20 @@
-//! Tests of the overlay advert codec against FRC-1601 Appendix C.2.
+//! Tests of the overlay advert codec against FRC-1601.
 
 use nostr::event::Kind;
 
 use super::super::tests::{C1_SECS, NODE_A_SECRET, signer};
 use super::*;
 
-/// The content of FRC-1601 Section 4.2: a NAT endpoint with its signal
+/// The advert content of FRC-1601: a NAT endpoint with its signal
 /// relays and STUN server, and a TCP endpoint at a host name.
 const SECTION_4_2: &str = r#"{"identifier":"fips-overlay-v1","version":1,"endpoints":[{"transport":"udp","addr":"nat"},{"transport":"tcp","addr":"fips.example.com:8443"}],"signalRelays":["wss://relay.damus.io","wss://nos.lol"],"stunServers":["stun:stun.l.google.com:19302"]}"#;
 
 /// The same advert with only its TCP endpoint.
 const TCP_ONLY: &str = r#"{"identifier":"fips-overlay-v1","version":1,"endpoints":[{"transport":"tcp","addr":"fips.example.com:8443"}]}"#;
 
-/// Node A's adverts of C.2, published at C.1's time with a 3600 s lifetime,
-/// have the ids C.2 gives, so the codec writes C.2's tags in C.2's order.
+/// Node A's two adverts, published at the vectors' time with a 3600 s
+/// lifetime, have the ids FRC-1601 gives, so the codec writes the same tags in
+/// the same order.
 /// The identifier and protocol are written out rather than taken from this
 /// branch's constants, since the vectors are fixed.
 #[test]

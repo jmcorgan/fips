@@ -3,7 +3,7 @@
 //!
 //! A node must not let an entry expire before `COORD_CACHE_TTL` (300 s) has
 //! elapsed since it was last written or read, whatever lifetime it is
-//! configured with (FRC-1404, Section 4.5.1). A node built from a file that
+//! configured with (FRC-1404). A node built from a file that
 //! sets a shorter lifetime runs at 300 s.
 //!
 //! The test-only `node.cache.test_coord_ttl_secs` sets a shorter lifetime for

@@ -127,7 +127,7 @@ configuration and by connection attempts made by the rest of the node.
       +---------+                    +--------------+
                                             |
                                             v
-                                   adopt_established_traversal()
+                                        adopt_traversal()
                                             |
                                             v
                                       FMP XX handshake
@@ -359,12 +359,32 @@ relays that store them at all keep them until they expire.
 
 On success, the discovery runtime emits `BootstrapEvent::Established`
 carrying the session id, the punch socket, and the learned remote
-address. `adopt_established_traversal()` in the node lifecycle takes
-the socket, registers it with the UDP transport layer as a new
-transport instance, and calls `initiate_connection()` with the peer's
-FIPS identity as the expected remote. FMP's Noise XX handshake runs on
-the same socket — there is no "promote link" step between punch and
-handshake; the punch socket *is* the FMP socket.
+address. `adopt_traversal()` in the node lifecycle takes the socket,
+registers it with the UDP transport layer as a new transport instance,
+and calls `initiate_connection()` with the peer's FIPS identity as the
+expected remote. FMP's Noise XX handshake runs on the same socket —
+there is no "promote link" step between punch and handshake; the punch
+socket *is* the FMP socket.
+
+A traversal often finishes while the node is still dialing the peer in
+another way, at one of its direct addresses for example. The punched
+path is used all the same, since that other dial may never be answered:
+the node with the smaller NodeAddr gives up its other handshakes in
+flight and dials over the punched path, and the node with the larger one
+dials over it beside them. A TCP or Tor connection that is still opening
+is no handshake yet, and goes on at both. If more than one dial is
+answered, the usual rule for crossed handshakes leaves one link. A punch
+socket whose dial comes to nothing is closed when that dial times out,
+and one that the link has moved off is closed after the link-dead
+timeout with nothing on it; with multipath on at both ends the link may
+take it up again before that, as another path. At most four punch
+sockets to one peer are dialed over at once.
+
+A node that is linked to the peer already drops a finished traversal. If
+the node with the larger NodeAddr has linked over one traversal when a
+second one finishes, it drops the second, while the other node has given
+up the first for it. That link can then go silent, end at the link-dead
+timeout, and have to be dialed again.
 
 From that moment on, the connection is a normal FMP link and is
 subject to the usual liveness (MMP heartbeats), rekey, and removal

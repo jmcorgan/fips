@@ -1,7 +1,7 @@
 //! The msg1 ceiling on a handshake that an mDNS discovery result directs: a
 //! node must not send more than 6 msg1 in one such attempt to a node it is
 //! not configured to dial, its first transmission and its resends together
-//! (FRC-1201, Section 3.1). A dial to a configured peer keeps the configured
+//! (FRC-1201). A dial to a configured peer keeps the configured
 //! resend count, at whatever address it is made.
 //!
 //! The target is a bare UDP socket on loopback standing in for the address
@@ -15,7 +15,7 @@ use super::*;
 use crate::proto::fmp::wire::{CommonPrefix, PHASE_MSG1};
 use tokio::net::UdpSocket;
 
-/// `DISCOVERY_MSG1_PER_ATTEMPT` (FRC-1201, Section 3.5).
+/// The most msg1 one such attempt may send (FRC-1201).
 const MSG1_PER_ATTEMPT: usize = 6;
 
 /// Take every datagram queued at `sock` and count the msg1s among them.

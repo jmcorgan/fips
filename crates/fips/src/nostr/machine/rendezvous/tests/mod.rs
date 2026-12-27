@@ -1,7 +1,7 @@
 //! Tests of the rendezvous machine, stepped by hand: every input is given
 //! at a scripted monotonic instant and Unix time, randomness comes from a
 //! seeded source, and every assertion is on the actions the machine queues.
-//! The keys are FRC-1601 Appendix C.1's.
+//! The keys are those of FRC-1601's vectors.
 
 use std::collections::BTreeSet;
 
@@ -21,16 +21,16 @@ mod reopen;
 mod startup;
 mod traversal;
 
-/// Node A's secret key, FRC-1601 C.1: the machine's own node.
+/// Node A's secret key, FRC-1601: the machine's own node.
 pub(super) const NODE_A_SECRET: &str =
     "0000000000000000000000000000000000000000000000000000000000000003";
-/// Node B's secret key, FRC-1601 C.1: a peer.
+/// Node B's secret key, FRC-1601: a peer.
 pub(super) const NODE_B_SECRET: &str =
     "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
 /// A third key, for a foreign author or another peer.
 pub(super) const NODE_C_SECRET: &str =
     "c90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b14e5c9";
-/// Unix time at the harness's start: FRC-1601 C.1's time of publication.
+/// Unix time at the harness's start: the time of publication of FRC-1601's vectors.
 pub(super) const T0_MS: u64 = 1_830_297_600_000;
 
 /// The application name adverts carry.

@@ -1,7 +1,7 @@
 //! The intervals and bounds the settlement core reads, and the two pieces
 //! of time arithmetic its timers share.
 //!
-//! [`Params::default`] holds FRC-1201 Section 5.5's intervals, and the
+//! [`Params::default`] holds FRC-1201's gate intervals, and the
 //! node's own bounds and handshake timers as the current node has them.
 //! The restart gates' intervals and bounds are the node's own: its restart
 //! gates are these ([`super::gates::Gates`]). The handshake timers and the

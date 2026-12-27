@@ -116,7 +116,7 @@ fn ordered_peer(after: bool) -> &'static str {
             .node_addr()
     };
     let a = addr(NODE_A_SECRET);
-    // B's address sorts before A's (FRC-1601 C.5); C's is checked here.
+    // B's address sorts before A's (FRC-1601); C's is checked here.
     let b_before = addr(NODE_B_SECRET) < a;
     let c_after = addr(NODE_C_SECRET) > a;
     assert!(b_before && c_after, "the test keys' ordering changed");

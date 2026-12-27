@@ -1051,7 +1051,7 @@ pub(crate) const INBOUND_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30)
 /// the transport. The node replaces this with the bound derived from its
 /// own liveness timers (`link_silence_ms`) where that is longer; 64 s is that
 /// bound at stock settings, and the least time a node may give a peer
-/// (FRC-1301 Section 6.2). A transport built outside the node keeps it.
+/// (FRC-1301). A transport built outside the node keeps it.
 pub(crate) const INBOUND_IDLE_TIMEOUT: Duration = Duration::from_secs(64);
 
 /// Read deadlines for an inbound connection, which holds a capped pool

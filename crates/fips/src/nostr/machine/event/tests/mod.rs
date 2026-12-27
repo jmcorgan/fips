@@ -17,13 +17,13 @@ use super::inbox::inbox_list;
 use super::signal::{rumor, seal_and_wrap};
 use super::{NodeSigner, SignedKind};
 
-/// Node A's secret key, FRC-1601 C.1 (test vector 0 of BIP-340).
+/// Node A's secret key, FRC-1601 (test vector 0 of BIP-340).
 pub(crate) const NODE_A_SECRET: &str =
     "0000000000000000000000000000000000000000000000000000000000000003";
-/// Node B's secret key, FRC-1601 C.1 (test vector 1 of BIP-340).
+/// Node B's secret key, FRC-1601 (test vector 1 of BIP-340).
 pub(crate) const NODE_B_SECRET: &str =
     "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
-/// The time of publication of FRC-1601 C.1, in seconds.
+/// The time of publication in FRC-1601's vectors, in seconds.
 pub(crate) const C1_SECS: u64 = 1_830_297_600;
 
 /// The secret key written as `hex`.

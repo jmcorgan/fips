@@ -79,8 +79,11 @@ and the DNS responder.
   builders (`build_peering_policy`, `observe_peering`,
   `build_peering_budget`) and the limit constants they use;
   `update_peers`; `api_connect` and `api_disconnect`; and
-  `adopt_established_traversal`, the hand-over of a hole-punched UDP path
-  (`../handoff.rs`).
+  `adopt_traversal`, the hand-over of a hole-punched UDP path
+  (`../handoff.rs`), which `poll_nostr_rendezvous` calls also for a peer
+  being dialled in another way, and the public
+  `adopt_established_traversal`, for a rendezvous outside the node, which
+  refuses such a peer.
 - `supervisor.rs`: `SupervisorFsm` with its `Child`, `Event`, `Action`,
   `Health`, `FailReason` and `SupState`, and `Supervisor`, the node's
   `supervisor` field: the published `NodeState`, the runtime handles of

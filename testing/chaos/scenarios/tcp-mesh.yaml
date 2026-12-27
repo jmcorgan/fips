@@ -89,7 +89,7 @@ assertions:
   # tree's settle allows, since a rekey can be mid-cutover at any one read.
   #
   # On an edge whose crossing the logs show, the smaller node by address
-  # must hold the link it dialed, as FRC-1201 Section 5.6 resolves a
+  # must hold the link it dialed, as FRC-1201 resolves a
   # crossing, unless the crossing's record was ended first: by a later
   # install for the peer at that node, or by that node adopting a rekey
   # answer on the connection the peer's msg1 arrived on. min_crossings is

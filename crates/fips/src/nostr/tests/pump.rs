@@ -1,7 +1,7 @@
 //! Tests of the pump: one task owning the rendezvous machine, with the real
 //! relay client against nostr-sdk's in-process relay, and a pump built here
 //! and stepped by hand for the order of its status and replies and for what
-//! it sends the node. The keys are FRC-1601 Appendix C.1's; nothing here
+//! it sends the node. The keys are those of FRC-1601's vectors; nothing here
 //! uses nostr's own clock or random source.
 
 use std::collections::HashSet;
@@ -28,9 +28,9 @@ use super::super::types::{
 };
 use super::*;
 
-/// Node A's secret key, FRC-1601 C.1.
+/// Node A's secret key, FRC-1601.
 const NODE_A_SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
-/// Node B's secret key, FRC-1601 C.1.
+/// Node B's secret key, FRC-1601.
 const NODE_B_SECRET: &str = "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
 
 /// How long a test waits for something the pump should do at once.

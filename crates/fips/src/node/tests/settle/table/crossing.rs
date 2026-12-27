@@ -14,12 +14,12 @@
 //! and reads it again before any other packet is delivered, so the two
 //! readings differ by what the site did and by nothing a later frame does.
 //!
-//! The follow-up tree announce of a site at the msg2 is held behind the rate
-//! limit: a send writes the record's announce stamp, as any send does, and
-//! that is not the transition's cell (the record's cells are "keep" at a move
-//! and at a kept link). The test still requires the site to have tried to
-//! announce, by the node's count of rate-limited announces. A site at the
-//! msg3 sends no announce, and the test requires that it tried none.
+//! The follow-up tree announce of a site is held behind the rate limit: a
+//! send writes the record's announce stamp, as any send does, and that is not
+//! the transition's cell (the record's cells are "keep" at a move and at a
+//! kept link). The test still requires the site to have tried to announce,
+//! by the node's count of rate-limited announces. A link kept at the msg3
+//! sends no announce, and the test requires that it tried none.
 
 use super::super::super::crossed_dial::{Dial, cross_dials_from, hand, phase};
 use super::super::super::spanning_tree::add_loopback_alias;
@@ -216,9 +216,9 @@ fn check_held_at(before: Option<(u32, Option<bool>)>, after: Option<(u32, Option
 }
 
 /// Read `peer` on `node` after the site and hold both readings against
-/// `t`'s cells, `others` stating the script's outcomes; a site at a dial's
-/// msg2 must also have tried to announce the tree, and one at the msg3 must
-/// not have.
+/// `t`'s cells, `others` stating the script's outcomes; the site must also
+/// have tried to announce the tree, but for a link kept at the msg3, which
+/// must not have.
 async fn after(
     node: &Node,
     peer: &NodeAddr,
@@ -230,13 +230,10 @@ async fn after(
     let seen = seen(node, peer, also).await;
     let held = held_announces(node);
     assert_cells(&b.seen, &seen, t, others);
-    let inbound = matches!(
-        t,
-        Transition::Move { inbound: true, .. } | Transition::Keep { inbound: true, .. }
-    );
+    let silent = matches!(t, Transition::Keep { inbound: true, .. });
     assert_eq!(
         held > b.held,
-        !inbound,
+        !silent,
         "defect: the site's tree announce at {t:?} is not the table's: rate-limited before {}, after {held}",
         b.held
     );
@@ -539,14 +536,9 @@ async fn settled_at_msg3_moved(mut x: Dialled, on: bool, moved: bool) {
     let mut also = links_of(&x, l);
     also.push(from(&msg3));
     let mut others = move_outcomes(script);
-    // No dial is answered here: the dials, the filter, the tree and the
-    // lookup backoff are the table's to keep.
-    others.retain(|(row, _)| {
-        !matches!(
-            row,
-            Row::Dials | Row::FilterSend | Row::Tree | Row::LookupBackoff
-        )
-    });
+    // No dial is answered here: the dials and the lookup backoff are the
+    // table's to keep.
+    others.retain(|(row, _)| !matches!(row, Row::Dials | Row::LookupBackoff));
     let [before, after] =
         run_site(&mut x.nodes[l].node, &s_addr, msg3, &also, None, t, &others).await;
     check_held_at(before, after);

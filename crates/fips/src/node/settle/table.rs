@@ -235,6 +235,8 @@ pub(crate) enum DataCell {
     Keep,
     /// Starts again, keeping what the row's own reset says it carries.
     Reset,
+    /// The flag set, the rest of the row kept.
+    Set,
     /// Rolled over to a new period.
     Roll,
     /// The base moves up to the total, which stays.
@@ -621,10 +623,16 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
             | DataRow::PrevFrames
             | DataRow::ReplayTotal => DataCell::Keep,
         },
-        Transition::Cutover { .. } => match row {
+        Transition::Cutover { role } => match row {
             DataRow::Mmp | DataRow::PrevFrames => DataCell::Reset,
             DataRow::HsLines => DataCell::Roll,
             DataRow::ReplayBase => DataCell::Base,
+            // The peer may have dropped the link and forgotten this node's
+            // announce with it: its taking this node's rekey as a new peer's
+            // dial looks like any other rekey here. A peer that began the
+            // rekey named the session held in its msg3, so it dropped
+            // nothing.
+            DataRow::TreePending if *role == Role::Initiator => DataCell::Set,
             DataRow::PeerFilter
             | DataRow::TreePosition
             | DataRow::TreePending
@@ -666,7 +674,7 @@ pub(crate) fn cell(row: Row, t: &Transition) -> Cell {
         Row::Link => match t {
             T::Promote { .. } => Cell::HandshakeLink,
             T::Replace { .. } => Cell::OldClosedNewAdopted,
-            // The peer holds the link it dialed (FRC-1201, Section 5.6): the
+            // The peer holds the link it dialed (FRC-1201): the
             // dial's, at its msg2; at the peer's msg3, the leg's, the link
             // the smaller node dialed (FRC-2201, Section 5.7).
             T::Move {
@@ -999,27 +1007,27 @@ pub(crate) fn cell(row: Row, t: &Transition) -> Cell {
             T::Remove { .. } => Cell::Released,
         },
         Row::FilterSend => match t {
-            T::Promote { .. } | T::Move { inbound: false, .. } | T::Keep { inbound: false, .. } => {
-                Cell::Marked
-            }
+            // At a move the peer dialed too, and may have dropped the link
+            // it was held on, with this node's filter.
+            T::Promote { .. } | T::Move { .. } | T::Keep { inbound: false, .. } => Cell::Marked,
             T::Replace { .. } => Cell::RemovedOthersMarkedThenMarked,
-            // A redial is never answered as a rekey here, so neither role's
-            // cutover owes the peer the filter again.
+            // At this node's own rekey the peer may have dropped the link
+            // and forgotten this node's filter without this node noticing.
+            // One that began the rekey named the session held in its msg3,
+            // so it dropped nothing.
             T::Cutover { role } => match role {
-                Role::Responder | Role::Initiator => Cell::Keep,
+                Role::Initiator => Cell::Marked,
+                Role::Responder => Cell::Keep,
             },
-            T::Move { inbound: true, .. } | T::Keep { inbound: true, .. } => Cell::Keep,
+            T::Keep { inbound: true, .. } => Cell::Keep,
             T::Restarted => Cell::ForgottenAllMarked,
             T::Roam | T::Follow | T::Switch | T::Release { .. } => Cell::Keep,
             T::Remove { .. } => Cell::RemovedOthersMarked,
         },
         Row::Tree => match t {
-            T::Promote { .. } | T::Move { inbound: false, .. } | T::Keep { inbound: false, .. } => {
-                Cell::Announced
-            }
+            T::Promote { .. } | T::Move { .. } | T::Keep { inbound: false, .. } => Cell::Announced,
             T::Replace { .. } | T::Restarted => Cell::CleanedOthersPendingAnnounced,
-            T::Move { inbound: true, .. }
-            | T::Keep { inbound: true, .. }
+            T::Keep { inbound: true, .. }
             | T::Cutover { .. }
             | T::Roam
             | T::Follow

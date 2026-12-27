@@ -64,7 +64,7 @@ fn extract_aaaa(packet: &Packet) -> Option<Ipv6Addr> {
 /// the address carries, its first 15 bytes, with a zero last byte.
 ///
 /// This is not the node's `NodeAddr`. A mesh address keeps only the first 15
-/// bytes of it (FRC-1101 Section 5.3), so the last byte cannot be recovered,
+/// bytes of it (FRC-1101), so the last byte cannot be recovered,
 /// and nothing outside the pool may present the key as a node address.
 /// Returns None unless the address carries the FIPS prefix.
 pub(in crate::gateway) fn node_addr_from_mesh(mesh_addr: Ipv6Addr) -> Option<NodeAddr> {

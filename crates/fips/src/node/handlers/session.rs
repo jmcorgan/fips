@@ -488,10 +488,10 @@ impl Node {
 
         let inner = &payload[FSP_COMMON_PREFIX_SIZE..];
 
-        // FRC-1501 Section 5.1: a handshake message or routing signal whose
+        // FRC-1501: a handshake message or routing signal whose
         // payload_len is not the bytes after its prefix, or whose prefix sets
         // a reserved bit, is discarded before it is read. A transit has
-        // already read its coordinates, as Section 4.7 allows.
+        // already read its coordinates, as it may.
         if let Err(e) = check_prefix(&prefix, inner.len()) {
             debug!(phase = prefix.phase, error = %e, "Session payload discarded");
             return;
@@ -553,7 +553,7 @@ impl Node {
     /// 5. AEAD decrypt with AAD = header_bytes
     /// 6. Strip FSP inner header → timestamp, msg_type, inner_flags, and
     ///    discard a message with a reserved inner flag set: it takes its
-    ///    replay row but is not processed (FRC-1501 Section 4.8)
+    ///    replay row but is not processed (FRC-1501)
     /// 7. Once a key of the session has authenticated the message, write the
     ///    source coordinates under the peer's address
     /// 8. Dispatch by msg_type
@@ -602,7 +602,7 @@ impl Node {
         }
 
         // Every check but inner_flags is made before any key is tried
-        // (FRC-1501 Section 5.1).
+        // (FRC-1501).
         let sealed = payload.len().saturating_sub(ciphertext_offset);
         if let Err(e) = check_sealed(&header, sealed) {
             debug!(
@@ -718,7 +718,7 @@ impl Node {
         // Strip FSP inner header (6 bytes). A message whose inner header is
         // short or sets a reserved inner flag has taken its replay row above
         // but is not processed, and that includes the coordinate write
-        // (FRC-1501 Section 4.8).
+        // (FRC-1501).
         let (timestamp, msg_type, inner_flags_byte, rest) = match fsp_strip_inner_header(plaintext)
         {
             Some(parts) => parts,

@@ -24,7 +24,7 @@
 //!   dialer's candidate rule), and is compared with no resync there.
 //! - **Replay memory**: the node refuses a msg1 the model accepts. The
 //!   comparison of that peer is pruned there. Where the model discards the
-//!   msg1 silently as a copy of a held candidate's (FRC-1201 Section 5.7),
+//!   msg1 silently as a copy of a held candidate's (FRC-1201),
 //!   the two agree: the class is compared and the comparison goes on.
 //! - **Silent sessions**: the node's back-off for a peer whose sessions
 //!   end without a frame refuses a msg1 the model accepts, pruned the same
@@ -43,15 +43,15 @@
 //!   setup pairs on the setup transport. Where the model refuses such a
 //!   msg1 as off the link and the party logged it from a proven pair, the
 //!   shadow steps the model again with the msg1 from the setup pair, which
-//!   is its answer on the link, since rule 4.1 refuses before writing
-//!   anything. Rules 1 to 3 read no pair, so a restart or replacement on a
-//!   proven pair is compared as it arrived.
+//!   is its answer on the link, since a msg1 off the link is refused before
+//!   anything is written. A restart and a replacement read no
+//!   pair, so one on a proven pair is compared as it arrived.
 //! - Where the node's replay memory or silent-session back-off refuses a
 //!   msg1 the model refuses too, the node asked those first; both refuse,
 //!   and the comparison goes on.
 //! - **A redial**: a node whose log opens with [`Entry::NoRedial`] (a
 //!   deployed release) refuses or replaces a fresh msg1 off the link where
-//!   the model answers it into a redial (FRC-1201 Section 5.7, which lets a
+//!   the model answers it into a redial (FRC-1201, which lets a
 //!   node answer one).
 //!   The comparison of that peer is pruned there. A node that answers
 //!   redials is compared step by step, and a msg1 on a proven pair that
@@ -252,8 +252,9 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     && !fault!(ProvenCompared)
                     && let Some(setup) = before.peering.as_ref().map(|p| p.setup)
                 {
-                    // Rule 4.1 refused before writing anything, and a
-                    // redial is stepped again on the judge as it was, so
+                    // The msg1 was refused as off the link before
+                    // anything was written, and a redial is
+                    // stepped again on the judge as it was, so
                     // the model's answer on the link is the same msg1 from
                     // the peering's setup pair.
                     *j = before.clone();
@@ -325,7 +326,7 @@ pub fn compare(me: Node, log: &[Entry]) -> Found {
                     && s.change.is_none()
                 {
                     // A copy of a held candidate's msg1, which the model
-                    // discards silently (FRC-1201 Section 5.7) and the
+                    // discards silently (FRC-1201) and the
                     // node's memory of the candidate's ephemeral refuses.
                     if s.class != rec.class {
                         found.diffs.push(Diff {
@@ -404,7 +405,7 @@ pub fn bundled(log: &mut Vec<Entry>, from: usize) -> Vec<Entry> {
 /// move, computed on the model's judge after that move: the moved-off
 /// link's setup address, if its binding holds a connection, no other link
 /// the judge still needs uses it, and it is not already closed (the close
-/// rule, FRC-1201 Section 5.6).
+/// rule, FRC-1201).
 pub fn resync_close(j: &Judge) -> Vec<Addr> {
     let Some(f) = j.peering.as_ref().and_then(|p| p.fallback) else {
         return Vec::new();
@@ -560,8 +561,8 @@ mod checks {
         // Node 2 is held from its msg1 and heard; node 1's own rekey cuts
         // over at 31 s; node 2's frame under the previous session, still
         // held for the drain, arrives at 45 s; and at 50 s its restart msg1
-        // is refused by the heard floor, as the node refuses it. The model
-        // counts the frame as heard (FRC-1201 Sections 5.5, 6.4 and 7.5),
+        // is refused by the heard floor, as the node refuses
+        // it. The model counts the frame as heard (FRC-1201),
         // so the two agree with no named difference.
         let peer = Node(2);
         let msg1 = |hs: u32, epoch: u32| Event::Msg1 {

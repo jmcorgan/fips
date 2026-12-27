@@ -2,7 +2,7 @@
 //! `node.lookup.recent_expiry_secs` and `node.lookup.forward_min_interval_secs`.
 //!
 //! A node must not forget a request it sent on sooner than 10 s after the
-//! request arrived (FRC-1403, Section 4.1), or the answer to it is dropped;
+//! request arrived (FRC-1403), or the answer to it is dropped;
 //! and must not refuse a request for a target as a repeat unless it sent one
 //! on for that target from that peer less than 2 s earlier (Section 4.9).
 //! A node configured outside either limit runs at it.
