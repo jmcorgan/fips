@@ -269,6 +269,25 @@ a per-peer backoff spaces resends 1, 2, 4 ... s apart up to 60 s until
 minute and one a minute while losses persist. A resend of content the
 peer already holds changes nothing there, so it propagates no further.
 
+### Merging Once per Tick
+
+An accepted filter does not trigger a merge by itself. It only marks that
+outgoing filters may have changed. The node merges once, on its next
+maintenance tick, for every filter accepted since the last one, so a burst of
+announces costs one merge rather than one each. A peer is then sent an update
+only if its outgoing filter differs from the one it was last sent.
+
+### Sequence Numbers
+
+The node keeps a separate FilterAnnounce sequence for each peer. With one
+shared sequence, the gaps a peer saw would tell it how many announces went to
+others. The first number sent to a peer starts from a random offset, chosen
+when the node starts, and rises with time. The offset keeps the number from
+showing how long the node has been running. The rise means a peer that is
+removed and comes back starts above every number it was sent before, so it does
+not take new filters for old ones. The receiver's rule is in
+[../reference/wire-formats.md](../reference/wire-formats.md#filterannounce-0x20).
+
 ### Rate Limiting
 
 Updates are rate-limited at a 500ms minimum interval per peer
@@ -382,6 +401,12 @@ reject FilterAnnounce messages with any other size_class. The size_class
 field is reserved in the wire format to support future protocol versions
 with larger default filter sizes.
 
+The hash count is fixed in the same way: a FilterAnnounce whose `hash_count`
+is not 5 is refused. The false positive rate the receiver checks against its
+[cap](#antipoison-inbound-fpr-cap) is the fill ratio raised to the hash count,
+so only a fixed count makes the cap stand for one fill, about 72% at the
+default.
+
 ### Scaling Strategy
 
 The 1 KB filter becomes a practical limitation beyond ~2,000 nodes. The
@@ -445,6 +470,13 @@ estimated false positive rate exceeds the cap are dropped silently
 candidate evaluation cost without contributing useful discrimination.
 The cap also gates filters from feeding into mesh size estimation,
 as described above.
+
+Only the receiver applies a cap. A node sends its outgoing filter whatever
+its false positive rate, since each receiver has its own setting and the
+sender cannot know it. A receiver that refuses the filter keeps the last one
+it accepted from that peer. A setting below `0.20` is raised to `0.20`, so a
+filter within that rate passes the cap of every node that runs v0.5.4 or
+later.
 
 ## Child Echo Guard
 
@@ -529,6 +561,7 @@ checked.
 | Filter cardinality logging | **Implemented** |
 | Mesh size estimation (OR-union of peer filters) | **Implemented** |
 | Inbound FPR cap (antipoison) | **Implemented** |
+| Child echo guard | **Implemented** |
 | Size class negotiation | Future direction |
 | Folding support | Future direction |
 | Adaptive filter sizing | Future direction |

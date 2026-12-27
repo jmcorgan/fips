@@ -1178,6 +1178,9 @@ These additions need no change to existing code.
   trigger.poke();
   ```
 
+  [push-network-changes-from-an-embedder.md](push-network-changes-from-an-embedder.md)
+  has the Android and iOS code and a way to check it.
+
 - `TransportHandle::is_bound()` says whether a transport can send now.
   `is_operational()` says only that it was started, which no longer
   implies a socket for an Ethernet transport, or a UDP one bound to an

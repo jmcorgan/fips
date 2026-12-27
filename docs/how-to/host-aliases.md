@@ -79,10 +79,12 @@ Format rules:
 - One hostname and one npub per line, separated by
   whitespace.
 - Hostnames are letters, digits, and hyphens; max 63
-  characters. Case does not matter: names are stored and
+  characters. A hostname cannot start or end with a hyphen, or
+  start with `npub1`. Case does not matter: names are stored and
   matched in lowercase.
-- Comments start with `#` and continue to end of line; blank
-  lines are ignored.
+- A comment needs a line of its own, starting with `#`. Do not
+  put one after an entry: the daemon then skips the whole line,
+  with a warning in its log. Blank lines are ignored.
 - On duplicate hostnames, the last entry wins.
 
 The daemon picks up the change on the next DNS query — no
@@ -169,6 +171,8 @@ See [../reference/cli-fipsctl.md](../reference/cli-fipsctl.md).
 
 - [../reference/configuration.md § Host Mapping](../reference/configuration.md#host-mapping)
   — minimal reference entry for the host-map mechanism.
+- [../reference/dns.md](../reference/dns.md): the `.fips` name
+  forms, response codes and TTLs.
 - [../reference/cli-fipsctl.md](../reference/cli-fipsctl.md)
   — `fipsctl` arguments that accept shortnames.
 - [../reference/security.md](../reference/security.md)

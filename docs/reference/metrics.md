@@ -418,6 +418,8 @@ Node-level transport drops. Per-transport counters are in
 
 ## See also
 
+- [monitor-a-node-with-metrics.md](../how-to/monitor-a-node-with-metrics.md):
+  which of these to collect and alert on
 - [control-socket.md](control-socket.md): the `show_metrics` query and
   the other read-only queries
 - [cli-fipsctl.md](cli-fipsctl.md): `fipsctl stats metrics`

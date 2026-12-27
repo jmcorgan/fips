@@ -334,3 +334,5 @@ The control socket path is derived per
 - [`fipstop`](cli-fipstop.md) — live-status TUI.
 - [configuration.md](configuration.md) — YAML reference.
 - [control-socket.md](control-socket.md) — control-socket protocol.
+- [manage-daemon-logs.md](../how-to/manage-daemon-logs.md): find the
+  log, limit its size and choose what it holds.

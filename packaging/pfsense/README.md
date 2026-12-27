@@ -490,10 +490,11 @@ interface (Interfaces > Assignments) and add pass rules. Two caveats:
   the protocol level) or `outbound_only: true` (pure client) in
   `fips.yaml`.
 
-LAN clients reaching the mesh through the firewall rely on state from
-the LAN pass rule. That holds under the default *floating* state policy;
-if System > Advanced > Firewall is set to interface-bound states, the
-`tun` side needs its own pass rule.
+LAN clients do not reach the mesh by being routed through the firewall.
+The daemon sends into the mesh only packets whose source is the node's
+own mesh address, and answers any other with ICMPv6 Destination
+Unreachable (code 5). `fips-gateway`, which translates LAN addresses, is
+Linux only.
 
 ## Upgrades and removal
 

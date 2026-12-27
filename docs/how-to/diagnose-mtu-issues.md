@@ -21,9 +21,14 @@ reactive PMTUD, the per-destination MTU storage layout — read
 | Throughput bursts then drops to zero, recovers, drops again, in seconds-long cycles. | Bufferbloat masquerading as MTU failure — usually the upload of the underlay link is saturated. See [Distinguishing bufferbloat](#distinguishing-bufferbloat-from-mtu-drops). |
 | `MtuExceeded` counters tick up under topology change but settle in seconds. | Normal: the reactive MTU mechanism doing its job. No action needed. |
 | `MtuExceeded` counters tick continuously under steady state. | Forward-path MTU smaller than what the source learned via `path_mtu` echo. After `mmp.path_mtu` has settled, this is a bug — see [File a bug](#file-a-bug). |
+| Small packets cross a direct UDP link and large ones never do, with `MtuExceeded` quiet. | The network under the link carries less than the transport's `mtu`. See [Underlay narrower than the transport MTU](#underlay-narrower-than-the-transport-mtu). |
+| The log warns `Transport MTU too small for the IPv6 minimum`. | A transport's `mtu` is below 1357. See [Paths under 1280 bytes](#paths-under-1280-bytes). |
+| A UDP transport's `recv_truncated` rises. | A peer sends larger datagrams than this node accepts. See [Peers with different UDP MTUs](#peers-with-different-udp-mtus). |
+| The log warns `FilterAnnounce refused by the link as too large`, or the same of `TreeAnnounce`. | The link's MTU is too small for this node's own announcements. See [Announcements refused as too large](#announcements-refused-as-too-large). |
 
 The first three are MTU candidates; the fourth is usually not. The
-fifth is benign. The sixth is the bug shape worth filing.
+fifth is benign. The sixth is the bug shape worth filing. The last four
+are settings to correct.
 
 ## Diagnostic toolkit
 
@@ -50,8 +55,54 @@ default; for BLE, individual links may have a smaller negotiated
 ATT_MTU.
 
 ```sh
-fipsctl show transports | jq '.transports[] | {type, mtu}'
+fipsctl show transports | jq '.transports[] | {type, name, mtu}'
 ```
+
+### `fipsctl show status`
+
+`effective_ipv6_mtu` is the largest IPv6 packet the node takes for a
+destination it knows nothing narrower about: the smallest `mtu` among
+its bound transports, less 77.
+
+```sh
+fipsctl show status | jq .effective_ipv6_mtu
+```
+
+One narrow transport lowers it for the whole node, whichever link the
+traffic takes. It follows the transports while the node runs: when a
+narrow one binds or goes away, the node logs `Node egress MTU changed;
+TCP MSS ceiling updated for new connections`. TCP connections already
+open keep the segment size they agreed on, so reconnect after such a
+change before you judge the result.
+
+### `fipsctl path show`
+
+On a node with multipath on, each path of a link shows the size it has
+been tested at:
+
+```sh
+fipsctl path show <peer> | jq '.paths[] | {transport_type, addr, state, active, mtu}'
+```
+
+A path tested at its full size shows its transport's `mtu` less 36, so
+1321 on UDP at the default. How to read anything else:
+
+- **`null` on the path the link started on**: usual. No large packet has
+  been tested there, so it does not clear the path.
+- **`null` on any other path that is `live`**: only the smallest test
+  packet was answered. Those of full, three-quarter and half size were
+  lost. On UDP or Ethernet, suspect a path that is too narrow and test it
+  as under
+  [Underlay narrower than the transport MTU](#underlay-narrower-than-the-transport-mtu).
+  A short outage while the path was being tested leaves the same `null`.
+- **Smaller, on UDP or Ethernet**: a full-size packet did not get
+  through, because the network between the nodes is narrower or the
+  peer's own `mtu` is smaller. The node keeps to that size while it
+  sends on the path, and goes on testing larger ones, so the value can
+  rise again. It settles within about 32 bytes of the true limit.
+- **Smaller or `null`, on TCP, Tor, Nym or Bluetooth**: not a sign of
+  trouble. One lost test is enough to lower it, nothing raises it again,
+  and the node does not size its packets by it.
 
 ### `fipsctl show cache`
 
@@ -158,15 +209,110 @@ shrinks immediately, and the next packet of the flow fits. This is
 expected for one round trip; it becomes a problem only if it
 persists.
 
+## Underlay narrower than the transport MTU
+
+The daemon learns the MTU of every FIPS link on the way, but not
+always that of the ordinary network under one link. At the default
+`mtu` of 1357, a UDP link needs a network that carries 1385-byte IPv4
+packets, or 1405-byte IPv6 packets. A tunnel inside a tunnel, or some
+mobile networks, carry less.
+
+Test it with a ping to the peer's ordinary address, with fragmentation
+off. The ping's data size to try is the transport's `mtu`, since a ping
+adds as many bytes as UDP does:
+
+```sh
+ping -M do -s 1357 <peer-ip-address>   # Linux
+```
+
+If a small ping is answered and this one is not, lower `-s` until it is.
+Then set that size, or a little less, on **both** nodes, and restart
+them:
+
+```yaml
+transports:
+  udp:
+    mtu: 1300
+```
+
+Stay at 1071 or above, for the reason
+[below](#announcements-refused-as-too-large).
+
+## Paths under 1280 bytes
+
+IPv6 hosts expect every path to carry a 1280-byte packet, and ignore a
+message that says otherwise. FIPS adds 77 bytes, so that needs a
+transport `mtu` of 1357. When the smallest bound transport is below it
+and the TUN is up, the node warns:
+
+<!-- markdownlint-disable MD013 -->
+```text
+WARN fips::node: Transport MTU too small for the IPv6 minimum: IPv6 packets above the effective MTU and up to 1280 bytes will be sent as IPv6 fragments, two to ten datagrams each, or dropped if the effective MTU is under 176; set each transport's mtu to at least 1357 transport_mtu=1300 effective_ipv6_mtu=1223 short_by=57
+```
+<!-- markdownlint-enable MD013 -->
+
+The node keeps working. TCP connections are sized to fit and are not
+affected; larger UDP packets cost two datagrams or more, and are lost if
+any one of them is. So:
+
+- If the network under the transport carries more, raise that
+  transport's `mtu` to 1357.
+- If it does not, leave the `mtu` where it is and accept the warning.
+- If only a seldom-used transport is narrow, consider removing it: it
+  lowers the limit for the whole node.
+
+A narrow link further along the route does not cause this warning. It
+shows as an `mmp.path_mtu` below 1357 on the session, and the node
+splits packets for that destination in the same way. A packet over 1280
+bytes is answered with a Packet Too Big that reports 1280, never less.
+The rules are in the
+[fragmentation policy](../design/fips-mtu.md#fragmentation-policy).
+
+## Peers with different UDP MTUs
+
+A node's receive buffers are sized from its own `mtu`. A UDP datagram
+more than 100 bytes over it can be dropped, and is counted:
+
+```sh
+fipsctl show transports |
+  jq '.transports[] | select(.type=="udp") | {name, mtu, recv_truncated: .stats.recv_truncated}'
+```
+
+If the count rises, find the peer whose `transports.udp.mtu` is higher
+and bring the two within 100 bytes of each other. At `debug`, the line
+`Dropping a UDP datagram larger than the receive buffer` names the
+sender as `remote_addr`.
+
+## Announcements refused as too large
+
+A node sends each peer its position in the tree and a filter of the
+destinations behind it. The filter's frame is always 1071 bytes, and
+the tree announcement grows with the node's depth. On a link too small
+for one of them the peering comes up, but the announcement never
+arrives, and the node warns once:
+
+<!-- markdownlint-disable MD013 -->
+```text
+WARN fips::node::bloom: FilterAnnounce refused by the link as too large; the peer will not hold this node's filter while the link MTU stays below the frame size peer=server mtu=1000 packet_size=1071
+```
+<!-- markdownlint-enable MD013 -->
+
+`bloom.send_failed` or `tree.send_failed` in `fipsctl stats metrics`
+goes on rising, because the node keeps trying. Without the filter, the
+peer does not know which destinations are behind this node, so parts of
+the mesh may not find them. Set the transport's `mtu` to 1071 or
+more, and to at least the `packet_size` in the line. If the network
+under it cannot carry that, use another transport for the link.
+
 ## Fixes
 
 The operator's choices, in rough order of preference:
 
-### Pin a per-transport MTU floor in config
+### Set a smaller transport MTU
 
 If a known link in the path has a small MTU that discovery does not
-pick up promptly (e.g., a Tor hop with an unusually tight cap), set
-a transport-level MTU floor on the relevant `transports.*` block.
+pick up promptly (e.g., a Tor hop with an unusually tight cap), lower
+`mtu` on the relevant `transports.*` block.
 See [../reference/configuration.md](../reference/configuration.md)
 for the per-transport MTU keys.
 

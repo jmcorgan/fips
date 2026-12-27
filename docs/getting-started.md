@@ -67,14 +67,17 @@ per-platform installer:
 
 - Debian/Ubuntu: `.deb` package, for amd64 and arm64
 - Fedora/RHEL: `.rpm` package, for x86_64 and aarch64, named `fips-mesh`
-  (Fedora's `fips` is an unrelated FITS image viewer)
+  (Fedora's `fips` is an unrelated FITS image viewer); see
+  [run-on-fedora-or-rhel.md](how-to/run-on-fedora-or-rhel.md)
 - Arch Linux: `fips` AUR package
 - OpenWrt: `.ipk` and `.apk` packages
 - macOS: `.pkg` installer
 - FreeBSD: native `.pkg` (x86_64 only)
 - pfSense: two `.pkg` packages, both x86_64 only, one for CE 2.8.1 and
-  one for CE 2.9.0 and Plus 26.x
-- Windows: `.zip` with service-install scripts
+  one for CE 2.9.0 and Plus 26.x; see
+  [put-a-pfsense-firewall-on-the-mesh.md](how-to/put-a-pfsense-firewall-on-the-mesh.md)
+- Windows: `.zip` with service-install scripts; see
+  [run-on-windows.md](how-to/run-on-windows.md)
 - Generic systemd Linux: `.tar.gz` with an `install.sh` script
 
 The RPM and pfSense packages start with v0.6.0; the v0.5.x releases

@@ -328,6 +328,7 @@ their queue entry expires. See `peers[].auto_reconnect` below.
 
 Detects that the host moved between transport media — WLAN to LAN, WLAN to 5G,
 an interface arriving or leaving — and rebinds the send path immediately.
+[fips-network-change.md](../design/fips-network-change.md) explains how.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -439,7 +440,9 @@ once, with the same debounce and pacing as a kernel event. This is how an
 Android app gets event-driven detection: Android refuses an app the netlink
 group bind, so the kernel source there falls back to the timer, while the
 app's `ConnectivityManager` callback knows when the default network moved. An
-iOS app would do the same from its path monitor. `poke()` can be called from
+iOS app would do the same from its path monitor.
+[push-network-changes-from-an-embedder.md](../how-to/push-network-changes-from-an-embedder.md)
+has the code for both. `poke()` can be called from
 any thread, before or after `start()`, and the handle keeps working across a
 `stop()` and the next `start()`; a node built anew has a new handle. A poke
 while no detector runs is held for the next start, and with `enabled: false`
@@ -536,10 +539,10 @@ inert otherwise.
 | `node.rendezvous.nostr.startup_sweep_delay_secs` | u64 | `5` | Settle delay after Nostr discovery starts before the one-shot startup advert sweep runs (only used under `policy: open`). Allows the relay subscription backlog to populate the in-memory advert cache before the sweep fires |
 | `node.rendezvous.nostr.startup_sweep_max_age_secs` | u64 | `3600` | Maximum advert age (`now - created_at`) considered by the one-shot startup sweep (only used under `policy: open`). Adverts older than this are skipped on startup; the per-tick sweep still considers them up to `valid_until_ms` |
 | `node.rendezvous.nostr.failure_streak_threshold` | u32 | `5` | Consecutive NAT-traversal failures against a peer before an extended cooldown is applied. At this threshold the daemon also actively re-fetches the peer's advert from `advert_relays` to evict cache entries for peers that have gone away. The entry is evicted only when at least one relay finishes its answer and none holds the advert; if none answers, it stays. An advert fetch no relay answers, at any retry of a peer that is not in a cooldown, starts the count over, so failures while the relays are out of reach do not add up to a cooldown |
-| `node.rendezvous.nostr.extended_cooldown_secs` | u64 | `1800` | Cooldown applied to a peer once `failure_streak_threshold` is hit. Suppresses both open-discovery sweep enqueues and per-attempt retry firings until elapsed (30 minutes default) |
+| `node.rendezvous.nostr.extended_cooldown_secs` | u64 | `1800` | Cooldown applied to a peer once `failure_streak_threshold` is hit. Suppresses both open-discovery sweep enqueues and per-attempt retry firings until elapsed (30 minutes default). A peer this node can also dial at another address is still retried |
 | `node.rendezvous.nostr.warn_log_interval_secs` | u64 | `300` | Minimum interval between `NAT traversal failed` WARN log lines for the same peer. Subsequent failures inside the window log at DEBUG to reduce log spam on public-test nodes with many cache-learned peers |
 | `node.rendezvous.nostr.failure_state_max_entries` | usize | `4096` | Maximum entries retained in the per-npub failure-state map. Bounds memory under high cache turnover; oldest entries (by last failure time) are evicted when the cap is exceeded |
-| `node.rendezvous.nostr.protocol_mismatch_cooldown_secs` | u64 | `86400` | Cooldown applied after observing a fatal protocol mismatch on a Nostr-adopted bootstrap transport (e.g. `Unknown FMP version` from a peer running a different FMP-protocol version). Independent of `extended_cooldown_secs` and much longer (24 hours default) because the mismatch is structural; re-traversing is wasted effort until one side upgrades |
+| `node.rendezvous.nostr.protocol_mismatch_cooldown_secs` | u64 | `86400` | Cooldown applied after observing a fatal protocol mismatch on a Nostr-adopted bootstrap transport (e.g. `Unknown FMP version` from a peer running a different FMP-protocol version). Independent of `extended_cooldown_secs` and much longer (24 hours default) because the mismatch is structural; re-traversing is wasted effort until one side upgrades. Only the open-discovery sweep reads it: a peer in the `peers` list is still retried |
 
 If `stun_servers` is omitted, the built-in default list above is used. If it is
 specified in YAML, the configured list fully overrides the defaults.
@@ -591,7 +594,7 @@ nothing, but still browses for LAN peers and dials the ones it finds.
 |-----------|------|---------|-------------|
 | `node.rendezvous.lan.enabled` | bool | `false` | Master switch. Opt-in: enable for sub-second same-LAN pairing. Default-off avoids reintroducing a per-LAN identity broadcast on nodes that have deliberately disabled other discovery channels |
 | `node.rendezvous.lan.service_type` | string | `"_fips._udp.local."` | DNS-SD service type. Primarily an override for integration tests running multiple isolated services on one loopback interface; leave at the default in production |
-| `node.rendezvous.lan.scope` | string | *(none)* | Optional application/network scope carried in a `scope=<name>` TXT entry. Browsers with a scope set only surface peers advertising the same scope, so nodes on the same physical LAN configured for different mesh networks do not cross-feed. Intentionally separate from `node.rendezvous.nostr.app` so relay-visible adverts can stay generic while LAN discovery is isolated per private network |
+| `node.rendezvous.lan.scope` | string | `node.rendezvous.nostr.app` | Application/network scope carried in a `scope=<name>` TXT entry. Browsers with a scope set only surface peers advertising the same scope, so nodes on the same physical LAN configured for different mesh networks do not cross-feed. Intentionally separate from `node.rendezvous.nostr.app` so relay-visible adverts can stay generic while LAN discovery is isolated per private network. When it is unset or blank, the scope is `node.rendezvous.nostr.app` without a leading `fips-overlay-v1:`, so `fips-overlay-v1` by default, whether or not Nostr is enabled; set it on every node or on none |
 
 ### Spanning Tree (`node.tree.*`)
 
@@ -800,10 +803,9 @@ not yet designed. No compatibility promise is made about it: the keys
 below, the line protocol behind them, and the Rust client that hides it may
 change or be withdrawn in any release.
 
-The listener is not built on macOS or Windows, and this section is ignored
-there. Two separate things bound that: Windows has no `SCM_RIGHTS` and so no
-way to hand a file descriptor to another process at all, while macOS has
-`SCM_RIGHTS` but does not implement `SOCK_SEQPACKET` for `AF_UNIX`.
+On any other platform the listener is not built, and `enabled` has no
+effect. Windows cannot have it: it has no `SCM_RIGHTS`, and so no way to
+hand a file descriptor to another process.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -897,20 +899,17 @@ socket.
 
 Resolves `<npub>.fips` queries to FIPS IPv6 addresses. Resolution is pure
 computation (npub to public key to address); resolved identities are registered
-with the node for routing.
+with the node for routing. The name forms, response codes and TTLs are in
+[dns.md](dns.md).
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `dns.enabled` | bool | `true` | Enable DNS responder |
-| `dns.bind_addr` | string | `"::1"` | Bind address. Default is IPv6 loopback only; the shipped `fips-dns-setup` configures systemd-resolved to forward `.fips` queries to `[::1]:5354`. A non-loopback address (e.g. `"::"` for all interfaces) answers every host that can reach it: set one only to serve other hosts, such as LAN clients, or a gateway that reaches the daemon over IPv4. On Linux, macOS and FreeBSD, when the daemon creates its own TUN, queries arriving on the mesh interface are dropped, so mesh peers are not served. Where the mesh interface index is unknown (an application-supplied TUN, Windows, or when the daemon logs 'Mesh interface index unresolved; DNS mesh filter falls back to ...' at start) and a TUN is up, mesh queries are dropped by address instead: on Linux, macOS and FreeBSD a query addressed to the node's own mesh address from any other source, so a LAN client querying that address directly is not answered either; on Windows a query from any `fd00::/8` source other than the node's own, so LAN clients with ULA addresses are not answered while a TUN is up. On Linux, with the wildcard bind `"::"`, a query from a mesh source address (`fd00::/8`) is answered only out of the interface it arrived on, so the reply to a host on one of those networks that forges a mesh source address is not sent into the mesh (it may still reach that host by another route, such as a default route on the interface the query arrived on; on a node that forwards IPv6 from that interface, a router that routes `fd00::/8` back to the node can return the reply into the node's TUN, where the IPv6 adapter refuses it if it left from a LAN address, the usual case; but if that interface has no preferred global-scope address (a ULA counts), the reply leaves from the node's mesh address, and it enters the mesh when the forged source is a node this node knows, such as a peer or a resolved name); two rare cases also go unanswered: a ULA client whose queries arrive by a different interface than the one that reaches it, and a local process that sends from its own mesh address to a non-mesh address of the node. On Linux, with one specific address (for example a LAN address), a socket always replies from that address and the kernel does not then hold the reply to the arrival interface, so a query from a mesh source address that arrives on any interface other than the mesh interface gets no reply at all; this includes on-link ULA clients, so use `"::"` to serve a ULA LAN. That needs the mesh interface index; with an application-supplied TUN, or when the daemon logs 'Mesh interface index unresolved', a specific bind instead answers a query from a mesh source address only when the routing table sends the reply back out of the interface the query arrived on, or delivers it locally to this node, and gives no reply otherwise, so on-link ULA clients are still answered and a forged mesh source is not. On FreeBSD, macOS and Android, with either bind, a query from a mesh source address is answered under that same routing-table rule (FreeBSD was measured not to hold a reply to the arrival interface, so no pin is used there); a specific bind with the mesh interface index known also gives no reply when the arrival interface is unknown. Measured on Linux and FreeBSD; macOS and Android run the same code but were not tested. The routing-table rule judges the outgoing interface by the source address the kernel picks for the reply, so it relies on the mesh interface carrying an IPv6 address (the daemon's TUN always does). When no interface holds the node's mesh address (an application-supplied TUN without one), it instead answers a mesh source address only when the reply is delivered locally or the client is on one of the arrival interface's own prefixes, so a ULA client reached through a LAN router is not answered; an application that puts the mesh address on some other interface while leaving its TUN without one is not covered, and a reply routed into that TUN is still sent; on Linux, source-based policy routing can also make a specifically bound socket take a different route than the rule assumed. On Windows the arrival interface is not read, and the reply goes to the query's source address by the routing table; while a TUN is up a query from a mesh source address gets no reply at all (above), so a host that forges one cannot have the reply sent into the mesh; with no TUN up there is no mesh route to send it by. |
+| `dns.bind_addr` | string | `"::1"` | Bind address. The default is IPv6 loopback only, where the shipped `fips-dns-setup` points the host's resolver (`[::1]:5354`). A non-loopback address (e.g. `"::"` for all interfaces) answers every host that can reach it: set one only to serve other hosts, such as LAN clients, or a gateway that reaches the daemon over IPv4. On Linux use `"::"`, not one LAN address, to serve a LAN with ULA (`fd00::/8`) addresses. Queries from the mesh are dropped. For the queries that go unanswered on each platform and bind, see [dns.md](dns.md#bind-address-and-unanswered-queries). |
 | `dns.port` | u16 | `5354` | Listen port |
 | `dns.ttl` | u32 | `300` | AAAA record TTL in seconds. Values above 2147483647 are treated as 2147483647. |
 
-The answer for an `<npub>.fips` name is derived from the npub, so it
-cannot go stale. The answer for a host alias can: after the alias is
-pointed at another npub in `/etc/fips/hosts`, a client may keep the old
-address for up to `dns.ttl` seconds. `dns.ttl` is not tied to
-`node.cache.coord_ttl_secs`.
+`dns.ttl` is not tied to `node.cache.coord_ttl_secs`.
 
 ### Host Mapping
 
@@ -920,7 +919,8 @@ The host map is populated from two sources:
 
 1. **Peer aliases** — the `alias` field on configured peers in `peers:`.
 2. **Hosts file** — `/etc/fips/hosts`, one `hostname npub1...` per line.
-   Blank lines and `#` comments are allowed.
+   Blank lines, and comment lines starting with `#`, are allowed; a
+   comment after an entry is not, and that entry is skipped.
 
 On conflict, hosts-file entries take precedence over peer aliases. The
 hosts file is auto-reloaded on modification (mtime change) without
@@ -945,8 +945,8 @@ among a link's paths. See [Multipath](#multipath-nodepath).
 |-----------|------|---------|-------------|
 | `transports.udp.bind_addr` | string | `"0.0.0.0:2121"` | UDP bind address and port. Ignored when `outbound_only: true` (kernel-assigned ephemeral port is used regardless). `"[::]:2121"` carries IPv4 as well as IPv6 where the socket is dual-stack, the default on Linux and macOS; it dials an IPv4 peer only when no other UDP instance is bound to an IPv4 address, when the peer's address names the instance, or when the peer's mDNS advert arrived on an interface that only this instance is bound to (`transports.udp.interface`). |
 | `transports.udp.mtu` | u16 | `1357` | Transport MTU; the default is the smallest that carries a 1280-byte IPv6 packet. Also sizes the receive buffers: a datagram longer than this plus 100 bytes (and than 1600 on a peer's connected socket) is dropped and counted in the transport's `recv_truncated`, so peers should use MTUs within 100 bytes of each other. Below 1071 a link cannot carry this node's `FilterAnnounce`, a 1,071-byte frame: the peering still comes up, the announce is refused and counted in `bloom.send_failed` and retried every tick, one warning per peering says the peer will not hold this node's filter, and a link with more than one path moves, after the switch dwell, to a Live path that carries the frame, even a slower one, unless that path's transport is in a lower `role` tier (`normal` and `preferred` are one tier, `backup` is below them and `never` below all). The value is not refused. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used |
-| `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value, and the daemon warns when clamped. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
-| `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value, and the daemon warns when clamped. |
+| `transports.udp.recv_buf_size` | usize | `2097152` | UDP socket receive buffer size in bytes (2 MB). Linux kernel doubles the requested value internally. Granted in full to a process with `CAP_NET_ADMIN` (`SO_RCVBUFFORCE`); without it the kernel clamps to `net.core.rmem_max`, which must then be >= this value; the daemon warns in most cases, and logs the granted sizes when the transport starts. See [../how-to/tune-udp-buffers.md](../how-to/tune-udp-buffers.md). |
+| `transports.udp.send_buf_size` | usize | `2097152` | UDP socket send buffer size in bytes (2 MB). Granted in full to a process with `CAP_NET_ADMIN` (`SO_SNDBUFFORCE`); without it the kernel clamps to `net.core.wmem_max`, which must then be >= this value; the daemon warns and logs as for the receive buffer. |
 | `transports.udp.advertise_on_nostr` | bool | `false` | Include this UDP transport in Nostr endpoint adverts. Implicitly forced false when `outbound_only: true`. |
 | `transports.udp.public` | bool | `false` | If advertised: `true` publishes direct `host:port`; `false` publishes `udp:nat` rendezvous |
 | `transports.udp.external_addr` | string | *(none)* | Explicit advertise-as override. Bare IP (`"203.0.113.45"` — bind port is appended) or full `host:port`. Takes precedence over the bound address and STUN autodiscovery. Useful when the public IP isn't on a local interface (cloud 1:1 NAT, EIP) or to skip STUN for a deterministic value. |
@@ -968,8 +968,8 @@ root; on macOS it requires read/write access to a `/dev/bpf*` device.
 | `interface` | string | *(required)* | Network interface name (e.g., `"eth0"`, `"enp3s0"`). Two Ethernet transports that name the same interface are refused at load, whatever their `ethertype` |
 | `ethertype` | u16 | `0x2121` | EtherType |
 | `mtu` | u16 | *(auto)* | Override MTU. Default: interface MTU minus 3 (for frame type + length prefix), which is also the most used. At least 256: a smaller value is raised to 256, with a warning at start naming the key, the configured value and the value used. An interface whose own MTU is below 259 is refused; see below |
-| `recv_buf_size` | usize | `2097152` | Socket receive buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.rmem_max` with a warning, as for UDP |
-| `send_buf_size` | usize | `2097152` | Socket send buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.wmem_max` with a warning, as for UDP |
+| `recv_buf_size` | usize | `2097152` | Socket receive buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.rmem_max`, as for UDP |
+| `send_buf_size` | usize | `2097152` | Socket send buffer size in bytes (2 MB). On Linux it is granted in full with `CAP_NET_ADMIN` and otherwise clamped to `net.core.wmem_max`, as for UDP |
 | `listen` | bool | `true` | Listen for neighbor beacons from other nodes. Renamed from `discovery` in v0.5.0; the old key is still accepted as an alias, so a deployed config loads unchanged |
 | `announce` | bool | `false` | Broadcast announcement beacons on the LAN |
 | `auto_connect` | bool | `false` | Auto-connect to discovered peers |
@@ -1501,16 +1501,19 @@ UDP port on the gateway's `fips0` mesh-side address to a `host:port`
 on the LAN. Mesh peers connect to the gateway's mesh address on the
 listen port; the kernel rewrites the destination to the LAN target
 (DNAT) and forwards the packets, and the gateway's LAN-side masquerade
-makes them arrive from the gateway's LAN address. The mesh firewall baseline
-does not filter these connections; see the gateway how-to for a rule
-that does. This is the inverse of the outbound mode:
+makes them arrive from the gateway's LAN address when the target is
+reached through `gateway.lan_interface`. The mesh firewall baseline
+does not filter these connections, except to a target on the gateway
+host itself; see
+[the gateway how-to](../how-to/deploy-gateway.md#compose-with-the-mesh-firewall)
+for the rules. This is the inverse of the outbound mode:
 the LAN service is exposed to the mesh, not the other way around. See
 [../how-to/deploy-gateway.md](../how-to/deploy-gateway.md) for the
 operator recipe.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `gateway.port_forwards[].listen_port` | u16 | *(required)* | Port on `fips0` that mesh peers connect to. Must be non-zero. The `(listen_port, proto)` pair must be unique across the list. |
+| `gateway.port_forwards[].listen_port` | u16 | *(required)* | Port on `fips0` that mesh peers connect to. Must be non-zero. The `(listen_port, proto)` pair must be unique across the list. Hides a service of the gateway host on the same port and protocol from the mesh. |
 | `gateway.port_forwards[].proto` | string | *(required)* | Transport protocol: `tcp` or `udp`. |
 | `gateway.port_forwards[].target` | string | *(required)* | LAN destination as IPv6 `[addr]:port` (e.g., `"[fd12:3456::10]:80"`). IPv4 targets are rejected at config-load time. The gateway must route the target out of a LAN interface, not `fips0`: traffic from the mesh forwarded back into the mesh is dropped, so a mesh address never works as a target. A ULA target such as the example is inside `fd00::/8`, which the daemon routes to `fips0`, so it works only with a more specific route to it on the LAN. The gateway looks up each target's route at start and warns, naming the forward, when it leaves by `fips0`. |
 

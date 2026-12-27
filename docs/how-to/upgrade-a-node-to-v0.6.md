@@ -306,7 +306,8 @@ that writes to a socket itself.
 ## The mesh firewall: merging a kept `fips.nft`
 
 The packaged `fips.nft` gained a `forward` chain that polices
-`fips-gateway` port forwards, which the `inbound` chain never sees. The
+`fips-gateway` port forwards to LAN hosts, which the `inbound` chain
+never sees. The
 `.deb` and Arch packages keep a `fips.nft` you edited, and the tarball
 installer keeps any existing `fips.nft`, edited or not. A host that kept
 one gets the chain only after merging in the packaged file: the `.deb`
@@ -316,8 +317,9 @@ and the tarball installer as `fips.nft.template`. A node moved from the
 tarball to the RPM keeps the tarball's `fips.nft`, and the RPM writes
 its own beside it as `fips.nft.rpmnew`. A file kept from v0.5.2 or
 earlier also lacks the `fips_if` define, which must equal `tun.name`.
-Merge, then reload with `nft -f /etc/fips/fips.nft`. See
-[enable-mesh-firewall.md](enable-mesh-firewall.md).
+[Merge a new baseline after an
+upgrade](enable-mesh-firewall.md#merge-a-new-baseline-after-an-upgrade)
+shows how to compare the two and reload.
 
 ### Debian and Ubuntu: an edited `fips.nft`
 
