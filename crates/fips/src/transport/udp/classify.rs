@@ -1,12 +1,12 @@
 //! What the UDP transport does with each datagram it receives, before FMP
 //! sees it.
 //!
-//! FRC-1301 Section 6.1.1 reserves two four-byte prefixes on every UDP
-//! binding instance for punch packets, which are not FMP frames and must be
-//! discarded there. A subsystem that owns those packets registers a
-//! [`Classifier`] with each instance; an instance with none registered uses
-//! the default filter, which discards the reserved prefixes, so the rule holds
-//! on every instance whether or not anything registered.
+//! FRC-1301 reserves two four-byte prefixes on every UDP binding instance for
+//! punch packets, which are not FMP frames and must be discarded there. A
+//! subsystem that owns those packets registers a [`Classifier`] with each
+//! instance; an instance with none registered uses the default filter, which
+//! discards the reserved prefixes, so the rule holds on every instance whether
+//! or not anything registered.
 
 /// What happens to a received datagram.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

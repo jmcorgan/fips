@@ -5,7 +5,7 @@
 //! other's dial, and the smaller node, whose outbound handshake wins, moves
 //! its link to that session when the peer's msg2 arrives. The node that
 //! keeps its outbound handshake takes the transport and source address of
-//! that msg2 as the peer's (FRC-1201, Section 5.6). These tests cross the
+//! that msg2 as the peer's (FRC-1201). These tests cross the
 //! dials so that the msg2 arrives on another transport, or from another
 //! address on the same transport, than the peer's msg1 did, and check where
 //! the link sits after the move and where its next frame goes. A third

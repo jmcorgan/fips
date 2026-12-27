@@ -25,7 +25,7 @@ use nostr::types::Timestamp;
 use super::error::Error;
 use super::types::ADVERT_KIND;
 
-/// The kinds of event FRC-1601 Section 3.2 lets the node key sign. The node
+/// The kinds of event FRC-1601 lets the node key sign. The node
 /// key signs nothing else, because [`NodeSigner::sign`] takes only these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignedKind {

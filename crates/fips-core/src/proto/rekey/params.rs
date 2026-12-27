@@ -25,8 +25,8 @@ const ELICIT_REPEATS: u8 = 2;
 const DELAY_RESENDS: u8 = 4;
 
 /// The least time after its cutover for which a responder prompts an
-/// initiator still sending under the previous epoch (41 s, FRC-1501 Section
-/// 3.5): the default confirmation window plus the default drain window. The
+/// initiator still sending under the previous epoch (41 s,
+/// FRC-1501): the default confirmation window plus the default drain window. The
 /// initiator's window follows the initiator's own handshake timeout, so a
 /// responder with a shorter timeout must not stop at its own. Only a
 /// responder that cuts over at the msg3 reads it, which a link's does not.
@@ -195,7 +195,7 @@ impl Config {
     /// handshake timeout and the dampening window), and `silence`, the
     /// longest the link shell lets a kept link go unheard. A hold shorter
     /// than any of them can retire a session the initiator still adopts:
-    /// 120 s at the defaults (FRC-1201 §7.6).
+    /// 120 s at the defaults, the least FRC-1201 allows.
     pub fn with_hold(self, silence: Duration) -> Self {
         let retry = msg1_span(self.resends)
             .saturating_add(self.handshake)

@@ -457,12 +457,12 @@ pub enum Shape {
     StaleFrame,
     /// The peer's own rekey msg1 left a node on its handshake, installed or
     /// replacing, where a restart had left the node unable to judge it as
-    /// a rekey; FRC-1201 Section 5.5 has the peer complete it as a restart
+    /// a rekey; FRC-1201 has the peer complete it as a restart
     /// revealed in its rekey msg2.
     RekeyInstall,
     /// A msg1 from its sender's previous life left the receiver on its
-    /// handshake; an observation against FRC-1201, whose gates admit it
-    /// where the current node's replay memory does not.
+    /// handshake. FRC-1201 holds one that would restart a held peer beside
+    /// the link until a frame proves it, which a previous life never sends.
     OldLife,
     /// Both of a node's own dials of one peer were answered and the
     /// later-sent msg2 was read first; reading the earlier-sent one then

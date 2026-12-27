@@ -1,4 +1,4 @@
-//! The overlay advert event, kind 37195 (FRC-1601 Section 4): its tags, and
+//! The overlay advert event, kind 37195 (FRC-1601): its tags, and
 //! the one tag the shell reads back from a peer's.
 
 use alloc::string::{String, ToString};

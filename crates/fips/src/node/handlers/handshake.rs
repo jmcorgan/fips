@@ -769,7 +769,8 @@ impl Node {
         // The core reads the msg1 as the node has. It refuses one past the
         // max-peers cap or under the identity's silent-session back-off,
         // hands a same-epoch msg1 from a held identity to that peer's link
-        // rekey machine, which owns FRC-1201 rules 3 and 4 and asks for the
+        // rekey machine, which tells a resend, a rekey, a redial and a
+        // replacement apart as FRC-1201 orders them and asks for the
         // restart gates only for a fresh dial on a link too young to rekey,
         // and puts a restart or a replacement through the restart gates.
         // An admitted msg1 tears down any held peer first and is asked for
@@ -1590,10 +1591,10 @@ impl Node {
         // is a proven path, for the answer's route below; the link step
         // does not change the peer's paths.
         let (on_link, proven) = self.link_arrival(peer, packet);
-        // Only a heard peering is redialed (FRC-1201 Section 5.7, "A
-        // redial"): a fresh msg1 off the link of an unheard one meets rules
-        // 3.3 and 4.1 unchanged, so it keeps the replacement at the msg1 and
-        // its floors.
+        // Only a heard peering is redialed (FRC-1201): a fresh msg1 off the
+        // link of an unheard one keeps the replacement at the msg1 and its
+        // floors on a link too young to rekey, and is refused on an older
+        // one that is reachable.
         let arrival = Arrival {
             on_link,
             reachable: self.link_reachable(peer).await,
@@ -1710,7 +1711,7 @@ impl Node {
             // one of the link's proven paths. A msg1 on the link from any
             // other pair, such as the setup address of a link whose peer is
             // not capable, is answered on the established link at the
-            // peer's current address (FRC-1201 Section 5.7).
+            // peer's current address (FRC-1201).
             let route = match route {
                 Route::Arrival if !proven => Route::Established { fallback: true },
                 other => *other,
@@ -1838,7 +1839,7 @@ impl Node {
     /// from a path the peer's link holds that is proven at this end (Live
     /// or acked; the original path is both), or, on a link whose peer is
     /// not capable, from a pair the link holds no path at that the link
-    /// index names the link at. That is FRC-1201 Section 5.7's setup
+    /// index names the link at. That is FRC-1201's setup
     /// address, such as the address the link was set up at after its one
     /// path followed the peer elsewhere, or a hostname-keyed dial address
     /// beside a numeric current address. On a link whose peer is capable
@@ -2178,7 +2179,7 @@ impl Node {
         // crossed a held peering: the core moves the peer onto this node's
         // dial when the link it holds is this node's own dial, or when this
         // node is the smaller and wins the tie-break, and keeps it on its
-        // link otherwise (FRC-1201 Section 5.5).
+        // link otherwise (FRC-1201).
         let Some(no) = self.links.no(&link_id) else {
             debug_assert!(false, "a dial's leg is on a link the core numbered");
             self.stats_mut()
@@ -2405,7 +2406,7 @@ impl Node {
                     // The peer's link machine is closed and rebuilt on the
                     // outbound session: what it held is unbound and freed.
                     // The peer is taken at the msg2's transport and source
-                    // address (FRC-1201, Section 5.6), and the rebuilt
+                    // address (FRC-1201), and the rebuilt
                     // machine records the outbound index's binding on the
                     // transport the msg2 came on. The path machine starts
                     // again with that pair as the new link's original path
@@ -2527,7 +2528,7 @@ impl Node {
 
         // === Net-new outbound establish ===
         // The core installs the dial as a new peer, with no peer held or
-        // after a restart's removal above (FRC-1201 Section 5.5: no
+        // after a restart's removal above (FRC-1201: no
         // tie-break). The lease the dial's leg held moves to the dial's entry
         // for the promotion, which installs the peer.
         let Some(install) = install else {

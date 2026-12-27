@@ -757,7 +757,7 @@ fn an_answer_whose_msg2_cannot_be_sent_is_given_up_and_closes_nothing() {
 
 #[test]
 fn a_msg1_from_the_address_of_an_unsent_answer_draws_that_answer_whatever_its_bytes() {
-    // FRC-1201 Section 5.8: the stored msg2 alone, before any Noise read,
+    // FRC-1201: the stored msg2 alone, before any Noise read,
     // to any msg1 from that address, as the model and the current node
     // answer it; a peer that restarted meanwhile sends a msg1 of its own.
     let mut table = Table::new(small(), Params::default());
@@ -1140,7 +1140,7 @@ fn a_second_dial_to_a_peer_held_on_this_nodes_own_dial_moves_the_peer_onto_it() 
 }
 
 /// A move onto this node's own dial makes the peering heard, as a
-/// completed dial of this node's is (FRC-1201 Section 5.5).
+/// completed dial of this node's is (FRC-1201).
 #[test]
 fn a_move_onto_this_nodes_own_dial_makes_the_peering_heard() {
     let (table, dialed, _, _) = crossing();
@@ -3527,7 +3527,7 @@ fn on_smallers_dial(l: &Table<TestInstant>) -> bool {
 
 /// Crossed second dials, each answered as a redial before its dialer's own
 /// msg2 moved it onto its dial: at each leg's first frame the tie-break
-/// that decides a crossing at a msg2 (FRC-1201 Section 5.6) decides again.
+/// that decides a crossing at a msg2 (FRC-1201) decides again.
 /// The smaller node's dial wins, so the smaller node retires the larger's
 /// leg, its lease back and its link gone, and stays on its own dial, and
 /// the larger swaps onto its leg, the smaller's dial: both end on the
@@ -4015,7 +4015,7 @@ fn restart_msg2(x: &mut Restarted) -> Vec<Output> {
 
 /// D, the larger node, holds R's restart leg when its own dial's msg2
 /// proves the restart. The leg crossed the dial, and the dial tie-break
-/// (FRC-1201 Section 5.6) gives it to the smaller R's dial: D gives up its
+/// (FRC-1201) gives it to the smaller R's dial: D gives up its
 /// own dial and replaces the peering by the leg at the msg2, with no frame
 /// under the leg, so both ends hold R's dial at once, and the swap stamps
 /// the restart dampener there, R's previous run having been heard. In both
@@ -5700,7 +5700,7 @@ fn resend_answered(
 
 /// A copy of the msg1 that set up a held restart, its header rewritten and
 /// sent from another address, is refused silently for as long as the
-/// restart is held (FRC-1201 Section 5.7), past the redial memory's 15 s
+/// restart is held (FRC-1201), past the redial memory's 15 s
 /// as within it, and the held restart stays; its resend from its own
 /// address is still answered with its stored msg2.
 #[test]
@@ -5728,7 +5728,7 @@ fn a_copy_of_a_held_restarts_msg1_from_another_address_is_refused_for_as_long_as
 /// Lose the peer `table` holds beside the leg on `leg`, which msg1 `n` at
 /// `epoch` from `own` set up at `at`, and check a copy of that msg1 from
 /// another address: refused silently for as long as the leg is held
-/// (FRC-1201 Section 5.7), the leg left, and its resend from its own
+/// (FRC-1201), the leg left, and its resend from its own
 /// address still answered with its stored msg2.
 fn copies_after_loss(
     build: impl Fn(&mut Table<TestInstant>) -> LinkNo,
@@ -5800,8 +5800,8 @@ fn restart_beside_new_peering() -> (Table<TestInstant>, LinkNo) {
 /// A pending restart's msg1 is of the held run once another msg1 of that
 /// run has replaced the lost peering, so a copy of it from another address
 /// comes back from the link machine as a redial: refused silently, past the
-/// redial memory's 15 s too, for as long as the leg is held (FRC-1201
-/// Section 5.7).
+/// redial memory's 15 s too, for as long as the leg is held
+/// (FRC-1201).
 #[test]
 fn a_copy_of_a_held_restarts_msg1_is_refused_as_a_redial_of_the_peering_that_replaced_the_lost_one()
 {

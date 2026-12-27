@@ -17,7 +17,7 @@
 //!   is at the peer's transport and current address or is a link this node
 //!   dialed. A move holds the dialed link, whose address is the one dialed,
 //!   and a peer that answered from another form of it or from another pair
-//!   is held at the msg2's pair (FRC-1201, Section 5.6), so an outbound
+//!   is held at the msg2's pair (FRC-1201), so an outbound
 //!   record off the peer's pair is right. A node does not record which side
 //!   of its current session's handshake it was, so an outbound record kept
 //!   across a move is not seen here; the crossing tests assert the link id

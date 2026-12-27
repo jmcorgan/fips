@@ -39,7 +39,7 @@
 //! [`BleTransport::close_unproven`], a channel that is unverified, has never
 //! completed a handshake, and has gone the handshake timeout since it was
 //! admitted or since the node last held a handshake or link on it
-//! (FRC-1301 Section 6.5.4).
+//! (FRC-1301).
 
 pub mod addr;
 pub mod io;
@@ -262,8 +262,8 @@ fn forget_psm(learned: &LearnedPsm, addr: &BleAddr, dialled: u16) {
 }
 
 /// How close together two links to one peer must complete to count as a race
-/// (`BLE_TIE_WINDOW`, FRC-1301 Section 6.5.4). Not configurable: two nodes
-/// with different windows could each close the link the other keeps.
+/// (FRC-1301). Not configurable: two nodes with different windows could each
+/// close the link the other keeps.
 const TIE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The wait after an address's first failed dial. Doubled per consecutive
@@ -1112,7 +1112,7 @@ impl<I: BleIo> BleTransport<I> {
 
     /// Close each channel on which no handshake has completed and that has
     /// gone `timeout` since it was admitted or since the node last held it,
-    /// as FRC-1301 Section 6.5.4 asks, and return the addresses closed.
+    /// as FRC-1301 asks, and return the addresses closed.
     ///
     /// `held` says whether the node holds a handshake or link on an address
     /// now; each channel it holds starts its clock again. Only the node knows
@@ -1765,9 +1765,9 @@ where
 ///
 /// Refuses a channel whose peer takes fewer than [`MTU_FLOOR`] bytes at a
 /// time, with nothing written: such a link cannot carry the messages the mesh
-/// relies on, and not even this exchange may be sent on it (FRC-1301 Section
-/// 6.5.2). The caller drops the channel, which closes it. A send MTU of 0 is
-/// a radio that does not report one, and passes.
+/// relies on, and not even this exchange may be sent on it (FRC-1301). The
+/// caller drops the channel, which closes it. A send MTU of 0 is a radio that
+/// does not report one, and passes.
 ///
 /// Reads through the connection's `BleStreamRead` rather than calling
 /// `recv` directly, for two reasons. It reassembles an exchange a

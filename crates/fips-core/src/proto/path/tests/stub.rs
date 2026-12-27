@@ -3,7 +3,7 @@
 //! for simulated hours.
 //!
 //! [`Deployed`] is such a peer. It authenticates every frame of the link
-//! and discards a path message unanswered (FRC-1201, Section 6.1), so it
+//! and discards a path message unanswered (FRC-1201), so it
 //! never answers a capability probe and the node never learns that it is
 //! capable. It sends a heartbeat every 10 seconds on the link's pair,
 //! which the node accounts with `Bundle::account`.

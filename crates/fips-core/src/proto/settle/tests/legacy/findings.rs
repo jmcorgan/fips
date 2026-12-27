@@ -7,7 +7,7 @@
 //! reproductions it stands for. Two that were defects are
 //! gone from the node, and their tests say so: crossed dials no longer
 //! leave the smaller node on the wrong link, since a move holds the link
-//! the node dialed (FRC-1201 Section 5.6), and a forward wall step no
+//! the node dialed (FRC-1201), and a forward wall step no
 //! longer lets a msg1 replace a peering heard just now, since the gates
 //! read the peer clock.
 

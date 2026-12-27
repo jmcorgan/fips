@@ -4599,7 +4599,7 @@ fn the_inbound_idle_deadline_is_the_link_silence_bound_and_tracks_a_raised_link_
 }
 
 /// A node must not close an inbound connection for want of its next frame
-/// sooner than 64 s after the last (FRC-1301, Section 6.2). Fewer handshake
+/// sooner than 64 s after the last (FRC-1301). Fewer handshake
 /// resends shorten the link-silence bound, not this deadline.
 #[test]
 fn the_inbound_idle_deadline_is_never_below_64_s_however_few_resends_are_configured() {

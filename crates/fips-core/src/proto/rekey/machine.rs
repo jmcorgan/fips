@@ -995,9 +995,10 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
     /// Whether a fresh msg1 that arrived as `arrival` says is answered into
     /// a pending redial rather than refused or sent to the restart gates:
     /// it arrived off the established link of a peering heard from
-    /// (FRC-1201 Section 5.7, "A redial"). Off the link of an unheard
+    /// (FRC-1201). Off the link of an unheard
     /// peering, such as one a replayed msg1 promoted or the first of a dial
-    /// over two paths, rules 3.3 and 4.1 apply unchanged.
+    /// over two paths, it is a replacement on a link too young to rekey and
+    /// is refused on an older one that is reachable.
     fn redials(arrival: Arrival) -> bool {
         let covered = arrival.heard || node_fault!(RedialCoversUnheard);
         let refused = node_fault!(OffLinkFreshRefused);

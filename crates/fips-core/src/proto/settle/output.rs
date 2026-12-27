@@ -49,9 +49,9 @@ pub enum Transition {
 /// Why a peer was removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// A msg1 at a new epoch replaced it (rule 2).
+    /// A msg1 at a new epoch replaced it.
     Restart,
-    /// A same-epoch msg1 replaced it (rule 3.3).
+    /// A same-epoch msg1 replaced it.
     Replacement,
     /// A redial from another address replaced its link: a fresh same-epoch
     /// msg1 off the established link, answered into a pending redial and

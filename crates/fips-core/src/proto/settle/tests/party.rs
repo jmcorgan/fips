@@ -361,8 +361,8 @@ impl ModelParty {
             Some(Reply::Silent) | None => {}
         }
         self.effects(net, id, &step);
-        // A choice FRC-1201 Section 5.7 ("The connection of a replaced
-        // link") leaves to the node: a replacement or restart tears the
+        // A choice FRC-1201 leaves to the node: a
+        // replacement or restart tears the
         // stale peering down, and its link's connection is closed by the
         // close rule, as a crossing's losing link's is, when the new msg1
         // came over another connection and no link of this node uses it.

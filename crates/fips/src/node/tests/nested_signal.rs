@@ -1,4 +1,4 @@
-//! No routing signal about a routing signal (FRC-1501 Section 4.6.1).
+//! No routing signal about a routing signal (FRC-1501).
 //!
 //! A transit that cannot forward a SessionDatagram answers its source with
 //! CoordsRequired or PathBroken (no route) or MtuExceeded (the next link

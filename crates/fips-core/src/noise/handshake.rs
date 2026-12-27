@@ -606,7 +606,7 @@ impl<E: EntropySource> HandshakeState<E> {
         // nothing here computes; the initiator's static key enters the keys
         // only through ss. This is the FMP v1 wire format: changing it breaks
         // every v1 peer. It leaves FMP v1 open to key compromise
-        // impersonation (FRC-1201 Section 9.3).
+        // impersonation (FRC-1201).
         let mut sk = self.static_keypair.secret_key();
         let mut es2 = self.ecdh(&sk, &re);
         self.symmetric.mix_key(&es2);

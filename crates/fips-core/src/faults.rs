@@ -657,8 +657,8 @@ faults! {
     RedialSkipsDampener,
     /// A fresh msg1 off the established link of a peering not yet heard
     /// from is answered into a redial, as one of a heard peering is, where
-    /// it should be replaced at the msg1 (rule 3.3) or refused as off the
-    /// link (rule 4.1) as before.
+    /// it should be replaced at the msg1 on a link too young to rekey, or
+    /// refused as off the link on an older one.
     RedialCoversUnheard,
     /// A frame that names a pending redial's index and fails to open is
     /// charged to the held peer as a decryption failure.

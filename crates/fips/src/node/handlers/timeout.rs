@@ -136,9 +136,8 @@ impl Node {
     }
 
     /// Close each BLE channel that is unverified, has never completed a
-    /// handshake, and has gone the handshake timeout since it was admitted
-    /// or since this node last held a handshake or link on it, as FRC-1301
-    /// Section 6.5.4 asks.
+    /// handshake, and has gone the handshake timeout since it was admitted or
+    /// since this node last held a handshake or link on it, as FRC-1301 asks.
     ///
     /// A handshake leg's own reap, above, closes the channel it ran on; this
     /// covers a channel on which no leg was ever started, and one whose leg

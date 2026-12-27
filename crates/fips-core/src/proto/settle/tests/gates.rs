@@ -442,9 +442,10 @@ fn the_default_intervals_are_the_frcs() {
     assert_eq!(u128::from(model.loopwindow), core.loopwindow.as_millis());
 }
 
-/// The gates beside a model `Judge`: each msg1 the model classes as rule 1,
-/// 2 or 3.3, and each restart found at a msg2, asks the gate the same
-/// source, and the refusal and the dampener's stamp must agree.
+/// The gates beside a model `Judge`: each msg1 the model classes as from
+/// an identity not held, a restart or a replacement, and each
+/// restart found at a msg2, asks the gate the same source,
+/// and the refusal and the dampener's stamp must agree.
 struct Beside {
     judge: m::Judge,
     gates: Gates<TestInstant>,

@@ -738,7 +738,7 @@ impl ActivePeer {
     /// the other started; the smaller node's outbound handshake wins, and it
     /// moves to that session when the peer's msg2 arrives. The node that
     /// keeps its outbound handshake takes the msg2's transport and source
-    /// address as the peer's (FRC-1201, Sections 5.3 and 5.6): the moved
+    /// address as the peer's (FRC-1201): the moved
     /// session's binding is recorded on `to`'s transport, and the peer is
     /// held at `to`, across transports if need be, as the original path of
     /// the renewed path machine. The link's rekey
@@ -756,8 +756,8 @@ impl ActivePeer {
     /// `dial` is the link of the dial whose session the peer moves onto, and
     /// `own` says the dial answered was this node's own or a later one
     /// rather than a crossing won on the tie-break. A move that rebuilt the
-    /// machine holds the peer on `dial`, the link it dialed (FRC-1201,
-    /// Section 5.6), and the caller tears down the link it left.
+    /// machine holds the peer on `dial`, the link it dialed
+    /// (FRC-1201), and the caller tears down the link it left.
     ///
     /// Returns the outputs that unbind, revoke and release what the closed
     /// machine held and bind (and offer) the new session, and the outputs of

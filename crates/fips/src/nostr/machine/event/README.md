@@ -8,7 +8,7 @@ here reads a clock or draws randomness of its own.
 ## Files
 
 - `mod.rs`: `NodeSigner`, the only holder of the node key in FIPS's Nostr
-  code, and `SignedKind`, the four kinds FRC-1601 Section 3.2 lets that key
+  code, and `SignedKind`, the four kinds FRC-1601 lets that key
   sign (the advert 37195, the inbox relay list 10050, the seal 13 and the
   NIP-42 authentication 22242). `NodeSigner::sign` takes one of them, a
   `created_at` and 32 aux bytes, builds the event with `UnsignedEvent::new`

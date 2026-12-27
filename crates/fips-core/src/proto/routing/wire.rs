@@ -21,8 +21,7 @@ use core::fmt;
 
 /// Refuse a routing-signal body, as only a session endpoint decodes one, that
 /// sets a bit of its reserved `sig_flags` byte (`flags`) or that has bytes
-/// after its end: `len` bytes where the body is `body` (FRC-1501 Sections 5.1
-/// and 5.7).
+/// after its end: `len` bytes where the body is `body` (FRC-1501).
 fn check_body(flags: u8, body: usize, len: usize) -> Result<(), Error> {
     if flags != 0 {
         return Err(Error::Malformed("routing signal sig_flags set"));

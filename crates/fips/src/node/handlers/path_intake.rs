@@ -816,7 +816,7 @@ impl Node {
 /// Whether `addr` can name a pair of a peer's link. Two kinds cannot: the
 /// `nat` pseudo-address, which names a NAT traversal rather than an endpoint
 /// (a node discards a traversal to a peer it is already linked with,
-/// FRC-1601 Section 6.4), and a UDP or TCP address that is a host name rather
+/// FRC-1601), and a UDP or TCP address that is a host name rather
 /// than a socket address, which would name a pair the link never holds (its
 /// paths hold the numeric address the peer is heard from) and so open a
 /// second path to the same endpoint.

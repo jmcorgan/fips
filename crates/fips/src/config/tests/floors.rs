@@ -444,7 +444,7 @@ fn assert_cap_floored(cap: f64) {
 #[test]
 fn a_bloom_max_inbound_fpr_below_the_0_20_floor_runs_at_0_20_with_one_warning_naming_the_key() {
     // A cap below 0.20 discards the filters of conformant peers; 0 or a
-    // negative cap discards every filter (FRC-1402 Section 4.7.1).
+    // negative cap discards every filter (FRC-1402).
     for cap in [0.10, 0.0, 0.199, -0.1, f64::NEG_INFINITY] {
         assert_cap_floored(cap);
     }

@@ -11,8 +11,8 @@
 //! and the feeds of the bundles. Its gates read the clock the node reads,
 //! the peer clock, which a step of the wall clock does not move. A swap
 //! moves the session onto the dial, holds the link the dial set up and
-//! retires the one it leaves (FRC-1201 Section 5.6), counts the peering
-//! heard (Section 5.5), and starts the bundle again at the msg2's pair. Its
+//! retires the one it leaves (FRC-1201), counts the peering
+//! heard, and starts the bundle again at the msg2's pair. Its
 //! transport-address index is derived from the link records and the
 //! bundles, never written.
 //!
@@ -1691,7 +1691,7 @@ impl MasterParty {
                 let (machines, events) =
                     old.machines.moved(&mut self.s.kit, now, setup, src, local);
                 // The move holds this node's own dial, so the peering is
-                // heard (FRC-1201 Section 5.5), and the memory of the msg1s
+                // heard (FRC-1201), and the memory of the msg1s
                 // that promoted it unheard goes, as its first frame's would.
                 let heard = old.heard || !fault!(MoveLeavesUnheard);
                 if heard && !old.heard {

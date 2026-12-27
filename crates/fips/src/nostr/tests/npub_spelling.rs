@@ -10,7 +10,7 @@ use super::scripted_relay::ScriptedRelay;
 use super::{NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind, now_ms};
 use crate::nostr::types::{BootstrapError, BootstrapEvent};
 
-/// The FRC-1703 Appendix C.1 key's canonical npub.
+/// The FRC-1703 key's canonical npub.
 const CANONICAL_NPUB: &str = "npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266";
 
 /// The same key under a bech32m checksum, under non-zero padding bits

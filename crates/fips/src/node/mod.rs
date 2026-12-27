@@ -58,7 +58,7 @@ pub(crate) const REKEY_JITTER_SECS: i64 = 15;
 ///
 /// Fixed, not configured: a link rekey initiator cuts over on the first tick
 /// after its rekey completes, and the protocol requires that within one
-/// second (FRC-1201 Section 7.4); a zero period is also not one the loop's
+/// second (FRC-1201); a zero period is also not one the loop's
 /// timer accepts. It lives at the root of the node module because every
 /// reader is below it (the receive loop, the rekey and session parameter
 /// builders, the timeout and probe handlers), and the control read handle

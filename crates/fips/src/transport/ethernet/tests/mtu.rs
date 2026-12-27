@@ -1,6 +1,6 @@
 //! The transport-wide MTU of an Ethernet binding: the interface MTU less the
 //! 3-byte frame header, or a smaller configured one, and never below the
-//! least link MTU (FRC-1301, Section 4.3.1).
+//! least link MTU (FRC-1301).
 
 use super::*;
 

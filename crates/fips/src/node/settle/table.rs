@@ -597,7 +597,7 @@ pub(crate) fn data_cell(row: DataRow, t: &Transition) -> DataCell {
             DataRow::Mmp | DataRow::Spin if *built => DataCell::Reset,
             // The peer answered this node's dial, so the peering is one it
             // set up as initiator, heard once that handshake completed
-            // (FRC-1201, Section 5.5).
+            // (FRC-1201).
             DataRow::Heard if *built => DataCell::Set,
             DataRow::HsLines => DataCell::Roll,
             DataRow::ReplayBase => DataCell::Base,
@@ -658,7 +658,7 @@ pub(crate) fn cell(row: Row, t: &Transition) -> Cell {
         Row::Link => match t {
             T::Promote { .. } => Cell::HandshakeLink,
             T::Replace { .. } => Cell::OldClosedNewAdopted,
-            // The peer holds the link it dialed (FRC-1201, Section 5.6).
+            // The peer holds the link it dialed (FRC-1201).
             T::Move { built: true, .. } => Cell::DialHeldLeftClosed,
             T::Move { built: false, .. } | T::Keep { .. } => Cell::DialClosed,
             T::Cutover { .. }

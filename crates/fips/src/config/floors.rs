@@ -14,36 +14,36 @@ use std::cmp::Ordering;
 use std::fmt::Display;
 
 /// Least time in seconds a link must stay silent before it is declared dead
-/// (FRC-1201 Section 6.4).
+/// (FRC-1201).
 const DEAD_FLOOR: u64 = 30;
 
 /// Least lifetime in seconds of a coordinate cache entry since it was last
-/// written or read (FRC-1404 Section 4.5.1).
+/// written or read (FRC-1404).
 const COORD_FLOOR: u64 = 300;
 
 /// Least time in seconds a lookup request is remembered, so its answer can be
-/// relayed (FRC-1403 Section 4.1).
+/// relayed (FRC-1403).
 const RECENT_FLOOR: u64 = 10;
 
 /// Interval in seconds within which a transit node refuses a repeated lookup
-/// for one target from one link peer (FRC-1403 Section 4.9).
+/// for one target from one link peer (FRC-1403).
 const FORWARD_INTERVAL: u64 = 2;
 
 /// Least time in seconds a session is held after its last application data
-/// (FRC-1501 Section 4.4).
+/// (FRC-1501).
 const IDLE_FLOOR: u64 = 90;
 
 /// Least interval in ms between two filter announcements to one peer
-/// (FRC-1402 Section 4.5.2).
+/// (FRC-1402).
 const DEBOUNCE_FLOOR: u64 = 500;
 
 /// Least `node.bloom.child_echo_threshold`, also its default. Lower, an
 /// honest child's filter can cross the guard's bound by chance, which the
-/// guard must not let happen (FRC-1402 Section 4.7.2).
+/// guard must not let happen (FRC-1402).
 const ECHO_FLOOR: f64 = 0.8;
 
-/// Least lifetime in seconds of a Nostr traversal signal (FRC-1601 Section
-/// 3.4, as are the three below).
+/// Least lifetime in seconds of a Nostr traversal signal (FRC-1601, as
+/// are the three below).
 const SIGNAL_FLOOR: u64 = 120;
 
 /// Least time in seconds a punch attempt runs before it is given up.
@@ -176,8 +176,8 @@ impl Config {
 
     /// Bring `node.bloom.max_inbound_fpr` into `[0.20, 1.0)`.
     ///
-    /// Below 0.20 the cap discards conformant peers' filters (FRC-1402
-    /// Section 4.7.1); at 1.0 and above, or NaN, it never fires and the
+    /// Below 0.20 the cap discards conformant peers' filters
+    /// (FRC-1402); at 1.0 and above, or NaN, it never fires and the
     /// poisoning check is off. Both run as 0.20, which is the floor and also
     /// the default, so one branch serves both.
     fn floor_fpr(&mut self) {
@@ -330,7 +330,7 @@ impl Config {
     /// Below 2 no slope forms, and 0 turns off the ring's eviction so it grows
     /// with every frame. The ring is allocated up front per peer and per
     /// session, so above 4096 only the memory grows; nothing reads the trend
-    /// beyond display (FRC-1202 Section 4.3.6).
+    /// beyond display (FRC-1202).
     fn floor_owd(&mut self) {
         let keys = [
             (

@@ -245,7 +245,7 @@ pub(super) fn phase(packet: &ReceivedPacket) -> Option<u8> {
 /// A crossed handshake whose winning dial went out on a second transport
 /// starts the smaller node's bundle again on the pair the msg2 came from:
 /// the transport and address FMP v1 moves the link to (multipath v1 draft,
-/// Section 5.4; FRC-1201, Section 5.6), not the pair the link was on.
+/// Section 5.4; FRC-1201), not the pair the link was on.
 #[tokio::test]
 async fn a_crossed_dial_starts_the_bundle_on_the_pair_its_msg2_came_from() {
     use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2};
@@ -376,7 +376,7 @@ async fn a_crossed_dial_starts_the_bundle_on_the_pair_its_msg2_came_from() {
 
 /// A node that redials its capable peer, once the link is dead to it, at
 /// the pair of a standby path it holds, and moves its link there when the
-/// answer comes from that pair (FRC-1201, Section 5.6), keeps the
+/// answer comes from that pair (FRC-1201), keeps the
 /// connection at that pair: the renewed bundle holds that path as the new
 /// link's original path (multipath v1 draft, Section 5.4) rather than
 /// releasing it, so no close of the connection the link now sends on

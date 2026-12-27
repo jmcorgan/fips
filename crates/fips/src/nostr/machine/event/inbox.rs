@@ -1,4 +1,4 @@
-//! The inbox relay list, kind 10050 (FRC-1601 Section 3.3): the list a node
+//! The inbox relay list, kind 10050 (FRC-1601): the list a node
 //! publishes, and the relays read from a peer's.
 
 use alloc::string::{String, ToString};

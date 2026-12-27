@@ -11,7 +11,7 @@ use crate::nostr::machine::signal::{
 use crate::nostr::machine::tests::ZeroEntropy;
 use crate::nostr::machine::types::{TraversalAddress, TraversalAnswer};
 
-/// FRC-1601 C.1's npubs and session id.
+/// FRC-1601's npubs and session id.
 const NPUB_A: &str = "npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266";
 const NPUB_B: &str = "npub1mlcawle2vuw97dscxundkg6phev0atsa5t0vakzrys8hk5pt5evssm7a0a";
 const SESSION: &str = "1830297600000-0123456789abcdef";
@@ -26,7 +26,7 @@ fn udp(ip: &str, port: u16) -> TraversalAddress {
     }
 }
 
-/// The offer of FRC-1601 Section 5.2, from node A to node B.
+/// The offer of FRC-1601, from node A to node B.
 fn offer() -> TraversalOffer {
     create_traversal_offer(
         SESSION.to_string(),
@@ -41,8 +41,8 @@ fn offer() -> TraversalOffer {
     )
 }
 
-/// Node B's answer to [`offer`], accepted or not, as Section 5.3 and C.5
-/// give it.
+/// Node B's answer to [`offer`], accepted or not, as FRC-1601
+/// gives it.
 fn answer(accepted: bool) -> TraversalAnswer {
     create_traversal_answer(
         SESSION.to_string(),
@@ -70,7 +70,7 @@ fn same_json<T: serde::Serialize>(body: &T, text: &str) {
 }
 
 /// An offer from A to B issued at `issued` and expiring at `expires`, both
-/// relative to C.1's time.
+/// relative to the vectors' time.
 fn stamped(issued: u64, expires: u64) -> TraversalOffer {
     TraversalOffer {
         issued_at: T0 + issued,
@@ -116,7 +116,7 @@ fn the_frc_c5_offer_and_answer_bodies_and_freshness_hold() {
             "punch":null,"reason":"no-usable-addresses","offerReceivedAt":1830297600800}"#,
     );
 
-    // Checked by node A at +2000 ms: every check of Section 5.4 passes, and
+    // Checked by node A at +2000 ms: every check of an answer passes, and
     // both are fresh by the first line of the freshness rule.
     assert_eq!(
         validate_traversal_answer_for_offer(

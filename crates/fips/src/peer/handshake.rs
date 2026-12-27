@@ -96,7 +96,7 @@ pub(crate) enum DialOrigin {
 
 /// The most msg1 resends of a handshake an mDNS advert directs at a node
 /// this node is not configured to dial: six msg1 in all with the first
-/// (FRC-1201 Section 3.1). An advert can name any address, so this bounds
+/// (FRC-1201). An advert can name any address, so this bounds
 /// what one advert can make the node send there.
 pub(crate) const DISCOVERY_RESENDS: u32 = 5;
 

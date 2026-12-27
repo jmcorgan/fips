@@ -769,8 +769,8 @@ impl End for FmpPeer {
         self.label.clone()
     }
 
-    /// Every peer state is lost and a new startup epoch drawn (FRC-1201
-    /// section 5.5).
+    /// Every peer state is lost and a new startup epoch drawn
+    /// (FRC-1201).
     fn restart(&mut self, epoch: [u8; 8]) {
         self.local = NodeKeys::new(self.local.keypair(), epoch);
         self.link = None;

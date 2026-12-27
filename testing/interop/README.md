@@ -655,7 +655,7 @@ line changes, read the older refs' log sites by hand.
 For the session decrypt failures the zero is of *unexplained* lines. A node
 that completes a session rekey as initiator sends an empty probe under the
 new keys right behind its last handshake message and behind each resend of it
-(FRC-1501 Section 4.3.4). When the probe arrives first, the message was lost,
+(FRC-1501). When the probe arrives first, the message was lost,
 or two rekeys crossed and the receiver kept its own, the receiver cannot open
 the probe and logs `Session AEAD decryption failed`. The probe carries no
 application data, and the initiator keeps sealing data under the old keys

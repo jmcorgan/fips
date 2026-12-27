@@ -75,7 +75,7 @@ pub(in crate::node) fn link_silence_ms(node: &crate::config::NodeConfig) -> u64 
 /// settings are; a connection carrying no live link is reclaimed. Fewer
 /// handshake resends shorten that bound, but not this deadline below
 /// [`INBOUND_IDLE_TIMEOUT`], which is the least a peer may be given
-/// (FRC-1301 Section 6.2).
+/// (FRC-1301).
 pub(in crate::node) fn inbound_idle_timeout(
     node: &crate::config::NodeConfig,
 ) -> std::time::Duration {
@@ -85,7 +85,7 @@ pub(in crate::node) fn inbound_idle_timeout(
 /// The most seconds a link rekey attempt's handshake term may run, whatever
 /// `node.rate_limit.handshake_timeout_secs` says: a peer holding a pending
 /// rekey assumes an unanswered attempt is given up within one check of this
-/// (FRC-1201 Section 5.8).
+/// (FRC-1201).
 pub(crate) const REKEY_HANDSHAKE: u64 = 30;
 
 /// The parameters each link's rekey machine is built with, from the node's

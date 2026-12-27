@@ -1,15 +1,15 @@
-//! FRC-1201 Section 5.5: the restart gates' edges, the definition of heard
+//! FRC-1201: the restart gates' edges, the definition of heard
 //! from, the dampener stamping the model chooses, the restart candidate
 //! and its copies, a restart revealed in a rekey msg2, and the previous
-//! session's frames and discard (Section 7.5).
+//! session's frames and discard.
 
 use super::*;
 use crate::proto::settle::model::judge::{Class, Gate, LocalRule, Reply, Transition};
 
 /// A replacement msg1 on the link, from its setup address, on a link
-/// still too young to rekey. From a new address, the msg1 of a peering
-/// heard from would be a redial (FRC-1201 Section 5.7, "A redial"); that
-/// of a peering not heard from is still a replacement, which `redial.rs`
+/// still too young to rekey. From a new address, the msg1 of a
+/// peering heard from would be a redial (FRC-1201); that of a
+/// peering not heard from is still a replacement, which `redial.rs`
 /// covers.
 fn replacement(hs: u32) -> Event {
     msg1(hs, hs * 10, E1, hs, at(9), Binding::Connectionless)
@@ -24,7 +24,7 @@ fn unheard() -> Judge {
 
 #[test]
 fn the_unheard_floor_refuses_a_replacement_until_the_peering_is_one_second_old() {
-    // FRC-1201 Section 5.5, the first floor.
+    // FRC-1201, the first floor.
     let mut j = unheard();
     let early = last(&mut j, &[wait(999), replacement(11)]);
     assert_eq!(early.refused, Some(Gate::Unheard));
@@ -37,7 +37,7 @@ fn the_unheard_floor_refuses_a_replacement_until_the_peering_is_one_second_old()
 
 #[test]
 fn the_heard_floor_refuses_a_replacement_within_fifteen_seconds_of_the_last_frame() {
-    // FRC-1201 Section 5.5, the second floor: counted from the last
+    // FRC-1201, the second floor: counted from the last
     // authenticated frame.
     let mut j = unheard();
     j.run(&[wait(5_000), frame(10, at(9))]);
@@ -50,7 +50,7 @@ fn the_heard_floor_refuses_a_replacement_within_fifteen_seconds_of_the_last_fram
 
 #[test]
 fn the_heard_floor_counts_from_installation_when_no_frame_has_arrived() {
-    // FRC-1201 Section 5.5, the second floor: a peering this node set up by
+    // FRC-1201, the second floor: a peering this node set up by
     // its own handshake is heard from at once, with no frame yet.
     let mut j = judge(SMALL, LARGE);
     j.run(&[
@@ -66,8 +66,8 @@ fn the_heard_floor_counts_from_installation_when_no_frame_has_arrived() {
 
 #[test]
 fn heard_from_starts_at_the_first_frame_for_a_peering_installed_from_a_msg1() {
-    // FRC-1201 Section 5.5, "Heard from": unheard until a frame
-    // authenticates, so only the one-second floor holds before it; heard
+    // FRC-1201's "heard from": unheard until a frame authenticates,
+    // so only the one-second floor holds before it; heard
     // from at the frame.
     let mut j = unheard();
     let before = last(&mut j, &[wait(1_500), replacement(11)]);
@@ -82,7 +82,7 @@ fn heard_from_starts_at_the_first_frame_for_a_peering_installed_from_a_msg1() {
 
 #[test]
 fn the_dampener_refuses_until_fifteen_seconds_after_the_last_accepted_restart() {
-    // FRC-1201 Section 5.5: the ceiling counts from both the peering's last
+    // FRC-1201: the ceiling counts from both the peering's last
     // frame and the last accepted restart or replacement. A restart is
     // accepted when the first frame under its candidate installs it, which
     // stamps the dampener; its msg1 alone stamps nothing.
@@ -128,7 +128,7 @@ fn the_dampener_refuses_until_fifteen_seconds_after_the_last_accepted_restart() 
 
 #[test]
 fn between_the_floors_and_the_ceiling_the_model_refuses_only_while_dampened() {
-    // FRC-1201 Section 5.5 leaves it to the node: an unheard peering two
+    // FRC-1201 leaves it to the node: an unheard peering two
     // seconds old, never dampened, is replaced.
     let mut j = unheard();
     let s = last(&mut j, &[wait(2_000), replacement(11)]);
@@ -151,7 +151,7 @@ fn a_replacement_at_a_msg1_stamps_the_dampener_only_if_the_old_peering_was_heard
 
 #[test]
 fn a_restart_found_at_this_nodes_own_msg2_does_not_stamp_the_dampener() {
-    // The model's stamping rule, with FRC-1201 Section 5.5: a changed epoch
+    // The model's stamping rule, with FRC-1201: a changed epoch
     // in an initial msg2 tears down and installs, without the tie-break.
     let mut j = judge(SMALL, LARGE);
     let s = last(
@@ -172,7 +172,7 @@ fn a_restart_found_at_this_nodes_own_msg2_does_not_stamp_the_dampener() {
 
 #[test]
 fn a_restart_revealed_in_a_rekey_msg2_keeps_the_link_and_does_not_stamp_the_dampener() {
-    // The model's stamping rule, with FRC-1201 Section 5.5: the link is
+    // The model's stamping rule, with FRC-1201: the link is
     // kept, the report waits for the cutover, and the link's age restarts.
     let mut j = responder(SMALL, LARGE);
     let pending = last(
@@ -197,7 +197,7 @@ fn a_restart_revealed_in_a_rekey_msg2_keeps_the_link_and_does_not_stamp_the_damp
 
 #[test]
 fn a_restart_candidate_no_frame_proves_changes_nothing_at_its_timeout() {
-    // FRC-1201 Section 5.5: a candidate that no frame proves changes
+    // FRC-1201: a candidate that no frame proves changes
     // nothing at the held peering and is discarded, so a msg1 of the peer's
     // earlier run never ends the peering.
     let mut j = responder(SMALL, LARGE);
@@ -219,7 +219,7 @@ fn a_restart_candidate_no_frame_proves_changes_nothing_at_its_timeout() {
 
 #[test]
 fn the_restart_gates_apply_at_the_msg1_and_a_frame_on_the_held_peering_does_not_stop_the_install() {
-    // FRC-1201 Section 5.5: a node applies the bounds to a restart when
+    // FRC-1201: a node applies the bounds to a restart when
     // the msg1 arrives. A frame on the held peering after the answer would
     // put the heard floor back over a later msg1, but the candidate's
     // first frame installs it with no gate asked again.
@@ -244,9 +244,9 @@ fn the_restart_gates_apply_at_the_msg1_and_a_frame_on_the_held_peering_does_not_
 #[test]
 fn a_frame_under_a_pending_session_whose_msg2_revealed_a_restart_cuts_over_and_reports_the_restart()
 {
-    // FRC-1201 Section 5.5: the restarted peer sends under the new session
-    // at once, so its frame can cut the initiator over before its check
-    // (Section 7.4). The cutover records the new epoch, keeps the link,
+    // FRC-1201: the restarted peer sends under the new session
+    // at once, so its frame can cut the initiator over before its check.
+    // The cutover records the new epoch, keeps the link,
     // restarts its age and reports the restart; the dampener is not
     // stamped.
     let mut j = responder(SMALL, LARGE);
@@ -272,7 +272,7 @@ fn a_frame_under_a_pending_session_whose_msg2_revealed_a_restart_cuts_over_and_r
 
 #[test]
 fn a_copy_of_a_restart_candidates_msg1_is_discarded_silently_and_its_resend_draws_its_msg2() {
-    // FRC-1201 Section 5.7: a resend, byte for byte, of the msg1 that set
+    // FRC-1201: a resend, byte for byte, of the msg1 that set
     // up a candidate, from its address, is answered with the msg2 sent for
     // it; any other copy of that msg1 is discarded silently, from another
     // address or with its header rewritten, early or late, so a copy never
@@ -307,11 +307,10 @@ fn a_copy_of_a_restart_candidates_msg1_is_discarded_silently_and_its_resend_draw
 
 #[test]
 fn frames_under_the_previous_session_keep_the_peering_heard_within_the_second_floor() {
-    // FRC-1201 Section 5.5's second floor counts from a frame under a
-    // session of the peering, and Section 6.4 counts a frame under the
-    // previous session for liveness while the drain holds it (Section
-    // 7.5): after this node's own cutover the peer keeps sending under the
-    // previous session, so a restart msg1 5 s after its last frame is
+    // FRC-1201's second floor counts from the peer's last frame, and a
+    // frame under the previous session is a sign of life while the drain
+    // holds it: after this node's own cutover the peer keeps sending under
+    // the previous session, so a restart msg1 5 s after its last frame is
     // refused.
     let mut j = responder(SMALL, LARGE);
     j.run(&[
@@ -341,7 +340,7 @@ fn frames_under_the_previous_session_keep_the_peering_heard_within_the_second_fl
 
 #[test]
 fn a_rekey_cutover_that_reveals_a_restart_discards_the_previous_session() {
-    // FRC-1201 Section 7.5: a node may discard the previous session at the
+    // FRC-1201: a node may discard the previous session at the
     // cutover of a rekey whose msg2 revealed a restart, since the restarted
     // peer holds no session it could send under. The model does, as the
     // node does, so a late frame under the old run's session is not heard

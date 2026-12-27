@@ -83,7 +83,7 @@ and `reloadable.rs` (from `../reloadable.rs`).
 
 ## Files by subject
 
-Each file's module doc states what it covers, often with the FRC section
+Each file's module doc states what it covers, often with the FRC
 it holds the node to. In outline:
 
 - **Node basics, lifecycle and control:** `unit.rs` (construction, the
