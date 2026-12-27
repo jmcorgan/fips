@@ -116,6 +116,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   long as the handshake is held. A resend from the peer's own address is
   still answered.
 
+- A node now links to a peer over a finished NAT traversal even while it is
+  still dialing that peer in another way. Before, the node with the larger
+  address dropped the traversal, and with it the only socket on the punched
+  path, whenever another handshake with the peer was in flight. With a stale
+  direct address configured or advertised this happened in every round of
+  dialing, so the two nodes might never link although hole punching worked.
+  Only the node with the larger address needs the update. A punched socket
+  that ends up unused is now closed: when its dial gets no answer, or, if
+  the link moved to another dial, after the link-dead timeout. Before, a
+  socket that the link had moved off could stay open until the node stopped.
+
 #### Sessions and rekey
 
 - A session to a peer that was away and restarted carries data again within
@@ -231,6 +242,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [@Levi0804](https://github.com/Levi0804))
 
 #### Routing and discovery
+
+- A node no longer goes missing from what a peer tells the rest of the mesh
+  after a short break in their link. When one end had dropped the link and
+  the other had not noticed, setting it up again looked like an ordinary
+  rekey to the end that kept it, which did not send its tree position and
+  filter again. The link worked, but nodes beyond the peer could not look
+  the node up: with a single peer until the tree changed or the node got
+  another one, and with more peers usually for a few minutes. Both ends now
+  send the two again after every link rekey. At the default settings that is
+  about 1.3 KB from each end every two minutes, and up to twice that when
+  they have to be resent. The `stale` count of the tree metrics now rises on
+  a healthy mesh too.
 
 - A node no longer refuses an honest tree child's bloom filter for good when
   part of the mesh moves under that child. After a link near the root was
