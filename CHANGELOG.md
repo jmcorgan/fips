@@ -179,6 +179,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v0.5.x, so the restart that v0.6.0 asked for after that upgrade is no
   longer needed.
 
+- A link made through NAT traversal is no longer lost when
+  `transports.udp.interface` names an interface that does not reach the
+  peer. The link came up, but the node then sent its frames by the named
+  interface instead of the way the traversal had gone, and dropped the peer
+  after about a minute. No link made through NAT traversal is held to the
+  interface any more, including where the interface does reach the peer: its
+  traffic leaves by whichever interface the routing table gives, as the
+  traversal and the handshake always did. Nodes with named UDP instances
+  (`transports.udp.<name>`) were not affected.
+
 - When the process is out of file descriptors and a connection is waiting,
   the TCP and Tor transports, the IPv6 adapter's status socket and the
   `fips-gateway` control socket no longer take a CPU core and flood the log.

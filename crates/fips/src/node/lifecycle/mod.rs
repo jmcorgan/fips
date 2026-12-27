@@ -4266,7 +4266,11 @@ impl Node {
         // common case where the primary MTU is reachable.
         //
         // Bind / external address fields are cleared since the socket is
-        // already bound.
+        // already bound. So is the interface: the traversal's socket is
+        // bound to none, and a transport that named one would bind the
+        // peer's connected socket to it, sending the link another way than
+        // the one the traversal opened. A config the embedder passed keeps
+        // its interface, which its socket may be bound to.
         let mut udp_config = traversal.transport_config.clone().unwrap_or_else(|| {
             let mut cfg = self
                 .lookup_udp_config(traversal.transport_name.as_deref())
@@ -4275,6 +4279,7 @@ impl Node {
                 .unwrap_or_default();
             cfg.bind_addr = None;
             cfg.external_addr = None;
+            cfg.interface = None;
             cfg
         });
         // A config the embedder passed has not been through
