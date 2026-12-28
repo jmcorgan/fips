@@ -93,14 +93,20 @@ wire offer/answer schema, failure-suppression machinery), see
 
 ### Overview
 
-The discovery runtime is a background task group started during node
+The discovery runtime is one background task, started during node
 initialization when `nostr.enabled` is true. It maintains a single
 `nostr-sdk` client connected to the union of `advert_relays` and
-`dm_relays`, and runs four loops: advert publication, advert
-subscription (for open discovery and cache warming), DM subscription
-(for incoming offers and answers), and a periodic advert-cache prune.
-Discovery has no CLI surface; all operations are driven by the
+`dm_relays`, publishes this node's advert, and holds two subscriptions:
+one for adverts (for open discovery and cache warming) and one for the
+offers and answers addressed to this node. It also prunes the advert
+cache. Discovery has no CLI surface; all operations are driven by the
 configuration and by connection attempts made by the rest of the node.
+
+Offers and answers reach the runtime on a channel of their own, apart
+from the one that carries adverts and everything else the relays send.
+Relays do not store them, so one lost inside the node could not be
+fetched again, and on a shared channel heavy advert traffic could push
+one out before it was read.
 
 ```text
                     +-----------------------+
@@ -184,7 +190,7 @@ It also warns if the advert it publishes is still over 8 KiB.
 When the node decides to dial a peer that is eligible for Nostr
 resolution (a `via_nostr` peer, or any peer under `policy: open`), it
 issues a Nostr REQ filtered by `author = peer_pubkey`, `kind = 37195`,
-`#d = fips-overlay-v1`. The fetch is time-bounded (~2 s) and runs
+`#d = fips-overlay-v1-next`. The fetch is time-bounded (~2 s) and runs
 against all configured `advert_relays` in parallel. A dial never waits
 for it, since a dial runs on the node's event loop: it uses the cached
 advert and starts the fetch in the background. When a new advert arrives
@@ -408,8 +414,10 @@ peer-connection machinery:
   `open_discovery_max_pending`. There is no event-driven
   "connect on every advert" — a peer re-enters the queue only when its
   prior attempt has drained.
-- **Manual dials** (`fipsctl connect`) can target any configured peer
-  and use the same dial path, including Nostr resolution if configured.
+- **Manual dials** (`fipsctl connect`) go through the same dial path to
+  the one address given; addresses in the peer's advert are not added.
+  The address `nat` with transport `udp` starts a traversal, which does
+  need the peer's advert.
 - **Inbound traversal offers** are answered, under `configured_only`
   (the default) and `disabled`, only from configured peers that use
   Nostr traversal (`via_nostr: true`, or a `udp` address of `nat`),
@@ -452,8 +460,11 @@ saturated. The remaining rows are capacity bounds.
 Adverts also undergo a stale-advert sweep: cached entries whose
 `expiresAt` has passed are evicted on the periodic prune tick. Inbound
 signaling tolerates ±60 s of clock skew between sender and receiver,
-and the runtime maintains an NTP-style skew estimate per remote so
-that consistently-skewed relays don't trip the freshness check.
+whichever side is ahead. From each answered offer the initiator also
+estimates how far the peer's clock is from its own, NTP-style. The
+estimate is for the operator (`last_observed_skew_ms` in `fipsctl show
+peers`, and a debug line from 30 s up); the freshness check does not use
+it.
 
 ### Relay model
 
@@ -463,6 +474,16 @@ is sent to every relay in the target list, with no explicit retry or
 relay selection. Redundancy is implicit — a downed relay simply means
 its copy of the advert or signal is unavailable, while other relays
 still serve the same data.
+
+A publish that no relay accepts is logged at debug (`publish reached no
+relay`) and otherwise treated as sent. An offer lost this way ends in the
+signal timeout, and the next dial sends a new one; an advert goes out
+again at its next refresh. See
+[diagnose-nostr-traversal.md](../how-to/diagnose-nostr-traversal.md#the-offer-or-advert-reached-no-relay)
+for finding this in the log.
+
+At shutdown the node closes its relay connections, so a relay need not
+wait for them to time out.
 
 For signaling specifically, the node sends to the merge of the
 recipient's NIP-17 inbox relays (the recipient publishes its list as a
@@ -570,11 +591,11 @@ LAN discovery adds two capabilities, both confined to the local link:
   first.
 
 The mDNS service type is `_fips._udp.local.`
-(`crates/fips/src/mdns/mod.rs:49`). Per RFC 6763 the `_udp` label denotes
-the IP transport used for the advert, not the FIPS upper protocol —
-both UDP and TCP FIPS endpoints announce under the same service type
-because the link-layer handshake travels over UDP either way. (In
-practice LAN discovery dials only over a UDP transport; see the
+(`SERVICE_TYPE` in `crates/fips/src/mdns/mod.rs`). Per RFC 6763 the
+`_udp` label denotes the IP transport used for the advert, not the FIPS
+upper protocol — both UDP and TCP FIPS endpoints announce under the same
+service type because the link-layer handshake travels over UDP either
+way. (In practice LAN discovery dials only over a UDP transport; see the
 handshake subsection.)
 
 ### When to use it
@@ -745,6 +766,8 @@ beyond the shared scope fallback.
 - [../how-to/enable-nostr-discovery.md](../how-to/enable-nostr-discovery.md)
   — operator activation recipes grouped under three capabilities
   (resolve, advertise, open) across five scenarios.
+- [../how-to/diagnose-nostr-traversal.md](../how-to/diagnose-nostr-traversal.md):
+  finding the step at which a NAT traversal failed.
 - [../tutorials/resolve-peers-via-nostr.md](../tutorials/resolve-peers-via-nostr.md),
   [../tutorials/advertise-your-node.md](../tutorials/advertise-your-node.md),
   and [../tutorials/open-discovery.md](../tutorials/open-discovery.md)

@@ -142,7 +142,7 @@ reached. Endpoint entries should distinguish:
 
 FIPS uses **kind `37195`** (the digits visually spell `FIPS` —
 7=F, 1=I, 9=P, 5=S). The `d` tag is hardcoded to
-`fips-overlay-v1`; the configurable `app` value populates the
+`fips-overlay-v1-next`; the configurable `app` value populates the
 separate `protocol` tag, scoping adverts within a relay set
 without splitting them across multiple `d`-tag streams.
 

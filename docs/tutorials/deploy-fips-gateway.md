@@ -155,7 +155,9 @@ Three things to notice:
   default `[::1]:5365`, IPv6 loopback only. dnsmasq, which owns LAN
   port 53, forwards `.fips` queries to it. The init script reads
   `gateway.dns.listen` and points dnsmasq at whatever port it sets;
-  you don't bind to a LAN address yourself.
+  you don't bind to a LAN address yourself. It takes only the port and
+  always uses `::1`, so do not set a LAN address here (see
+  [the package README](../../packaging/openwrt-ipk/README.md#outbound-lan-gateway-optional)).
 
 For the full reference, see
 [../reference/configuration.md § Gateway](../reference/configuration.md#gateway-gateway).
@@ -226,8 +228,9 @@ table install, and pool initialisation.
 
 > **What just changed on the LAN.** The AP is now offering two
 > things it wasn't offering a moment ago: AAAA records under `.fips`
-> that resolve to virtual IPs in `fd01::/112`, and a route to that
-> CIDR in its Router Advertisements. Existing LAN clients pick both
+> that resolve to virtual IPs in `fd01::/112`, and an IPv6 default
+> route in its Router Advertisements even without upstream IPv6, which
+> leads to that CIDR. Existing LAN clients pick both
 > up the next time they re-resolve a name and the next time `odhcpd`
 > sends an RA, respectively. No reboot required on the client side.
 
@@ -309,8 +312,9 @@ If you want to see the kernel rules the gateway installed:
 nft list table inet fips_gateway
 ```
 
-You will see DNAT, SNAT, and masquerade chains populated with one
-rule per active mapping.
+You will see three rules for each active mapping: a DNAT in
+`prerouting`, a second one in `output`, and an SNAT in `postrouting`.
+The masquerade, drop and reject rules beside them are fixed.
 
 ## Step 6 (Optional): Add an inbound port-forward for a LAN service
 
@@ -402,9 +406,11 @@ Expect:
 ```
 
 The connection landed on the gateway's `fips0` ingress on TCP/8080,
-nftables DNAT rewrote the destination to `[BR_LAN_ADDR]:8000`,
-LAN-side masquerade rewrote the source so `busybox httpd` saw a
-LAN-routable address, and the response retraced via conntrack.
+nftables DNAT rewrote the destination to `[BR_LAN_ADDR]:8000`, and the
+response retraced via conntrack. The demo server runs on the AP itself,
+so it saw the mesh node's own address. A target on another LAN host
+sees the AP's LAN address instead, because the LAN-side masquerade
+rewrites the source on the way out of `br-lan`.
 
 > **What you exposed.** With the port-forward active, every mesh
 > peer that can route to your AP can hit `${NPUB}.fips:8080/` and
@@ -448,10 +454,13 @@ A rule that only accepts the allowed peer restricts nothing: every
 other peer falls through to the packaged accept. The Firewall section
 of `packaging/openwrt-ipk/README.md` describes the zone and that
 accept. On a Linux host without fw4, the mesh firewall baseline
-(`fips-firewall.service`) accepts every port-forwarded connection from
-the mesh unless a drop-in under `/etc/fips/fips.d/forward/` refuses it;
-to restrict one there, see
+(`fips-firewall.service`) accepts every port forward to a LAN host
+unless a drop-in under `/etc/fips/fips.d/forward/` refuses it; to
+restrict one there, see
 [../how-to/deploy-gateway.md](../how-to/deploy-gateway.md#compose-with-the-mesh-firewall).
+It drops a forward to the gateway host itself, as in this demo, until a
+drop-in accepts it; see
+[A target on the gateway host](../how-to/deploy-gateway.md#a-target-on-the-gateway-host).
 
 ## Step 7: Tidy up
 
@@ -529,7 +538,7 @@ groups the common failures by symptom:
 | ------- | ------------- |
 | LAN client gets the target's mesh address rather than an address from the gateway's pool | DNS path: dnsmasq still pointing at port 5354. See "DNS queries fail". |
 | `dig` succeeds with a pool address but `ping6` times out | Pool route or proxy NDP. See "Virtual IP unreachable from client". |
-| `ping6` works but TCP times out | NAT pipeline or mesh-side firewall. See "Ping works but TCP does not". |
+| `ping6` works but TCP times out | The mesh node's firewall, or the path MTU. See "Ping works but TCP does not". |
 | Gateway service won't start | "No gateway section in configuration" recipe. |
 | Inbound `curl` hits the listen port but never reaches the LAN target | A fw4 rule with `src fips` that refuses it, or fw4's `auto_includes` turned off (which drops the packaged port-forward accept), then the port-forward rule. |
 

@@ -184,7 +184,7 @@ The resolution itself happens at debug-log level, so you will
 not see it in the default-level journal. The user-facing way to
 confirm everything worked is `fipsctl show peers` in the next
 step. (To watch the resolution in the journal, run the daemon
-manually with `RUST_LOG=fips::nostr=debug`; not
+manually with `RUST_LOG=info,fips::nostr=debug`; not
 necessary for this tutorial.)
 
 ## Step 5: Verify the resolved endpoint
@@ -216,6 +216,12 @@ field of the returned event lists the `endpoints` array; one
 of its entries should match what `fipsctl show peers` is
 using. That is what your daemon just did, signed and verified
 by the Nostr layer.
+
+The query names `fips-overlay-v1` because that is the namespace
+the public test mesh publishes in. A node running this version
+publishes and looks in `fips-overlay-v1-next` instead, so it does
+not find `test-us01`'s advert; between two nodes of this version,
+query that name.
 
 ## Step 6: Confirm reachability still works
 

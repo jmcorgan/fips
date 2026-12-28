@@ -242,7 +242,7 @@ can fetch it. With the `nak` Nostr CLI installed, query the
 relays for adverts published by your npub:
 
 ```sh
-nak req -k 37195 -d "fips-overlay-v1" \
+nak req -k 37195 -d "fips-overlay-v1-next" \
     -a $(nak decode <your-npub> | jq -r .pubkey) \
     --limit 1 wss://relay.damus.io
 ```
@@ -254,8 +254,8 @@ the relay filter expects.
 Expect one event back. The interesting fields:
 
 - `pubkey` — your npub in hex form.
-- `tags` — includes `["d","fips-overlay-v1"]` (the namespace),
-  `["protocol","fips-overlay-v1"]`, and an `["expiration", …]`
+- `tags` — includes `["d","fips-overlay-v1-next"]` (the namespace),
+  `["protocol","fips-overlay-v1-next"]`, and an `["expiration", …]`
   tag set ~1 hour in the future.
 - `content` — JSON listing the `endpoints` array. You should
   see one entry like:
@@ -272,9 +272,14 @@ address.
 ## Step 5: Watch for inbound connections
 
 Your advert is now consumable by any FIPS daemon running open
-discovery on the same `fips-overlay-v1` namespace. The public
-test mesh nodes do exactly this — they subscribe to all
-adverts in the namespace and try to dial new publishers.
+discovery on the same `fips-overlay-v1-next` namespace: it
+subscribes to all adverts in the namespace and tries to dial
+new publishers.
+
+> The public test mesh nodes do this too, but in the
+> `fips-overlay-v1` namespace, so they do not see an advert
+> published by this version. Only another node running this
+> version with open discovery can find yours.
 
 Within a minute or two of restart, run:
 
@@ -282,13 +287,12 @@ Within a minute or two of restart, run:
 sudo fipsctl show peers
 ```
 
-In addition to your configured `test-us01` peer, you may see
-an entry for `test-us03` (the open-discovery test mesh node).
-It will have `connectivity` `connected` and its own
-`transport_addr`. This peering appeared without you
-configuring anything — the test-mesh open-discovery node saw
-your advert, dialed the endpoint, and Noise XX established
-the link.
+In addition to the peers you configured, you may see an entry
+for a node that found yours by open discovery. It will have
+`connectivity` `connected` and its own `transport_addr`. Such
+a peering appears without you configuring anything — the other
+node saw your advert, dialed the endpoint, and Noise XX
+established the link.
 
 If no inbound peers appear, that's not necessarily a failure
 of advertising — it just means no one has consumed your advert
@@ -310,8 +314,8 @@ verifiable in Step 4.
   bound.
 - **The publish side stands alone.** Once your advert is on
   the relays, peers can dial you whether you're advertising
-  to them specifically or not. The test mesh's open-discovery
-  nodes will pick you up automatically.
+  to them specifically or not. Nodes running this version with
+  open discovery will pick you up automatically.
 
 ## If your direct UDP advert isn't reachable
 
@@ -420,8 +424,8 @@ If your advert doesn't appear on the relays:
   [open-discovery](open-discovery.md) flips the consume side
   symmetric — switch your daemon to `policy: open` and watch
   your peer list populate from the ambient
-  `fips-overlay-v1` namespace, the same mechanism
-  `test-us03` is using right now to find you.
+  `fips-overlay-v1-next` namespace, the same mechanism other
+  nodes running this version use to find you.
 
 - **Host a service of your own.**
   [host-a-service](host-a-service.md) walks through bringing up

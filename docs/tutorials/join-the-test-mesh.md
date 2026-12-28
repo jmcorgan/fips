@@ -43,10 +43,49 @@ had a direct connection to each of them.
 > of public test nodes (`test-us01` through `test-uk01`) intended
 > for new-user on-ramps and integration testing. They accept
 > inbound peering from arbitrary npubs without prior coordination.
+> They speak version 1 of the link protocol, which does not
+> interoperate with this version's, so a node built from this source
+> cannot link to them until they are upgraded.
 > A future reference doc will list the full roster; for this
 > tutorial you only need `test-us01` as your peer, and `test-us02`
 > later on as a second mesh destination to demonstrate
 > forwarding.
+
+## On other platforms
+
+The steps below give the commands for Linux with systemd, where the
+config is `/etc/fips/fips.yaml`. Elsewhere, use these in their place. On
+FreeBSD, pfSense and OpenWrt, run every command as root, without `sudo`.
+On Windows, use a PowerShell window opened as administrator, also
+without `sudo`.
+
+<!-- markdownlint-disable MD013 -->
+| Platform | Config file | Restart the daemon | Watch the log |
+| -------- | ----------- | ------------------ | ------------- |
+| macOS | `/usr/local/etc/fips/fips.yaml` | `sudo launchctl kickstart -k system/com.fips.daemon` | `tail -f /usr/local/var/log/fips/fips.log` |
+| FreeBSD | `/usr/local/etc/fips/fips.yaml` | `service fips restart` | `tail -f /var/log/fips.log` |
+| pfSense | `/usr/local/etc/fips/fips.yaml` | `/usr/local/etc/rc.d/fips.sh restart` | `tail -f /var/log/fips.log` |
+| OpenWrt | `/etc/fips/fips.yaml` | `/etc/init.d/fips restart` | `logread -f -e fips` |
+| Windows | `C:\ProgramData\fips\fips.yaml` | `Restart-Service fips` | `Get-Content C:\ProgramData\fips\fips.log -Tail 50 -Wait` |
+<!-- markdownlint-enable MD013 -->
+
+In Step 1, `fipsctl show status` alone is enough: it answers only while
+the daemon runs.
+
+Steps 5 and 6 need `.fips` names to resolve. On FreeBSD that takes the
+`fips_dns` service, and on pfSense one run of `fips-dns-setup`; see
+[`.fips` DNS integration](../reference/packages.md#fips-dns-integration).
+Windows does not resolve them, so both steps differ there; see
+[run-on-windows.md](../how-to/run-on-windows.md#step-5-reach-another-node).
+
+The `dig` command in Step 5 only shows the address, and `ping6` looks
+the name up for itself. On macOS, add `@::1 -p 5354` to the `dig`
+command, because `dig` does not use the system's setting for `.fips`. On
+FreeBSD and pfSense, use `drill <name> AAAA`. On OpenWrt, skip it.
+
+[Fedora and RHEL](../how-to/run-on-fedora-or-rhel.md) and
+[pfSense](../how-to/put-a-pfsense-firewall-on-the-mesh.md) have guides of
+their own too.
 
 ## Step 1: Confirm the daemon is running
 

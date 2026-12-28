@@ -36,8 +36,11 @@ figures are in `fipsctl show peers`, `show sessions` and `show mmp`.
   `lookup.req_dedup_cache_full`, `lookup.resp_no_route` and
   `transport.inbound_cap_exceeded` are never incremented. The first
   three were served before v0.6.0 and are kept so a dashboard that reads
-  them across versions does not lose the series. Each is described in
-  its family below.
+  them across versions does not lose the series. Neither are
+  `handshake.rekey_pending`, `handshake.rekey_tiebreak`,
+  `handshake.answered_before` and `handshake.off_link`, nor seven
+  `bloom` counters for a filter encoding this version does not send.
+  Each is described in its family below.
 - **The same counters in other queries.** Some families also appear in
   other output, with the same values: `forwarding` in `show status`;
   `forwarding`, `discovery`, `lookup`, `congestion` and the `errors`
@@ -59,10 +62,10 @@ figures are in `fipsctl show peers`, `show sessions` and `show mmp`.
 | [`errors`](#errors) | Live | Routing error signals this node receives and emits |
 | [`native`](#native) | Live | Native datagram API flows, datagrams and drops |
 | [`dataplane`](#dataplane) | Live | Encrypted link frames dropped before they are authenticated |
-| [`handshake`](#handshake) | Last tick | Link handshake refusals, redials and restarts |
+| [`handshake`](#handshake) | Last tick | Link handshake refusals |
 | [`session`](#session) | Last tick | End-to-end session refusals and rekey events |
 | [`mmp`](#mmp) | Last tick | Link-layer MMP reports dropped |
-| [`transport`](#transport) | Last tick | Link frames dropped for a bad length |
+| [`transport`](#transport) | Last tick | Nothing at present: its one counter stays at zero |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -207,6 +210,7 @@ filters. The settings named here are in
 | `sent` | FilterAnnounces sent | Changes in what this node can reach, on top of about one per link rekey this node began |
 | `debounce_suppressed` | Announces held back by the per-peer debounce at the moment of sending. Stays at zero in practice, because the send pass already skips a peer whose debounce has not expired | — |
 | `send_failed` | Announces whose send failed; each is retried on the next tick | A link refusing them; one too small for the announce is logged once at WARN |
+| `deltas_sent`, `full_sends`, `nacks_sent`, `nacks_received`, `size_changes`, `total_compressed_bytes`, `total_raw_bytes` | Always zero. They belong to a compressed, variable-size filter encoding that this version does not send | — |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -318,46 +322,36 @@ counters are the only record.
 | `unknown_index` | Frames naming a receiver index this node has not allocated | A few follow the end of a rekey drain or a peer's removal. A sustained rate is a peer that keeps sending under a session this node has retired, the other side of a link that has diverged, or noise and probes. A rate-limited DEBUG line names the transport and address |
 | `orphaned_index` | Frames naming an index still mapped to a peer this node no longer holds. The stale mapping is removed with the first such frame, so later frames for that index count as `unknown_index` | Should stay near zero |
 | `decrypt_queue_full` | Frames dropped because their decrypt worker's queue was full. Decrypt workers run on Linux, macOS and other Unix systems only, so this stays at zero on Windows | Decryption falling behind the receive loop: a node short of CPU for its traffic |
-| `redial_unopened` | Frames naming the index of a pending redial that did not decrypt under it. Nothing changes, and the held peer is not charged a failure | Corrupted or forged frames aimed at a redial |
 
 <!-- markdownlint-enable MD013 -->
 
 ## handshake
 
-The link handshake: the two-message Noise IK exchange (msg1 and msg2)
-that sets up and rekeys the session on a link between peers. The drop
+The link handshake: the three-message Noise XX exchange (msg1 to
+msg3) that sets up and rekeys the session on a link between peers. The drop
 counters partition the refusals, each counted once in exactly one
-counter. How a node treats a msg1 from a peer it already holds is in
+counter. A msg1 carries no identity, so a refusal that depends on who the
+peer is comes at msg3, after this node has sent its msg2. How a node
+treats a handshake from a peer it already holds is in
 [../design/fips-mesh-layer.md](../design/fips-mesh-layer.md), under
 Reconnection and Rekey.
 
 <!-- markdownlint-disable MD013 -->
 | Counter | Counts | A sustained rate means |
 | ------- | ------ | ---------------------- |
-| `bad_state` | Handshake messages refused for any cause without a counter of its own: an `accept_connections: false` transport refusing a new peer, the peer ACL, a header that does not parse, a Noise step that fails, no free index, a send that fails, a msg1 refused inside a held peer's restart or replacement interval, and other refusals before any cryptography | On a node with `accept_connections: false` or a deny list, strangers dialling it. Otherwise a peer retrying a handshake this node cannot complete; DEBUG lines name the cause |
-| `unknown_connection` | Handshake messages that match nothing in progress: a msg2 for an index with no pending dial, a rekey msg2 with no rekey in flight, or a repeated msg1 with no stored answer to resend | Late resends of handshakes that already ended, or probing |
-| `silent_backoff` | Msg1s refused unanswered because the identity's last three or more link sessions at that startup epoch ended without one authenticated frame, and its back-off is running | A peer whose handshakes complete but whose frames never arrive |
-| `max_peers` | Msg1s from a new identity refused at `node.limits.max_peers`, before any answer | The node full, or many new nodes dialling it |
-| `rekey_pending` | Rekey msg1s refused because a completed rekey already awaits its cutover | The peer rekeying repeatedly while this node waits for a frame under the new keys |
-| `rekey_tiebreak` | Rekey msg1s refused because this node's own rekey of the link is in flight and its address won the tie-break | One per crossing is normal; a run is a loop of simultaneous rekeys |
-| `answered_before` | Rekey msg1s refused as a copy of one answered in a rekey cycle that has ended, or arriving on a link or session too young to rekey | Replayed msg1s, since a genuine peer does not resend one once answered |
-| `off_link` | Same-epoch msg1s refused because they arrived away from the peer's working link, and rekey msg2s dropped unread from away from the link once the rekey had refused its quota of them | Something dialling as the peer from another address while the link works, such as replayed msg1s |
-| `redial_held` | Redials refused because another redial of the same peer is pending and under 1 s old | A peer dialling again in quick succession |
-| `redial_seen` | Redials refused because their msg1 already started a redial of the peer in the last 15 s, or because the record of such msg1s is full | Replayed msg1s |
-| `redial_dampened` | Redials refused because the peer's peering was replaced within the last 15 s | A peer whose link keeps being replaced |
-| `redials` | Msg1s from a held peer, away from its working link, answered as a pending redial | The peer dialling from a new address, as after a network change |
-| `redials_proven` | Pending redials that a frame from the peer proved, replacing the peering | Completed redials |
-| `redials_adopted` | Pending redials proven on the held link, from a transport other than the redial's, which moved the held link onto the redial's session | Redials completing over another transport |
-| `redial_session_reopens` | End-to-end sessions with the peer, in any state, that a redial's replacement of the peering removed and that this node then opened again successfully | Redials interrupting end-to-end sessions with the peer |
-| `restarts_held` | Msg1s at a new startup epoch from a held peer, answered as a pending leg beside the peering | The peer restarting |
-| `restarts_proven` | Pending restart legs that replaced the peering once proven | Peer restarts completing |
+| `bad_state` | Handshake messages refused for any cause without a counter of its own: an `accept_connections: false` transport refusing a new peer, the peer ACL, a header that does not parse, a Noise step that fails, a msg2 from a node other than the one dialled, no free index, a send that fails, too many answers awaiting their msg3, a msg3 with a new startup epoch refused because the peer was heard, or restarted, in the last 15 s, and others | On a node with `accept_connections: false` or a deny list, strangers dialling it. Otherwise a peer retrying a handshake this node cannot complete; the log lines name the cause |
+| `unknown_connection` | Handshake messages that match nothing in progress: a msg2 for an index with no pending dial or rekey, or a msg3 for an index with no answered msg1 | Late resends of handshakes that already ended, or probing |
+| `rekey_static_mismatch` | Msg2s answering this node's rekey that read correctly but under a key other than the peer's, dropped. The rekey waits for the peer's own answer, and the session is kept | Something that sees this node's rekey msg1s and answers them itself |
+| `silent_backoff` | Msg3s refused, with nothing sent back, because the last three or more link sessions that the identity dialled at that startup epoch ended without one authenticated frame, and its back-off is running | A peer whose handshakes complete but whose frames never arrive |
+| `max_peers` | Inbound handshakes from a new identity refused at `node.limits.max_peers`, or by a leaf node that already has its one peer. The refusal comes once the msg3 has named the peer, and nothing is sent back. A dial of this node's own refused at the limit counts in `bad_state` | The node full, or many new nodes dialling it |
+| `rekey_pending`, `rekey_tiebreak`, `answered_before`, `off_link` | Always zero. They count rekey msg1s refused before an answer. This version answers a rekey msg1 like any other and settles the rekey at msg3 | — |
 
 <!-- markdownlint-enable MD013 -->
 
 ## session
 
 End-to-end FSP sessions between nodes, set up with the three-message
-Noise XK exchange: SessionSetup, SessionAck and SessionMsg3. A
+Noise XX exchange: SessionSetup, SessionAck and SessionMsg3. A
 SessionSetup that names an established peer is a rekey. See
 [../design/fips-session-layer.md](../design/fips-session-layer.md).
 
@@ -367,7 +361,7 @@ SessionSetup that names an established peer is a rekey. See
 | `unknown_session` | Session messages from an address this node has no session with, dropped. Routing error signals refused as unbound are counted here too, as well as in the `unbound_*` counters under [errors](#errors) | Peers still sending on a session this node has torn down, or traffic for a stale destination. If `unbound_coords`, `unbound_broken` or `unbound_mtu` rise with it, forged or late routing error signals |
 | `bad_state` | Session messages the session's state cannot take, dropped: data before the session is established, a SessionAck with no setup of ours in flight, a SessionMsg3 with no answered setup | Messages arriving out of order or after a teardown |
 | `addr_mismatch` | SessionMsg3s whose sender's key does not derive the address it claimed, dropped; no identity is registered | A node opening sessions under another node's address |
-| `rekey_key_mismatch` | Rekeys whose SessionMsg3 carries a key other than the session's, abandoned; the session is kept | A node trying to take over another's session |
+| `rekey_key_mismatch` | Rekey messages that read correctly but under a key other than the session's: a SessionMsg3, whose rekey is abandoned, or a SessionAck, after which this node's rekey waits for the peer's own. The session is kept | A node trying to take over another's session, or answering this node's rekeys itself |
 | `rekey_armed` | SessionSetups naming an established peer, held as a rekey candidate and answered. The setup is not authenticated, so genuine rekeys and forged setups both count | Peers rekeying or restarting. A rate far above what the peers' rekeys explain is something sending setups |
 | `rekey_held` | SessionSetups naming an established peer dropped because its session already holds as many rekey candidates as it may | Setups being sprayed at the session |
 | `rekey_pending` | SessionSetups refused because this node's own completed rekey is waiting for the peer and this node's address won the tie-break | Both sides rekeying at once |
@@ -378,6 +372,7 @@ SessionSetup that names an established peer is a rekey. See
 | `pending_replaced` | Completed rekeys waiting for the peer's cutover replaced by a newer one from the same peer | Both ends completing a rekey at once: the node with the larger address gives up its own and takes the peer's, and logs `FSP rekey: newly completed session replaced one still awaiting cutover` at WARN, about once an hour per session between two v0.6.0 nodes. A steady run from one peer is a side that never moves to the new keys |
 | `peer_restarted` | Rekeys that completed with a peer whose startup epoch had changed: the peer had restarted, and the session continues under the new keys | Peers restarting |
 | `ack_handshake_failed` | SessionAcks that failed the handshake read for a session setup or rekey this node started; the attempt is kept and rolled back | A broken path to the responder, or forged acks holding a setup or rekey down |
+| `ack_identity_mismatch` | SessionAcks answering a session this node is opening that read correctly but under a key other than the one it dialled. The attempt is kept for the peer's own answer | An npub mapped to an address another node now holds, or something on the path answering the setups itself |
 | `setup_rate_limited` | SessionSetups refused by the per-link-peer setup limit, before any state is created | A neighbour relaying setups faster than the limit allows |
 | `table_full` | Sessions not created because the table is at `node.limits.max_sessions` | The limit set below what this node carries, or something holding the table full |
 | `half_open_full` | Received SessionSetups refused because unauthenticated half-open setups already hold their share of the table, half of `node.limits.max_sessions`. Sessions this node opens itself are not held to the share | A setup flood |
@@ -407,13 +402,14 @@ Node-level transport drops. Per-transport counters are in
 <!-- markdownlint-disable MD013 -->
 | Counter | Counts | A sustained rate means |
 | ------- | ------ | ---------------------- |
-| `payload_len_mismatch` | Link frames dropped because the payload length in their header does not match the frame the transport delivered | Frames corrupted or cut on a transport, or a sender with a framing fault |
 | `inbound_cap_exceeded` | Always zero. Inbound connections refused at a transport's connection limit are counted in that transport's `connections_rejected` | — |
 
 <!-- markdownlint-enable MD013 -->
 
 ## See also
 
+- [monitor-a-node-with-metrics.md](../how-to/monitor-a-node-with-metrics.md):
+  which of these to collect and alert on
 - [control-socket.md](control-socket.md): the `show_metrics` query and
   the other read-only queries
 - [cli-fipsctl.md](cli-fipsctl.md): `fipsctl stats metrics`

@@ -1307,6 +1307,11 @@ reintroduces exactly the latency the event source was added to remove.
 Construction is best-effort — a kernel or sandbox that refuses the socket
 yields a watcher that never fires, and the binder degrades to its poll.
 
+Presence says whether an interface is there, not whether traffic still
+leaves by it. A route that moves between two interfaces which both stay up
+is found by a separate detector; see
+[fips-network-change.md](fips-network-change.md).
+
 Link-event payloads are **not parsed**. An event is a hint to re-run the
 presence probe, which is cheap and authoritative; decoding
 `nlmsghdr`/`ifinfomsg` to reach the same answer would add a parser whose bugs
@@ -1362,6 +1367,8 @@ was monotonic, which was correct while no child could recover, but with
 recovery it would have come to mean "something broke at some point since boot"
 rather than "something is broken now". Absence lives in its own reversible
 set, separate from the one-way `failed` set a start failure enters.
+[fips-node-lifecycle.md](fips-node-lifecycle.md) covers health for the node as
+a whole.
 
 An absent transport still counts as *up*. It came up — `start_async` returned
 `Ok` — so it does not push a single-transport node into the fatal

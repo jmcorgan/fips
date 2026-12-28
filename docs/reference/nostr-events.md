@@ -30,11 +30,13 @@ under its identity.
 
 ### Tags
 
-- `d` — fixed to the literal `fips-overlay-v1` (the application
+- `d` — fixed to the literal `fips-overlay-v1-next` (the application
   identifier baked into the binary). Together with `pubkey`, this
-  identifies the unique replaceable event slot.
+  identifies the unique replaceable event slot. Released versions of
+  FIPS use `fips-overlay-v1`; their link handshake does not interoperate
+  with this version's, so neither side reads the other's adverts.
 - `protocol`: the configured `node.rendezvous.nostr.app` value
-  (default `fips-overlay-v1`). Distinct from the `d` tag so the
+  (default `fips-overlay-v1-next`). Distinct from the `d` tag so the
   application string can evolve without breaking the replaceable
   event slot.
 - `version` — protocol version string (currently `"1"`).
@@ -48,7 +50,7 @@ The event content is a JSON document shaped as `OverlayAdvert`:
 
 ```json
 {
-  "identifier": "fips-overlay-v1",
+  "identifier": "fips-overlay-v1-next",
   "version": 1,
   "endpoints": [
     {"transport": "udp", "addr": "203.0.113.45:2121"},

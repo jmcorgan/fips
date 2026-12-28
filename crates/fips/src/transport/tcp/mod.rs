@@ -1287,14 +1287,34 @@ async fn accept_loop(
             id,
         };
 
-        pool.lock().await.insert(key, conn);
-        // The count taken at the gate plus this connection. It can
-        // read one high if a connection from the same source closed
-        // since the gate.
-        let open_from_source = from_source + 1;
+        // Counted under the pool lock, so that nothing can take the entry out
+        // and count it out before it has been counted in.
+        let replaced = {
+            let mut pool_guard = pool.lock().await;
+            let replaced = pool_guard.insert(key, conn);
+            if replaced.is_none() {
+                stats.record_pool_inbound_added();
+            }
+            replaced
+        };
+        // The count taken at the gate plus this connection, unless it took
+        // the place of one counted there. It can read one high if a
+        // connection from the same source closed since the gate.
+        let open_from_source = from_source + usize::from(replaced.is_none());
+        if let Some(old) = replaced {
+            // The last connection from this address and port has closed, but
+            // its receive loop has not cleaned up yet. The new connection
+            // keeps its slot, which is why nothing was counted above: a loop
+            // removes only the entry with its own id, so the old one will
+            // find the new connection's, remove nothing and count nothing
+            // out. Counting the new one as well would lose a slot until the
+            // daemon restarts. An inbound key only ever holds an inbound
+            // connection.
+            old.recv_task.abort();
+            old.send_task.abort();
+        }
 
         stats.record_connection_accepted();
-        stats.record_pool_inbound_added();
 
         // Release the receive task now that both the pool entry and
         // the inbound counter are in place.
@@ -1364,10 +1384,10 @@ fn read_failure_reason(e: &StreamError) -> &'static str {
 /// when the loop ends, however it ends.
 ///
 /// It is logged from `Drop` because a loop can also end by being aborted:
-/// closing the connection, a failed write and stopping the transport all
-/// abort the receive task, which drops the loop at its await point and runs
-/// nothing after it. The frame count lives in the loop, so no other site can
-/// log it.
+/// closing the connection, a failed write, stopping the transport and a new
+/// connection from the same address and port all abort the receive task, which
+/// drops the loop at its await point and runs nothing after it. The frame
+/// count lives in the loop, so no other site can log it.
 struct CloseNote {
     transport_id: TransportId,
     remote_addr: TransportAddr,
@@ -1378,7 +1398,8 @@ struct CloseNote {
     /// Set by the writer once it has written a msg2 on the connection.
     msg2_sent: Arc<AtomicBool>,
     /// Why the loop ended. Left at `local` when it is aborted, which only
-    /// this node does.
+    /// this node does. That includes a connection the remote closed and
+    /// replaced with a new one before this loop had read the close.
     reason: &'static str,
 }
 
@@ -1822,6 +1843,10 @@ mod lane_tests;
 #[cfg(all(test, unix))]
 #[path = "tests/accept.rs"]
 mod accept_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/again.rs"]
+mod again_tests;
 
 #[cfg(test)]
 #[path = "tests/connection.rs"]

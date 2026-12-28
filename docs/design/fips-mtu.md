@@ -290,12 +290,14 @@ interface and clamps the Maximum Segment Size (MSS) option to:
 clamped_mss = effective_ipv6_mtu - 40 (IPv6 header) - 20 (TCP header)
 ```
 
-Clamping is applied in two places:
+Clamping is applied in three places:
 
 - **TUN reader** (outbound): clamps MSS on outbound SYN-flagged
   segments (SYN and SYN-ACK)
 - **TUN writer** (inbound): clamps MSS on inbound SYN-flagged segments
   (SYN and SYN-ACK)
+- **Release of held packets** (outbound): clamps again a SYN-flagged
+  segment that was held while its session was set up
 
 Together these ensure both directions of a TCP connection use
 appropriately-sized segments from the start, avoiding the initial

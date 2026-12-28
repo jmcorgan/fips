@@ -36,7 +36,11 @@ depths set here.
     address first (the pool key needs it), applies the inbound cap and the
     per-source cap, configures the socket, and spawns the receive task
     behind a readiness barrier so its cleanup cannot run before the pool
-    insert and counter increment. It accepts through
+    insert and counter increment. When the insert replaces an entry, a
+    closed connection from the same address and port whose receive loop had
+    not cleaned up yet, it stops that one's tasks, and the new connection
+    keeps its inbound slot. The count is raised under the pool lock, and only
+    when nothing was replaced. It accepts through
     `crate::utils::accept::next`, which waits a second after an error a
     retry would meet again.
   - Per-connection loops: `tcp_send_loop`, the only place a TCP write is
@@ -53,7 +57,7 @@ depths set here.
     connection to an address, without promoting a finished background
     connect; the conformance rules and the settlement audit read the pool
     through it.
-  - It declares `mss_tests` (Linux only), `lane_tests`,
+  - It declares `mss_tests` and `again_tests` (Linux only), `lane_tests`,
     `connection_tests` and `accept_tests` (Unix only) from `tests/`, and
     still carries an inline `mod tests` block.
 - `pool.rs`: the pool types. `TcpConnection` holds a data queue
@@ -72,8 +76,9 @@ depths set here.
   (from `../stats_common.rs`) for the inbound and outbound pool counts,
   and the snapshot `show_transports` reports.
 - `tests/`: the MSS receive-bound tests, the path-lane tests, the
-  `has_connection` test and the accept loop's descriptor-shortage test.
-  Its README names each file.
+  `has_connection` test, the accept loop's descriptor-shortage test and the
+  tests of a client that connects again from the same port. Its README
+  names each file.
 
 ## Inbound limits
 

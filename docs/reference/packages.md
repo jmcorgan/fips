@@ -35,8 +35,8 @@ it, across an upgrade.
 The RPM and pfSense packages are new in v0.6.0, so on those platforms a
 node moving from v0.5.x installs the package rather than upgrading it.
 
-A Fedora or RHEL node that runs the v0.5.x Linux tarball keeps running
-it after the RPM is installed, with no warning: the tarball's units in
+A Fedora or RHEL node that runs the Linux tarball, of any version, keeps
+running it after the RPM is installed, with no warning: the tarball's units in
 `/etc/systemd/system` take priority over the RPM's, and they start
 `/usr/local/bin/fips`. Move it in this order:
 

@@ -430,6 +430,175 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
     }
 }
 
+/// Hand a node on `config` a traversal under `name`, with the embedder's
+/// `own` UDP config if any, and return the interface the adopted transport
+/// names.
+async fn adopted_interface(config: Config, name: &str, own: Option<UdpConfig>) -> Option<String> {
+    let mut node = make_node_with(config);
+    let (packet_tx, packet_rx) = packet_channel(64);
+    node.supervisor.packet_tx = Some(packet_tx);
+    node.packet_rx = Some(packet_rx);
+    node.supervisor.state = NodeState::Running;
+
+    let peer = make_node();
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut handoff = EstablishedTraversal::new(
+        "sess-interface",
+        peer.npub(),
+        "127.0.0.1:9".parse().unwrap(),
+        socket,
+    )
+    .with_transport_name(name);
+    if let Some(own) = own {
+        handoff = handoff.with_transport_config(own);
+    }
+    let result = node.adopt_established_traversal(handoff).await.unwrap();
+    let Some(TransportHandle::Udp(udp)) = node.get_transport(&result.transport_id) else {
+        panic!("the adopted transport is a UDP one");
+    };
+    let interface = udp.interface().map(str::to_string);
+    for (_, transport) in node.transports.iter_mut() {
+        transport.stop().await.ok();
+    }
+    interface
+}
+
+/// A UDP block bound to the interface `name`.
+fn udp_on(name: &str) -> UdpConfig {
+    UdpConfig {
+        interface: Some(name.to_string()),
+        ..Default::default()
+    }
+}
+
+/// A traversal's socket is bound to no interface, so the transport that
+/// adopts it names none, whether it takes the operator's unnamed UDP block or
+/// the named one it is called after.
+#[tokio::test]
+async fn an_adopted_traversal_names_no_interface_when_the_operators_udp_block_does() {
+    let mut config = Config::new();
+    config.transports.udp = TransportInstances::Single(udp_on("wan0"));
+    assert_eq!(adopted_interface(config, "nostr-nat", None).await, None);
+
+    let mut config = Config::new();
+    config.transports.udp =
+        TransportInstances::Named(HashMap::from([("primary".to_string(), udp_on("wan0"))]));
+    assert_eq!(adopted_interface(config, "primary", None).await, None);
+}
+
+/// An embedder that hands over a UDP config of its own may have bound the
+/// socket to the interface it names, so that one is kept.
+#[tokio::test]
+async fn an_adopted_traversal_keeps_the_interface_of_the_embedders_own_config() {
+    let mut config = Config::new();
+    config.transports.udp = TransportInstances::Single(udp_on("wan0"));
+    assert_eq!(
+        adopted_interface(config, "nostr-nat", Some(udp_on("wan1"))).await,
+        Some("wan1".to_string())
+    );
+}
+
+/// Carry the three messages of the handshake that `dialer`'s dial began,
+/// each read off its receiver's channel and handled directly, so that both
+/// ends hold the other as a peer.
+#[cfg(target_os = "linux")]
+async fn carry_handshake(dialer: &mut Node, answerer: &mut Node) {
+    /// The next packet `node` received, which is of `phase`.
+    async fn next(node: &mut Node, phase: u8) -> ReceivedPacket {
+        let rx = node.packet_rx.as_mut().expect("the node's packet_rx");
+        let packet = timeout(PEERING_BOUND, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("timeout waiting for a packet of phase {phase}"))
+            .expect("the node's channel is open");
+        assert_eq!(packet.data[0] & 0x0f, phase);
+        packet
+    }
+
+    let msg1 = next(answerer, PHASE_MSG1).await;
+    answerer.handle_msg1(msg1).await;
+    let msg2 = next(dialer, PHASE_MSG2).await;
+    dialer.handle_msg2(msg2).await;
+    let msg3 = next(answerer, PHASE_MSG3).await;
+    answerer.handle_msg3(msg3).await;
+}
+
+/// Peer a node whose UDP block names `lo` with another over an adopted
+/// traversal, handed over with the embedder's `own` UDP config if any, and
+/// return the interface the kernel holds for the peer's connected socket:
+/// empty for none.
+#[cfg(target_os = "linux")]
+async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
+    use std::os::unix::io::AsRawFd;
+
+    let mut config = Config::new();
+    config.transports.udp = TransportInstances::Single(udp_on("lo"));
+    let mut node_a = make_node_with(config);
+    let mut node_b = make_node();
+    let (tx_a, rx_a) = packet_channel(64);
+    let (tx_b, rx_b) = packet_channel(64);
+    node_a.supervisor.packet_tx = Some(tx_a);
+    node_a.packet_rx = Some(rx_a);
+    node_a.supervisor.state = NodeState::Running;
+
+    let id_b = TransportId::new(1);
+    let listen = UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        ..Default::default()
+    };
+    let mut transport_b = UdpTransport::new(id_b, None, listen, tx_b.clone());
+    transport_b.start_async().await.unwrap();
+    let addr_b = transport_b.local_addr().unwrap();
+    node_b.supervisor.packet_tx = Some(tx_b);
+    node_b.packet_rx = Some(rx_b);
+    node_b.supervisor.state = NodeState::Running;
+    node_b
+        .transports
+        .insert(id_b, TransportHandle::Udp(transport_b));
+
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut handoff = EstablishedTraversal::new("sess-bound", node_b.npub(), addr_b, socket)
+        .with_transport_name("nostr-nat");
+    if let Some(own) = own {
+        handoff = handoff.with_transport_config(own);
+    }
+    node_a.adopt_established_traversal(handoff).await.unwrap();
+    carry_handshake(&mut node_a, &mut node_b).await;
+    node_a.activate_connected_udp_sessions().await;
+
+    let peer_b = *PeerIdentity::from_pubkey_full(node_b.identity().pubkey_full()).node_addr();
+    let bound = {
+        let connected = node_a
+            .get_peer(&peer_b)
+            .expect("precondition: node_a promoted node_b")
+            .connected_udp()
+            .expect("precondition: the traversed peer has a connected socket");
+        crate::transport::udp::io::bound_interface(connected.as_raw_fd()).unwrap()
+    };
+    for node in [&mut node_a, &mut node_b] {
+        for (_, transport) in node.transports.iter_mut() {
+            transport.stop().await.ok();
+        }
+    }
+    bound
+}
+
+/// The connected socket opened for a traversed peer goes the way the
+/// traversal did, by the routing table, though the operator's UDP block names
+/// an interface. The second case, where the embedder's own config names one,
+/// shows that the read-back sees a binding.
+///
+/// Needs no privilege on kernel 5.7 or later; an older one needs
+/// `CAP_NET_RAW` for the second case.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_connected_socket_of_a_traversed_peer_is_bound_to_no_interface_of_the_operators() {
+    assert_eq!(traversed_peers_socket_interface(None).await, "");
+    assert_eq!(
+        traversed_peers_socket_interface(Some(udp_on("lo"))).await,
+        "lo"
+    );
+}
+
 /// A peer reached through an adopted traversal socket gets a per-peer
 /// connected UDP socket on that socket's own port, as a peer on a configured
 /// listener does. The traversal socket comes from a plain bind with no reuse

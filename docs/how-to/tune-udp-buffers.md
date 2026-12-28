@@ -50,8 +50,10 @@ sysctl net.core.rmem_max net.core.wmem_max
 
 Typical defaults on stock Linux distributions are 212992 bytes
 (212 KB). FIPS requests 2 MB by default, which the kernel doubles
-internally to 4 MB; for the request to succeed without clamping, both
-sysctls must be at least 4194304 (4 MB).
+internally to 4 MB. The limit applies to the size requested, before the
+doubling, so both sysctls must be at least 2097152 (2 MB) for the request
+to succeed without clamping. The steps below set 4 MB, which leaves room
+to raise the buffers later.
 
 ## Step 2: Set the limits temporarily
 
@@ -106,12 +108,69 @@ UDP transport started local_addr=0.0.0.0:2121 recv_buf=4194304 send_buf=4194304
 ```
 
 If `recv_buf` or `send_buf` shows a smaller number than expected, the
-host sysctl is still clamping, and the daemon also warns `UDP recv
-buffer clamped by kernel (grant CAP_NET_ADMIN or increase
+host sysctl is still clamping. In most cases the daemon also warns `UDP
+recv buffer clamped by kernel (grant CAP_NET_ADMIN or increase
 net.core.rmem_max)`, or the send or Ethernet equivalent. Recheck
 `sysctl net.core.rmem_max net.core.wmem_max` and confirm the drop-in
 file is being loaded (`sudo sysctl --system` prints the loaded files),
 or grant the process `CAP_NET_ADMIN` instead.
+
+## Diagnose Ethernet drops
+
+An Ethernet transport reads frames from a packet socket with the same
+2 MB receive buffer. Frames that arrive while it is full are lost in the
+kernel. Read the count, twice, a minute apart:
+
+```sh
+fipsctl show transports | jq '.transports[] | select(.type=="ethernet")
+  | {transport_id, name, interface: .interface.name, kernel_drops: .stats.kernel_drops}'
+```
+
+The daemon also warns when drops begin, on a UDP transport as well as an
+Ethernet one. `transport_id` says which:
+
+<!-- markdownlint-disable MD013 -->
+```text
+WARN fips::node::dataplane::forwarding: Kernel recv drops first observed on transport transport_id=2
+```
+<!-- markdownlint-enable MD013 -->
+
+A count that stays put is one past burst. If it keeps rising:
+
+1. Look for the clamp warning from when the transport bound:
+
+   ```sh
+   sudo journalctl -u fips -b | grep 'Ethernet socket buffer clamped by kernel'
+   ```
+
+   If it is there, or the process lacks `CAP_NET_ADMIN` and
+   `net.core.rmem_max` is below the transport's `recv_buf_size`, the
+   buffer is smaller than asked for. Grant `CAP_NET_ADMIN`, or raise the
+   sysctls as in Steps 2 to 4.
+
+2. If the buffer has its full size and the drops come in bursts, raise
+   `recv_buf_size` on that transport and restart the daemon. Without
+   `CAP_NET_ADMIN`, first raise `net.core.rmem_max` to at least the same
+   value; see [Tuning higher](#tuning-higher):
+
+   ```yaml
+   transports:
+     ethernet:
+       interface: "eth0"
+       recv_buf_size: 8388608
+   ```
+
+3. If the drops go on under steady load, the node cannot read as fast as
+   the frames arrive, and a larger buffer only delays the loss. Check the
+   host's CPU.
+
+On macOS the buffer keys have no effect. The transport asks for a
+512 KiB buffer, and the kernel grants less only when
+`debug.bpf_maxbufsize` is set below 524288; see
+[Ethernet](../reference/configuration.md#ethernet-transportsethernet).
+
+`kernel_drops` counts only what this socket lost. Frames the network
+card or its driver dropped are in `ip -s link show <interface>`.
 
 ## Docker and other container hosts
 
@@ -143,8 +202,11 @@ throughput (multi-gigabit per second), raise both sysctls and the
 corresponding `transports.udp.recv_buf_size` /
 `transports.udp.send_buf_size` config values together. Without
 `CAP_NET_ADMIN`, a config value larger than the host ceiling is
-clamped to the ceiling (with a warning), so both must move in
-lockstep; with the capability, the config value alone decides.
+clamped to the ceiling, so both must move in lockstep; with the
+capability, the config value alone decides. Check the sizes in the
+start-up line as in
+[Step 4](#step-4-restart-fips-and-verify-the-actual-buffer-size): each
+should be twice its config value.
 
 ## See also
 

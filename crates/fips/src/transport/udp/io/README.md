@@ -81,7 +81,8 @@ What each target gets, read from the files:
   socket and the connected sockets are tied to `udp.interface`. Linux uses
   `SO_BINDTODEVICE`, which binds both directions; macOS uses
   `IP_BOUND_IF` or `IPV6_BOUND_IF`, which binds egress only; elsewhere
-  naming an interface is an error rather than a silent no-op.
+  naming an interface is an error rather than a silent no-op. A name with a
+  NUL in it is refused, since the kernel would read only what is before it.
 - `connected/`: the per-peer connected-socket fast path (descriptor
   construction, owning handle, drain thread), Linux and macOS only. Its
   README describes it.

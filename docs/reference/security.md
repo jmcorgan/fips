@@ -28,7 +28,7 @@ TUN changes the define to match, or the chains police no traffic. The
 | 5 | `counter drop` | Default-deny everything else; counter increments on every drop. |
 
 The `forward` chain, hooked at `forward`, sees fips-gateway's port
-forwards, which never reach `input`:
+forwards to LAN hosts, which never reach `input`:
 
 | Step | Rule | Effect |
 | ---- | ---- | ------ |
@@ -38,8 +38,10 @@ forwards, which never reach `input`:
 | 4 | `ct status dnat counter accept` | Accept the remaining port-forwarded connections; other traffic meets the chain's `accept` policy. |
 
 Outbound from the mesh interface is unrestricted. The baseline is a
-documented dpkg conffile — operator edits to `/etc/fips/fips.nft` are
-preserved across upgrades.
+documented configuration file: operator edits to `/etc/fips/fips.nft`
+are preserved across upgrades, except on NixOS, whose module loads the
+packaged file; see
+[fips-security.md](../design/fips-security.md#the-default-deny-baseline).
 
 On Linux the daemon checks the loaded `inet fips` table each time it
 brings its TUN up. When the table's `fips_if` names another interface, it

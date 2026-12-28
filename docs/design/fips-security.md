@@ -7,12 +7,16 @@ baseline shipped as `/etc/fips/fips.nft` is the artifact discussed
 below; for the operator activation steps and drop-in extension recipes,
 see [enable-mesh-firewall.md](../how-to/enable-mesh-firewall.md).
 
-There, the baseline is a documented operator conffile, not an
+There, the baseline is a documented configuration file, not an
 auto-loaded package side-effect. Activation is an explicit one-liner.
 The rationale for that design follows. OpenWrt is different: the router
 already runs a zone firewall, and the package gives `fips0` a
 default-deny zone of its own at install (see
 [OpenWrt: a zone, set up at install](#openwrt-a-zone-set-up-at-install)).
+
+Two later sections go beyond the mesh interface:
+[which networks a link may use](#multipath-and-privacy), and
+[which local accounts can control the daemon](#local-trust-boundary).
 
 ## Threat Model for `fips0`
 
@@ -78,11 +82,16 @@ restricts it to chosen mesh addresses.
 Outbound from `fips0` is unrestricted. The baseline is concerned only
 with what the mesh host accepts, not what it sends.
 
-The file is a documented dpkg conffile. Operator edits to
-`/etc/fips/fips.nft` are preserved across upgrades, the same way
-edits to `/etc/fips/fips.yaml` and `/etc/fips/hosts` are preserved.
-If the packaged baseline is ever updated upstream, dpkg prompts the
-operator on upgrade rather than silently overwriting local changes.
+The file belongs to the operator once installed. The `.deb`, the RPM and
+the Arch package each mark `/etc/fips/fips.nft` as a configuration file,
+and the tarball's installer never replaces an existing one, so your edits
+survive an upgrade. The cost is that a changed baseline does not reach a
+file you edited: dpkg asks which to keep, the others put the new file
+beside yours, and you
+[merge it](../how-to/enable-mesh-firewall.md#merge-a-new-baseline-after-an-upgrade).
+NixOS is the exception. Its module loads the baseline from the package, so
+an upgrade always brings the new one, and your own rules go in the module's
+options.
 
 The canonical artifact is the file itself; read it for the inline
 documentation that the rest of this document references.
@@ -226,6 +235,77 @@ explicitly not:
 Treat the baseline as removing the "wide-open by default" failure
 mode. Higher-layer authorization decisions are the operator's and
 the application's, the same as on any other shared network.
+
+## Multipath and Privacy
+
+A link to a peer can hold paths over several transports and move between
+them. FIPS encrypts the traffic on every path, but a path still shows
+addresses: the peer, and the networks in between, see where the traffic
+comes from and goes to. Two rules limit which paths a link may gain.
+
+**A link never mixes anonymity classes.** There are three: clear (UDP,
+TCP, Ethernet, Bluetooth), Tor and Nym. A link keeps to the class of its
+first path. If a link made over Tor could gain a UDP path, it would show
+the peer the address that Tor was there to hide. No setting turns this
+rule off. It covers the paths of one link only. A node that also runs clear
+transports uses the same npub on them, so a peer that meets it on both can
+tell it is one node. A node whose addresses must stay hidden should run no
+clear transport at all; see [deploy-tor-onion.md](../how-to/deploy-tor-onion.md).
+
+**A link may mix local and Internet paths, by default.** A link that came
+up over the LAN or Bluetooth can move onto the peer's Internet address, so
+that a device leaving home can keep its links. From then on the networks
+between the two can see that these two addresses exchange FIPS traffic,
+which they could not while the link was local. Set `node.path.mix_kinds:
+false` at either end if a local peering must stay local. The cost is that
+the link ends when the device leaves, and has to be made again. See
+[Keep a LAN peering off the Internet](../how-to/configure-multipath.md#keep-a-lan-peering-off-the-internet-with-mix_kinds).
+
+## Local Trust Boundary
+
+The threat model above concerns other mesh nodes. The daemon also has to
+decide which accounts on its own host to trust. It usually runs as root and
+holds the node's private key, so three things matter: who can open its
+sockets, whom its clients are talking to, and who can write its
+configuration. The exact rules are in
+[Local Control Clients](../reference/security.md#local-control-clients);
+this section gives the reasons.
+
+**Who can open the sockets.** On Unix the control socket belongs to group
+`fips`, and opening it is the whole test. There is no login and no
+read-only level: an account in the group can read the node's state and also
+connect and disconnect peers. It does not get the private key. Add to the
+group only accounts you would trust to run the node. If the
+[native datagram API](../reference/security.md#native-datagram-api) is
+enabled, its socket has the same group, and membership then also means
+sending on the mesh as this node. On a host with no `fips` group the
+sockets are open only to root and to the account the daemon runs as,
+because the daemon will not hand control to some other group by default.
+
+**Whom a client is talking to.** A client finds the daemon by a path, and a
+path proves nothing. `/tmp` is writable by every account, so any of them
+could put a socket there first and wait for an administrator's client to
+connect. Unless you name a path, root therefore uses only `/run/fips` (or
+`/var/run/fips` on macOS and FreeBSD), and never falls back to
+`$XDG_RUNTIME_DIR` or `/tmp` as other accounts do. It is better for a root
+client to find no daemon than the wrong one. As a second guard, `fipsctl`
+and `fipstop` ask the kernel which account serves the socket before they
+send anything, and talk only to root, to their own user or to the `fips`
+account.
+
+**Who can write the configuration.** Whoever writes the configuration
+decides what a root process does. A daemon started as root without `-c`
+therefore reads only the system file. It passes over a `fips.yaml` in the
+current directory or a home directory, with a warning, since another
+account may be able to write there. It refuses to start on a system file
+that root does not own or that any other account can write. A file named
+with `-c` is read as given: naming it is the operator's decision. See
+[Search Paths](../reference/configuration.md#search-paths).
+
+**Windows is weaker here.** The local sockets are TCP ports on
+`127.0.0.1`, which have no owner and no permissions. Any local user can
+control the daemon, and the clients do not check who is listening. Run a
+Windows node only on a host whose local users you trust with it.
 
 ## Future Work
 

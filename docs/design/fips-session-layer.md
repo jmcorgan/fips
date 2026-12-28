@@ -113,6 +113,28 @@ source.
 When a SessionDatagram arrives with a destination node_addr matching the local
 node, FMP delivers it to FSP for session-layer processing.
 
+### Endpoint Checks
+
+FSP first checks that a delivered message has exactly its wire form,
+and drops it if not. A message is dropped when a reserved bit is set, when
+`payload_len` does not match the length of the message, or when a handshake
+message or error signal has bytes after its body. The full list is in
+[../reference/wire-formats.md](../reference/wire-formats.md#endpoint-checks).
+
+The sender is told nothing. At this point nothing has shown who sent the
+message, since the source address in a SessionDatagram is only a claim. The
+drop leaves a debug log line.
+
+Every check but one is made before any key is tried, so a malformed message
+does not cost a decryption. The exception is the reserved bits of the inner
+header, which are encrypted. A message that fails there has been
+authenticated, so its counter is recorded in the replay window, but it is not
+processed further and its coordinates are not cached here.
+
+Only the two ends of a session make these checks. A transit node reads the
+coordinates it needs from the clear part of a message and forwards the
+message as it is.
+
 ## Session Lifecycle
 
 ### Session Establishment
@@ -603,6 +625,7 @@ reactive PMTUD mechanism.
 | Feature | Status |
 | ------- | ------ |
 | Session establishment (Noise XX) | **Implemented** |
+| Endpoint checks on received messages | **Implemented** |
 | Peer restart detection (epoch exchange) | **Implemented** |
 | MtuExceeded handling | **Implemented** |
 | End-to-end encryption (ChaCha20-Poly1305) | **Implemented** |

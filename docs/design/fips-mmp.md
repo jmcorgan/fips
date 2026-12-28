@@ -55,7 +55,10 @@ timestamp fields:
   included.
 - **OWD trend** — A signed slope of one-way delay over receive time, in
   µs/s, over the last `owd_window_size` samples, carried in
-  ReceiverReports. Informational: no node reads it.
+  ReceiverReports. On a path with a steady delay it is near zero at low
+  frame rates and noisy at high ones, because the samples are whole
+  milliseconds and the window then spans little time. Informational: no
+  node reads it.
 - **ETX** — Expected Transmission Count, computed from bidirectional
   delivery ratios. Used in cost-based parent selection via
   `link_cost = etx * (1.0 + srtt_ms / 100.0)`, and in bloom-filter

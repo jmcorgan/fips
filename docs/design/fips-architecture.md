@@ -272,6 +272,48 @@ Big and TCP MSS clamping. The unified design — encapsulation overhead
 budget, proactive PMTUD, reactive MtuExceeded, and per-destination
 storage — is in [fips-mtu.md](fips-mtu.md).
 
+## Time Sources
+
+A node reads two clocks and keeps their uses apart.
+
+**The monotonic clock measures intervals.** It only counts up, from a
+start that means nothing outside the process. The timers of links,
+sessions, handshakes, rekeys, redials, lookups and cached routes run on
+it. Setting the system clock does not move it, so an NTP correction or
+a wrong clock at boot cannot expire a session or a cached route, or
+move the redial schedule.
+
+**The wall clock gives dates.** The node uses Unix time where a moment
+has to mean something outside the process, mainly for:
+
+- the date in a signed tree announcement, which receivers do not judge
+  it by;
+- Nostr adverts and traversal messages, which carry the time they were
+  made and the time they expire, and are judged by those dates when
+  they arrive;
+- the times shown by the control socket and the tools.
+
+The Nostr checks compare another machine's date with this node's
+clock, so they are where a wrong system clock does harm. A node whose
+clock runs far ahead takes its peers' adverts as expired, and one
+whose clock runs far behind publishes adverts that others take as
+expired. Neither can complete a traversal, whose messages allow for a
+minute of difference. A link or a session between two nodes does not
+depend on their clocks agreeing: the timestamps in its frames count
+from the start of the current keys, and only the differences between
+them are used.
+
+A time held on the monotonic clock is turned into a date only when it
+is shown: the node takes the wall clock now and subtracts the age. So
+after the system clock is set, a route can appear to have been learned
+at a different time, while its age is unchanged.
+[control-socket.md](../reference/control-socket.md#times-and-ages)
+says which reported ages are measured which way.
+
+The protocol core reads neither clock. The daemon reads them and
+passes the time in; see
+[fips-core.md](fips-core.md#what-the-host-supplies).
+
 ## Approaches Considered but Rejected
 
 One design alternative evaluated and ruled out during the architecture

@@ -227,8 +227,9 @@ Common cases:
   so it never conflicts with dnsmasq, systemd-resolved, or BIND
   holding 53. Configure the existing resolver to forward `.fips`
   queries to `[::1]:5365` and you are done — this is what the
-  OpenWrt ipk does automatically. On OpenWrt the init script reads
-  `gateway.dns.listen` and points dnsmasq at whatever port it sets.
+  OpenWrt ipk does automatically. On OpenWrt the init script takes only
+  the port from `gateway.dns.listen` and always points dnsmasq at
+  `::1`, so the LAN-only listen address below does not work there.
 - **No other resolver on the host:** set `listen: "[::]:53"`
   explicitly and LAN clients can query the gateway directly. Queries
   that arrive on `fips0` are not answered, so a wildcard listen does
@@ -351,13 +352,18 @@ Field reference:
   that mesh peers connect to. Must be non-zero. Each
   `(listen_port, proto)` pair must be unique across the list (the
   same port on TCP and UDP is allowed; the same port twice on the
-  same proto is rejected at config-load time).
+  same proto is rejected at config-load time). While the forward
+  exists, a service on the gateway host itself that listens on the same
+  port and protocol cannot be reached from the mesh: a forward on TCP
+  port 22 takes away SSH to the gateway over the mesh.
 - `proto` — `tcp` or `udp`.
 - `target` — IPv6 LAN destination as `[addr]:port`. IPv4 targets are
   rejected at parse time by the YAML deserializer (the field is
   typed `SocketAddrV6`). If the LAN host is reachable only by IPv4,
   put a small IPv6-aware reverse proxy in front of it on the gateway
-  itself.
+  itself, and see
+  [a target on the gateway host](#a-target-on-the-gateway-host) for the
+  firewall rule it needs.
 
 ### Worked example: HTTP and DNS
 
@@ -403,15 +409,17 @@ The mesh firewall baseline (`/etc/fips/fips.nft`, see
 [enable-mesh-firewall.md](enable-mesh-firewall.md)) has two chains. Its
 `inbound` chain, on the `input` hook, polices traffic addressed to the
 gateway itself, and the drop-ins under `/etc/fips/fips.d/*.nft` are
-included there. A port forward never reaches it: the gateway rewrites a
-forwarded connection's destination to the LAN target in its `prerouting`
-chain, so the kernel routes the packet through the `forward` hook to the
-LAN. The baseline's `forward` chain sees it there, and accepts every
-port-forwarded connection from the mesh unless a drop-in under
-`/etc/fips/fips.d/forward/` refuses it. With the baseline loaded and no
-forward drop-in, every mesh node that can reach the gateway can reach
-every configured port forward, and a `fips.d/*.nft` rule such as
-`ip6 saddr <addr> tcp dport 8080 accept` has no effect on it.
+included there. A port forward to a LAN host never reaches it, though
+one to [the gateway host itself](#a-target-on-the-gateway-host) does: the
+gateway rewrites a forwarded connection's destination to the LAN target
+in its `prerouting` chain, so the kernel routes the packet through the
+`forward` hook to the LAN. The baseline's `forward` chain sees it there,
+and accepts every port-forwarded connection from the mesh unless a
+drop-in under `/etc/fips/fips.d/forward/` refuses it. With the baseline
+loaded and no forward drop-in, every mesh node that can reach the
+gateway can reach every port forward to a LAN host, and a
+`fips.d/*.nft` rule such as `ip6 saddr <addr> tcp dport 8080 accept` has
+no effect on it.
 
 To restrict who can use a port forward, add a file ending in `.nft` to
 `/etc/fips/fips.d/forward/` (create the directory if it is missing). Its
@@ -468,6 +476,31 @@ you kept an edited `/etc/fips/fips.nft` when upgrading, your file has no
 `forward` chain and forward drop-ins are not loaded until you merge in
 the packaged one; `sudo nft list chain inet fips forward` fails until
 then.
+
+#### A target on the gateway host
+
+A forward whose target is an address of the gateway host itself takes
+the other path. The connection is delivered to the host, so it passes
+the baseline's `inbound` chain, not its `forward` chain, and the
+baseline drops it until a drop-in in `/etc/fips/fips.d/` accepts the
+target's address and port:
+
+```nft
+# /etc/fips/fips.d/local-forward.nft
+ip6 daddr <target_addr> tcp dport <target_port> accept
+```
+
+For a UDP forward write `udp dport`. Reload the firewall to apply it:
+
+```sh
+sudo systemctl reload-or-restart fips-firewall.service
+```
+
+Such a connection is not masqueraded, so the service sees the mesh
+node's own address. Add `ip6 saddr <addr>` to the line to admit one
+node only.
+
+#### On OpenWrt
 
 On OpenWrt the packaged firewall zone already passes port forwards
 through fw4's forward chain; restrict them there with a `src fips`

@@ -36,6 +36,16 @@ can reach its private items.
   a second rather than spinning on the connections waiting, and accepts once
   a descriptor is free. The test re-runs itself in a child process, through
   `crate::testutil::shortage`, so the lowered limit reaches no other test.
+- `again.rs`, declared from `mod.rs` as `mod again_tests`, Linux only: a
+  client that resets its connection and connects again from the same address
+  and port while the first one's receive loop is still running. The new
+  connection takes over the pool entry and the inbound slot, the old one's
+  receive loop and writer are stopped, the accept line counts one open
+  connection, and the new one still delivers frames;
+  as many such reconnects as there are slots still leave room for fresh
+  peers. The old loop is held by a full packet channel, so nothing depends on
+  timing. Linux only because the client keeps its port with a second socket
+  bound to it, which other systems do not allow in the same way.
 
 The rules every connection-oriented transport keeps, among them the receive
 bound when the two ends are configured with different `mtu` values, are

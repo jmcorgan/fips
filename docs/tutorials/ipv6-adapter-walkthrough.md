@@ -94,7 +94,51 @@ recursive resolver. An unknown `.fips` name returns `NXDOMAIN` too.
 The full DNS integration is documented in
 [../design/fips-ipv6-adapter.md](../design/fips-ipv6-adapter.md).
 
-## Step 2: Watch the session being created
+## Step 2: Check the adapter
+
+The kernel now has an address in `fd00::/8`, and it sends the
+packet out through `fips0`. The part of the daemon that runs
+`fips0` and the DNS responder is the IPv6 adapter. Ask for its
+state:
+
+```sh
+sudo fipsctl show status | jq '{tun_state, tun_name, effective_ipv6_mtu}'
+```
+
+On Linux with the packaged config you should see:
+
+```json
+{
+  "tun_state": "active",
+  "tun_name": "fips0",
+  "effective_ipv6_mtu": 1280
+}
+```
+
+- `tun_state`: `active` means the interface is up. `failed` means
+  the daemon is running without it, and no IPv6 traffic, the `ssh`
+  in the next step included, will reach the mesh until that is
+  fixed. The daemon's log says why.
+- `tun_name`: the interface's name. macOS and FreeBSD choose their
+  own, such as `utun4`.
+- `effective_ipv6_mtu`: the largest IPv6 packet every one of your
+  transports can carry, after the 77 bytes FIPS adds.
+
+These three values come from the adapter, not from the rest of the
+daemon. The adapter answers on a socket of its own, beside the
+control socket, and `fipsctl` reads both for you. You can ask it
+directly:
+
+```sh
+echo '{"command":"show_status"}' | sudo nc -U /run/fips/control-ipv6tun.sock
+```
+
+The reply is one line with the same three values and `host_drops`,
+the number of packets for your host dropped because the queue to
+the interface was full. For the socket's path on other systems, see
+[IPv6 Adapter Status Socket](../reference/control-socket.md#ipv6-adapter-status-socket).
+
+## Step 3: Watch the session being created
 
 Open `fipstop` against your daemon's control socket:
 
@@ -122,8 +166,8 @@ session machinery firing, not a successful login.)
 
 In `fipstop`'s Sessions tab you should see a new row appear with:
 
-- `state` cycling from `initiating` to `awaiting_msg3` to
-  `established` (the three FSP handshake states).
+- `state` going from `initiating` to `established`. (The far side
+  shows `awaiting_msg3` in between.)
 - `display_name` showing `test-us01` (the `alias` you set in your
   `peers:` block in the previous tutorial).
 - A non-zero `last_activity_ms`.
@@ -131,11 +175,11 @@ In `fipstop`'s Sessions tab you should see a new row appear with:
 Once `established`, the session row stays put until idle-timeout
 expires. The traffic counters and MMP metrics tick as data flows.
 
-> **Watch for.** Some intermediate states may be too fast to
-> see at the default `fipstop` refresh rate of 2 s. Run
+> **Watch for.** `initiating` may be too brief to see at the
+> default `fipstop` refresh rate of 2 s. Run
 > `sudo fipstop -r 1` for a faster refresh during the exercise.
 
-## Step 3: Watch the per-session metrics
+## Step 4: Watch the per-session metrics
 
 Switch to the **Performance** tab. Each established session has
 a session-layer MMP entry showing:
@@ -148,8 +192,9 @@ a session-layer MMP entry showing:
   counter gaps. Stays at 0 on a healthy link; small bursts during
   congestion or path changes.
 - `path_mtu` — the end-to-end MTU the session-layer MMP currently
-  believes is in force. Starts at the IPv6 floor and climbs as
-  PathMtuNotification echoes arrive.
+  believes is in force. Starts at what your own link carries (1357
+  on a default UDP link), drops at once when a narrower path is
+  reported, and rises only after repeated higher reports.
 - `etx` and `goodput_bps` — derived metrics, useful as
   steady-state indicators.
 
@@ -165,7 +210,7 @@ RFC 6298-style with α = 1/8; loss is bidirectional, inferred from
 counter gaps in MMP reports; path MTU is end-to-end-echoed with
 hysteresis on increase.
 
-## Step 4: Watch the link below the session
+## Step 5: Watch the link below the session
 
 Switch to the **Peers** tab. Each authenticated peer has its own
 link-layer MMP block, distinct from the session-layer one above.
@@ -189,7 +234,7 @@ In a deeper mesh this divergence grows: link-layer SRTT measures
 the direct neighbour, session-layer SRTT measures the full
 end-to-end path.
 
-## Step 5: Read the relevant design docs
+## Step 6: Read the relevant design docs
 
 You have now seen the moving parts. To go from "I can read these
 metrics" to "I understand why each one moves the way it does":

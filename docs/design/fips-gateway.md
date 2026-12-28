@@ -376,6 +376,11 @@ start then begins at a random address. Where `/var/run` is not on
 tmpfs, as in most containers, the gateway warns once and keeps no
 state.
 
+The mappings themselves do not survive a restart, clean or not. A
+client that still holds an answer from before has new connections to
+that address rejected until it looks the name up again, at most one TTL
+later.
+
 After a crash or a kill, the last written stretch is held, which on a
 pool with fewer than 512 free addresses (a `/119` or narrower, or a
 `/118` with more than about 500 addresses in use) is every free address:
@@ -383,6 +388,19 @@ new names are refused for the TTL plus the grace period, 2 minutes at
 the defaults. A clean stop has no such
 cost. A pool resized with the same base address starts at a random
 address with nothing held.
+
+**What a killed gateway leaves behind.** A gateway that crashes or is
+killed does none of its cleanup: its nftables table, the pool route and
+its proxy NDP entries stay in the kernel. The next start replaces the
+table, takes over the route, and removes every proxy NDP entry in the
+pool from the LAN interface before it answers any name. Its own clean
+stop then removes all three. The route and the entries are found by
+`gateway.pool` and `gateway.lan_interface`, so a start with either one
+changed leaves the old ones in place. On OpenWrt a kill can follow an
+ordinary stop, because the init script kills a gateway that is still
+running 3 seconds after the stop signal. For the log lines, and for
+removing what is left by hand, see
+[troubleshoot-gateway.md](../how-to/troubleshoot-gateway.md#leftovers-after-a-crash-or-a-kill).
 
 Active session counts come from `/proc/net/nf_conntrack`, or, on a
 kernel without that file, from a dump of the IPv6 conntrack table over
@@ -478,11 +496,12 @@ match:  iifname == <lan_interface> && oifname == "fips0"
 action: masquerade
 ```
 
-This rule is critical. Without it, LAN client source addresses (for
-example `fd02::20` from the LAN's RA-advertised prefix) would appear
-as the source on the mesh. Those addresses are meaningless to mesh
-nodes, so return traffic would be black-holed. Masquerade ensures
-LAN traffic appears on the mesh under the gateway's own FIPS
+This rule is critical. The daemon sends into the mesh only packets
+whose source is the node's own mesh address. Without the rule, a packet
+would reach it with the LAN client's address as its source (for example
+`fd02::20` from the LAN's RA-advertised prefix), and the daemon would
+refuse it with ICMPv6 Destination Unreachable (code 5). Masquerade
+ensures LAN traffic appears on the mesh under the gateway's own FIPS
 identity.
 
 **Output DNAT (per mapping)** does for the gateway host's own traffic
@@ -504,7 +523,8 @@ The kernel reroutes the translated packet through `fips0`. The
 
 **Host masquerade** gives that traffic the gateway's `fips0` address
 as its source. The host may have chosen another source before the
-reroute, such as its LAN address, which mesh nodes cannot answer:
+reroute, such as its LAN address, which the daemon refuses in the same
+way:
 
 ```text
 chain:  postrouting
@@ -667,6 +687,12 @@ the LAN. Masquerade rewrites the source to the gateway's LAN-side
 address so the target sees a reachable peer and conntrack routes
 the reply back through the gateway.
 
+The rule covers only a target reached through `lan_interface`. A
+connection to a target on the gateway host itself is delivered locally
+and never passes `postrouting`, so that target sees the mesh node's own
+address. A target behind another interface is not masqueraded either,
+and has to have a route back to the mesh through the gateway.
+
 This LAN-side masquerade is independent of the `oifname fips0`
 masquerade in the outbound pipeline; the two have disjoint match
 clauses (different `iifname`/`oifname` combinations) and coexist
@@ -755,7 +781,7 @@ simplicity and correctness: it eliminates an
 entire class of partial-update inconsistency bugs at the cost of
 repeating the (cheap) rule construction on every change. The total
 rule count is bounded by the live-mapping ceiling (1000 mappings,
-two rules each) and the port-forward count.
+three rules each) and the port-forward count.
 
 ## Configuration Reference
 
@@ -777,8 +803,8 @@ half is not in play.
   configuration.
 - [../how-to/troubleshoot-gateway.md](../how-to/troubleshoot-gateway.md)
   — diagnostic recipes (DNS failures, ping working but TCP not,
-  conntrack inspection, pool exhaustion, port-53 conflicts,
-  port-forward verification).
+  conntrack inspection, pool exhaustion, port-53 conflicts, leftovers
+  after a crash, port-forward verification).
 - [../reference/cli-fips-gateway.md](../reference/cli-fips-gateway.md)
   — command-line interface.
 - [../reference/control-socket.md](../reference/control-socket.md#gateway-command-catalog)
@@ -835,6 +861,14 @@ half is not in play.
   `bridge-nf-call-ip6tables` 0 and the bridge option off, or without
   `br_netfilter`, the gateway serves the VLAN device. The OpenWrt
   package sets `bridge-nf-call-ip6tables` to 0.
+- **Limits shared by the LAN.** The limit on new names is one for the
+  whole gateway, not one per host, so what one LAN host uses is not
+  there for the others.
+- **Mesh addresses work without a name.** A LAN host whose route for
+  `fd00::/8` leads to the gateway can send straight to a mesh address
+  whose key the daemon holds, with no name and no pool address. That
+  traffic is masqueraded like the rest. Withholding DNS from a host
+  therefore does not keep it off the mesh; a firewall rule does.
 - **Identity masking.** All outbound LAN traffic appears on the
   mesh under the gateway's own FIPS identity. Mesh nodes cannot
   determine which LAN host originated a connection. This provides
@@ -867,7 +901,7 @@ half is not in play.
   a drop-in under `/etc/fips/fips.d/forward/` restricts a forward
   to chosen mesh addresses (see
   [deploy-gateway.md](../how-to/deploy-gateway.md#compose-with-the-mesh-firewall)).
-- **Mesh peer trust.** The LAN target sees connections that have
+- **Mesh peer trust.** A target on the LAN sees connections that have
   been masqueraded to the gateway's LAN address. The target cannot
   distinguish one mesh peer from another, and there is no
   authenticated peer identity available to the LAN target — any
