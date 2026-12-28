@@ -214,6 +214,9 @@ traversal offer from any npub it has not configured that way, and logs
 a warning naming the sender at most once a minute. A node meant to
 answer offers from peers it does not list sets `policy: open`.
 
+If the two nodes do not link, see
+[diagnose-nostr-traversal.md](diagnose-nostr-traversal.md).
+
 > **Validation:** `advertise_on_nostr: true` with `public: false` on
 > UDP requires `dm_relays` and `stun_servers` to be non-empty. Both
 > ship with non-empty defaults (three relays and three STUN servers
@@ -354,8 +357,66 @@ to unrelated overlays that happen to share the default namespace.
 > [../reference/security.md](../reference/security.md) for the peer
 > ACL format.
 
+## Find peers on the local network
+
+LAN discovery is a separate mechanism that finds nodes on the same local
+link by mDNS, with no relay. It works whether Nostr discovery is on or
+off. Turn it on on both nodes, and restart them:
+
+```yaml
+node:
+  rendezvous:
+    lan:
+      enabled: true
+```
+
+Check the log for the line that says how it started:
+
+```sh
+sudo journalctl -u fips | grep -E 'lan:|LAN mDNS'
+```
+
+- `lan: mDNS discovery started`, with the `port` and `scope` this node
+  advertises: other nodes can find it.
+- `lan: mDNS discovery started browsing only`: no UDP transport accepts
+  inbound handshakes (`outbound_only: true`, or
+  `accept_connections: false`), so this node dials the peers it finds and
+  is not advertised. Two such nodes never find each other. Let one of
+  them accept connections.
+- Neither line: `enabled` is not `true`, or discovery could not start.
+  With `RUST_LOG=info,fips::node::lifecycle=debug`, the line `LAN mDNS
+  discovery not started` gives the reason in `error`, such as `no
+  advertised UDP port` when no UDP transport is running.
+
+### When a LAN peer is not found
+
+A node that finds a peer logs `lan: initiating handshake to discovered
+peer`, at info. If neither node does, turn on the debug lines with
+`RUST_LOG=info,fips::mdns=debug,fips::node::lifecycle=debug` and look for
+the reason an advert was passed over:
+
+| Line | Cause and fix |
+| ---- | ------------- |
+| `lan: skip cross-scope advert` | The scopes differ; the line has `their_scope` and `our_scope`. A node with no `node.rendezvous.lan.scope` uses its `node.rendezvous.nostr.app`, `fips-overlay-v1` by default, even with Nostr off. Set the same `scope` on both nodes, or on neither. |
+| `lan: skip discovered peer with no compatible UDP transport` | The address is of a family this node's UDP socket cannot send to. A node bound to `0.0.0.0` uses and advertises IPv4 only; one bound to `[::]` normally does both. |
+| `lan: ignoring advert for an address off the link it arrived on` | The address is outside every subnet of the interface it was heard on, as when an mDNS reflector carries adverts between subnets. LAN discovery does not cross a router: configure the peer's address instead. |
+| `lan: skip advert of another protocol version` | The peer speaks another FIPS protocol version. |
+| No line about the peer at all | Its adverts do not arrive. Let UDP port 5353 in through the firewall of both hosts, check that the Wi-Fi access point does not isolate its clients, and check that both hosts are on the same subnet or VLAN. |
+
+If the `lan: initiating handshake` line appears and no peer follows, the
+advert arrived and the handshake did not get through. Open the advertised
+UDP `port` in the host firewall of the node being dialed, then see
+[read-handshake-and-rekey-logs.md](read-handshake-and-rekey-logs.md).
+
+The settings are listed in
+[../reference/configuration.md](../reference/configuration.md#lan-rendezvous-noderendezvouslan),
+and the rules for which adverts are dialed in
+[../design/fips-nostr-discovery.md](../design/fips-nostr-discovery.md#lanmdns-discovery).
+
 ## See also
 
+- [diagnose-nostr-traversal.md](diagnose-nostr-traversal.md): when a
+  `udp:nat` peer does not link
 - [../tutorials/resolve-peers-via-nostr.md](../tutorials/resolve-peers-via-nostr.md)
   — hand-held walkthrough of capability 1
 - [../tutorials/advertise-your-node.md](../tutorials/advertise-your-node.md)

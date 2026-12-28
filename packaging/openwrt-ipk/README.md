@@ -519,6 +519,15 @@ the daemon refuses the file with any of them. A trailing comment and
 comment lines are ignored, and only keys directly inside the top-level
 `gateway:` block count.
 
+The init script always points dnsmasq's `.fips` forwarding at `::1`: at
+the port of `gateway.dns.listen` while the gateway runs, and at port
+5354, the daemon's default, while it is stopped. It takes only the port
+from `gateway.dns.listen`, not the address. So the gateway has to
+listen on `[::1]` or `[::]`, and the daemon's DNS responder on `::1` or
+`::`, port 5354. With the gateway on a LAN or IPv4 address only, LAN
+clients get no answer for `.fips` names while it runs. With the daemon
+on another port, they get none while the gateway is stopped.
+
 The LAN is the device `gateway.lan_interface` names, `br-lan` by
 default, which may be a VLAN device such as `br-lan.3`. The pool
 route goes to that device, and the address and `ra_default` to the

@@ -18,6 +18,13 @@ mod tests;
 /// option where the platform has one per family.
 #[cfg(target_os = "linux")]
 pub(super) fn bind_to_interface(fd: RawFd, name: &str, _v4: bool) -> io::Result<()> {
+    // The kernel reads the name up to a NUL, so `lo\0x` would bind to `lo`.
+    if name.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid interface name",
+        ));
+    }
     // SAFETY: `fd` is an open socket owned by the caller; the option value
     // is `name`'s bytes with the length passed alongside, and the kernel
     // copies them for the duration of the call.

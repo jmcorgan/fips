@@ -15,6 +15,7 @@ guidance on when to use a feature. The "why" lives in design/; the
 | -------- | ----- |
 | [wire-formats.md](wire-formats.md) | All FMP and FSP message byte layouts, encapsulation walkthrough |
 | [configuration.md](configuration.md) | Full YAML configuration reference for the daemon and gateway |
+| [dns.md](dns.md) | `.fips` DNS: name and npub forms, response codes, dropped datagrams, TTLs, and which queries each bind address answers, for the daemon and the gateway |
 | [security.md](security.md) | nftables baseline and drop-ins, cryptographic primitives, key material in memory, rekey defaults, replay window, peer ACL, filesystem permissions, local control clients, native datagram API exposure, threat-resistance matrix, default network exposures by transport |
 | [nostr-events.md](nostr-events.md) | Kind 37195 advert, Kind 21059 traversal signaling, Kind 10050 inbox relays |
 | [transports.md](transports.md) | Per-transport statistics counter inventory |

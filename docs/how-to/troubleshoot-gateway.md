@@ -185,6 +185,37 @@ If a peer service is repeatedly clobbering the table, switch that
 service to use `add table` / `flush table <name>` for its own table
 rather than `flush ruleset`, which destroys every table on the host.
 
+### Leftovers after a crash or a kill
+
+A gateway that crashes or is killed leaves its nftables table, the pool
+route and its proxy NDP entries in the kernel. The next start cleans
+up after it, and these two lines in its log are normal then:
+
+- `Pool route already present; taking it over`
+- `Removed proxy NDP entries in the pool left by an earlier run`, with
+  the number removed in `count`
+
+New names can get `SERVFAIL` for a while after such a start if the pool
+is small; see
+[Choose the pool CIDR](deploy-gateway.md#choose-the-pool-cidr).
+
+If you do not intend to start the gateway again, or you changed
+`gateway.pool` or `gateway.lan_interface` before the next start, remove
+the old route and entries by hand, with the old values:
+
+```sh
+sudo ip -6 route del local <pool-cidr> dev lo
+ip -6 neigh show proxy dev <lan_interface>
+sudo ip -6 neigh del proxy <virtual-ip> dev <lan_interface>
+```
+
+Repeat the last command for each address listed inside the old pool.
+With the gateway stopped for good, delete its table too:
+
+```sh
+sudo nft delete table inet fips_gateway
+```
+
 ### Control socket permission errors
 
 Symptom: `nc -U /run/fips/gateway.sock` fails with "Permission
@@ -290,26 +321,19 @@ waits 2 s.
 Symptom: `ping6 <virtual-ip>` succeeds from a LAN client, but TCP
 connections (SSH, HTTP) hang or time out.
 
-This usually means the `fips0`-side masquerade rule is missing or
-misconfigured. Inspect the gateway's nftables table:
+The gateway translates ping and TCP by the same rules, so a ping that
+is answered shows that they work. Look at the destination mesh node:
 
-```sh
-sudo nft list table inet fips_gateway
-```
-
-In the `postrouting` chain, look for a rule matching
-`oifname "fips0"` with a `masquerade` verdict. Without masquerade,
-the destination mesh node sees a source address (from the virtual
-pool) it cannot route replies to, and return packets are
-black-holed.
-
-If the rule is missing, restart the gateway — the table is rebuilt
-atomically on every mapping change and on startup.
+- **Its firewall.** The mesh firewall baseline answers ping and silently
+  drops every connection that no drop-in allows. On that node, see
+  [Inspect drops](enable-mesh-firewall.md#inspect-drops).
+- **The path MTU**, if the connection opens and then stalls. See
+  [diagnose-mtu-issues.md](diagnose-mtu-issues.md).
 
 ### Connection timeout to a virtual IP
 
-Symptom: any traffic to a virtual pool address times out, including
-ping.
+Symptom: any traffic to a virtual pool address times out or fails,
+including ping.
 
 **Step 1.** Verify IPv6 forwarding is still enabled:
 
@@ -343,6 +367,21 @@ resolve the `.fips` name. Re-test the DNS path:
 ```sh
 dig @::1 -p 5354 hostname.fips AAAA
 ```
+
+**Step 4.** Verify the masquerade rule for LAN traffic is loaded:
+
+```sh
+sudo nft list table inet fips_gateway
+```
+
+In the `postrouting` chain, look for a rule matching
+`iifname "<lan_interface>"` and `oifname "fips0"` with a `masquerade`
+verdict. Without masquerade the packet keeps the LAN client's source
+address, and the daemon refuses it with ICMPv6 Destination Unreachable
+(code 5) instead of sending it into the mesh.
+
+If the rule is missing, restart the gateway. The table is rebuilt
+atomically on every mapping change and on startup.
 
 ### Virtual IP unreachable from a LAN client
 
@@ -401,6 +440,34 @@ field. It counts proxy NDP as on when either
 `net.ipv6.conf.all.proxy_ndp` or `net.ipv6.conf.<lan_interface>.proxy_ndp`
 is 1.
 
+### LAN client fails or hangs from a `2001:2:f1b5::` address
+
+OpenWrt only. Symptom: a LAN client's connections to IPv6 addresses on
+the internet fail at once, or hang until they time out. On the client,
+`ip -6 addr` shows an address that starts with `2001:2:f1b5:`.
+
+That prefix is not routed on the internet. The gateway's init script
+gives it to the LAN when `gateway.global_prefix` is `true`, and packages
+before v0.6.0 always did.
+
+- **`gateway.global_prefix` is `true` and the router has upstream
+  IPv6.** Clients pick the unrouted address as the source for many
+  destinations. Remove the key and restart the gateway.
+- **The key is not set.** The client still holds an address from before
+  you removed the key or upgraded the router from v0.5.x. Take its
+  network link down and up, or release its DHCPv6 lease. Connections
+  from the address fail at once while the gateway keeps two routes for
+  the old prefix, and hang once those are gone. To see whether they
+  are still there, run on the router:
+
+  ```sh
+  uci show network | grep fips_old_prefix
+  ```
+
+The
+[package README](../../packaging/openwrt-ipk/README.md#outbound-lan-gateway-optional)
+describes the routes and how long they stay.
+
 ## Inbound-half diagnostics
 
 Symptoms in this section all involve a mesh peer trying to reach a
@@ -408,7 +475,35 @@ LAN-side service through the gateway and failing.
 
 ### Mesh peer can't reach `<gateway-npub>.fips:<listen_port>`
 
-Walk the path from the mesh-side ingress to the LAN target:
+First look for a warning from the gateway's start:
+
+```sh
+sudo journalctl -u fips-gateway | grep 'Port forward target'
+```
+
+```text
+Port forward target is routed into the mesh, so the forward drops every
+connection; a target must be a LAN destination listen_port=8080
+proto=Tcp target=[fd12:3456::10]:80 interface=fips0
+```
+
+The line is wrapped here for reading. It means that the host routes the
+target's address out of the mesh interface. A mesh address never works
+as a target. A LAN address in `fd00::/8` works only if the host has a
+more specific route to it than the daemon's `fd00::/8` one. Check which
+interface the route uses, and add a route to the LAN prefix if it is not
+the LAN one:
+
+```sh
+ip -6 route get <target_addr>
+sudo ip -6 route add <lan-prefix> dev <lan_interface>
+```
+
+The gateway checks the routes only when it starts, so restart it to see
+whether the warning is gone.
+
+With no warning, walk the path from the mesh-side ingress to the LAN
+target:
 
 **Step 1.** Verify the port-forward rule is loaded. On the gateway:
 
@@ -419,14 +514,14 @@ sudo nft list table inet fips_gateway
 Look in the `prerouting` chain for a rule of the form
 
 ```text
-iif "<tun_name>" meta nfproto ipv6 meta l4proto <tcp|udp> \
+iifname "<tun_name>" meta nfproto ipv6 meta l4proto <tcp|udp> \
     <th> dport <listen_port> dnat ip6 to [<target_addr>]:<target_port>
 ```
 
 and, in the `postrouting` chain, a rule of the form
 
 ```text
-iif "<tun_name>" oif "<lan_interface>" meta nfproto ipv6 masquerade
+iifname "<tun_name>" oifname "<lan_interface>" meta nfproto ipv6 masquerade
 ```
 
 where `<tun_name>` is the daemon's `tun.name` (`fips0` by default).
@@ -441,7 +536,9 @@ atomically on config load.
 The mesh firewall baseline (`fips-firewall.service`) accepts port
 forwards in its `forward` chain unless a drop-in under
 `/etc/fips/fips.d/forward/` refuses them; an allow rule in
-`/etc/fips/fips.d/*.nft` has no effect on them. A forwarded connection
+`/etc/fips/fips.d/*.nft` has no effect on them. The exception is
+[a target on the gateway host itself](deploy-gateway.md#a-target-on-the-gateway-host),
+which needs such an allow rule. A forwarded connection
 is refused only by a `forward`-hook rule: a forward drop-in from
 [deploy-gateway.md](deploy-gateway.md#compose-with-the-mesh-firewall),
 a restriction table of your own, or another firewall on the host whose
@@ -483,8 +580,9 @@ sudo conntrack -L | grep -E '<listen_port>|<target_port>'
 ```
 
 You should see a flow tuple in both directions (orig and reply) with
-the mesh peer's source on `fips0` and the gateway's LAN address as
-the masqueraded source on the LAN side. No conntrack entry suggests
+the mesh peer's source on `fips0` and, for a target reached through
+the LAN interface, the gateway's LAN address as the masqueraded source
+on the LAN side. No conntrack entry suggests
 the prerouting DNAT didn't match — recheck step 1.
 
 **Step 5.** Check the gateway log for nftables or rule install
@@ -517,7 +615,8 @@ literals at parse time:
 
 Either re-address the LAN service to be reachable on IPv6, or front
 it with a small IPv6-aware reverse proxy on the gateway and point
-the `target` at that proxy.
+the `target` at that proxy. With the mesh firewall loaded, such a
+target needs a [drop-in](deploy-gateway.md#a-target-on-the-gateway-host).
 
 ### Config rejected: zero or duplicate listen_port
 

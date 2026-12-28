@@ -536,7 +536,9 @@ handshake. What holds it is bounded twice: at
 which a further datagram evicts the oldest one held, and at
 `node.session.pending_max_destinations` destinations, past which a new
 destination's datagram is dropped outright. The defaults are 16 and 256.
-Neither eviction reaches the caller. The node reports what it holds in
+Neither eviction reaches the caller. Once the node has neither a session
+nor a lookup under way for the destination, it drops what it holds for it,
+with a debug log line. The node reports what it holds in
 `show_routing`, as `pending_native_destinations` (destinations with a datagram
 held) and `pending_native_datagrams` (datagrams held across all of them).
 

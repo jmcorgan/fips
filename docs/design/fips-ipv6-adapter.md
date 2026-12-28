@@ -44,7 +44,8 @@ interface, or they cannot be routed.
 DNS resolution serves as the "routing intent" signal. When an application
 resolves `npub1xxx...xxx.fips`, the FIPS DNS service:
 
-1. Extracts the npub from the `.fips` domain name
+1. Reads the npub from the `.fips` domain name, or looks it up when the
+   name is an alias
 2. Derives the `fd00::/8` IPv6 address from the public key
 3. Primes the identity cache with the mapping
    (IPv6 address prefix ↔ NodeAddr ↔ PublicKey)
@@ -57,10 +58,17 @@ cache already contains the mapping needed for routing.
 
 ```text
 npub1xxxxxx...xxxxx.fips
+my-laptop.fips
 ```
 
-The FIPS DNS server recognizes names ending in `.fips` and extracts the npub
-for address derivation.
+A name is one label followed by `.fips`, in any letter case. The label is an
+alias or an npub. The responder looks for an alias first, in the hosts file
+and among the `alias` fields of the configured peers, and uses the npub the
+alias stands for; otherwise it reads the label itself as an npub. Either way
+the address is derived from the npub, so an alias and its npub give the same
+address. A name with more labels, such as `www.my-laptop.fips`, does not
+resolve. [host-aliases.md](../how-to/host-aliases.md) covers setting aliases,
+and [dns.md](../reference/dns.md) lists what the responder answers.
 
 ### Traffic Without Prior DNS Lookup
 
@@ -201,6 +209,17 @@ For typical deployments:
 | 1357 | 1280 | UDP default (`transports.udp.mtu`); carries the IPv6 minimum |
 | 1472 | 1395 | UDP set to `mtu: 1472`, e.g. over 1500-byte Ethernet |
 
+The transport MTU here is the smallest among the transports that can send
+at that moment, so the result fits whichever of them a packet leaves by. A
+transport whose network interface is missing is not counted. The value
+therefore changes while the node runs: plugging in a narrow interface lowers
+it, and unplugging that interface raises it again. The node works it out when
+a transport binds or unbinds, and once a second in case it missed a change,
+and passes it to the adapter. The TUN reader and writer share one copy of the
+[MSS ceiling](#tun-side-tcp-mss-clamping) derived from it and read that copy
+for each packet, so a change applies to connections opened after it. A
+connection already open keeps the segment size it agreed.
+
 IPv6 mandates that every link support at least 1280 bytes. The minimum
 transport path MTU for the IPv6 adapter is therefore:
 
@@ -305,6 +324,22 @@ the node held for a destination it found no route to. It is one bucket
 rather than one per source because nearly every packet the host sends to
 the mesh comes from the node's own address.
 
+### Packets Not Answered With an Error
+
+Some packets the adapter cannot carry are dropped with no ICMPv6 error,
+following RFC 4443 Section 2.4 (e), so that errors never answer errors and one
+packet never draws an error from many nodes:
+
+- an ICMPv6 error message or an ICMPv6 Redirect. The adapter looks for the
+  ICMPv6 header behind any extension headers, not only right after the IPv6
+  header
+- a packet to a multicast address
+- a packet whose source is a multicast address or the unspecified address
+  (`::`)
+
+A packet cut off before it shows what it carries, and a later fragment of an
+ICMPv6 message, could be an error message, so neither is answered.
+
 ### ICMPv6 Errors From the Mesh
 
 A host acts on an ICMPv6 error by the packet the error quotes, not by who
@@ -345,6 +380,55 @@ TUN Device (fips0)
     ├── Reader Thread (blocking I/O → packet processing)
     └── Writer Thread (bounded queue → TUN writes)
 ```
+
+### Setup on Each Platform
+
+The node sets the device up itself, with system calls rather than by running
+`ip`, `ifconfig` or `netsh`, so a failure carries the kernel's own error and
+does not depend on another program's output. On every platform the device gets
+the node's address as a `/128`, the MTU from `tun.mtu`, and a route that sends
+`fd00::/8` to it.
+
+| Platform | Device name | Set up through | Also | At a clean stop |
+| -------- | ----------- | -------------- | ---- | --------------- |
+| Linux | `tun.name` | netlink | A [policy rule](#policy-rule-linux) | Device and rule deleted |
+| macOS | Chosen by the kernel (`utunN`) | Interface ioctls, a routing socket | | Taken down; gone once the node closes it |
+| FreeBSD | Chosen by the kernel (`tunN`) | Interface ioctls, a routing socket | IPv6 enabled on the device | Taken down, not destroyed |
+| Windows | `FIPS` | Wintun, IP Helper | Waits for the adapter's IPv6 interface | Route deleted; adapter removed when the node closes it |
+
+On Windows a new adapter appears in the IPv6 stack a little after it is
+created. The node waits up to 5 seconds for it, and then fails the setup.
+
+If any step but the policy rule fails, the TUN setup fails, but the node does
+not stop. It logs `Failed to initialize TUN, continuing without it` with the
+cause, reports `tun_state` as `failed`, and runs on: it still forwards for the
+mesh and serves native applications, but IPv6 applications on this host cannot
+use the mesh. On Linux, macOS and FreeBSD the node first checks that the kernel
+has IPv6 turned on, and on Linux that the new device has too; if not, the
+error names what is off.
+
+What happens when an interface named `tun.name` already exists is under
+`tun.name` in
+[configuration.md](../reference/configuration.md#tun-interface-tun).
+
+### Policy Rule (Linux)
+
+A route alone is not enough on Linux, where policy rules decide which routing
+tables are looked up, and in what order. Other network software can add a rule
+that sends all traffic to a routing table of its own; Tailscale is one example.
+If that rule comes first, mesh traffic may never reach the `fd00::/8` route in
+the main table.
+
+The node therefore adds an IPv6 rule of its own at priority 5265, which looks
+up `fd00::/8` in the main table. It carries `suppress_prefixlength 0`, which
+makes the rule ignore the main table's default route. The mesh route still
+matches while the node runs. If the node is killed and leaves the rule behind,
+the rule finds no mesh route. Traffic to another network in `fd00::/8` then
+takes the main table's own route for that network, or goes on to whichever
+table has one, instead of leaving by the default route.
+
+The next start removes a leftover rule before adding its own. If the rule
+cannot be added, the node logs that and carries on with the route alone.
 
 ### Reader Thread
 
@@ -418,6 +502,19 @@ against the node's own address and, on a match, hands it to the writer,
 which writes it back to the TUN (`handle_tun_packet`). The check is
 unconditional on every platform.
 
+### Status Socket
+
+The adapter answers for its own state, such as whether the TUN is up, its name
+and the IPv6 MTU, on a socket of its own beside the daemon's control socket.
+The daemon's control socket does not answer for it. The adapter is a module
+apart from the node, so its state is its own to report, and a socket of its own
+prepares for the adapter to become a separate daemon. It changes nothing in how
+packets are carried. `fipsctl` and `fipstop` read both sockets and show one
+answer.
+
+The path and commands are in
+[control-socket.md](../reference/control-socket.md#ipv6-adapter-status-socket).
+
 ### Configuration
 
 The TUN block (`tun.*`) is documented in
@@ -425,7 +522,7 @@ The TUN block (`tun.*`) is documented in
 
 ### Privileges
 
-TUN device creation requires `CAP_NET_ADMIN`. The shipped Debian
+On Linux, creating the TUN device requires `CAP_NET_ADMIN`. The shipped Debian
 systemd unit runs the daemon as `root` by default; for the
 alternative — running under a dedicated unprivileged service
 account with the capability granted on the binary — see
@@ -530,7 +627,8 @@ DNS-specific one.
 | Feature | Status |
 | ------- | ------ |
 | TUN device creation and configuration | **Implemented** |
-| IPv6 address assignment (netlink) | **Implemented** |
+| Address, MTU and route setup by system calls (Linux, macOS, FreeBSD, Windows) | **Implemented** |
+| `fd00::/8` policy rule (Linux) | **Implemented** |
 | TUN reader/writer threads | **Implemented** |
 | ICMPv6 Destination Unreachable | **Implemented** |
 | ICMPv6 Packet Too Big | **Implemented** |

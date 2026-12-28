@@ -339,12 +339,32 @@ port from one dropped because a client was not reading fast enough.
 For the response shape, see
 [../reference/control-socket.md](../reference/control-socket.md#read-only-queries).
 
-Reach for this when datagrams go missing. **Six places lose data with
-nothing reported to your program**: a full per-flow queue, a listener that
-does not accept fast enough, an outbound datagram sent before a session
-exists, an outbound datagram to a new destination that session admission
-refuses, an outbound datagram after the transport MTU has fallen, and, on
-Linux, an empty datagram sent just before a close.
+One kind of datagram is not in that report: one your program sent before
+the node had a session to the peer. The first `send` on a new flow
+usually is one. The node holds these while it sets the session up, and
+counts them in a different report:
+
+```sh
+fipsctl show routing |
+  jq '{pending_native_destinations, pending_native_datagrams, pending_lookups}'
+```
+
+The two counts are the peers with datagrams held and the datagrams held
+across all of them. They normally return to zero within moments. If they
+stay above zero, the node cannot set up a session to the peer yet, and an
+entry for the peer in `pending_lookups` means it is still looking for a
+route. [diagnose-reachability.md](diagnose-reachability.md) takes it from
+there. A return to zero does not prove delivery: the node also drops what
+it holds for a peer once it has neither a session nor a lookup in
+progress.
+
+Reach for these two reports when datagrams go missing. **Six places lose
+data with nothing reported to your program**: a full per-flow queue, a
+listener that does not accept fast enough, an outbound datagram sent
+before a session exists, an outbound datagram to a new destination that
+session admission refuses, an outbound datagram after the transport MTU
+has fallen or over a narrower path, and, on Linux, an empty datagram sent
+just before a close.
 [../reference/native-api.md](../reference/native-api.md#where-data-disappears)
 describes each and what bounds it.
 

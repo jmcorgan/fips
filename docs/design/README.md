@@ -39,9 +39,12 @@ documents cover specific subsystems in detail.
 
 | Document | Description |
 | -------- | ----------- |
+| [fips-node-lifecycle.md](fips-node-lifecycle.md) | How a node starts, what `degraded` means, what losing a part costs, and how it drains and stops |
+| [fips-network-change.md](fips-network-change.md) | How a node notices that its route to a peer moved, and what it repairs |
+| [fips-core.md](fips-core.md) | The `fips-core` crate: decisions without I/O, what the host supplies, and what stays stable |
 | [fips-mmp.md](fips-mmp.md) | Metrics Measurement Protocol (link + session) |
 | [fips-mtu.md](fips-mtu.md) | Path MTU model, encapsulation overhead, PMTUD |
-| [fips-security.md](fips-security.md) | `fips0` interface threat model and default-deny baseline |
+| [fips-security.md](fips-security.md) | `fips0` interface threat model and default-deny baseline; multipath and privacy; which local accounts can control the daemon |
 
 ### Mesh Behavior
 

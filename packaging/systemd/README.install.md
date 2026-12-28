@@ -8,6 +8,19 @@ cd fips-*-linux-*/
 sudo ./install.sh
 ```
 
+## Requirements
+
+- systemd, and root. `install.sh` stops without either.
+- glibc 2.34 or later, and the D-Bus library, `libdbus-1.so.3`, which
+  the daemon links for Bluetooth. A tarball declares no dependencies, so
+  nothing checks these at install time: if either is missing, the daemon
+  does not start.
+- `/dev/net/tun`, for the mesh interface. `install.sh` warns if it is
+  missing; `modprobe tun` loads it.
+- Optional: BlueZ for the Bluetooth transport, `nft` (the `nftables`
+  package) for `fips-firewall.service`, and a resolver that `fips-dns`
+  can configure for `.fips` names (see [DNS Resolver](#5-dns-resolver)).
+
 ## What Gets Installed
 
 | File | Location |
@@ -139,6 +152,10 @@ sudo systemctl disable --now fips-dns.service   # disable
 sudo systemctl enable --now fips-dns.service    # re-enable
 ```
 
+Every run of `install.sh`, an upgrade included, enables the unit again
+without starting it. If you had disabled it, disable it again after an
+upgrade.
+
 ### 6. Mesh-interface firewall baseline (optional)
 
 `fips.nft` is a default-deny baseline for inbound traffic on the
@@ -219,6 +236,33 @@ sudo journalctl -u fips-firewall -f
 sudo systemctl set-environment RUST_LOG=debug
 sudo systemctl restart fips
 ```
+
+### Restart after a failure
+
+`fips` and `fips-gateway` are restarted when they fail
+(`Restart=on-failure`). The wait grows between consecutive restarts:
+5 s, 7 s, 10 s, 15 s, 21 s, then 30 s for every later one, with no limit
+on the number of restarts. On systemd older than v254 it is always 5 s.
+
+A run that succeeds does not shorten the next wait. These do: a stop and
+then a start, a restart while the unit is running, or
+`sudo systemctl reset-failed fips`.
+
+## Upgrading
+
+Unpack the new tarball and run its `install.sh`. It stops the running
+services, replaces the binaries and units, and starts again the ones
+that were running:
+
+```bash
+tar xzf fips-*-linux-*.tar.gz
+cd fips-*-linux-*/
+sudo ./install.sh
+```
+
+Your `fips.yaml`, `fips.nft`, `hosts` and key files are kept. The new
+versions of the first two are written beside them as
+`fips.yaml.template` and `fips.nft.template`, for you to compare.
 
 ## Monitoring
 

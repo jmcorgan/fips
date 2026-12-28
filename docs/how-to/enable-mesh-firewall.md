@@ -69,28 +69,64 @@ port-forwarded connection unrestricted. The daemon checks this when it brings
 the TUN up and logs a warning naming both interfaces, and `fipstop`'s
 listening panel shows the "all listeners exposed" banner.
 
-Because `/etc/fips/fips.nft` is a configuration file, an upgrade that
-changes it while you have edited it asks whether to keep your version
-(dpkg, which then writes the new one as `fips.nft.dpkg-dist`) or
-installs the new one beside yours (`.pacnew` on Arch). A dpkg upgrade
-run without a terminal cannot ask, and stops with the node down unless
-you [give the answer as an
+## Merge a new baseline after an upgrade
+
+`/etc/fips/fips.nft` is a configuration file, so an upgrade that brings
+a new one can leave the one you edited in place and write the new one
+beside it. On Debian and Ubuntu, dpkg asks first: N, the default, keeps
+yours, and Y replaces it. The other packages keep yours without asking.
+
+| Package | New file | When |
+| ------- | -------- | ---- |
+| `.deb` | `fips.nft.dpkg-dist` | You edited yours, and told dpkg to keep it |
+| RPM | `fips.nft.rpmnew` | You edited yours, or it came from the tarball |
+| Arch | `fips.nft.pacnew` | You edited yours |
+| Linux tarball | `fips.nft.template` | Every time, edited or not |
+
+A dpkg upgrade run without a terminal cannot ask, and stops with the
+node down unless you [give the answer as an
 option](upgrade-a-node-to-v0.6.md#debian-and-ubuntu-an-edited-fipsnft).
-The systemd tarball's `install.sh` never replaces an existing file and
-writes the new one as `/etc/fips/fips.nft.template`. Keep your file and
-carry over any change you want from the new one.
+
+Until you merge, the host runs your old rules and has nothing the new
+file adds. A file kept from v0.5.x has no `forward` chain, for example,
+so the rules you write to restrict
+[gateway port forwards](#gateway-port-forwards) have no effect. Compare
+the two, here for the RPM:
+
+```sh
+sudo diff -u /etc/fips/fips.nft /etc/fips/fips.nft.rpmnew
+```
+
+Carry the changes you want into `/etc/fips/fips.nft`, then reload it and
+delete the new file:
+
+```sh
+sudo systemctl try-reload-or-restart fips-firewall.service
+sudo rm /etc/fips/fips.nft.rpmnew
+```
+
+The first command does nothing if the unit is not running. If you load
+the file [from `/etc/nftables.conf`](#folding-the-baseline-into-the-hosts-main-nftables)
+instead, run `sudo nft -f /etc/fips/fips.nft`.
+
+An allowance kept in a drop-in under `/etc/fips/fips.d/` needs no
+merging, because no package replaces those files.
 
 ## Gateway port forwards
 
 The baseline's `inbound` chain polices traffic addressed to this host
-(the `input` hook). A `fips-gateway` port forward rewrites the
-destination to a LAN host, so its traffic is forwarded and never
-reaches that chain or the `fips.d/*.nft` drop-ins. The baseline's
-second chain, `forward`, sees it instead. It accepts port-forwarded
-connections from the mesh unless a drop-in under
-`/etc/fips/fips.d/forward/` refuses them, so with no such drop-in every
-port forward is open to the mesh. To restrict one, see [Compose with
-the mesh firewall](deploy-gateway.md#compose-with-the-mesh-firewall).
+(the `input` hook). A `fips-gateway` port forward to a LAN host rewrites
+the destination, so its traffic is forwarded and never reaches that
+chain or the `fips.d/*.nft` drop-ins. The baseline's second chain,
+`forward`, sees it instead. It accepts port-forwarded connections from
+the mesh unless a drop-in under `/etc/fips/fips.d/forward/` refuses
+them, so with no such drop-in every port forward to a LAN host is open
+to the mesh. To restrict one, see [Compose with the mesh
+firewall](deploy-gateway.md#compose-with-the-mesh-firewall).
+
+A forward to the gateway host itself does reach the `inbound` chain,
+which drops it until a drop-in accepts it; see [A target on the gateway
+host](deploy-gateway.md#a-target-on-the-gateway-host).
 
 ## Folding the baseline into the host's main nftables
 

@@ -90,20 +90,30 @@ quality.
 
 ### Mandatory Switch Triggers
 
-Two conditions bypass both hysteresis and the hold-down timer, triggering
+Four conditions bypass both hysteresis and the hold-down timer, triggering
 immediate parent reselection:
 
 1. **Parent loss**: Current parent is no longer in the peer set (link
    broken, peer disconnected)
 2. **Better root**: A peer advertises a smaller root than the current
    tree's root — always switch regardless of effective depth
+3. **Loop**: The parent announces a path that contains this node, so it can
+   no longer lead to the root. The node moves at once to the best peer whose
+   path does not contain it, normally on the same root
+4. **Silent new parent**: Nothing arrives from a new parent in time, and
+   another candidate exists (see [After Parent Change](#after-parent-change))
+
+A move to another parent out of a loop is an ordinary parent switch and is
+counted in `parent_switches`. If no peer can take the parent's place, the node
+becomes its own root, which `loop_detected` counts (with one exception, under
+[Tree counters](../reference/control-socket.md#tree-counters)).
 
 ### Stability Mechanisms
 
 - **Hold-down timer** (`hold_down_secs`, default 30s): After any parent
   switch, non-mandatory re-evaluation is suppressed to allow MMP metrics
-  to stabilize on the new link. Mandatory switches (parent loss, root
-  change) bypass the hold-down.
+  to stabilize on the new link.
+  [Mandatory switches](#mandatory-switch-triggers) bypass the hold-down.
 - **Periodic re-evaluation** (`reeval_interval_secs`, default 60s):
   Re-evaluates parent selection using current MMP link costs, independent
   of TreeAnnounce traffic. This catches link degradation after the tree
@@ -117,8 +127,8 @@ immediate parent reselection:
   `flap_window_secs` (default 60s) opened by the first switch, an
   extended hold-down of `flap_dampening_secs` (default 120s) is
   imposed. This reduces TreeAnnounce storms from link flapping without
-  delaying legitimate reconvergence. Mandatory switches (parent loss,
-  root change) bypass dampening.
+  delaying legitimate reconvergence.
+  [Mandatory switches](#mandatory-switch-triggers) bypass dampening.
 - **Local-only metrics**: Link costs use only locally measured MMP data
   (ETX and SRTT). No cumulative path costs are propagated, avoiding
   the trust problems inherent in self-reported cost metrics in a
@@ -259,6 +269,19 @@ gets the newer position, and one that already holds it ignores it as not
 fresher. The periodic re-evaluation under Stability
 Mechanisms, which re-broadcasts an unchanged declaration, stays as the
 backstop on a node with two or more peers.
+
+### Announces Too Large for a Link
+
+A TreeAnnounce carries the sender's whole path to the root, so it grows by 32
+bytes for each level of depth. A link whose MTU is smaller than the frame
+refuses it. The peer then does not learn the node's position, or keeps an older
+one, so it cannot choose the node as parent on its current path or use it as a
+next hop by tree distance. The node logs a warning that starts
+`TreeAnnounce refused by the link as too large` and gives the MTU and the frame
+size, once for each peering. It tries again on every tick, so the announce goes
+out once the path is short enough or the MTU large enough.
+[Filters](fips-bloom-filters.md#wire-format) are refused in the same way on a
+link whose MTU is below their fixed size.
 
 ### Transitive Trust (v1)
 

@@ -5,8 +5,8 @@ Python, Go or anything else, without the Rust client module.
 
 Everything here is something the shipped Rust library already does. It is
 written out so an author working where there is no such library knows what they
-are reproducing. **Each of these was a real defect before it was a rule, and
-each fails intermittently rather than outright.**
+are reproducing. **Most of these were real defects before they were rules, and
+most fail intermittently rather than outright.**
 
 If you are writing Rust, you do not need this guide. Use
 `fips::native::client` and see
@@ -131,7 +131,36 @@ program in either language sees `EPIPE`. **A C or C++ client that has not
 changed the disposition simply dies.** The daemon and the shipped client pass
 the flag on every send.
 
-## Step 5: Set a deadline on the setup socket
+## Step 5: Send only the members the command names
+
+A command is one JSON object on one line, ended by a newline:
+
+```json
+{"command": "connect", "params": {"peer": "npub1...", "remote_port": 4242}}
+```
+
+The daemon does not guess at a request that is nearly right. Build yours to
+these rules:
+
+- **One object per line.** A second object on the same line, or an array around
+  the first, is refused.
+- **Always send `params`, as an object.** `listen` needs it even when it is
+  empty: `{"command": "listen", "params": {}}`. A library that sends positional
+  parameters as an array will not work.
+- **Name each member once.** A repeated `command`, `params` or member of
+  `params` is refused, not resolved to the last value.
+- **Put nothing else in `params`.** A misspelled `local_port` is refused rather
+  than ignored, so it cannot quietly give you an ephemeral port. A request
+  identifier of your own does not belong there either. Replies come back in
+  command order, so you do not need one.
+
+Each of these comes back as an `EINVAL` refusal, and the connection stays open.
+A line over 8192 bytes does not: the daemon closes the connection without a
+reply. See [Framing](../reference/native-api.md#framing) for the exact rules and
+the [command reference](../reference/native-api.md#command-reference) for each
+command's members.
+
+## Step 6: Set a deadline on the setup socket
 
 Set `SO_RCVTIMEO` on the setup connection and rewrite the resulting would-block
 into `ETIMEDOUT`. The shipped client uses five seconds.
@@ -140,7 +169,7 @@ Without it, a daemon that accepted your connection and then stopped answering
 blocks the setup call forever. This is also what keeps `ETIMEDOUT` to exactly
 one producer on the surface, which is what lets a caller read it.
 
-## Step 6: Keep descriptor hygiene
+## Step 7: Keep descriptor hygiene
 
 Six rules. Each one leaks a flow or loses one when broken.
 
@@ -172,7 +201,7 @@ connection sits idle stays open until one of those happens.
 otherwise grow your buffer without end. The shipped client caps it at 64 KiB,
 well above any reply.
 
-## Step 7: Read the errno name, never the message
+## Step 8: Read the errno name, never the message
 
 The refusal's `data.errno` is the contract. The `message` is for an operator
 reading a log.
@@ -182,11 +211,15 @@ client discards the message entirely so that no caller can come to depend on
 it, and the daemon's own match over its error types is exhaustive precisely so
 a new refusal cannot reach a client without a code.
 
+If you log the message, know that it may be cut. The daemon clips it to 512
+bytes and ends a clipped one with an ellipsis, so a value it quotes back to you
+may be incomplete.
+
 A reply carrying no `errno` at all should be read as `ECONNREFUSED`, which
 covers a daemon older than the field. The errno table is in
 [../reference/native-api.md](../reference/native-api.md#the-errno-table).
 
-## Step 8: Size the receive buffer, and add no framing
+## Step 9: Size the receive buffer, and add no framing
 
 Give every receive buffer 65535 bytes, which holds any datagram. Do not size it
 at the flow's `max_payload`: that is what this node may send, and a peer whose
@@ -203,7 +236,7 @@ than quietly corrupting a payload.
 Do not add framing. There is no header and no length prefix in either
 direction. One send is one datagram.
 
-## Step 9: Decide when a flow is over, because nothing else will
+## Step 10: Decide when a flow is over, because nothing else will
 
 Everything above is the library's job. **The termination condition is not**, in
 any language.

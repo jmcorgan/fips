@@ -297,7 +297,9 @@ is removed at the link-dead timeout (`node.link_dead_timeout_secs`, 30 s
 by default). A peer in this node's `peers` list with
 `auto_reconnect: true` is then dialled again, and the new link starts
 with a new session. A peer that is not in the list, one that dialled in,
-comes back only when it dials this node again.
+comes back only when it dials this node again. If this keeps happening,
+[read-handshake-and-rekey-logs.md](read-handshake-and-rekey-logs.md)
+shows how to find where the two ends parted.
 
 ## Check a transport that is up but hears nothing
 
@@ -359,7 +361,8 @@ journalctl -u fips -b | grep -E \
 Where the daemon does not log to the journal, search its log file, or
 `logread -e fips` on OpenWrt; the
 [packages reference](../reference/packages.md#installed-files) lists
-where each platform's daemon logs.
+where each platform's daemon logs. For a TUN that failed or stopped, go
+on to [troubleshoot-tun.md](troubleshoot-tun.md).
 
 Health is worked out again at every change. A missing interface that
 comes back returns the node to `running`, logging

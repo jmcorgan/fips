@@ -7,9 +7,10 @@ child module of its source file and can reach that file's private items.
 
 - `bind_device.rs`: tests for `bind_device.rs`, binding a UDP instance's
   listen socket and its per-peer connected sockets to one interface
-  (`udp.interface`). On Linux they read the binding back from the kernel
-  with `SO_BINDTODEVICE`; they need the `lo` interface and kernel 5.7 or
-  later (or `CAP_NET_RAW` on an older kernel).
+  (`udp.interface`), and refusing a name with a NUL in it for both. On Linux
+  they read the binding back from the kernel with `SO_BINDTODEVICE`; they
+  need the `lo` interface and kernel 5.7 or later (or `CAP_NET_RAW` on an
+  older kernel).
 
 - `unix.rs`: tests for `unix.rs`, declared from it as
   `#[cfg(test)] #[path = "tests/unix.rs"] mod truncation_tests;`, since

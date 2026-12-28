@@ -19,6 +19,12 @@ use std::os::unix::io::AsRawFd;
 
 const BUF: usize = 65_536;
 
+/// The loopback interface's name, then a NUL and more.
+#[cfg(target_os = "linux")]
+const NUL_NAME: &str = "lo\0x";
+#[cfg(target_os = "macos")]
+const NUL_NAME: &str = "lo0\0x";
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn binding_udp_to_a_missing_interface_fails_to_start() {
@@ -78,4 +84,30 @@ fn an_empty_interface_name_binds_a_socket_to_nothing() {
     let sock = UdpRawSocket::open_on_interface("127.0.0.1:0".parse().unwrap(), BUF, BUF, Some(""))
         .expect("the kernel accepts an empty interface name");
     assert_eq!(bound_interface(sock.as_raw_fd()).unwrap(), "");
+}
+
+/// The Linux kernel reads an interface name up to a NUL, so without a check
+/// `lo\0x` binds the socket to `lo`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_listen_socket_refuses_an_interface_name_with_a_nul() {
+    let err =
+        UdpRawSocket::open_on_interface("127.0.0.1:0".parse().unwrap(), BUF, BUF, Some(NUL_NAME))
+            .err()
+            .expect("a name with a NUL must not bind");
+    assert!(err.to_string().contains("invalid interface name"), "{err}");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_connected_peer_socket_refuses_an_interface_name_with_a_nul() {
+    let err = crate::transport::udp::io::open_connected_fd(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:9".parse().unwrap(),
+        BUF,
+        BUF,
+        Some(NUL_NAME),
+    )
+    .expect_err("a name with a NUL must not bind");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{err}");
 }

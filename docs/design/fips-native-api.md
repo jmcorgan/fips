@@ -94,6 +94,37 @@ daemon's own checks drive the receive path without a peer. It is Linux, FreeBSD
 and macOS only — Windows cannot be supported, as it has no `SCM_RIGHTS` — and it
 is off by default.
 
+## Grants and shares
+
+Two limits here can look arbitrary: a program may not use ports 256 to 1023,
+and one peer, known by its key, may not fill the flow table. Both follow from
+the node having one port table and one flow table, which every local program
+shares.
+
+**Ports 256 to 1023 are for FIPS standard services.** A peer that sends to port
+256 expects the IPv6 shim, on every node. If any program that can open the
+socket could use the range, a peer could no longer tell a service from a program
+that had taken its number. The API therefore refuses the range to every client.
+It refuses it as a remote port too, so a program cannot send to a peer's
+standard service in this node's name.
+
+**A grant names who may use a port in that range.** Each port has one grantee,
+so the configuration decides who answers on it, not which program started first.
+The IPv6 adapter is the one grantee in effect today. It runs inside the daemon,
+reaches FSP without this socket, and has port 256 built in, whether or not the
+API is enabled. An entry in `node.native_api.grants` is checked when the node
+starts and gives a socket client nothing yet, because the socket does not read
+who is calling. See
+[Grants](../reference/configuration.md#grants) for the list's rules.
+
+**A share keeps one key from filling the table.** An arriving flow takes a slot
+before any program has seen it, and nothing in front of the listener decides
+which peers may open one. So the inbound flows of one key are held to a quarter
+of `max_flows`, which at the default leaves room for 64 at once. Flows a local
+program opens do not count, because opening them was that program's choice.
+There is no such share between local programs, as the next section says. See
+[Enabling it](../reference/native-api.md#enabling-it) for what the share counts.
+
 ## What this is not
 
 **Not a stable interface.** It is an experiment on the v1 wire. Names, fields,

@@ -59,6 +59,13 @@ Transport failed to start transport_type="udp" name=wifi error=transport not sup
 The node goes on with its other transports and reports `Degraded`. A
 node with no other transport exits.
 
+A link made through Nostr NAT traversal is not held to the interface.
+It runs on a socket of its own, bound to none, and leaves by whichever
+interface the host's routing table gives for the peer. If FIPS must not
+use another interface, leave Nostr rendezvous off
+(`node.rendezvous.nostr.enabled: false`, the default), or block FIPS on
+the other interfaces with the host's firewall.
+
 ### Step 1: Bind one instance
 
 The shipped configuration has one UDP instance. To pin it to one NIC,

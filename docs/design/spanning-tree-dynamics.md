@@ -576,11 +576,14 @@ latency. FIPS differs in the cost it uses: MMP's ETX and SRTT, added to depth.
    `NodeAddr`. If the best candidate is already the current parent, no
    switch is needed.
 
-3. **Check for mandatory switches.** Two conditions bypass all stability
+3. **Check for mandatory switches.** Three conditions bypass all stability
    mechanisms and trigger an immediate parent change: the current parent is no
-   longer reachable (link lost), or a strictly better root has been discovered.
+   longer reachable (link lost), the path it announces now contains this node
+   (a loop), or a strictly better root has been discovered.
    These cases cannot wait for hold-down or hysteresis because the current tree
-   position is already invalid or suboptimal at the root level.
+   position is already invalid or suboptimal at the root level. A new parent
+   that stays silent is also dropped without waiting, by a separate check; see
+   [Mandatory Switch Triggers](fips-spanning-tree.md#mandatory-switch-triggers).
 
 4. **Hold-down check.** For non-mandatory switches, the algorithm checks
    whether enough time has elapsed since the last parent change. If
