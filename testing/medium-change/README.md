@@ -97,6 +97,12 @@ visible in a green log.
 Every gap is measured from the last reply before the move, so an outage
 before the move is not charged to it.
 
+The link id to compare with is read twice, more than a second apart, until two
+readings agree. `show peers` answers from a snapshot taken once a second, and
+when both nodes dial at once the peer can move to the other dial's link just
+after the peering comes up, so a single reading may name the link that was
+left.
+
 ## The negative control
 
 Phase 3 repeats the move with `node.netmon.enabled: false` and **requires**

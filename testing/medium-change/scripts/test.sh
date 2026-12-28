@@ -210,6 +210,29 @@ if peers:
 " 2>/dev/null || true
 }
 
+# The link a node holds its peer on, once it has settled. Prints nothing when
+# the node cannot be read or the link still changes after ten seconds.
+#
+# `show peers` answers from a snapshot the node takes once a second. When both
+# nodes dial at once, the one whose own dial won moves the peer to that dial's
+# link after the peering is up, so in the second after that a reading can still
+# name the link it left. A phase that took that one for its "before" would
+# report a rebuilt peering. Two readings more than a second apart come from two
+# snapshots, and the later one was taken after any such move.
+settled_link() {
+    local container="$1" last now _
+    last="$(peer_field "$container" link_id)"
+    for _ in 1 2 3 4 5 6 7 8; do
+        sleep 1.2
+        now="$(peer_field "$container" link_id)"
+        if [ -n "$now" ] && [ "$now" = "$last" ]; then
+            echo "$now"
+            return
+        fi
+        last="$now"
+    done
+}
+
 # Move node-a's default route to the named path, leaving both interfaces up.
 #
 # Interfaces are resolved by subnet for the same reason the entrypoint does
@@ -436,7 +459,7 @@ assert_move_survives() {
     fi
 
     local link_before auth_before addr_before
-    link_before="$(peer_field "$NODE_A" link_id)"
+    link_before="$(settled_link "$NODE_A")"
     auth_before="$(peer_field "$NODE_A" authenticated_at_ms)"
     addr_before="$(peer_field "$NODE_B" transport_addr)"
 
@@ -591,7 +614,7 @@ assert_lost() {
         return 0
     fi
     local link_before auth_before
-    link_before="$(peer_field "$NODE_B" link_id)"
+    link_before="$(settled_link "$NODE_B")"
     auth_before="$(peer_field "$NODE_B" authenticated_at_ms)"
 
     local dev stamp moved_ms
