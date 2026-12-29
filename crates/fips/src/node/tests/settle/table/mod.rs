@@ -575,7 +575,7 @@ fn read(
                 (
                     bloom.needs_update(peer),
                     bloom.last_update_sent(peer),
-                    bloom.sent_history(peer, crate::time::mono_ms()).count(),
+                    bloom.sent_history(peer).count(),
                     bloom.outstanding_counter(peer),
                 )
             )
@@ -999,14 +999,8 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         }
         Row::FilterSend => {
             node.bloom_state.record_update_sent(*peer, 4242);
-            // Sent now, on the clock the read uses: the filter this replaces
-            // leaves the history 99 s later, and a fixed time would put that
-            // moment inside a test run late in a long-lived process.
-            node.bloom_state.record_sent_filter(
-                *peer,
-                crate::proto::bloom::BloomFilter::new(),
-                crate::time::mono_ms(),
-            );
+            node.bloom_state
+                .record_sent_filter(*peer, crate::proto::bloom::BloomFilter::new());
         }
         Row::Tree => {
             let declaration = crate::proto::stp::ParentDeclaration::new(*peer, *peer, 4242, 4242);

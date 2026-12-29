@@ -57,7 +57,7 @@ pub(super) struct PeerData {
     pub(super) inbound_filter: Option<BloomFilter>,
     /// Their filter's sequence number.
     pub(super) filter_sequence: u64,
-    /// When we stored their last filter (Unix milliseconds).
+    /// When we received their last filter (Unix milliseconds).
     pub(super) filter_received_at: u64,
 
     // === Statistics ===

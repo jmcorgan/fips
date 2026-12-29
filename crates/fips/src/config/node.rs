@@ -902,11 +902,10 @@ pub struct BloomConfig {
     #[serde(default = "BloomConfig::default_max_inbound_fpr")]
     pub max_inbound_fpr: f64,
     /// Child echo guard (`node.bloom.child_echo_threshold`): a tree child's
-    /// announce is refused, and its previous filter kept, when it contains
-    /// more than this share of a filter we recently sent it beyond what its
-    /// own fill explains by chance. The refused filter is held, and accepted
-    /// 99 s or more later unless the child announces again. Default `0.8`,
-    /// which is also the least: a lower value would refuse honest children's
+    /// announce is rejected, and its previous filter kept, when it contains
+    /// more than this share of any of the last four distinct filters we sent
+    /// it beyond what its own fill explains by chance. Default `0.8`, which
+    /// is also the least: a lower value would refuse honest children's
     /// filters and runs as `0.8`, with a warning. `1.0` or above, or NaN,
     /// disables the guard. Counted in `bloom.child_role_rejected`.
     #[serde(default = "BloomConfig::default_child_echo_threshold")]

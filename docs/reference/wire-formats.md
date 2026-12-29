@@ -392,13 +392,10 @@ that uses other than 5 hash functions, an announce from a node that is not
 a peer, a sequence not greater than the last one kept from that peer, a
 filter whose false-positive rate (its fill ratio to the fifth power) is
 above `node.bloom.max_inbound_fpr`, and a filter from a tree child that
-already has one kept which overlaps a filter recently sent to that child by
-more than its own fill explains, past a margin set by
-`node.bloom.child_echo_threshold`. The last kind is held and kept 99 s or
-more later if no later announce has replaced it; a later announce must then
-have a sequence above the held one's. What is tested and held is the whole
-filter the announce states, and until it is kept it is not the filter kept
-from that peer. [configuration.md](configuration.md#bloom-filter-nodebloom)
+already has one kept which overlaps one of the last four distinct filters
+sent to that child by more than its own fill explains, past a margin set by
+`node.bloom.child_echo_threshold`. What is tested is the whole filter the
+announce states. [configuration.md](configuration.md#bloom-filter-nodebloom)
 gives both settings.
 
 ### FilterNack (0x21)
