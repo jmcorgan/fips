@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Identity and config
 
-- Four more settings now run at a bound that other nodes depend on, with a
+- Five more settings now run at a bound that other nodes depend on, with a
   warning at start naming the key, the configured value and the value used.
   `node.session.idle_timeout_secs` from 1 to 89 runs at 90: a shorter one
   discarded a session the other end still used, whose traffic was then lost
@@ -20,9 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped lookup answers that came back slowly.
   `node.lookup.forward_min_interval_secs` above 2 runs at 2: a longer one
   refused other nodes' lookup retries. A value below 2 is kept, with a
-  warning. The `mtu` of any transport below 256 runs at 256: with a smaller
-  one, links might not form, or form and carry no traffic. The defaults are
-  not affected.
+  warning. `node.bloom.child_echo_threshold` below 0.8 runs at 0.8: at a
+  smaller one the check against a tree child returning this node's own
+  filter also refused honest filters by chance. `1.0` or above still turns
+  the check off. The `mtu` of any transport below 256 runs at 256: with a
+  smaller one, links might not form, or form and carry no traffic. The
+  defaults are not affected.
 
 #### Control tools
 
@@ -270,26 +273,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   about 1.3 KB from each end every two minutes, and up to twice that when
   they have to be resent. The `stale` count of the tree metrics now rises on
   a healthy mesh too.
-
-- A node no longer refuses an honest tree child's bloom filter for good when
-  part of the mesh moves under that child. After a link near the root was
-  lost, the check added in v0.6.0 against a child returning a filter this
-  node sent it could take the child's filter for such an echo. The node and
-  its other children then could not look up nodes in the moved region until
-  the mesh changed again. A refused filter is now held and accepted after
-  99 s, counted from the refusal or from when the filter it matched was
-  replaced, whichever is later. Lookups into the region can still fail for
-  that long, or longer if the child or a node above it is refused again
-  meanwhile. Where two large regions trade places between two children, both
-  can stay refused for as long as the filters sent to them and the ones they
-  announce all keep changing more often than every 99 s. In exchange, a real
-  echo that is the last filter a child announces, or that it repeats while
-  the filter it returns is still the latest sent, is accepted after the same
-  wait. A filter replaced 99 s ago or longer is no longer compared.
-  `node.bloom.child_echo_threshold` keeps its default of 0.8; a node that
-  set it to 1.0 to avoid these refusals can remove the setting. A value
-  below 0.8, at which the check refused honest filters by chance, now runs
-  at 0.8, with a warning at start.
 
 - Looking up a peer's advert no longer holds up traffic. Each dial of a
   `via_nostr` peer whose advert was not cached waited up to 2 s for the
