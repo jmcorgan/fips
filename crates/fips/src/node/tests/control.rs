@@ -1448,3 +1448,46 @@ async fn test_api_connect_with_multipath_off_keeps_masters_reply() {
     assert_eq!(sources, None);
     assert_eq!(state, None);
 }
+
+/// An embedder with no control socket (an app sandbox, an iOS packet tunnel)
+/// drives a running node through `enable_embedded_control`. A read-only query
+/// is answered from the published snapshot, and `connect` on the rx loop.
+/// Without the loop taking the embedded channel, `connect` is never answered.
+#[tokio::test]
+async fn an_embedded_control_channel_reaches_the_running_loop_without_a_socket() {
+    let mut config = Config::new();
+    config.node.control.enabled = false;
+    config.transports.udp = crate::config::TransportInstances::Single(crate::config::UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        ..Default::default()
+    });
+    config.dns.enabled = false;
+    let mut node = make_node_with(config);
+    let control = node.enable_embedded_control();
+    node.start().await.unwrap();
+
+    let other = Identity::generate();
+    let client = async {
+        let tree = control.request("show_tree", None).await;
+        assert_eq!(tree.status, "ok", "{:?}", tree.message);
+        let connected = tokio::time::timeout(
+            Duration::from_secs(3),
+            control.request(
+                "connect",
+                Some(serde_json::json!({
+                    "npub": other.npub(),
+                    "address": "127.0.0.1:9",
+                    "transport": "udp",
+                })),
+            ),
+        )
+        .await
+        .expect("the loop answered the embedded channel");
+        assert_eq!(connected.status, "ok", "{:?}", connected.message);
+    };
+    tokio::select! {
+        result = node.run_rx_loop() => panic!("rx loop exited: {result:?}"),
+        () = client => {}
+    }
+    node.stop().await.unwrap();
+}
