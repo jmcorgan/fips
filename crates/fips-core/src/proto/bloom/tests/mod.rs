@@ -2,5 +2,6 @@
 //! blocks in the sibling source modules.
 
 mod core;
+mod returns;
 mod state;
 mod wire;

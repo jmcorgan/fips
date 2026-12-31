@@ -24,11 +24,42 @@ pub struct BloomFilter {
     hash_count: u8,
 }
 
+/// The two base hashes of an address.
+pub(super) type AddrHash = (u64, u64);
+
+/// The bits set in `f` of `a` and `b`, eight bytes at a time.
+fn count(a: &[u8], b: &[u8], f: impl Fn(u64, u64) -> u64) -> usize {
+    let word = |bytes: &[u8]| {
+        let mut word = [0u8; 8];
+        word.copy_from_slice(bytes);
+        u64::from_le_bytes(word)
+    };
+    let (a8, b8) = (a.chunks_exact(8), b.chunks_exact(8));
+    let tail: u32 = a8
+        .remainder()
+        .iter()
+        .zip(b8.remainder())
+        .map(|(a, b)| f(u64::from(*a), u64::from(*b)).count_ones())
+        .sum();
+    let whole: u32 = a8
+        .zip(b8)
+        .map(|(a, b)| f(word(a), word(b)).count_ones())
+        .sum();
+    (whole + tail) as usize
+}
+
 impl BloomFilter {
     /// Create a new empty Bloom filter with default parameters.
     pub fn new() -> Self {
         Self::with_params(DEFAULT_FILTER_SIZE_BITS, DEFAULT_HASH_COUNT)
             .expect("default params are valid")
+    }
+
+    /// The filter that holds `node_addr` alone.
+    pub(super) fn of(node_addr: &NodeAddr) -> Self {
+        let mut filter = Self::new();
+        filter.insert(node_addr);
+        filter
     }
 
     /// Create a Bloom filter with custom parameters.
@@ -99,6 +130,16 @@ impl BloomFilter {
         true
     }
 
+    /// The two base hashes of an address, for testing many filters for it.
+    pub(super) fn addr_hash(node_addr: &NodeAddr) -> AddrHash {
+        Self::base_hashes(node_addr.as_bytes())
+    }
+
+    /// Whether the filter might contain the address hashed to `addr`.
+    pub(super) fn holds(&self, addr: &AddrHash) -> bool {
+        (0..self.hash_count).all(|i| self.get_bit(self.bit_index(addr.0, addr.1, i)))
+    }
+
     /// Merge another filter into this one (OR operation).
     ///
     /// After merge, this filter contains all elements from both filters.
@@ -116,6 +157,14 @@ impl BloomFilter {
         Ok(())
     }
 
+    /// Merge `other` into this one and add to `twice` the bits that both had.
+    pub(super) fn merge_counted(&mut self, other: &BloomFilter, twice: &mut BloomFilter) {
+        for ((a, b), t) in self.bits.iter_mut().zip(&other.bits).zip(&mut twice.bits) {
+            *t |= *a & b;
+            *a |= b;
+        }
+    }
+
     /// Create a new filter that is the union of this and another.
     pub fn union(&self, other: &BloomFilter) -> Result<Self, BloomError> {
         let mut result = self.clone();
@@ -130,7 +179,31 @@ impl BloomFilter {
 
     /// Count the number of set bits (population count).
     pub fn count_ones(&self) -> usize {
-        self.bits.iter().map(|b| b.count_ones() as usize).sum()
+        count(&self.bits, &self.bits, |a, _| a)
+    }
+
+    /// How many bits set in this filter are not set in `other`.
+    pub(super) fn ones_without(&self, other: &BloomFilter) -> usize {
+        count(&self.bits, &other.bits, |a, b| a & !b)
+    }
+
+    /// The most bits a filter of the default size and hash count can have set
+    /// at a false-positive rate of `max_fpr` or less.
+    pub(super) fn most_ones(max_fpr: f64) -> usize {
+        let fits = |ones: usize| {
+            let fill = ones as f64 / DEFAULT_FILTER_SIZE_BITS as f64;
+            crate::proto::math::powi(fill, u32::from(DEFAULT_HASH_COUNT)) <= max_fpr
+        };
+        let (mut low, mut high) = (0, DEFAULT_FILTER_SIZE_BITS);
+        while low < high {
+            let mid = (low + high).div_ceil(2);
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
     }
 
     /// The share of `sent`'s set bits that are also set in this filter.
@@ -146,12 +219,7 @@ impl BloomFilter {
         if sent_ones == 0 {
             return None;
         }
-        let both: usize = self
-            .bits
-            .iter()
-            .zip(sent.bits.iter())
-            .map(|(a, b)| (a & b).count_ones() as usize)
-            .sum();
+        let both = count(&self.bits, &sent.bits, |a, b| a & b);
         Some(both as f64 / sent_ones as f64)
     }
 
@@ -165,11 +233,12 @@ impl BloomFilter {
     /// containing everything sent overlaps it at 1.0, whatever its fill.
     ///
     /// Always false when `threshold` is 1.0 or above (the guard is off;
-    /// checked here so rounding in the bound cannot reject an exact return),
-    /// when `sent` has fewer than [`ECHO_MIN_BITS`] set bits (an honest
-    /// child can match a small filter by chance), when the sizes differ, and
-    /// when this filter is saturated (no headroom; the FPR cap rejects it
-    /// first). A NaN threshold compares false and so never rejects.
+    /// checked here so that rounding in the bound cannot let an exact return
+    /// count), when `sent` has fewer than [`ECHO_MIN_BITS`] set bits (an
+    /// honest child can match a small filter by chance), when the sizes
+    /// differ, and when this filter is saturated (no headroom; the FPR cap
+    /// rejects it first). A NaN threshold compares false, so nothing is a
+    /// return then.
     pub fn echoes(&self, sent: &BloomFilter, threshold: f64) -> bool {
         if threshold >= 1.0 || sent.count_ones() < ECHO_MIN_BITS {
             return false;

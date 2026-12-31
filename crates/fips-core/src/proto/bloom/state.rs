@@ -2,6 +2,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::returns::Returns;
 use super::{BloomFilter, ECHO_WARN_MS, SENT_HISTORY};
 use crate::identity::NodeAddr;
 use crate::proto::mmp::delivery::{Acks, LinkEvidence, ResendReason};
@@ -34,10 +35,10 @@ pub struct BloomState {
     peer_sequences: BTreeMap<NodeAddr, u64>,
     /// The distinct outgoing filters most recently sent to each peer,
     /// oldest first, at most [`SENT_HISTORY`] of them. The newest is what
-    /// change detection compares against; the child echo check reads all.
+    /// change detection compares against; finding returns reads all.
     sent_filters: BTreeMap<NodeAddr, VecDeque<BloomFilter>>,
-    /// When a child echo refusal from each peer was last logged at WARN, in
-    /// the caller's monotonic milliseconds. No entry: never.
+    /// When a finding about each child was last logged at WARN, in the
+    /// caller's monotonic milliseconds. No entry: never.
     echo_warned: BTreeMap<NodeAddr, u64>,
     /// Per-peer delivery tracking for sent announces.
     acks: Acks,
@@ -50,6 +51,8 @@ pub struct BloomState {
     /// Peers already warned that their link refused a FilterAnnounce as too
     /// large. Dropped with the peer, so the warning is once per peering.
     mtu_warned: BTreeSet<NodeAddr>,
+    /// The tree children whose filter gives ours back.
+    pub(super) returns: Returns,
 }
 
 impl BloomState {
@@ -70,6 +73,7 @@ impl BloomState {
             inbound_dirty: false,
             inbound_recomputes: 0,
             mtu_warned: BTreeSet::new(),
+            returns: Returns::default(),
         }
     }
 
@@ -251,8 +255,8 @@ impl BloomState {
     /// [`last_sent_filter`](Self::last_sent_filter), then up to
     /// [`SENT_HISTORY`] less one before it. Empty when nothing was sent.
     ///
-    /// A tree child whose view lags can return any of them, so the child
-    /// echo check tests an announce against each.
+    /// A tree child whose view lags can return any of them, so its filter is
+    /// tested against each.
     pub fn sent_history(&self, peer_id: &NodeAddr) -> impl Iterator<Item = &BloomFilter> {
         self.sent_filters
             .get(peer_id)
@@ -268,10 +272,10 @@ impl BloomState {
         self.sent_filters.remove(peer_id);
     }
 
-    /// Whether a child echo refusal from `peer_id` at `now_ms` is logged at
-    /// WARN, recording it if so.
+    /// Whether a finding at `now_ms` about child `peer_id`, which gives our
+    /// filter back, is logged at WARN, recording it if so.
     ///
-    /// True for the first refusal from the peer, and for the first one at
+    /// True for the first finding about the peer, and for the first one at
     /// least [`ECHO_WARN_MS`] after the last that was; false in between, when
     /// the caller logs at DEBUG. `now_ms` must come from a monotonic clock:
     /// only the difference of two readings is used. A reading earlier than
@@ -298,6 +302,7 @@ impl BloomState {
         self.peer_sequences.remove(peer_id);
         self.acks.remove(peer_id);
         self.mtu_warned.remove(peer_id);
+        self.returns.forget(peer_id);
     }
 
     /// Whether a refused-as-too-large FilterAnnounce to `peer` should be
