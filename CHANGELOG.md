@@ -387,21 +387,6 @@ with v0.6.x or earlier peers.
   the link moved to another dial, after the link-dead timeout. Before, a
   socket that the link had moved off could stay open until the node stopped.
 
-- A recorded copy of a peer's link handshake message with one byte changed is
-  no longer taken for a new one. A node tells such copies by the ephemeral
-  key in the message, but it compared all 33 bytes of the key, and the
-  handshake does not protect the first. Anyone who had recorded a peer's
-  first handshake message (msg1), with no key of either node, could change
-  that byte and have each recording accepted once more. Sent from the peer's
-  address, the copy was answered as a rekey and held off the peer's own
-  rekey for up to 120 s. Sent from another address, it drew an answer there
-  and put the peer's next rekey off for a few seconds. With the peer not
-  linked, two recordings and one changed copy started the back-off that
-  refuses the peer's own handshake for 30 s, doubling to 10 minutes. No key
-  was exposed, and a link that was up stayed up. The node now compares the
-  last 32 bytes. Nothing on the wire changes, and a node is protected as soon
-  as it is updated itself.
-
 #### Sessions and rekey
 
 - A session endpoint makes two of its receiver checks as FRC-2501 words them.
