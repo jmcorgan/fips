@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+#### Packaging
+
+- iOS as an embedded build target, like Android: the library builds for
+  `aarch64-apple-ios` and `aarch64-apple-ios-sim`, with the host app's packet
+  tunnel extension owning the TUN. The ipv6tun platform stubs that Android's
+  app-owned TUN uses now cover iOS as well; without them fips-mesh did not
+  compile for iOS. A new `ios-check` CI job clippies the library for both
+  targets on a macOS runner, and the README's platform table has an iOS column
+  (UDP and TCP; no BLE, Ethernet or native API).
+
 ### Changed
 
 #### Identity and config

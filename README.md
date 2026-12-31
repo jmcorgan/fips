@@ -234,26 +234,34 @@ Nix / NixOS section of
 
 Requires Rust 1.94.1+ (edition 2024). Linux, macOS, FreeBSD, and Windows
 run as standalone daemons. FreeBSD is packaged for **x86_64 only**;
-no aarch64 FreeBSD artifact is built or tested. Android is supported as
-an **embedded crate** rather than as a standalone daemon: a
+no aarch64 FreeBSD artifact is built or tested. Android and iOS are
+supported as an **embedded crate** rather than as a standalone daemon: a
 compile-gated library surface where the host app owns the TUN (a
-`VpnService`, for example) and reaches the built-in resolver through
-`Node::dns_local_addr()`. There is no Android daemon artifact and no
-host-app guide. Transport and feature availability varies by platform.
+`VpnService` on Android, a packet tunnel extension on iOS) and reaches
+the built-in resolver through `Node::dns_local_addr()`. There is no
+Android or iOS daemon artifact and no host-app guide. Transport and
+feature availability varies by platform.
 
-| Feature        | Debian/Ubuntu | Arch | NixOS | macOS  | OpenWrt         | FreeBSD | Android | Windows |
-|----------------|:-------------:|:----:|:-----:|:------:|:---------------:|:-------:|:-------:|:-------:|
-| UDP            |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ✅    |   ✅    |
-| TCP            |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ✅    |   ✅    |
-| Tor            |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ❌    |   ✅    |
-| Nym            |      ✅       |  ✅  |  ✅   |   ✅   |       ❌        |   ✅    |   ❌    |   ✅    |
-| Ethernet       |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ❌    |   ❌    |   ❌    |
-| BLE            |      ✅       |  ✅  |  ✅   |   ✅   |       ❌        |   ❌    |   ✅    |   ❌    |
-| Native API     |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ❌    |   ❌    |
-| Package format |    `.deb`     | AUR  | flake | `.pkg` | `.ipk` / `.apk` | `.pkg`  |   ❌    |   ZIP   |
+| Feature        | Debian/Ubuntu | Arch | NixOS | macOS  | OpenWrt         | FreeBSD | Android |   iOS   | Windows |
+|----------------|:-------------:|:----:|:-----:|:------:|:---------------:|:-------:|:-------:|:-------:|:-------:|
+| UDP            |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ✅    |   ✅    |   ✅    |
+| TCP            |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ✅    |   ✅    |   ✅    |
+| Tor            |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ❌    |   ❌    |   ✅    |
+| Nym            |      ✅       |  ✅  |  ✅   |   ✅   |       ❌        |   ✅    |   ❌    |   ❌    |   ✅    |
+| Ethernet       |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ❌    |   ❌    |   ❌    |   ❌    |
+| BLE            |      ✅       |  ✅  |  ✅   |   ✅   |       ❌        |   ❌    |   ✅    |   ❌    |   ❌    |
+| Native API     |      ✅       |  ✅  |  ✅   |   ✅   |       ✅        |   ✅    |   ❌    |   ❌    |   ❌    |
+| Package format |    `.deb`     | AUR  | flake | `.pkg` | `.ipk` / `.apk` | `.pkg`  |   ❌    |   ❌    |   ZIP   |
 
 - **Android** is an embedded library, not a daemon: the host app owns
   the TUN and the radio, and its ✅ means "compiles".
+- **iOS** is an embedded library too, on Android's app-owned TUN path
+  (the host app's packet tunnel extension owns the TUN); its ✅ means
+  "compiles" for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, and
+  nothing is device-tested here. There is no iOS BLE backend. Build it
+  with `cargo build -p fips-mesh --lib --target aarch64-apple-ios` and
+  link it from a wrapper crate of your own (`crate-type =
+  ["staticlib"]`); FIPS ships no Xcode project or Swift bindings.
 - **BLE** is experimental everywhere. On macOS the package installs a
   per-user agent that lends the daemon the radio, and the Mac needs
   `auto_connect: true`, because Linux and Android peers cannot dial a
@@ -455,7 +463,7 @@ subsequent release line.
 ### Longer-term
 
 - Packaged mobile applications: an Android host app, and iOS. The
-  Android embedding interface ships today (see
+  Android and iOS embedding interfaces ship today (see
   [Building from source](#building-from-source)); what is absent is a
   packaged app on either platform.
 - Bandwidth-aware routing and QoS.
