@@ -4,9 +4,9 @@
 //! same renderings, so two nodes' logs can be joined on them: the transport
 //! and address a message arrived on, the peer's established link and whether
 //! the two are the same path, a 4-byte prefix of a msg1's digest, and a
-//! 4-byte prefix of a session's handshake hash, which both ends of a session
-//! hold. Every value here displays without spaces, and an absent one as
-//! `none`.
+//! 4-byte prefix of a session's handshake hash, which is the same at both
+//! ends unless a handshake message was altered on the way. Every value here
+//! displays without spaces, and an absent one as `none`.
 //!
 //! Lines about a frame that failed to decrypt also say which of the peer's
 //! sessions its index names and what key state the peer held, and a
@@ -57,8 +57,10 @@ impl<const N: usize> fmt::Display for Tag<N> {
 /// A 4-byte prefix, displayed as 8 hex digits.
 pub(crate) type Tag4 = Tag<4>;
 
-/// The session's tag: the first four bytes of its handshake hash. Both ends
-/// of a session derive the same hash, so both ends' lines carry the same tag.
+/// The session's tag: the first four bytes of its handshake hash. Both ends'
+/// lines carry the same tag, unless the first byte of an ephemeral key was
+/// changed on the way: the handshake does not authenticate that byte, so the
+/// two ends then hold one working session under different hashes.
 pub(crate) fn epoch_tag(session: &NoiseSession) -> Tag4 {
     let h = session.handshake_hash();
     Tag([h[0], h[1], h[2], h[3]])

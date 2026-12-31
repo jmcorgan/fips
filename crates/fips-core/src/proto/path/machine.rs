@@ -1,24 +1,24 @@
 //! The machine of one link's paths: [`Bundle`].
 //!
 //! A [`Bundle`] holds the link's [`PathSet`], built around the original
-//! path, and runs over it the path probe exchange of the multipath v1 draft
-//! (Section 5.1) and the liveness of each path (Section 5.6). It is
-//! sans-IO: each call takes the current instant and returns the
-//! [`Output`]s the shell executes front to back. It reads no clock, draws
-//! its random values from the host's entropy source, and never drops a
-//! path's driver slot: every slot it gives up is in an output.
-//! [`Bundle::account`] attributes each authentic frame of the link to its
-//! path (Section 5.3) and tracks the peer's active path (Section 5.12), and
+//! path, and runs over it the path probe exchange and the liveness of each
+//! path, as FRC-1203 specifies them. It is sans-IO: each call takes the
+//! current instant and returns the [`Output`]s the shell executes front to
+//! back. It reads no clock, draws its random values from the host's entropy
+//! source, and never drops a path's driver slot: every slot it gives up is
+//! in an output. [`Bundle::account`] attributes each authentic frame of the
+//! link to its path and tracks the peer's active path, and
 //! [`Bundle::charge`] counts each frame that failed to authenticate against
-//! its path (Section 5.3).
+//! its path.
 //!
-//! Path policy (Section 5.5) is checked where a path is probed for the
-//! first time, created by the peer's probe, moved to a new address, or
-//! probed again from Dead, at its cadence or at once, and where the peer's
-//! probe would bring a path back from Dead, which reads the rules for a
-//! path that probe would create: the link's class and kind are its
-//! original path's, fixed when the bundle is built, and the facts are read
-//! at each check. The original path is the link and is never refused.
+//! Path policy, the rules of FRC-1203 on which paths are allowed and this
+//! node's own limits, is checked where a path is probed for the first time,
+//! created by the peer's probe, moved to a new address, or probed again
+//! from Dead, at its cadence or at once, and where the peer's probe would
+//! bring a path back from Dead, which reads the rules for a path that probe
+//! would create: the link's class and kind are its original path's, fixed
+//! when the bundle is built, and the facts are read at each check. The
+//! original path is the link and is never refused.
 //!
 //! The bundle holds the candidates the host reports in its [`Candidates`]
 //! table, whatever the peer's capability and path policy. A candidate is
@@ -30,42 +30,41 @@
 //! discard. A discarded
 //! path's pair is held back until its transport regains carrier or comes
 //! back, a source reports it afresh, or local discovery finds the peer
-//! again on its transport (Section 5.6). A held-back pair no source lists
-//! is offered once at its release and then forgotten unless admitted. A
+//! again on its transport (FRC-1203). A held-back pair no source lists is
+//! offered once at its release and then forgotten unless admitted. A
 //! candidate never moves a path.
 //!
 //! Until the peer is known to be capable, the bundle sends nothing but
-//! capability probes (Section 5.2), held in its [`Capability`] record: on
-//! the original path, of the smallest size, one at a time, only while it
-//! holds a candidate path policy lets it probe, three over the span and
-//! then at a doubling gap up to a cap. When the first round goes
-//! unanswered it reports [`Output::NotCapable`]. An answer, or any path
-//! message from the peer, makes the peer capable, and every candidate that
-//! may be probed is then admitted. A capability probe's timeout never
-//! counts toward the original path's liveness.
+//! capability probes, by which it asks whether the peer implements
+//! multipath (FRC-1203), held in its [`Capability`] record: on the original
+//! path, of the smallest size, one at a time, only while it holds a
+//! candidate path policy lets it probe, three over the span and then at a
+//! doubling gap up to a cap. When the first round goes unanswered it
+//! reports [`Output::NotCapable`]. An answer, or any path message from the
+//! peer, makes the peer capable, and every candidate that may be probed is
+//! then admitted. A capability probe's timeout never counts toward the
+//! original path's liveness.
 //!
 //! A step runs in phases: the trips that `charge` recorded, then the expiry
 //! of the probes whose timeout passed before the step's instant, the
 //! capability probe's among them, then the peer turning capable on a path
 //! message, then the input, then the expiry of unanswered probes and the
-//! state changes they cause, then the choice of the active path (Section
-//! 5.7): a mandatory change when the active path failed, else, while it
-//! is Live, a discretionary one: at once to a Live path the operator's
-//! pin names, or to a path of a higher tier, by its transport's role,
-//! else to a path that, for the switch dwell, could carry a
-//! `FilterAnnounce` where the active path cannot, was preferred where it
-//! is not, or scored better by the switch margin. Then
-//! come the grace of Dead paths,
-//! then the capability probe and the probes due. When a local transport is
-//! removed or loses carrier, the input phase tells the peer of each path
-//! on it with a `PathClose` (Section 5.8). A candidate on a
-//! connection-oriented transport has a connection opened before it is
-//! probed, with [`Output::Connect`]. So has a path whose connection the
-//! host finds gone ([`Input::Dropped`]), where a source lists its address
-//! as one the peer may be dialled at, with a growing gap while its
-//! connections open and drop. [`Bundle::next_wake`] names the
-//! earliest instant a poll has work, which after every step lies ahead of
-//! the step's instant.
+//! state changes they cause, then the choice of the active path: a
+//! mandatory change when the active path failed, else, while it is Live, a
+//! discretionary one: at once to a Live path the operator's pin names, or
+//! to a path of a higher tier, by its transport's role, else to a path
+//! that, for the switch dwell, could carry a `FilterAnnounce` where the
+//! active path cannot, was preferred where it is not, or scored better by
+//! the switch margin. Then come the grace of Dead paths, then the
+//! capability probe and the probes due. When a local transport is removed
+//! or loses carrier, the input phase tells the peer of each path on it with
+//! a `PathClose`. A candidate on a connection-oriented transport has a
+//! connection opened before it is probed, with [`Output::Connect`]. So has
+//! a path whose connection the host finds gone ([`Input::Dropped`]), where
+//! a source lists its address as one the peer may be dialled at, with a
+//! growing gap while its connections open and drop. [`Bundle::next_wake`]
+//! names the earliest instant a poll has work, which after every step lies
+//! ahead of the step's instant.
 //!
 //! A Probing or Dead path's probes step down a ladder of sizes once a
 //! padded one goes unanswered, so the first size a narrow hop carries is
@@ -74,8 +73,8 @@
 //! whose loss counts toward nothing. Each change of the size proven is an
 //! [`Output::Proven`].
 //!
-//! A path that has stopped answering is held to a floor (Section 5.6). A
-//! path that is not Probing stops answering when it becomes Dead, or once
+//! A path that has stopped answering is held to a floor (FRC-1203). A path
+//! that is not Probing stops answering when it becomes Dead, or once
 //! `PATH_SILENCE_MAX` has passed since the earliest probe no matching
 //! answer has followed, whichever is sooner. While stopped, its probes on
 //! its own cadence, whatever its state, go no sooner than
@@ -89,30 +88,30 @@
 //! place of such a probe counts as one, and the probe sent when it opens
 //! starts the next gap. Exempt, neither held nor
 //! counted: the probe at once when the peer's probe brings a Dead path
-//! back, those Section 5.7 requires at once, the early probe when the peer
-//! clears `ACTIVE` on a path that is not left Probing, and the probe sent
-//! when a connection opens. An answer
-//! in time ends the stop. So does the peer's probe bringing a Dead path
-//! back, which starts the discovery probes afresh. Carrier's return, or
-//! finding the peer again, brings a Dead path back with its stop kept, so
-//! the floor holds and counts the discovery probes that follow, the
+//! back, those FRC-1203 requires at once when the active path fails with
+//! nothing Live, the early probe when the peer clears `ACTIVE` on a path
+//! that is not left Probing, and the probe sent when a connection opens. An
+//! answer in time ends the stop. So does the peer's probe bringing a Dead
+//! path back, which starts the discovery probes afresh. Carrier's return,
+//! or finding the peer again, brings a Dead path back with its stop kept,
+//! so the floor holds and counts the discovery probes that follow, the
 //! revival's own first among them; the peer's probe on a path it does
 //! not bring back keeps the stop too. An answer to a probe already
 //! counted unanswered is late, and a late answer is not a matching one
-//! anywhere (Section 5.6): it gives a round trip and does not end the
-//! stop ([`Answer::matching`]).
+//! anywhere (FRC-1203): it gives a round trip and does not end the stop
+//! ([`Answer::matching`]).
 //!
 //! Every change of active path holds the link's cost, a choice of this
-//! implementation, since the draft leaves the link cost of a bundle to the
-//! node (Section 5.12, its note): [`Bundle::cost`] gives the cost from
-//! the start of the step that made the change until the switch dwell has
-//! passed and two receiver reports, each an [`Input::Report`], have been
-//! stepped after it. The hold is timed on the host's instants and reads
-//! no clock; its end is not a wake, since nothing is done there.
+//! implementation, since FRC-1203 states no rule for the link's cost:
+//! [`Bundle::cost`] gives the cost from the start of the step that made the
+//! change until the switch dwell has passed and two receiver reports, each
+//! an [`Input::Report`], have been stepped after it. The hold is timed on
+//! the host's instants and reads no clock; its end is not a wake, since
+//! nothing is done there.
 //!
 //! With multipath disabled (`Config::enabled` false) the bundle sends no
 //! path message, asks for no connection and discards every path message
-//! unanswered (Section 8.2), so its peer holds it as not capable; frames,
+//! unanswered (FRC-1203), so its peer holds it as not capable; frames,
 //! failures, carrier, removal, the pin, receiver reports and orphaning are
 //! handled as when it is enabled.
 
@@ -168,8 +167,9 @@ fn contends<I: Instant, D: Default>(path: &PeerPath<I, D>) -> bool {
 
 /// Whether `input` exists only for multipath: a candidate or its
 /// unlisting, a path message from the peer, or a report of a connection
-/// opened, failed or gone. A bundle with multipath disabled discards them
-/// (draft Section 8.2); every other input concerns a link of one path too.
+/// opened, failed or gone. A bundle with multipath disabled discards them,
+/// the path messages as FRC-1203 requires; every other input concerns a
+/// link of one path too.
 fn multipath(input: &Input) -> bool {
     match input {
         Input::Candidate { .. }
@@ -191,7 +191,7 @@ fn multipath(input: &Input) -> bool {
 }
 
 /// Whether `input` is a path message from the peer: any of them shows the
-/// peer implements multipath (draft Section 5.2).
+/// peer implements multipath (FRC-1203).
 fn heard(input: &Input) -> bool {
     match input {
         Input::Probe { .. } | Input::Ack { .. } | Input::Close { .. } => true,
@@ -221,7 +221,7 @@ fn earliest<I: Instant>(a: Option<I>, b: Option<I>) -> Option<I> {
 
 /// Whether a frame of link message type `msg_type` shows which path the
 /// peer sends on: any link message but a session datagram or a path
-/// message (draft Section 5.12), a type this node does not know included.
+/// message (FRC-1203), a type this node does not know included.
 pub(crate) fn marks(msg_type: u8) -> bool {
     match LinkMessageType::from_byte(msg_type) {
         Some(
@@ -245,8 +245,7 @@ pub(crate) fn marks(msg_type: u8) -> bool {
 }
 
 /// Whether a frame of link message type `msg_type` carries a path message,
-/// which is attributed by its own rules (draft Sections 5.1 and 5.3) and
-/// never roams a path.
+/// which is attributed by its own rules (FRC-1203) and never roams a path.
 fn signal(msg_type: u8) -> bool {
     matches!(
         LinkMessageType::from_byte(msg_type),
@@ -288,7 +287,7 @@ pub struct Account {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Charge {
     /// The frame came from no original or acked path, so it counts toward
-    /// nothing (draft Section 5.3).
+    /// nothing (FRC-1203).
     Nothing,
     /// It was counted on its path, below the limit or past it.
     Counted,
@@ -451,10 +450,9 @@ impl<C: Clock, E: EntropySource, D: Default + fmt::Debug> fmt::Debug for Bundle<
 
 impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// The bundle of a link established at `now` on (`transport`, `addr`):
-    /// that pair is its original path, Live, acked and active (draft
-    /// Section 5.6), and its class and kind, read from `env`'s facts now,
-    /// are the link's for its life (Section 5.5). The peer is not yet known
-    /// to be capable.
+    /// that pair is its original path, Live, acked and active (FRC-1203),
+    /// and its class and kind, read from `env`'s facts now, are the link's
+    /// for its life. The peer is not yet known to be capable.
     pub fn new(
         now: C::Instant,
         transport: TransportId,
@@ -660,8 +658,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// `addr`.
     ///
     /// The shell calls this for every frame of the link that authenticates
-    /// and passes the replay check, and for no other (draft Section 5.3).
-    /// `len` is the whole FMP frame's length, the unit of the draft's
+    /// and passes the replay check, and for no other (FRC-1203). `len` is
+    /// the whole FMP frame's length, the length FRC-1203 counts in
     /// `rx_bytes`. A path message's frame is accounted before the decoded
     /// message is stepped, so an ack counts the probe it answers.
     ///
@@ -671,16 +669,15 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// the original path may free a candidate's pair, so the next wake
     /// then reads the capability gate again. A path message, or
     /// any frame once the original path is not the link's one path, moves
-    /// no address (draft Section 5.3). With multipath disabled a path
-    /// message's frame roams too: such a node's every link is one whose
-    /// peer is not capable, which FMP v1 governs whatever the frame
-    /// carries (Sections 8.2 and 9.2). It attributes the frame to the path
-    /// of its pair, or to none, and counts it there; the step that handles
-    /// a probe or a matched ack moves the frame to the path the message
-    /// concerns when that is another (draft Section 5.1). It tracks the
-    /// peer's active path. It never creates a path, never changes the
-    /// active path, and allocates nothing. Once the bundle is orphaned it
-    /// attributes no frame and roams nothing.
+    /// no address (FRC-1203). With multipath disabled a path message's
+    /// frame roams too: to its peers such a node is one without multipath,
+    /// so FMP v1 governs its every link, whatever the frame carries. It
+    /// attributes the frame to the path of its pair, or to none, and counts
+    /// it there; the step that handles a probe or a matched ack moves the
+    /// frame to the path the message concerns when that is another. It
+    /// tracks the peer's active path. It never creates a path, never
+    /// changes the active path, and allocates nothing. Once the bundle is
+    /// orphaned it attributes no frame and roams nothing.
     pub fn account(
         &mut self,
         now: C::Instant,
@@ -724,7 +721,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Count one frame of the link that failed to authenticate, received at
-    /// `now` on `transport` from `addr` (draft Section 5.3).
+    /// `now` on `transport` from `addr` (FRC-1203).
     ///
     /// It counts only on the original path and on paths acked in this
     /// link, in any state; a frame from any other pair counts toward
@@ -768,9 +765,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// Start again the count of authentication failures on the path of
     /// (`transport`, `addr`), for an authentic frame of the link from there
     /// that the shell does not account, such as one too short to carry a
-    /// message (draft Section 5.3: a path's count is reset when an authentic
-    /// frame of the link arrives on that path). A pair no path holds starts
-    /// no count again. It does nothing else, and allocates nothing.
+    /// message (FRC-1203: a path's count is reset when an authentic frame
+    /// of the link arrives on that path). A pair no path holds starts no
+    /// count again. It does nothing else, and allocates nothing.
     pub fn authentic(&mut self, transport: TransportId, addr: &TransportAddr) {
         if let Some(p) = self
             .set
@@ -799,9 +796,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Start the link again at `to`, the transport and address FMP v1 moved
-    /// the link to, as a won crossed handshake does at `now` (draft Section
-    /// 5.2: a new link holds no capability record; Section 5.4: the pair the
-    /// link moved to is the new link's original path).
+    /// the link to, as a won crossed handshake does at `now` (FRC-1203:
+    /// whether the peer is capable is open again, and the pair the link
+    /// moved to is the new original path).
     ///
     /// When a path is held at `to`, active or not, it stays, as the new
     /// link's original path, Live, acked and active, under a new `path_id`
@@ -945,8 +942,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// and two receiver reports have been stepped after it, and `live`
     /// otherwise. The end of a hold is not a wake: nothing changes there
     /// but what this returns. The hold is this implementation's choice;
-    /// the draft states no rule for the link cost of a bundle (Section
-    /// 5.12, its note).
+    /// FRC-1203 states no rule for the link's cost.
     pub fn cost(&self, now: C::Instant, live: f64) -> f64 {
         let dwell = self.params.cfg.switch_dwell;
         self.hold
@@ -1039,17 +1035,17 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// `source`'s report of the candidate `to` (draft Sections 5.4, the
-    /// note, and 5.6). The pair is held in the table, or the report is
-    /// refused when the table is full; a repeat does nothing more. A fresh
-    /// report releases the pair's entry; from local discovery it is the
-    /// peer found again on the transport, which releases every entry held
-    /// back there and brings back every Dead path there. Otherwise a held
-    /// Dead path at the pair itself is brought back. A Dead path comes
-    /// back, while the peer is capable, only where [`Self::again`] allows
-    /// it, and the pair is refused, naming the rule, when it does not.
-    /// Then the entry, and each one released, is offered for admission
-    /// ([`Self::enlist`]). A candidate never moves a path.
+    /// `source`'s report of the candidate `to` (FRC-1203). The pair is held
+    /// in the table, or the report is refused when the table is full; a
+    /// repeat does nothing more. A fresh report releases the pair's entry;
+    /// from local discovery it is the peer found again on the transport,
+    /// which releases every entry held back there and brings back every
+    /// Dead path there. Otherwise a held Dead path at the pair itself is
+    /// brought back. A Dead path comes back, while the peer is capable,
+    /// only where [`Self::again`] allows it, and the pair is refused,
+    /// naming the rule, when it does not. Then the entry, and each one
+    /// released, is offered for admission ([`Self::enlist`]). A candidate
+    /// never moves a path.
     fn candidate(
         &mut self,
         now: C::Instant,
@@ -1105,19 +1101,18 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         self.enlists(released & !(1 << slot), env, out);
     }
 
-    /// Offer the candidate in `slot` for admission (draft Section 5.6, the
-    /// first row): while the peer is capable, an entry not held back whose
-    /// pair is not held as a path is admitted as a Probing path, probed in
-    /// this step, or on a connection-oriented transport connected first,
-    /// when path policy allows probing it (Sections 5.1 and 5.5). A pair
-    /// the rules refuse is refused, naming the rule, and stays held, with
-    /// the rule recorded in its entry; any other outcome clears the record.
-    /// `again` says the attempt is a poll's re-offer ([`Self::reoffer`])
-    /// rather than one a report, a release or the peer turning capable
-    /// triggered: a triggered attempt reports every refusal, while a
-    /// re-offer reports one only when the refusing rule differs from the
-    /// one recorded, so a candidate the facts still refuse is not reported
-    /// at every poll.
+    /// Offer the candidate in `slot` for admission (FRC-1203): while the
+    /// peer is capable, an entry not held back whose pair is not held as a
+    /// path is admitted as a Probing path, probed in this step, or on a
+    /// connection-oriented transport connected first, when path policy
+    /// allows probing it. A pair the rules refuse is refused, naming the
+    /// rule, and stays held, with the rule recorded in its entry; any other
+    /// outcome clears the record. `again` says the attempt is a poll's
+    /// re-offer ([`Self::reoffer`]) rather than one a report, a release or
+    /// the peer turning capable triggered: a triggered attempt reports
+    /// every refusal, while a re-offer reports one only when the refusing
+    /// rule differs from the one recorded, so a candidate the facts still
+    /// refuse is not reported at every poll.
     fn enlist(&mut self, slot: usize, again: bool, env: &Env<'_>, out: &mut Outputs<D>) {
         if !self.capable {
             return;
@@ -1162,7 +1157,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// [`Self::enlist`] each released slot whose bit `mask` sets, in slot
     /// order, then forget each of them that no source lists and that was
     /// not admitted: a pair given up on is offered once at its release, and
-    /// is no candidate after it (Sections 5.2 and 5.6).
+    /// is no candidate after it.
     fn enlists(&mut self, mask: u8, env: &Env<'_>, out: &mut Outputs<D>) {
         for slot in 0..PATH_MAX_PER_PEER {
             if mask & (1 << slot) != 0 {
@@ -1173,9 +1168,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         self.table.prune(mask, |t, a| set.find(t, a).is_some());
     }
 
-    /// The peer has shown it implements multipath (draft Section 5.2): it
-    /// is capable from now on, and every candidate held that may be probed
-    /// is admitted, in slot order. No capability probe goes after this; the
+    /// The peer has shown it implements multipath (FRC-1203): it is capable
+    /// from now on, and every candidate held that may be probed is
+    /// admitted, in slot order. No capability probe goes after this; the
     /// step hands one still outstanding to the original path's late record
     /// once its input is taken, so the input may still answer it in time.
     fn turn(&mut self, env: &Env<'_>, out: &mut Outputs<D>) {
@@ -1187,12 +1182,12 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Offer again, in slot order, each held candidate a rule refused at
-    /// its last admission attempt (draft Section 5.5): a change in the
-    /// facts since then, such as an ACL that now admits the peer or a
-    /// transport added, admits it at this poll without a fresh report of
-    /// it. With the facts unchanged each is refused by the same rule
-    /// again, which gives nothing and changes nothing. Only while the peer
-    /// is capable, since only then is anything admitted.
+    /// its last admission attempt: a change in the facts since then, such
+    /// as an ACL that now admits the peer or a transport added, admits it
+    /// at this poll without a fresh report of it. With the facts unchanged
+    /// each is refused by the same rule again, which gives nothing and
+    /// changes nothing. Only while the peer is capable, since only then is
+    /// anything admitted.
     fn reoffer(&mut self, env: &Env<'_>, out: &mut Outputs<D>) {
         if !self.capable {
             return;
@@ -1204,9 +1199,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// Hold back the pair of a path just discarded (draft Section 5.6, "No
-    /// scheduled retry"): it is not admitted again until it is released.
-    /// With multipath disabled nothing is held.
+    /// Hold back the pair of a path just discarded, since FRC-1203 forbids
+    /// trying a forgotten address again on a schedule: it is not admitted
+    /// again until it is released. With multipath disabled nothing is held.
     fn shelve(&mut self, to: PathRef) {
         if !self.params.cfg.enabled {
             return;
@@ -1216,14 +1211,12 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
             .hold(to.transport, to.addr, |t, a| set.find(t, a).is_some());
     }
 
-    /// A probe from the peer (draft Section 5.1, step 2): find or create
-    /// its path, count the probe's `frame` there, record its `ACTIVE` flag,
-    /// and answer it on the pair it came from. A path the probe created is
-    /// probed in this step, and one it brought back from Dead, where path
-    /// policy allows, at once. A
-    /// probe that would create a path, or move one, against path policy
-    /// (Section 5.5) is refused: not answered, and nothing learned or
-    /// moved.
+    /// A probe from the peer (FRC-1203): find or create its path, count the
+    /// probe's `frame` there, record its `ACTIVE` flag, and answer it on
+    /// the pair it came from. A path the probe created is probed in this
+    /// step, and one it brought back from Dead, where path policy allows,
+    /// at once. A probe that would create a path, or move one, against path
+    /// policy is refused: not answered, and nothing learned or moved.
     fn probe(
         &mut self,
         now: C::Instant,
@@ -1268,26 +1261,24 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         });
     }
 
-    /// Find the path a probe from `from` concerns, in the draft's order: by
-    /// the peer's `path_id` on the arrival transport, then by the pair, and
-    /// otherwise a new Probing path within the limits. A path found by its
-    /// identifier moves to the probe's address only when no other path
-    /// holds that pair, and never while it is the link's original path and
-    /// the only one. A Dead path found becomes Probing only where
-    /// [`Self::revives`] allows it (draft Section 5.6, the Dead row for a
-    /// probe received and accepted, "Policy allows" read as the rules for a
-    /// path the probe would create): the peer's probe brings a Dead path
-    /// other than the original back exactly where a probe from its pair
-    /// could create a path. Elsewhere a probe that finds a held Dead path
-    /// is answered and leaves it Dead, while one that finds no path at its
-    /// pair is refused. Returns the path's index, or `None` with the probe
-    /// refused.
+    /// Find the path a probe from `from` concerns, in the order FRC-1203
+    /// gives: by the peer's `path_id` on the arrival transport, then by the
+    /// pair, and otherwise a new Probing path within the limits. A path
+    /// found by its identifier moves to the probe's address only when no
+    /// other path holds that pair, and never while it is the link's
+    /// original path and the only one. A Dead path found becomes Probing
+    /// only where [`Self::revives`] allows it (FRC-1203 asks that the path
+    /// be allowed, read here as the rules for a path the probe would
+    /// create): the peer's probe brings a Dead path other than the original
+    /// back exactly where a probe from its pair could create a path.
+    /// Elsewhere a probe that finds a held Dead path is answered and leaves
+    /// it Dead, while one that finds no path at its pair is refused.
+    /// Returns the path's index, or `None` with the probe refused.
     ///
-    /// Path policy applies to creating a path and to moving one (draft
-    /// Section 5.5 and Section 5.1, step 2, read as concerning a path the
-    /// probe would create): a probe that finds a path at its own pair is
-    /// taken whatever the rules, so the peer can prove a path this node
-    /// only dials, the original path included.
+    /// Path policy applies to creating a path and to moving one (FRC-1203):
+    /// a probe that finds a path at its own pair is taken whatever the
+    /// rules, so the peer can prove a path this node only dials, the
+    /// original path included.
     fn place(
         &mut self,
         now: C::Instant,
@@ -1328,23 +1319,22 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         Some(i)
     }
 
-    /// An ack from the peer (draft Section 5.1, step 3): it matches one of
-    /// our outstanding probes by (`echo_path_id`, `probe_id`), on whatever
-    /// transport it arrives, the capability probe outstanding included
-    /// (Section 5.2). Only a match records the peer's identifier, a round
-    /// trip, the proven MTU and the peer's `ACTIVE` flag, and makes the
-    /// path Live; a capability probe's answer gives no loss sample and
-    /// proves no MTU. A matching answer, one in time or to the capability
-    /// probe, ends a stop the path holds. An answer to a probe that has
-    /// timed out gives a round trip and nothing else: it does not end a
-    /// stop ([`Answer::matching`]). One to a probe sent more than
-    /// `LATE_AGE` before it, or no longer in the late record, is refused as
-    /// matching nothing. The ack's `frame` counts on the
-    /// path of the probe it answers, on time or late. A match from a new
-    /// address moves the path there only where path policy allows it, and
-    /// never while it is the link's original path and the only one; a move
-    /// refused or not made leaves the address as it was, and the rest of
-    /// the match stands.
+    /// An ack from the peer (FRC-1203): it matches one of our outstanding
+    /// probes by (`echo_path_id`, `probe_id`), on whatever transport it
+    /// arrives, the capability probe outstanding included. Only a match
+    /// records the peer's identifier, a round trip, the proven MTU and the
+    /// peer's `ACTIVE` flag, and makes the path Live; a capability probe's
+    /// answer gives no loss sample and proves no MTU. A matching answer,
+    /// one in time or to the capability probe, ends a stop the path holds.
+    /// An answer to a probe that has timed out gives a round trip and
+    /// nothing else: it does not end a stop ([`Answer::matching`]). One to
+    /// a probe sent more than `LATE_AGE` before it, or no longer in the
+    /// late record, is refused as matching nothing. The ack's `frame`
+    /// counts on the path of the probe it answers, on time or late. A match
+    /// from a new address moves the path there only where path policy
+    /// allows it, and never while it is the link's original path and the
+    /// only one; a move refused or not made leaves the address as it was,
+    /// and the rest of the match stands.
     fn ack(
         &mut self,
         now: C::Instant,
@@ -1442,8 +1432,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// A close from the peer, naming our identifier for the path (draft
-    /// Section 7.4): a Live or Suspect path becomes Dead.
+    /// A close from the peer, naming our identifier for the path
+    /// (FRC-1203): a Live or Suspect path becomes Dead.
     fn closed(&mut self, now: C::Instant, from: PathRef, msg: PathClose, out: &mut Outputs<D>) {
         let Some(i) = self.ours(msg.path_id) else {
             out.push(Output::Refused {
@@ -1463,13 +1453,13 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// The local transport `transport` lost or regained carrier (draft
-    /// Section 5.6). On a loss, the peer is told of each path on it (draft
-    /// Section 5.8), and each Live path on it becomes Suspect; nothing else
-    /// changes. On a return, each Dead path held on it, acked or not,
-    /// becomes Probing where [`Self::again`] allows it, its first probe
-    /// held to the floor ([`Self::revive`]), and every candidate held back
-    /// on it is released and offered for admission.
+    /// The local transport `transport` lost or regained carrier (FRC-1203).
+    /// On a loss, the peer is told of each path on it, and each Live path
+    /// on it becomes Suspect; nothing else changes. On a return, each Dead
+    /// path held on it, acked or not, becomes Probing where [`Self::again`]
+    /// allows it, its first probe held to the floor ([`Self::revive`]), and
+    /// every candidate held back on it is released and offered for
+    /// admission.
     fn carrier(
         &mut self,
         now: C::Instant,
@@ -1508,7 +1498,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// A send on `to` failed as unreachable: its path becomes Suspect if it
-    /// is Live (draft Section 5.6).
+    /// is Live (FRC-1203).
     fn unreachable(&mut self, now: C::Instant, to: PathRef, out: &mut Outputs<D>) {
         let Some(i) = self.set.find(to.transport, &to.addr) else {
             return;
@@ -1596,12 +1586,11 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// The local transport `transport` was removed, or its interface left
-    /// (`absent`) (draft Section 5.6): the peer is told of each path on it
-    /// (draft Section 5.8), and then every path on it is discarded at once,
-    /// the active path included. An absent interface's candidates are held
-    /// back, the discarded pairs among them, until it comes back; a removed
-    /// transport's are forgotten. Either way a pin of the transport is
-    /// lifted.
+    /// (`absent`) (FRC-1203): the peer is told of each path on it, and then
+    /// every path on it is discarded at once, the active path included. An
+    /// absent interface's candidates are held back, the discarded pairs
+    /// among them, until it comes back; a removed transport's are
+    /// forgotten. Either way a pin of the transport is lifted.
     fn removed(&mut self, transport: TransportId, absent: bool, out: &mut Outputs<D>) {
         if self
             .pin
@@ -1637,10 +1626,10 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Tell a capable peer that each path on `transport` whose identifier
-    /// it gave us is going away, for `reason` (draft Section 5.8): one
-    /// `PathClose` per path, naming the peer's identifier for it, all on
-    /// the one Live path [`Self::away`] picks off that transport. With no
-    /// such path, nothing is sent.
+    /// it gave us is going away, for `reason` (FRC-1203): one `PathClose`
+    /// per path, naming the peer's identifier for it, all on the one Live
+    /// path [`Self::away`] picks off that transport. With no such path,
+    /// nothing is sent.
     fn farewell(&self, transport: TransportId, reason: PathCloseReason, out: &mut Outputs<D>) {
         if !self.speaks() {
             return;
@@ -1677,9 +1666,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
             .or_else(|| (0..self.set.len()).find(usable))
     }
 
-    /// Choose the active path after the input and the expiry (draft
-    /// Section 5.7), given the active path's identifier and state before
-    /// the step.
+    /// Choose the active path after the input and the expiry (FRC-1203),
+    /// given the active path's identifier and state before the step.
     ///
     /// A Suspect active path gives way to the best Live path, and a Dead
     /// one, or one being probed again after Dead, to the best Live path,
@@ -1706,9 +1694,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// acked path being probed again after Dead, is probed at once
     /// ([`Self::rescued`]), within the discovery limit [`Self::sends`]
     /// applies. With nothing Live, the path made active in place of a
-    /// discarded active path is probed at once too (Section 5.7): a
-    /// Suspect or Probing one here, and a Dead one by that rule, where the
-    /// probe rules allow it, as Section 5.6 has it.
+    /// discarded active path is probed at once too (FRC-1203): a Suspect or
+    /// Probing one here, and a Dead one by that rule, where the probe rules
+    /// allow it.
     fn select(
         &mut self,
         now: C::Instant,
@@ -1788,7 +1776,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Whether path `i` is probed at once when the active path fails with
-    /// nothing Live (Section 5.7): an acked path that is Dead, where
+    /// nothing Live (FRC-1203): an acked path that is Dead, where
     /// [`Self::again`] allows it, or that is being probed again after Dead,
     /// whether the peer's probe, its carrier's return or its rediscovery
     /// brought it back. The discovery limit is applied where the probe is
@@ -1859,31 +1847,31 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// The discretionary change from the Live active path `a` at `now`, if
-    /// one is due (draft Section 5.7 and its note, and the note of Section
-    /// 5.5), to the Live, acked path [`select::choose`] ranks first. When
-    /// the operator's pin names that path and not `a`, the change is due at
-    /// once, as [`Switch::Pinned`], whatever its tier and samples. When
-    /// its tier is higher than `a`'s, the change is due at once, whatever
-    /// its samples, so a backup or never path gives way as soon as a path
-    /// of a higher tier is Live. Otherwise the path must have
-    /// enough samples to be scored, and either carry a `FilterAnnounce`
-    /// while `a` cannot, be preferred while `a` is not, run over a known
-    /// medium faster than `a`'s, also known ([`select::quicker`]), or score
-    /// better than `a`, also scored, by more than the switch margin, or by
-    /// any amount when the latest change of active path was mandatory and
-    /// left it, or `a`, scored, must score more than the switch margin
-    /// times the best score [`select::best`] finds, so it holds the link by
-    /// no precedence (the path taken may itself hold its place by one); a
-    /// change for any of those last three, on score, waits
-    /// while [`select::held`] holds it, and a change for a faster medium
-    /// while [`select::waits`] holds it, so load on `a` alone does not hand
-    /// the link to a path slower at its best; and that must hold at every
-    /// step for the switch dwell.
-    /// The dwell starts at the first step at which it holds, starts again
-    /// when the path ranked first changes, and ends at any step at which it
-    /// does not hold, so a path that only scores the same as `a` never
-    /// takes its place unless it alone carries a `FilterAnnounce`, is
-    /// preferred, or runs over a faster known medium.
+    /// one is due, to the Live, acked path [`select::choose`] ranks first.
+    /// FRC-1203 lets a node change to another Live path at any time and
+    /// leaves it to the node how it compares them. When the operator's pin
+    /// names that path and not `a`, the change is due at once, as
+    /// [`Switch::Pinned`], whatever its tier and samples. When its tier is
+    /// higher than `a`'s, the change is due at once, whatever its samples,
+    /// so a backup or never path gives way as soon as a path of a higher
+    /// tier is Live. Otherwise the path must have enough samples to be
+    /// scored, and either carry a `FilterAnnounce` while `a` cannot, be
+    /// preferred while `a` is not, run over a known medium faster than
+    /// `a`'s, also known ([`select::quicker`]), or score better than `a`,
+    /// also scored, by more than the switch margin, or by any amount when
+    /// the latest change of active path was mandatory and left it, or `a`,
+    /// scored, must score more than the switch margin times the best score
+    /// [`select::best`] finds, so it holds the link by no precedence (the
+    /// path taken may itself hold its place by one); a change for any of
+    /// those last three, on score, waits while [`select::held`] holds it,
+    /// and a change for a faster medium while [`select::waits`] holds it,
+    /// so load on `a` alone does not hand the link to a path slower at its
+    /// best; and that must hold at every step for the switch dwell. The
+    /// dwell starts at the first step at which it holds, starts again when
+    /// the path ranked first changes, and ends at any step at which it does
+    /// not hold, so a path that only scores the same as `a` never takes its
+    /// place unless it alone carries a `FilterAnnounce`, is preferred, or
+    /// runs over a faster known medium.
     fn better(&mut self, now: C::Instant, a: usize, env: &Env<'_>) -> Option<(usize, Switch)> {
         let margin = self.params.cfg.switch_margin;
         let field = self.rivals(env);
@@ -1977,9 +1965,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Apply each trip [`Self::charge`] recorded, in set order: the path
-    /// becomes Dead as of the failure that tripped it (draft Section 5.6),
-    /// if it may still trip. A trip that no longer may, since the paths
-    /// that made it possible have left Live or Suspect, is dropped.
+    /// becomes Dead as of the failure that tripped it (FRC-1203), if it may
+    /// still trip. A trip that no longer may, since the paths that made it
+    /// possible have left Live or Suspect, is dropped.
     fn trips(&mut self, out: &mut Outputs<D>) {
         for i in 0..self.set.len() {
             let Some(at) = self.set.path_mut(i).and_then(|p| p.live_mut().untrip()) else {
@@ -1992,8 +1980,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Whether path `i` may be marked Dead for its authentication failures
-    /// (draft Sections 5.3 and 5.6): it is Live or Suspect, and another
-    /// path is Live or acked Suspect.
+    /// (FRC-1203): it is Live or Suspect, and another path is Live or acked
+    /// Suspect.
     fn trippable(&self, i: usize) -> bool {
         let open = matches!(self.state(i), Some(PathState::Live | PathState::Suspect));
         let other = self.set.paths().iter().enumerate().any(|(j, p)| {
@@ -2007,16 +1995,16 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// before `now`, oldest first on each path, except one whose verdict
     /// waits for the verdict cap while the peer's session datagrams arrive
     /// on its path (`Liveness::expire`), and apply the state changes
-    /// the counts cause (draft Section 5.6): a Live path with `suspect` in
-    /// a row becomes Suspect, a Suspect one with `retire` becomes Dead, and
-    /// a Probing one with `discovery` becomes Dead. Each such change
-    /// carries the timeout the probe that made it was sent under, not the
-    /// timeout the path would give a probe sent now: round trips learned
-    /// after it went, a late answer's among them, do not reach it, nor
-    /// does a verdict held to the cap. A Dead path's count
-    /// only spaces its probes. Only a Live path's timeouts are ETX loss
-    /// samples. A capability probe timed out counts on no path; the last
-    /// of the first round reports the link not capable (Section 5.2).
+    /// the counts cause (FRC-1203): a Live path with `suspect` in a row
+    /// becomes Suspect, a Suspect one with `retire` becomes Dead, and a
+    /// Probing one with `discovery` becomes Dead. Each such change carries
+    /// the timeout the probe that made it was sent under, not the timeout
+    /// the path would give a probe sent now: round trips learned after it
+    /// went, a late answer's among them, do not reach it, nor does a
+    /// verdict held to the cap. A Dead path's count only spaces its probes.
+    /// Only a Live path's timeouts are ETX loss samples. A capability probe
+    /// timed out counts on no path; the last of the first round reports the
+    /// link not capable.
     fn expire(&mut self, now: C::Instant, overdue: bool, out: &mut Outputs<D>) {
         let cfg = self.params.cfg;
         for i in 0..self.set.len() {
@@ -2048,8 +2036,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// The state path `i`'s count of unanswered probes takes it to (draft
-    /// Section 5.6), and why, when it has reached its state's limit:
+    /// The state path `i`'s count of unanswered probes takes it to
+    /// (FRC-1203), and why, when it has reached its state's limit:
     /// `suspect` for a Live path, `retire` for a Suspect one and
     /// `discovery` for a Probing one. A Dead path's count changes no state.
     fn worn(&self, i: usize) -> Option<(PathState, Why)> {
@@ -2064,10 +2052,10 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         (path.live().misses() >= u32::from(limit)).then_some((next, why))
     }
 
-    /// Discard each Dead path whose grace has ended (draft Section 5.6):
-    /// one never acked, and an acked one only while a path of the link is
-    /// Live. The active path is never discarded here. Nothing schedules a
-    /// discarded pair again: it is held back.
+    /// Discard each Dead path whose grace has ended (FRC-1203): one never
+    /// acked, and an acked one only while a path of the link is Live. The
+    /// active path is never discarded here. Nothing schedules a discarded
+    /// pair again: it is held back.
     fn grace(&mut self, now: C::Instant, out: &mut Outputs<D>) {
         let live = self.any_live();
         let mut i = 0;
@@ -2177,15 +2165,14 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// Whether path `i` has stopped answering (draft Section 5.6), and if
-    /// so the instant from which its next probe on its own cadence may go.
-    /// A path that is not Probing stops once `PATH_SILENCE_MAX` has passed
-    /// since the earliest probe no matching answer has followed, at that
-    /// instant, if it has not already; entering Dead stops it too
-    /// ([`Self::shift`]). A stop, once held, holds whatever the path's
-    /// state, a Probing path brought back by carrier or rediscovery
-    /// included, until a matching answer or the peer's probe bringing the
-    /// path back from Dead ends it.
+    /// Whether path `i` has stopped answering (FRC-1203), and if so the
+    /// instant from which its next probe on its own cadence may go. A path
+    /// that is not Probing stops once `PATH_SILENCE_MAX` has passed since
+    /// the earliest probe no matching answer has followed, at that instant,
+    /// if it has not already; entering Dead stops it too ([`Self::shift`]).
+    /// A stop, once held, holds whatever the path's state, a Probing path
+    /// brought back by carrier or rediscovery included, until a matching
+    /// answer or the peer's probe bringing the path back from Dead ends it.
     fn stopped(&mut self, i: usize, now: C::Instant) -> Option<C::Instant> {
         let probing = self.state(i) == Some(PathState::Probing);
         let active = self.set.active_index() == Some(i);
@@ -2201,12 +2188,11 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Whether path `i` is Probing and has sent all `discovery` probes it
-    /// may (draft Section 5.6, the Probing rows; `MAX_DISCOVERY_PROBES`,
-    /// Appendix A): every probe sent while Probing counts, at once or on
-    /// the cadence, the unanswered ones and those still outstanding. A
-    /// probe still outstanding from before the path left Dead is counted
-    /// here only until it times out, which counts as no miss, so it can
-    /// put a probe off but never takes one of the eight.
+    /// may (FRC-1203 allows eight at most): every probe sent while Probing
+    /// counts, at once or on the cadence, the unanswered ones and those
+    /// still outstanding. A probe still outstanding from before the path
+    /// left Dead is counted here only until it times out, which counts as
+    /// no miss, so it can put a probe off but never takes one of the eight.
     fn spent(&self, i: usize) -> bool {
         let limit = usize::from(self.params.cfg.discovery);
         self.state(i) == Some(PathState::Probing)
@@ -2221,10 +2207,10 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// the moment it went, so a path whose cadence has since quickened (one
     /// answered back to Live from Dead or Probing, made our active path, or
     /// marked `ACTIVE` by the peer) is probed at its new cadence from now
-    /// on, not when the old interval ends (draft Section 5.6). A path that
-    /// has stopped answering is not brought earlier than the floor's
-    /// instant ([`Self::stopped`]), nor one whose connection is held back
-    /// earlier than its bound's (`Liveness::barred`).
+    /// on, not when the old interval ends. A path that has stopped
+    /// answering is not brought earlier than the floor's instant
+    /// ([`Self::stopped`]), nor one whose connection is held back earlier
+    /// than its bound's (`Liveness::barred`).
     fn pace(&mut self, i: usize, now: C::Instant) {
         let by = deadline(now, self.interval(i));
         let by = self.stopped(i, now).map_or(by, |free| by.max(free));
@@ -2299,9 +2285,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
 
     /// Count the frame of the path message being stepped, `frame` as
     /// [`Self::account`] took it, on path `i`, the path the message
-    /// concerns (draft Sections 5.1 and 5.3), when the frame's pair gave
-    /// it to another path or to none: the frame leaves that path's counts
-    /// and joins path `i`'s.
+    /// concerns, when the frame's pair gave it to another path or to none:
+    /// the frame leaves that path's counts and joins path `i`'s.
     fn attribute(&mut self, i: usize, frame: Option<(Option<u32>, usize)>, now: C::Instant) {
         let Some((from, len)) = frame else {
             return;
@@ -2320,21 +2305,21 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
 
     /// Whether the link holds only its original path: only then may a
     /// frame roam a path, as FMP v1's rule for the peer's address does
-    /// (draft Section 5.3).
+    /// (FRC-1203).
     fn single(&self) -> bool {
         self.set.len() == 1 && self.set.get(0).map(PeerPath::path_id) == self.original
     }
 
     /// Move path `i` to the address of `to` when an authenticated path
     /// message attributed to it arrives from there, on its own transport,
-    /// and no other path holds that pair (draft Section 5.3), unless path
-    /// policy refuses the path at its new address (Section 5.5): a moved
-    /// path is probed there. The original path is never refused. While the
-    /// link's only path is its original path no path message moves it,
-    /// since FMP v1's address rule governs that path (Section 5.3). The
-    /// path has the connection the message came on, so one it needed or
-    /// waited for at the old address is waited for no longer. The
-    /// slot that aimed at the old address goes back to the host.
+    /// and no other path holds that pair (FRC-1203), unless path policy
+    /// refuses the path at its new address: a moved path is probed there.
+    /// The original path is never refused. While the link's only path is
+    /// its original path no path message moves it, since FMP v1's address
+    /// rule governs that path. The path has the connection the message came
+    /// on, so one it needed or waited for at the old address is waited for
+    /// no longer. The slot that aimed at the old address goes back to the
+    /// host.
     fn follow(
         &mut self,
         i: usize,
@@ -2383,13 +2368,13 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Whether path policy lets this node probe `to` as a new path: a
-    /// candidate (draft Sections 5.1, step 1, and 5.5).
+    /// candidate (FRC-1203).
     fn probes(&self, to: &PathRef, env: &Env<'_>) -> Result<(), Rule> {
         rules::probe(env.facts, self.scope, self.mixed(), to.transport, &to.addr)
     }
 
     /// Whether path policy lets a probe from `to` create a path there
-    /// (draft Sections 5.1, step 2, and 5.5).
+    /// (FRC-1203).
     fn creates(&self, to: &PathRef, env: &Env<'_>) -> Result<(), Rule> {
         rules::admit(env.facts, self.scope, self.mixed(), to.transport, &to.addr)
     }
@@ -2397,18 +2382,17 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// Whether path policy lets this node probe the held Dead path `i`
     /// again: on carrier's return, on finding the peer again, at the Dead
     /// cadence, at once when the active path leaves Live or when asked for
-    /// at once otherwise (draft Section 5.6, "Policy allows"), read as the
-    /// rules for probing a candidate, the original path always
-    /// ([`Self::holds`]).
+    /// at once otherwise. FRC-1203 asks that the path be allowed, which is
+    /// read here as the rules for probing a candidate, the original path
+    /// always ([`Self::holds`]).
     fn again(&self, i: usize, env: &Env<'_>) -> Result<(), Rule> {
         self.holds(i, env, rules::probe)
     }
 
     /// Whether path policy lets the peer's accepted probe bring the held
-    /// Dead path `i` back to Probing (draft Section 5.6, the Dead row for a
-    /// probe received and accepted, "Policy allows"), read as the rules for
-    /// a path that probe would create (Sections 5.1, step 2, and 5.5), the
-    /// original path always ([`Self::holds`]).
+    /// Dead path `i` back to Probing. FRC-1203 asks that the path be
+    /// allowed, which is read here as the rules for a path that probe would
+    /// create, the original path always ([`Self::holds`]).
     fn revives(&self, i: usize, env: &Env<'_>) -> Result<(), Rule> {
         self.holds(i, env, rules::admit)
     }
@@ -2433,9 +2417,9 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Send a capability probe, while the peer is not known to be capable
-    /// and multipath is enabled (draft Section 5.2): only while a
-    /// candidate allows it ([`Self::gate`], read now), one at a time, at
-    /// the record's schedule, on the original path, of the smallest size,
+    /// and multipath is enabled: only while a candidate allows it
+    /// ([`Self::gate`], read now), on the original path and of the smallest
+    /// size, as FRC-1203 has it, one at a time, at the record's schedule,
     /// carrying the original path's identifier and a `probe_id` of its
     /// sequence. The probe is held in the record, not the path's ring.
     fn ask(&mut self, now: C::Instant, env: &Env<'_>, out: &mut Outputs<D>) {
@@ -2469,8 +2453,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Whether the link holds a candidate that allows capability probes
-    /// (draft Section 5.2): one not held back, whose pair is not held as a
-    /// path, that path policy lets this node probe under the facts now.
+    /// (FRC-1203): one not held back, whose pair is not held as a path,
+    /// that path policy lets this node probe under the facts now.
     fn gate(&self, env: &Env<'_>) -> bool {
         self.table.iter().any(|e| {
             !e.held()
@@ -2492,23 +2476,24 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Send a probe on path `i`, and schedule the next. While the path is
-    /// unproven, Probing or Dead it is padded to the link MTU (draft
-    /// Section 5.1, step 1, where padding is local), except that once a
-    /// padded probe of its current state has gone unanswered its sizes
-    /// step down a ladder, the smallest last (`Liveness::size`): a hop
-    /// narrower than our link MTU, or a receiver whose buffer is smaller,
-    /// drops a padded probe, and the first size answered is proven; a
-    /// smallest one answered proves the path, though no MTU, so a path
-    /// proven so is no worse off than a link of one path between two nodes
-    /// whose MTUs differ. Each change of the size proven goes to the shell
-    /// in an `Output::Proven`, and a Live path proven below its link MTU
-    /// searches upward beside these probes ([`Self::seek`]). A Dead path
-    /// on a connection-oriented transport, re-checked after it carried the
-    /// link, that has proven a size is probed at that size, not on the
-    /// ladder, so its probes never close the connection with one oversized.
-    /// On a connectionless transport such a path keeps the ladder, so a
-    /// path whose MTU shrank during its outage is still found. Otherwise the probe is of the smallest size. It goes unanswered
-    /// after the probe timeout. Nothing goes when the path's ring is full.
+    /// unproven, Probing or Dead it is padded to the link MTU (FRC-1203
+    /// leaves the padding to the node), except that once a padded probe of
+    /// its current state has gone unanswered its sizes step down a ladder,
+    /// the smallest last (`Liveness::size`): a hop narrower than our link
+    /// MTU, or a receiver whose buffer is smaller, drops a padded probe,
+    /// and the first size answered is proven; a smallest one answered
+    /// proves the path, though no MTU, so a path proven so is no worse off
+    /// than a link of one path between two nodes whose MTUs differ. Each
+    /// change of the size proven goes to the shell in an `Output::Proven`,
+    /// and a Live path proven below its link MTU searches upward beside
+    /// these probes ([`Self::seek`]). A Dead path on a connection-oriented
+    /// transport, re-checked after it carried the link, that has proven a
+    /// size is probed at that size, not on the ladder, so its probes never
+    /// close the connection with one oversized. On a connectionless
+    /// transport such a path keeps the ladder, so a path whose MTU shrank
+    /// during its outage is still found. Otherwise the probe is of the
+    /// smallest size. It goes unanswered after the probe timeout. Nothing
+    /// goes when the path's ring is full.
     fn send(&mut self, i: usize, now: C::Instant, env: &Env<'_>, out: &mut Outputs<D>) {
         let flags = self.flags(i);
         let interval = self.interval(i);
@@ -2549,13 +2534,12 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// Send a search probe on path `i` just ahead of its probe at its
     /// cadence, where one may go (`Liveness::seek_size`): the path is Live,
     /// on a connectionless transport, since on a stream binding an oversized
-    /// probe closes the connection (draft Section 5.1), with no probe
-    /// unanswered in its current run, so the search never rides a run that
-    /// could reach `PATH_TIMEOUT_K`. A search probe outstanding is judged
-    /// first (`Liveness::seek_judge`). Search probes go at most once per
-    /// standby interval, are held outside the ring, and are judged lost
-    /// after the probe timeout; their loss is neither a miss nor an ETX
-    /// sample.
+    /// probe closes the connection, and has no probe unanswered in its
+    /// current run, so the search never rides a run that could make the
+    /// path Suspect. A search probe outstanding is judged first
+    /// (`Liveness::seek_judge`). Search probes go at most once per standby
+    /// interval, are held outside the ring, and are judged lost after the
+    /// probe timeout; their loss is neither a miss nor an ETX sample.
     fn seek(&mut self, i: usize, now: C::Instant, env: &Env<'_>, out: &mut Outputs<D>) {
         let flags = self.flags(i);
         let gap = self.params.cfg.standby_interval;
@@ -2614,7 +2598,7 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// The flags of a path message on path `i`: `ACTIVE` exactly when it is
-    /// our active path (draft Section 5.7).
+    /// our active path (FRC-1203).
     fn flags(&self, i: usize) -> PathFlags {
         PathFlags::with_active(self.set.active_index() == Some(i))
     }
@@ -2632,8 +2616,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
 
     /// Whether path `i` is probed at all: the bundle speaks, the path is
     /// not the link's one path while Live (FMP's heartbeat covers that),
-    /// it is not a Dead path never acked (draft Section 5.6), and no
-    /// connection is being opened for it.
+    /// it is not a Dead path never acked (FRC-1203), and no connection is
+    /// being opened for it.
     fn probed(&self, i: usize) -> bool {
         let Some(p) = self.set.get(i) else {
             return false;
@@ -2644,8 +2628,8 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// Whether the bundle may send path messages and ask for connections:
-    /// multipath is enabled and the peer has shown it implements it (draft
-    /// Sections 5.2 and 8.2).
+    /// multipath is enabled and the peer has shown it implements it
+    /// (FRC-1203).
     fn speaks(&self) -> bool {
         self.params.cfg.enabled && self.capable
     }
@@ -2657,10 +2641,10 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     }
 
     /// How many probes path `i` may keep outstanding: the ring on a Live or
-    /// Suspect path, and one on a Probing or Dead path, whose rows send the
-    /// next probe when the last goes unanswered, unless a probe is asked
-    /// for at once. On a Probing path a probe at once still counts toward
-    /// the discovery limit ([`Self::spent`]).
+    /// Suspect path, and one on a Probing or Dead path, where the next
+    /// probe goes once the last has gone unanswered, unless a probe is
+    /// asked for at once. On a Probing path a probe at once still counts
+    /// toward the discovery limit ([`Self::spent`]).
     fn cap(&self, i: usize, urgent: bool) -> usize {
         let ring = usize::from(self.params.cfg.ring);
         match self.state(i) {
@@ -2675,13 +2659,14 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
         }
     }
 
-    /// The interval from a probe on path `i` to the next (draft Section
-    /// 5.6). Live or Suspect: the active interval on our active path or one
-    /// the peer marks `ACTIVE`, else the standby interval. Probing: from
-    /// the active interval, doubling with each unanswered probe up to the
-    /// heartbeat interval. Dead: from the standby interval, doubling up to
-    /// the Dead cap, or, while its stop re-checks a path that carried the
-    /// link, the stop's least gap within the same bounds: the standby
+    /// The interval from a probe on path `i` to the next, which FRC-1203
+    /// leaves to the node but for the least gaps on a path that has stopped
+    /// answering. Live or Suspect: the active interval on our active path
+    /// or one the peer marks `ACTIVE`, else the standby interval. Probing:
+    /// from the active interval, doubling with each unanswered probe up to
+    /// the heartbeat interval. Dead: from the standby interval, doubling up
+    /// to the Dead cap, or, while its stop re-checks a path that carried
+    /// the link, the stop's least gap within the same bounds: the standby
     /// interval through the span, then doubling. On a path that has
     /// stopped answering the floor may hold a probe later than this.
     fn interval(&self, i: usize) -> Duration {
@@ -2734,13 +2719,13 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// Record the `ACTIVE` flag of the peer's probe or matched ack on path
     /// `i`, which the current step leaves in state `next`. When it goes from
     /// set to clear, the path is probed at once: the change prompts a probe
-    /// and changes no state (draft Section 5.6, where the prompt is a may).
-    /// Not on a path the step leaves Probing, which carries none of our data
-    /// and probes on its own discovery cadence: there an early probe would
-    /// only spend `MAX_DISCOVERY_PROBES` on the peer's changes of flag,
-    /// faster than a slow path's answers come back. The probe at once is not
-    /// held to the floor of a path that has stopped answering, nor counted
-    /// there.
+    /// and changes no state (FRC-1203, which allows the probe and does not
+    /// require it). Not on a path the step leaves Probing, which carries
+    /// none of our data and probes on its own discovery cadence: there an
+    /// early probe would only spend the discovery probes on the peer's
+    /// changes of flag, faster than a slow path's answers come back. The
+    /// probe at once is not held to the floor of a path that has stopped
+    /// answering, nor counted there.
     fn flag(&mut self, i: usize, active: bool, next: PathState) {
         if let Some(p) = self.set.path_mut(i) {
             let live = p.live_mut();
@@ -2773,14 +2758,14 @@ impl<C: Clock, E: EntropySource, D: Default> Bundle<C, E, D> {
     /// Move path `i` to `next` for `why`, and log it, with `timeout`, the
     /// probe timeout of the probe whose timeout made the change, when one
     /// did ([`Output::State`]). Every change of state
-    /// starts the unanswered count again (draft Section 5.6, path
-    /// lifetime), and leaving Dead also keeps a probe still outstanding
-    /// from before from counting when it times out. Leaving Live records
-    /// the instant, and whether the path was our active path then.
-    /// Entering Dead gives up the outstanding probes, schedules the Dead
-    /// cadence's first probe a standby interval on, and stops the path
-    /// answering, unless the silence clock stopped it sooner or it already
-    /// holds a stop.
+    /// starts the unanswered count again, which FRC-1203 asks only of a
+    /// Dead path going back to Probing, and leaving Dead also keeps a probe
+    /// still outstanding from before from counting when it times out.
+    /// Leaving Live records the instant, and whether the path was our
+    /// active path then. Entering Dead gives up the outstanding probes,
+    /// schedules the Dead cadence's first probe a standby interval on, and
+    /// stops the path answering, unless the silence clock stopped it sooner
+    /// or it already holds a stop.
     fn shift(
         &mut self,
         i: usize,

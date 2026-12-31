@@ -33,8 +33,9 @@ use crate::proto::rekey as rekeys;
 use crate::time::Duration;
 
 /// The path machine's settings a node derives at the default configuration
-/// with multipath `on`: the draft's values, enabled by the setting, with
-/// kinds mixed, as `node.path.mix_kinds` defaults, and the 10 s heartbeat.
+/// with multipath `on`: the values of `Config::draft`, enabled by the
+/// setting, with kinds mixed, as `node.path.mix_kinds` defaults, and the
+/// 10 s heartbeat.
 pub fn path(on: bool) -> paths::Params {
     paths::Params::new(paths::Config {
         enabled: on,
@@ -42,7 +43,7 @@ pub fn path(on: bool) -> paths::Params {
         heartbeat: Duration::from_secs(10),
         ..paths::Config::draft()
     })
-    .expect("the draft's values with a 10 s heartbeat are valid")
+    .expect("Config::draft with a 10 s heartbeat is valid")
 }
 
 /// The link rekey settings a node derives at the default configuration

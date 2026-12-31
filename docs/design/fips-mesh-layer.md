@@ -605,8 +605,9 @@ on a session younger than 30 s for a fresh dial.
 
 A rekey msg1 carries nothing fresh, so a copy of one still authenticates
 after its cycle has ended. Each link remembers the ephemeral key of every
-msg1 it answered or refused, which the msg1's encryption binds whatever its
-header says, and refuses a later copy of any of them. The node keeps a
+msg1 it answered or refused, and refuses a later copy of any of them. It
+compares the last 32 bytes of the key, since the header and the key's first
+byte can be changed in a copy that still authenticates. The node keeps a
 closed link's memory under the peer's identity and startup epoch, for up to
 twice as many links as `node.limits.max_peers`, and hands it to the next
 link with that peer at that epoch. A peer that resends a msg1 this node

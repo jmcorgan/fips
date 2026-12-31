@@ -47,7 +47,7 @@ const DEFAULT_UDP_RECV_BUF: usize = 2 * 1024 * 1024;
 const DEFAULT_UDP_SEND_BUF: usize = 2 * 1024 * 1024;
 
 /// A transport's part in a link's paths (`role`), the operator's local
-/// policy of the multipath draft (Section 5.5, the note). Only a node with
+/// policy, which FRC-1203 leaves to the node. Only a node with
 /// `node.path.enabled` acts on it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,9 +85,9 @@ impl TransportRole {
 }
 
 /// Whether a transport's paths run over a local medium or face the
-/// Internet (`kind`, multipath draft Section 5.5). Set on UDP or TCP, it
-/// overrides the kind the peer's address implies; every other transport
-/// has the kind its medium fixes, and refuses the setting.
+/// Internet (`kind`), a distinction of this implementation's own. Set on
+/// UDP or TCP, it overrides the kind the peer's address implies; every
+/// other transport has the kind its medium fixes, and refuses the setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PathKind {

@@ -1,25 +1,26 @@
 # One peer, several paths: switchover without a second handshake
 
-> **Status.** This describes the node's multipath as it is built: the
-> switchover feature of the FIPS multipath version 1 draft. It is on by
-> default, and `node.path.enabled: false` turns it off. Aggregation, the
-> draft's second feature, is not implemented.
+> **Status.** This describes the node's multipath as it is built: its
+> implementation of FRC-1203, "FIPS Multipath Version 1". It is on by
+> default, and `node.path.enabled: false` turns it off. Sending over several
+> paths at once (aggregation), which FRC-1203 leaves out, is not
+> implemented.
 >
-> **Conformance.** The node claims the draft's **switchover** level:
-> Sections 4, 5, 7 and 8 and Appendix A, with every `PathAck` field filled
-> as Section 6.5 requires, but for one rule. The path that carried the link
-> when it went silent is probed every second for 30 seconds before its gaps
-> double (Liveness, below), where Section 5.6 has every path that has
-> stopped answering double its gaps from one second up to 30 seconds.
-> Holding a probe's verdict while the peer's session datagrams still arrive
-> on its path conforms as written, since the draft leaves the probe timeout
-> to the node. Taking a path's MTU from a smaller size the path has proven
-> it carries (Proving a path, below) is not yet described in the draft's
-> Section 5.11, but FRC-1201's path-MTU rules allow it. The draft is the
-> reference for what a peer can observe. This document explains why the
-> design is what it is and records
-> the choices the draft leaves to a node. The constants the draft marks
-> "value proposed" are not calibrated, here or there.
+> **Conformance.** The node implements FRC-1203, with every `PathAck` field
+> filled, but for one recommendation: a link of one path is not probed when
+> the peer has been silent for longer than a heartbeat interval (Liveness,
+> below). Three things the node does are choices FRC-1203 allows. The path
+> that carried the link when it went silent is probed every second for 30
+> seconds before its gaps double (Liveness, below), where every other path
+> that has stopped answering doubles its gaps from one second up to 30
+> seconds. A probe's verdict is held while the peer's session datagrams
+> still arrive on its path, since how long to wait for an answer is left to
+> the node. And a path's MTU is taken from a smaller size the path has
+> proven it carries (Proving a path, below), which FRC-1201's path-MTU rules
+> allow too. FRC-1203 is the reference for what a peer can observe. This
+> document explains why the design is what it is and records the choices
+> FRC-1203 leaves to a node. The values that limit the node's probing and
+> how long it keeps a Dead path are not calibrated.
 
 **Component:** `crates/fips-core/src/proto/path` (the machine of one link's paths, its
 wire format and its rules, with no I/O), `crates/fips/src/node/handlers/path.rs` and
@@ -367,7 +368,7 @@ loaded cable beside Wi-Fi: the cable's medium would take the link back one
 dwell later, so that move waits out the horizon too. A move to a faster
 known medium waits the same way while the path it would take scores
 outside the margin of the active path's score over the horizon. A
-horizon at least as long as the round-trip window, as at the draft's
+horizon at least as long as the round-trip window, as at this node's
 values, holds every sample the window does, so that score is never above
 the one over the window. Idle on a steady round trip the two are equal,
 and a cable within the margin of Wi-Fi takes the link after the dwell. On
@@ -402,8 +403,7 @@ When the active path changes, the measurements are about to shift to a
 different medium, so the node holds the cost at its value from before the
 change until the switch dwell has passed and two receiver reports have
 arrived since. Without the hold one switch could reparent the tree. The
-hold is this node's choice: the draft leaves a bundle's link cost to the
-node.
+hold is this node's own choice: FRC-1203 has no rule for a link's cost.
 
 MMP stays per link. One-way delay, jitter and spin are sampled only from
 frames on the peer's active path, the path of its latest link message that
@@ -495,8 +495,8 @@ the node's path handler.
 
 ## What it does not do
 
-- It does not spread traffic across paths. That is aggregation, the draft's
-  Section 6.
+- It does not spread traffic across paths. That is aggregation, which
+  FRC-1203 leaves out.
 - It does not move a session between peers or across a restart. A restart
   is a new handshake, and the bundle starts again.
 - It adds nothing a peer without multipath must understand, and nothing to

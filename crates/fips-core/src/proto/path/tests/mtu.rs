@@ -1,10 +1,10 @@
-//! The size a path proves (multipath v1 draft, Section 5.1, where padding is
-//! local): the ladder a Probing or Dead path's probes step down once a
-//! padded one goes unanswered, the upward search on a Live path on a
-//! connectionless transport, and the report of each change of the size
-//! proven. Every test drives a `Bundle` in the shell,
-//! through a stand-in hop that carries a probe only up to a given size and
-//! answers what it carries at once, at the size it came.
+//! The size a path proves (FRC-1203, which leaves padding to the node):
+//! the ladder a Probing or Dead path's probes step down once a padded one
+//! goes unanswered, the upward search on a Live path on a connectionless
+//! transport, and the report of each change of the size proven. Every test
+//! drives a `Bundle` in the shell, through a stand-in hop that carries a
+//! probe only up to a given size and answers what it carries at once, at
+//! the size it came.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;

@@ -24,12 +24,13 @@ it out. Handshake message bytes are opaque here.
   `Node` shows its connections, the `ConnAction` vocabulary, the
   snapshot type, the msg1 digests (`Msg1Digest` of the
   whole wire message, which recognises resends, and `EphemeralDigest` of
-  the ephemeral the msg1's AEAD binds, which recognises a copy whatever
-  its header says), the `poll_timeouts` decision (handshake timeout),
-  the outcome of the shell's Noise read of a msg1 (`WireOutcome`), the
-  refusals a msg1 is counted under (`InboundReject`), the promotion's
-  result and the cross-connection tie-break. Each handshake msg1 and
-  msg2 is classified by the settlement core (`proto::settle`).
+  the last 32 bytes of the msg1's ephemeral, which recognises a copy
+  whatever its header and the ephemeral's first byte say), the
+  `poll_timeouts` decision (handshake timeout), the outcome of the
+  shell's Noise read of a msg1 (`WireOutcome`), the refusals a msg1 is
+  counted under (`InboundReject`), the promotion's result and the
+  cross-connection tie-break. Each handshake msg1 and msg2 is classified
+  by the settlement core (`proto::settle`).
 - `state.rs`: `ConnectionState`, the bookkeeping of a connection in its
   handshake phase. It does not hold the link it runs on, which keys the
   node's handshake map, or a resend count, which the settlement core's

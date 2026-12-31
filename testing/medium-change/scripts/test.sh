@@ -20,12 +20,12 @@
 #
 # Everything above is round 1, with multipath off. Round 2 restarts both
 # nodes with multipath on and runs Phases 1 and 2 again. There a source move
-# between two capable peers makes the new address a candidate, not a roam,
-# and the old path keeps working (draft 5.3 and 5.4's Note), so Phase 2
-# accepts node-b's view of node-a at either address. Phase 4 then loses the
-# interface node-b is sending to: node-a's interface goes down, and node-b,
-# with no signal but its probes timing out, must move to the remaining path
-# within the K-timeout bound under the same session.
+# on a link that holds more than one path makes the new address a candidate,
+# not a roam, and the old path keeps working (FRC-1203), so Phase 2 accepts
+# node-b's view of node-a at either address. Phase 4 then loses the interface
+# node-b is sending to: node-a's interface goes down, and node-b, with no
+# signal but its probes timing out, must move to the remaining path within the
+# K-timeout bound under the same session.
 #
 # No phase moves the route until the move can mean something: node-a's
 # connected socket to node-b is pinned to the path the phase starts from, and

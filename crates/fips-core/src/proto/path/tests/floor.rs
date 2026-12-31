@@ -1,17 +1,16 @@
-//! The floor on a path that has stopped answering (multipath v1 draft,
-//! Section 5.6): a path that is not Probing stops answering once it is
-//! Dead, or once `PATH_SILENCE_MAX` (60 s) has passed since the earliest
-//! probe no matching answer has followed. While stopped, its first two
-//! probes on its own cadence each wait at least
-//! `PATH_DEAD_PROBE_INTERVAL_MIN` (1 s) and each later gap at least
-//! doubles, up to `PATH_DEAD_PROBE_INTERVAL_MAX` (30 s), whatever its state.
-//! A revival by the peer's own probe ends the stop; one by carrier's return
-//! or by finding the peer again keeps it over the discovery probes that
-//! follow, the revival's own first among them, until a matching answer.
+//! The floor on a path that has stopped answering (FRC-1203): a path that is
+//! not Probing stops answering once it is Dead, or once `PATH_SILENCE_MAX`
+//! (60 s) has passed since the earliest probe no matching answer has
+//! followed. While stopped, its first two probes on its own cadence each
+//! wait at least `PATH_DEAD_PROBE_INTERVAL_MIN` (1 s) and each later gap at
+//! least doubles, up to `PATH_DEAD_PROBE_INTERVAL_MAX` (30 s), whatever its
+//! state. A revival by the peer's own probe ends the stop; one by carrier's
+//! return or by finding the peer again keeps it over the discovery probes
+//! that follow, the revival's own first among them, until a matching answer.
 //! The probe at once when the peer's probe brings a path back, those
-//! Section 5.7 requires at once, the early probe when the peer clears
-//! `ACTIVE` and the probe sent when a connection opens are neither held
-//! nor counted.
+//! FRC-1203 requires at once when no path is Live, the early probe when the
+//! peer clears `ACTIVE` and the probe sent when a connection opens are
+//! neither held nor counted.
 //! A path that was our active path when it went silent is re-checked
 //! every 1 s until 30 s after it went silent (`PATH_DEAD_RECHECK_SPAN`),
 //! and its gaps double from there; a standby keeps the doubling from the
@@ -30,10 +29,10 @@ use crate::proto::path::{Config, Input, Params, PathRef, PathState, Source, Why}
 use crate::testutil::TestInstant;
 use crate::time::Duration;
 
-/// `PATH_SILENCE_MAX`, in milliseconds (Appendix A).
+/// `PATH_SILENCE_MAX`, in milliseconds (FRC-1203).
 const SILENCE: u64 = 60_000;
 
-/// `PATH_DEAD_PROBE_INTERVAL_MIN`, in milliseconds (Appendix A).
+/// `PATH_DEAD_PROBE_INTERVAL_MIN`, in milliseconds (FRC-1203).
 const MIN: u64 = FLOOR_MIN;
 
 /// A capable node under `cfg` whose candidate q, on transport 2, is Live.
@@ -392,7 +391,7 @@ fn the_probe_at_once_when_the_active_path_leaves_live_is_not_held_to_the_floor()
     run(&mut n, &mut log, c - 1, &mut only_p);
     let before = on_q_after(&log, dead);
     let out = at(&mut n, &mut log, c, down(1));
-    assert_eq!(on_q(&out), 1, "q probed at once (Section 5.7): {out:?}");
+    assert_eq!(on_q(&out), 1, "q probed at once: {out:?}");
     run(&mut n, &mut log, c + 20_000, &mut only_p);
     let next = on_q_after(&log, c).first().copied();
     assert_eq!(
@@ -591,21 +590,21 @@ type Went = (u64, Option<u64>, Option<Duration>);
 #[test]
 fn a_standby_answered_in_time_at_a_long_round_trip_then_cut_is_held_to_the_floor_from_its_silence_stop()
  {
-    // Draft Section 5.6: a path that is not Probing stops answering once
+    // FRC-1203: a path that is not Probing stops answering once
     // PATH_SILENCE_MAX has passed since the earliest probe after which no
-    // matching answer has arrived, whatever its round trip. q, a standby,
-    // is answered in time while its round trip grows to R = 20 s by 159.2
-    // s, so its probe timeout grows to 3R = 60 s and its ring of eight is
-    // full, a probe going as each answer frees a slot. From the cut at 200
-    // s nothing on q is answered. The last answer arrives at A <= 200 s
-    // and frees a slot, whose probe goes at A: the stop is A + 60 s. The
-    // eight probes outstanding then were sent in [A - 20 s, A], so they
-    // time out in [A + 40 s, A + 60 s]: eight misses, Suspect at the
-    // third. Dead needs thirteen; the other five are probes sent after A
-    // + 40 s, which time out 60 s after they go, after A + 100 s. So the
-    // stop by silence comes some 40 s before Dead: in this run A is 198.8
-    // s, the stop 258.8 s and Dead 311.1 s. At a round trip of 10 s the
-    // timeouts of 30 s can bring Dead first, and the stop is then Dead's.
+    // matching answer has arrived, whatever its round trip. q, a standby, is
+    // answered in time while its round trip grows to R = 20 s by 159.2 s, so
+    // its probe timeout grows to 3R = 60 s and its ring of eight is full, a
+    // probe going as each answer frees a slot. From the cut at 200 s nothing
+    // on q is answered. The last answer arrives at A <= 200 s and frees a
+    // slot, whose probe goes at A: the stop is A + 60 s. The eight probes
+    // outstanding then were sent in [A - 20 s, A], so they time out in [A +
+    // 40 s, A + 60 s]: eight misses, Suspect at the third. Dead needs
+    // thirteen; the other five are probes sent after A + 40 s, which time
+    // out 60 s after they go, after A + 100 s. So the stop by silence comes
+    // some 40 s before Dead: in this run A is 198.8 s, the stop 258.8 s and
+    // Dead 311.1 s. At a round trip of 10 s the timeouts of 30 s can bring
+    // Dead first, and the stop is then Dead's.
     let sent: RefCell<Vec<Went>> = RefCell::new(Vec::new());
     let rtt = |at: u64, to: &PathRef| {
         if *to != q() {

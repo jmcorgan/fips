@@ -388,14 +388,13 @@ async fn forged_frames_do_not_hold_a_dead_link_alive() {
     cleanup_nodes(&mut nodes).await;
 }
 
-/// Section 5.3 of the multipath draft: the node resets a path's count when
-/// an authentic frame of the link arrives on that path. On the decrypt-worker
-/// path, three forged frames on the original pair count 3; an authentic
-/// frame whose plaintext is shorter than the inner header then resets the
-/// count, as the inline path does
-/// (`a_short_authentic_frame_starts_the_original_paths_count_again`). One
-/// more forged frame follows, so the worker has handled the short frame when
-/// its report arrives: the count is 1, not 4.
+/// FRC-1203: the node resets a path's count when an authentic frame of the
+/// link arrives on that path. On the decrypt-worker path, three forged frames
+/// on the original pair count 3; an authentic frame whose plaintext is
+/// shorter than the inner header then resets the count, as the inline path
+/// does (`a_short_authentic_frame_starts_the_original_paths_count_again`).
+/// One more forged frame follows, so the worker has handled the short frame
+/// when its report arrives: the count is 1, not 4.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_short_authentic_frame_resets_the_count_on_the_worker_path() {

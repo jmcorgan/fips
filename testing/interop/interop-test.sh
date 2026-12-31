@@ -44,9 +44,9 @@
 #               as a path candidate, by `fipsctl connect` once the link is
 #               up (request, the default) or as a configured address of a
 #               peer it does not dial (config), and the run checks what the
-#               multipath draft promises the old node (phases M0 to M5,
-#               below). Needs the spec `a c` and an `a` image that knows
-#               node.path. Run by hand; not part of local CI.
+#               old node is promised by FRC-1203 (phases M0 to M5, below).
+#               Needs the spec `a c` and an `a` image that knows node.path.
+#               Run by hand; not part of local CI.
 #   --probe-hour  --multipath=request, with the re-dial replaced by an hour
 #               from link-up that counts the capability probes, their gaps
 #               and their bytes at the old node.
@@ -953,8 +953,8 @@ dump_diagnostics() {
 #
 # A node with multipath enabled (a1, slot a) against a release that does
 # not implement it (c1, slot c), joined on a second network as well as
-# the first. What the multipath draft promises such a peer, and what the
-# phases below check:
+# the first. What FRC-1203 promises such a peer, and what the phases below
+# check:
 #
 #   M0  every check below fails or abstains on planted input (checks.sh)
 #   Pre each capture runs before its daemon; addresses; mp2 is up
@@ -965,7 +965,7 @@ dump_diagnostics() {
 #   M2  1 to capability_bound(310) probes discarded at the old node, no
 #       PathAck or PathClose, nothing else unknown; every probe sent on
 #       the original path at 27 bytes and seen at the wire; the gaps at
-#       or above the draft's floors; smoothed_loss present and 0; one
+#       or above FRC-1203's floors; smoothed_loss present and 0; one
 #       path; no frame on either second interface; no send or dial line
 #       to the second network (W)
 #   M3  short runs: the old node killed past link-dead is removed and
@@ -1288,7 +1288,7 @@ mp_probe_checks() {
     fi
     mp_record "$label: each probe seen at c1's eth0 as a $MP_PROBE_WIRE-byte datagram"
     if [ "$A1_LIVE" = 1 ]; then chk_gaps "$SS_LINES"; else verdict NE "not established: $A1_WHY"; fi
-    mp_record "$label: gaps between probes at or above the draft's floors"
+    mp_record "$label: gaps between probes at or above FRC-1203's floors"
 }
 
 # The UDP payload of a 27-byte link message: the 16-byte established
@@ -1449,7 +1449,7 @@ mp_m2() {
     mp_probe_checks "M2" "$MP_MESH_EPOCH"
     echo "    probe offsets from link-up, s: $(mp_offsets "$SS_LINES" "$MP_LINK_UP")"
     if [ "$INTEROP_MULTIPATH" = "request" ]; then
-        echo "    predicted (draft schedule from the connect request at $(awk -v a="$MP_CANDIDATE_AT" -v u="$MP_LINK_UP" 'BEGIN{printf "%.1f", a-u}') s): +0 +10 +20 +50 +110 +230 +470 +950 +1550 +2150 +2750 +3350"
+        echo "    predicted (FRC-1203 schedule from the connect request at $(awk -v a="$MP_CANDIDATE_AT" -v u="$MP_LINK_UP" 'BEGIN{printf "%.1f", a-u}') s): +0 +10 +20 +50 +110 +230 +470 +950 +1550 +2150 +2750 +3350"
     else
         echo "    predicted (candidate held from link-up): 0 10 20 50 110 230 470 950 1550 2150 2750 3350"
     fi

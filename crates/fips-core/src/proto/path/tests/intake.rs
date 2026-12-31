@@ -1,13 +1,12 @@
-//! The candidates a bundle holds (multipath v1 draft, Section 5.4, the
-//! note, and Section 5.6): held whatever the capability and path policy,
-//! probed at once on a fresh report while the peer is capable, never on a
-//! repeat; never moving a path; the per-peer cap; hold-back after a
-//! discard or an interface's departure, and the release by carrier,
-//! presence, a fresh report or local discovery finding the peer again;
-//! forgetting a removed transport; turning capable; a disabled bundle
-//! holding nothing; and a poll offering again a candidate a rule refused,
-//! reporting the refusal again only when the rule changes. Every test drives a `Bundle` through its inputs in the
-//! shell.
+//! The candidates a bundle holds (FRC-1203): held whatever the capability
+//! and path policy, probed at once on a fresh report while the peer is
+//! capable, never on a repeat; never moving a path; the per-peer cap;
+//! hold-back after a discard or an interface's departure, and the release
+//! by carrier, presence, a fresh report or local discovery finding the peer
+//! again; forgetting a removed transport; turning capable; a disabled
+//! bundle holding nothing; and a poll offering again a candidate a rule
+//! refused, reporting the refusal again only when the rule changes. Every
+//! test drives a `Bundle` through its inputs in the shell.
 
 use alloc::vec::Vec;
 
@@ -150,9 +149,9 @@ fn before_wake(n: &Node) -> bool {
 }
 
 /// A candidate a rule refused is offered again at the next poll after the
-/// facts change, and admitted then with no fresh report of it (the reading
-/// chosen for the draft's Section 5.5: a change in the facts takes effect
-/// at the next poll). Mutation: no re-offer on a poll.
+/// facts change, and admitted then with no fresh report of it (FRC-1203
+/// does not say when a change in the facts takes effect; here it does at
+/// the next poll). Mutation: no re-offer on a poll.
 #[test]
 fn a_poll_after_the_facts_change_admits_a_candidate_a_rule_refused() {
     let mut n = dial_refused(206);

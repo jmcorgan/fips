@@ -1,9 +1,9 @@
-//! Each path's liveness (multipath v1 draft, Section 5.6): the probe
-//! cadence, the probe timeout, the unanswered counts and the state changes
-//! they cause, the Dead cadence and grace, carrier and unreachable sends,
-//! the peer's `ACTIVE` flag and `Bundle::next_wake`. Every test drives a
-//! `Bundle` in the shell, which also checks after every step that a poll
-//! before the next wake does nothing and that the next wake lies ahead.
+//! Each path's liveness (FRC-1203): the probe cadence, the probe timeout,
+//! the unanswered counts and the state changes they cause, the Dead cadence
+//! and grace, carrier and unreachable sends, the peer's `ACTIVE` flag and
+//! `Bundle::next_wake`. Every test drives a `Bundle` in the shell, which
+//! also checks after every step that a poll before the next wake does
+//! nothing and that the next wake lies ahead.
 //!
 //! Runs answer each probe at the instant it is sent: a round trip of 0.
 
@@ -33,8 +33,8 @@ fn answer(probe: &PathProbe, to: &PathRef, active: bool) -> PathAck {
 /// The lengths a Probing or Dead path whose probes all go unanswered sends
 /// in one state, `n` of them: padded to `padded` first, and once that one
 /// has timed out stepping down the ladder, three quarters and half of
-/// `padded`, then the smallest, and starting again from `padded` (Section
-/// 5.1, padding being local).
+/// `padded`, then the smallest, and starting again from `padded` (how a
+/// probe is padded is the node's own choice, FRC-1203).
 fn ladder(n: usize, padded: usize) -> Vec<usize> {
     let cycle = [padded, padded * 3 / 4, padded / 2, PATH_PROBE_MIN_SIZE];
     cycle.iter().copied().cycle().take(n).collect()
@@ -755,9 +755,9 @@ fn a_path_leaving_dead_starts_with_no_unanswered_probes() {
     assert_eq!(path(&n, &q()).live().misses(), 0);
     run(&mut n, &mut log, 260_000, answers);
     // Eight unanswered discovery probes give it up again; acked in this
-    // link, it then goes on at the Dead cadence. The return of carrier
-    // does not end the stop q has held since it became Dead at 0 s, so its
-    // discovery probes after the one at once keep the floor (Section 5.6).
+    // link, it then goes on at the Dead cadence. The return of carrier does
+    // not end the stop q has held since it became Dead at 0 s, so its
+    // discovery probes after the one at once keep the floor (FRC-1203).
     let held: Vec<u64> = log
         .on(&q())
         .into_iter()
@@ -1122,11 +1122,11 @@ fn probing_under_peer_probes(seed: u64, every: u64, active: fn(u32) -> bool) -> 
 
 #[test]
 fn a_probing_path_is_not_probed_early_when_the_peers_active_flag_clears_every_300_ms() {
-    // Section 5.6: the peer clearing ACTIVE may prompt an early probe. A
+    // FRC-1203: the peer clearing ACTIVE may prompt an early probe. A
     // Probing path carries none of our data and probes on its discovery
     // cadence, so it is not prompted: with the flag changing every 150 ms,
     // its probes go at the instants they go when the flag is never set, all
-    // eight of MAX_DISCOVERY_PROBES on the doubling schedule.
+    // eight of `Config::discovery` on the doubling schedule.
     let sent = probing_under_peer_probes(70, 150, |k| k % 2 == 1);
     assert_eq!(sent, probing_under_peer_probes(70, 150, |_| false));
 }
@@ -1167,8 +1167,8 @@ fn turned_live(active: bool) -> (PathState, usize) {
 fn a_probing_path_whose_answer_in_time_clears_the_peers_active_flag_is_probed_at_once_as_it_turns_live()
  {
     // The answer makes q Live in the same step, so the early probe the
-    // flag's clearing prompts (Section 5.6) still goes; with the flag
-    // left set, none does.
+    // flag's clearing prompts (FRC-1203) still goes; with the flag left set,
+    // none does.
     assert_eq!(
         turned_live(true),
         (PathState::Live, 0),
@@ -1180,7 +1180,7 @@ fn a_probing_path_whose_answer_in_time_clears_the_peers_active_flag_is_probed_at
 #[test]
 fn a_probing_path_whose_peer_never_sets_active_sends_eight_probes() {
     // The healthy case beside the two above: with the peer's probes always
-    // clear of ACTIVE, the Probing path sends all eight (Section 5.6).
+    // clear of ACTIVE, the Probing path sends all eight FRC-1203 allows.
     let sent = probing_under_peer_probes(70, 150, |_| false);
     assert_eq!(sent.len(), 8, "{sent:?}");
 }
@@ -1189,11 +1189,10 @@ fn a_probing_path_whose_peer_never_sets_active_sends_eight_probes() {
 fn a_rescue_probe_asked_for_after_eight_sent_on_a_probing_standby_is_dropped() {
     // q, an acked standby, is closed by the peer, loses carrier and gets it
     // back: Probing, its stop kept, its discovery probes held to the floor
-    // and unanswered. Once it has sent its eighth, the last
-    // MAX_DISCOVERY_PROBES allows (Section 5.6, Appendix A), the active
-    // path p loses carrier with nothing Live, which asks for a probe of
-    // acked, Probing q at once (Section 5.7): none goes, and q becomes
-    // Dead when the eighth times out.
+    // and unanswered. Once it has sent its eighth, the last FRC-1203 allows
+    // a Probing path, the active path p loses carrier with nothing Live,
+    // which asks for a probe of acked, Probing q at once (FRC-1203): none
+    // goes, and q becomes Dead when the eighth times out.
     let mut n = Node::capable(72);
     let mut log = Log::default();
     live_path(&mut n, t(2), addr(2), 0xB);
@@ -1383,14 +1382,13 @@ fn revived_count(seed: u64, how: Revival) -> (Vec<u64>, u64) {
 #[test]
 fn a_path_revived_from_dead_by_carrier_sends_eight_probes_while_probing_whatever_was_outstanding_when_it_left_dead()
  {
-    // Section 5.6: a path leaving Dead "MUST start with no unanswered
-    // probes counted toward MAX_DISCOVERY_PROBES", and the discovery limit
-    // counts the probes sent while Probing "from when it last became
-    // Probing". So a path brought back by carrier, with a probe of its
-    // Dead cadence still outstanding, sends eight probes before it is
-    // given up again. Brought back by carrier it keeps its stop, so the
-    // floor holds those probes, from the stop q took on entering Dead
-    // (checked from the log, not assumed).
+    // FRC-1203: when a path leaves Dead for Probing, its count of the probes
+    // sent while Probing starts again, and so do its counts of missing
+    // answers. So a path brought back by carrier, with a probe of its Dead
+    // cadence still outstanding, sends eight probes before it is given up
+    // again. Brought back by carrier it keeps its stop, so the floor holds
+    // those probes, from the stop q took on entering Dead (checked from the
+    // log, not assumed).
     let (probing, _) = revived_count(73, Revival::Carrier);
     assert_eq!(probing.len(), 8, "probes while Probing: {probing:?}");
 }
@@ -1408,14 +1406,14 @@ fn a_path_revived_from_dead_by_the_peers_probe_sends_eight_probes_while_probing_
 #[test]
 fn a_probe_outstanding_when_a_path_leaves_dead_is_still_matched_by_an_answer_in_time_and_not_by_a_late_one()
  {
-    // Section 5.6: a path leaving Dead counts no unanswered probe toward
-    // its limits, and a probe is unanswered only once its timeout passes
-    // with no matching answer. So the probe of q's Dead cadence that is
-    // outstanding when carrier brings q back is not given up: its answer
-    // before its timeout (400 ms, at a round trip of 0) is a matching one
-    // and makes q Live, and an answer after it is late, a round trip and
-    // nothing else, leaving q Probing. Giving the probe up at the revival
-    // would lose the first.
+    // FRC-1203: a path leaving Dead starts its counts of missing answers
+    // again, and a probe is unanswered only once its timeout passes with no
+    // matching answer. So the probe of q's Dead cadence that is outstanding
+    // when carrier brings q back is not given up: its answer before its
+    // timeout (400 ms, at a round trip of 0) is a matching one and makes q
+    // Live, and an answer after it is late, a round trip and nothing else,
+    // leaving q Probing. Giving the probe up at the revival would lose the
+    // first.
     for (wait, live) in [(50, true), (450, false)] {
         let (mut n, mut log, _, old, revival) = revived(75, Revival::Carrier);
         let only_p = &mut |_: u64, to: &PathRef| *to != q();

@@ -377,9 +377,9 @@ fn a_promoted_peer_holds_one_path_and_a_rebind_admits_another_without_moving() {
 }
 
 /// An authentic frame on the original path, then three replays of it on the
-/// same pair, decrypted inline. Section 5.3 of the multipath draft: a frame
-/// the anti-replay window rejects is not an authentication failure, and
-/// neither adds to nor resets a path's count, so the count stays 0.
+/// same pair, decrypted inline. FRC-1203: a frame the anti-replay window
+/// rejects is not an authentication failure, and neither adds to nor resets
+/// a path's count, so the count stays 0.
 #[tokio::test]
 async fn replays_of_an_authentic_frame_on_the_inline_path_add_nothing_to_the_count() {
     let cable = TransportId::new(1);
@@ -411,7 +411,7 @@ async fn replays_of_an_authentic_frame_on_the_inline_path_add_nothing_to_the_cou
 
 /// A replay after `THRESHOLD - 1` real failures on the original path leaves
 /// the count at `THRESHOLD - 1`: it neither adds to the count (which would
-/// reach the limit) nor resets it (Section 5.3 of the multipath draft).
+/// reach the limit) nor resets it (FRC-1203).
 #[tokio::test]
 async fn a_replay_after_failures_one_short_of_the_limit_leaves_the_count_where_it_was() {
     let cable = TransportId::new(1);

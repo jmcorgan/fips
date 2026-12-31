@@ -130,6 +130,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the link moved to another dial, after the link-dead timeout. Before, a
   socket that the link had moved off could stay open until the node stopped.
 
+- A recorded copy of a peer's link handshake message with one byte changed is
+  no longer taken for a new one. A node tells such copies by the ephemeral
+  key in the message, but it compared all 33 bytes of the key, and the
+  handshake does not protect the first. Anyone who had recorded a peer's
+  first handshake message (msg1), with no key of either node, could change
+  that byte and have each recording accepted once more. Sent from the peer's
+  address, the copy was answered as a rekey and held off the peer's own
+  rekey for up to 120 s. Sent from another address, it drew an answer there
+  and put the peer's next rekey off for a few seconds. With the peer not
+  linked, two recordings and one changed copy started the back-off that
+  refuses the peer's own handshake for 30 s, doubling to 10 minutes. No key
+  was exposed, and a link that was up stayed up. The node now compares the
+  last 32 bytes. Nothing on the wire changes, and a node is protected as soon
+  as it is updated itself.
+
 #### Sessions and rekey
 
 - A session to a peer that was away and restarted carries data again within
@@ -368,6 +383,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fipsctl show transports` and `fipstop` show an MTU of 1497, not 1499, for
   an Ethernet transport whose interface has not appeared yet.
 
+- The control-socket reference now says what `enforcement_active`,
+  `effective_mode` and `default_decision` in `fipsctl acl show` mean. With
+  only names in `peers.allow`, the first is `true` and the second
+  `allowlist`, yet every peer is still admitted: `default_decision` is the
+  field that says whether a peer named in neither file is refused. The mesh
+  tutorial no longer gives absence from `peers.allow` alone as a reason for a
+  refused handshake.
+
 #### Logging
 
 - With debug logging on, a flood of handshake datagrams from an
@@ -387,6 +410,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frame came over (`src`, `link_peer`), and "Ignoring MMP ReceiverReport
   claiming counters not yet sent" names the peer that sent the report
   (`from`).
+
+- The guide to the handshake and rekey logs no longer says that the `epoch`
+  field is always the same at both ends of a link. It differs on a working
+  link when a handshake message was altered on the way, and the guide now
+  says how to match the two nodes' lines then.
 
 #### Linux packages
 

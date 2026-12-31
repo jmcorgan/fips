@@ -237,18 +237,41 @@ fn reindexed(msg1: &[u8]) -> alloc::vec::Vec<u8> {
     copy
 }
 
-#[test]
-fn ik_replay_record_tells_setup_copies_rewritten_copies_and_fresh_msg1s_apart() {
-    seed_entropy(2);
+/// Where the ephemeral key starts in the framed `msg1`.
+fn ephemeral_at(msg1: &[u8]) -> usize {
+    Msg1Header::parse(msg1).expect("a msg1").noise_msg1_offset
+}
+
+/// `msg1` with the first byte of its ephemeral key changed to the other of
+/// its two values, which the handshake does not bind.
+fn flipped(msg1: &[u8]) -> alloc::vec::Vec<u8> {
+    let mut copy = msg1.to_vec();
+    copy[ephemeral_at(msg1)] ^= 1;
+    copy
+}
+
+/// The initiator of the links below, and its responder's key.
+fn initiator() -> (NodeKeys, PeerKey) {
+    let init = NodeKeys::new(seeded_keypair(1), [0xa1; 8]);
+    (init, key(&seeded_keypair(2)))
+}
+
+/// A fresh msg1 of the initiator, under its index `idx`.
+fn fresh(idx: u32) -> alloc::vec::Vec<u8> {
+    let (init, to) = initiator();
+    Ik::initiate(&init, &to, Some(idx)).expect("msg1").1
+}
+
+/// The responder of a link the initiator's `setup1` set up at 0, its record
+/// taken from `recorded`, and the msg2 that answered `setup1`.
+fn linked(setup1: &[u8], recorded: &[u8]) -> (Responder, alloc::vec::Vec<u8>) {
     let (ik, rk) = (seeded_keypair(1), seeded_keypair(2));
-    let init = NodeKeys::new(ik, [0xa1; 8]);
     let resp = NodeKeys::new(rk, [0xb2; 8]);
     let mut alloc = IndexAllocator::<SeededEntropy>::new();
     let lease = allocate(&mut alloc).expect("an index");
-    let (_, setup1) = Ik::initiate(&init, &key(&rk), Some(7)).expect("msg1");
-    let tok = read_msg1::<SeededEntropy>(&resp, &setup1).expect("it reads");
+    let tok = read_msg1::<SeededEntropy>(&resp, setup1).expect("it reads");
     let (done, setup2) = tok.get().answer(&resp, Some(lease.index())).expect("msg2");
-    let record = setup_record(&setup1, Some(&setup2)).expect("a record");
+    let record = setup_record(recorded, Some(&setup2)).expect("a record");
     let bonded = Bond::Key(key(&ik)).check(done).expect("it bonds");
     let facts = SetupFacts {
         peer_epoch: Some([0xa1; 8]),
@@ -280,49 +303,105 @@ fn ik_replay_record_tells_setup_copies_rewritten_copies_and_fresh_msg1s_apart() 
         TestInstant(0),
         &mut env,
     );
-    let mut r = Responder {
+    let r = Responder {
         m,
         local: resp,
         alloc,
         tags,
         scratch,
     };
-    let fresh = |idx| Ik::initiate(&init, &key(&rk), Some(idx)).expect("msg1").1;
+    (r, setup2)
+}
+
+#[test]
+fn ik_replay_record_tells_setup_copies_rewritten_copies_and_fresh_msg1s_apart() {
+    seed_entropy(2);
+    let setup1 = fresh(7);
+    let (mut r, setup2) = linked(&setup1, &setup1);
 
     // While the link is too young to rekey: the setup msg1 again is
-    // answered with the setup msg2, a copy with a rewritten header is a
-    // replay, and a fresh msg1 goes to the shell and is remembered.
+    // answered with the setup msg2, a copy with a rewritten header or the
+    // ephemeral's first byte changed is a replay, and a fresh msg1 goes to
+    // the shell and is remembered.
     let young = 1_000;
     assert_eq!(r.msg1(young, &setup1), Did::Msg2(setup2.clone()));
     assert_eq!(
         r.msg1(young, &reindexed(&setup1)),
         Did::Reject(Reason::AnsweredBefore)
     );
+    assert_eq!(
+        r.msg1(young, &flipped(&setup1)),
+        Did::Reject(Reason::AnsweredBefore)
+    );
     let replaced = fresh(8);
     assert_eq!(r.msg1(young, &replaced), Did::Replace);
-    assert_eq!(
-        r.msg1(young, &reindexed(&replaced)),
-        Did::Reject(Reason::AnsweredBefore),
-        "a msg1 handed to the shell enters the record"
-    );
+    for copy in [reindexed(&replaced), flipped(&replaced)] {
+        assert_eq!(
+            r.msg1(young, &copy),
+            Did::Reject(Reason::AnsweredBefore),
+            "a msg1 handed to the shell enters the record"
+        );
+    }
 
-    // Once eligible: both setup copies are replays, a fresh msg1 arms a
+    // Once eligible: every setup copy is a replay, a fresh msg1 arms a
     // pending, and that msg1 again is answered with the same msg2 while a
     // rewritten copy of it is refused.
     let old = 40_000;
-    assert_eq!(r.msg1(old, &setup1), Did::Reject(Reason::AnsweredBefore));
-    assert_eq!(
-        r.msg1(old, &reindexed(&setup1)),
-        Did::Reject(Reason::AnsweredBefore)
-    );
+    for copy in [setup1.clone(), reindexed(&setup1), flipped(&setup1)] {
+        assert_eq!(r.msg1(old, &copy), Did::Reject(Reason::AnsweredBefore));
+    }
     let arming = fresh(9);
     let Did::Msg2(answer) = r.msg1(old, &arming) else {
         panic!("a fresh msg1 at an eligible idle link is answered");
     };
     assert_eq!(r.m.view().cycle, CycleView::PendR);
     assert_eq!(r.msg1(old, &arming), Did::Msg2(answer));
+    for copy in [reindexed(&arming), flipped(&arming)] {
+        assert_eq!(r.msg1(old, &copy), Did::Reject(Reason::PendingHeld));
+    }
+}
+
+/// The copy arrives once the link is old enough to rekey, when a msg1 taken
+/// for a fresh one would be answered into a pending that holds the peer's
+/// own rekey off.
+#[test]
+fn a_setup_copy_with_the_ephemerals_first_byte_changed_arms_nothing_and_the_peers_rekey_is_answered()
+ {
+    seed_entropy(3);
+    let setup1 = fresh(7);
+    let (mut r, _) = linked(&setup1, &setup1);
     assert_eq!(
-        r.msg1(old, &reindexed(&arming)),
-        Did::Reject(Reason::PendingHeld)
+        r.msg1(31_000, &flipped(&setup1)),
+        Did::Reject(Reason::AnsweredBefore)
     );
+    assert_eq!(r.m.view().cycle, CycleView::Idle);
+    let did = r.msg1(32_000, &fresh(8));
+    assert!(
+        matches!(did, Did::Msg2(_)),
+        "the peer's rekey is answered: {did:?}"
+    );
+    assert_eq!(r.m.view().cycle, CycleView::PendR);
+}
+
+/// The record holds an ephemeral that differs from the arriving msg1's in
+/// its first byte alone, and then in one later byte alone: the first makes
+/// the msg1 a copy, the second leaves it fresh.
+#[test]
+fn a_recorded_ephemeral_matches_a_msg1_that_differs_in_the_first_byte_and_none_that_differs_later()
+{
+    seed_entropy(4);
+    let setup1 = fresh(7);
+    let arriving = fresh(8);
+    let at = ephemeral_at(&arriving);
+    let with = |i: usize| {
+        let mut recorded = arriving.clone();
+        recorded[at + i] ^= 1;
+        let (mut r, _) = linked(&setup1, &recorded);
+        r.msg1(40_000, &arriving)
+    };
+    assert_eq!(with(0), Did::Reject(Reason::AnsweredBefore));
+    for i in 1..crate::noise::PUBKEY_SIZE {
+        let did = with(i);
+        assert!(matches!(did, Did::Msg2(_)), "byte {i} of the key: {did:?}");
+    }
 }

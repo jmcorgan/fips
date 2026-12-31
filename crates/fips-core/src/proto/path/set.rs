@@ -2,11 +2,12 @@
 //!
 //! A path is identified by the pair (local transport, peer's address on it):
 //! one transport can carry several paths to one peer, and a node never holds
-//! two paths with the same pair. The set enforces the multipath v1 draft's
-//! limits (Section 5.1, Appendix A) and its eviction order, and owns the rule
-//! for when an authentic frame may move a path's address. A BLE binding holds
-//! at most one path to a peer, as FRC-1301 keeps one verified BLE channel to a
-//! node per binding; two BLE bindings still give two paths.
+//! two paths with the same pair. The set enforces the limits on how many
+//! paths a node holds, which FRC-1203 leaves to the node, and the order in
+//! which Dead paths make room for a new one, and owns the rule for when an
+//! authentic frame may move a path's address. A BLE binding holds at most
+//! one path to a peer, as FRC-1301 keeps one verified BLE channel to a node
+//! per binding; two BLE bindings still give two paths.
 //!
 //! The rules are sans-IO: the set never reads a clock or performs I/O. Times
 //! are passed in as instants of the host's clock, the type parameter `I`,
@@ -26,10 +27,12 @@ use crate::time::Instant;
 use crate::transport::{TransportAddr, TransportId};
 use alloc::vec::Vec;
 
-/// Most paths a node holds to one peer (multipath v1 draft, Appendix A).
+/// Most paths a node holds to one peer: this implementation's limit, which
+/// FRC-1203 leaves to the node.
 pub const PATH_MAX_PER_PEER: usize = 8;
 
-/// Most paths a node holds to one peer on one local transport (Appendix A).
+/// Most paths a node holds to one peer on one local transport, a limit of
+/// this implementation's as well.
 pub const PATH_MAX_PER_TRANSPORT: usize = 4;
 
 /// The medium a path's local transport runs over, as the host knows it:
@@ -60,7 +63,7 @@ impl Medium {
     }
 }
 
-/// Where a path stands (multipath v1 draft, Section 5.6).
+/// Where a path stands (FRC-1203).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathState {
     /// Created, not yet proven in our direction by an answered probe.
@@ -422,8 +425,7 @@ impl<I: Instant, D: Default> PathSet<I, D> {
     }
 
     /// Record the peer's identifier for the path at `index`. An identifier
-    /// of 0 is never learned (multipath v1 draft, Section 5.1). Returns
-    /// whether it was recorded.
+    /// of 0 is never learned (FRC-1203). Returns whether it was recorded.
     pub fn learn_peer(&mut self, index: usize, peer_id: u32) -> bool {
         if peer_id == 0 {
             return false;
@@ -470,9 +472,9 @@ impl<I: Instant, D: Default> PathSet<I, D> {
 
     /// Move the path at `index` to the peer's address `addr` on its
     /// transport, as an authenticated path message from that address allows
-    /// (multipath v1 draft, Section 5.3). Returns the address it left, or
-    /// `None` when another path holds the pair, since two paths never share
-    /// one, or when there is no such path or it is already there.
+    /// (FRC-1203). Returns the address it left, or `None` when another path
+    /// holds the pair, since two paths never share one, or when there is no
+    /// such path or it is already there.
     pub(super) fn readdress(&mut self, index: usize, addr: TransportAddr) -> Option<TransportAddr> {
         let transport_id = self.paths.get(index)?.transport_id;
         if self.find(transport_id, &addr).is_some() {
@@ -514,16 +516,16 @@ impl<I: Instant, D: Default> PathSet<I, D> {
 
     /// Admit the path (`transport_id`, `addr`), in the Probing state.
     ///
-    /// A pair already held is returned as it is. Otherwise both limits of
-    /// the multipath v1 draft (Section 5.1) apply, Dead paths counted, with
-    /// the per-transport limit one when `medium` is a BLE binding. When
-    /// a limit is full, room is made by discarding a Dead path that counts
-    /// toward every full limit: one on the new path's transport when the
-    /// per-transport limit is full, any one when only the per-peer limit
-    /// is. A never-acked Dead path goes first, then the acked one Dead
-    /// longest; the last acked Dead path is kept while no path is Live, and
-    /// the active path is never discarded. With nothing to discard, the
-    /// path is refused.
+    /// A pair already held is returned as it is. Otherwise both limits
+    /// apply, [`PATH_MAX_PER_PEER`] and [`PATH_MAX_PER_TRANSPORT`], Dead
+    /// paths counted, with the per-transport limit one when `medium` is a
+    /// BLE binding (FRC-1203). When a limit is full, room is made by
+    /// discarding a Dead path that counts toward every full limit: one on
+    /// the new path's transport when the per-transport limit is full, any
+    /// one when only the per-peer limit is. A never-acked Dead path goes
+    /// first, then the acked one Dead longest; the last acked Dead path is
+    /// kept while no path is Live, and the active path is never discarded.
+    /// With nothing to discard, the path is refused.
     ///
     /// `ids` draws candidate path identifiers; draws of 0 or of an
     /// identifier already in the set are skipped. Production passes
@@ -626,11 +628,11 @@ impl<I: Instant, D: Default> PathSet<I, D> {
     /// from `ids`. With one path, the frame roams that path's address inside
     /// its transport, as FMP v1 does; a frame on another transport moves
     /// nothing. With more than one path, no frame moves an address: only an
-    /// authenticated path probe or matching ack may (multipath v1 draft,
-    /// Section 5.3). The result says which of these happened, with the pair
-    /// the peer left when the active path roamed, and the index of a path
-    /// that is not active when it is that path that roamed, so the caller
-    /// can release that path's stale driver slot.
+    /// authenticated path probe or matching ack may (FRC-1203). The result
+    /// says which of these happened, with the pair the peer left when the
+    /// active path roamed, and the index of a path that is not active when
+    /// it is that path that roamed, so the caller can release that path's
+    /// stale driver slot.
     pub fn roam(
         &mut self,
         transport_id: TransportId,
@@ -665,18 +667,18 @@ impl<I: Instant, D: Default> PathSet<I, D> {
 
     /// Ask for our frames to go out on (`transport_id`, `addr`).
     ///
-    /// A path is identified by its pair (multipath v1 draft, Section 5.1),
-    /// so no path is ever re-pointed onto a new address. If the pair is held
-    /// and acked, its path becomes active; a held pair not yet acked is
-    /// refused, since a path carries the link only once one of our probes on
-    /// it has been answered (Section 5.6). With no active path, the pair is
-    /// bound as the link's original path. Otherwise the pair is admitted as
-    /// a new Probing path, under the limits and eviction order of
-    /// [`admit`](Self::admit), and the active path stays as it is until the
-    /// new one has been probed and acked. The result tells a switch from a
-    /// no-op and from a refusal; beside it is the Dead path discarded to make
-    /// room for the pair, if one was, for the caller to dispose of. `medium`
-    /// is the kind of `transport_id`.
+    /// A path is identified by its pair (FRC-1203), so no path is ever
+    /// re-pointed onto a new address. If the pair is held and acked, its
+    /// path becomes active; a held pair not yet acked is refused, since a
+    /// path carries the link only once one of our probes on it has been
+    /// answered. With no active path, the pair is bound as the link's
+    /// original path. Otherwise the pair is admitted as a new Probing path,
+    /// under the limits and eviction order of [`admit`](Self::admit), and
+    /// the active path stays as it is until the new one has been probed and
+    /// acked. The result tells a switch from a no-op and from a refusal;
+    /// beside it is the Dead path discarded to make room for the pair, if
+    /// one was, for the caller to dispose of. `medium` is the kind of
+    /// `transport_id`.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn rebind(
         &mut self,
@@ -710,8 +712,8 @@ impl<I: Instant, D: Default> PathSet<I, D> {
     }
 
     /// Admit the link's original path: Live and acked from the handshake
-    /// (multipath v1 draft, Section 5.6), and active. Returns the Dead path
-    /// discarded to make room, if one was, or the limit that refused it.
+    /// (FRC-1203), and active. Returns the Dead path discarded to make room,
+    /// if one was, or the limit that refused it.
     ///
     /// The transport's kind is not asked for: production binds the original
     /// path only into an empty set (at promotion through this method, and

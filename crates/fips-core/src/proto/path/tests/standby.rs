@@ -19,15 +19,15 @@
 //!
 //! The flag tests cover a separate defect, which neither failed run's logs
 //! show: the peer's probes on the path setting and clearing `ACTIVE`
-//! (multipath v1 draft, Sections 5.6 and 5.7), where each change from set
-//! to clear asked for a probe at once and so spent a Probing path's eight
-//! probes faster than a 4 s round trip answers them. Such a change now asks
-//! for no probe at once on a path it leaves Probing. Whatever the flag
-//! does, the path must learn its round trip within the scenario's bound, go
-//! Live without being given up for want of answers, and, once starved to
-//! Dead, be Live within the same bound after the active path loses
-//! carrier. The flag changing every one or two probes at 100 to 500 ms is
-//! the case that defect broke; slower patterns are its control.
+//! (FRC-1203), where each change from set to clear asked for a probe at once
+//! and so spent a Probing path's eight probes faster than a 4 s round trip
+//! answers them. Such a change now asks for no probe at once on a path it
+//! leaves Probing. Whatever the flag does, the path must learn its round
+//! trip within the scenario's bound, go Live without being given up for want
+//! of answers, and, once starved to Dead, be Live within the same bound
+//! after the active path loses carrier. The flag changing every one or two
+//! probes at 100 to 500 ms is the case that defect broke; slower patterns
+//! are its control.
 //!
 //! The runs answer the fast path at once and the slow path after its round
 //! trip, stepping each answer, each wake and each of the peer's probes in

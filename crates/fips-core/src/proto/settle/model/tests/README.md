@@ -70,14 +70,13 @@ value it asserts.
   and the sixth proof is refused and the peer barred, whatever its session
   frames; a swap on the held transport, an adoption, and swaps more than
   ten minutes apart each start that count again.
-- `roam.rs`: where the peer is, FRC-1201 as the multipath v1 draft
-  extends it, which follows the path bundle of its link (the README's
-  "Where the peer is"): a switch of the active path, the
-  bundle's follow of the path the peer is at, and a frame's roam of the
-  link's one path, which several paths, another transport or a path
-  message leave unmoved and which a node with no bundle makes from any
-  source, and the same move at a frame that cuts a rekey over and at one
-  under the previous session.
+- `roam.rs`: where the peer is, FRC-1201 as FRC-1203 extends it, which
+  follows the path bundle of its link (the README's "Where the peer
+  is"): a switch of the active path, the bundle's follow of the path the
+  peer is at, and a frame's roam of the link's one path, which several
+  paths, another transport or a path message leave unmoved and which a
+  node with no bundle makes from any source, and the same move at a frame
+  that cuts a rekey over and at one under the previous session.
 
 ## Rules for changing it
 

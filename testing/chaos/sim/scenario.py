@@ -577,7 +577,7 @@ class LanesAssertion:
 
 @dataclass
 class PathFloorAssertion:
-    """The draft's floor on probes to a path that has stopped answering.
+    """FRC-1203's floor on probes to a path that has stopped answering.
 
     Inside every stop, probe n at least r(n) after probe n - 1 (probe 0 the
     stop), r(1) = r(2) = 1 s and r(n) = min(2 r(n - 1), 30 s), less the
@@ -590,7 +590,7 @@ class PathFloorAssertion:
 
 @dataclass
 class DiscoveryLimitAssertion:
-    """At most MAX_DISCOVERY_PROBES (8) probes in any Probing episode."""
+    """At most eight probes in any Probing episode (FRC-1203)."""
 
     max_probes: int = 8
 

@@ -1,10 +1,10 @@
-//! Closing a path (multipath v1 draft, Section 5.8): when a local
-//! transport is removed, its interface leaves or it loses carrier, the
-//! bundle sends the peer a `PathClose` for each path on it whose
-//! identifier the peer gave, naming that identifier, on another Live path.
-//! Every test drives a `Bundle` in the shell, which also checks after
-//! every step that no close travels on the path it names and that nothing
-//! is sent to a peer not known to be capable.
+//! Closing a path (FRC-1203): when a local transport is removed, its
+//! interface leaves or it loses carrier, the bundle sends the peer a
+//! `PathClose` for each path on it whose identifier the peer gave, naming
+//! that identifier, on another Live path. Every test drives a `Bundle` in
+//! the shell, which also checks after every step that no close travels on
+//! the path it names and that nothing is sent to a peer not known to be
+//! capable.
 
 use alloc::vec::Vec;
 

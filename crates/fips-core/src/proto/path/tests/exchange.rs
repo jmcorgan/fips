@@ -1,8 +1,7 @@
-//! The probe exchange that proves a path (multipath v1 draft, Section 5.1):
-//! the bundle's original path, candidates, the receiver's lookup and
-//! answer, ack matching, the proven MTU, `PathClose` and the address moves
-//! path messages allow. Every test drives a `Bundle` through its inputs in
-//! the shell.
+//! The probe exchange that proves a path (FRC-1203): the bundle's original
+//! path, candidates, the receiver's lookup and answer, ack matching, the
+//! proven MTU, `PathClose` and the address moves path messages allow.
+//! Every test drives a `Bundle` through its inputs in the shell.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -702,11 +701,11 @@ fn fitting(seed: u64, fits: usize) -> (Node, Log) {
 
 #[test]
 fn after_an_unanswered_padded_probe_a_probing_path_steps_down_the_ladder() {
-    // Padding is local (Section 5.1). A receiver that drops every frame
-    // over 1000 bytes never answers q's first probe, padded to the link
-    // MTU; once it has timed out, q's next probe steps down the ladder to
-    // three quarters of the padded size, which is answered and makes q
-    // Live, with that size proven.
+    // How a probe is padded is the node's own choice (FRC-1203). A receiver
+    // that drops every frame over 1000 bytes never answers q's first probe,
+    // padded to the link MTU; once it has timed out, q's next probe steps
+    // down the ladder to three quarters of the padded size, which is
+    // answered and makes q Live, with that size proven.
     let padded = 1280 - FRAME_OVERHEAD;
     let q = pair(t(2), addr(2));
     let (n, log) = fitting(70, padded);
@@ -756,12 +755,12 @@ fn a_padded_probe_sent_before_a_change_of_state_does_not_shrink_the_next_one() {
     // q, acked, is closed by the peer at 100 ms: Dead. Its first Dead
     // probe, padded, goes at 1.1 s. At 1.2 s, with that probe still
     // outstanding, the peer's probe brings q back to Probing, and q is
-    // probed at once, padded. The Dead probe times out at 1.5 s, in the
-    // new state, but it was sent in the old one, so it is not a padded
-    // probe of this state gone unanswered: when p loses carrier at
-    // 1.56 s, leaving nothing Live, the probe of acked, Probing q at once
-    // (Section 5.7) is padded too. Only once a padded probe of this state
-    // has timed out does q step down the ladder.
+    // probed at once, padded. The Dead probe times out at 1.5 s, in the new
+    // state, but it was sent in the old one, so it is not a padded probe of
+    // this state gone unanswered: when p loses carrier at 1.56 s, leaving
+    // nothing Live, the probe of acked, Probing q at once (FRC-1203) is
+    // padded too. Only once a padded probe of this state has timed out does
+    // q step down the ladder.
     let mut n = two(71);
     let mut log = Log::default();
     let q = pair(t(2), addr(2));

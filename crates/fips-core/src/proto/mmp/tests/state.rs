@@ -496,7 +496,7 @@ fn timing(r: &mut ReceiverState, report_ms: u64) -> (u32, Option<u64>, u32, u16,
     )
 }
 
-/// Draft 5.12: jitter samples and the echo come only from frames on the
+/// FRC-1203: jitter samples and the echo come only from frames on the
 /// peer's active path. A receiver that takes a mixed stream sampled only on
 /// p has the timing of one that takes p's frames alone. Mutation: ignore
 /// `sampled` in `record_frame` (sample every frame).
@@ -566,10 +566,10 @@ fn counts(r: &mut ReceiverState, report_ms: u64) -> [u64; 10] {
     ]
 }
 
-/// Draft 5.12, first paragraph: the link's loss accounting takes every
-/// frame, whichever path it came on. A stream with gaps, reorders and CE
-/// marks counts the same whether every frame is sampled or only half are.
-/// Mutation: return before counting on an unsampled frame.
+/// FRC-1203: the link's loss accounting takes every frame, whichever path
+/// it came on. A stream with gaps, reorders and CE marks counts the same
+/// whether every frame is sampled or only half are. Mutation: return before
+/// counting on an unsampled frame.
 #[test]
 fn the_counting_half_takes_every_frame_whether_or_not_it_is_sampled() {
     let stream: [(u64, usize, bool); 8] = [

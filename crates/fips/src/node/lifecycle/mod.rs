@@ -1135,11 +1135,11 @@ impl Node {
     ///
     /// With multipath enabled, a beacon of a peer the node holds a link
     /// with is first a path candidate for that link, on every transport
-    /// whether it auto-connects or not (multipath v1 draft, Section 5.5:
-    /// no transport setting forbids probing a peer the node is linked
-    /// with), and the listings' silences are checked once per poll. The
-    /// beacon then meets the dial gate as before, so a live peer's beacon
-    /// is never dialled.
+    /// whether it auto-connects or not (FRC-1203: a setting that only keeps
+    /// newly found nodes from being dialled does not forbid probing a peer
+    /// the node is linked with), and the listings' silences are checked
+    /// once per poll. The beacon then meets the dial gate as before, so a
+    /// live peer's beacon is never dialled.
     pub(super) async fn poll_transport_discovery(&mut self) {
         let self_node_addr = *self.identity().node_addr();
         let intake = self.config().node.path.enabled;
@@ -1749,9 +1749,8 @@ impl Node {
                     );
                     continue;
                 }
-                // A linked peer's advert is a path candidate too (multipath
-                // v1 draft, Section 5.4, the note); its offer to the LAN
-                // set below stays.
+                // A linked peer's advert is a path candidate too
+                // (FRC-1203); its offer to the LAN set below stays.
                 if self.peers.contains_key(identity.node_addr()) {
                     let addr = TransportAddr::from_socket_addr(dial_addr);
                     linked.push((*identity.node_addr(), Advert::Found(transport_id, addr)));
@@ -3932,10 +3931,10 @@ impl Node {
     /// multipath enabled, is live while an authentic frame has arrived on
     /// any of its paths within `link_dead_timeout_secs`: a node SHOULD NOT
     /// initiate a new handshake to a capable peer while the link to it is
-    /// live (multipath v1 draft, Section 5.4), and its other addresses are
-    /// found by its paths instead. Every other peer is live until it is
-    /// quiet past the heartbeat interval ([`Self::peer_link_is_stale`]).
-    /// A peer we do not hold is live.
+    /// live (FRC-1203), and its other addresses are found by its paths
+    /// instead. Every other peer is live until it is quiet past the
+    /// heartbeat interval ([`Self::peer_link_is_stale`]). A peer we do not
+    /// hold is live.
     pub(in crate::node) fn active_peer_link_is_live(&self, peer_node_addr: &NodeAddr) -> bool {
         let Some(peer) = self.peers.get(peer_node_addr) else {
             return true;

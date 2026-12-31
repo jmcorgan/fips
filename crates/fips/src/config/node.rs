@@ -1514,14 +1514,14 @@ impl EcnConfig {
 // ============================================================================
 
 /// The multipath path machine (`node.path.*`): whether a link may hold
-/// more than one path, and when it moves between them (the multipath
-/// draft, Sections 5.6 and 5.7, and its Appendix A for the defaults).
+/// more than one path, and when it moves between them (FRC-1203). The
+/// defaults are this implementation's own choice.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PathConfig {
     /// Whether this node sends and answers path messages
     /// (`node.path.enabled`). On by default. Off keeps every link on one
-    /// path, as a node without multipath does (draft Section 8.2).
+    /// path, as a node without multipath does (FRC-1203).
     pub enabled: bool,
 
     /// Round-trip samples a path needs before it is chosen over the active
@@ -1533,7 +1533,7 @@ pub struct PathConfig {
     /// path's, local beside Internet (`node.path.mix_kinds`). On by
     /// default, so a link that came up over a local medium can move onto
     /// the peer's Internet address; the anonymity-class rule holds either
-    /// way, and the draft leaves the choice to the node (Section 5.5).
+    /// way, and FRC-1203 leaves the choice to the node.
     pub mix_kinds: bool,
 
     /// When a link moves to a better path (`node.path.switch.*`).
@@ -1564,7 +1564,8 @@ impl PathConfig {
 }
 
 /// When a link moves from its active path to a better one
-/// (`node.path.switch.*`, the draft's `SWITCH_MARGIN` and `SWITCH_DWELL`).
+/// (`node.path.switch.*`). FRC-1203 leaves how paths are compared to the
+/// node.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SwitchConfig {
@@ -1587,8 +1588,8 @@ impl Default for SwitchConfig {
     }
 }
 
-/// The probe intervals of a link's paths (`node.path.probe.*`, the draft's
-/// `PATH_PROBE_INTERVAL_ACTIVE` and `PATH_PROBE_INTERVAL_STANDBY`).
+/// The probe intervals of a link's paths (`node.path.probe.*`). FRC-1203
+/// leaves them to the node.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProbeConfig {

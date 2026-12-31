@@ -1,12 +1,11 @@
 //! Path messages of multipath v1: `PathProbe` (0x52), `PathAck` (0x53) and
 //! `PathClose` (0x54), with the extension block the first two may carry.
 //!
-//! The layouts are those of the multipath v1 draft, Sections 7.1 to 7.5, and
-//! the flag, capability, close-reason and extension registries of its Sections
-//! 13.2 to 13.5. Offsets in the draft start at the link message type byte.
-//! As with the other link messages, `encode` writes the type byte and
-//! `decode` takes the bytes after it, which the caller has already consumed
-//! to dispatch.
+//! The layouts are those of FRC-1203, and so are the flag, capability,
+//! close-reason and extension registries. Offsets in FRC-1203 start at the
+//! link message type byte. As with the other link messages, `encode` writes
+//! the type byte and `decode` takes the bytes after it, which the caller has
+//! already consumed to dispatch.
 //!
 //! This is the codec only. When to send a path message, and what a node does
 //! with one it receives, belong to the handler; a decode error means the
@@ -310,9 +309,9 @@ impl PathAck {
 /// path, and never less than the ack's fixed part.
 ///
 /// `probe_len` and the result count link-message bytes from the type byte.
-/// `transport_mtu` is the transport's link MTU in frame bytes, as the draft
-/// states the rule; this function subtracts the established frame's
-/// overhead ([`FRAME_OVERHEAD`]) to get the largest ack that fits.
+/// `transport_mtu` is the transport's link MTU in frame bytes, as FRC-1203
+/// states the rule; this function subtracts the established frame's overhead
+/// ([`FRAME_OVERHEAD`]) to get the largest ack that fits.
 pub fn ack_len(probe_len: usize, transport_mtu: usize) -> usize {
     probe_len
         .min(transport_mtu.saturating_sub(FRAME_OVERHEAD))

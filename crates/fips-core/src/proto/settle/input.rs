@@ -318,9 +318,9 @@ pub enum Input<X = Infallible> {
         /// Whether to keep its connection open.
         keep: bool,
     },
-    /// The bundle found the peer capable of multipath (draft Section 5.2).
-    /// It stays capable for the life of the link: a new link's bundle,
-    /// and a bundle renewed at a move, start not capable.
+    /// The bundle found the peer capable of multipath (FRC-1203). It stays
+    /// capable for the life of the link: a new link's bundle, and a bundle
+    /// renewed at a move, start not capable.
     Capable {
         /// The link.
         link: LinkNo,

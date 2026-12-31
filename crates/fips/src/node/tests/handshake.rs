@@ -3073,6 +3073,18 @@ async fn a_replayed_msg1_against_a_silent_peer_leaves_it_and_its_dampener_until_
 
 #[tokio::test]
 async fn a_replay_with_a_changed_sender_idx_is_dropped_before_teardown() {
+    dropped_before_teardown(|capture| with_sender_idx(capture, 0x0bad_cafe)).await;
+}
+
+#[tokio::test]
+async fn a_replay_with_the_ephemerals_first_byte_changed_is_dropped_before_teardown() {
+    dropped_before_teardown(establish_chartests::with_other_parity).await;
+}
+
+/// Promote a peering from a capture, and send what `change` makes of the
+/// capture from another address: it is refused as answered before, and the
+/// peering stands.
+async fn dropped_before_teardown(change: impl Fn(&[u8]) -> Vec<u8>) {
     let mut node = make_node();
     let initiator = make_node();
     let initiator_addr = node_addr_of(&initiator);
@@ -3096,9 +3108,10 @@ async fn a_replay_with_a_changed_sender_idx_is_dropped_before_teardown() {
     let links = node.link_count();
     let answered_before = node.stats().handshake.answered_before;
 
-    // The same capture under a new sender index, so the resend check does
-    // not recognise it, from another address the replayer holds.
-    let copy = with_sender_idx(&capture, 0x0bad_cafe);
+    // The same capture changed where nothing authenticates it, so the
+    // resend check does not recognise it, from another address the replayer
+    // holds.
+    let copy = change(&capture);
     assert_ne!(
         crate::proto::fmp::Msg1Digest::of(&copy),
         crate::proto::fmp::Msg1Digest::of(&capture),
@@ -3115,7 +3128,7 @@ async fn a_replay_with_a_changed_sender_idx_is_dropped_before_teardown() {
     assert_eq!(
         peering_link(&node, &initiator_addr),
         phantom,
-        "a header-changed copy of the capture that promoted the peering must \
+        "a changed copy of the capture that promoted the peering must \
          not tear it down and promote again"
     );
     assert_eq!(

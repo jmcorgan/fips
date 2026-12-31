@@ -1,6 +1,5 @@
 //! The deployed-peer model: a bundle linked to a peer of a release that
-//! implements no path message (multipath v1 draft, Section 8.1), driven
-//! for simulated hours.
+//! implements no path message (FRC-1203), driven for simulated hours.
 //!
 //! [`Deployed`] is such a peer. It authenticates every frame of the link
 //! and discards a path message unanswered (FRC-1201), so it
@@ -28,9 +27,8 @@
 //! unless it is held back, and one held back that its source no longer
 //! lists is forgotten at its release, since a peer never capable admits
 //! nothing; T2's interface leaving holds back every pair on T2 until it
-//! comes back (Sections 5.4 and 5.6). A capability probe is allowed while
-//! the table holds an allowed pair that its source lists and that is not
-//! held back.
+//! comes back. A capability probe is allowed while the table holds an
+//! allowed pair that its source lists and that is not held back.
 //!
 //! The oracles, checked at every event, each named in the message of the
 //! failure it reports:
@@ -44,7 +42,7 @@
 //! - **spacing**: each goes at least the schedule's gap after the one
 //!   before, the gap worked out by the shell's own formula;
 //! - **hour**: at most twelve go in the hour from the first, and at most
-//!   six in any hour that starts at or after the twelfth (Section 8.1);
+//!   six in any hour that starts at or after the twelfth (FRC-1203);
 //! - **never**: the node reports no connection, switch, capable peer,
 //!   released or moved path, and is never orphaned;
 //! - **not capable**: the link is reported not capable once, at the
@@ -75,7 +73,7 @@ const BEAT: u64 = 10_000;
 /// One simulated hour, in milliseconds.
 const HOUR: u64 = 3_600_000;
 
-/// The most capability probes in the hour from the first (Section 8.1).
+/// The most capability probes in the hour from the first (FRC-1203).
 const FIRST: usize = 12;
 
 /// The most in any hour that starts at or after the twelfth.
@@ -177,11 +175,11 @@ impl Deployed {
     }
 }
 
-/// The hour bounds of Section 8.1 at the latest of the capability probes
-/// sent at the instants `sent`, in order: at most [`FIRST`] in the hour
-/// from the first, and at most [`LATER`] in any hour that starts at or
-/// after the twelfth. Every hour is half-open, so probes ten minutes apart
-/// put six in one, not seven.
+/// The hour bounds of FRC-1203 at the latest of the capability probes sent
+/// at the instants `sent`, in order: at most [`FIRST`] in the hour from
+/// the first, and at most [`LATER`] in any hour that starts at or after
+/// the twelfth. Every hour is half-open, so probes ten minutes apart put
+/// six in one, not seven.
 fn hours(sent: &[u64]) -> Result<(), String> {
     let (Some(&first), Some(&last)) = (sent.first(), sent.last()) else {
         return Ok(());
@@ -653,7 +651,7 @@ fn a_day_with_a_deployed_peer_keeps_every_capability_bound() {
     );
 }
 
-/// The instants of the first `n` capability probes on the draft's
+/// The instants of the first `n` capability probes on the default
 /// schedule, each the shell's gap after the one before.
 fn schedule(n: usize, cfg: &Config) -> Vec<u64> {
     let mut at = 0;
@@ -693,7 +691,7 @@ fn each_deployed_peer_oracle_fires_on_a_planted_breach() {
     };
     let ok = probe(7, PATH_PROBE_MIN_SIZE);
 
-    // A day on the draft's schedule passes every oracle.
+    // A day on the default schedule passes every oracle.
     let day = schedule(160, &cfg);
     assert!(day.last().is_some_and(|&l| l > 24 * HOUR));
     let mut d = peer();

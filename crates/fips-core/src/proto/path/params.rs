@@ -5,8 +5,9 @@
 //! for every interval and count, a switch margin that is not a finite
 //! number of at least 1.0, and a probe ring larger than a path holds, and
 //! it derives the round-trip window once. [`Config::draft`] gives the
-//! values of the multipath v1 draft, Appendix A. The draft's bounds on a
-//! path that has stopped answering, [`PATH_SILENCE_MAX`],
+//! bounds FRC-1203 sets and this implementation's values where FRC-1203
+//! leaves the choice to the node. FRC-1203's bounds on a path that has
+//! stopped answering, [`PATH_SILENCE_MAX`],
 //! [`PATH_DEAD_PROBE_INTERVAL_MIN`] and [`PATH_DEAD_PROBE_INTERVAL_MAX`],
 //! and the re-check span [`PATH_DEAD_RECHECK_SPAN`], are constants, not
 //! settings: no node chooses a bound.
@@ -19,25 +20,24 @@ use crate::time::Duration;
 pub const RING: usize = 8;
 
 /// The longest a path that is not Probing goes from the earliest probe no
-/// matching answer has followed before it has stopped answering (draft
-/// Section 5.6; `PATH_SILENCE_MAX`, Appendix A).
+/// matching answer has followed before it has stopped answering
+/// (FRC-1203).
 pub const PATH_SILENCE_MAX: Duration = Duration::from_secs(60);
 
 /// The least wait before each of the first two probes on its own cadence
 /// of a path that has stopped answering, the first counted from the stop
-/// (draft Section 5.6; `PATH_DEAD_PROBE_INTERVAL_MIN`, Appendix A).
+/// (FRC-1203).
 pub const PATH_DEAD_PROBE_INTERVAL_MIN: Duration = Duration::from_secs(1);
 
 /// The cap on the doubling least gap between the later probes on its own
-/// cadence of a path that has stopped answering (draft Section 5.6;
-/// `PATH_DEAD_PROBE_INTERVAL_MAX`, Appendix A).
+/// cadence of a path that has stopped answering (FRC-1203).
 pub const PATH_DEAD_PROBE_INTERVAL_MAX: Duration = Duration::from_secs(30);
 
 /// How long after a path that carried the link went silent it is
 /// re-checked every [`PATH_DEAD_PROBE_INTERVAL_MIN`] before the doubling
-/// toward [`PATH_DEAD_PROBE_INTERVAL_MAX`] starts. The draft (Section 5.6)
-/// doubles every stopped path's gaps from the second on; this span is the
-/// bound of an amendment to it not yet in the draft, so that a silent
+/// toward [`PATH_DEAD_PROBE_INTERVAL_MAX`] starts. FRC-1203 allows this
+/// for such a path alone, and for at most this span; every other stopped
+/// path's gaps double from the second on. It is used so that a silent
 /// outage of the path that carried the link is found within about a
 /// second of its end and not at the next slot of the doubling, up to 30 s
 /// later.
@@ -52,52 +52,46 @@ const WINDOW: Duration = Duration::from_secs(30);
 /// [`Config::draft`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
-    /// Whether this node sends and answers path messages (draft Section
-    /// 8.2).
+    /// Whether this node sends and answers path messages (FRC-1203).
     pub enabled: bool,
-    /// The score ratio a discretionary change of active path needs
-    /// (`SWITCH_MARGIN`).
+    /// The score ratio a discretionary change of active path needs.
     pub switch_margin: f64,
-    /// How long the margin must hold before the change (`SWITCH_DWELL`).
+    /// How long the margin must hold before the change.
     pub switch_dwell: Duration,
     /// Round-trip samples a path needs before selection may choose it.
     pub min_samples: u8,
-    /// Probe interval on a path either end sends data on
-    /// (`PATH_PROBE_INTERVAL_ACTIVE`), and the first interval of the
-    /// discovery backoff.
+    /// Probe interval on a path either end sends data on, and the first
+    /// interval of the discovery backoff.
     pub active_interval: Duration,
-    /// Probe interval on a Live or Suspect standby path
-    /// (`PATH_PROBE_INTERVAL_STANDBY`), and the first interval of the Dead
-    /// cadence.
+    /// Probe interval on a Live or Suspect standby path, and the first
+    /// interval of the Dead cadence.
     pub standby_interval: Duration,
     /// Whether paths of another kind than the original path's are admitted.
-    /// A local choice the draft gives no value (Section 5.5); the node's
-    /// configuration sets it (`node.path.mix_kinds`, on by default).
+    /// A limit of the node's own, which FRC-1203 allows without naming it;
+    /// the node's configuration sets it (`node.path.mix_kinds`, on by
+    /// default).
     pub mix_kinds: bool,
-    /// The floor of the probe timeout (`PATH_PROBE_TIMEOUT_MIN`).
+    /// The floor of the probe timeout.
     pub timeout: Duration,
-    /// The verdict cap, a local choice the draft gives no value: the
-    /// longest a probe's verdict waits after the probe is sent while the
-    /// peer's session datagrams arrive on its path, and the cap on the
-    /// probe timeout's term from the largest round trip in the path's
-    /// window (draft Section 5.6 leaves the timeout to the node).
+    /// The verdict cap, a local choice: the longest a probe's verdict
+    /// waits after the probe is sent while the peer's session datagrams
+    /// arrive on its path, and the cap on the probe timeout's term from
+    /// the largest round trip in the path's window (FRC-1203 leaves the
+    /// timeout to the node).
     pub verdict_cap: Duration,
-    /// The horizon, a local choice the draft gives no value: the least
-    /// span a path's least round trip is also kept over, beside the
-    /// round-trip window. A discretionary change away from the active path
-    /// on score must also beat the active path's score from that least
-    /// round trip, unless the path taken is the faster of the two at its
-    /// best over the horizon, so load on the active path alone does not
-    /// move the link to a path slower at its best for a horizon.
+    /// The horizon, a local choice FRC-1203 does not name: the least span
+    /// a path's least round trip is also kept over, beside the round-trip
+    /// window. A discretionary change away from the active path on score
+    /// must also beat the active path's score from that least round trip,
+    /// unless the path taken is the faster of the two at its best over the
+    /// horizon, so load on the active path alone does not move the link to
+    /// a path slower at its best for a horizon.
     pub horizon: Duration,
-    /// Consecutive unanswered probes before a Live path becomes Suspect
-    /// (`PATH_TIMEOUT_K`).
+    /// Consecutive unanswered probes before a Live path becomes Suspect.
     pub suspect: u8,
-    /// Consecutive unanswered probes before a Suspect path becomes Dead
-    /// (`PATH_SUSPECT_RETIRE`).
+    /// Consecutive unanswered probes before a Suspect path becomes Dead.
     pub retire: u8,
-    /// Unanswered probes before a Probing path becomes Dead
-    /// (`MAX_DISCOVERY_PROBES`).
+    /// Unanswered probes before a Probing path becomes Dead.
     pub discovery: u8,
     /// The cap of the discovery backoff: the FMP heartbeat interval.
     pub heartbeat: Duration,
@@ -105,33 +99,31 @@ pub struct Config {
     /// node's own Dead cadence, which the node sets. The floor on a path
     /// that has stopped answering is capped by the bound
     /// [`PATH_DEAD_PROBE_INTERVAL_MAX`] instead, which no node sets; at
-    /// the draft's values the two agree.
+    /// the values of [`Config::draft`] the two agree.
     pub dead_interval: Duration,
-    /// How long a Dead path is held before it is discarded
-    /// (`PATH_DEAD_GRACE`).
+    /// How long a Dead path is held before it is discarded.
     pub grace: Duration,
     /// Consecutive authentication failures on a counted path before it
-    /// becomes Dead (`AUTH_FAIL_LIMIT`).
+    /// becomes Dead.
     pub auth_limit: u8,
     /// Probes a Live or Suspect path keeps outstanding at once, at most
     /// [`RING`].
     pub ring: u8,
     /// Capability probes in the first round to a peer not known to be
-    /// capable (`CAPABILITY_PROBE_BUDGET`).
+    /// capable.
     pub budget: u8,
     /// The time the first round of capability probes is spread over, and
-    /// the first interval of the backoff after it
-    /// (`CAPABILITY_PROBE_SPAN`).
+    /// the first interval of the backoff after it.
     pub span: Duration,
     /// The longest interval between capability probes after the first
-    /// round (`CAPABILITY_PROBE_INTERVAL_MAX`).
+    /// round.
     pub cap: Duration,
 }
 
 impl Config {
-    /// The values of the multipath v1 draft (Appendix A), and for the
-    /// verdict cap and the horizon, which the draft leaves to the node, 3 s
-    /// and 60 s.
+    /// The bounds FRC-1203 sets, and this implementation's values where
+    /// FRC-1203 leaves the choice to the node, the verdict cap (3 s) and
+    /// the horizon (60 s) among them.
     pub const fn draft() -> Self {
         Self {
             enabled: true,
@@ -195,9 +187,9 @@ impl Params {
         Ok(Self { cfg, window })
     }
 
-    /// The draft's values.
+    /// The values of [`Config::draft`], validated.
     pub fn draft() -> Self {
-        Self::new(Config::draft()).expect("the draft's values are valid")
+        Self::new(Config::draft()).expect("Config::draft is valid")
     }
 
     /// The settings these parameters were made from.

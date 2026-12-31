@@ -1,7 +1,6 @@
-//! Path candidate intake (multipath v1 draft, Section 5.4, the note): what
-//! the node's sources say about where a linked peer may be reachable,
-//! turned into the `Candidate` and `Unlisted` inputs of the peer's path
-//! machine.
+//! Path candidate intake (FRC-1203): what the node's sources say about
+//! where a linked peer may be reachable, turned into the `Candidate` and
+//! `Unlisted` inputs of the peer's path machine.
 //!
 //! [`Listings`] holds, for each linked peer and each feed, the pairs that
 //! feed lists. A feed that reports one pair at a time (a beacon) gives a
@@ -10,11 +9,10 @@
 //! for the feed's silence. A feed that gives its whole list at once
 //! (configuration, a Nostr advert) gives a `Candidate` for each pair new to
 //! the list and `Unlisted` for each pair gone from it. The core needs that
-//! `Unlisted`: it holds back a
-//! pair whose path it gave up on until a source reports the pair afresh
-//! (draft Section 5.6, "No scheduled retry"), and a report from a source
-//! that already lists the pair is a repeat, not fresh, so without it a
-//! source that still hears the pair could never offer it again.
+//! `Unlisted`: it holds back a pair whose path it gave up on until a source
+//! reports the pair afresh (FRC-1203), and a report from a source that
+//! already lists the pair is a repeat, not fresh, so without it a source
+//! that still hears the pair could never offer it again.
 //!
 //! A peer that comes back to an address therefore needs the feed to have
 //! said it left. Two feeds do not say so by silence or by a new list. mDNS
@@ -663,14 +661,13 @@ impl Node {
     /// poll, so a change in the facts its rules read (the peer ACL, a
     /// transport started or adopted) takes effect within one discovery
     /// tick, whatever source fed its candidates. The capability gate and a
-    /// Dead path's cadence then read the facts as they are now (multipath
-    /// v1 draft, Section 5.5), and the poll offers again each candidate a
-    /// rule refused, so an ACL reload or an added transport admits it
-    /// without a fresh report of it. A poll is used rather than a step at each
-    /// place a fact changes, since those are several and a missed one is
-    /// silent, while a poll before a machine's next wake, with the facts
-    /// unchanged, does nothing. Runs on the discovery tick; nothing is
-    /// stepped with multipath disabled.
+    /// Dead path's cadence then read the facts as they are now (FRC-1203), and
+    /// the poll offers again each candidate a rule refused, so an ACL reload
+    /// or an added transport admits it without a fresh report of it. A poll is
+    /// used rather than a step at each place a fact changes, since those are
+    /// several and a missed one is silent, while a poll before a machine's
+    /// next wake, with the facts unchanged, does nothing. Runs on the
+    /// discovery tick; nothing is stepped with multipath disabled.
     pub(in crate::node) async fn reread(&mut self) {
         if !self.config().node.path.enabled {
             return;
@@ -722,13 +719,13 @@ impl Node {
 
     /// `connect` named `address` for the linked peer `peer`, whose link is
     /// live: hold the address as a path candidate from the operator's
-    /// request rather than dial it (multipath v1 draft, Section 5.4). Every
-    /// request is fresh, so it also offers again a pair given up on. For a
-    /// peer not known to be capable the candidate opens capability probing
-    /// and nothing more. Returns, for a capable peer, whether the pair was
-    /// already held as a path; `None` for a peer not known to be capable,
-    /// whose reply stays the one a node without multipath gives, and for an
-    /// address that resolves to no pair, which is left to the dialler.
+    /// request rather than dial it (FRC-1203). Every request is fresh, so
+    /// it also offers again a pair given up on. For a peer not known to be
+    /// capable the candidate opens capability probing and nothing more.
+    /// Returns, for a capable peer, whether the pair was already held as a
+    /// path; `None` for a peer not known to be capable, whose reply stays
+    /// the one a node without multipath gives, and for an address that
+    /// resolves to no pair, which is left to the dialler.
     pub(in crate::node) async fn connect_candidate(
         &mut self,
         peer: &NodeAddr,

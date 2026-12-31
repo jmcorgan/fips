@@ -181,7 +181,7 @@
 #                    Manual. interop-stress.sh runs N repetitions serially
 #                    under netem and takes far longer than a CI slot, and
 #                    interop-test.sh --multipath and --probe-hour are for
-#                    work on the multipath draft. The rest of interop/ runs
+#                    work on multipath (FRC-1203). The rest of interop/ runs
 #                    in the nightly (COMPAT_SUITES).
 #   boringtun/       Comparative benchmark against a non-FIPS implementation.
 #                    Measures rather than asserts, and needs a boringtun

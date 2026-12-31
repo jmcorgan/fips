@@ -99,15 +99,15 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   peer does), with request-id dedup and TTL; lookup initiation, retries
   and backoff; and the path MTU folded into responses and seeded for
   direct peers (`seed_path_mtu_for_link_peer`, `effective_mtu`).
-- `path.rs`: the node's side of each link's path machine (multipath v1
-  draft): transport facts and parameters (`path_params`), path messages
+- `path.rs`: the node's side of each link's path machine (FRC-1203):
+  transport facts and parameters (`path_params`), path messages
   (`path_message`), the executor of the machine's decisions (`step_path`,
-  `release_path`, `drain_closes`), the path tick, which runs only while
-  some link has work (`armed`), and the local transport events the
-  machines hear (carrier, read for each link where `carrier_uses` says,
-  interface presence, transport removal, and through `send_failed` an
-  unreachable send or one that found its connection gone). With multipath
-  disabled nothing is armed and no carrier watcher is opened.
+  `release_path`, `drain_closes`), the path tick, which runs only while some
+  link has work (`armed`), and the local transport events the machines hear
+  (carrier, read for each link where `carrier_uses` says, interface
+  presence, transport removal, and through `send_failed` an unreachable send
+  or one that found its connection gone). With multipath disabled nothing is
+  armed and no carrier watcher is opened.
 - `path_intake.rs`: turns what the node's sources say about a linked
   peer's addresses (beacons, configuration, Nostr adverts, mDNS) into the
   path machine's `Candidate` and `Unlisted` inputs, tracking per feed what

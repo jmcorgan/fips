@@ -313,9 +313,8 @@ impl Node {
         );
 
         // A report the metrics took counts toward the hold on the link's
-        // cost after a change of active path, this node's own choice since
-        // the multipath draft leaves a bundle's cost to the node; a stale or
-        // repeated one brings no sample.
+        // cost after a change of active path, which is this node's own
+        // choice; a stale or repeated one brings no sample.
         if applied {
             self.step_path(from, fips_core::proto::path::Input::Report)
                 .await;

@@ -298,7 +298,7 @@ impl Node<SeededEntropy> {
         };
         Self::build(
             seed,
-            Params::new(cfg).expect("the draft's values are valid"),
+            Params::new(cfg).expect("Config::draft is valid"),
             Stub::default(),
             p(),
         )
@@ -363,9 +363,9 @@ impl<E: EntropySource> Node<E> {
 
     /// Make the peer capable by a message, as in use: step a `PathClose`
     /// from the original path's pair that names no path held. Any path
-    /// message makes the peer capable (draft Section 5.2), and a close
-    /// naming no path changes nothing else. Its frame is not accounted,
-    /// since no wire delivered it.
+    /// message makes the peer capable (FRC-1203), and a close naming no path
+    /// changes nothing else. Its frame is not accounted, since no wire
+    /// delivered it.
     pub(super) fn heard(&mut self) -> Vec<Out> {
         let ids: Vec<u32> = self.b.paths().paths().iter().map(|p| p.path_id()).collect();
         let unknown = (1..=u32::MAX)
@@ -872,9 +872,9 @@ pub(super) struct Calm<'a> {
     pub(super) cfg: &'a Config,
 }
 
-/// Whether `b` holds a candidate that allows capability probes (draft
-/// Section 5.2): one some source lists, not held back, whose pair is not
-/// held as a path, that path policy lets the node probe under `terms`.
+/// Whether `b` holds a candidate that allows capability probes (FRC-1203):
+/// one some source lists, not held back, whose pair is not held as a path,
+/// that path policy lets the node probe under `terms`.
 pub(super) fn eligible<E: EntropySource>(
     b: &Bundle<TestClock, E, Slot>,
     terms: &Terms<'_>,
@@ -888,9 +888,10 @@ pub(super) fn eligible<E: EntropySource>(
     })
 }
 
-/// The least spacing after the `n`-th capability probe, counted from 1, by
-/// the draft's rule written out again here (Section 5.2): `budget` probes
-/// share `span`, then the gap starts at `span` and doubles to `cap`.
+/// The least spacing after the `n`-th capability probe, counted from 1, the
+/// rule written out again here: `budget` probes share `span`, this
+/// implementation's own spread, then the gap starts at `span` and doubles to
+/// `cap`, as FRC-1203 has it.
 pub(super) fn spacing(n: usize, cfg: &Config) -> crate::time::Duration {
     let budget = usize::from(cfg.budget);
     if n < budget {
@@ -903,13 +904,13 @@ pub(super) fn spacing(n: usize, cfg: &Config) -> crate::time::Duration {
     gap.min(cfg.cap)
 }
 
-/// Until the peer is known to be capable, nothing goes but capability
-/// probes and no connection is opened (draft Sections 5.2 and 8.1): each
-/// is a `PathProbe` of exactly 27 bytes on the original path's pair,
-/// carrying its identifier, `ACTIVE` and no capability bit; each goes at
-/// least [`spacing`] after the one before; none goes in a call after which
-/// no candidate allows them. The link is reported not capable at most
-/// once, and never after the peer is reported capable.
+/// Until the peer is known to be capable, nothing goes but capability probes
+/// and no connection is opened (FRC-1203): each is a `PathProbe` of exactly
+/// 27 bytes on the original path's pair, carrying its identifier, `ACTIVE`
+/// and no capability bit; each goes at least [`spacing`] after the one
+/// before; none goes in a call after which no candidate allows them. The
+/// link is reported not capable at most once, and never after the peer is
+/// reported capable.
 pub(super) fn quiet(out: &[Out], calm: &Calm<'_>, asked: &mut Asked) -> Result<(), String> {
     for o in out {
         match o {
@@ -1098,17 +1099,16 @@ fn dead<E: EntropySource>(b: &Bundle<TestClock, E, Slot>, first: u32) -> Vec<Pat
 }
 
 /// Path policy holds at every output that admits, revives or moves a path,
-/// or probes a Dead one, under the facts at the call (draft Sections 5.5
-/// and 5.6). A path admitted from a candidate may be probed; one a probe
-/// created may be created there; a path other than the original brought
-/// back from Dead by carrier's return or by finding the peer again may be
-/// probed, and one brought back by the peer's probe may be created there;
-/// a path other than the original, `first` (our identifier for it
-/// and its pair before the call), moved to a new pair may run there; and
-/// no probe goes to a pair in `dead`, the Dead paths other than the
-/// original after the call, that may not be probed. Paths held from
-/// before are not checked: a change in the facts may leave one the rules
-/// would refuse now.
+/// or probes a Dead one, under the facts at the call (FRC-1203). A path
+/// admitted from a candidate may be probed; one a probe created may be
+/// created there; a path other than the original brought back from Dead by
+/// carrier's return or by finding the peer again may be probed, and one
+/// brought back by the peer's probe may be created there; a path other than
+/// the original, `first` (our identifier for it and its pair before the
+/// call), moved to a new pair may run there; and no probe goes to a pair in
+/// `dead`, the Dead paths other than the original after the call, that may
+/// not be probed. Paths held from before are not checked: a change in the
+/// facts may leave one the rules would refuse now.
 pub(super) fn ruled(
     out: &[Out],
     terms: &Terms<'_>,
@@ -1187,10 +1187,9 @@ fn named<E: EntropySource>(b: &Bundle<TestClock, E, Slot>) -> Vec<(u32, PathRef)
         .collect()
 }
 
-/// Every close names a path held before the call, by the peer's
-/// identifier for it in `named`, and never travels on that path (draft
-/// Section 5.8). That none goes to a peer not known to be capable is
-/// [`quiet`]'s check.
+/// Every close names a path held before the call, by the peer's identifier
+/// for it in `named`, and never travels on that path (FRC-1203). That none
+/// goes to a peer not known to be capable is [`quiet`]'s check.
 pub(super) fn closes(out: &[Out], named: &[(u32, PathRef)]) -> Result<(), String> {
     for (to, close) in sent_closes(out) {
         let mut paths = named
@@ -1902,14 +1901,14 @@ pub(super) fn at(n: &mut Node, log: &mut Log, ms: u64, input: Input) -> Vec<Out>
 }
 
 /// `PATH_DEAD_PROBE_INTERVAL_MIN` and `PATH_DEAD_PROBE_INTERVAL_MAX`, in
-/// milliseconds (multipath v1 draft, Appendix A), for the floor checks.
+/// milliseconds (FRC-1203), for the floor checks.
 pub(super) const FLOOR_MIN: u64 = 1_000;
 pub(super) const FLOOR_MAX: u64 = 30_000;
 
-/// The first probe of `cadence` that breaks the floor of draft Section 5.6
-/// for a path that stopped answering at `stop` (ms): the first no sooner
-/// than 1 s after the stop, the second no sooner than 1 s after the first,
-/// and each later gap at least twice the one before, up to 30 s.
+/// The first probe of `cadence` that breaks the floor of FRC-1203 for a path
+/// that stopped answering at `stop` (ms): the first no sooner than 1 s after
+/// the stop, the second no sooner than 1 s after the first, and each later
+/// gap at least twice the one before, up to 30 s.
 pub(super) fn floor_breaks(stop: u64, cadence: &[u64]) -> Option<String> {
     let mut free = stop + FLOOR_MIN;
     let mut gap = FLOOR_MIN;
@@ -1926,9 +1925,9 @@ pub(super) fn floor_breaks(stop: u64, cadence: &[u64]) -> Option<String> {
     None
 }
 
-/// The instant (ms) from which the floor of draft Section 5.6 lets the next
-/// probe go on a path that stopped answering at `stop`, after the probes on
-/// its own cadence `cadence`.
+/// The instant (ms) from which the floor of FRC-1203 lets the next probe go
+/// on a path that stopped answering at `stop`, after the probes on its own
+/// cadence `cadence`.
 pub(super) fn free_after(stop: u64, cadence: &[u64]) -> u64 {
     let mut free = stop + FLOOR_MIN;
     let mut gap = FLOOR_MIN;

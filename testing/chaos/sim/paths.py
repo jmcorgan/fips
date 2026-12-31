@@ -1,4 +1,4 @@
-"""Per-path timelines from the node's path lines, and the draft's bounds on them.
+"""Per-path timelines from the node's path lines, and FRC-1203's bounds on them.
 
 The path machine logs every change of a path's state ("Path state changed":
 ``path_id``, ``from``, ``next``, ``why``, the pair it is at) and every path
@@ -13,7 +13,7 @@ there to be read beside a timeout (``active_timeouts`` in ``assertions.py``)
 and the timelines do not use it. From the rest, per node and peer, this module
 rebuilds:
 
-- each path's **stops** (draft Section 5.6): from its entry to Dead until a
+- each path's **stops** (FRC-1203): from its entry to Dead until a
   ``next=Some(Live)`` with ``why=Answered``, a ``from=Some(Dead)
   next=Some(Probing)`` with ``why=Probed`` (the peer's probe revived it), or
   its release (``next=None``). ``Returned`` and ``Found`` do not end one.
@@ -75,14 +75,16 @@ PROBE = 82
 ACK = 83
 CLOSE = 84
 
-# PATH_SILENCE_MAX (draft Appendix A): a path that goes this long without an
-# answer has stopped answering even if it is not Dead. That stop is not
-# logged, so a stop is placed only where it began at a Dead entry.
+# PATH_SILENCE_MAX (crates/fips-core/src/proto/path/params.rs): a path that
+# goes this long without an answer has stopped answering even if it is not
+# Dead (FRC-1203). That stop is not logged, so a stop is placed only where it
+# began at a Dead entry.
 SILENCE_MAX = 60.0
 
-# The draft's floor on a stopped path's probes (Section 5.6; Appendix A
-# PATH_DEAD_PROBE_INTERVAL_MIN and _MAX): the first two at least 1 s apart,
-# each later one at least twice the least gap before it, up to 30 s.
+# FRC-1203's floor on a stopped path's probes (PATH_DEAD_PROBE_INTERVAL_MIN and
+# _MAX in crates/fips-core/src/proto/path/params.rs): the first two at least
+# 1 s apart, each later one at least twice the least gap before it, up to
+# 30 s.
 FLOOR_MIN = 1.0
 FLOOR_MAX = 30.0
 
@@ -100,12 +102,12 @@ RECHECK_SPAN = 30.0
 # which neither starts the silence clock nor, answered, restarts it.
 PROBE_MIN = 27
 
-# MAX_DISCOVERY_PROBES (draft Appendix A): probes per Probing episode.
+# The most probes in one Probing episode (FRC-1203).
 DISCOVERY_MAX = 8
 
-# The draft exempts two probes from the floor (Section 5.6), and the node
-# sends each in the step that prompts it, so its line follows the prompt's
-# within microseconds; a probe within this of its prompt is that probe.
+# FRC-1203 exempts these two probes from the floor, and the node sends each
+# in the step that prompts it, so its line follows the prompt's within
+# microseconds; a probe within this of its prompt is that probe.
 #
 # - The early probe on the peer clearing the ACTIVE flag it sends on the
 #   path, sent with the answer (msg_type 83) to the peer's probe on the
@@ -114,7 +116,7 @@ DISCOVERY_MAX = 8
 #   it (an interface going away releases the path at once) while this end
 #   still holds the flag set, then probes from its returning interface
 #   with the flag clear.
-# - The probe Section 5.7 requires at once of an acked Dead path when the
+# - The probe FRC-1203 requires at once on a proven Dead path when the
 #   active path fails with nothing Live: sent in the step in which the
 #   link's active path left Live or Suspect for a worse state (which may be
 #   the stopped path itself going Dead), when by the lines no path of the
@@ -150,7 +152,7 @@ def least_gaps(probes: list[float], until: float | None = None) -> list[float]:
     held before it has passed, and the gap is updated after, so the least gap
     before probe 1 is FLOOR_MIN from the stop and before probe n >= 2 it is
     G(n-2): one more FLOOR_MIN gap follows the last probe of the span. With
-    no ``until`` this is 1, 1, 2, 4 ... s, the draft's floor. A probe's stamp
+    no ``until`` this is 1, 1, 2, 4 ... s, FRC-1203's floor. A probe's stamp
     is compared with ``until`` with the stamp allowance, since its stamp can
     read later than the node's clock read by that much.
     """

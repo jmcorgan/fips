@@ -56,6 +56,17 @@ pub(super) fn craft_msg1_wire(
     build_msg1(sender_index, &noise_msg1)
 }
 
+/// A copy of the framed `msg1` with the first byte of its ephemeral key
+/// changed from `0x02` to `0x03` or back. The handshake does not bind that
+/// byte, so the copy authenticates as the original does.
+pub(super) fn with_other_parity(msg1: &[u8]) -> Vec<u8> {
+    use crate::proto::fmp::wire::Msg1Header;
+    let at = Msg1Header::parse(msg1).expect("a msg1").noise_msg1_offset;
+    let mut copy = msg1.to_vec();
+    copy[at] ^= 1;
+    copy
+}
+
 /// Register a real UDP transport on `node` and return an independent socket
 /// (plus its addr) that plays the peer: the node's msg2 responses are sent to
 /// this addr, so a test can observe wire-level output.

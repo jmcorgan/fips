@@ -1,7 +1,7 @@
 //! Where the peer is: FRC-1201's rule for the peer's address, which
-//! the multipath v1 draft extends: the peer's current address follows the
-//! path bundle of its link, as the node holds it (the README's "Where the
-//! peer is"). A node with no bundle models the v0.5.3 release.
+//! FRC-1203 extends: the peer's current address follows the path bundle of
+//! its link, as the node holds it (the README's "Where the peer is"). A
+//! node with no bundle models the v0.5.3 release.
 
 use super::*;
 use crate::proto::settle::model::judge::Transition;
@@ -36,7 +36,7 @@ fn a_switch_with_no_peer_held_changes_nothing() {
 #[test]
 fn a_frame_from_a_new_address_on_the_one_paths_transport_roams_the_peer() {
     // A bundle of one path roams it inside its transport at an authentic
-    // frame from a new address there (multipath v1 draft, Section 5.3).
+    // frame from a new address there (FRC-1203).
     let mut j = responder(LARGE, SMALL);
     let f = j.step(frame(10, at(8)));
     assert_eq!(f.change, Some(Transition::Roam), "the one path roamed");
@@ -74,8 +74,8 @@ fn told(from: Addr, paths: u8, message: bool) -> Event {
 
 #[test]
 fn a_frame_from_a_new_address_moves_nothing_while_the_link_holds_several_paths() {
-    // With more than one path no frame moves an address (multipath v1
-    // draft, Section 5.3).
+    // With more than one path no frame moves an address by itself
+    // (FRC-1203).
     let mut j = responder(LARGE, SMALL);
     let f = j.step(told(at(8), 2, false));
     assert_eq!(f.change, None, "a frame is no roam at several paths");
@@ -95,7 +95,7 @@ fn a_frame_from_a_new_address_moves_nothing_while_the_link_holds_several_paths()
 #[test]
 fn a_path_message_from_a_new_address_moves_nothing_on_a_link_that_runs_multipath() {
     // A path message on a link that runs multipath moves no address by the
-    // frame rule, even at one path (multipath v1 draft, Section 5.3).
+    // frame rule, even at one path (FRC-1203).
     let mut j = responder(LARGE, SMALL);
     let f = j.step(told(at(8), 1, true));
     assert_eq!(f.change, None, "a path message is no roam");
@@ -204,8 +204,8 @@ fn a_frame_that_cuts_a_rekey_over_from_another_transport_leaves_the_address() {
 
 #[test]
 fn a_frame_that_cuts_a_rekey_over_on_a_link_of_several_paths_leaves_the_address() {
-    // With more than one path no frame moves an address (multipath v1
-    // draft, Section 5.3).
+    // With more than one path no frame moves an address by itself
+    // (FRC-1203).
     let (j, s) = cut_from(at(7), 2);
     assert_eq!(s.change, Some(Transition::RekeyCutover));
     assert_eq!(j.settled(), Some((Hs(11), LinkId(1), at(9))));

@@ -1552,7 +1552,7 @@ def evaluate_path_floor(
     cfg: PathFloorAssertion,
     path_lines: list[tuple[str, str]],
 ) -> AssertionOutcome:
-    """The draft's floor on probes to a path that has stopped answering.
+    """FRC-1203's floor on probes to a path that has stopped answering.
 
     For every stop at every node (paths.stops), each probe's gap from the
     one before, probe 0 being the stop, must be at least the floor's least
@@ -1562,11 +1562,11 @@ def evaluate_path_floor(
     placed: it is refused rather than checked from the wrong origin. One
     probe per stop sent with an answer to the peer's probe is the early
     probe on the peer clearing ACTIVE, and a probe sent as the link's
-    active path fails with nothing Live is the one Section 5.7 requires at
-    once; the draft exempts both (paths.EXEMPT_WINDOW). Every other probe
-    inside a stop is held to the floor, and a red prints each probe's
-    time. A run with fewer than ``min_stops`` stops of two probes or more
-    measured nothing and fails.
+    active path fails with nothing Live is the one FRC-1203 requires at
+    once; it exempts both (paths.EXEMPT_WINDOW). Every other probe inside a
+    stop is held to the floor, and a red prints each probe's time. A run
+    with fewer than ``min_stops`` stops of two probes or more measured
+    nothing and fails.
 
     A stop of a path that carried the link takes the node's re-check
     (paths.RECHECK_SPAN): its least gap stays 1 s while a probe goes before
@@ -1653,7 +1653,7 @@ def evaluate_discovery_limit(
     cfg: DiscoveryLimitAssertion,
     path_lines: list[tuple[str, str]],
 ) -> AssertionOutcome:
-    """At most ``max_probes`` probes in any Probing episode (draft 5.6)."""
+    """At most ``max_probes`` probes in any Probing episode (FRC-1203)."""
     over, count, most = [], 0, 0
     for source, peers in sorted(P.timelines(path_lines).items()):
         for peer, tl in sorted(peers.items()):

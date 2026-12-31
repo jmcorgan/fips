@@ -121,14 +121,14 @@ Phases 1 to 3 with multipath off. Round 2 restarts both nodes with it on
 (`--force-recreate`, so round 2's log level applies) and runs Phases 1 and 2
 again, then Phase 4.
 
-Check 3 differs by round. With multipath on, a source-address change
-between two capable peers makes node-a's new address a candidate for a
-second path, not a roam, and node-b keeps sending on the path that still
-works (draft 5.3 and 5.4's Note). So round 2's Phase 2 accepts node-b's view
-of node-a at either address, keeping the gap and same-session checks. Round
-2's Phase 1 stays strict: the peers are not yet known capable when the
-first move comes, since node-b holds no candidate of node-a's other than
-the link's own pair until node-a's address moves.
+Check 3 differs by round. With multipath on, a source-address change on a
+link that already holds more than one path makes node-a's new address a
+candidate, not a roam, and node-b keeps sending on the path that still
+works (FRC-1203). So round 2's Phase 2 accepts node-b's view of node-a at
+either address, keeping the gap and same-session checks. Round 2's Phase 1
+stays strict: the peers are not yet known capable when the first move comes,
+since node-b holds no candidate of node-a's other than the link's own pair
+until node-a's address moves.
 
 ## Phase 4: the old interface lost
 

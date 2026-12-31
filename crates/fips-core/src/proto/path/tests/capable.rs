@@ -1,5 +1,5 @@
 //! Tests of the capability record (`proto::path::capable::tests::...`):
-//! the draft's schedule, one probe outstanding at a time, matching an
+//! the default schedule, one probe outstanding at a time, matching an
 //! answer, and the first round reported unanswered once.
 
 use alloc::vec::Vec;
@@ -12,7 +12,7 @@ fn at(ms: u64) -> TestInstant {
     TestInstant(ms)
 }
 
-/// The draft's probe timeout floor, 400 ms, as each probe's timeout.
+/// The default probe timeout floor, 400 ms, as each probe's timeout.
 const TIMEOUT: Duration = Duration::from_millis(400);
 
 /// The instants, in milliseconds, of the first `n` probes of a record

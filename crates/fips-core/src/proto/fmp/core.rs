@@ -161,12 +161,15 @@ impl From<crate::proto::rekey::Digest> for Msg1Digest {
 
 /// A digest of the initiator ephemeral a link handshake msg1 carries.
 ///
-/// The ephemeral is authenticated by the msg1's own AEAD (it is mixed into
-/// the handshake hash before the encrypted static), so a copy with a changed
-/// header still carries the same ephemeral, while the whole-message
-/// [`Msg1Digest`] that recognises resends does not match it. The records
-/// that must count one captured msg1 once, however its header is rewritten,
-/// key on this.
+/// It covers the last 32 bytes of the key, the x coordinate, and leaves out
+/// the first, which says only which of the two points with that coordinate
+/// is meant (FRC-1201). The Diffie-Hellman results hash the x coordinate
+/// alone and the handshake's AEAD has no associated data, so a copy with a
+/// changed header, or with the key's first byte changed from `0x02` to
+/// `0x03` or back, still decrypts, while one with any other byte of the key
+/// changed does not. The whole-message [`Msg1Digest`] that recognises
+/// resends does not match such a copy. The records that must count one
+/// captured msg1 once, whatever of it can be rewritten, key on this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EphemeralDigest([u8; 32]);
 
@@ -175,8 +178,15 @@ impl EphemeralDigest {
     /// message is too short to carry one.
     pub fn of_noise_msg1(noise_msg1: &[u8]) -> Option<Self> {
         use sha2::{Digest, Sha256};
-        let ephemeral = noise_msg1.get(..crate::noise::PUBKEY_SIZE)?;
-        Some(Self(Sha256::digest(ephemeral).into()))
+        let x = noise_msg1.get(1..crate::noise::PUBKEY_SIZE)?;
+        Some(Self(Sha256::digest(x).into()))
+    }
+}
+
+/// The digest a link's rekey machine keys its replay record on.
+impl From<EphemeralDigest> for crate::proto::rekey::Digest {
+    fn from(d: EphemeralDigest) -> Self {
+        Self(d.0)
     }
 }
 

@@ -22,7 +22,7 @@
 //! replaced at its first frame, and a replay before it, which stamped
 //! nothing, does not dampen it.
 
-use super::establish_chartests::craft_msg1_wire;
+use super::establish_chartests::{craft_msg1_wire, with_other_parity};
 use super::rekey_parity::stale_session;
 use super::roam_redial::{Multipath, Pair, phase, since};
 use super::settle::with_path;
@@ -260,6 +260,26 @@ async fn a_replayed_restart_msg1_sent_again_within_15_s_from_another_address_dra
     let mut first = replay(&mut pair, data.clone()).await;
     pair.run(5).await;
     let mut second = replay(&mut pair, data).await;
+    let (one, two) = (msg2s(&mut first), msg2s(&mut second));
+    cleanup_nodes(&mut pair.nodes).await;
+    assert!(
+        one == 1 && two == 0,
+        "defect: the first address drew {one} msg2s, the second {two}"
+    );
+}
+
+/// The same again, the second time with the first byte of its ephemeral
+/// changed: a copy still, so it draws nothing either.
+#[tokio::test]
+async fn a_replayed_restart_msg1_sent_again_with_the_ephemerals_first_byte_changed_draws_no_second_msg2()
+ {
+    let mut pair = Pair::new(Multipath::On, true).await;
+    pair.run(60).await;
+    let data = capture(&pair, EARLIER_EPOCH, 0xC0FFEE);
+    quiet_for_16_s(&mut pair).await;
+    let mut first = replay(&mut pair, data.clone()).await;
+    pair.run(5).await;
+    let mut second = replay(&mut pair, with_other_parity(&data)).await;
     let (one, two) = (msg2s(&mut first), msg2s(&mut second));
     cleanup_nodes(&mut pair.nodes).await;
     assert!(

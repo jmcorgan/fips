@@ -1,6 +1,6 @@
 //! The capability record of one link: the capability probes sent to a
 //! peer not yet known to implement multipath, the one outstanding, and
-//! when the next may go (multipath v1 draft, Section 5.2).
+//! when the next may go (FRC-1203).
 //!
 //! The first `budget` probes are spread over `span`; after them the gap
 //! starts at `span` and doubles after each unanswered probe up to `cap`.
@@ -12,8 +12,8 @@
 //! sequence but is held here, outside the path's ring, so its timeout
 //! never counts toward the path's liveness. When it times out, or when
 //! the peer turns capable some other way, the machine hands it to the
-//! path's record of timed-out probes, so a late answer still gives a
-//! round trip (Section 5.6). Sans-IO, with no allocation.
+//! path's record of timed-out probes, so a late answer still gives a round
+//! trip (FRC-1203). Sans-IO, with no allocation.
 
 use super::live::Sent;
 use super::params::Config;
@@ -60,9 +60,9 @@ impl<I: Instant> Capability<I> {
     }
 
     /// The gap after the `sent`-th capability probe, counted from 1: an
-    /// even share of `span` while `sent` is below `budget`, and then
-    /// `span` doubled once for each probe past the first round, up to
-    /// `cap` (draft Section 5.2).
+    /// even share of `span` while `sent` is below `budget`, this
+    /// implementation's own spread, and then `span` doubled once for each
+    /// probe past the first round, up to `cap`, as FRC-1203 has it.
     pub(super) fn gap(sent: u32, cfg: &Config) -> Duration {
         let budget = u32::from(cfg.budget);
         if sent < budget {

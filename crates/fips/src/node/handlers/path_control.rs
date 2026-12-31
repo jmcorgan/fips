@@ -88,12 +88,12 @@ impl Node {
 
     /// `path_pin`: pin the link to the peer `npub` to `transport`, an
     /// instance name or a numeric id, and with `address` to the peer's
-    /// path at that address on it, a choice the draft leaves to the node.
-    /// A pin naming no path held, or none Live, is kept, suspended until a
+    /// path at that address on it, a choice FRC-1203 leaves to the node. A
+    /// pin naming no path held, or none Live, is kept, suspended until a
     /// path it names turns Live, and a pin in force moves the link at once.
-    /// Checked in order: the npub, the peer, that multipath is enabled,
-    /// the transport. With multipath disabled the link never changes path,
-    /// so a pin would be taken and do nothing; it is refused.
+    /// Checked in order: the npub, the peer, that multipath is enabled, the
+    /// transport. With multipath disabled the link never changes path, so a
+    /// pin would be taken and do nothing; it is refused.
     pub(crate) async fn pin_path(
         &mut self,
         npub: &str,

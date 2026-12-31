@@ -1,13 +1,13 @@
 # One peer, two paths: the cable held down past the Dead path's grace
 #
-# Run only by the nightly run (780 s): the figures over a whole PATH_DEAD_GRACE
-# (600 s) that the draft's question 4 asks for. dual-path-carrier's pair,
-# with the cable taken down administratively at n01 for 660 s.
+# Run only by the nightly run (780 s): the figures on what probing a downed
+# address costs over a Dead path's whole grace (600 s). dual-path-carrier's
+# pair, with the cable taken down administratively at n01 for 660 s.
 #
 # At the far end (n02) the cable path goes Dead at once on n01's close and
 # is probed until its grace runs out, then discarded (`why=Grace`). It
 # carried the link, so the node re-checks it every 1 s until 30 s after it
-# went silent (PATH_DEAD_RECHECK_SPAN), and from there the draft's floor
+# went silent (PATH_DEAD_RECHECK_SPAN), and from there FRC-1203's floor
 # doubles the gap, 2, 4, 8 and 16 s, then every 30 s to 600 s: about 53
 # probes by that arithmetic, where the floor alone would give 24. The
 # figures give those probes and their bytes, all inside that bound
