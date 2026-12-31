@@ -66,7 +66,7 @@ bloom counters, and which times are on the monotonic clock, is in
 
 | Subcommand | Control-socket command | Returns |
 | ---------- | ---------------------- | ------- |
-| `acl show` | `show_acl` | Loaded peer-ACL state: allow/deny files, effective mode, default decision, entry counts, and the peers barred after a redial loop with the time each bar has left. |
+| `acl show` | `show_acl` | Loaded peer-ACL state: allow/deny files, effective mode, default decision, the entries of each list, and the peers barred after a redial loop with the time each bar has left. |
 | `acl unbar <peer>` | `unbar` | Clears the peer's redial-loop bar, so it may connect again. `<peer>` is an npub or a host name from `/etc/fips/hosts`. Fails with `peer not barred` when no bar runs. |
 
 ### `stats <what>`

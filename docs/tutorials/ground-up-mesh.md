@@ -469,9 +469,11 @@ Windows builds skip it.
     sometimes don't.
 - **Beacons received but no peer entry.** The handshake is
   failing. Tail logs (`journalctl -u fips`) for Noise
-  handshake errors. Common causes: peer ACL active and not
-  including the remote npub (out of scope for this tutorial,
-  but check `/etc/fips/peers.allow` if you have set one);
+  handshake errors. Common causes: a peer ACL that refuses the
+  remote npub (out of scope for this tutorial, but look in
+  `/etc/fips/peers.deny` if you have set one: it names the
+  npub, or it holds `ALL` and `/etc/fips/peers.allow` does
+  not list the npub);
   daemon's clock drift large enough to fail freshness
   checks (rare).
 - **Daemon won't start with the Ethernet transport.** Likely
