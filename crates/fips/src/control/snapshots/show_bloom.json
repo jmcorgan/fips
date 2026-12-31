@@ -8,6 +8,8 @@
     "sequence": 0,
     "stats": {
       "accepted": 0,
+      "child_pauses": 0,
+      "child_returns": 0,
       "child_role_rejected": 0,
       "debounce_suppressed": 0,
       "decode_error": 0,

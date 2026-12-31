@@ -501,7 +501,7 @@ fn both_bloom_settings_below_their_floors_give_one_warning_each() {
 
 /// The warning `apply_floors` logs when it raises
 /// `node.bloom.child_echo_threshold`.
-const ECHO_MESSAGE: &str = "configured value is below the 0.8 at which the child echo guard refuses no honest child's filter; running at 0.8";
+const ECHO_MESSAGE: &str = "configured value is below the least one, 0.8; running at 0.8";
 
 /// The default configuration with a `node.bloom.child_echo_threshold` of
 /// `threshold`, after `apply_floors`, and the log it wrote.

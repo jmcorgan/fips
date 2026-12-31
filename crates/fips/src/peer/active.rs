@@ -1695,12 +1695,17 @@ impl ActivePeer {
 
     // === Filter Updates ===
 
-    /// Update peer's inbound filter.
-    pub fn update_filter(&mut self, filter: BloomFilter, sequence: u64, current_time_ms: u64) {
-        self.data.inbound_filter = Some(filter);
+    /// Update peer's inbound filter, returning the one it replaces.
+    pub fn update_filter(
+        &mut self,
+        filter: BloomFilter,
+        sequence: u64,
+        current_time_ms: u64,
+    ) -> Option<BloomFilter> {
         self.data.filter_sequence = sequence;
         self.data.filter_received_at = current_time_ms;
         self.data.last_seen = current_time_ms;
+        self.data.inbound_filter.replace(filter)
     }
 
     /// Clear peer's inbound filter.
