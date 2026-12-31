@@ -559,8 +559,8 @@ fn handle_job(
     const INNER_TIMESTAMP_LEN: usize = 4;
     // A plaintext too short for the inner header is bounced too: the frame
     // is authentic, and the node resets its path's count of authentication
-    // failures on any authentic frame (multipath draft Section 5.3) before
-    // dropping it, as the inline path does.
+    // failures on any authentic frame (FRC-1203) before dropping it, as the
+    // inline path does.
     let link_msg_start = (fmp_plaintext_start + INNER_TIMESTAMP_LEN).min(fmp_plaintext_end);
     let link_msg_end = fmp_plaintext_end;
     let link_msg = &packet_data[link_msg_start..link_msg_end];

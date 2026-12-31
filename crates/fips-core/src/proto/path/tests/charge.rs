@@ -1,9 +1,8 @@
-//! Authentication failures (multipath v1 draft, Sections 5.3 and 5.6):
-//! which frames count and on which path, the reset on an authentic frame,
-//! the trip that marks a path Dead when another path is usable, and the
-//! warning when none is. Every test drives a `Bundle` in the shell, which
-//! also checks after every `charge` that a trip makes the next wake due at
-//! once.
+//! Authentication failures (FRC-1203): which frames count and on which
+//! path, the reset on an authentic frame, the trip that marks a path Dead
+//! when another path is usable, and the warning when none is. Every test
+//! drives a `Bundle` in the shell, which also checks after every `charge`
+//! that a trip makes the next wake due at once.
 
 use alloc::vec::Vec;
 
@@ -14,7 +13,7 @@ use crate::testutil::TestInstant;
 /// The type byte of a session datagram.
 const DATAGRAM: u8 = 0x00;
 
-/// The draft's `AUTH_FAIL_LIMIT`.
+/// The default authentication failure limit, `Config::auth_limit`.
 const LIMIT: usize = 20;
 
 /// Charge `k` failures from `to` at the node's instant, and return what

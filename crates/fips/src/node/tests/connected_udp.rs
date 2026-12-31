@@ -991,13 +991,13 @@ fn active_frames(node: &Node, peer: &NodeAddr) -> u32 {
         .frames()
 }
 
-/// Section 5.3 of the multipath draft: the node resets a path's count when
-/// an authentic frame of the link arrives on it, whatever its length. With
-/// one failure charged on each of two peers, a frame whose plaintext is 3
-/// bytes, shorter than the five-byte inner header, resets the count on both
-/// the in-line path and the decrypt-worker path. A 4-byte plaintext, too
-/// short for the inner header but long enough for its timestamp, resets the
-/// count too, and neither path attributes it to the path as a frame.
+/// FRC-1203: the node resets a path's count when an authentic frame of the
+/// link arrives on it, whatever its length. With one failure charged on
+/// each of two peers, a frame whose plaintext is 3 bytes, shorter than the
+/// five-byte inner header, resets the count on both the in-line path and
+/// the decrypt-worker path. A 4-byte plaintext, too short for the inner
+/// header but long enough for its timestamp, resets the count too, and
+/// neither path attributes it to the path as a frame.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn the_inline_and_worker_paths_both_reset_the_count_on_a_frame_too_short_for_the_inner_header()

@@ -1,11 +1,11 @@
-//! A bundle with multipath disabled (multipath v1 draft, Section 8.2): it
-//! sends no path message and asks for no connection, discards every path
-//! message, candidate and connection report unanswered and unchanged, and
-//! handles frames, authentication failures, carrier, presence and removal
-//! as an enabled bundle does on a link of one path, down to reporting
-//! itself orphaned. Every test drives a `Bundle` in the shell, which also
-//! checks after every step that a disabled bundle sends nothing and asks
-//! for no connection.
+//! A bundle with multipath disabled (FRC-1203): it sends no path message
+//! and asks for no connection, discards every path message, candidate and
+//! connection report unanswered and unchanged, and handles frames,
+//! authentication failures, carrier, presence and removal as an enabled
+//! bundle does on a link of one path, down to reporting itself orphaned.
+//! Every test drives a `Bundle` in the shell, which also checks after
+//! every step that a disabled bundle sends nothing and asks for no
+//! connection.
 
 use alloc::format;
 use alloc::string::String;
@@ -22,7 +22,7 @@ const DATAGRAM: u8 = 0x00;
 /// The type byte of a heartbeat.
 const HEARTBEAT: u8 = 0x51;
 
-/// The draft's `AUTH_FAIL_LIMIT`.
+/// The default authentication failure limit, `Config::auth_limit`.
 const LIMIT: usize = 20;
 
 /// The candidate `to`.

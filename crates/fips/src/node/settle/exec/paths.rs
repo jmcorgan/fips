@@ -308,8 +308,8 @@ pub(super) fn link_unclaim(node: &mut Node, r: &mut Run) {
 
 /// Queue each connection the core's close rule closes for the release, where
 /// the table's cell says a release closes one: the peer has no further use
-/// for it and no other live link uses it (draft Section 5.8). The drain asks
-/// the rule again before it closes.
+/// for it (FRC-1203) and no other live link uses it. The drain asks the rule
+/// again before it closes.
 pub(super) fn close_queued(node: &mut Node, r: &mut Run) {
     if cell(Row::Connection, &r.t) != Cell::QueuedDrained {
         return;

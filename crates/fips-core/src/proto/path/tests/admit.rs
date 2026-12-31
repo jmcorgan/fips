@@ -1,10 +1,9 @@
-//! Path policy in the machine (multipath v1 draft, Section 5.5, and the
-//! "Policy allows" conditions of Section 5.6): which candidates are
-//! probed, which received probes create or move a path, which Dead paths
-//! are probed again, and the link's class and kind, its original path's.
-//! Every test drives a `Bundle` through its inputs in the shell, which also
-//! checks after every call that no output admits, revives, moves or
-//! probes a path against the rules.
+//! Path policy in the machine (the paths FRC-1203 allows, and the limits it
+//! lets a node add): which candidates are probed, which received probes
+//! create or move a path, which Dead paths are probed again, and the link's
+//! class and kind, its original path's. Every test drives a `Bundle`
+//! through its inputs in the shell, which also checks after every call that
+//! no output admits, revives, moves or probes a path against the rules.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -366,7 +365,7 @@ fn a_dead_path_on_a_transport_we_would_not_dial_is_revived_only_by_the_peers_pro
     assert_eq!(state(&n, &q()), PathState::Dead);
     // The peer's probe brings it back, answered, and it is probed at once:
     // the node accepts the peer there, so the probe could create the path
-    // (Section 5.6, the Dead row for a probe received and accepted).
+    // (FRC-1203, on a probe of the peer arriving on a Dead path).
     let revived = Input::Probe {
         transport: t(2),
         addr: addr(2),
@@ -404,11 +403,12 @@ fn the_original_path_is_probed_when_dead_whatever_the_dial_fact() {
 fn a_dead_path_is_brought_back_by_the_peers_probe_only_where_that_probe_could_create_it() {
     // q is Dead by the peer's close. Then t2 dials the peer or not, and
     // accepts it or not; neither is as for a peer the ACL denies. The
-    // peer's probe on q is answered whatever the rules (Section 5.1, step
-    // 2). It brings q back to Probing, probed at once, only where a probe
-    // from q's pair could create a path, the node accepting the peer there,
-    // whether or not it dials it (Section 5.6, the Dead row for a probe
-    // received and accepted, "Policy allows" read as for creating a path).
+    // peer's probe on q is answered whatever the rules (FRC-1203). It
+    // brings q back to Probing, probed at once, only where a probe from q's
+    // pair could create a path, the node accepting the peer there, whether
+    // or not it dials it (FRC-1203 has a probe of the peer bring a Dead
+    // path back only where the path is allowed, read here as for creating
+    // one).
     for (dials, accepts) in [(false, false), (true, true), (false, true), (true, false)] {
         let case = format!("dials {dials}, accepts {accepts}");
         let mut n = two(218);
@@ -480,7 +480,7 @@ fn the_original_path_is_brought_back_by_the_peers_probe_whatever_the_rules() {
 fn an_early_probe_asked_for_on_a_dead_path_goes_only_where_policy_allows() {
     // As above, a path on a transport that does not dial the peer, created
     // by the peer's probe, answered, then closed by the peer: Dead and
-    // acked, so its at-once probe would otherwise go (Section 5.6).
+    // acked, so its at-once probe would otherwise go (FRC-1203).
     let mut n = Node::new(219).with(Stub::default().fact(t(2), Fact::Dials(false)));
     let mut log = Log::default();
     let created = Input::Probe {
@@ -530,8 +530,8 @@ fn an_early_probe_asked_for_on_a_dead_path_goes_only_where_policy_allows() {
 #[test]
 fn a_working_standby_is_still_probed_after_the_node_stops_dialling_its_transport() {
     // q is a Live standby; then t2 stops dialling the peer. Path policy
-    // governs probing a Dead path again (Section 5.6), so q's routine
-    // checks go on while it is Live and Suspect, and stop once it is Dead.
+    // governs probing a Dead path again (FRC-1203), so q's routine checks
+    // go on while it is Live and Suspect, and stop once it is Dead.
     let mut n = two(220);
     let mut log = Log::default();
     n.facts.change(t(2), Fact::Dials(false));

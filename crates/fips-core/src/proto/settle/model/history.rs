@@ -134,7 +134,7 @@ pub enum Event {
     /// The path bundle of the peer's link moved its path at `from` to
     /// `to`, following a path message attributed to that path from a new
     /// address on its transport, which it does once the link holds more
-    /// than its original path (multipath v1 draft, Section 5.3).
+    /// than its original path (FRC-1203).
     Follow {
         /// The address the path left.
         from: Addr,

@@ -250,15 +250,15 @@ impl Node {
     /// ([`Placement::established`](crate::proto::settle::links::Placement::established)):
     /// the link index names a link at `(transport_id, remote_addr)`, or a
     /// held peer holds a path there that is Live or acked in the link,
-    /// whatever its state now (multipath v1 draft, Section 5.10). A path
-    /// still being probed is not. The index names each link at the address
-    /// it was set up at, which for a dial is the configured form, perhaps a
-    /// hostname, and the peer's paths are at the numeric addresses inbound
-    /// packets carry, so a rekey msg1 from either form of an established
-    /// peer's address is matched. Without the paths, the carve-out misses
-    /// any deployment that combines a hostname-based peer config with
-    /// `udp.accept_connections: false` or `udp.outbound_only: true` (the
-    /// production trigger for the 2026-04-30 bug).
+    /// whatever its state now (FRC-1203). A path still being probed is not.
+    /// The index names each link at the address it was set up at, which for
+    /// a dial is the configured form, perhaps a hostname, and the peer's
+    /// paths are at the numeric addresses inbound packets carry, so a rekey
+    /// msg1 from either form of an established peer's address is matched.
+    /// Without the paths, the carve-out misses any deployment that combines
+    /// a hostname-based peer config with `udp.accept_connections: false` or
+    /// `udp.outbound_only: true` (the production trigger for the 2026-04-30
+    /// bug).
     ///
     /// Cost: one walk over the link records. Because `handle_msg1`
     /// classifies before rate limiting, it runs on every inbound msg1
@@ -1843,8 +1843,8 @@ impl Node {
     /// address, such as the address the link was set up at after its one
     /// path followed the peer elsewhere, or a hostname-keyed dial address
     /// beside a numeric current address. On a link whose peer is capable
-    /// such a pair is off the link (multipath draft Section 5.10). A
-    /// same-epoch msg1 and a rekey msg2 are placed by this one rule.
+    /// such a pair is off the link (FRC-1203). A same-epoch msg1 and a
+    /// rekey msg2 are placed by this one rule.
     fn link_arrival(&self, peer: &NodeAddr, packet: &ReceivedPacket) -> (bool, bool) {
         let Some(p) = self.peers.get(peer) else {
             return (false, false);
@@ -2410,8 +2410,8 @@ impl Node {
                     // machine records the outbound index's binding on the
                     // transport the msg2 came on. The path machine starts
                     // again with that pair as the new link's original path
-                    // (multipath v1 draft, Section 5.4), for a peer whose
-                    // handshake the ACL has passed; no probe is stepped here.
+                    // (FRC-1203), for a peer whose handshake the ACL has
+                    // passed; no probe is stepped here.
                     let facts = NodeFacts {
                         transports: &self.transports,
                         denied: false,

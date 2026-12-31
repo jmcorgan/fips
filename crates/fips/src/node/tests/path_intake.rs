@@ -565,10 +565,11 @@ fn refused_lines(logs: &crate::testutil::LogCapture) -> usize {
 /// A capable peer's configured candidate, refused while the ACL denied the
 /// peer, is admitted within one discovery tick of the ACL allowing it, with
 /// no fresh report of it, and its refusal is logged once, not at every
-/// tick (multipath v1 draft, Section 5.5; the reading chosen there, that a
-/// change in the facts takes effect at the next poll). Mutations: no
-/// re-offer on a poll (no admission); a re-offer reports its refusal every
-/// time (a refusal at every tick).
+/// tick. FRC-1203 forbids testing a candidate on a transport the node would
+/// not dial the peer on; that a change in the facts takes effect at the
+/// next poll is this node's own choice. Mutations: no re-offer on a poll
+/// (no admission); a re-offer reports its refusal every time (a refusal at
+/// every tick).
 #[tokio::test]
 async fn a_configured_candidate_refused_while_the_acl_denied_the_peer_is_admitted_within_one_discovery_tick_of_the_acl_allowing_it()
  {
@@ -912,9 +913,8 @@ async fn forget_advertised(nodes: &mut [super::spanning_tree::TestNode], b: &Nod
 
 /// An address whose path was given up on while the peer was away is tried
 /// again when the peer's advert comes back: the browser says when the advert
-/// goes, so the one that follows is not taken for a repeat (multipath v1
-/// draft, Section 5.6, "No scheduled retry"). Mutation: an advert that goes
-/// leaves its address listed.
+/// goes, so the one that follows is not taken for a repeat (FRC-1203).
+/// Mutation: an advert that goes leaves its address listed.
 #[tokio::test]
 async fn an_mdns_address_whose_path_was_forgotten_is_probed_again_when_its_advert_comes_back() {
     let (mut nodes, b) = advertised_pair().await;

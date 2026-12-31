@@ -21,7 +21,7 @@
 //!   may need, but whose shape may still change. That covers the lifecycle
 //!   and state machines a driver steps (`proto::rekey`, `proto::settle` and
 //!   `proto::probe`, the non-wire parts of `proto::lookup`, `proto::mmp` and
-//!   `proto::path` other than the multipath draft's named constants, the FMP
+//!   `proto::path` other than the `PATH_` constants the docs show, the FMP
 //!   and FSP lifecycle cores, the spanning tree's state and
 //!   `proto::bloom::BloomState`), the node's rate limiters and
 //!   statistics history (`node`), the per-address limiter

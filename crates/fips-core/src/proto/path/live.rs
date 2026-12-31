@@ -49,15 +49,14 @@
 //!
 //! A path's silence clock is the send instant of the earliest probe no
 //! matching answer has followed. Once the path has stopped answering
-//! (draft Section 5.6), its stop holds the instant from which its next
-//! probe on its own cadence may go and the least gap after that one, which
-//! doubles with each probe counted, from `PATH_DEAD_PROBE_INTERVAL_MIN` up
-//! to `PATH_DEAD_PROBE_INTERVAL_MAX`. A path that was our active path when
-//! it last left Live, or is at the stop, is re-checked first: its least
-//! gap stays `PATH_DEAD_PROBE_INTERVAL_MIN` until
-//! `PATH_DEAD_RECHECK_SPAN` after its silence clock started, and doubles
-//! from there. The machine decides when a path stops and which probes
-//! count.
+//! (FRC-1203), its stop holds the instant from which its next probe on its
+//! own cadence may go and the least gap after that one, which doubles with
+//! each probe counted, from `PATH_DEAD_PROBE_INTERVAL_MIN` up to
+//! `PATH_DEAD_PROBE_INTERVAL_MAX`. A path that was our active path when it
+//! last left Live, or is at the stop, is re-checked first: its least gap
+//! stays `PATH_DEAD_PROBE_INTERVAL_MIN` until `PATH_DEAD_RECHECK_SPAN`
+//! after its silence clock started, and doubles from there. The machine
+//! decides when a path stops and which probes count.
 //!
 //! On a connection-oriented transport a path also holds whether it has the
 //! connection its probes need, and, for one that keeps opening and
@@ -174,11 +173,11 @@ pub(crate) enum Answer<I> {
 }
 
 impl<I> Answer<I> {
-    /// Whether the answer is a matching one (draft Section 5.6): an answer
-    /// in time is. A late answer, to a probe already counted unanswered,
-    /// is not a matching answer anywhere: it gives a round trip and does
-    /// not ack or prove the path, record the peer's `path_id`, move an
-    /// address or end a stop.
+    /// Whether the answer is a matching one (FRC-1203): an answer in time
+    /// is. A late answer, to a probe already counted unanswered, is not a
+    /// matching answer anywhere: it gives a round trip and does not ack or
+    /// prove the path, record the peer's `path_id`, move an address or end
+    /// a stop.
     pub(crate) fn matching(&self) -> bool {
         match self {
             Self::InTime(_) => true,
@@ -187,7 +186,7 @@ impl<I> Answer<I> {
     }
 }
 
-/// A path's stop, while it has stopped answering (draft Section 5.6).
+/// A path's stop, while it has stopped answering (FRC-1203).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stop<I> {
     /// The instant from which the next probe on the path's own cadence may
@@ -328,7 +327,7 @@ pub struct Liveness<I> {
     /// a stop takes that for its re-check.
     carried: bool,
     /// Frames of the link that failed to authenticate on the path since
-    /// the latest authentic one (draft Section 5.3).
+    /// the latest authentic one (FRC-1203).
     fails: u32,
     /// The instant of the failure that took the count to the limit, while
     /// the step that marks the path Dead for it is still to come.
@@ -621,8 +620,8 @@ impl<I: Instant> Liveness<I> {
         self.next_at = at;
     }
 
-    /// The probe timeout, a local choice (draft Section 5.6): the largest
-    /// of `floor`, three times the latest round trip, and three times the
+    /// The probe timeout, a local choice (FRC-1203): the largest of
+    /// `floor`, three times the latest round trip, and three times the
     /// largest round trip in the window capped at `cap`. Capping only the
     /// last term keeps a path whose latest round trip is long on today's
     /// timeout, and lets a path whose round trip has just jumped under load
@@ -678,7 +677,7 @@ impl<I: Instant> Liveness<I> {
 
     /// Take the path's next `probe_id`, for a probe held outside the ring
     /// or in it. The first comes from `draw`; each later one is the last
-    /// plus one, modulo 2^32 (draft Section 5.1).
+    /// plus one, modulo 2^32 (FRC-1203).
     pub(super) fn take_id(&mut self, draw: impl FnOnce() -> u32) -> u32 {
         let probe_id = *self.next_id.get_or_insert_with(draw);
         self.next_id = Some(probe_id.wrapping_add(1));
@@ -767,7 +766,7 @@ impl<I: Instant> Liveness<I> {
     /// the path still carries data, and the probe or its answer may be
     /// queued behind it; at the cap the probe is judged as any other, so a
     /// failure of this node's own direction is still found while the
-    /// peer's traffic arrives (draft Section 5.6).
+    /// peer's traffic arrives (FRC-1203).
     fn defer(&self, sent: &Sent<I>, cap: Duration) -> Option<I> {
         if node_fault!(VerdictIgnoresData) {
             return None;
@@ -782,11 +781,12 @@ impl<I: Instant> Liveness<I> {
     }
 
     /// Start the unanswered count again, as every change of state does
-    /// (draft Section 5.6, path lifetime), and start the choice of probe
-    /// size again ([`Self::size`]): a probe sent before the change, still
-    /// outstanding, is not of the new state, so its timeout does not
-    /// count toward that choice. The size search starts afresh, and its
-    /// outstanding probe is given up: an answer to it matches nothing.
+    /// (FRC-1203 asks it of a Dead path that goes back to Probing), and
+    /// start the choice of probe size again ([`Self::size`]): a probe sent
+    /// before the change, still outstanding, is not of the new state, so
+    /// its timeout does not count toward that choice. The size search
+    /// starts afresh, and its outstanding probe is given up: an answer to
+    /// it matches nothing.
     pub(super) fn fresh(&mut self) {
         self.misses = 0;
         self.epoch = self.next_id;
@@ -797,8 +797,8 @@ impl<I: Instant> Liveness<I> {
 
     /// Start the path afresh as it leaves Dead, after [`Self::fresh`]: a
     /// probe still outstanding from before does not count as unanswered
-    /// when it times out, toward any count (draft Section 5.6, path
-    /// lifetime). It stays in the ring, since it has not been counted
+    /// when it times out, toward any count, since the counts start again
+    /// there. It stays in the ring, since it has not been counted
     /// unanswered: an answer to it before its timeout is still a matching
     /// one, and one after is late.
     pub(super) fn thaw(&mut self) {
@@ -1037,8 +1037,8 @@ impl<I: Instant> Liveness<I> {
     }
 
     /// Count one authentic frame of `len` bytes received at `now`. The
-    /// counts wrap modulo 2^32, as the draft's `rx_frames` and `rx_bytes`
-    /// do. It ends the run of authentication failures (draft Section 5.3).
+    /// counts wrap modulo 2^32, as `rx_frames` and `rx_bytes` do, and the
+    /// frame ends the run of authentication failures (FRC-1203).
     pub(super) fn heard(&mut self, len: usize, now: I) {
         self.frames = self.frames.wrapping_add(1);
         self.bytes = self.bytes.wrapping_add(len as u32);
@@ -1068,7 +1068,7 @@ impl<I: Instant> Liveness<I> {
 
     /// End the run of authentication failures without counting a frame, as
     /// an authentic frame of the link on the path does when it is not
-    /// accounted (draft Section 5.3).
+    /// accounted (FRC-1203).
     pub(super) fn forgive(&mut self) {
         self.fails = 0;
     }

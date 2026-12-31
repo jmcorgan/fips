@@ -20,14 +20,14 @@
 //! identity the msg1 is to prove, whether it is a resend to an answered
 //! msg1's leg, and whether it is on a held peer's link.
 //!
-//! The close rule (FRC-1201, and the multipath draft's release
-//! rule): a connection at a transport and address is in use while some
-//! live link other than the one being retired uses it, as its setup
-//! address while its handshake is in flight or before it has a bundle, or
-//! as one of its bundle's paths that is live or acknowledged. Retiring a
-//! link, or releasing one of its paths, closes each of its addresses that
-//! is not in use, unless the release says the peer may still send there.
-//! A close on a connectionless transport is the shell's to ignore.
+//! The close rule (FRC-1201, and FRC-1203 for a released path): a
+//! connection at a transport and address is in use while some live link
+//! other than the one being retired uses it, as its setup address while
+//! its handshake is in flight or before it has a bundle, or as one of its
+//! bundle's paths that is live or acknowledged. Retiring a link, or
+//! releasing one of its paths, closes each of its addresses that is not in
+//! use, unless the release says the peer may still send there. A close on
+//! a connectionless transport is the shell's to ignore.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -117,8 +117,8 @@ pub struct LinkRec {
     /// then leaves the index.
     pub released: bool,
     /// Whether the bundle found the peer capable of multipath. A capable
-    /// peer's msg1 from a pair the bundle holds no path at is off the link
-    /// (multipath draft Section 5.10).
+    /// peer's msg1 from a pair the bundle holds no path at is off the link,
+    /// as FRC-1203 says for a link with several paths.
     pub capable: bool,
 }
 
@@ -216,7 +216,8 @@ impl Placement {
     /// Whether a msg1 from the pair is on `link`, the link of a held peer:
     /// where the link holds a path at the pair, whether the path is Live or
     /// acknowledged; elsewhere, whether the peer is not capable and the
-    /// index names the link there (multipath draft Section 5.10).
+    /// index names the link there. On a link with several paths FRC-1203
+    /// counts only the proven ones.
     pub fn on_link(&self, link: LinkNo) -> bool {
         if fault!(AttributeBySetupOnly) || node_fault!(AttributeBySetupOnly) {
             return self.setups.contains(&link);

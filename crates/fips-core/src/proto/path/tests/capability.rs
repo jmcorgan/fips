@@ -1,12 +1,12 @@
-//! Learning that a peer is capable (multipath v1 draft, Sections 5.2 and
-//! 8.1): the capability probe on the original path, of 27 bytes; sent only
-//! while a candidate allows it, three over the span and then at a gap
-//! doubling to the cap, one at a time; the link reported not capable once
-//! when the first round goes unanswered; an answer in time or late; and
-//! the original path's liveness untouched. Every test drives a `Bundle`
-//! in the shell, which also checks after every call that nothing but
-//! capability probes leaves a node before its peer is capable, at the
-//! schedule's spacing and only while a candidate allows them.
+//! Learning that a peer is capable (FRC-1203): the capability probe on the
+//! original path, of 27 bytes; sent only while a candidate allows it,
+//! three over the span and then at a gap doubling to the cap, one at a
+//! time; the link reported not capable once when the first round goes
+//! unanswered; an answer in time or late; and the original path's liveness
+//! untouched. Every test drives a `Bundle` in the shell, which also checks
+//! after every call that nothing but capability probes leaves a node
+//! before its peer is capable, at the schedule's spacing and only while a
+//! candidate allows them.
 
 use alloc::vec::Vec;
 

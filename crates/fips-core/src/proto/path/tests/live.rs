@@ -177,7 +177,7 @@ fn a_stop_keeps_its_first_instant_and_its_gaps_double_up_to_the_bound() {
     assert!(l.stopped());
     assert_eq!(l.held(), Some(at(1_000)), "the first stop's instant holds");
     // Each probe counted at the instant the floor frees: the gap after it
-    // is 1 s, then doubles up to 30 s (draft Section 5.6).
+    // is 1 s, then doubles up to 30 s (FRC-1203).
     let mut gaps = Vec::new();
     for _ in 0..7 {
         let sent = l.held().unwrap();

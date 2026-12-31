@@ -507,8 +507,8 @@ wrong, each of which must come out not observed.
 `interop-test.sh --multipath a c` runs a node with multipath enabled
 (`a1`, slot `a`) against a release that does not implement it (`c1`,
 slot `c`, built from `v0.5.3` or whichever ref the slot holds), and
-checks what the multipath draft promises such a peer. It is run by hand
-and is not part of local CI or GitHub CI.
+checks what FRC-1203 promises such a peer. It is run by hand and is not
+part of local CI or GitHub CI.
 
 ```bash
 export FIPS_INTEROP_RUNS_DIR=/var/lib/fips-interop FIPS_INTEROP_IMAGE=mp
@@ -564,7 +564,7 @@ are not.
   probes discarded at the old node, no PathAck or PathClose, every
   unknown type a probe; every probe sent on the original path at 27
   bytes, seen on the old node's `eth0`, and spaced at or above the
-  draft's floors; `smoothed_loss` in the old node's receiver reports
+  floors of FRC-1203; `smoothed_loss` in the old node's receiver reports
   present and 0; one path in `fipsctl path show`; and no FIPS frame (any
   UDP datagram but the control, or an ARP request for the old node's
   second address) on either second interface, nor a send or dial line to
