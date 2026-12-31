@@ -5,9 +5,9 @@
 //! address on it) to one of B's (its transport and A's address on it), with
 //! a one-way delay of 1 to 100 ms in each direction and a loss rate. In the
 //! uneven shape A has two transports and B one, so B holds its two paths on
-//! one transport and tells them apart by A's two addresses (draft Section
-//! 5.1); in the even shape each end has two. The world delivers path
-//! messages and data frames as a host would: each frame is accounted with
+//! one transport and tells them apart by A's two addresses (FRC-1203); in
+//! the even shape each end has two. The world delivers path messages and
+//! data frames as a host would: each frame is accounted with
 //! `Bundle::account`, and a path message is then decoded and stepped. Each
 //! node sends a data frame every 100 ms and a heartbeat every second on its
 //! active path, and is polled at its next wake. Scripted [`Rule`]s drop one
@@ -18,22 +18,21 @@
 //! wire's candidate goes to one end only, A or B by the seed, as local
 //! discovery would report it. That end, holding a candidate it may probe,
 //! sends capability probes on the original wire; the first that arrives
-//! makes the other end capable, and its answer makes the first end
-//! capable (draft Section 5.2). The other end then learns the second path
-//! from a probe; in the uneven shape with A first, B learns it on its one
-//! transport from A's probe from a new address (draft Section 5.1, step 2,
-//! and its note). A test may instead mark the second wire at one end with
-//! a transport of another anonymity class, or one whose role is never to
-//! carry paths, and give both ends its candidate: path policy at that end
-//! refuses it (Section 5.5), while the other end may probe it. A wire is
-//! healed while no rule covers it and it loses nothing. At its heal, and
+//! makes the other end capable, and its answer makes the first end capable
+//! (FRC-1203). The other end then learns the second path from a probe; in
+//! the uneven shape with A first, B learns it on its one transport from A's
+//! probe from a new address (FRC-1203). A test may instead mark the second
+//! wire at one end with a transport of another anonymity class, or one whose
+//! role is never to carry paths, and give both ends its candidate: path
+//! policy at that end refuses it, while the other end may probe it. A wire
+//! is healed while no rule covers it and it loses nothing. At its heal, and
 //! while it stays healed after one, the world reports the wire's candidate
 //! again to each end that holds no path for it, or holds it only Dead and
-//! never acked, as a host's candidate source would: the draft probes a
-//! forgotten candidate only once its source reports it again. An end that
-//! held a path for a healed wire and lost it is given the candidate again
-//! the same way. Held paths recover by their own cadence. A marked wire is
-//! never given again.
+//! never acked, as a host's candidate source would: under FRC-1203 a
+//! forgotten candidate is probed only once something names it afresh, here
+//! its source reporting it again. An end that held a path for a healed wire
+//! and lost it is given the candidate again the same way. Held paths recover
+//! by their own cadence. A marked wire is never given again.
 //!
 //! Before every step the world gives each end, as the link cost the host
 //! measures, its active wire's score from the wire's own delays,
@@ -54,9 +53,9 @@
 //!
 //! - **shell**: both shells' checks on every call, the next wake lying
 //!   ahead of every step among them;
-//! - **quiet**: until an end reports its peer capable it sends nothing
-//!   but probes of exactly 27 bytes, all on the original wire (draft
-//!   Section 5.2), and it reports its peer capable once;
+//! - **quiet**: until an end reports its peer capable it sends nothing but
+//!   probes of exactly 27 bytes, all on the original wire (FRC-1203), and it
+//!   reports its peer capable once;
 //! - **capable**: once the original wire is healed and an end not yet
 //!   capable holds a candidate it may probe, both ends are capable by the
 //!   later of that instant and the end's next capability probe, read then
@@ -1196,7 +1195,7 @@ impl World {
 
     /// The **counts** oracle on an ack end `end` sends. The ack's path is
     /// the one its `path_id` names, which counts the probe's frame even when
-    /// the probe came on another pair (draft Section 5.1, step 2).
+    /// the probe came on another pair (FRC-1203).
     fn counts(&mut self, end: usize, bytes: &[u8]) {
         let ack = PathAck::decode(bytes.get(1..).unwrap_or_default()).expect("an ack decodes");
         let paths = self.nodes[end].b.paths().paths();
@@ -1436,9 +1435,8 @@ fn ms(d: crate::time::Duration) -> u64 {
     d.as_millis() as u64
 }
 
-/// The tier of a transport whose role is `role`, by the oracles' own
-/// reading of the draft (Section 5.5 and its note): never below backup,
-/// backup below normal and preferred.
+/// The tier of a transport whose role is `role`, by the oracles' own reading
+/// of the roles: never below backup, backup below normal and preferred.
 fn rung(role: Role) -> u8 {
     match role {
         Role::Never => 0,
@@ -1570,10 +1568,11 @@ fn cut(wire: usize, from: Option<usize>, start: u64, end: u64) -> Rule {
     }
 }
 
-/// The draft's settings with a switch margin no two paths reach, since
-/// the simulator's scores lie between 1 and 300: an end changes its active
-/// path only when that path fails, or to return to the path a failure left
-/// once it is Live again and scores better, which needs no margin.
+/// The settings of `Config::draft` with a switch margin no two paths reach,
+/// since the simulator's scores lie between 1 and 300: an end changes its
+/// active path only when that path fails, or to return to the path a
+/// failure left once it is Live again and scores better, which needs no
+/// margin.
 fn steady() -> Config {
     Config {
         switch_margin: 1e6,

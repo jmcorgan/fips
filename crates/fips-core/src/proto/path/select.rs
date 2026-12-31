@@ -1,6 +1,6 @@
-//! Path selection (multipath v1 draft, Section 5.7 and its note, and the
-//! note of Section 5.5): the score of a path and the order in which a
-//! link's Live paths are ranked for the active path.
+//! Path selection: the score of a path and the order in which a link's
+//! Live paths are ranked for the active path. FRC-1203 leaves to each node
+//! how it compares its paths, so both are this implementation's own.
 //!
 //! A path's score is the quality index the spanning tree costs a link by,
 //! its expected transmission count times one plus its least round trip
@@ -14,16 +14,15 @@
 //! transport's paths below a normal or preferred one's, and a path held
 //! on a transport since set never to carry paths below them all. Within
 //! the highest tier present, a path that carries a `FilterAnnounce`
-//! ([`FILTER_FRAME`], draft Section 5.11), by its link MTU or, on a
-//! connectionless transport, the smaller size it is proven to carry
-//! ([`carried`]), is taken over one that does not, whatever their scores,
-//! while any such path is a rival; among those, a path on a preferred
-//! transport is taken over a better-scoring one while its score is within
-//! the switch margin of the best; and then a path on a faster known
-//! medium, a cable before a wireless network before BLE, is taken over the
-//! one so far chosen while its score is within the switch margin of the
-//! best ([`quicker`]). A medium the host does not know leaves the choice
-//! to the score.
+//! ([`FILTER_FRAME`], FRC-1203), by its link MTU or, on a connectionless
+//! transport, the smaller size it is proven to carry ([`carried`]), is
+//! taken over one that does not, whatever their scores, while any such
+//! path is a rival; among those, a path on a preferred transport is taken
+//! over a better-scoring one while its score is within the switch margin
+//! of the best; and then a path on a faster known medium, a cable before a
+//! wireless network before BLE, is taken over the one so far chosen while
+//! its score is within the switch margin of the best ([`quicker`]). A
+//! medium the host does not know leaves the choice to the score.
 //!
 //! A discretionary change away from the active path on score is held while
 //! the active path is the faster of the two at its best over the horizon,
@@ -46,10 +45,10 @@
 //! names are ranked.
 //!
 //! A change of active path holds the link's cost ([`Hold`]), a choice of
-//! this implementation, since the draft leaves the link cost of a bundle
-//! to the node (Section 5.12, its note): the cost the spanning tree sees
-//! stays at its value from before the change until the switch dwell has
-//! passed and two receiver reports have arrived since.
+//! this implementation, since FRC-1203 states no rule for the link's cost:
+//! the cost the spanning tree sees stays at its value from before the
+//! change until the switch dwell has passed and two receiver reports have
+//! arrived since.
 //!
 //! Nothing here reads a clock or allocates: the rivals of a choice are a
 //! fixed array, one slot per path the link may hold, and a hold is timed
@@ -70,13 +69,13 @@ use crate::transport::{TransportAddr, TransportId};
 /// hash count and size class come to 11 bytes ahead of a filter of
 /// `512 << V1_SIZE_CLASS` bytes, sized by the shift as the bloom encoder
 /// sizes it. A path whose link MTU is smaller cannot carry the filter
-/// (draft Section 5.11).
+/// (FRC-1203).
 pub(super) const FILTER_FRAME: usize = FRAME_OVERHEAD + 11 + (512 << V1_SIZE_CLASS);
 
 /// The largest frame a path carries, in bytes: its link MTU `link`, or the
 /// frame of the size `proven` it is proven to carry (a path message length)
 /// where that is smaller and [`heeded`] on a transport connection-oriented
-/// as `oriented` says (draft Section 5.11).
+/// as `oriented` says (FRC-1203).
 pub fn carried(link: usize, proven: Option<usize>, oriented: bool) -> usize {
     match proven {
         Some(len) if heeded(oriented) => link.min(len.saturating_add(FRAME_OVERHEAD)),
@@ -197,19 +196,20 @@ pub(super) fn held(to: &Rival, from: &Rival, margin: f64) -> bool {
 /// Whether a discretionary change for its faster known medium from the
 /// active path `from` to `to` is held: while `to` scores more than
 /// `margin` times `from`'s score over the horizon. A horizon at least as
-/// long as the round-trip window, as at the draft's values, holds every
-/// sample the window does, so that score is never above `from`'s score
-/// over the window. Idle on a steady round trip the two are equal, and the
-/// change waits only on the margin of the best that [`choose`] ranks it by.
-/// On a `from` whose round trip jitters they differ even idle: its least
-/// round trip over the horizon is the lower, so the change also waits
-/// while `to` scores outside the margin of it, which can last as long as
-/// the jitter does. Load that follows the link raises `from`'s score over
-/// the window within seconds, until `to` ranks first on its medium, but its
-/// score over the horizon only once the load has lasted the horizon; so the
-/// change waits until then, as a change on score does ([`held`]), and the
-/// link does not follow the load back and forth between the two. Not held
-/// while `from` has no score over the horizon or `to` has no score.
+/// long as the round-trip window, as at the values of `Config::draft`,
+/// holds every sample the window does, so that score is never above
+/// `from`'s score over the window. Idle on a steady round trip the two are
+/// equal, and the change waits only on the margin of the best that
+/// [`choose`] ranks it by. On a `from` whose round trip jitters they
+/// differ even idle: its least round trip over the horizon is the lower,
+/// so the change also waits while `to` scores outside the margin of it,
+/// which can last as long as the jitter does. Load that follows the link
+/// raises `from`'s score over the window within seconds, until `to` ranks
+/// first on its medium, but its score over the horizon only once the load
+/// has lasted the horizon; so the change waits until then, as a change on
+/// score does ([`held`]), and the link does not follow the load back and
+/// forth between the two. Not held while `from` has no score over the
+/// horizon or `to` has no score.
 pub(super) fn waits(to: &Rival, from: &Rival, margin: f64) -> bool {
     if node_fault!(MediumMoveUnheld) {
         return false;

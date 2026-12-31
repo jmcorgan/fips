@@ -15,9 +15,10 @@ const EPOCH: [u8; 8] = [7u8; 8];
 const OTHER_EPOCH: [u8; 8] = [8u8; 8];
 
 /// A noise msg1 whose ephemeral is distinct for each `n`, followed by `tail`.
+/// `n` stands past the key's first byte, which the digest leaves out.
 fn noise_msg1(n: u32, tail: &[u8]) -> Vec<u8> {
     let mut msg = vec![0u8; crate::noise::PUBKEY_SIZE];
-    msg[..4].copy_from_slice(&n.to_le_bytes());
+    msg[1..5].copy_from_slice(&n.to_le_bytes());
     msg.extend_from_slice(tail);
     msg
 }
@@ -252,4 +253,30 @@ fn a_record_below_the_limit_is_pruned_a_cap_after_its_last_silent_session() {
     assert_eq!(record.count(&peer), Some(1));
     record.ended(other, Some(EPOCH), setup(2), 1_000 + SILENT_BACKOFF_CAP_MS);
     assert_eq!(record.count(&peer), None);
+}
+
+/// The first byte of the key is the one a copy can change and still stand
+/// for the same key, so it is left out; every other byte tells two apart.
+#[test]
+fn msg1s_carrying_one_ephemeral_digest_equal_whatever_its_first_byte_and_what_follows_it() {
+    let mut first = vec![0u8; crate::noise::PUBKEY_SIZE];
+    first[0] = 2;
+    let mut second = first.clone();
+    first.extend_from_slice(&[1u8; 16]);
+    second.extend_from_slice(&[2u8; 16]);
+    let digest = EphemeralDigest::of_noise_msg1(&first);
+    assert!(digest.is_some());
+    assert_eq!(digest, EphemeralDigest::of_noise_msg1(&second));
+    let mut flipped = first.clone();
+    flipped[0] = 3;
+    assert_eq!(digest, EphemeralDigest::of_noise_msg1(&flipped));
+    for i in 1..crate::noise::PUBKEY_SIZE {
+        let mut other = first.clone();
+        other[i] ^= 1;
+        assert_ne!(
+            digest,
+            EphemeralDigest::of_noise_msg1(&other),
+            "byte {i} of the key"
+        );
+    }
 }

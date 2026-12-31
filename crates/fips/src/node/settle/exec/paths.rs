@@ -289,9 +289,9 @@ pub(super) fn link_unclaim(node: &mut Node, r: &mut Run) {
     }
 }
 
-/// Queue the released pair's connection to close where the table's cell
-/// says a release closes it, the peer having no further use for it, unless
-/// another peer's link uses it (draft Section 5.8).
+/// Queue the released pair's connection to close where the table's cell says a
+/// release closes it, the peer having no further use for it (FRC-1203), unless
+/// another peer's link uses it.
 pub(super) fn close_queued(node: &mut Node, r: &mut Run) {
     if cell(Row::Connection, &r.t) != Cell::QueuedDrained || node_fault!(ReleaseKeepsPairOpen) {
         return;

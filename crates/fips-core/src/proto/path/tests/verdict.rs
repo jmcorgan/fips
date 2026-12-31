@@ -1,12 +1,12 @@
-//! A probe's verdict under load (multipath v1 draft, Section 5.6, which
-//! leaves the probe timeout to the node): the timeout follows the largest
-//! round trip in the path's window up to the verdict cap, and a probe whose
-//! timeout passes while the peer's session datagrams keep arriving on its
-//! path is judged only at the cap from its sending. Heartbeats, reports and
-//! the peer's path messages hold no verdict, so a failure of this node's
-//! own direction on an idle link is found as before. Each test drives a
-//! `Bundle` in the shell, the original path `p` active and `q` a Live
-//! standby, with every probe on `p` lost from 1 s.
+//! A probe's verdict under load (FRC-1203, which leaves the probe timeout to
+//! the node): the timeout follows the largest round trip in the path's
+//! window up to the verdict cap, and a probe whose timeout passes while the
+//! peer's session datagrams keep arriving on its path is judged only at the
+//! cap from its sending. Heartbeats, reports and the peer's path messages
+//! hold no verdict, so a failure of this node's own direction on an idle
+//! link is found as before. Each test drives a `Bundle` in the shell, the
+//! original path `p` active and `q` a Live standby, with every probe on `p`
+//! lost from 1 s.
 
 use alloc::vec::Vec;
 

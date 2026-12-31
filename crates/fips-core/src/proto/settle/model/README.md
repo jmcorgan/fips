@@ -144,10 +144,9 @@ the most recent authenticated frame from it that
 arrived on the transport of its link. An install sets it from the
 msg1 or msg2 the peer is installed from, and a frame on another
 transport moves nothing. A link of one path is that rule.
-The multipath v1 draft extends it: the model holds the peer where the
-path bundle of its link sends to it, as the node does, and the bundle
-moves it three ways, which the model follows (multipath v1 draft,
-Section 5.3):
+FRC-1203 extends it: the model holds the peer where the path bundle of
+its link sends to it, as the node does, and the bundle moves it three
+ways, which the model follows:
 
 - A frame roams the link's one path from a new address on that path's
   transport, and not for a path message on a link that runs multipath.

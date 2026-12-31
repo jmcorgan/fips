@@ -1,13 +1,13 @@
-//! The node's side of each link's path machine (multipath v1 draft):
-//! the facts the machine reads about the node's transports, the parameters
-//! `node.path` gives it, the path messages it is stepped with, and the
-//! executor of what it decides: path messages sent on the path it names,
-//! the connections it asks for, a change of active path with its effects,
-//! and the disposal of the paths it hands back, closing their connections
-//! where the draft says to (Section 5.8); the path tick, which runs the
-//! machines' timers while some link has work; and the local transport
-//! events the machines hear (Section 3): carrier, interface presence, a
-//! transport's removal, and a send to an address that is unreachable.
+//! The node's side of each link's path machine (FRC-1203): the facts the
+//! machine reads about the node's transports, the parameters `node.path`
+//! gives it, the path messages it is stepped with, and the executor of what
+//! it decides: path messages sent on the path it names, the connections it
+//! asks for, a change of active path with its effects, and the disposal of
+//! the paths it hands back, closing their connections where FRC-1203 allows
+//! it; the path tick, which runs the machines' timers while some link has
+//! work; and the local transport events the machines hear: carrier,
+//! interface presence, a transport's removal, and a send to an address that
+//! is unreachable.
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -37,8 +37,7 @@ use fips_core::transport::{LinkId, TransportAddr, TransportId};
 pub(in crate::node) const PATH_TICK: Duration = Duration::from_millis(50);
 
 /// What the node knows about its transports, and whether the peer ACL
-/// allows the link's peer, as a link's path machine reads it (draft
-/// Section 5.5).
+/// allows the link's peer, as a link's path machine reads it (FRC-1203).
 pub(crate) struct NodeFacts<'a> {
     /// The node's transports.
     pub(crate) transports: &'a HashMap<TransportId, TransportHandle>,
@@ -95,13 +94,15 @@ impl Facts for NodeFacts<'_> {
 
     fn dials(&self, transport: TransportId) -> bool {
         // No transport setting at this point forbids dialling a peer the
-        // node already holds a link with (draft Section 5.5), but a peer
+        // node already holds a link with, since FRC-1203 does not count the
+        // one that keeps newly found nodes from being dialled, but a peer
         // the ACL denies is dialled on no transport.
         !self.denied && self.transports.contains_key(&transport)
     }
 }
 
-/// The anonymity class of a transport of type `ty` (draft Section 3).
+/// The anonymity class of a transport of type `ty`: the group of transports
+/// all paths of a link belong to (FRC-1203).
 pub(crate) fn class_of(ty: &TransportType) -> Class {
     match ty.name {
         "tor" => Class::Tor,
@@ -113,7 +114,7 @@ pub(crate) fn class_of(ty: &TransportType) -> Class {
 /// The kind of a transport of type `ty` whose configuration sets the kind
 /// `set`: the setting when there is one, which only UDP and TCP take, else
 /// the kind the medium fixes, and `None` for UDP, TCP and the loopback,
-/// whose paths take the kind of the peer's address (draft Section 5.5).
+/// whose paths take the kind of the peer's address.
 pub(crate) fn kind_of(ty: &TransportType, set: Option<PathKind>) -> Option<Kind> {
     if let Some(set) = set {
         return Some(match set {
@@ -142,8 +143,8 @@ pub(crate) fn role_of(role: TransportRole) -> Role {
 /// the heartbeat interval, which caps the discovery backoff. A configured
 /// heartbeat interval below the one-second tick that sends heartbeats runs
 /// as the tick, so it maps to the tick. Settings the machine refuses, which
-/// validation keeps out of a loaded configuration, fall back to the draft's
-/// values with multipath disabled, with a warning once.
+/// validation keeps out of a loaded configuration, fall back to the values
+/// of `Config::draft` with multipath disabled, with a warning once.
 pub(crate) fn path_params(node: &NodeConfig) -> Params {
     static WARNED: AtomicBool = AtomicBool::new(false);
     let path = &node.path;
@@ -166,7 +167,7 @@ pub(crate) fn path_params(node: &NodeConfig) -> Params {
             enabled: false,
             ..Config::draft()
         };
-        Params::new(cfg).expect("the draft's values are valid")
+        Params::new(cfg).expect("Config::draft is valid")
     })
 }
 
@@ -182,8 +183,8 @@ pub(crate) struct SendReport {
     pub dest: SocketAddr,
 }
 
-/// A connection a released path held, to close once the step that
-/// released it is done (draft Section 5.8).
+/// A connection a released path held, to close once the step that released
+/// it is done. FRC-1203 forbids closing one the peer still sends on.
 #[derive(Debug)]
 pub(in crate::node) struct Closing {
     /// The local transport.
@@ -254,9 +255,9 @@ impl Carrier {
 /// the link takes a loss there too, or a return alone. A link of several
 /// paths takes both on the transport of each path, in path order. A link
 /// whose peer is capable takes a return on every other transport with a pair
-/// held back, which the return releases (draft Section 5.6), however many
-/// paths it holds. For a peer not known to be capable a pair is not read
-/// for: releasing one would open capability probing.
+/// held back, which the return releases (FRC-1203), however many paths it
+/// holds. For a peer not known to be capable a pair is not read for:
+/// releasing one would open capability probing.
 fn carrier_uses(bundle: &PeerBundle) -> impl Iterator<Item = (TransportId, bool)> {
     let several = bundle.paths().len() > 1;
     let used = bundle.paths().paths().iter().filter(move |_| several);
@@ -416,7 +417,7 @@ impl Node {
     /// Step the path message `plaintext` (its type byte first) from `from`,
     /// which arrived on `arrival`, into the peer's path machine. A message
     /// that does not decode is dropped. With multipath disabled the machine
-    /// takes it as a poll, which answers nothing (draft Section 8.2).
+    /// takes it as a poll, which answers nothing (FRC-1203).
     pub(in crate::node) async fn path_message(
         &mut self,
         from: &NodeAddr,
@@ -519,7 +520,7 @@ impl Node {
         self.run_outputs(node_addr, steps, why).await
     }
 
-    /// Run the links' path machines' timers (draft Section 5.6): settle the
+    /// Run the links' path machines' timers (FRC-1203): settle the
     /// connections they wait for, step every machine whose next wake is
     /// due, take the wake again from the rest, and close the connections
     /// left to close.
@@ -758,10 +759,10 @@ impl Node {
     /// Apply a change of the size `node_addr`'s path at `to` is proven to
     /// carry, up or down, when it is the active path: the peer's path MTU
     /// is seeded afresh from it, as at a switch, and every session whose
-    /// next hop is the peer is tightened to it if it fell (draft Section
-    /// 5.11). A path not active is read when a switch makes it active. On a
-    /// transport where the proven size does not bound the frames a path
-    /// carries (`path::heeded`), a connection-oriented one, nothing changes.
+    /// next hop is the peer is tightened to it if it fell (FRC-1203). A path
+    /// not active is read when a switch makes it active. On a transport
+    /// where the proven size does not bound the frames a path carries
+    /// (`path::heeded`), a connection-oriented one, nothing changes.
     fn reseed(&mut self, node_addr: &NodeAddr, to: &PathRef) {
         let heeded = self
             .transports
@@ -881,14 +882,14 @@ impl Node {
     }
 
     /// Dispose of the path `to` of `node_addr`'s link `link`, which its
-    /// machine handed back with its driver slot (draft Section 5.8): the
-    /// slot's connected UDP socket and its drain go, drain first; then the
-    /// release runs through the executor: while the link lives (`removed`
-    /// false) its address lookup loses `to`, unless `to` is the link record's
-    /// own pair, which keeps naming the link while it lives, as for every
-    /// live link, and which the anonymous-beacon dedup reads; and unless
-    /// `keep` says the peer may still send on it, or another peer's link uses
-    /// it, the connection at `to` is queued to close.
+    /// machine handed back with its driver slot: the slot's connected UDP
+    /// socket and its drain go, drain first; then the release runs through the
+    /// executor: while the link lives (`removed` false) its address lookup
+    /// loses `to`, unless `to` is the link record's own pair, which keeps
+    /// naming the link while it lives, as for every live link, and which the
+    /// anonymous-beacon dedup reads; and unless `keep` says the peer may still
+    /// send on it (FRC-1203), or another peer's link uses it, the connection at
+    /// `to` is queued to close.
     pub(in crate::node) fn release_path(
         &mut self,
         node_addr: &NodeAddr,
@@ -939,16 +940,16 @@ impl Node {
 
     /// Read carrier on the interface-bound transports the links have a use
     /// for it on ([`carrier_uses`]), and step each loss and each return into
-    /// the link it is one for (draft Section 5.6). The reading is kept per
-    /// link, since the rule it serves is about a link: a link that joins it
-    /// after another link read a loss sees that loss itself. A first reading
-    /// of no carrier is a loss; a first reading of carrier records it without
-    /// an edge, so a return that came while a link kept no reading is not
-    /// seen. A link and transport no longer read keep a reading of no
-    /// carrier, marked as lapsed, and drop a reading of carrier, so that when
-    /// they are read again a loss while they were not read is seen, and so is
-    /// a return since a loss. A transport a link holds only a held-back pair
-    /// on is read for a return alone: a link of one path is left to the FMP
+    /// the link it is one for (FRC-1203). The reading is kept per link, since
+    /// the rule it serves is about a link: a link that joins it after another
+    /// link read a loss sees that loss itself. A first reading of no carrier
+    /// is a loss; a first reading of carrier records it without an edge, so a
+    /// return that came while a link kept no reading is not seen. A link and
+    /// transport no longer read keep a reading of no carrier, marked as
+    /// lapsed, and drop a reading of carrier, so that when they are read
+    /// again a loss while they were not read is seen, and so is a return
+    /// since a loss. A transport a link holds only a held-back pair on is
+    /// read for a return alone: a link of one path is left to the FMP
     /// heartbeat, so a loss there steps nothing and is kept as lapsed, for a
     /// later second path to be told of. It is read only while the transport
     /// has a socket. With multipath disabled no link holds more than one path
@@ -1032,7 +1033,7 @@ impl Node {
     /// Tell every link's path machine that the interface of `transport` went
     /// away (`present` false) or came back, and return how many links that
     /// left with no original or acked path, whose peers have been removed
-    /// as a link that goes dead is (draft Sections 5.7 and 5.9).
+    /// as a link that goes dead is (FRC-1203).
     pub(in crate::node) async fn path_presence(
         &mut self,
         transport: TransportId,
@@ -1062,9 +1063,9 @@ impl Node {
 
     /// A send of `node_addr`'s link failed in a way that says something of
     /// the path it went on, as `input` reports it (`path_failure`): tell the
-    /// link's path machine (draft Section 5.6), when the link holds more
-    /// than one path. A link of one path is left to the FMP heartbeat, and
-    /// its connection to the send itself (`Node::may_dial`).
+    /// link's path machine (FRC-1203), when the link holds more than one
+    /// path. A link of one path is left to the FMP heartbeat, and its
+    /// connection to the send itself (`Node::may_dial`).
     pub(in crate::node) async fn send_failed(&mut self, node_addr: &NodeAddr, input: Input) {
         let several = self
             .peers

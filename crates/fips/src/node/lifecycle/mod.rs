@@ -1300,18 +1300,18 @@ impl Node {
     ///
     /// With multipath enabled, a beacon of a peer the node holds a link
     /// with is first a path candidate for that link, on every transport
-    /// whether it auto-connects or not (multipath v1 draft, Section 5.5:
-    /// no transport setting forbids probing a peer the node is linked
-    /// with), and the listings' silences are checked once per poll. The
-    /// beacon then meets the dial gate as before, so a live peer's beacon
-    /// is never dialled. An anonymous beacon at a pair a capable linked
+    /// whether it auto-connects or not (FRC-1203: a setting that only keeps
+    /// newly found nodes from being dialled does not forbid probing a peer the
+    /// node is linked with), and the listings' silences are checked once per
+    /// poll. The beacon then meets the dial gate as before, so a live peer's
+    /// beacon is never dialled. An anonymous beacon at a pair a capable linked
     /// peer holds as a proven path ([`Self::beacon_peer`]) is taken as that
-    /// peer's beacon, and meets the same intake and the same gate. One at
-    /// a pair the peer holds as a path still Probing, never acked, meets
-    /// the same gate but is not taken as the peer's: while the gate holds
-    /// the dial, it brings that path's next probe forward
-    /// (`Input::Beacon`), so the link tests the pair it already holds. A
-    /// pair the peer gave up on unproven (Dead, never acked) is dialled.
+    /// peer's beacon, and meets the same intake and the same gate. One at a
+    /// pair the peer holds as a path still Probing, never acked, meets the same
+    /// gate but is not taken as the peer's: while the gate holds the dial, it
+    /// brings that path's next probe forward (`Input::Beacon`), so the link
+    /// tests the pair it already holds. A pair the peer gave up on unproven
+    /// (Dead, never acked) is dialled.
     pub(super) async fn poll_transport_discovery(&mut self) {
         let self_node_addr = *self.identity().node_addr();
         let intake = self.config().node.path.enabled;
@@ -1362,9 +1362,9 @@ impl Node {
                     // no peer, unless a capable linked peer holds its pair as a
                     // proven path: it is then that peer's beacon, a path
                     // candidate for it, and is not dialled while the link is
-                    // live (multipath v1 draft, Section 5.4). A dial there
-                    // would complete as a crossed handshake, which starts the
-                    // peer's bundle again and drops its standby. A pair the
+                    // live (FRC-1203). A dial there would complete as a
+                    // crossed handshake, which starts the peer's bundle
+                    // again and drops its standby. A pair the
                     // peer holds as a path still Probing, as an interface's
                     // return leaves it, is not dialled while the link is live
                     // either: the beacon brings that path's next probe
@@ -1980,9 +1980,8 @@ impl Node {
                     );
                     continue;
                 }
-                // A linked peer's advert is a path candidate too (multipath
-                // v1 draft, Section 5.4, the note); its offer to the LAN
-                // set below stays.
+                // A linked peer's advert is a path candidate too
+                // (FRC-1203); its offer to the LAN set below stays.
                 if self.peers.contains_key(identity.node_addr()) {
                     let addr = TransportAddr::from_socket_addr(dial_addr);
                     linked.push((*identity.node_addr(), Advert::Found(transport_id, addr)));
@@ -4193,10 +4192,10 @@ impl Node {
     /// multipath enabled, is live while an authentic frame has arrived on
     /// any of its paths within `link_dead_timeout_secs`: a node SHOULD NOT
     /// initiate a new handshake to a capable peer while the link to it is
-    /// live (multipath v1 draft, Section 5.4), and its other addresses are
-    /// found by its paths instead. Every other peer is live until it is
-    /// quiet past the heartbeat interval ([`Self::peer_link_is_stale`]).
-    /// A peer we do not hold is live.
+    /// live (FRC-1203), and its other addresses are found by its paths
+    /// instead. Every other peer is live until it is quiet past the
+    /// heartbeat interval ([`Self::peer_link_is_stale`]). A peer we do not
+    /// hold is live.
     pub(in crate::node) fn active_peer_link_is_live(&self, peer_node_addr: &NodeAddr) -> bool {
         let Some(peer) = self.peers.get(peer_node_addr) else {
             return true;
@@ -4238,8 +4237,8 @@ impl Node {
     /// beacon of the one that proved it. The beacon is not authenticated,
     /// so a pair the peer gave up on unproven (Dead, never acked), or does
     /// not hold, names no peer. The rule of not dialling a live link
-    /// applies to a capable peer only (multipath v1 draft, Section 5.4);
-    /// any other peer's beacon is dialled as without multipath.
+    /// applies to a capable peer only (FRC-1203); any other peer's beacon
+    /// is dialled as without multipath.
     pub(in crate::node) fn beacon_peer(
         &self,
         transport_id: TransportId,

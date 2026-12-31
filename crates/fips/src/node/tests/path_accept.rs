@@ -1,12 +1,12 @@
-//! The multipath draft's switchover rules at the node, one test per
-//! case: a carrier loss, a failure in one direction and the probe timeout
-//! its change of state logs, a standby starved behind the active path's
-//! load, a preferred cable, garbage on a
-//! standby or a second transport, two transports to a peer with one, a
-//! switch during a rekey, the loss of an interface, a `PathClose` from
-//! either end, and a backup wire. Each test runs two loopback nodes with multipath
-//! on, moves time only by `crate::time::advance`, and hands frames between
-//! the nodes itself, so it controls what each end has seen when it asserts.
+//! The change of a link from one path to another (FRC-1203) at the node, one
+//! test per case: a carrier loss, a failure in one direction and the probe
+//! timeout its change of state logs, a standby starved behind the active path's
+//! load, a preferred cable, garbage on a standby or a second transport, two
+//! transports to a peer with one, a switch during a rekey, the loss of an
+//! interface, a `PathClose` from either end, and a backup wire. Each test runs
+//! two loopback nodes with multipath on, moves time only by
+//! `crate::time::advance`, and hands frames between the nodes itself, so it
+//! controls what each end has seen when it asserts.
 
 use super::paths::{
     active_of, capable_at, carrier, enabled, excessive, exchange, hand, loopback_mut, phase, probe,
@@ -89,12 +89,12 @@ async fn pass(nodes: &mut [TestNode], mut held: Option<&mut Vec<(usize, Received
 }
 
 /// A carrier loss on the active path's transport moves the link to the
-/// standby in the tick that reads it (draft Sections 5.6 and 5.7), and the
-/// peer is told by a `PathClose` that travels on the standby, not on the
-/// closing path (Section 5.8): the peer marks its side of the path Dead and
-/// moves its own traffic too. A frame sent after the move goes on the
-/// standby and authenticates; no new link is dialled and neither end loses
-/// its peer. The clock moves 50 ms from the loss to the last assertion.
+/// standby in the tick that reads it (FRC-1203), and the peer is told by a
+/// `PathClose` that travels on the standby, not on the closing path: the
+/// peer marks its side of the path Dead and moves its own traffic too. A
+/// frame sent after the move goes on the standby and authenticates; no new
+/// link is dialled and neither end loses its peer. The clock moves 50 ms
+/// from the loss to the last assertion.
 #[tokio::test]
 async fn carrier_loss_on_the_active_path_moves_the_link_in_one_tick_and_tells_the_peer() {
     // Each node probes its active path every 200 ms. With the clock running,
@@ -186,11 +186,11 @@ fn path_at(
 }
 
 /// A path that stops carrying our frames while it still brings the peer's
-/// is left once K probes on it go unanswered (draft Section 5.6): the
-/// switch is mandatory, comes no earlier than the third unanswered probe's
-/// deadline and within K probe intervals, one timeout and one tick of the
-/// cut, and the peer's frames on the path, which go on arriving, do not
-/// hold it. No new link is dialled and A keeps its peer.
+/// is left once K probes on it go unanswered (FRC-1203, which leaves K to
+/// the node): the switch is mandatory, comes no earlier than the third
+/// unanswered probe's deadline and within K probe intervals, one timeout
+/// and one tick of the cut, and the peer's frames on the path, which go on
+/// arriving, do not hold it. No new link is dialled and A keeps its peer.
 #[tokio::test]
 async fn a_path_that_stops_carrying_our_frames_but_still_brings_the_peers_is_left_after_k_unanswered_probes()
  {
@@ -451,11 +451,10 @@ async fn starve_out(nodes: &mut [TestNode], b2: &TransportAddr) -> ([usize; 2], 
 /// A standby starved behind the active path's load, its probes held until
 /// heavy traffic on the active path has moved the anti-replay window past
 /// them, so that each arrives late and is refused as under load, is retired
-/// to Dead (draft Section 5.6's second Note). When the active path's
-/// interface then goes, before the grace, the standby becomes active and is
-/// probed in that same step, the at-once probe exempt from the floor
-/// (Section 5.7, bullet 4); its answer makes it Live and the link survives
-/// on it, with no new link dialled.
+/// to Dead (FRC-1203). When the active path's interface then goes, before
+/// the grace, the standby becomes active and is probed in that same step,
+/// the at-once probe exempt from the floor, as FRC-1203 allows; its answer
+/// makes it Live and the link survives on it, with no new link dialled.
 #[tokio::test]
 async fn a_starved_standby_retired_to_dead_carries_the_link_when_the_active_interface_goes() {
     let (mut nodes, b, a2, b2) = two_transports(1280).await;
@@ -506,7 +505,7 @@ async fn a_starved_standby_retired_to_dead_carries_the_link_when_the_active_inte
 /// A standby starved past the grace, counted from the instant it became
 /// Dead, is discarded while the active path is Live, so when the active
 /// path's interface goes nothing is left and the peer is removed, as a link
-/// of one path that loses its interface is (draft Section 5.6).
+/// of one path that loses its interface is (FRC-1203).
 #[tokio::test]
 async fn a_standby_dead_past_the_grace_is_gone_and_the_link_with_it_when_the_active_interface_goes()
 {
@@ -655,11 +654,11 @@ async fn garbage_to(
     }
 }
 
-/// Twenty frames that fail to authenticate on an acked standby mark it Dead
-/// (draft Section 5.3): the standby is tripped, which
-/// logs no warning, while the active path, on the same transport at
-/// another address of the peer's, stays Live and active with nothing
-/// counted against it, and the peer is kept.
+/// Twenty frames that fail to authenticate on an acked standby mark it
+/// Dead, as FRC-1203 allows: the standby is tripped, which logs no warning,
+/// while the active path, on the same transport at another address of the
+/// peer's, stays Live and active with nothing counted against it, and the
+/// peer is kept.
 #[tokio::test]
 async fn twenty_garbage_frames_on_an_acked_standby_mark_it_dead_and_leave_the_active_path_alone() {
     let (mut nodes, b, b2) = same_transport().await;
@@ -968,11 +967,11 @@ async fn switch_rekeying(on: TransportId) -> (bool, bool) {
 }
 
 /// A switch of the active path between a rekey's msg1 and its msg2 leaves
-/// the rekey to complete (draft Section 5.10): the msg2 is matched by its
-/// index alone wherever it arrives, on the pair the msg1 went out on, where
-/// the peer answers, or on the new active path. The rekey completes with
-/// its index registered for dispatch, and after the cutover A's frames go
-/// on the new path and authenticate at B. No new link is dialled.
+/// the rekey to complete (FRC-1203): the msg2 is matched by its index alone
+/// wherever it arrives, on the pair the msg1 went out on, where the peer
+/// answers, or on the new active path. The rekey completes with its index
+/// registered for dispatch, and after the cutover A's frames go on the new path
+/// and authenticate at B. No new link is dialled.
 ///
 /// A's msg3 goes on the new active path, another transport than the msg1's.
 /// The msg1 came from A's established link, so B's leg is a candidate rekey
@@ -1181,11 +1180,11 @@ async fn one_advance_of_the_clock_brings_both_a_path_switch_and_a_rekey() {
 }
 
 /// When the active path's interface goes and a Live standby is held, the
-/// active path is discarded and the standby takes the link at once (draft
-/// Sections 5.6 and 5.7), and the peer is told by a `PathClose` that travels
-/// on the standby, never on the path closing (Section 5.8): the peer marks
-/// its side of the path Dead and moves its own traffic too. No new link is
-/// dialled and both ends keep their peer.
+/// active path is discarded and the standby takes the link at once
+/// (FRC-1203), and the peer is told by a `PathClose` that travels on the
+/// standby, never on the path closing: the peer marks its side of the path
+/// Dead and moves its own traffic too. No new link is dialled and both ends
+/// keep their peer.
 #[tokio::test]
 async fn an_active_interface_lost_hands_the_link_to_the_live_standby_and_tells_the_peer() {
     let (mut nodes, b, a2, b2) = two_transports(1280).await;
@@ -1223,7 +1222,7 @@ async fn an_active_interface_lost_hands_the_link_to_the_live_standby_and_tells_t
 /// When the active path's interface goes and the only other path is still
 /// Probing, never answered, nothing proven is left to carry the link: the
 /// bundle is orphaned and the peer removed, as a link of one path that
-/// loses its interface is (draft Sections 5.7 and 5.9).
+/// loses its interface is (FRC-1203).
 #[tokio::test]
 async fn an_active_interface_lost_with_only_a_probing_standby_removes_the_peer() {
     let mut nodes = super::rekey_parity::linked_pair(enabled(), enabled()).await;
@@ -1257,9 +1256,9 @@ async fn an_active_interface_lost_with_only_a_probing_standby_removes_the_peer()
 }
 
 /// When a standby's interface goes, the standby is discarded and the link
-/// stays on its active path (draft Section 5.6), and the peer is told by a
-/// `PathClose` on the active path (Section 5.8), marking its side of the
-/// standby Dead while keeping its own traffic where it is.
+/// stays on its active path (FRC-1203), and the peer is told by a
+/// `PathClose` on the active path, marking its side of the standby Dead
+/// while keeping its own traffic where it is.
 #[tokio::test]
 async fn a_standby_interface_lost_leaves_the_link_on_its_active_path() {
     let (mut nodes, b, a2, b2) = two_transports(1280).await;
@@ -1290,8 +1289,8 @@ async fn a_standby_interface_lost_leaves_the_link_on_its_active_path() {
 
 /// A `PathClose` from the peer naming our active path, which arrives on the
 /// standby, marks the active path Dead and moves the link to the standby in
-/// the step that takes it (draft Sections 5.7 and 5.8), by a mandatory
-/// switch, without waiting for a probe to go unanswered.
+/// the step that takes it (FRC-1203), by a mandatory switch, without
+/// waiting for a probe to go unanswered.
 #[tokio::test]
 async fn a_peer_closing_our_active_path_moves_our_link_at_once() {
     let (mut nodes, b, a2, b2) = two_transports(1280).await;
@@ -1348,9 +1347,9 @@ async fn a_peer_closing_our_active_path_moves_our_link_at_once() {
 }
 
 /// A transport removed under a link tells the peer of each path on it by a
-/// `PathClose` on another Live path (draft Section 5.8), and the peer closes
-/// its side: the one frame it takes, on the active path, marks its side of
-/// the standby Dead, and its own traffic stays where it is.
+/// `PathClose` on another Live path (FRC-1203), and the peer closes its
+/// side: the one frame it takes, on the active path, marks its side of the
+/// standby Dead, and its own traffic stays where it is.
 #[tokio::test]
 async fn a_removed_transport_tells_the_peer_which_closes_its_side() {
     let (mut nodes, b, a2, b2) = two_transports(1280).await;
@@ -1382,13 +1381,13 @@ async fn a_removed_transport_tells_the_peer_which_closes_its_side() {
 }
 
 /// A `backup` wire carries the link only while no path of a higher tier is
-/// Live (draft Section 5.7): with a `normal` cable and a `backup` wire both
-/// Live, the link stays on the cable; when the cable loses carrier the link
-/// moves to the wire; and when the cable's path is Live again, the link
-/// returns to it in that same step, not after a dwell. Loopback delivers
-/// whatever carrier reads, so every frame on the cable is dropped from the
-/// loss until carrier returns, and the cable's path cannot be answered
-/// while carrier is down.
+/// Live, by this node's own ranking of roles: with a `normal` cable and a
+/// `backup` wire both Live, the link stays on the cable; when the cable
+/// loses carrier the link moves to the wire; and when the cable's path is
+/// Live again, the link returns to it in that same step, not after a dwell.
+/// Loopback delivers whatever carrier reads, so every frame on the cable is
+/// dropped from the loss until carrier returns, and the cable's path cannot
+/// be answered while carrier is down.
 #[tokio::test]
 async fn a_backup_wire_carries_the_link_only_while_nothing_else_is_live() {
     // With the clock running, time the test spends descheduled can bring

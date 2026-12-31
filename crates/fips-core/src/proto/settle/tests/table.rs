@@ -424,8 +424,8 @@ fn answered_from(to: u16, from: u16) -> (Table<TestInstant>, LinkNo) {
 /// A held link's setup pair is on the link while the peer is not capable,
 /// and off it once the bundle finds the peer capable and holds no path
 /// there; a proven path stays on the link. The node counts a capable
-/// peer's pair its bundle holds no path at as off the link (multipath draft
-/// Section 5.10).
+/// peer's pair its bundle holds no path at as off the link, as FRC-1203
+/// says for a link with several paths.
 #[test]
 fn a_capable_peers_bare_setup_pair_is_off_the_link_in_the_table() {
     let (mut table, link) = answered_from(9, 4);

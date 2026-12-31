@@ -285,13 +285,12 @@ impl ReceiverState {
     /// and ECN describe the link, whichever path carried the frame. Only a
     /// sampled frame feeds jitter, the one-way-delay trend and the
     /// timestamp echo. On a link of several paths a frame is sampled only
-    /// when it arrived on the peer's active path (multipath draft Section
-    /// 5.12), because a transit difference taken across two paths measures
-    /// the paths' difference, not the queue, and an echo of a standby
-    /// probe would hand the peer a round trip of that standby. The trend
-    /// follows the same flag, as a local choice: its delay samples from
-    /// several paths would mix their delays, and it reads the receive
-    /// instant the echo keeps.
+    /// when it arrived on the peer's active path (FRC-1203), because a
+    /// transit difference taken across two paths measures the paths'
+    /// difference, not the queue, and an echo of a standby probe would hand
+    /// the peer a round trip of that standby. The trend follows the same
+    /// flag, as a local choice: its delay samples from several paths would
+    /// mix their delays, and it reads the receive instant the echo keeps.
     pub fn record_frame(
         &mut self,
         counter: u64,

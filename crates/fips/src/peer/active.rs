@@ -193,7 +193,7 @@ fn split(joined: LinkJoined) -> (LinkOutputs, Outputs<UdpSlot>, Vec<In>) {
 
 /// The path machine of a link established now on (`transport_id`,
 /// `addr`), its original path, with the parameters and facts `caps` gives
-/// (multipath v1 draft, Section 4).
+/// (FRC-1203).
 fn new_bundle(transport_id: TransportId, addr: TransportAddr, caps: &PathCaps<'_>) -> PeerBundle {
     let env = fips_core::proto::path::Env {
         facts: caps.facts,
@@ -798,12 +798,11 @@ impl ActivePeer {
     /// session changed, and, once the link has moved, the link's
     /// counter-derived MMP state, as a cutover does, since the new session's
     /// frame counter starts again at 0. The move starts the path machine
-    /// again at `to`, as a new link (multipath v1 draft, Sections 5.2 and
-    /// 5.4): a path already held at `to`, active or not, stays with its
-    /// connected socket and its count of failed frames, every other path is
-    /// released, and when none is held there `to` becomes the new link's
-    /// original path ([`PeerBundle::renew`]); `caps.path` gives the facts it
-    /// reads.
+    /// again at `to`, as a new link (FRC-1203): a path already held at `to`,
+    /// active or not, stays with its connected socket and its count of
+    /// failed frames, every other path is released, and when none is held
+    /// there `to` becomes the new link's original path
+    /// ([`PeerBundle::renew`]); `caps.path` gives the facts it reads.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn adopt_dial(
         &mut self,
@@ -952,8 +951,8 @@ impl ActivePeer {
     }
 
     /// Close the link's path machine, and return every path's driver slot
-    /// to release (draft Section 5.8), for a test that re-points the peer.
-    /// The peer then holds no path (test builds only).
+    /// to release, for a test that re-points the peer. The peer then holds
+    /// no path (test builds only).
     #[cfg(test)]
     pub(crate) fn close_paths(&mut self) -> Outputs<UdpSlot> {
         self.send
@@ -1430,10 +1429,9 @@ impl ActivePeer {
     /// measured cost, [`Self::live_cost`], except across a change of the
     /// link's active path, where the path machine holds the value from
     /// just before the change until the switch dwell has passed and two
-    /// receiver reports have arrived. The hold is this node's own choice:
-    /// the multipath v1 draft leaves the link cost of a bundle to the node
-    /// (Section 5.12, its note). The clock is read only while the machine
-    /// holds a cost, which a link of one path never does.
+    /// receiver reports have arrived. The hold is this node's own choice.
+    /// The clock is read only while the machine holds a cost, which a link
+    /// of one path never does.
     pub fn link_cost(&self) -> f64 {
         let live = self.live_cost();
         match self.bundle() {
@@ -2163,11 +2161,11 @@ impl ActivePeer {
 
     /// Close the link's machines as the peer is removed, through the
     /// settlement core's join: the path machine, then the rekey machine.
-    /// Returns every path's driver slot to release (draft Section 5.8), and
-    /// the outputs that unbind, revoke and release every index the rekey
-    /// machine held (its sessions' and its own rekey handshake's). `why`
-    /// tells the machine what ended the link. A peer without a session gives
-    /// empty outputs. The peer then holds no path and no machine.
+    /// Returns every path's driver slot to release, and the outputs that
+    /// unbind, revoke and release every index the rekey machine held (its
+    /// sessions' and its own rekey handshake's). `why` tells the machine what
+    /// ended the link. A peer without a session gives empty outputs. The peer
+    /// then holds no path and no machine.
     pub(crate) fn stop(&mut self, why: Close) -> Stopped {
         let event = Event::Stop {
             rekey: &mut self.rekey,

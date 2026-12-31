@@ -188,9 +188,9 @@ Explicit topologies exercising non-UDP transports.
   far end loses carrier. Each end must switch within 1 s, the bound with
   a signal, and within 500 ms (`signalled_ms`). The far end's probes to the
   downed address, a path that carried the link, are held to the node's
-  re-check and then the draft's floor (`path_floor`), and with
-  the capture on and tx counters of its own veth they are the figures the
-  draft's question 4 asks for (`figures.json`).
+  re-check and then FRC-1203's floor (`path_floor`), and with the capture
+  on and tx counters of its own veth they are the figures on what probing a
+  downed address costs (`figures.json`).
 - **forward-only**: dual-udp-flap's pair, under scheduled bidirectional
   load, with the veth failing in one direction: n02's frames dropped at
   n01's veth ingress for 30 s, then n01's at n02's. Neither end has a
@@ -209,7 +209,7 @@ Explicit topologies exercising non-UDP transports.
 - **loaded-standby**: the cable and a bridge half delayed 2 s each way,
   under bidirectional load for 40 s until the standby is Dead at both ends,
   then the cable taken down at n01. With nothing Live each end must probe
-  its acked Dead standby at once (draft 5.7) and bring it back: `rescue`
+  its proven Dead standby at once (FRC-1203) and bring it back: `rescue`
   checks the probe, within 60 ms of the active path leaving Live, and the
   standby Live within 5 s, with no peer removed. Its control is that the
   standby was Dead, not merely Suspect, before the cut. The delay is sized
@@ -245,8 +245,8 @@ Explicit topologies exercising non-UDP transports.
   holds the cable as a second path. `ethernet-churn` stays in local CI as
   the interface-binding regression it was added for.
 - **dead-grace-long**: run only by the nightly run (tier 3). dual-path-carrier's
-  pair with the cable down at n01 for 660 s, past the far end's 600 s
-  `PATH_DEAD_GRACE`: the probes and bytes to the downed address over a
+  pair with the cable down at n01 for 660 s, past the 600 s the far end
+  keeps a Dead path: the probes and bytes to the downed address over a
   whole grace, all held to the floor after the re-check of the path that
   carried the link (about 53 by that arithmetic), the path discarded with
   `why=Grace`, and the recovery after the return.
@@ -560,37 +560,36 @@ stopped answering:
 
 ```yaml
 assertions:
-  path_floor: true        # draft 5.6: probes to a stopped path, 1, 1, 2, 4 s ...;
+  path_floor: true        # FRC-1203: probes to a stopped path, 1, 1, 2, 4 s ...;
                           # 1 s for 30 s first if the path carried the link
   discovery_limit: true   # at most 8 probes per Probing episode
 ```
 
 `path_floor` places each stop at the path's Dead entry and ends it on an
 answer, the peer's probe reviving it, or its release; it allows 50 ms for
-log-stamp error and exempts the two probes the draft does: the early probe
-when the peer clears `ACTIVE`, and the probe Section 5.7 requires at once
-when the active path fails with nothing Live (each in `sim/paths.py`, with
-how it is recognised). A stop of a path that carried the link takes the
-node's re-check instead (`PATH_DEAD_RECHECK_SPAN`): its probes may go every
-1 s while they go before 30 s after the path's silence clock started, and
-the gap doubles from there, with the one extra 1 s gap the node's own
-recurrence gives after the span (`least_gaps`). A stop carried the link when
-the path was the active path at its Dead entry, or when it last left Live
-since its previous stop, so a second stop with no Live between does not take
-it again. The silence clock is read as the node keeps it, from the first
-probe after the path's latest answer; the lines carry no probe ids, so an
-answer that came too late to count for the node still counts here, which can
-start the clock later than the node did. It refuses a
-stop it cannot place: one whose Dead entry came more than 60 s
+log-stamp error and exempts two probes that FRC-1203 exempts: the early probe
+when the peer clears `ACTIVE`, and the probe it requires at once when the
+active path fails with nothing Live (each in `sim/paths.py`, with how it is
+recognised). A stop of a path that carried the link takes the node's re-check
+instead (`PATH_DEAD_RECHECK_SPAN`): its probes may go every 1 s while they go
+before 30 s after the path's silence clock started, and the gap doubles from
+there, with the one extra 1 s gap the node's own recurrence gives after the
+span (`least_gaps`). A stop carried the link when the path was the active path
+at its Dead entry, or when it last left Live since its previous stop, so a
+second stop with no Live between does not take it again. The silence clock is
+read as the node keeps it, from the first probe after the path's latest answer;
+the lines carry no probe ids, so an answer that came too late to count for the
+node still counts here, which can start the clock later than the node did. It
+refuses a stop it cannot place: one whose Dead entry came more than 60 s
 (`PATH_SILENCE_MAX`) after the path's first unanswered probe. Every run with
 path lines writes `figures.json` beside `analysis.txt` and a "Path figures"
 section in it: each stop's probes, bytes and gaps, each scheduled down's
 probes, captures and recovery at each end, the switch latencies, announce
-resends, and the peer's reorder count across each switch. A scheduled down
-can `capture: [n02]` on that end's veth for its window, and read
-`counters: [n02]`, that veth's `tx_packets` and `tx_dropped`, just before
-the down and just after the restore; with carrier off a frame the far end
-sends is counted there but never reaches the capture's tap.
+resends, and the peer's reorder count across each switch. A scheduled down can
+`capture: [n02]` on that end's veth for its window, and read `counters: [n02]`,
+that veth's `tx_packets` and `tx_dropped`, just before the down and just after
+the restore; with carrier off a frame the far end sends is counted there but
+never reaches the capture's tap.
 
 `switch_latency` measures from the stamp each flap takes inside the
 container, in the same shell as the command that makes it. `sender_ms`

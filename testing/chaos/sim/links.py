@@ -270,10 +270,10 @@ class LinkManager:
         after the other, the second lands hundreds of ms after the first
         under host load, and in that gap the down is one-way: a's frames
         are dropped while b's still arrive, so a's probes wait on b's data
-        (draft Section 5.6) and a's switch is late by the gap. Run together,
-        the two cuts are still apart by the difference between the two
-        execs' start-ups, tens of ms under load; the Link DOWN lines log
-        that gap from the two stamps.
+        (FRC-1203) and a's switch is late by the gap. Run together, the two
+        cuts are still apart by the difference between the two execs'
+        start-ups, tens of ms under load; the Link DOWN lines log that gap
+        from the two stamps.
         """
         with ThreadPoolExecutor(max_workers=2) as pool:
             ab = pool.submit(self._set_held, a, b, held)

@@ -47,8 +47,8 @@ nodes.
 
 | Field | What it is | Same at both ends? |
 | ----- | ---------- | ------------------ |
-| `epoch` | The first four bytes of the session's handshake hash, 8 hex digits. It names one link session. | Yes. |
-| `msg1_dg` | The first four bytes of a digest of a msg1, 8 hex digits. It names one handshake attempt; a resend of the msg1 has the same one. | Yes. |
+| `epoch` | The first four bytes of the session's handshake hash, 8 hex digits. It names one link session. | Yes, unless a handshake message was altered on the way. |
+| `msg1_dg` | The first four bytes of a digest of a msg1, 8 hex digits. It names one handshake attempt; a resend of the msg1 has the same one. | Yes, unless the msg1 was altered on the way. |
 | `msg1_sidx` | The session index the dialing node chose, 8 hex digits. | Yes. |
 | `our_index`, `their_index` | The index each end chose for the session. | Swapped: this node's `our_index` is the peer's `their_index`. |
 | `transport_id`, `remote_addr` | Where the message arrived, or was sent. | No: each end names its own transport and the other's address. |
@@ -63,9 +63,18 @@ of the peer's daemon. In the `FSP` lines, which are about end-to-end
 sessions, it is a plain number that means nothing outside this node.
 
 If both nodes hold a link to each other but, outside a rekey, with
-different `epoch` values, they are on different sessions, and each drops
-what the other sends. The link then ends at the link-dead timeout of one
-end and is dialed again.
+different `epoch` values, look at whether the link carries traffic:
+
+- **It does not.** The nodes are on different sessions, and each drops
+  what the other sends. The link then ends at the link-dead timeout of
+  one end and is dialed again.
+- **It does.** The nodes are on one session, and a handshake message was
+  altered between them. The first byte of the ephemeral key in a msg1 or
+  msg2 is not authenticated, so a handshake completes with that byte
+  changed, with the same keys at both ends but different `epoch` values.
+  If it was the msg1's, `msg1_dg` differs too. Match the two nodes' lines
+  by their session indices instead: one's `our_index` is the other's
+  `their_index`.
 
 ## Follow a handshake
 
@@ -257,10 +266,12 @@ DEBUG fips::node::dataplane::encrypted: Decryption failed peer=server
 
 Look up the `epoch` values in the peer's log. If the peer never logged
 the `epoch` that `slot` points at, the two ends disagree about the
-session. If it did, frames are being damaged on the way or did not come
-from the peer. A few `replay detected` failures are normal on a network
-that duplicates packets. A decrypt worker logs no replays: it only counts
-them, in `replay_suppressed` in `fipsctl show peers`.
+session, unless a handshake message was altered on the way (see
+[Match the two ends](#match-the-two-ends)). If it did, frames are being
+damaged on the way or did not come from the peer. A few `replay detected`
+failures are normal on a network that duplicates packets. A decrypt
+worker logs no replays: it only counts them, in `replay_suppressed` in
+`fipsctl show peers`.
 
 Twenty failures in a row on one path stop these lines for that path until
 a frame decrypts there, and may raise

@@ -621,8 +621,9 @@ async fn an_idle_paced_lane_keeps_the_link_without_a_change_or_a_suspect() {
 
 /// A two-way outage of an idle lane `a` moves A's link to lane `b` within
 /// today's bound: three active probe intervals, the probe timeout floor and
-/// a round trip (multipath v1 draft, Section 5.6 and 5.7). No session
-/// datagram arrives on the cut lane, so nothing holds a verdict.
+/// a round trip (FRC-1203 leaves the interval, the count and the timeout to
+/// the node). No session datagram arrives on the cut lane, so nothing holds
+/// a verdict.
 #[tokio::test]
 async fn a_two_way_outage_of_an_idle_lane_moves_the_link_within_todays_bound() {
     let mut rig = Rig::new(&[LANE_A, LANE_B]).await;

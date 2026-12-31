@@ -1023,12 +1023,12 @@ impl Node {
 
     /// The largest frame `peer`'s path at (`transport_id`, `addr`) carries:
     /// the link MTU this node applies to it, or the smaller size the link's
-    /// path machine has proven the path carries (multipath draft Section
-    /// 5.1), by the rule the path machine also judges a `FilterAnnounce` by
-    /// (`path::carried`). A path proven at no size above the smallest, a
-    /// path on a connection-oriented transport, and every path of a link
-    /// with multipath off, has the link MTU. `None` when the transport is
-    /// not registered.
+    /// path machine has proven the path carries (FRC-1203), by the rule the
+    /// path machine also judges a `FilterAnnounce` by (`path::carried`). A
+    /// path proven at no size above the smallest, a path on a
+    /// connection-oriented transport, and every path of a link with
+    /// multipath off, has the link MTU. `None` when the transport is not
+    /// registered.
     pub(in crate::node) fn effective_mtu(
         &self,
         peer: &NodeAddr,

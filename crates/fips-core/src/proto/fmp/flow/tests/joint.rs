@@ -87,7 +87,8 @@ fn pair(a: Addr) -> Pair {
 /// The ephemeral of handshake `hs`.
 fn eph(hs: Hs) -> EphemeralDigest {
     let mut key = [0u8; 33];
-    key[..4].copy_from_slice(&hs.0.to_be_bytes());
+    // The digest leaves the key's first byte out.
+    key[1..5].copy_from_slice(&hs.0.to_be_bytes());
     EphemeralDigest::of_noise_msg1(&key).expect("33 bytes carry an ephemeral")
 }
 

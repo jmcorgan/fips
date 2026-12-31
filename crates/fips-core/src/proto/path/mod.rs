@@ -13,18 +13,18 @@
 //!   with one authentic frame; and [`Charge`], what it did with one frame
 //!   that failed to authenticate.
 //! - `params.rs`: [`Config`] and [`Params`], the settings of a link's path
-//!   machine, validated, with the draft's values.
-//! - `rules.rs`: path policy (draft Section 5.5), the checks on the
-//!   transports a link's paths may run over, and a link's [`Scope`].
-//! - `select.rs`: path selection (draft Section 5.7): a path's score, the
-//!   tier of a transport's role, an operator's [`Pin`], the ranking of a
-//!   link's Live paths for its active path, and the hold on the link's
-//!   cost across a change of active path, this implementation's choice,
-//!   since the draft leaves the link cost of a bundle to the node
-//!   (Section 5.12, its note).
+//!   machine, validated, with the values [`Config::draft`] gives.
+//! - `rules.rs`: path policy (FRC-1203), the checks on the transports a
+//!   link's paths may run over, and a link's [`Scope`].
+//! - `select.rs`: path selection, whose ranking FRC-1203 leaves to the
+//!   node: a path's score, the tier of a transport's role, an operator's
+//!   [`Pin`], the ranking of a link's Live paths for its active path, and
+//!   the hold on the link's cost across a change of active path, this
+//!   implementation's choice, since FRC-1203 states no rule for the link's
+//!   cost.
 //! - `set.rs`: [`PathSet`], the paths to one peer, keyed by (transport,
-//!   address), with the multipath v1 draft's limits, eviction order and
-//!   address rules.
+//!   address), with the limits on them, the order in which Dead ones make
+//!   room, and FRC-1203's address rules.
 //! - `wire.rs`: the codec of the path messages, `PathProbe`, `PathAck` and
 //!   `PathClose`.
 
@@ -81,8 +81,8 @@ pub struct PathRef {
     pub addr: TransportAddr,
 }
 
-/// The anonymity class of a transport (multipath v1 draft, Section 3): all
-/// paths of a link run over transports of one class.
+/// The anonymity class of a transport (FRC-1203): all paths of a link run
+/// over transports of one class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum Class {
@@ -94,9 +94,9 @@ pub enum Class {
     Nym,
 }
 
-/// Whether a path runs over a local medium or faces the Internet (multipath
-/// v1 draft, Section 5.5): unless `Config::mix_kinds` is set, a link's paths
-/// are all of its original path's kind.
+/// Whether a path runs over a local medium or faces the Internet: unless
+/// `Config::mix_kinds` is set, a link's paths are all of its original
+/// path's kind, a limit of the node's own, as FRC-1203 allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum Kind {
@@ -106,10 +106,10 @@ pub enum Kind {
     Internet,
 }
 
-/// The operator's setting of a transport's part in a link's paths (draft
-/// Section 5.5, the note on local policy). In choosing the active path a
-/// `Normal` or `Preferred` transport's paths rank above a `Backup` one's,
-/// and those above a path held on a `Never` transport.
+/// The operator's setting of a transport's part in a link's paths, a
+/// choice of the node's own, as FRC-1203 allows. In choosing the active
+/// path a `Normal` or `Preferred` transport's paths rank above a `Backup`
+/// one's, and those above a path held on a `Never` transport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum Role {
@@ -125,9 +125,8 @@ pub enum Role {
     Preferred,
 }
 
-/// Where a candidate came from (multipath v1 draft, Section 5.4, the
-/// note). A source reports a pair again on every tick it still lists it,
-/// and says when it no longer does.
+/// Where a candidate came from (FRC-1203). A source reports a pair again
+/// on every tick it still lists it, and says when it no longer does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum Source {
@@ -160,7 +159,7 @@ pub trait Facts: Sync {
     /// are: a path to a candidate on it needs a connection opened before
     /// its first probe can go.
     fn oriented(&self, transport: TransportId) -> bool;
-    /// The anonymity class of `transport` (draft Section 3).
+    /// The anonymity class of `transport` (FRC-1203).
     fn class(&self, transport: TransportId) -> Class;
     /// The kind of `transport`, when its medium or its setting fixes one;
     /// `None` when a path on it takes the kind of the peer's address.
@@ -191,8 +190,8 @@ pub struct Env<'e> {
 /// One input to [`Bundle::step`].
 ///
 /// A path message arrives here only after the frame carrying it has
-/// authenticated under the link's keys and passed the replay check (draft
-/// Section 7.1), and only once it has decoded; a message that fails to
+/// authenticated under the link's keys and passed the replay check
+/// (FRC-1203), and only once it has decoded; a message that fails to
 /// decode is dropped by the shell unanswered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[doc(hidden)]
@@ -231,7 +230,7 @@ pub enum Input {
     /// A `PathProbe` arrived on `transport` from `addr`.
     ///
     /// The ack's `rx_frames` and `rx_bytes` count the probe's own frame
-    /// (draft Section 7.3), so the shell passes the frame carrying it to
+    /// (FRC-1203), so the shell passes the frame carrying it to
     /// [`Bundle::account`] first, with the whole FMP frame's length, and
     /// steps the decoded probe after.
     Probe {
@@ -363,12 +362,11 @@ pub enum Why {
     Answered,
     /// The peer closed the path.
     Closed,
-    /// `PATH_TIMEOUT_K` probes in a row went unanswered on a Live path.
+    /// `Config::suspect` probes in a row went unanswered on a Live path.
     Timeout,
-    /// `PATH_SUSPECT_RETIRE` probes in a row went unanswered on a Suspect
-    /// path.
+    /// `Config::retire` probes in a row went unanswered on a Suspect path.
     Retired,
-    /// `MAX_DISCOVERY_PROBES` probes in a row went unanswered on a Probing
+    /// `Config::discovery` probes in a row went unanswered on a Probing
     /// path.
     Exhausted,
     /// The path's transport lost carrier.
@@ -382,19 +380,19 @@ pub enum Why {
     /// The path's pair was reported afresh as a candidate, or local
     /// discovery found the peer again on its transport.
     Found,
-    /// The path had been Dead for `PATH_DEAD_GRACE`, and was never acked
-    /// or a path of the link is Live.
+    /// The path had been Dead for `Config::grace`, and was never acked or a
+    /// path of the link is Live.
     Grace,
     /// The path was discarded to make room for a new one.
     Evicted,
     /// The path's local transport was removed, or its interface left.
     Removed,
-    /// `AUTH_FAIL_LIMIT` frames in a row failed to authenticate on the
+    /// `Config::auth_limit` frames in a row failed to authenticate on the
     /// path while another path was Live or acked Suspect.
     AuthLimit,
     /// A connection to the path's address failed to open, and counted as an
     /// unanswered probe was the last its state allows: a Probing path's
-    /// `MAX_DISCOVERY_PROBES`, or a Suspect one's `PATH_SUSPECT_RETIRE`.
+    /// `Config::discovery`, or a Suspect one's `Config::retire`.
     Connect,
     /// The link started again at the pair FMP v1 moved it to: every path
     /// of the old link ends, and the new link's original path begins.
@@ -406,7 +404,7 @@ pub enum Why {
 #[doc(hidden)]
 pub enum Switch {
     /// The active path became Suspect or Dead and another path is better
-    /// placed to carry the link (draft Section 5.7).
+    /// placed to carry the link (FRC-1203).
     Mandatory,
     /// The active path was discarded and another took its place.
     Handover,
@@ -414,10 +412,11 @@ pub enum Switch {
     /// of a higher tier, which moves the link at once, or, throughout the
     /// switch dwell, could carry a `FilterAnnounce` where the active path
     /// cannot, was preferred where it is not, or scored better by the
-    /// switch margin (draft Section 5.7 and its note, and Section 5.11).
+    /// switch margin. How a node compares its paths is its own choice
+    /// (FRC-1203).
     Discretionary,
     /// The operator's pin names a Live path, and not the active one, which
-    /// moves the link at once (draft Section 5.7).
+    /// moves the link at once, as FRC-1203 allows.
     Pinned,
 }
 
@@ -434,7 +433,7 @@ pub enum Refusal {
     /// A close naming a path we do not hold.
     Unknown,
     /// Path policy refuses a probe to the pair, a path created at it or a
-    /// path moved to it (draft Section 5.5), by the rule given.
+    /// path moved to it (FRC-1203), by the rule given.
     Rule(Rule),
     /// The candidate table is full and no entry may be replaced: the
     /// report is dropped.
@@ -464,16 +463,16 @@ pub enum Output<D> {
         driver: D,
     },
     /// The path `to` is gone: dispose of its driver slot, unless `keep`
-    /// says the peer still sends on it (draft Section 5.8).
+    /// says the peer still sends on it (FRC-1203).
     Released {
         /// The path.
         to: PathRef,
         /// Its slot.
         driver: D,
         /// Whether a connection the slot holds stays open: the path is the
-        /// peer's active path, so the peer still sends on it, or the peer
-        /// has not shown it implements multipath, so FMP v1 governs the
-        /// link and keeps every connection (draft Sections 5.8 and 9.2).
+        /// peer's active path, so the peer still sends on it (FRC-1203), or
+        /// the peer has not shown it implements multipath, so FMP v1 governs
+        /// the link and keeps every connection.
         keep: bool,
     },
     /// A path changed state. `None` stands for no path: `from: None` for a
@@ -501,9 +500,9 @@ pub enum Output<D> {
     /// may send it path messages.
     Capable,
     /// The first round of capability probes went unanswered: the link is
-    /// held not capable (draft Section 5.2). Capability probes go on at the
-    /// backoff while a candidate allows them, and an answer or any path
-    /// message still makes the peer capable.
+    /// held not capable (FRC-1203). Capability probes go on at the backoff
+    /// while a candidate allows them, and an answer or any path message
+    /// still makes the peer capable.
     NotCapable,
     /// An input changed nothing, for the reason given.
     Refused {

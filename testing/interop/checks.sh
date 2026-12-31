@@ -152,13 +152,13 @@ chk_gated() {
     chk_range "$@"
 }
 
-# ── The capability-probe bound (draft Section 5.2, Appendix A) ───────
+# ── The capability-probe bound (FRC-1203) ────────────────────────────
 
 CAPABILITY_PROBE_BUDGET=3
 CAPABILITY_PROBE_SPAN=30
 CAPABILITY_PROBE_INTERVAL_MAX=600
 
-# capability_bound <elapsed_s>: the most capability probes the draft
+# capability_bound <elapsed_s>: the most capability probes FRC-1203
 # allows in the first <elapsed_s> seconds of a link: a first round of
 # CAPABILITY_PROBE_BUDGET at once, then further probes no closer than an
 # interval that starts at CAPABILITY_PROBE_SPAN after the first round and
@@ -1054,9 +1054,9 @@ dial_gate() {
 # mp_moves <node> <link-up-epoch>: MOVE_OK unless the node logged a
 # cross-connection resolution, a swap to the session its own second dial
 # was answered on, or a promotion more than 2 s after the link came up.
-# Each renews the path machine (draft 5.2 counts the bound from the last
-# move onto another session), so a bound counted from the first link-up
-# no longer applies.
+# Each renews the path machine (by FRC-1203 the bound starts again when
+# the link moves onto another session), so a bound counted from the first
+# link-up no longer applies.
 mp_moves() {
     local n="$1" up="$2" late
     MOVE_OK=0

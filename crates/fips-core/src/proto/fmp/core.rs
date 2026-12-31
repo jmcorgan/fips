@@ -179,6 +179,12 @@ impl From<crate::proto::rekey::Digest> for Msg1Digest {
 /// not match it, so a record that must count one captured msg1 once,
 /// however its header is rewritten, keys on this.
 ///
+/// It covers the last 32 bytes of the key, the x coordinate, and leaves out
+/// the first, which says only which of the two points with that coordinate
+/// is meant. The Diffie-Hellman results hash the x coordinate alone, so a
+/// copy with that byte changed from `0x02` to `0x03` or back stands for the
+/// same key.
+///
 /// On XX a responder promotes a session only at msg3, which is bound to
 /// the fresh msg2 this node sent, so a replayed msg1 promotes nothing and
 /// this line passes the silent-session record no setup digest. The type is
@@ -192,8 +198,8 @@ impl EphemeralDigest {
     /// message is too short to carry one.
     pub fn of_noise_msg1(noise_msg1: &[u8]) -> Option<Self> {
         use sha2::{Digest, Sha256};
-        let ephemeral = noise_msg1.get(..crate::noise::PUBKEY_SIZE)?;
-        Some(Self(Sha256::digest(ephemeral).into()))
+        let x = noise_msg1.get(1..crate::noise::PUBKEY_SIZE)?;
+        Some(Self(Sha256::digest(x).into()))
     }
 }
 

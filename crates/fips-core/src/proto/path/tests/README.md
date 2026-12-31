@@ -131,7 +131,7 @@ module of that file, sees its private items and keeps its test names.
   once the peer is capable; and a new link starts a new first round.
 - `capable.rs`: tests for `capable.rs`
   (`proto::path::capable::tests::...`), the capability record on its
-  own: the draft's schedule (0, 10, 20, 50 seconds and on, twelve in the
+  own: the default schedule (0, 10, 20, 50 seconds and on, twelve in the
   first hour, six in the second, every later gap ten minutes); nothing
   due while a probe is outstanding; an answer matching only the
   outstanding probe of its path and only before its timeout; and the
@@ -297,12 +297,12 @@ module of that file, sees its private items and keeps its test names.
   allows it though the Dead cadence's next probe is further off; one
   brought back by the peer's probe starting the normal discovery ladder
   afresh; an answer in time ending the stop and a late one leaving it in
-  force; the early probe on the peer clearing `ACTIVE` and the Section
-  5.7 probe at once neither held nor counted; a held probe waking at the
-  floor's instant and not at each interval; the floor capped by the
-  bound, not `Config::dead_interval`; a connection opened for a counted
-  slot, after the revival's own connection took the first, starting the
-  next gap at its probe; a stopped Probing path
+  force; the early probe on the peer clearing `ACTIVE` and the probe at
+  once when no path is Live neither held nor counted; a held probe
+  waking at the floor's instant and not at each interval; the floor
+  capped by the bound, not `Config::dead_interval`; a connection opened
+  for a counted slot, after the revival's own connection took the first,
+  starting the next gap at its probe; a stopped Probing path
   keeping its stop when the peer's probe arrives; the active path, silent
   for 20 s with no carrier change, Live again within 1.5 s of the
   outage's end; its re-check every second on its own cadence until 30 s
@@ -480,11 +480,11 @@ module of that file, sees its private items and keeps its test names.
   connection-oriented transport proven a rung low by one lost probe
   still carrying it by its link MTU, and taking the link.
 - `params.rs`: tests for `params.rs` (`proto::path::params::tests::...`):
-  the draft's values field by field, the refusal of a zero in each
-  interval and count with the name it carries, of a switch margin below
-  1.0 or not finite and of a ring over eight, that every error message
-  is one sentence with no run of spaces, and the round-trip window's
-  30-second floor and its growth with the required samples.
+  the values of `Config::draft` field by field, the refusal of a zero in
+  each interval and count with the name it carries, of a switch margin
+  below 1.0 or not finite and of a ring over eight, that every error
+  message is one sentence with no run of spaces, and the round-trip
+  window's 30-second floor and its growth with the required samples.
 - `pin.rs`: an operator's pin of a link (`proto::path::tests::pin::...`),
   driven as `choice.rs` drives its tests and with its helpers, its own
   `pin` shared with `hold.rs` and `view.rs`, and `onto_q` with
@@ -721,8 +721,8 @@ module of that file, sees its private items and keeps its test names.
   the second wire turned Live there, having switched once, or never
   switches when the target is the original wire, a run whose deciding
   ratio lies within 0.01 of the margin being exempt (**settle**). Both
-  ends run with the draft's settings, or with others a test gives through
-  `World::tuned`. The tests run 64 seeds of two simulated minutes each:
+  ends run with the settings of `Config::draft`, or with others a test
+  gives through `World::tuned`. The tests run 64 seeds of two simulated minutes each:
   every path proven at both ends of the uneven bundle once healed, the
   switch at both ends when the active wire is cut both ways and when only
   one direction is, with the peer's frames still arriving (these two run
@@ -808,7 +808,7 @@ module of that file, sees its private items and keeps its test names.
   candidate, two 5 seconds apart, thirteen in the first hour, seven in
   a later one, a report of the link not capable twice, early, late or
   missing, and the original path discarded) and passing a day on the
-  draft's schedule and seven probes ten minutes apart, which no
+  default schedule and seven probes ten minutes apart, which no
   half-open hour holds.
 - `select.rs`: tests for `select.rs` (`proto::path::select::tests::...`):
   a path's score is its ETX times one plus its least round trip over
@@ -894,7 +894,7 @@ module of that file, sees its private items and keeps its test names.
   true.
 - `wire.rs`: tests for `wire.rs` (`proto::path::wire::tests::...`):
   each path message against golden bytes written by hand from the
-  multipath v1 draft's tables, round trips, short messages, reserved
-  bits, padding, the ack length rule (in transport MTU, less the
+  tables of FRC-1203, round trips, short messages, reserved bits,
+  padding, the ack length rule (in transport MTU, less the
   established frame's overhead) and the extension block's rejection
   cases.

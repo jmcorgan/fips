@@ -2005,8 +2005,8 @@ async fn a_decrypt_worker_frame_on_a_second_ble_transport_keeps_the_bound_link_v
 }
 
 /// The node tells the path machine that a BLE transport's paths are BLE
-/// ones, which hold one path per binding (multipath v1 draft, Section 5.1),
-/// and that every other transport's medium is unknown.
+/// ones, which hold one path per binding (FRC-1203), and that every other
+/// transport's medium is unknown.
 #[tokio::test]
 async fn a_ble_transport_holds_its_paths_as_ble() {
     use crate::node::handlers::path::NodeFacts;

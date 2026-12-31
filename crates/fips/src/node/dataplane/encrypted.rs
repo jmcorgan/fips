@@ -245,7 +245,7 @@ impl Node {
             }
             // A frame the anti-replay window refused is logged and counted
             // on no path: it neither adds to nor resets the count of
-            // authentication failures (multipath draft Section 5.3).
+            // authentication failures (FRC-1203).
             let replay = report.rejects.contains(&Reason::Replay);
             let e = open_failure(&report.rejects, &header, &packet.data);
             self.log_decrypt_failure(
@@ -393,9 +393,9 @@ impl Node {
     /// a frame the worker has authenticated and bounced back with its
     /// plaintext. Starts the run of decryption failures on the frame's path
     /// again first, as the inline path does when a frame authenticates,
-    /// whatever its length (multipath draft Section 5.3). A plaintext
-    /// shorter than the inner header is then dropped, as on the inline
-    /// path. Otherwise reads the inner timestamp and hands the frame to
+    /// whatever its length (FRC-1203). A plaintext shorter than the inner
+    /// header is then dropped, as on the inline path. Otherwise reads the
+    /// inner timestamp and hands the frame to
     /// [`account_authentic`](Self::account_authentic).
     #[allow(clippy::too_many_arguments)]
     pub(in crate::node) async fn process_authentic_fmp_plaintext(
@@ -503,10 +503,10 @@ impl Node {
             let roam = account.roam;
             // An authentic frame from a pair the link holds no path at, that
             // the one-path roam did not follow, makes the pair a candidate,
-            // not a path (multipath v1 draft, Section 5.3). A path message
-            // is left out: a probe from such a pair creates a path only
-            // where the probe's own rules allow (Sections 5.1 and 5.5), and
-            // reporting it here would admit the pair around them.
+            // not a path (FRC-1203). A path message is left out: a probe
+            // from such a pair creates a path only where the probe's own
+            // rules allow, and reporting it here would admit the pair
+            // around them.
             heard_from = intake
                 && account.path.is_none()
                 && roam == Roam::Unmoved
@@ -551,11 +551,11 @@ impl Node {
                 && let Some(mmp) = peer.mmp_mut()
             {
                 // Jitter and the timestamp echo come only from frames on
-                // the peer's active path (multipath draft Section 5.12):
-                // a sample across two paths measures their difference, and
-                // an echo of a standby frame would give the peer that
-                // path's round trip. On a link of one path every frame is
-                // sampled. Every frame is still counted for loss.
+                // the peer's active path (FRC-1203): a sample across two
+                // paths measures their difference, and an echo of a standby
+                // frame would give the peer that path's round trip. On a
+                // link of one path every frame is sampled. Every frame is
+                // still counted for loss.
                 mmp.receiver.record_frame(
                     frame.counter,
                     frame.inner_ts,
@@ -810,12 +810,12 @@ impl Node {
     /// The demux is by index alone, so a frame naming a known `receiver_idx`
     /// reaches this peer's session from *any* bound transport and address.
     /// Only a failure on the link's original path, or on a path proven by a
-    /// probe exchange, counts (multipath v1 draft, Section 5.3): counting
-    /// the others would let garbage frames carrying a sniffed index, from
-    /// anywhere, run up the failure count `fipsctl` reports and trip the
-    /// warning. The same rule covers a stale in-flight frame landing on an
-    /// index the allocator has already handed to a new owner: index reuse is
-    /// immediate, with no quarantine.
+    /// probe exchange, counts (FRC-1203): counting the others would let
+    /// garbage frames carrying a sniffed index, from anywhere, run up the
+    /// failure count `fipsctl` reports and trip the warning. The same rule
+    /// covers a stale in-flight frame landing on an index the allocator has
+    /// already handed to a new owner: index reuse is immediate, with no
+    /// quarantine.
     ///
     /// When the path's count reaches the threshold the warning is logged
     /// once, and the peer is kept: a frame that does not authenticate names

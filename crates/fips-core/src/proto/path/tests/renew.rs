@@ -1,7 +1,6 @@
-//! A link started again at the pair FMP v1 moved it to (`Bundle::renew`),
-//! as a won crossed handshake starts one (multipath v1 draft, Sections 5.2
-//! and 5.4): what the new link keeps of the old one and what it drops.
-//! Every test drives a `Bundle` in the shell.
+//! A link started again at the pair FMP v1 moved it to (`Bundle::renew`), as
+//! a won crossed handshake starts one (FRC-1203): what the new link keeps of
+//! the old one and what it drops. Every test drives a `Bundle` in the shell.
 
 use alloc::vec::Vec;
 
@@ -67,12 +66,11 @@ fn a_renewed_link_keeps_its_active_paths_pair_slot_and_failure_count() {
 }
 
 /// A link renewed at the pair of a standby path it holds, as when a peer
-/// capable of multipath answers a redial from that path's pair (FRC-1201;
-/// multipath v1 draft, Section 5.4), keeps that path as the
-/// new link's original path, under a new `path_id`, Live, acked and
-/// active, with its slot and its count of failed frames, and does not
-/// release it: a release would close the connection the link now sends
-/// on. Only the old active path comes back released.
+/// capable of multipath answers a redial from that path's pair (FRC-1201 and
+/// FRC-1203), keeps that path as the new link's original path, under a new
+/// `path_id`, Live, acked and active, with its slot and its count of failed
+/// frames, and does not release it: a release would close the connection the
+/// link now sends on. Only the old active path comes back released.
 #[test]
 fn a_link_renewed_at_a_held_standbys_pair_keeps_that_path_and_releases_only_the_old_active_one() {
     let mut n = Node::capable(62);
@@ -192,11 +190,11 @@ fn a_renewed_link_logs_a_kept_probing_path_ending_and_its_pair_beginning_live() 
 }
 
 /// A link renewed at a pair its active path is not on, as when the winning
-/// msg2 of a crossed dial came from another transport or address (multipath
-/// v1 draft, Section 5.4), starts again with one path at that pair, under a
-/// new `path_id`, Live, acked and active, with a slot of its own and no
-/// failed frame counted; the old active path comes back released, marked
-/// to keep while the peer is not known to be capable, as `close` marks it.
+/// msg2 of a crossed dial came from another transport or address (FRC-1203),
+/// starts again with one path at that pair, under a new `path_id`, Live,
+/// acked and active, with a slot of its own and no failed frame counted; the
+/// old active path comes back released, marked to keep while the peer is not
+/// known to be capable, as `close` marks it.
 #[test]
 fn a_link_renewed_at_another_pair_starts_there_and_releases_its_old_path() {
     let mut n = Node::new(61);
@@ -224,9 +222,8 @@ fn a_link_renewed_at_another_pair_starts_there_and_releases_its_old_path() {
 }
 
 /// A renewed link's record of capability probes starts again with it
-/// (multipath v1 draft, Sections 5.2 and 5.4): a candidate offered at the
-/// renewal instant gets a new first round of probes from that instant, not
-/// the rest of the old link's round.
+/// (FRC-1203): a candidate offered at the renewal instant gets a new first
+/// round of probes from that instant, not the rest of the old link's round.
 #[test]
 fn a_renewed_link_starts_its_capability_probes_with_a_new_first_round() {
     let cfg = Config::draft();

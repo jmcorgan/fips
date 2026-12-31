@@ -161,6 +161,7 @@ test          replaced   a_replayed_msg1_counts_once_however_often_its_sessions_
 test          replaced   refused_msg1s_during_a_back_off_log_three_lines_then_one_suppression_notice  crates/fips/src/node/tests/silent_backoff.rs  refused_msg3s_during_a_back_off_log_three_lines_then_one_suppression_notice
 test          replaced   three_silent_sessions_ended_by_link_dead_refuse_the_next_same_epoch_msg1_with_its_own_counter  crates/fips/src/node/tests/silent_backoff.rs  three_silent_sessions_ended_by_link_dead_refuse_the_next_same_epoch_msg3_with_its_own_counter
 test          replaced   copies_of_one_msg1_with_a_changed_sender_idx_count_once_and_leave_the_genuine_peer_accepted  crates/fips/src/node/tests/silent_replay.rs  copies_of_one_msg1_with_a_changed_sender_idx_promote_nothing_and_leave_the_genuine_peer_accepted
+test          replaced   a_copy_with_the_ephemerals_first_byte_changed_does_not_count_as_a_third_silent_session  crates/fips/src/node/tests/silent_replay.rs  copies_of_one_msg1_with_the_ephemerals_first_byte_changed_promote_nothing_and_leave_the_genuine_peer_accepted
 test          replaced   handle_msg1_admits_existing_peer_at_cap  crates/fips/src/node/tests/unit.rs  handle_msg3_admits_existing_peer_at_cap
 test          replaced   handle_msg1_silent_drops_at_cap_for_new_peer  crates/fips/src/node/tests/unit.rs  handle_msg3_silent_drops_at_cap_for_new_peer
 test          replaced   inbound_msg1_records_the_learned_identity_on_the_carrier  crates/fips/src/node/tests/unit.rs  xx_handshake_records_each_learned_identity_on_the_carrier
@@ -191,9 +192,6 @@ test          replaced   the_live_audit_fails_a_handshake_entry_with_no_carrier 
 test          replaced   the_live_audit_fails_a_link_no_peer_handshake_or_dial_names  crates/fips/src/node/settle/tests/mod.rs  the_live_audit_fails_a_link_no_peer_machine_or_dial_names
 test          replaced   test_install_handshake_error_order_and_leg_detach  crates/fips/src/node/tests/unit.rs  test_promote_connection_error_order_and_leg_detach
 test          replaced   test_node_install_handshake  crates/fips/src/node/tests/unit.rs  test_node_promote_connection
-# Master states the digest alone now that its silent-session record is in the core; next's
-# record keeps the test that a msg1's ephemeral is counted once whatever follows it.
-test          replaced   msg1s_carrying_one_ephemeral_digest_equal_whatever_follows_it  crates/fips-core/src/proto/fmp/tests/silent.rs  sessions_promoted_from_msg1s_carrying_one_ephemeral_count_once_whatever_follows_it
 # A connection a refusal leaves unused is closed on master. next refuses a dial at the peer cap
 # at the dialer's msg2, an initiator its ACL denies at the msg3, and a fresh msg1 for want of a
 # session index at the msg1, as master does, and its tests of the same close there are
@@ -225,6 +223,7 @@ test          next-rule  a_msg1_from_a_link_whose_dial_expects_this_identity_is_
 test          next-rule  a_msg1_spoofed_from_an_established_peers_address_is_dropped_after_the_dh_reveals_a_different_identity  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_replay_replacing_an_unheard_phantom_leaves_the_end_to_end_session_alone  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_replay_with_a_changed_sender_idx_is_dropped_before_teardown  crates/fips/src/node/tests/handshake.rs
+test          next-rule  a_replay_with_the_ephemerals_first_byte_changed_is_dropped_before_teardown  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_replayed_msg1_against_a_silent_peer_leaves_it_and_its_dampener_until_a_frame_under_its_leg  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_responder_peering_that_has_decrypted_a_frame_still_refuses_a_replay_inside_the_interval  crates/fips/src/node/tests/handshake.rs
 test          next-rule  a_restart_of_a_heard_peering_still_ends_the_end_to_end_session  crates/fips/src/node/tests/handshake.rs
@@ -261,6 +260,7 @@ test          next-rule  a_rekey_from_an_acked_dead_path_is_answered_on_its_pair
 test          next-rule  a_setup_address_rekey_after_a_roam_is_answered_at_the_current_address_with_multipath_disabled  crates/fips/src/node/tests/paths.rs
 test          next-rule  a_setup_address_rekey_after_a_roam_of_a_link_not_capable_is_answered_at_the_current_address  crates/fips/src/node/tests/paths.rs
 test          next-rule  a_msg1_refused_in_a_crossing_and_replayed_with_a_rewritten_sender_index_arms_no_pending  crates/fips/src/node/tests/rekey_answer.rs
+test          next-rule  a_replayed_rekey_msg1_with_the_ephemerals_first_byte_changed_does_not_hold_off_the_peers_rekey  crates/fips/src/node/tests/rekey_answer.rs
 test          next-rule  a_peer_restart_revealed_by_our_rekey_restarts_our_link_age_so_its_crossing_dial_is_not_taken_for_a_rekey  crates/fips/src/node/tests/rekey_parity.rs
 test          next-rule  a_resent_dial_from_a_silent_restarted_peer_while_our_restart_pending_is_held_is_refused_and_keeps_the_link  crates/fips/src/node/tests/rekey_parity.rs
 test          next-rule  a_restarted_peers_first_frames_on_our_pending_index_promote_it_before_our_cutover  crates/fips/src/node/tests/rekey_parity.rs
@@ -721,10 +721,12 @@ test          no-site    a_replayed_msg1_from_a_spoofed_address_leaves_the_old_s
 test          no-site    a_replayed_msg1_from_a_spoofed_address_leaves_the_old_session_up_and_delivering_and_its_pending_redial_expires_young_multipath_off  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_replayed_msg1_from_a_spoofed_address_leaves_the_old_session_up_and_delivering_and_its_pending_redial_expires_young_multipath_on  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_replayed_msg1_sent_again_within_15_s_draws_no_second_msg2  crates/fips/src/node/tests/roam_replay.rs
+test          no-site    a_replayed_msg1_sent_again_with_the_ephemerals_first_byte_changed_draws_no_second_msg2  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_replayed_msg1_spoofed_from_another_held_peers_address_leaves_that_peers_rekey_and_traffic_untouched  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_second_redial_within_1_s_of_the_first_is_refused_and_the_first_settles_at_its_frame  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    nine_distinct_replayed_msg1s_within_15_s_draw_at_most_eight_msg2s  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    redials_refused_for_want_of_a_session_index_fill_the_redial_memory_and_the_ninth_is_refused  crates/fips/src/node/tests/roam_replay.rs
+test          no-site    a_setup_msg1_with_the_ephemerals_first_byte_changed_from_another_address_arms_no_redial  crates/fips/src/node/tests/roam_replay.rs
 test          no-site    a_second_redial_over_tcp_on_a_pending_redials_connection_keeps_the_connection_and_is_answered  crates/fips/src/node/tests/tcp.rs
 test          no-site    a_legacy_winners_redial_proven_on_the_held_link_keeps_the_server_on_that_link_client_smaller  crates/fips/src/node/tests/settle/legacy_dialer.rs
 test          no-site    a_legacy_winners_redial_proven_on_the_held_link_keeps_the_server_on_that_link_client_larger  crates/fips/src/node/tests/settle/legacy_dialer.rs
@@ -866,6 +868,7 @@ test          next-rule  an_earlier_epoch_msg1_replayed_while_the_peers_heartbea
 test          next-rule  sixteen_seconds_of_lost_heartbeats_with_no_replay_leave_the_live_peering  crates/fips/src/node/tests/restart_replay.rs
 test          next-rule  a_genuine_restart_within_15_s_of_a_replayed_one_re_peers_at_its_first_frame  crates/fips/src/node/tests/restart_replay.rs
 test          next-rule  a_replayed_restart_msg1_sent_again_within_15_s_from_another_address_draws_no_second_msg2  crates/fips/src/node/tests/restart_replay.rs
+test          next-rule  a_replayed_restart_msg1_sent_again_with_the_ephemerals_first_byte_changed_draws_no_second_msg2  crates/fips/src/node/tests/restart_replay.rs
 test          next-rule  a_replayed_restart_msg1_sent_again_from_its_own_address_draws_only_the_stored_msg2  crates/fips/src/node/tests/restart_replay.rs
 test          next-rule  nine_distinct_replayed_restart_msg1s_within_15_s_draw_at_most_eight_msg2s  crates/fips/src/node/tests/restart_replay.rs
 test          next-rule  a_genuine_restart_replaces_the_peering_at_its_first_frame  crates/fips/src/node/tests/restart_replay.rs
@@ -930,6 +933,8 @@ switch        no-site    KeptSessionNotSetAside  crates/fips-core/src/faults.rs
 # The IK rekey profile's record of replayed msg1s. next has no IK profile
 # (crates/fips-core/src/proto/fmp/rekey/ holds xx.rs alone).
 test          no-site    ik_replay_record_tells_setup_copies_rewritten_copies_and_fresh_msg1s_apart  crates/fips-core/src/proto/fmp/rekey/tests/ik.rs
+test          no-site    a_setup_copy_with_the_ephemerals_first_byte_changed_arms_nothing_and_the_peers_rekey_is_answered  crates/fips-core/src/proto/fmp/rekey/tests/ik.rs
+test          no-site    a_recorded_ephemeral_matches_a_msg1_that_differs_in_the_first_byte_and_none_that_differs_later  crates/fips-core/src/proto/fmp/rekey/tests/ik.rs
 
 # The order of relinking a verified BLE link. The site is on next, but next's
 # mark_verified demotes the node's other links itself and nothing reads the window between

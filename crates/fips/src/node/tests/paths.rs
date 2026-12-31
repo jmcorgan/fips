@@ -137,8 +137,7 @@ async fn promotion_builds_a_disabled_bundle_at_the_link_pair() {
             }
         );
         // A disabled bundle roams its one path even on a path message's
-        // frame (multipath v1 draft, Sections 8.2 and 9.2); an enabled one
-        // would not.
+        // frame (FRC-1203); an enabled one would not.
         let moved = TransportAddr::from_string("loopback:elsewhere");
         let tid = nodes[me].transport_id;
         let roam = nodes[me].node.get_peer_mut(&peer).unwrap().account(
@@ -247,8 +246,8 @@ pub(super) fn phase(packet: &ReceivedPacket) -> Option<u8> {
 
 /// A crossed handshake whose winning dial went out on a second transport
 /// starts the smaller node's bundle again on the pair the msg2 came from:
-/// the transport and address FMP v1 moves the link to (multipath v1 draft,
-/// Section 5.4; FRC-1201), not the pair the link was on.
+/// the transport and address FMP v1 moves the link to (FRC-1201, FRC-1203),
+/// not the pair the link was on.
 #[tokio::test]
 async fn a_crossed_dial_starts_the_bundle_on_the_pair_its_msg2_came_from() {
     use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2, PHASE_MSG3};
@@ -392,9 +391,8 @@ async fn a_crossed_dial_starts_the_bundle_on_the_pair_its_msg2_came_from() {
 /// the pair of a standby path it holds, and moves its link there when the
 /// answer comes from that pair (FRC-2201, Section 5.7), keeps the
 /// connection at that pair: the renewed bundle holds that path as the new
-/// link's original path (multipath v1 draft, Section 5.4) rather than
-/// releasing it, so no close of the connection the link now sends on
-/// follows.
+/// link's original path (FRC-1203) rather than releasing it, so no close of the
+/// connection the link now sends on follows.
 ///
 /// A redial moves the link at the dialling node's msg2 only when that node
 /// is the smaller of the two, so A is the smaller here. Identities are
@@ -883,7 +881,7 @@ async fn policy_facts_come_from_the_configuration() {
 /// A peer the peer ACL denies after its link came up creates no path by
 /// probing: B's ACL is reloaded to deny A, so B would refuse A's handshake
 /// on every transport, and A's probe from a second transport makes no path
-/// at B (multipath draft Section 5.5). The link itself stays.
+/// at B (FRC-1203). The link itself stays.
 #[tokio::test]
 async fn a_probe_from_a_peer_the_acl_denies_after_link_up_creates_no_path() {
     let mut nodes = linked_pair(enabled(), enabled()).await;
@@ -997,7 +995,7 @@ async fn handle_one_on(tn: &mut TestNode, transport: TransportId) {
     tn.node.handle_encrypted_frame(packet).await;
 }
 
-/// Draft 5.12: the echo in a node's `ReceiverReport` comes from a frame on
+/// FRC-1203: the echo in a node's `ReceiverReport` comes from a frame on
 /// the peer's active path, so a probe on a standby whose transit is far
 /// longer does not move the round trip the peer derives from the report.
 ///
@@ -1301,8 +1299,8 @@ async fn a_capable_links_original_connection_closes_when_its_path_is_discarded()
 }
 
 /// A filter update the active path's MTU cannot carry stays pending and the
-/// peer keeps the last filter it accepted (draft Section 5.11); once the link
-/// is back on a path that carries it, the update reaches the peer.
+/// peer keeps the last filter it accepted (FRC-1203); once the link is back
+/// on a path that carries it, the update reaches the peer.
 #[tokio::test]
 async fn a_filter_the_active_path_cannot_carry_stays_pending_and_the_peer_keeps_the_last() {
     let (mut nodes, b, _a2, b2) = two_transports(1000).await;
@@ -1791,8 +1789,7 @@ async fn the_carrier_producer_reports_a_drop_within_one_tick() {
 /// A transport whose carrier is already down at the first reading the node
 /// takes of it, as when a link gains its second path while the first
 /// path's interface has no carrier, counts as a loss: the Live path on it
-/// turns Suspect and the link moves to the other path (multipath draft
-/// Sections 5.6 and 12).
+/// turns Suspect and the link moves to the other path (FRC-1203).
 #[tokio::test]
 async fn a_carrier_already_down_at_its_first_reading_makes_the_path_suspect_and_moves_the_link() {
     let (mut nodes, b, _, b2) = two_transports(1280).await;
@@ -1821,7 +1818,7 @@ fn paths_held(tn: &TestNode, peer: &NodeAddr) -> usize {
 /// loss of carrier that happened while the link held one: after the carrier
 /// goes, the link drops to one path, the carrier returns and goes again
 /// unread, and a second path returns, the next reading makes the path on
-/// that transport Suspect (multipath draft Section 5.6).
+/// that transport Suspect (FRC-1203).
 #[tokio::test]
 async fn a_carrier_loss_while_a_link_held_one_path_is_seen_when_a_second_path_returns() {
     let (mut nodes, b, _, b2) = two_transports(1280).await;
@@ -1859,7 +1856,7 @@ async fn a_carrier_loss_while_a_link_held_one_path_is_seen_when_a_second_path_re
 /// a pair back there: after a candidate there is discarded and its pair held
 /// back, the carrier goes, the link drops to one path and the carrier
 /// returns, the reading of the return releases the held pair, with no second
-/// path needed first (multipath draft Section 5.6, "No scheduled retry").
+/// path needed first (FRC-1203).
 #[tokio::test]
 async fn a_carrier_return_while_a_link_held_one_path_releases_a_pair_held_back_on_it() {
     let (mut nodes, b, _, _b2) = two_transports(1280).await;
@@ -1996,7 +1993,7 @@ async fn second_path_after_a_loss(keep_read: bool) -> Option<PathState> {
 
 /// A link that gains its second path after another link took the reading of a
 /// loss is told of the loss at the next read: the reading is the link's own,
-/// since the rule it serves is about the link (multipath draft Section 5.6).
+/// since the rule it serves is about the link (FRC-1203).
 #[tokio::test]
 async fn a_link_gaining_a_second_path_after_a_loss_another_link_saw_is_told_of_it() {
     assert_eq!(
@@ -2019,8 +2016,7 @@ async fn a_first_reading_sees_the_loss_when_no_other_link_keeps_the_transport_re
 /// A carrier return is stepped into each link it is a return for: with a pair
 /// held back at C on t2, C holds two paths when the loss is read and then
 /// one, and B holds several there. The one reading of the return is B's and
-/// C's both, and releases C's pair (multipath draft Section 5.6, "No
-/// scheduled retry").
+/// C's both, and releases C's pair (FRC-1203).
 #[tokio::test]
 async fn a_carrier_return_releases_a_pair_held_back_on_a_link_that_read_the_loss_and_fell_to_one_path()
  {
@@ -2292,8 +2288,8 @@ async fn a_removed_transport_hands_the_link_to_the_standby() {
 }
 
 /// With nothing Live, a removed transport hands the link to its Suspect
-/// standby and probes that path in the same step (draft Section 5.7): one
-/// handover, the peer kept, and a probe reaching B on the standby's pair.
+/// standby and probes that path in the same step (FRC-1203): one handover,
+/// the peer kept, and a probe reaching B on the standby's pair.
 #[tokio::test]
 async fn a_removed_transport_hands_the_link_to_a_suspect_standby_and_probes_it() {
     let (mut nodes, b, _, b2) = two_transports(1280).await;
@@ -2581,9 +2577,9 @@ async fn an_acked_standby_of_another_peer_keeps_a_handshake_links_connection_ope
 
 /// A holds p (original, Live, active) and q (t2, acked, Live). One authentic
 /// heartbeat from B reaches A on q; twenty copies of that same frame follow
-/// on q. Section 5.3 of the multipath draft: a frame the anti-replay window
-/// rejects is not an authentication failure, so q stays Live. Counted, the
-/// replays would bring q's count to the limit and A would mark q Dead.
+/// on q. FRC-1203: a frame the anti-replay window rejects is not an
+/// authentication failure, so q stays Live. Counted, the replays would
+/// bring q's count to the limit and A would mark q Dead.
 #[tokio::test]
 async fn replays_of_one_authentic_frame_on_a_standby_path_do_not_mark_it_dead() {
     let (mut nodes, b, a2, b2) = two_transports(1280).await;
@@ -2621,7 +2617,7 @@ async fn replays_of_one_authentic_frame_on_a_standby_path_do_not_mark_it_dead() 
 
 /// The machine's dial fact reads the peer ACL as its accept fact does: for a
 /// peer the ACL denies, the node would neither accept its handshake nor
-/// initiate one, on any transport (multipath draft Section 5.5).
+/// initiate one, on any transport (FRC-1203).
 #[tokio::test]
 async fn the_dial_fact_is_false_on_every_transport_for_a_peer_the_acl_denies() {
     use crate::node::handlers::path::NodeFacts;
@@ -2717,11 +2713,11 @@ async fn dead_q_probes_after(deny: bool) -> usize {
     sent
 }
 
-/// A node probes a Dead path only while its path policy allows it
-/// (multipath draft Section 5.6), and never on a transport on which it
-/// would not initiate a handshake to the peer (Section 5.5). A peer the ACL
-/// denies is one the node would not dial on any transport, so after the ACL
-/// turns, its Dead path q is not probed.
+/// A node probes a Dead path only while the rules on which paths are
+/// allowed admit it (FRC-1203), and never on a transport on which it would
+/// not initiate a handshake to the peer. A peer the ACL denies is one the
+/// node would not dial on any transport, so after the ACL turns, its Dead
+/// path q is not probed.
 #[tokio::test]
 async fn a_dead_path_of_a_peer_the_acl_now_denies_is_not_probed() {
     let sent = dead_q_probes_after(true).await;
@@ -2732,7 +2728,8 @@ async fn a_dead_path_of_a_peer_the_acl_now_denies_is_not_probed() {
 }
 
 /// The healthy case beside the denied one: an allowed peer's Dead path q is
-/// probed at its Dead cadence (multipath draft Section 5.6).
+/// probed at its Dead cadence, the gaps FRC-1203 sets for a path that has
+/// stopped answering.
 #[tokio::test]
 async fn a_dead_path_of_an_allowed_peer_is_probed_at_its_dead_cadence() {
     let sent = dead_q_probes_after(false).await;
@@ -2801,11 +2798,11 @@ async fn dials_beacon_after(capable: bool, quiet_secs: u64) -> bool {
 }
 
 /// A node SHOULD NOT initiate a new handshake to a capable peer while the
-/// link to it is live, meaning an authentic frame within link-dead, 30 s
-/// (multipath v1 draft, Section 5.4). Quiet for 15 s, past the 10 s
+/// link to it is live (FRC-1203), which this node takes to mean an
+/// authentic frame within link-dead, 30 s. Quiet for 15 s, past the 10 s
 /// heartbeat interval, a capable peer's beacon is not dialled; a peer not
-/// known to be capable is dialled on it, as before. Mutation: the
-/// heartbeat interval's gate for capable peers too.
+/// known to be capable is dialled on it, as before. Mutation: the heartbeat
+/// interval's gate for capable peers too.
 #[tokio::test]
 async fn a_capable_peer_quiet_for_fifteen_seconds_is_not_dialled_and_one_not_capable_is() {
     assert!(
@@ -2890,8 +2887,8 @@ async fn a_beacon_from_a_live_peer_never_starts_a_handshake_whether_or_not_it_is
 
 /// A discovered address of a peer not known to be capable is held as a
 /// candidate, which opens capability probing: A's step sends one smallest
-/// probe on the link's original path, and dials nothing (multipath v1
-/// draft, Sections 5.2 and 5.4). Mutation: drop the candidate.
+/// probe on the link's original path, and dials nothing (FRC-1203).
+/// Mutation: drop the candidate.
 #[tokio::test]
 async fn a_discovered_address_of_a_peer_not_known_capable_starts_capability_probing_and_no_dial() {
     let (mut nodes, b, b2) = dialling_pair(false).await;
@@ -2936,9 +2933,8 @@ async fn plain_pair() -> (Vec<TestNode>, NodeAddr, TransportAddr) {
 }
 
 /// Candidates come from a transport that does not auto-connect, for a peer
-/// the node holds a link with (multipath v1 draft, Section 5.5, the third
-/// bullet): the beacon's pair is admitted and proven. Mutation: skip
-/// transports with `auto_connect` off.
+/// the node holds a link with (FRC-1203): the beacon's pair is admitted and
+/// proven. Mutation: skip transports with `auto_connect` off.
 #[tokio::test]
 async fn a_beacon_on_a_transport_that_does_not_auto_connect_is_a_candidate_for_a_linked_peer() {
     let (mut nodes, b, b2) = plain_pair().await;
@@ -3303,8 +3299,8 @@ async fn a_configured_second_address_is_offered_to_the_bundle_of_a_won_cross_con
 
 /// When the configuration no longer lists a peer's second address, the
 /// address is unlisted, and with no candidate left the link stops probing a
-/// peer not known to be capable (multipath v1 draft, Section 5.2).
-/// Mutation: never unlist from a whole list.
+/// peer not known to be capable (FRC-1203). Mutation: never unlist from a
+/// whole list.
 #[tokio::test]
 async fn dropping_a_peers_only_candidate_from_the_configuration_stops_capability_probing() {
     let (mut nodes, aliases) = configured_pair(enabled(), disabled(), 0, 1).await;
@@ -3390,10 +3386,10 @@ async fn heartbeat_on_t2(nodes: &mut [TestNode], a2: &TransportAddr) {
 
 /// An authentic frame from a pair the link holds no path at makes the pair a
 /// candidate the peer is heard from, and creates no path by itself
-/// (multipath v1 draft, Section 5.3). For a peer not known to be capable
-/// the candidate is held and nothing more; on a capable link it is admitted
-/// as a Probing path in the step that takes the frame, and probed once.
-/// Mutation: no report of a pair heard from on no path.
+/// (FRC-1203). For a peer not known to be capable the candidate is held and
+/// nothing more; on a capable link it is admitted as a Probing path in the
+/// step that takes the frame, and probed once. Mutation: no report of a
+/// pair heard from on no path.
 #[tokio::test]
 async fn an_authentic_frame_from_a_second_transport_offers_its_pair_and_creates_no_path_by_itself()
 {
@@ -3446,9 +3442,9 @@ async fn handle_one(tn: &mut TestNode) -> Option<TransportId> {
 /// A path probe from a pair the link holds no path at, on a transport that
 /// does not accept, creates no path and lists no candidate: the frame that
 /// carries a path message is never reported as heard, so the probe's own
-/// rules decide (multipath v1 draft, Sections 5.1 and 5.5). Green before
-/// the heard-from intake too. Mutation: report a path message's frame as
-/// heard (the pair is then admitted).
+/// rules decide (FRC-1203). Green before the heard-from intake too.
+/// Mutation: report a path message's frame as heard (the pair is then
+/// admitted).
 #[tokio::test]
 async fn a_probe_from_no_path_on_a_transport_that_does_not_accept_creates_no_path() {
     let (mut nodes, b, a2, b2) = heard_pair(true).await;
@@ -3590,9 +3586,9 @@ async fn b2_heard(nodes: &mut [TestNode], a2: &TransportAddr) {
 
 /// A peer that comes back to an address its path moved off, and sends only
 /// link frames from there, gets a path there again: the frames say where the
-/// peer is, and nothing else would (multipath v1 draft, Section 5.6, the
-/// first row). Its frames never leave the heard silence that would unlist
-/// the address. Mutation: a moved path leaves the heard listing as it was.
+/// peer is, and nothing else would (FRC-1203). Its frames never leave the
+/// heard silence that would unlist the address. Mutation: a moved path
+/// leaves the heard listing as it was.
 #[tokio::test]
 async fn a_peer_back_at_a_heard_address_its_path_moved_off_gets_a_path_there_again() {
     let (mut nodes, b, a2, b2, _) = moved_off_b2().await;
@@ -3731,9 +3727,9 @@ async fn heartbeat_from(nodes: &mut [TestNode], from: &TransportAddr) {
 /// carrier returns, though the link then holds one path and nothing reports
 /// the address again: A's second path is at a configured address on t2, the
 /// carrier there goes, the path is Dead past its grace and discarded, and
-/// the return releases the address (multipath v1 draft, Section 5.6, "No
-/// scheduled retry"). The return is read as the link watcher reads it, with
-/// no path tick. Mutation: read carrier only for links of several paths.
+/// the return releases the address (FRC-1203). The return is read as the
+/// link watcher reads it, with no path tick. Mutation: read carrier only
+/// for links of several paths.
 #[tokio::test]
 async fn a_path_discarded_while_its_carrier_was_out_is_probed_again_when_carrier_returns() {
     let (mut nodes, b, b2) = discarded_on_t2().await;

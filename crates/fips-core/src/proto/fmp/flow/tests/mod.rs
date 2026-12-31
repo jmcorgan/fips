@@ -74,7 +74,8 @@ fn t(ms: u64) -> TestInstant {
 /// The ephemeral of msg1 `n`.
 fn eph(n: u32) -> EphemeralDigest {
     let mut key = [0u8; 33];
-    key[..4].copy_from_slice(&n.to_be_bytes());
+    // The digest leaves the key's first byte out.
+    key[1..5].copy_from_slice(&n.to_be_bytes());
     EphemeralDigest::of_noise_msg1(&key).expect("33 bytes carry an ephemeral")
 }
 

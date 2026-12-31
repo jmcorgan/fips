@@ -1559,8 +1559,8 @@ impl Node {
                     // machine records the outbound index's binding on the
                     // transport the msg2 came on. The path machine starts
                     // again with that pair as the new link's original path
-                    // (multipath v1 draft, Section 5.4), for a peer whose
-                    // handshake the ACL has passed; no probe is stepped here.
+                    // (FRC-1203), for a peer whose handshake the ACL has
+                    // passed; no probe is stepped here.
                     let facts = NodeFacts {
                         transports: &self.transports,
                         denied: false,

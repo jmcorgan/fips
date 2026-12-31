@@ -66,7 +66,7 @@ bloom counters, and which times are on the monotonic clock, is in
 
 | Subcommand | Control-socket command | Returns |
 | ---------- | ---------------------- | ------- |
-| `acl show` | `show_acl` | Loaded peer-ACL state: allow/deny files, effective mode, default decision, entry counts. |
+| `acl show` | `show_acl` | Loaded peer-ACL state: allow/deny files, effective mode, default decision, and the entries of each list. |
 
 ### `stats <what>`
 

@@ -1,10 +1,9 @@
-//! Path policy (multipath v1 draft, Section 5.5): which transports a link's
-//! paths may run over. A link's paths keep to the anonymity class of its
-//! original path and, unless the node mixes kinds, to its kind; a
-//! transport whose role is never takes no new path, though one held from
-//! before stays; a candidate is probed only where the node would dial the
-//! peer, and a received probe creates a path only where it would accept
-//! the peer's handshake.
+//! Path policy (FRC-1203): which transports a link's paths may run over. A
+//! link's paths keep to the anonymity class of its original path and,
+//! unless the node mixes kinds, to its kind; a transport whose role is
+//! never takes no new path, though one held from before stays; a candidate
+//! is probed only where the node would dial the peer, and a received probe
+//! creates a path only where it would accept the peer's handshake.
 //!
 //! Every function reads the facts the host gives at the moment it is
 //! called and keeps nothing, so a change in the facts governs the next

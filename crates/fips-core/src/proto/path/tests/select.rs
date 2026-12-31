@@ -17,7 +17,7 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
-/// The switch margin of the draft.
+/// The default switch margin.
 const MARGIN: f64 = 1.3;
 
 /// A rival at `index` with `score` and the latest round trip `rtt` in

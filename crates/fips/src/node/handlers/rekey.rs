@@ -111,14 +111,14 @@ pub(crate) const REKEY_HANDSHAKE: u64 = 30;
 /// sum, and timers the machine refuses fall back to the link defaults,
 /// each with a warning once. With `node.path.enabled` a msg1 that arrived
 /// on the established link, on any of its proven paths, is answered on the
-/// path it arrived on (multipath v1 draft, Section 5.10); with multipath
-/// disabled every answer goes on the established link with its fallback.
+/// path it arrived on (FRC-1203); with multipath disabled every answer goes
+/// on the established link with its fallback.
 pub(crate) fn link_params(node: &crate::config::NodeConfig) -> Params {
     static TIMERS_WARNED: AtomicBool = AtomicBool::new(false);
     static AFTER_WARNED: AtomicBool = AtomicBool::new(false);
     // With multipath enabled a rekey answer goes on the path its msg1
-    // arrived on (multipath v1 draft, Section 5.10); set on the base so the
-    // fallbacks below keep it.
+    // arrived on (FRC-1203); set on the base so the fallbacks below keep
+    // it.
     let base = Config {
         arrival: node.path.enabled,
         ..Config::fmp()

@@ -27,9 +27,10 @@ it out. Handshake message bytes are opaque here.
   core's legs, the `ConnAction` vocabulary, the
   snapshot types, the msg1 digests (`Msg1Digest` of the whole wire
   message, which joins both ends' log lines for one handshake, and
-  `EphemeralDigest` of the ephemeral an XX msg1 consists of, which the
-  silent-session record can key on; this line passes it none, since an
-  XX session is promoted only at msg3), the `poll_*` decisions
+  `EphemeralDigest` of the last 32 bytes of the ephemeral an XX msg1
+  consists of, which the silent-session record can key on; this line
+  passes it none, since an XX session is promoted only at msg3), the
+  `poll_*` decisions
   (handshake timeout and msg1 resend), the initiator's dial-identity
   decision at an initial msg2, the cross-connection tie-break, and the
   negotiation payload's version and profile checks. The XX handshake's

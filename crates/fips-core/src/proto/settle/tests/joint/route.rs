@@ -149,7 +149,7 @@ pub type Built = (Completed<Ik>, Record<TestInstant>, u32);
 /// The ephemeral digest the core keeps for a msg1, from the stub's.
 fn ephemeral(tok: &Msg1) -> EphemeralDigest {
     let mut b = [0u8; 33];
-    b[..32].copy_from_slice(&tok.ephemeral().0);
+    b[1..].copy_from_slice(&tok.ephemeral().0);
     EphemeralDigest::of_noise_msg1(&b).expect("33 bytes carry an ephemeral")
 }
 

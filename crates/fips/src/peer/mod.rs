@@ -137,16 +137,16 @@ impl Facts for Plain {
 }
 
 /// The path machine of a peer bound by its first frame rather than by a
-/// promotion: multipath disabled, the draft's other values, and the facts
-/// of [`Plain`]. Production builds every bundle at promotion from the
-/// node's configuration instead.
+/// promotion: multipath disabled, the other values of `Config::draft`, and
+/// the facts of [`Plain`]. Production builds every bundle at promotion from
+/// the node's configuration instead.
 pub(crate) fn unbound_caps() -> PathCaps<'static> {
     let cfg = fips_core::proto::path::Config {
         enabled: false,
         ..fips_core::proto::path::Config::draft()
     };
     PathCaps {
-        params: fips_core::proto::path::Params::new(cfg).expect("the draft's values are valid"),
+        params: fips_core::proto::path::Params::new(cfg).expect("Config::draft is valid"),
         facts: &Plain,
     }
 }

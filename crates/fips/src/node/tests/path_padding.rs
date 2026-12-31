@@ -1,11 +1,12 @@
 //! A path to a receiver whose UDP MTU is smaller than the sender's. A
-//! probe on a Probing path is padded to the sender's own link MTU (draft
-//! Section 5.1, step 1, where padding is local), and a UDP receiver reads
-//! into a buffer of its own MTU plus 100 bytes, so a padded probe from a
-//! sender with the larger MTU arrives cut short, fails to authenticate and
-//! is dropped. Each test runs two linked nodes over the loopback transport
-//! and gives each a second, real UDP transport on 127.0.0.1, so the
-//! receiver's buffer is the one a deployed node reads into.
+//! probe on a Probing path is padded to the sender's own link MTU (FRC-1203
+//! leaves the length of these probes to the sender), and a UDP receiver
+//! reads into a buffer of its own MTU plus 100 bytes, so a padded probe
+//! from a sender with the larger MTU arrives cut short, fails to
+//! authenticate and is dropped. Each test runs two linked nodes over the
+//! loopback transport and gives each a second, real UDP transport on
+//! 127.0.0.1, so the receiver's buffer is the one a deployed node reads
+//! into.
 
 use super::paths::{enabled, state_at};
 use super::rekey_parity::{deliver, linked_pair};

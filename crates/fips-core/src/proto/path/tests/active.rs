@@ -1,8 +1,7 @@
-//! The active path (multipath v1 draft, Sections 5.6 and 5.7): the
-//! mandatory change of active path when it fails, the probes sent at once
-//! to acked Dead paths, and to acked paths being probed again after Dead,
-//! when nothing is Live, the removal of a local
-//! transport and the handover it may force, and the bundle reporting
+//! The active path (FRC-1203): the mandatory change of active path when it
+//! fails, the probes sent at once to acked Dead paths, and to acked paths
+//! being probed again after Dead, when nothing is Live, the removal of a
+//! local transport and the handover it may force, and the bundle reporting
 //! itself orphaned when no original or acked path is left. Every test
 //! drives a `Bundle` in the shell, which also checks after every step that
 //! no switch goes to a path not acked, that an active path is held while
@@ -378,8 +377,8 @@ fn no_switch_goes_to_a_path_not_acked() {
 }
 
 /// With nothing Live, a Suspect path made active in place of a discarded
-/// active path is probed in the step that makes it active (draft Section
-/// 5.7), not at its next standby probe.
+/// active path is probed in the step that makes it active (FRC-1203), not
+/// at its next standby probe.
 #[test]
 fn a_suspect_path_made_active_at_a_discard_is_probed_at_once() {
     let mut n = Node::capable(91);
@@ -395,7 +394,7 @@ fn a_suspect_path_made_active_at_a_discard_is_probed_at_once() {
 
 /// With nothing Live, an acked path being probed again after Dead and made
 /// active in place of a discarded active path is probed in the step that
-/// makes it active (draft Section 5.7), not at the end of its backoff.
+/// makes it active (FRC-1203), not at the end of its backoff.
 #[test]
 fn an_acked_probing_path_made_active_at_a_discard_is_probed_at_once() {
     let mut n = Node::capable(92);
@@ -422,8 +421,8 @@ fn an_acked_probing_path_made_active_at_a_discard_is_probed_at_once() {
 /// The standby, acked, starves until it is Dead, and the peer's probe on
 /// it brings it back to Probing, as in the flap suites; its own probes go
 /// unanswered. When the active path then times out with nothing Live, the
-/// standby is probed in the step the active path goes Suspect (draft
-/// Section 5.7), not at its next scheduled probe.
+/// standby is probed in the step the active path goes Suspect (FRC-1203),
+/// not at its next scheduled probe.
 #[test]
 fn a_standby_the_peers_probe_revived_to_probing_is_probed_at_once_when_the_active_path_times_out() {
     let mut n = two(93);
@@ -483,8 +482,8 @@ fn a_standby_the_peers_probe_revived_to_probing_is_probed_at_once_when_the_activ
 }
 
 /// A standby revived to Probing by the peer's probe that has sent seven
-/// unanswered probes and has its eighth outstanding has sent all its
-/// discovery probes (draft Section 5.6): when the active path fails with
+/// unanswered probes and has its eighth outstanding has sent all the
+/// discovery probes FRC-1203 allows: when the active path fails with
 /// nothing Live, it is not probed at once, and it goes Dead when the
 /// eighth times out.
 #[test]
@@ -563,8 +562,8 @@ fn a_revived_standby_that_has_sent_its_discovery_probes_is_not_probed_at_once_wh
 /// A standby, acked, Dead and stopped, brought back to Probing by its
 /// carrier's return stays stopped, so its next probe waits for the floor.
 /// When the active path fails before then with nothing Live, the standby
-/// is probed in that step (draft Section 5.7), as one the peer's probe
-/// revived would be.
+/// is probed in that step (FRC-1203), as one the peer's probe revived
+/// would be.
 #[test]
 fn a_standby_brought_back_by_carrier_is_probed_at_once_when_the_active_path_fails() {
     let mut n = Node::capable(95);

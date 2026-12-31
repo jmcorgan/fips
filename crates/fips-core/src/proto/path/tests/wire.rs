@@ -1,6 +1,5 @@
 //! Tests for the path message codec. Golden bytes are written out by hand
-//! from the multipath v1 draft's layouts (Sections 7.2 to 7.5), not produced
-//! by the encoder.
+//! from the layouts of FRC-1203, not produced by the encoder.
 
 use super::*;
 use alloc::vec;

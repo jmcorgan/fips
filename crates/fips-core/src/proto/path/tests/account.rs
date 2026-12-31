@@ -1,9 +1,8 @@
-//! Attribution of authentic frames (multipath v1 draft, Sections 5.3 and
-//! 5.12): which path a frame counts on, the receive counts an ack reports,
-//! the single-path roam, the peer's active path, the sample flag, the
-//! slots kept open on release, and that `Bundle::account` and
-//! `Bundle::charge` allocate nothing. Every test drives a `Bundle` in the
-//! shell.
+//! Attribution of authentic frames (FRC-1203): which path a frame counts on,
+//! the receive counts an ack reports, the single-path roam, the peer's
+//! active path, the sample flag, the slots kept open on release, and that
+//! `Bundle::account` and `Bundle::charge` allocate nothing. Every test
+//! drives a `Bundle` in the shell.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -140,7 +139,7 @@ fn a_path_message_never_roams_and_a_probe_from_a_new_address_on_one_path_adds_a_
     assert_eq!(n.b.paths().get(0).unwrap().addr(), &addr(1));
     // The end of a link with one transport, whose peer probes its second
     // path from its second address: the probe adds a path beside the
-    // original (draft Section 5.1, step 2, and its note).
+    // original (FRC-1203).
     let mut n = Node::capable(42);
     let probe = probe_from(0xB, 7, 1200);
     let frame = probe.len + FRAME_OVERHEAD;
@@ -203,7 +202,7 @@ fn a_probe_naming_another_path_counts_on_the_path_it_names() {
     };
     let (p0, q0) = (counts(&n, 0), counts(&n, q));
     // The peer's probe of Q arrives from P's pair: it concerns Q, and P's
-    // address stays (draft Section 5.1, step 2).
+    // address stays (FRC-1203).
     n.account(t(1), &addr(1), frame, ty);
     let out = n.probe(t(1), addr(1), probe_from(0xB, 9, 27));
     let [(to, ack)] = &sent_acks(&out)[..] else {

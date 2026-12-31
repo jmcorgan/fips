@@ -1,11 +1,11 @@
-//! Tests of `params.rs`: the draft's values, what `Params::new` refuses and
-//! how it says so, and the round-trip window it derives.
+//! Tests of `params.rs`: the values of `Config::draft`, what `Params::new`
+//! refuses and how it says so, and the round-trip window it derives.
 
 use super::*;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-/// The draft's values with one change.
+/// The values of `Config::draft` with one change.
 fn draft(f: impl FnOnce(&mut Config)) -> Result<Params, ParamsError> {
     let mut c = Config::draft();
     f(&mut c);
@@ -60,9 +60,9 @@ fn the_draft_values_are_the_draft_constants() {
         standby_interval: Duration::from_secs(1),
         mix_kinds: false,
         timeout: Duration::from_millis(400),
-        // Not in Appendix A: the draft leaves the timeout to the node.
+        // The node's own choice: FRC-1203 leaves the timeout to it.
         verdict_cap: Duration::from_secs(3),
-        // Not in Appendix A: ranking is local (Section 5.7, its note).
+        // The node's own choice: FRC-1203 leaves comparing paths to it.
         horizon: Duration::from_secs(60),
         suspect: 3,
         retire: 10,
@@ -76,7 +76,7 @@ fn the_draft_values_are_the_draft_constants() {
         span: Duration::from_secs(30),
         cap: Duration::from_secs(600),
     };
-    assert_eq!(Config::draft(), expected, "Appendix A of the draft");
+    assert_eq!(Config::draft(), expected, "the values of Config::draft");
     assert_eq!(Params::draft().config(), &expected);
     assert_eq!(RING, 8);
 }

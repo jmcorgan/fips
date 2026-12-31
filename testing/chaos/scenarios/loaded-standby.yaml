@@ -30,12 +30,12 @@
 # before it, and the load still takes it Dead before the cut.
 #
 # Then the cable is taken down administratively at n01. With nothing Live,
-# the draft (5.7) requires each end to probe its acked Dead standby at
-# once, which revives it: `rescue` checks that probe at each end, within
-# 60 ms of the step in which the active path left Live or was released,
-# and the standby Live within 2 x 2 s + 1 s, with no peer removed. Its
-# control is that the standby was Dead at both ends before the cut; a run
-# whose standby was only Suspect did not exercise the rule and fails.
+# FRC-1203 requires each end to probe its proven Dead standby at once,
+# which revives it: `rescue` checks that probe at each end, within 60 ms
+# of the step in which the active path left Live or was released, and the
+# standby Live within 2 x 2 s + 1 s, with no peer removed. Its control is
+# that the standby was Dead at both ends before the cut; a run whose
+# standby was only Suspect did not exercise the rule and fails.
 #
 #   n01 ===eth=== n02      (loaded from 10 s for 65 s; down at n01 at 50 s for 20 s)
 #   n01 ---udp--- n02      (2 s each way)

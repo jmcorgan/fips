@@ -1021,10 +1021,10 @@ async fn a_tcp_backup_path_whose_connection_drops_is_opened_again_and_live_at_bo
 /// before it is probed, its probe goes over that connection as its first
 /// frame, and the peer takes the probe on its inbound connection with no
 /// handshake on it, by the session index alone, and answers on the pair it
-/// arrived on (multipath draft, Section 5.1); when the path is
-/// discarded, its connection is closed, since the peer does not send on it
-/// (Section 5.8). Each hop crosses a real socket, so each is awaited with a
-/// bound in real time around a polling loop that yields, never a sleep.
+/// arrived on (FRC-1203); when the path is discarded, its connection is
+/// closed, which FRC-1203 allows since the peer does not send on it. Each
+/// hop crosses a real socket, so each is awaited with a bound in real time
+/// around a polling loop that yields, never a sleep.
 #[tokio::test]
 async fn a_tcp_candidate_is_connected_probed_and_its_connection_closed_with_its_path() {
     use super::paths::{enabled, exchange, hand, phase, state_at, t2, take_packets};

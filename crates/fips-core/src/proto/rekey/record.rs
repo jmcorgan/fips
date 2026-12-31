@@ -5,8 +5,11 @@
 //! peer after the cycle it started has ended. The record is how a copy is
 //! told from a fresh msg1: it holds the ephemeral of every msg1 this machine
 //! answered or refused after authentication, and the ephemeral of the msg1
-//! the link was set up from. The ephemeral is bound by the msg1's own AEAD,
-//! so a copy with a rewritten header still matches it.
+//! the link was set up from. An ephemeral is held as the digest of its last
+//! 32 bytes. A copy can have another header, or the other of the two values
+//! the key's first byte may take, and still decrypt; with any other byte of
+//! the key changed it does not. So every copy that decrypts matches the
+//! record.
 //!
 //! The record is the final answer: a msg1 in it is a copy. A msg1 put off,
 //! refused only because this node cannot yet tell which of its answers the

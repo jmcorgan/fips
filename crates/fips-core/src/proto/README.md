@@ -90,8 +90,8 @@ Each subdirectory has its own README.
   shape may still change is public and `#[doc(hidden)]`, outside the
   crate's semver promise: `rekey`, `settle`, `probe` and `rate_limit`
   whole; in `lookup`, `mmp` and `path` everything but their wire
-  messages and body sizes, `mmp::MmpMode` and the multipath draft's
-  named constants in `path`; the FMP and FSP lifecycle cores; the
+  messages and body sizes, `mmp::MmpMode` and the documented `PATH_`
+  constants in `path`; the FMP and FSP lifecycle cores; the
   spanning tree's state; and `bloom::BloomState`. Peer input is
   untrusted all the same: a malformed frame returns an error, never a
   panic.

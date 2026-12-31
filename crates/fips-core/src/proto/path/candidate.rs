@@ -1,7 +1,7 @@
 //! The candidate table: the pairs at which a link's peer may be reachable,
-//! as the host's sources report them (multipath v1 draft, Section 5.4, the
-//! note), whether or not the peer is known to be capable and whether or
-//! not path policy lets the node probe them.
+//! as the host's sources report them (FRC-1203), whether or not the peer
+//! is known to be capable and whether or not path policy lets the node
+//! probe them.
 //!
 //! An entry is a pair, the sources that list it, whether it is held back,
 //! when it was last reported, and the rule that refused admitting it at
@@ -11,8 +11,8 @@
 //! changes only that stamp; any other report, and every report of an
 //! operator's request, is fresh, and a fresh report releases the entry.
 //! A pair whose path was discarded is held back, and so is every entry on
-//! a transport whose interface left, until a release (Section 5.6, path
-//! lifetime and "No scheduled retry").
+//! a transport whose interface left, until a release: FRC-1203 allows no
+//! scheduled retry of an address whose path was forgotten.
 //! An entry is forgotten when its last source unlists it, unless it is
 //! held back. One held back with no source is offered for admission at
 //! its release and then forgotten, unless it is held as a path by then.
