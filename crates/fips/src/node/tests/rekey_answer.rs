@@ -7,10 +7,11 @@
 //! tests drive one rekey over loopback with the answering node on a default
 //! config and assert on its slots and index registrations.
 
+use super::establish_chartests::with_other_parity;
 use super::rekey_parity::{
     age_link, cutover, deliver, heartbeat, linked_pair, rekey_config, rekey_to_pending, trigger_age,
 };
-use super::spanning_tree::cleanup_nodes;
+use super::spanning_tree::{TestNode, cleanup_nodes};
 use super::*;
 use fips_core::proto::rekey::Role;
 
@@ -159,4 +160,69 @@ async fn a_msg1_refused_in_a_crossing_and_replayed_with_a_rewritten_sender_index
     );
 
     cleanup_nodes(&mut nodes).await;
+}
+
+/// A msg1 of an earlier rekey, replayed from the peer's own address with the
+/// first byte of its ephemeral changed, is refused as a copy, and the peer's
+/// next rekey is answered. A node that took the copy for a fresh msg1 would
+/// hold a pending session nobody can complete, and refuse the peer's rekey
+/// for as long as it held it.
+#[tokio::test]
+async fn a_replayed_rekey_msg1_with_the_ephemerals_first_byte_changed_does_not_hold_off_the_peers_rekey()
+ {
+    // B, at index 0, is the one whose trigger fires; A, at 1, answers.
+    let mut nodes = linked_pair(rekey_config(60), crate::config::Config::new()).await;
+    let b_addr = *nodes[0].node.node_addr();
+    let a_addr = *nodes[1].node.node_addr();
+    age_link(&mut nodes, 0, 1, trigger_age());
+
+    // B's first rekey, its msg1 recorded on the way, runs to its end.
+    nodes[0].node.poll_link_rekeys().await;
+    let msg1 = nodes[1]
+        .packet_rx
+        .try_recv()
+        .expect("precondition: B's rekey msg1 is queued at A");
+    let captured = msg1.data.clone();
+    nodes[1].node.handle_msg1(msg1).await;
+    assert_eq!(deliver(&mut nodes[0]).await, 1, "precondition: A's msg2");
+    cutover(&mut nodes[0], &a_addr).await;
+    heartbeat(&mut nodes[0], &a_addr).await;
+    deliver(&mut nodes[1]).await;
+    age_link(&mut nodes, 0, 1, trigger_age());
+    for (n, peer) in [(0, a_addr), (1, b_addr)] {
+        nodes[n]
+            .node
+            .get_peer_mut(&peer)
+            .unwrap()
+            .test_backdate_drain_started(PAST_DRAIN);
+    }
+    nodes[1].node.poll_link_rekeys().await;
+    let pending = |nodes: &[TestNode]| {
+        let p = nodes[1].node.get_peer(&b_addr).unwrap();
+        p.pending_new_session().is_some()
+    };
+    assert!(
+        !pending(&nodes),
+        "precondition: A adopted the session of B's first rekey"
+    );
+
+    let replay = ReceivedPacket::new(
+        nodes[1].transport_id,
+        nodes[0].addr.clone(),
+        with_other_parity(&captured),
+    );
+    nodes[1].node.handle_msg1(replay).await;
+    let armed = pending(&nodes);
+
+    nodes[0].node.poll_link_rekeys().await;
+    deliver(&mut nodes[1]).await;
+    deliver(&mut nodes[0]).await;
+    let completed = nodes[0].node.get_peer(&a_addr).unwrap().pending_role();
+    cleanup_nodes(&mut nodes).await;
+    assert_eq!(
+        (armed, completed),
+        (false, Some(Role::Initiator)),
+        "defect: whether the copy armed a pending session at A, and what B \
+         holds of its own rekey once A had its msg1"
+    );
 }

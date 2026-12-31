@@ -22,11 +22,12 @@ use core::marker::PhantomData;
 
 use sha2::{Digest as _, Sha256};
 
+use super::super::EphemeralDigest;
 use super::super::wire::{
     ESTABLISHED_HEADER_SIZE, INNER_HEADER_SIZE, Msg1Header, Msg2Header, build_msg1, build_msg2,
 };
 use crate::entropy::EntropySource;
-use crate::noise::{HandshakeState, PUBKEY_SIZE};
+use crate::noise::HandshakeState;
 use crate::proto::link::LinkMessageType;
 use crate::proto::rekey::keys::{peer_key, pinned};
 use crate::proto::rekey::{
@@ -63,12 +64,12 @@ pub struct Arrived {
 /// established-frame header.
 pub type LinkKeys = NoiseKeys<ESTABLISHED_HEADER_SIZE>;
 
-/// The digest of the ephemeral at the start of a Noise IK msg1, which the
-/// msg1's AEAD binds, so a copy with a rewritten header still matches it.
-/// The same digest `proto::fmp::EphemeralDigest` takes.
+/// The digest of the ephemeral at the start of a Noise IK msg1, the one the
+/// settlement core's gates keep too. A copy with a rewritten header, or with
+/// the first byte of the key changed, neither of which the msg1's AEAD
+/// binds, still matches it.
 fn ephemeral(noise_msg1: &[u8]) -> Option<Digest> {
-    let e = noise_msg1.get(..PUBKEY_SIZE)?;
-    Some(Digest(Sha256::digest(e).into()))
+    EphemeralDigest::of_noise_msg1(noise_msg1).map(Digest::from)
 }
 
 /// The replay record of a link set up from the framed `msg1`, answered with

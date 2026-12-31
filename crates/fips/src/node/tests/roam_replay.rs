@@ -10,7 +10,7 @@
 //! order, A having dialed B.
 
 use super::dialer::Dialer;
-use super::establish_chartests::craft_msg1_wire;
+use super::establish_chartests::{craft_msg1_wire, with_other_parity};
 use super::roam_redial::{Multipath, OldAddr, Pair, arm_from_tap, phase, since};
 use super::spanning_tree::{cleanup_nodes, loopback_tap};
 use super::*;
@@ -215,6 +215,55 @@ async fn a_replayed_msg1_sent_again_within_15_s_draws_no_second_msg2() {
         "defect: first {} second {}",
         first.msg2s.len(),
         second.msg2s.len()
+    );
+    cleanup_nodes(&mut pair.nodes).await;
+}
+
+/// The same, the second time with the first byte of the capture's ephemeral
+/// changed: a copy still, so B sends nothing there either.
+#[tokio::test]
+async fn a_replayed_msg1_sent_again_with_the_ephemerals_first_byte_changed_draws_no_second_msg2() {
+    let mut pair = Pair::new(Multipath::On, true).await;
+    pair.run(60).await;
+    let data = capture(&pair, 0xC0FFEE);
+    let mut first = Tap::new(&pair);
+    replay(&mut pair, &first.addr.clone(), data.clone()).await;
+    pair.run(5).await;
+    let mut second = Tap::new(&pair);
+    replay(&mut pair, &second.addr.clone(), with_other_parity(&data)).await;
+    first.gather();
+    second.gather();
+    assert!(
+        first.msg2s.len() == 1 && second.msg2s.is_empty(),
+        "defect: first {} second {}",
+        first.msg2s.len(),
+        second.msg2s.len()
+    );
+    cleanup_nodes(&mut pair.nodes).await;
+}
+
+/// The msg1 the held link was set up from, sent from another address with
+/// the first byte of its ephemeral changed, is a copy: B sends nothing there
+/// and arms no redial.
+#[tokio::test]
+async fn a_setup_msg1_with_the_ephemerals_first_byte_changed_from_another_address_arms_no_redial() {
+    let mut pair = Pair::new(Multipath::On, true).await;
+    pair.run(60).await;
+    let a = pair.a_addr();
+    let setup = pair
+        .seen
+        .first()
+        .cloned()
+        .expect("precondition: A's dial's msg1 reached B");
+    let was = counters(&pair);
+    let mut tap = Tap::new(&pair);
+    replay(&mut pair, &tap.addr.clone(), with_other_parity(&setup)).await;
+    tap.gather();
+    let r = since(&counters(&pair), &was);
+    assert!(
+        r.redials == 0 && tap.msg2s.is_empty() && pair.nodes[1].node.redials.of(&a).is_none(),
+        "defect: a copy of the link's setup msg1 armed a redial, {} msg2s: {r:?}",
+        tap.msg2s.len()
     );
     cleanup_nodes(&mut pair.nodes).await;
 }
