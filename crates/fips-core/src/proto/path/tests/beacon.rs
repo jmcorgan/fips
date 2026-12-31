@@ -7,13 +7,14 @@
 //! many, add no probe to a Probing episode. A beacon anywhere else changes
 //! nothing, and no beacon makes the peer capable.
 //!
-//! With the draft values a never-answered Probing path is probed at 0,
-//! 400 and 800 ms from its admission, and the third probe times out at
-//! 1200 ms with the fourth due at 1600 ms: the first instant at which no
-//! probe is outstanding and the next is still ahead. The tests that look
-//! for a probe a beacon brought forward step it in that window, where the
-//! cadence sends nothing, so only the beacon can account for the probe.
-//! Every test drives a `Bundle` in the shell, which checks every step.
+//! With the values of `Config::draft` a never-answered Probing path is
+//! probed at 0, 400 and 800 ms from its admission, and the third probe
+//! times out at 1200 ms with the fourth due at 1600 ms: the first instant
+//! at which no probe is outstanding and the next is still ahead. The tests
+//! that look for a probe a beacon brought forward step it in that window,
+//! where the cadence sends nothing, so only the beacon can account for the
+//! probe. Every test drives a `Bundle` in the shell, which checks every
+//! step.
 
 use alloc::format;
 use alloc::vec::Vec;

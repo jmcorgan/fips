@@ -4,15 +4,15 @@
 //! A beacon that names no key is dialled, since only the handshake can say
 //! who sent it. Once a capable peer holds the beacon's pair as a proven path
 //! the beacon is that peer's, and with multipath enabled it is not dialled
-//! while the link is live (multipath v1 draft, Section 5.4). A dial there
-//! completes as a crossed handshake, which starts the bundle again and
-//! discards the standby the link would switch to. A beacon at a pair the
-//! peer holds as a path still Probing, as an interface's return leaves it,
-//! is not dialled while the link is live either: it brings that path's
-//! next probe forward, and is not listed as the peer's beacon, since only
-//! the probe's answer can prove the pair. A beacon at a pair the peer does
-//! not hold, or gave up on unproven (Dead, never acked), is still dialled:
-//! the beacon is not authenticated, and names nobody.
+//! while the link is live (FRC-1203). A dial there completes as a crossed
+//! handshake, which starts the bundle again and discards the standby the
+//! link would switch to. A beacon at a pair the peer holds as a path still
+//! Probing, as an interface's return leaves it, is not dialled while the
+//! link is live either: it brings that path's next probe forward, and is
+//! not listed as the peer's beacon, since only the probe's answer can prove
+//! the pair. A beacon at a pair the peer does not hold, or gave up on
+//! unproven (Dead, never acked), is still dialled: the beacon is not
+//! authenticated, and names nobody.
 //!
 //! A crossed move holds the smaller node on the link it dialed and tears
 //! down the link it left, so the pair it left names no link. With multipath
@@ -267,10 +267,9 @@ async fn an_anonymous_beacon_at_a_proven_dead_path_of_a_live_capable_peer_is_not
 
 /// The beacons leave the standby in place, so when the beacon pair's
 /// interface goes the link switches to the standby and the peer is kept
-/// (draft Sections 5.6 and 5.9). Mutation: take no anonymous beacon as a
-/// linked peer's (the gate removed); the dial's crossed handshake starts
-/// the bundle again without the standby, and the interface loss removes
-/// the peer.
+/// (FRC-1203). Mutation: take no anonymous beacon as a linked peer's (the
+/// gate removed); the dial's crossed handshake starts the bundle again
+/// without the standby, and the interface loss removes the peer.
 #[tokio::test]
 async fn beacons_from_a_linked_peer_leave_its_standby_for_the_interface_loss_to_switch_to() {
     let (mut nodes, s) = moved_with_standby(enabled, enabled, |_| true).await;
@@ -659,9 +658,10 @@ async fn a_second_beacon_at_a_probing_pair_brings_nothing_forward_and_dials_noth
 
 /// The gate holds on a transport that does not auto-connect too, where no
 /// beacon is dialled anyway: a beacon at a pair the peer is probing brings
-/// its probe forward there as well (multipath v1 draft, Section 5.5: no
-/// transport setting forbids probing a peer the node is linked with).
-/// Mutation: bring the probe forward only on a transport that dials.
+/// its probe forward there as well (FRC-1203: a setting that only keeps
+/// newly found nodes from being dialled does not forbid probing a peer the
+/// node is linked with). Mutation: bring the probe forward only on a
+/// transport that dials.
 #[tokio::test]
 async fn a_beacon_at_a_probing_pair_on_a_transport_that_does_not_auto_connect_is_probed() {
     crate::time::freeze();
@@ -880,8 +880,9 @@ async fn an_anonymous_beacon_at_an_acked_probing_pair_of_a_live_capable_peer_is_
 
 /// The beacon taken as the peer's is reported to the peer's paths as its
 /// beacon, as a named beacon of a linked peer is, so the beacon feed lists
-/// the pair and its silence unlists it (draft Section 5.6). Mutation: skip
-/// the beacon without reporting it.
+/// the pair and its silence unlists it (this node's own rule: FRC-1203
+/// leaves to a node when a source has stopped naming an address). Mutation:
+/// skip the beacon without reporting it.
 #[tokio::test]
 async fn an_anonymous_beacon_at_a_proven_path_is_listed_as_the_peers_beacon() {
     let (mut nodes, s) = moved_with_standby(enabled, enabled, |_| true).await;

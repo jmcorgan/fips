@@ -386,7 +386,7 @@ impl Node {
                 // and its connection closed unless a live link uses it.
                 // The path
                 // machine starts again with that pair as the new link's
-                // original path (multipath v1 draft, Section 5.4).
+                // original path (FRC-1203).
                 let prior = self.peer_link(&peer);
                 let held = self.peers.get(&peer).map(|p| p.link_id());
                 let local = self.session_node_keys();
