@@ -319,14 +319,11 @@ only if its sequence is greater than the last one it kept from that peer.
 sequence last kept from that peer): a `size_class` other than 1, a
 `hash_count` other than 5, a `filter_bits` length other than
 `512 << size_class` bytes, an announce from a node that is not a peer,
-and a sequence not greater than the last one kept from that peer. Two
-limits in the receiver's configuration also refuse a well-formed
+and a sequence not greater than the last one kept from that peer. A
+limit in the receiver's configuration also refuses a well-formed
 announce: a filter whose false-positive rate (its fill ratio to the
-fifth power) is above `node.bloom.max_inbound_fpr`, and a filter from a
-tree child that already has one kept which overlaps one of the last four
-distinct filters sent to that child by more than its own fill explains,
-past a margin set by `node.bloom.child_echo_threshold`.
-[configuration.md](configuration.md#bloom-filter-nodebloom) gives both.
+fifth power) is above `node.bloom.max_inbound_fpr`
+([configuration.md](configuration.md#bloom-filter-nodebloom)).
 
 ### LookupRequest (0x30)
 
