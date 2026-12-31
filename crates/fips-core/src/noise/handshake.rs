@@ -51,10 +51,19 @@ pub(super) struct SymmetricState {
     /// Running SHA-256 accumulator over the handshake transcript.
     ///
     /// Maintained by `mix_hash` at every step, but never fed to the AEAD:
-    /// `encrypt_and_hash` passes an empty associated-data field. Nothing in
-    /// production reads it, so it provides no transcript binding today, and
-    /// anything built on `handshake_hash()` (channel binding, an exporter,
-    /// cookie binding) will silently not work until the AAD carries `h`.
+    /// `encrypt_and_hash` passes an empty associated-data field, so it
+    /// provides no transcript binding. The Diffie-Hellman results hash the x
+    /// coordinate alone, so the first byte of a cleartext ephemeral key can
+    /// be changed on the way: both ends then complete the handshake with the
+    /// same keys and different values here.
+    ///
+    /// fips-mesh reads it as this node's own name for a link session, in two
+    /// places: `link_epoch` for the delivery tracking of announces, and
+    /// `epoch_tag` for the `epoch` field of log lines. Neither sends it or
+    /// compares it with a value from the peer, and nothing may while the AAD
+    /// is empty: anything built on `handshake_hash()` that needs both ends to
+    /// agree (channel binding, an exporter, cookie binding) will silently
+    /// not work until the AAD carries `h`.
     pub(super) h: [u8; 32],
     /// Current cipher state for encrypting handshake payloads.
     #[zeroize(skip)]
