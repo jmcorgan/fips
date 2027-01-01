@@ -368,6 +368,23 @@ pub(crate) async fn wait_until<F: FnMut() -> bool>(mut f: F, limit: std::time::D
     }
 }
 
+/// A task that runs until it is stopped, and calls `then` as it ends.
+pub(crate) fn until_stopped<T: Send + 'static>(
+    then: impl FnOnce() + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    struct Ends<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for Ends<F> {
+        fn drop(&mut self) {
+            self.0.take().expect("it ends once")();
+        }
+    }
+    let ends = Ends(Some(then));
+    tokio::spawn(async move {
+        let _ends = ends;
+        std::future::pending().await
+    })
+}
+
 /// A local TCP address whose SYNs go unanswered once filled.
 ///
 /// A listener with a backlog of one whose accept queue is filled: Linux,
@@ -571,6 +588,22 @@ pub(crate) fn in_netns<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Se
 pub(crate) const REFUSED: std::net::SocketAddr = std::net::SocketAddr::V4(
     std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
 );
+
+/// A loopback TCP address that is free at this moment, for a test that has it bound
+/// by what it tests.
+///
+/// The port may be given to a listener of another test at any time, so a connect to
+/// it need not be refused: dial [`REFUSED`] for that.
+///
+/// The port comes from a socket that is bound and closed without ever
+/// listening. Libtest runs tests as threads of one process, and a sibling
+/// test that runs a program forks a child holding a copy of every open
+/// descriptor until it execs. A held copy of a listener would go on accepting
+/// connections until then; a held copy of a socket that never listened accepts
+/// nothing.
+pub(crate) fn closed_tcp_port() -> std::net::SocketAddr {
+    bound_tcp_socket().1
+}
 
 /// A TCP socket bound to a loopback port of its own, and its address.
 fn bound_tcp_socket() -> (socket2::Socket, std::net::SocketAddr) {

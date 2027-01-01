@@ -51,9 +51,9 @@ dialer types are `pub`, everything else `pub(crate)`.
   the real connection after; `with_reply_code` makes it refuse a CONNECT
   with a chosen reply code. Tor's and Nym's tests and the conformance
   suite in `../tests/conformance/` use it.
-- `tests/`: unit tests of the shared code kept out of the source files,
-  today the path-lane tests run through each transport. Its README names
-  each file.
+- `tests/`: unit tests of the shared code kept out of the source files: the
+  path-lane tests and those of a connection's bounds and end, run through each
+  transport. Its README names each file.
 
 ## Rules for this level
 

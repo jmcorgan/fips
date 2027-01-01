@@ -15,8 +15,9 @@ can reach its private items.
   to the deadline; and the counts in the accept line.
 - `connect.rs`, declared as `mod connect_tests`: dialling. The addresses tried
   in turn, by name and by number, and the error logged when none answers; the
-  background connect, its states and its timeout and refusal counts; and how
-  a send takes a finished one into the pool while `has_connection` leaves it.
+  background connect, its states and its timeout and refusal counts; how
+  a send takes a finished one into the pool while `has_connection` leaves it;
+  and that stopping closes a finished one nobody asked about.
   FreeBSD's package job names
   `transport::tcp::connect_tests::background_connect_timeout_is_counted` by
   its full path, to run it apart; it fails when that name matches no test.
@@ -26,13 +27,19 @@ can reach its private items.
   and leaves the connection pooled.
 - `receive.rs`, declared as `mod receive_tests`: how a receive loop ends. It
   stops its own writer, removes its own pool entry and never a newer
-  connection's at the same address.
+  connection's at the same address. And what a loop does while the node does
+  not take its frames: the idle deadline runs from the delivery of the last
+  frame, not from its read, and a connection the peer has closed keeps its
+  slot until its last frame is taken.
 - `close.rs`, declared as `mod close_tests`: a deliberate close and a stop,
-  each with a peer that has stopped reading; a write error; two inbound
-  connections that share a remote address (that test is Linux only); and the
-  direction, reason and `msg2_sent` of the line each close logs.
+  each with a peer that has stopped reading; that a closed connection is no
+  longer counted, and its address or its inbound slot can be used again, while
+  its writer is still stuck; a write error, and what it counts and logs; two
+  inbound connections that share a remote address (that test is Linux only);
+  and the direction, reason and `msg2_sent` of the line each close logs.
 - `common.rs`, declared as `mod test_common`: helpers more than one of the six
-  files above uses. A helper only one file uses stays in that file.
+  files above uses, among them a connection whose receive loop is held on a
+  delivery. A helper only one file uses stays in that file.
 - `mss.rs`: the receive bound on connections whose kernel `TCP_MAXSEG` is
   below the configured `mtu`. It clamps the MSS on a raw socket on the far
   side and checks that a frame above the clamp but within the configured MTU
@@ -46,12 +53,13 @@ can reach its private items.
 - `lane.rs`, declared from `mod.rs` as `mod lane_tests`: the path-message
   lane. A connection whose data queue is full still takes a path message;
   the writer sends a waiting path message before every frame still in the
-  data queue; and a connection that has stopped draining refuses path
+  data queue; a connection that has stopped draining refuses path
   messages once their own queue of `PATH_QUEUE_DEPTH` is full, so its path
-  still fails. Each test dials a listener that does not read, with small
-  socket buffers at both ends, and fills the data queue until the writer
-  waits in `write_all`. Frames go through the transport handle's lane send,
-  as the node's do.
+  still fails; and behind the frame the writer has in hand wait 64 data frames
+  and 8 path messages more, which all come out whole and in that order. Each
+  test dials a listener that does not read, with small socket buffers at both
+  ends, and fills the data queue until the writer waits in `write_all`. Frames
+  go through the transport handle's lane send, as the node's do.
 - `accept.rs`, declared from `mod.rs` as `mod accept_tests`, Unix only: the
   accept loop in a process with no file descriptor left. It tries again once
   a second rather than spinning on the connections waiting, and accepts once

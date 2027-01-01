@@ -19,10 +19,11 @@ fixed target, a TCP transport or a plain listener.
   refusal of a frame above the configured `mtu`.
 - `close.rs`, declared as `mod close_tests`: the entry a receive loop takes out
   of the pool when it ends is its own, never that of a newer connection to the
-  same address.
+  same address; and the order in which a stop ends its tasks.
 - `common.rs`, declared as `mod test_common`: helpers more than one of the files
-  here uses. A helper only one file uses stays in that file.
+  here uses, among them a connection or a dial put into the transport by hand. A
+  helper only one file uses stays in that file.
 
-The path-message lane is tested for Tor and Nym together in
-`../../socks5/tests/`, and the rules every connection-oriented transport keeps in
+The path-message lane, and what else Tor and Nym do alike with a connection, is
+tested for both together in `../../socks5/tests/`, and the rules every connection-oriented transport keeps in
 `../../tests/conformance/`.

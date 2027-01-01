@@ -269,6 +269,9 @@ ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::tor::a_frame_above
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::tor::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes	defect: a 65535-byte frame must be delivered
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::nym::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_from_a_tcp_listener	defect: (delivered, receive errors, connection kept)
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::nym::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes	defect: a 65535-byte frame must be delivered
+StopLeavesDials	red	fips-mesh	transport::stream::connect_tests::tcp::a_stop_ends_a_connect_that_is_running
+StopLeavesDials	red	fips-mesh	transport::stream::connect_tests::tor::a_stop_ends_a_connect_that_is_running
+StopLeavesDials	red	fips-mesh	transport::stream::connect_tests::nym::a_stop_ends_a_connect_that_is_running
 BleWriterRemovesByAddress	red	fips-mesh	transport::ble::close_tests::a_writer_whose_write_fails_leaves_a_newer_connection_at_its_address_pooled
 BleWriterRemovesByAddress	red	fips-mesh	transport::ble::close_tests::a_closed_connections_failed_write_leaves_the_newer_connection_at_its_address_pooled
 BleCloseAbortsWriter	red	fips-mesh	transport::conformance::ble::a_frame_queued_just_before_a_close_reaches_the_peer	defect: a frame queued just before a close never reached the peer

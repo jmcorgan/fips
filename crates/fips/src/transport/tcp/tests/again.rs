@@ -38,11 +38,27 @@ impl Client {
         Self { _held: held, from }
     }
 
+    /// Connect from the client's port.
+    ///
+    /// A process that another test starts at the same moment holds a copy of
+    /// this one's sockets until it runs its own program, so a connection just
+    /// reset can still be open and the port not yet free. That passes.
     async fn dial(&self, to: SocketAddr) -> TcpStream {
-        let socket = TcpSocket::new_v4().unwrap();
-        socket.set_reuseaddr(true).unwrap();
-        socket.bind(self.from).unwrap();
-        socket.connect(to).await.unwrap()
+        let start = Instant::now();
+        loop {
+            let socket = TcpSocket::new_v4().unwrap();
+            socket.set_reuseaddr(true).unwrap();
+            socket.bind(self.from).unwrap();
+            match socket.connect(to).await {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AddrNotAvailable
+                        && start.elapsed() < LIMIT =>
+                {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                connected => return connected.unwrap(),
+            }
+        }
     }
 }
 

@@ -212,7 +212,9 @@ impl NymTransport {
         // Abort pending connection attempts
         let mut connecting = self.connecting.lock().await;
         for (addr, entry) in connecting.drain() {
-            entry.task.abort();
+            if !node_fault!(StopLeavesDials) {
+                entry.task.abort();
+            }
             debug!(
                 transport_id = %self.transport_id,
                 remote_addr = %addr,

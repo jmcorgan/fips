@@ -3,8 +3,11 @@
 use super::pool::PoolMap;
 use super::*;
 use crate::testutil::wait_until;
+use crate::transport::framing::build_established_frame;
 use crate::transport::stream::park_writer;
 use crate::transport::test_dial::connected;
+use crate::transport::{PacketRx, packet_channel};
+use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 /// The pooled connection for `remote`, whatever key it sits under.
@@ -97,6 +100,63 @@ pub(super) async fn wait_connect_finished(t: &TcpTransport, remote: &TransportAd
     )
     .await;
     assert!(finished, "background connect to {remote} never finished");
+}
+
+/// A listener with a peer whose two frames its node has not taken.
+pub(super) struct Blocked {
+    pub(super) transport: TcpTransport,
+    pub(super) rx: PacketRx,
+    /// The far end, which has sent `frames` and nothing more.
+    pub(super) peer: TcpStream,
+    /// The peer's address at the transport.
+    pub(super) remote: TransportAddr,
+    pub(super) frames: [Vec<u8>; 2],
+}
+
+/// Block a receive loop on delivery: its first frame fills the packet channel,
+/// which holds one, and it waits to deliver the second. `idle` is the inbound
+/// idle deadline.
+pub(super) async fn blocked_on_delivery(idle: Duration) -> Blocked {
+    let (tx, rx) = packet_channel(1);
+    let mut transport = TcpTransport::new(TransportId::new(1), None, make_config(), tx);
+    transport.set_inbound_idle_timeout(idle);
+    transport.start_async().await.unwrap();
+    let mut peer = TcpStream::connect(transport.local_addr().unwrap())
+        .await
+        .unwrap();
+    let remote = TransportAddr::from_string(&peer.local_addr().unwrap().to_string());
+    let frames = [build_established_frame(8), build_established_frame(16)];
+    for frame in &frames {
+        peer.write_all(frame).await.unwrap();
+    }
+    assert!(
+        wait_until(
+            || transport.stats().snapshot().packets_recv == 2,
+            Duration::from_secs(3)
+        )
+        .await,
+        "precondition: both frames were read"
+    );
+    Blocked {
+        transport,
+        rx,
+        peer,
+        remote,
+        frames,
+    }
+}
+
+impl Blocked {
+    /// Take both frames, which must come in the order they were sent.
+    pub(super) async fn drain(&mut self) {
+        for (n, frame) in self.frames.iter().enumerate() {
+            let packet = timeout(Duration::from_secs(3), self.rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("defect: frame {n} was not delivered"))
+                .expect("precondition: the packet channel is open");
+            assert_eq!(&packet.data, frame, "defect: frame {n} is another one");
+        }
+    }
 }
 
 /// Every captured line whose message is exactly `message`.

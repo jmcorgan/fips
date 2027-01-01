@@ -17,6 +17,17 @@ of that file.
   and fills the data queue until the writer waits in `write_all`. Frames go
   through the transport handle's lane send, as the node's do.
 
+- `both.rs`, declared from `mod.rs` as `mod both_tests`: what a connection does on
+  Tor and on Nym alike, each rule checked once for each. A writer that has not
+  run has 64 data frames and 8 path messages waiting for it, and the next one of
+  each is refused and counted. A failed write ends the connection and its receive
+  loop, and is no receive error. A closed connection is gone at once, and its
+  address can be connected to again while its writer is still stuck; that writer
+  gets 5 s and no more. And the log of each way a connection ends, compared line
+  by line. The transports are driven through their handle and seen from outside,
+  so the tests do not depend on how they keep their connections. It uses the
+  helpers of `lane.rs`.
+
 `pool.rs` and `dialer.rs` still carry inline `mod tests` blocks. Those
 blocks predate the rule that unit tests live in this directory; a new test
 for the shared code belongs here.

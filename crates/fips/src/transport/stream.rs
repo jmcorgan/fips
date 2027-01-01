@@ -131,7 +131,7 @@ impl DrainingWriters {
 
     /// Whether every drain the registry holds has ended.
     #[cfg(test)]
-    fn all_finished(&self) -> bool {
+    pub(crate) fn all_finished(&self) -> bool {
         self.entries
             .lock()
             .unwrap_or_else(|e| e.into_inner())

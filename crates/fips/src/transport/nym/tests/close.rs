@@ -1,8 +1,8 @@
 //! How a connection ends, and what that takes out of the pool.
 
-use super::test_common::{make_config, nym_via_mock_proxy};
+use super::test_common::{dial_by_hand, join_by_hand, make_config, nym_via_mock_proxy};
 use super::*;
-use crate::testutil::wait_until;
+use crate::testutil::{until_stopped, wait_until};
 use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
 use crate::transport::test_dial::connected;
@@ -100,4 +100,56 @@ async fn nym_connect_teardown_removes_its_own_entry() {
     );
 
     nym.stop_async().await.unwrap();
+}
+
+/// A stop ends the dials first, then the readers, and last the writers of
+/// connections closed earlier. When it returns all of them have ended. The writer
+/// of a connection still open is stopped but not waited for, so it is not looked
+/// for here.
+///
+/// Waiting for one of them may hide that another is not waited for. So a second
+/// round has no connection closed earlier, and the reader has to be waited for
+/// itself.
+#[tokio::test]
+async fn a_stop_ends_dials_then_readers_then_closed_writers() {
+    for all in [true, false] {
+        a_stop_ends_its_tasks_in_order(all).await;
+    }
+}
+
+async fn a_stop_ends_its_tasks_in_order(all: bool) {
+    let (tx, _rx) = packet_channel(1);
+    let mut t = NymTransport::new(TransportId::new(1), None, make_config(), tx);
+    t.start_async().await.unwrap();
+    let ended = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let note = |name: &'static str| {
+        let ended = ended.clone();
+        move || ended.lock().unwrap().push(name)
+    };
+    let done = || tokio::spawn(async {});
+    let [closed, open, dialled] =
+        ["192.0.2.1:9", "192.0.2.2:9", "192.0.2.3:9"].map(TransportAddr::from_string);
+    let reader = until_stopped(note("reader"));
+    join_by_hand(&t, &open, [done(), reader]);
+    dial_by_hand(&t, &dialled, note("dial"));
+    if all {
+        let writer = until_stopped(note("writer of the closed connection"));
+        join_by_hand(&t, &closed, [writer, done()]);
+        t.close_connection_async(&closed).await;
+    }
+    // Each has to run once before a stop can find it running.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(
+        ended.lock().unwrap().is_empty(),
+        "precondition: all of them run when the stop begins"
+    );
+
+    t.stop_async().await.unwrap();
+    let mut order = vec!["dial", "reader", "writer of the closed connection"];
+    order.truncate(if all { 3 } else { 2 });
+    assert_eq!(
+        *ended.lock().unwrap(),
+        order,
+        "defect: what had ended when the stop returned, in order, with all of them: {all}"
+    );
 }

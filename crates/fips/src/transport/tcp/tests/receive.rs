@@ -1,7 +1,8 @@
 //! How the receive loop ends, and which pool entry it takes with it.
 
 use super::test_common::{
-    capped_deaf_listener, conn_for, make_outbound_config, park_tcp_writer, read_to_eof,
+    blocked_on_delivery, capped_deaf_listener, conn_for, make_outbound_config, park_tcp_writer,
+    read_to_eof,
 };
 use super::*;
 use crate::testutil::wait_until;
@@ -294,4 +295,71 @@ async fn tcp_connect_teardown_removes_its_own_entry() {
     );
 
     t1.stop_async().await.unwrap();
+}
+
+/// Waiting for the node to take a frame does not use up the deadline for the
+/// next one, which runs from the delivery. A node that is slow for longer than
+/// the deadline would otherwise close every connection it was slow about.
+#[tokio::test]
+async fn the_idle_deadline_runs_from_the_delivery_of_the_last_frame() {
+    let idle = Duration::from_millis(300);
+    let mut b = blocked_on_delivery(idle).await;
+    tokio::time::sleep(3 * idle).await;
+    assert_eq!(
+        b.transport.stats().pool_inbound_count(),
+        1,
+        "defect: the connection was closed while its frame waited for the node"
+    );
+
+    // Taking the first frame is what lets the second be delivered, so the
+    // deadline starts no earlier than this.
+    let taken = Instant::now();
+    b.drain().await;
+    assert!(
+        wait_until(
+            || b.transport.stats().pool_inbound_count() == 0,
+            Duration::from_secs(5)
+        )
+        .await,
+        "defect: the silent connection was never closed"
+    );
+    let kept = taken.elapsed();
+    assert!(
+        kept >= idle,
+        "defect: the connection was closed {kept:?} after its last delivery, and the deadline is {idle:?}"
+    );
+    assert_eq!(
+        b.transport.stats().snapshot().recv_errors,
+        0,
+        "a missed deadline is not a receive error"
+    );
+
+    b.transport.stop_async().await.unwrap();
+}
+
+/// A connection the peer closed while a frame of it waits for the node keeps
+/// its inbound slot until the node has taken the frame, and then gives it back.
+#[tokio::test]
+async fn a_peer_that_closes_while_its_frame_waits_for_the_node_keeps_its_slot_until_then() {
+    let mut b = blocked_on_delivery(INBOUND_IDLE_TIMEOUT).await;
+    b.peer.shutdown().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        b.transport.stats().pool_inbound_count(),
+        1,
+        "defect: the slot was given back with a frame still waiting"
+    );
+
+    b.drain().await;
+    assert!(
+        wait_until(
+            || b.transport.stats().pool_inbound_count() == 0,
+            Duration::from_secs(3)
+        )
+        .await,
+        "defect: the slot was not given back"
+    );
+    assert!(b.transport.pool.lock().await.is_empty());
+
+    b.transport.stop_async().await.unwrap();
 }

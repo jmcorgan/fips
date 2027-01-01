@@ -14,7 +14,9 @@ private items.
   build when a transport kind has no entry. Its README states the rules.
 - `connect.rs`: declared from `../stream.rs` as `mod connect_tests`. How a
   connection is opened, over TCP, Tor and Nym through the handle: no send opens
-  one, or starts a connect.
+  one, or starts a connect, and a frame that is too large is refused for its size
+  even without one; a second connect while the first runs opens no second
+  connection, a close leaves a running connect alone and a stop ends it.
 - `dial.rs`: declared from `mod.rs` as `pub(crate) mod test_dial`, and holds
   no test. How a test opens a TCP, Tor or Nym connection, here and in those
   transports' own tests: `connected` connects, waits until the connection is

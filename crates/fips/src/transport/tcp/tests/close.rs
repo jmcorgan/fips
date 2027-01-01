@@ -1,8 +1,8 @@
 //! Closing a connection, a writer that fails, and the line each close logs.
 
 use super::test_common::{
-    capped_deaf_listener, conn_for, field, lines_with, make_config, make_outbound_config,
-    park_tcp_writer, read_to_eof, wait_connect_finished,
+    blocked_on_delivery, capped_deaf_listener, conn_for, field, lines_with, make_config,
+    make_outbound_config, park_tcp_writer, read_to_eof, wait_connect_finished,
 };
 use super::*;
 use crate::testutil::wait_until;
@@ -591,6 +591,149 @@ async fn outbound_connections_log_their_close_with_the_outbound_direction() {
     drop(guard);
     assert_eq!(field(&line, "direction"), "Outbound", "{line}");
     assert_eq!(field(&line, "reason"), "remote-closed", "{line}");
+
+    t.stop_async().await.unwrap();
+}
+
+/// A connection whose write fails is closed by this end: its line says `local`,
+/// and the failure counts as a send error and not as a receive error.
+///
+/// The reset that fails the write would also wake the receive loop, which would
+/// log the close as the peer's. It is held on a delivery, so the writer is the
+/// one that finds out.
+#[tokio::test]
+async fn a_failed_write_logs_a_local_close_and_counts_one_send_error() {
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    let mut b = blocked_on_delivery(INBOUND_IDLE_TIMEOUT).await;
+    socket2::SockRef::from(&b.peer)
+        .set_linger(Some(Duration::ZERO))
+        .unwrap();
+    drop(b.peer);
+
+    // A send before the reset has come is written and lost.
+    let failed = async {
+        while b.transport.stats().snapshot().send_errors == 0 {
+            let _ = b
+                .transport
+                .send_existing(&b.remote, &build_msg2_frame())
+                .await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), failed)
+        .await
+        .expect("precondition: a write fails");
+
+    let line = close_line(&logs, &b.remote.to_string()).await;
+    drop(guard);
+    assert_eq!(field(&line, "reason"), "local", "defect: {line}");
+    assert_eq!(field(&line, "frames"), "2", "{line}");
+    assert_eq!(
+        lines_with(&logs, "TCP write failed; dropping connection").len(),
+        1
+    );
+    let stats = b.transport.stats().snapshot();
+    assert_eq!(
+        (stats.send_errors, stats.recv_errors, stats.pool_inbound),
+        (1, 0, 0),
+        "defect: (send errors, receive errors, inbound slots held)"
+    );
+    assert!(b.transport.pool.lock().await.is_empty());
+
+    b.transport.stop_async().await.unwrap();
+}
+
+/// A closed connection whose writer is still waiting on its peer holds nothing
+/// back: it is no longer counted, and its address can be connected to again.
+#[tokio::test]
+async fn an_address_can_be_connected_again_while_the_closed_connections_writer_is_stuck() {
+    let (tx, _rx) = packet_channel(100);
+    let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
+    t.start_async().await.unwrap();
+    let listener = capped_deaf_listener();
+    let remote = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+    park_tcp_writer(&t, &remote, &[0xAB; 1400]).await;
+    let (_deaf, _) = listener.accept().await.unwrap();
+
+    t.close_connection_async(&remote).await;
+    assert_eq!(
+        t.stats().snapshot().pool_outbound,
+        0,
+        "defect: a closed connection is still counted"
+    );
+    assert!(!t.has_connection(&remote).await);
+
+    connected(&t, &remote).await;
+    let frame = build_msg1_frame();
+    t.send_existing(&remote, &frame).await.unwrap();
+    let (mut far, _) = timeout(Duration::from_secs(3), listener.accept())
+        .await
+        .expect("defect: no second connection was opened")
+        .unwrap();
+    let mut read = vec![0; frame.len()];
+    timeout(
+        Duration::from_secs(3),
+        tokio::io::AsyncReadExt::read_exact(&mut far, &mut read),
+    )
+    .await
+    .expect("defect: the new connection does not carry its own frames")
+    .unwrap();
+    assert_eq!(read, frame);
+    assert!(
+        !t.draining.all_finished(),
+        "precondition: the first writer was stuck all the while"
+    );
+
+    t.stop_async().await.unwrap();
+}
+
+/// The same for an accepted connection: its inbound slot is free as soon as the
+/// close returns, so the next peer gets it although the writer is still stuck.
+#[tokio::test]
+async fn the_slot_of_a_closed_inbound_connection_is_free_while_its_writer_is_stuck() {
+    let (tx, mut rx) = packet_channel(100);
+    let config = TcpConfig {
+        max_inbound_connections: Some(1),
+        send_buf_size: Some(64 * 1024),
+        ..make_config()
+    };
+    let mut t = TcpTransport::new(TransportId::new(1), None, config, tx);
+    t.start_async().await.unwrap();
+    let listen = t.local_addr().unwrap();
+    let mut deaf = TcpStream::connect(listen).await.unwrap();
+    deaf.write_all(&build_msg1_frame()).await.unwrap();
+    let remote = timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("precondition: the peer is accepted")
+        .unwrap()
+        .remote_addr;
+    let frame = [0xAB; 1400];
+    crate::transport::stream::park_writer(
+        async || t.send_existing(&remote, &frame).await.is_ok(),
+        async || conn_for(&*t.pool.lock().await, &remote).map(|c| c.send_tx.capacity()),
+    )
+    .await;
+
+    t.close_connection_async(&remote).await;
+    assert_eq!(
+        t.stats().pool_inbound_count(),
+        0,
+        "defect: a closed connection still holds its slot"
+    );
+    let mut next = TcpStream::connect(listen).await.unwrap();
+    next.write_all(&build_msg1_frame()).await.unwrap();
+    let packet = timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("defect: the next peer was refused")
+        .unwrap();
+    assert_eq!(
+        packet.remote_addr,
+        TransportAddr::from_string(&next.local_addr().unwrap().to_string())
+    );
+    assert!(
+        !t.draining.all_finished(),
+        "precondition: the first writer was stuck all the while"
+    );
 
     t.stop_async().await.unwrap();
 }

@@ -1,7 +1,7 @@
 //! Dialling: the addresses tried, the background connect and its results, and
 //! how a finished one is taken into the pool.
 
-use super::test_common::{make_config, make_outbound_config, wait_connect_finished};
+use super::test_common::{make_config, make_outbound_config, read_to_eof, wait_connect_finished};
 use super::*;
 use crate::testutil::{Blackhole, wait_until};
 use crate::transport::framing::{build_msg1_frame, read_fmp_packet};
@@ -561,4 +561,27 @@ async fn background_connect_refusal_is_counted() {
     );
 
     t.stop_async().await.unwrap();
+}
+
+/// Stopping the transport also closes a connection that opened and that nobody
+/// asked about, which is not in the pool.
+#[tokio::test]
+async fn a_stop_closes_a_connection_that_opened_and_was_never_asked_for() {
+    let (tx, _rx) = packet_channel(100);
+    let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
+    t.start_async().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+
+    t.connect_async(&remote).await.unwrap();
+    wait_connect_finished(&t, &remote).await;
+    let (mut far, _) = listener.accept().await.unwrap();
+    t.stop_async().await.unwrap();
+
+    assert_eq!(
+        read_to_eof(&mut far, Duration::from_secs(3)).await,
+        Some(0),
+        "defect: the connection stayed open after the transport stopped"
+    );
+    assert_eq!(t.connection_state_sync(&remote), ConnectionState::None);
 }

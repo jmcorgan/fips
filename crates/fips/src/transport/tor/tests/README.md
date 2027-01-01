@@ -55,10 +55,14 @@ can reach its private items.
   read back.
 
 - `inbound.rs`, declared from `mod.rs` as `mod inbound_tests`: connections an
-  onion service accepts. The first-frame and the idle deadline, a peer address
-  that is used again while the last connection from it is still in the pool, and
-  that no order of accepting and ending leaves a slot taken. A plain socket
-  connects where the Tor daemon would.
+  onion service accepts. The one limit on how many there may be, with nothing
+  limited by where they come from, since they all come from the Tor daemon. The
+  first-frame and the idle deadline, that the second runs from the delivery of the
+  last frame, and what a connection closed at one logs. A peer address that is
+  used again while the last connection from it is still in the pool, whose two
+  tasks are stopped. That no order of accepting and ending leaves a slot taken,
+  and that a closed connection's slot is free while its writer is still stuck. A
+  plain socket connects where the Tor daemon would.
 
 - `connect.rs`, declared from `mod.rs` as `mod connect_tests`: the background
   connect through the mock SOCKS5 proxy in `../../socks5/mock.rs`. How a finished
@@ -70,10 +74,13 @@ can reach its private items.
 
 - `close.rs`, declared from `mod.rs` as `mod close_tests`: a close, and a receive
   loop that ends, each take one connection out of the pool and its count, and
-  never a newer one at the same address.
+  never a newer one at the same address; the order in which a stop ends its
+  tasks; and that a connection this end dialled has no read deadline.
 
 - `common.rs`, declared from `mod.rs` as `mod test_common`: helpers more than one
-  of the files here uses. A helper only one file uses stays in that file.
+  of the files here uses, among them a started onion service, and a connection
+  or a dial put into the transport by hand. A helper only one file uses stays in
+  that file.
 
 - `accept.rs`, Unix only: the onion-service accept loop in a process with no
   file descriptor left. It tries again once a second rather than spinning on
@@ -86,6 +93,10 @@ can reach its private items.
   `recv_task_finished`, asked through `TransportHandle` as the node asks. The
   transport is started in `directory` mode with a
   hostname file the test writes. Declared from `mod.rs` as `mod exit_tests`.
+
+What Tor and Nym do alike with a connection is tested for both together in
+`../../socks5/tests/`, and the rules every connection-oriented transport keeps in
+`../../tests/conformance/`.
 
 `control.rs` still carries an inline `mod tests` block. That block predates the
 rule that unit tests live in this directory; a new test for it belongs here, in

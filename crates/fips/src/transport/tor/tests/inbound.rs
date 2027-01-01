@@ -1,9 +1,10 @@
 //! Connections an onion service accepts: the inbound cap, the first-frame and
 //! idle deadlines, and a peer address that is used again.
 
+use super::test_common::{join_by_hand, onion_service};
 use super::*;
 use crate::config::DirectoryServiceConfig;
-use crate::testutil::wait_until;
+use crate::testutil::{until_stopped, wait_until};
 use crate::transport::framing::{build_established_frame, build_msg1_frame};
 use crate::transport::packet_channel;
 use tempfile::TempDir;
@@ -531,4 +532,259 @@ async fn evicting_a_colliding_onion_entry_stops_its_writer() {
 
     accept.abort();
     drop(sock);
+}
+
+/// How many connections there may be is one number for the whole service. They
+/// all come from the Tor daemon, whoever is behind them, so nothing may be
+/// limited by where a connection comes from: here twelve from one address are
+/// taken in, the thirteenth is refused, and the place of one that leaves goes to
+/// the next.
+#[tokio::test]
+async fn an_onion_service_takes_every_connection_up_to_its_one_limit_from_one_address() {
+    const CAP: u64 = 12;
+    let (tx, _rx) = packet_channel(1);
+    let (mut t, listen) = onion_service(Some(CAP as usize), tx, |_| {}).await;
+    let counts = || {
+        let s = t.stats().snapshot();
+        (
+            s.connections_accepted,
+            s.connections_rejected,
+            s.pool_inbound,
+        )
+    };
+    let mut peers = Vec::new();
+    for n in 1..=CAP {
+        peers.push(TcpStream::connect(listen).await.unwrap());
+        wait_until(|| counts().0 + counts().1 == n, Duration::from_secs(3)).await;
+        assert_eq!(
+            counts(),
+            (n, 0, n),
+            "defect: (accepted, refused, held) after connection {n} of the {CAP} allowed"
+        );
+    }
+
+    let mut refused = TcpStream::connect(listen).await.unwrap();
+    let mut byte = [0];
+    let read = tokio::io::AsyncReadExt::read(&mut refused, &mut byte);
+    let read = tokio::time::timeout(Duration::from_secs(3), read)
+        .await
+        .expect("defect: one too many is not closed");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    assert_eq!(
+        counts(),
+        (CAP, 1, CAP),
+        "defect: (accepted, refused, held) after one too many"
+    );
+
+    drop(peers.pop());
+    assert!(
+        wait_until(|| counts().2 == CAP - 1, Duration::from_secs(3)).await,
+        "precondition: one has left"
+    );
+    peers.push(TcpStream::connect(listen).await.unwrap());
+    wait_until(
+        || counts().0 + counts().1 == CAP + 2,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(
+        counts(),
+        (CAP + 1, 1, CAP),
+        "defect: (accepted, refused, held) after a place was free again"
+    );
+    t.stop_async().await.unwrap();
+}
+
+/// Waiting for the node to take a frame does not use up the deadline for the
+/// next one, which runs from the delivery. A node that is slow for longer than
+/// the deadline would otherwise close every onion connection it was slow about.
+#[tokio::test]
+async fn the_idle_deadline_runs_from_the_delivery_of_the_last_frame() {
+    let idle = Duration::from_millis(300);
+    // The first frame fills the channel, and the receive loop waits to deliver
+    // the second.
+    let (tx, mut rx) = packet_channel(1);
+    let (mut t, listen) = onion_service(None, tx, |t| t.set_inbound_idle_timeout(idle)).await;
+    let mut peer = TcpStream::connect(listen).await.unwrap();
+    let frames = [build_established_frame(8), build_established_frame(16)];
+    for frame in &frames {
+        peer.write_all(frame).await.unwrap();
+    }
+    let read = || t.stats().snapshot().packets_recv == 2;
+    assert!(
+        wait_until(read, Duration::from_secs(3)).await,
+        "precondition: both frames were read"
+    );
+
+    tokio::time::sleep(3 * idle).await;
+    assert_eq!(
+        t.stats().pool_inbound_count(),
+        1,
+        "defect: the connection was closed while its frame waited for the node"
+    );
+    // Taking the first frame is what lets the second be delivered, so the
+    // deadline starts no earlier than this.
+    let taken = Instant::now();
+    for frame in frames {
+        let packet = tokio::time::timeout(Duration::from_secs(3), rx.recv());
+        let packet = packet.await.expect("defect: a frame was not delivered");
+        assert_eq!(packet.expect("the channel is open").data, frame);
+    }
+    assert!(
+        wait_until(
+            || t.stats().pool_inbound_count() == 0,
+            Duration::from_secs(5)
+        )
+        .await,
+        "defect: the silent connection was never closed"
+    );
+    let kept = taken.elapsed();
+    assert!(
+        kept >= idle,
+        "defect: closed {kept:?} after its last delivery, and the deadline is {idle:?}"
+    );
+    assert_eq!(
+        t.stats().snapshot().recv_errors,
+        0,
+        "a missed deadline is not a receive error"
+    );
+    t.stop_async().await.unwrap();
+}
+
+/// An onion connection closed at its deadline says so in the log, and then that
+/// its receive loop stopped.
+#[tokio::test]
+async fn an_onion_connection_closed_at_its_deadline_logs_its_own_lines() {
+    let (tx, _rx) = packet_channel(1);
+    let short = Duration::from_millis(100);
+    let (mut t, listen) = onion_service(None, tx, |t| t.set_first_frame_timeout(short)).await;
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+    let silent = TcpStream::connect(listen).await.unwrap();
+    let remote = silent.local_addr().unwrap().to_string();
+    let stopped = "Tor receive loop stopped";
+    wait_until(|| logs.line(stopped).is_some(), Duration::from_secs(3)).await;
+    drop(guard);
+
+    let told = logs.records().into_iter();
+    let told: Vec<_> = told.map(|(_, _, message)| message).collect();
+    assert_eq!(
+        told,
+        [
+            "Onion service accept loop starting",
+            "Accepted inbound onion connection",
+            "Tor receive loop starting",
+            "No complete frame within the inbound deadline, dropping inbound Tor connection",
+            "Tor receive loop stopped",
+        ],
+        "defect: the lines of a connection closed at its deadline"
+    );
+    let line = &logs.lines()[3];
+    let field = |name| crate::testutil::log_field(line, name).unwrap_or_default();
+    assert_eq!(
+        (
+            field("remote_addr"),
+            field("deadline"),
+            field("timeout_secs")
+        ),
+        (remote.as_str(), "\"first-frame\"", "0.1"),
+        "defect: {line}"
+    );
+    t.stop_async().await.unwrap();
+}
+
+/// The slot of an onion connection that this node closes is free as soon as the
+/// close returns, so the next peer gets it although the writer is still waiting
+/// on the last one. That it waited shows in the end, when that peer reads and
+/// gets every frame that was queued.
+#[tokio::test]
+async fn the_slot_of_a_closed_onion_connection_is_free_while_its_writer_is_stuck() {
+    use tokio::io::AsyncReadExt;
+    let (tx, mut rx) = packet_channel(1);
+    let (mut t, listen) = onion_service(Some(1), tx, |_| {}).await;
+    let mut deaf = TcpStream::connect(listen).await.unwrap();
+    deaf.write_all(&build_msg1_frame()).await.unwrap();
+    let remote = rx.recv().await.expect("the peer is in").remote_addr;
+    let frame = [0xAB; 1400];
+    let offer = async || t.send_existing(&remote, &frame).await.is_ok();
+    // Stuck once a frame is still refused after a while with nothing sending.
+    let mut queued = 0;
+    loop {
+        while offer().await {
+            queued += 1;
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(crate::transport::stream::PARK_SETTLE).await;
+        if !offer().await {
+            break;
+        }
+        queued += 1;
+    }
+
+    let close = t.close_connection_async(&remote);
+    tokio::time::timeout(Duration::from_millis(200), close)
+        .await
+        .expect("defect: the close waited on a writer that cannot finish");
+    assert_eq!(
+        t.stats().pool_inbound_count(),
+        0,
+        "defect: a closed connection still holds its slot"
+    );
+    let mut next = TcpStream::connect(listen).await.unwrap();
+    next.write_all(&build_msg1_frame()).await.unwrap();
+    let packet = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("defect: the next peer was refused")
+        .unwrap();
+    assert_eq!(
+        packet.remote_addr,
+        TransportAddr::from_socket_addr(next.local_addr().unwrap())
+    );
+
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), deaf.read_to_end(&mut rest))
+        .await
+        .expect("the closed connection ends once its queue is written")
+        .unwrap();
+    assert_eq!(
+        rest.len(),
+        queued * frame.len(),
+        "defect: bytes written of a queue that was full at the close"
+    );
+    t.stop_async().await.unwrap();
+}
+
+/// A connection whose place another from the same address and port takes is read
+/// no further: its receive loop is stopped, not left to find out by itself.
+#[tokio::test]
+async fn evicting_a_colliding_onion_entry_stops_its_receive_loop() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (tx, mut rx) = packet_channel(1);
+    let (mut t, listen) = onion_service(None, tx, |_| {}).await;
+    let client = tokio::net::TcpSocket::new_v4().unwrap();
+    client.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let remote = TransportAddr::from_socket_addr(client.local_addr().unwrap());
+    let ended = Arc::new(AtomicBool::new(false));
+    let reader = until_stopped({
+        let ended = ended.clone();
+        move || ended.store(true, Ordering::Relaxed)
+    });
+    let writer = tokio::spawn(std::future::pending());
+    join_by_hand(&t.pool, &t.stats, &remote, Some(listen), [writer, reader]);
+    // It has to run once before it can be stopped.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(!ended.load(Ordering::Relaxed), "precondition: it runs");
+
+    let mut again = client.connect(listen).await.unwrap();
+    again.write_all(&build_msg1_frame()).await.unwrap();
+    let packet = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("precondition: the new connection is in")
+        .unwrap();
+    assert_eq!(packet.remote_addr, remote);
+    assert!(
+        wait_until(|| ended.load(Ordering::Relaxed), Duration::from_secs(1)).await,
+        "defect: the receive loop of the replaced connection was left running"
+    );
+    assert_eq!(t.stats().pool_inbound_count(), 1);
+    t.stop_async().await.unwrap();
 }

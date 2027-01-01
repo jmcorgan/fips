@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::config::TcpConfig;
+use crate::testutil::until_stopped;
 use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::tcp::TcpTransport;
+use tokio::task::JoinHandle;
 
 /// Test config: a syntactically valid loopback proxy address, with the
 /// startup readiness probe disabled (no real nym-socks5-client runs in
@@ -50,4 +52,36 @@ pub(super) async fn nym_via_mock_proxy() -> (
     nym.start_async().await.unwrap();
     let target = TransportAddr::from_string(&dest_addr.to_string());
     (dest, dest_rx, nym, target)
+}
+
+/// Put a connection to `remote` with these two tasks into the pool of `t`.
+pub(super) fn join_by_hand(
+    t: &NymTransport,
+    remote: &TransportAddr,
+    [writer, reader]: [JoinHandle<()>; 2],
+) {
+    let conn = ProxiedConnection {
+        send_tx: tokio::sync::mpsc::channel(1).0,
+        path_tx: tokio::sync::mpsc::channel(1).0,
+        send_task: writer,
+        recv_task: reader,
+        mtu: 1400,
+        established_at: Instant::now(),
+        meta: (),
+        id: next_conn_id(),
+    };
+    let mut pool = t.pool.try_lock().expect("precondition: the pool is free");
+    pool.insert(remote.clone(), conn);
+}
+
+/// Give `t` a dial to `remote` that runs until it is stopped, and calls `then` as
+/// it ends.
+pub(super) fn dial_by_hand(
+    t: &NymTransport,
+    remote: &TransportAddr,
+    then: impl FnOnce() + Send + 'static,
+) {
+    let task = until_stopped(then);
+    let mut dials = t.connecting.try_lock().expect("precondition: nobody dials");
+    dials.insert(remote.clone(), ConnectingEntry { task });
 }

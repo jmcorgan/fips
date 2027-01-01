@@ -292,6 +292,9 @@ faults! {
     /// The Tor and Nym receive loop bounds frames by the connection's own
     /// `mtu` instead of the receive ceiling.
     ProxiedRecvBoundedByMtu,
+    /// Stopping the TCP, Tor or Nym transport leaves its running connects to
+    /// finish.
+    StopLeavesDials,
     /// A BLE writer whose write fails removes whatever connection is
     /// pooled at its address, not only its own.
     BleWriterRemovesByAddress,

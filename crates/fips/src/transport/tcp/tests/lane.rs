@@ -23,10 +23,12 @@ const DATA: u8 = 1;
 /// The first byte of a path message.
 const PATH: u8 = 2;
 
-/// A frame of `FRAME` bytes, every byte `tag`, so the far end can tell data
-/// from path messages.
-fn frame(tag: u8) -> Vec<u8> {
-    vec![tag; FRAME]
+/// Frame `n` of a kind, `FRAME` bytes of `tag` around its number, so the far end
+/// can tell data from path messages and one frame from another.
+fn frame(tag: u8, n: usize) -> Vec<u8> {
+    let mut frame = vec![tag; FRAME];
+    frame[1..5].copy_from_slice(&(n as u32).to_le_bytes());
+    frame
 }
 
 /// A listener whose accepted sockets keep a small receive buffer, so the
@@ -62,20 +64,24 @@ fn tcp(handle: &TransportHandle) -> &TcpTransport {
 
 /// Connect to `listener`, then fill the connection's data queue until the
 /// writer is parked in `write_all`. Returns the far end, which the test has
-/// not read, and how many data frames were queued in all.
+/// not read, and how many data frames were queued in all, numbered from 0.
 async fn stall(handle: &TransportHandle, listener: &TcpListener) -> (TcpStream, usize) {
     let to = addr(listener);
     connected(handle, &to).await;
     let (far, _) = listener.accept().await.unwrap();
     let t = tcp(handle);
+    let mut n = 0;
     let queued = park_writer(
         async || match timeout(
             Duration::from_secs(2),
-            handle.send_lane(Lane::Data, &to, &frame(DATA)),
+            handle.send_lane(Lane::Data, &to, &frame(DATA, n)),
         )
         .await
         {
-            Ok(sent) => sent.is_ok(),
+            Ok(sent) => {
+                n += usize::from(sent.is_ok());
+                sent.is_ok()
+            }
             Err(_) => panic!("a send waited on a peer that stopped reading"),
         },
         async || {
@@ -102,7 +108,7 @@ async fn a_path_message_is_queued_while_the_connections_data_queue_is_full() {
     let (_far, _) = stall(&handle, &listener).await;
 
     let path = handle
-        .send_lane(Lane::Path, &addr(&listener), &frame(PATH))
+        .send_lane(Lane::Path, &addr(&listener), &frame(PATH, 0))
         .await;
     assert!(
         path.is_ok(),
@@ -121,7 +127,7 @@ async fn the_writer_sends_a_waiting_path_message_before_the_data_queued_ahead_of
     let listener = deaf_listener();
     let (mut far, queued) = stall(&handle, &listener).await;
     let path = handle
-        .send_lane(Lane::Path, &addr(&listener), &frame(PATH))
+        .send_lane(Lane::Path, &addr(&listener), &frame(PATH, 0))
         .await;
     assert!(
         path.is_ok(),
@@ -166,7 +172,7 @@ async fn a_connection_that_stops_draining_refuses_path_messages_once_their_queue
     let mut accepted = 0;
     while accepted < 256 {
         let sent = handle
-            .send_lane(Lane::Path, &addr(&listener), &frame(PATH))
+            .send_lane(Lane::Path, &addr(&listener), &frame(PATH, 0))
             .await;
         tokio::task::yield_now().await;
         if sent.is_err() {
@@ -183,5 +189,50 @@ async fn a_connection_that_stops_draining_refuses_path_messages_once_their_queue
         errors + 1,
         "the refusal is counted as a send error"
     );
+    handle.stop().await.unwrap();
+}
+
+/// The same point behind a frame that is being written: that one has left the
+/// queue, so 64 more wait behind it, and 8 path messages beside them. Once the
+/// far end reads again the frame in hand is finished first, then come the path
+/// messages, then the data, every frame whole and in its order.
+#[tokio::test]
+async fn behind_the_frame_being_written_wait_64_data_frames_and_8_path_messages() {
+    let mut handle = transport().await;
+    let listener = deaf_listener();
+    let (mut far, queued) = stall(&handle, &listener).await;
+    let written = tcp(&handle).stats().snapshot().packets_sent as usize;
+    assert_eq!(
+        queued - written,
+        1 + 64,
+        "defect: data frames taken and not written, the one in hand included"
+    );
+    let to = addr(&listener);
+    let mut paths = 0;
+    while paths < 100 {
+        let message = frame(PATH, paths);
+        if handle.send_lane(Lane::Path, &to, &message).await.is_err() {
+            break;
+        }
+        paths += 1;
+    }
+    assert_eq!(paths, 8, "defect: path messages taken before a refusal");
+
+    let in_hand = written + 1;
+    let first = (0..in_hand).map(|n| frame(DATA, n));
+    let paths = (0..paths).map(|n| frame(PATH, n));
+    let rest = (in_hand..queued).map(|n| frame(DATA, n));
+    let mut read = vec![0; FRAME];
+    for (at, expected) in first.chain(paths).chain(rest).enumerate() {
+        timeout(Duration::from_secs(10), far.read_exact(&mut read))
+            .await
+            .unwrap_or_else(|_| panic!("defect: frame {at} never came"))
+            .expect("the stream is open");
+        let differs = read.iter().zip(&expected).position(|(a, b)| a != b);
+        assert_eq!(
+            differs, None,
+            "defect: frame {at} is another one, or torn: the first byte that differs"
+        );
+    }
     handle.stop().await.unwrap();
 }

@@ -22,3 +22,7 @@ pub(crate) mod mock;
 #[cfg(test)]
 #[path = "tests/lane.rs"]
 mod lane_tests;
+
+#[cfg(test)]
+#[path = "tests/both.rs"]
+mod both_tests;
