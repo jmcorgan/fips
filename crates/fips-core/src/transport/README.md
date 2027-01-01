@@ -28,9 +28,9 @@ here, `fips_core::transport::...`; fips-mesh re-exports none of them but
   `LinkStats`'s `update_rtt` and `time_since_recv`, the hooks through
   which a driver maintains a link's statistics, are `pub` and
   `#[doc(hidden)]`, outside the semver promise.
-- `stream/`: the limits and names of a transport that keeps a connection for
-  each peer: connection keys, queue depths, inbound caps and deadlines. Hidden
-  from the docs. Its README describes it.
+- `stream/`: what a transport that keeps a connection for each peer decides:
+  connection keys, queue depths, inbound caps and deadlines, and the table of its
+  connections. Hidden from the docs. Its README describes it.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants

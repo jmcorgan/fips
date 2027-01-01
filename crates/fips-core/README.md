@@ -29,8 +29,9 @@ a user of the `fips` library names as `fips_core::...` or
   in fips-mesh;
 - `transport::framing` and `transport::stream`, what the stream transports
   share that needs no socket: where a frame ends and which bytes start none;
-  what names a connection, how many frames may wait on one, and the caps and
-  deadlines of an accepted one. Both are hidden from the docs, and only the
+  what names a connection, how many frames may wait on one, the caps and
+  deadlines of an accepted one, and the table of a transport's connections and
+  dials, which applies them. Both are hidden from the docs, and only the
   transports use them, never the protocol;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an

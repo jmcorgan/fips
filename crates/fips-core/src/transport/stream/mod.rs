@@ -1,12 +1,15 @@
-//! The limits and names a transport over byte streams works by.
+//! What a transport over byte streams decides: its limits, its names, and the
+//! table of its connections.
 //!
 //! For a transport that keeps one connection for each peer and gives it a
 //! writer and a reader of its own: what names a connection, how many frames may
-//! wait for its writer, how many connections an outsider may open, and how long
-//! one may stay silent. The sockets and the tasks are the host's.
+//! wait for its writer, how many connections an outsider may open, how long one
+//! may stay silent, and in [`table`] which connections there are. The sockets and
+//! the tasks are the host's.
 
 mod conn;
 mod inbound;
+pub mod table;
 
 pub use conn::{Direction, PoolKey};
 pub use inbound::{
@@ -40,6 +43,17 @@ pub const PATH_QUEUE_DEPTH: usize = 8;
 /// far less, and one that has not drained it by then has stopped reading.
 /// Stopping the transport ends the drain early.
 pub const WRITER_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long what a dial came to is kept while nobody asks about it: a connection
+/// that opened, or why none did. For a transport whose dials may take
+/// `connect_timeout`.
+///
+/// Whoever wanted the connection may have given up and will not close it. No less
+/// than the far end waits for a first frame, as this end does, so a short connect
+/// timeout does not take the reason from someone who asks once a second.
+pub fn unasked_timeout(connect_timeout: Duration) -> Duration {
+    connect_timeout.max(INBOUND_FIRST_FRAME_TIMEOUT)
+}
 
 /// Whether `frame` is a msg2, by its version and phase nibbles.
 #[inline]
