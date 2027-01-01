@@ -38,19 +38,13 @@ async fn test_close_connection() {
     connected(&tor, &target).await;
 
     // Verify pool has the connection
-    {
-        let pool = tor.pool.lock().await;
-        assert_eq!(pool.len(), 1);
-    }
+    assert_eq!(tor.pool.lock().table().total(), 1);
 
     // Close the connection
     tor.close_connection_async(&target).await;
 
     // Verify pool is empty
-    {
-        let pool = tor.pool.lock().await;
-        assert_eq!(pool.len(), 0);
-    }
+    assert_eq!(tor.pool.lock().table().total(), 0);
 
     tor.stop_async().await.unwrap();
     dest.stop_async().await.unwrap();
@@ -119,13 +113,14 @@ async fn test_recv_exit_and_close_decrement_pool_once() {
 /// A connection displaced from the pool by a newer one at the same address
 /// must not remove the newer one when its own receive loop ends.
 ///
-/// Both are built by `promote_connection`, and the MTU marks which entry
+/// Both join as one that a dial opened does, and the MTU marks which entry
 /// is pooled. The last step checks the newer connection still removes its
 /// own entry.
 #[tokio::test]
 async fn tor_displaced_connection_cannot_remove_its_successor() {
     let (tx, _rx) = packet_channel(32);
-    let tor = TorTransport::new(TransportId::new(1), None, make_config(), tx);
+    let mut tor = TorTransport::new(TransportId::new(1), None, make_config(), tx);
+    tor.start_async().await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let listen = listener.local_addr().unwrap();
     let remote = TransportAddr::from_string(&listen.to_string());
@@ -135,12 +130,15 @@ async fn tor_displaced_connection_cannot_remove_its_successor() {
     let b = TcpStream::connect(listen).await.unwrap();
     let (sb, _) = listener.accept().await.unwrap();
 
-    tor.promote_connection(&remote, a, 1400);
-    tor.promote_connection(&remote, b, 1300);
+    let of = tor.proxied();
+    of.join_dialled(&mut tor.pool.lock(), &remote, a, 1400);
+    // Let its loop start and wait for a frame, before it is displaced.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    of.join_dialled(&mut tor.pool.lock(), &remote, b, 1300);
     {
-        let pool = tor.pool.lock().await;
-        assert_eq!(pool.len(), 1);
-        assert_eq!(pool.get(&remote).map(|c| c.mtu), Some(1300));
+        let shared = tor.pool.lock();
+        assert_eq!(shared.table().total(), 1);
+        assert_eq!(shared.find(&remote).map(|c| c.mtu), Some(1300));
     }
 
     drop(sa);
@@ -154,7 +152,7 @@ async fn tor_displaced_connection_cannot_remove_its_successor() {
     );
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
-        tor.pool.lock().await.get(&remote).map(|c| c.mtu),
+        tor.pool.lock().find(&remote).map(|c| c.mtu),
         Some(1300),
         "the displaced connection's teardown removed its successor"
     );
@@ -170,7 +168,7 @@ async fn tor_displaced_connection_cannot_remove_its_successor() {
     );
     assert!(
         wait_until(
-            || tor.pool.try_lock().map(|p| p.is_empty()).unwrap_or(false),
+            || tor.pool.lock().table().total() == 0,
             Duration::from_secs(2)
         )
         .await,
@@ -209,19 +207,19 @@ async fn a_stop_ends_its_tasks_in_order(all: bool) {
         ["192.0.2.1:9", "192.0.2.2:9", "192.0.2.3:9", "192.0.2.4:9"]
             .map(TransportAddr::from_string);
     let reader = until_stopped(note("reader"));
-    join_by_hand(&t.pool, &t.stats, &open, None, [done(), reader]);
+    join_by_hand(&t.pool, &open, None, [done(), reader]);
     dial_by_hand(&t, &dialled, note("dial"));
     if all {
         t.monitoring_task = Some(until_stopped(note("monitoring")));
         let writer = until_stopped(note("writer of the closed connection"));
-        join_by_hand(&t.pool, &t.stats, &closed, None, [writer, done()]);
+        join_by_hand(&t.pool, &closed, None, [writer, done()]);
         t.close_connection_async(&closed).await;
     }
-    let (accept, pool, stats) = (note("accept loop"), t.pool.clone(), t.stats.clone());
+    let (accept, pool) = (note("accept loop"), t.pool.clone());
     t.accept_task = Some(until_stopped(move || {
         accept();
         let done = || tokio::spawn(async {});
-        join_by_hand(&pool, &stats, &late, None, [done(), done()]);
+        join_by_hand(&pool, &late, None, [done(), done()]);
     }));
     // Each has to run once before a stop can find it running.
     tokio::time::sleep(Duration::from_millis(10)).await;

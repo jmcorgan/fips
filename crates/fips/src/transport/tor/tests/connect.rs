@@ -1,9 +1,8 @@
-//! Dialling through the proxy: the background connect, what it counts, and how a
-//! finished one is taken into the pool.
+//! Dialling through the proxy: the background connect, what it counts, and that
+//! its connection is there from the moment it opens.
 
-use super::test_common::tor_behind_mock_proxy;
+use super::test_common::{tor_behind_mock_proxy, wait_connect_finished};
 use super::*;
-use crate::testutil::wait_until;
 use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
@@ -101,11 +100,11 @@ async fn test_connect_timeout() {
     failed(&transport, &addr).await;
 }
 
-/// `has_connection` reports only what the pool holds. A finished
-/// background connect is not a pooled connection and is left where it
-/// is; once `send_existing` has promoted it, the connection is reported.
+/// `has_connection` reports a connection as soon as its connect has opened it,
+/// with nobody having asked how that stands, and says nothing about whether it is
+/// wanted. The established count has it too.
 #[tokio::test]
-async fn has_connection_reports_the_pool_and_never_promotes_a_finished_connect() {
+async fn has_connection_reports_a_connection_as_soon_as_it_has_opened() {
     let (mut t, mut dest, mut dest_rx, target) = tor_behind_mock_proxy().await;
 
     assert!(
@@ -113,40 +112,25 @@ async fn has_connection_reports_the_pool_and_never_promotes_a_finished_connect()
         "no connection before any connect"
     );
     t.connect_async(&target).await.unwrap();
-    let mut waited = 0;
-    while !t
-        .connecting
-        .try_lock()
-        .is_ok_and(|c| c.get(&target).is_some_and(|e| e.task.is_finished()))
-    {
-        assert!(waited < 150, "background connect never finished");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        waited += 1;
-    }
+    wait_connect_finished(&t, &target).await;
     assert!(
-        !t.has_connection(&target).await,
-        "a finished connect that is not pooled is not a connection"
+        t.has_connection(&target).await,
+        "defect: a connection that has opened is not reported"
     );
     assert!(
-        t.connecting.lock().await.contains_key(&target),
-        "the query moved the finished connect out of the connecting map"
+        t.pool.lock().table().unasked(&target),
+        "defect: the query counted as asking for the connection"
     );
-    assert!(
-        t.pool.lock().await.is_empty(),
-        "the query put a connection in the pool"
-    );
+    let stats = t.stats().snapshot();
     assert_eq!(
-        t.stats().snapshot().connections_established,
-        0,
-        "the query promoted the finished connect"
+        (stats.connections_established, stats.pool_outbound),
+        (1, 1),
+        "defect: (established, held) before anyone has asked"
     );
 
     let frame = build_msg1_frame();
     t.send_existing(&target, &frame).await.unwrap();
-    assert!(
-        t.has_connection(&target).await,
-        "the promoted connection is pooled"
-    );
+    assert!(!t.pool.lock().table().unasked(&target));
     tokio::time::timeout(Duration::from_secs(5), dest_rx.recv())
         .await
         .expect("timeout waiting for packet")
@@ -156,23 +140,14 @@ async fn has_connection_reports_the_pool_and_never_promotes_a_finished_connect()
     dest.stop_async().await.unwrap();
 }
 
-/// A background connect that has finished is moved into the pool and
-/// carries the send, with no second connection opened.
+/// A connection that a background connect has opened carries the first send, with
+/// nobody having asked how the connect stands and no second connection opened.
 #[tokio::test]
-async fn send_existing_promotes_a_finished_background_connect_and_sends_on_it() {
+async fn send_existing_sends_on_a_connection_nobody_has_asked_about() {
     let (mut t, mut dest, mut dest_rx, target) = tor_behind_mock_proxy().await;
 
     t.connect_async(&target).await.unwrap();
-    let mut waited = 0;
-    while !t
-        .connecting
-        .try_lock()
-        .is_ok_and(|c| c.get(&target).is_some_and(|e| e.task.is_finished()))
-    {
-        assert!(waited < 150, "background connect never finished");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        waited += 1;
-    }
+    wait_connect_finished(&t, &target).await;
     let frame = build_msg1_frame();
     t.send_existing(&target, &frame).await.unwrap();
 
@@ -181,15 +156,41 @@ async fn send_existing_promotes_a_finished_background_connect_and_sends_on_it() 
         .expect("timeout waiting for packet")
         .expect("channel closed");
     assert_eq!(received.data, frame);
-    assert!(
-        t.connecting.lock().await.is_empty(),
-        "the finished connect was left in the connecting map"
-    );
+    t.pool.lock().assert_in_step();
     assert_eq!(t.stats().snapshot().connections_established, 1);
     assert_eq!(
         dest.stats().snapshot().connections_accepted,
         1,
         "the send used the background connection, not a new one"
+    );
+
+    t.stop_async().await.unwrap();
+    dest.stop_async().await.unwrap();
+}
+
+/// Asking how a connect stands while another thread uses the pool waits for the
+/// moment that takes. The connect here has finished, so the answer that it is
+/// still running would be wrong.
+#[tokio::test]
+async fn asking_how_a_finished_connect_stands_waits_for_the_pool() {
+    let (mut t, mut dest, _dest_rx, target) = tor_behind_mock_proxy().await;
+    t.connect_async(&target).await.unwrap();
+    wait_connect_finished(&t, &target).await;
+
+    let (taken, held) = std::sync::mpsc::channel();
+    let state = std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let _shared = t.pool.lock();
+            taken.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        });
+        held.recv().unwrap();
+        t.connection_state_sync(&target)
+    });
+    assert_eq!(
+        state,
+        ConnectionState::Connected,
+        "defect: a pool in use hid a finished connect"
     );
 
     t.stop_async().await.unwrap();
@@ -212,16 +213,7 @@ async fn send_existing_after_a_failed_background_connect_drops_it_so_a_new_one_c
     let target = TransportAddr::from_string("127.0.0.1:9");
 
     t.connect_async(&target).await.unwrap();
-    let mut waited = 0;
-    while !t
-        .connecting
-        .try_lock()
-        .is_ok_and(|c| c.get(&target).is_some_and(|e| e.task.is_finished()))
-    {
-        assert!(waited < 150, "background connect never finished");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        waited += 1;
-    }
+    wait_connect_finished(&t, &target).await;
     let result = t.send_existing(&target, &build_msg1_frame()).await;
 
     assert!(
@@ -229,32 +221,18 @@ async fn send_existing_after_a_failed_background_connect_drops_it_so_a_new_one_c
         "expected NotConnected, got {result:?}"
     );
     assert!(
-        t.connecting.lock().await.get(&target).is_none(),
-        "the failed connect was left in the connecting map"
+        !t.pool.lock().table().unasked(&target),
+        "the failed connect was left for someone to ask about"
     );
-    assert!(t.pool.lock().await.is_empty());
+    t.pool.lock().assert_in_step();
+    assert_eq!(t.pool.lock().table().total(), 0);
     t.connect_async(&target).await.unwrap();
     assert!(
-        t.connecting.lock().await.get(&target).is_some(),
+        t.pool.lock().table().dial(&target).is_some(),
         "connect_async did not start a new attempt"
     );
 
     t.stop_async().await.unwrap();
-}
-
-/// Wait until the background connect to `target` has finished, leaving
-/// it in the connecting map.
-async fn wait_background_finished(t: &TorTransport, target: &TransportAddr) {
-    let finished = wait_until(
-        || {
-            t.connecting
-                .try_lock()
-                .is_ok_and(|c| c.get(target).is_some_and(|e| e.task.is_finished()))
-        },
-        Duration::from_secs(3),
-    )
-    .await;
-    assert!(finished, "background connect to {target} never finished");
 }
 
 /// A background connect through a proxy that accepts the TCP connection
@@ -276,7 +254,7 @@ async fn background_connect_timeout_is_counted() {
     let target = TransportAddr::from_string("127.0.0.1:9");
 
     t.connect_async(&target).await.unwrap();
-    wait_background_finished(&t, &target).await;
+    wait_connect_finished(&t, &target).await;
 
     let stats = t.stats().snapshot();
     assert_eq!(stats.connect_timeouts, 1, "the timeout was not counted");

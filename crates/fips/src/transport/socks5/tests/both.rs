@@ -168,6 +168,26 @@ async fn a_failed_write_ends_the_connection_and_its_receive_loop(kind: Kind) {
     p.handle.stop().await.unwrap();
 }
 
+/// A connection the node has closed is read no further either: its receive loop,
+/// held here on a frame the node has not taken, is stopped by the close. Left alone
+/// it would hand that frame over later, and hold the socket until the far end closes.
+async fn a_close_stops_the_connections_receive_loop(kind: Kind) {
+    let mut p = blocked_on_delivery(kind).await;
+    p.handle.close_connection(&p.to).await;
+
+    assert_eq!(
+        p.rx.recv().await.map(|packet| packet.data),
+        Some(build_established_frame(8)),
+        "precondition: the first frame waited in the channel"
+    );
+    let next = timeout(Duration::from_millis(200), p.rx.recv()).await;
+    assert!(
+        next.is_err(),
+        "defect: {kind:?}: the receive loop outlived the close and delivered"
+    );
+    p.handle.stop().await.unwrap();
+}
+
 /// A closed connection whose writer is still waiting on its peer holds nothing
 /// back: the close returns at once, the connection is gone, and its address can be connected to again. That it waited
 /// all the while shows in the end, when the peer reads and gets every frame that
@@ -323,6 +343,11 @@ macro_rules! on_each {
             #[tokio::test]
             async fn a_failed_write_ends_the_connection_and_its_receive_loop() {
                 super::a_failed_write_ends_the_connection_and_its_receive_loop(Kind::$variant).await;
+            }
+
+            #[tokio::test]
+            async fn a_close_stops_the_connections_receive_loop() {
+                super::a_close_stops_the_connections_receive_loop(Kind::$variant).await;
             }
 
             #[tokio::test]

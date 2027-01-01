@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::config::TcpConfig;
-use crate::testutil::until_stopped;
+use crate::testutil::{until_stopped, wait_until};
 use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::tcp::TcpTransport;
@@ -60,18 +60,13 @@ pub(super) fn join_by_hand(
     remote: &TransportAddr,
     [writer, reader]: [JoinHandle<()>; 2],
 ) {
-    let conn = ProxiedConnection {
-        send_tx: tokio::sync::mpsc::channel(1).0,
-        path_tx: tokio::sync::mpsc::channel(1).0,
+    let key = PoolKey::outbound(remote.clone());
+    t.pool.lock().join(key, None, |_| Connection {
+        wake: Arc::default(),
         send_task: writer,
         recv_task: reader,
         mtu: 1400,
-        established_at: Instant::now(),
-        meta: (),
-        id: next_conn_id(),
-    };
-    let mut pool = t.pool.try_lock().expect("precondition: the pool is free");
-    pool.insert(remote.clone(), conn);
+    });
 }
 
 /// Give `t` a dial to `remote` that runs until it is stopped, and calls `then` as
@@ -81,7 +76,16 @@ pub(super) fn dial_by_hand(
     remote: &TransportAddr,
     then: impl FnOnce() + Send + 'static,
 ) {
-    let task = until_stopped(then);
-    let mut dials = t.connecting.try_lock().expect("precondition: nobody dials");
-    dials.insert(remote.clone(), ConnectingEntry { task });
+    t.pool.lock().dial(remote, |_| until_stopped(then));
+}
+
+/// Wait until the background connect to `target` has ended, without asking what it
+/// came to.
+pub(super) async fn wait_connect_finished(t: &NymTransport, target: &TransportAddr) {
+    let finished = wait_until(
+        || t.pool.lock().table().dial(target).is_none(),
+        Duration::from_secs(3),
+    )
+    .await;
+    assert!(finished, "background connect to {target} never finished");
 }

@@ -487,10 +487,12 @@ address semantics (.onion vs IP:port), and has significantly different
 latency characteristics. It reuses the FMP header-based stream reader
 (`transport/framing.rs`) for packet framing on the underlying TCP connection.
 
-The transport maintains two pools: a `ConnectingPool` for background
-SOCKS5 connection attempts, and an established pool of `TorConnection`
-entries. Each `TorConnection` holds a write half, a per-connection
-receive task, the negotiated MTU, and a connection timestamp.
+As on TCP, each peer has its own connection, and the transport keeps the
+established connections and the background connection attempts together
+behind one lock. The same table as TCP's, in `fips-core`
+(`transport/stream/table.rs`), decides who may join and which connection a
+peer's address stands for. The tasks that read and write a connection
+through the proxy are shared with the Nym transport (`transport/socks5/`).
 
 | Property | Value |
 | -------- | ----- |
@@ -502,8 +504,7 @@ receive task, the negotiated MTU, and a connection timestamp.
 
 ### Address Types
 
-The Tor transport accepts three address formats, parsed into a `TorAddr`
-enum:
+The Tor transport accepts three address formats:
 
 - **Onion**: `.onion:port` — connects to a Tor hidden service. Both
   sides anonymous. (e.g., `abcdef...xyz.onion:8443`)
@@ -524,7 +525,7 @@ The transport spawns a background tokio task that:
 
 1. Opens a SOCKS5 connection through the local Tor proxy
 2. Configures the socket: `TCP_NODELAY`, keepalive (30s)
-3. Returns the connected stream
+3. Puts the connection in the pool, where a send finds it from then on
 
 The call returns immediately. `connection_state(addr)` reports progress.
 Tor circuit establishment typically takes 10–60 seconds (vs milliseconds
@@ -534,6 +535,12 @@ would stall the entire FMP event loop.
 The connect timeout defaults to 120 seconds (vs 5 seconds for TCP),
 accounting for Tor circuit setup time. As on TCP, `send(addr, data)` never
 dials, and fails with `NotConnected` when there is no connection.
+
+What an attempt came to that nobody asks about is dropped as on TCP (see
+[Connection Establishment](#connection-establishment) there), after
+`connect_timeout_ms`, 120 seconds by default and never less than 30: a
+connection is closed by the next call to the transport, and a failure is
+forgotten.
 
 ### Inbound via Onion Service (Directory Mode)
 
@@ -553,6 +560,10 @@ per-connection receive loop using the shared FMP stream reader. Inbound
 connections arrive from `127.0.0.1` (Tor daemon's local forwarding); peer
 identity is resolved during the Noise IK handshake, not from the transport
 address.
+
+At most `max_inbound_connections` (64 by default) are open at once. There is
+no cap for each source, as TCP has: every connection comes from the Tor
+daemon's address, so such a cap would be one for the whole onion service.
 
 Configuration requires coordinating `torrc` and `fips.yaml`. The
 operator setup — torrc directives, `fips.yaml` `tor` section,
@@ -678,13 +689,14 @@ naturally deprioritizes the high-latency Nym links.
 
 The Nym transport is a separate `NymTransport` implementation. It reuses
 the FMP header-based stream reader (`transport/framing.rs`) for packet framing
-on the underlying byte stream, and follows the same connection-pool
-pattern as the TCP and Tor transports.
+on the underlying byte stream.
 
-It maintains two pools: a `ConnectingPool` for background SOCKS5
-connection attempts, and an established pool of `NymConnection` entries.
-Each `NymConnection` holds a write half, a per-connection receive task,
-the configured MTU, and a connection timestamp.
+Connections and background connection attempts are kept as on TCP and Tor,
+together behind one lock, and the same table in `fips-core`
+(`transport/stream/table.rs`) decides which connection a peer's address
+stands for. Since Nym only dials, its table lets nobody in. The tasks that
+read and write a connection are those of the Tor transport
+(`transport/socks5/`).
 
 | Property | Value |
 | -------- | ----- |
@@ -720,10 +732,10 @@ Connection setup follows the same non-blocking pattern as the TCP and
 Tor transports. When FMP needs to reach a peer, the node initiates a
 background connect (`connect_async`). The transport spawns a background
 tokio task that opens a SOCKS5 connection through the local
-`nym-socks5-client`, configures the socket (including TCP keepalive),
-splits the stream, and spawns a per-connection receive loop using the
-shared FMP stream reader. The call returns immediately while the connect
-proceeds in the background.
+`nym-socks5-client`, configures the socket (including TCP keepalive), and
+puts the connection in the pool, where its receive loop, using the shared
+FMP stream reader, and its writer start. The call returns immediately while
+the connect proceeds in the background.
 
 SOCKS5 connection setup through the mixnet can take much longer than a
 direct TCP connection because each connection traverses multiple mix
@@ -732,6 +744,14 @@ to 300 seconds (`connect_timeout_ms`). Non-blocking connect is essential
 here — a blocking connect would stall the FMP event loop for the
 duration of mixnet setup. As on TCP, `send(addr, data)` never dials, and
 fails with `NotConnected` when there is no connection.
+
+What an attempt came to that nobody asks about is dropped as on TCP, after
+`connect_timeout_ms`, 300 seconds by default and never less than 30: a
+connection is closed by the next call to the transport, and a failure is
+forgotten.
+
+A Nym connection has no read deadline, as none has on TCP and Tor that this
+end opened. A frame may take long through the mixnet.
 
 Each outbound packet is checked against the configured MTU before being
 written; an oversized packet is rejected with an MTU-exceeded error

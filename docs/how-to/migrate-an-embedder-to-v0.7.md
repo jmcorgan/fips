@@ -56,6 +56,42 @@ again: connect again before sending more.
 **Recorded in** the CHANGELOG's Unreleased section: the Library surface
 entry on sending over TCP, Tor and Nym.
 
+## A TCP, Tor or Nym connection counts as open from the moment it opens
+
+**What changed.** On these three, `has_connection` answers true, a send works
+and `close_connection` closes, as soon as a dial has opened its connection. In
+v0.6 they waited for a call to `connection_state` or a send, which
+took the finished dial over. It follows that:
+
+- a frame the far end sends is delivered from the moment the connection opens,
+  which may be before `connection_state` has answered `Connected`. In v0.6 it was
+  read only once the dial had been taken over;
+- a connection that the far end closes before you have asked is reported as
+  `ConnectionState::Failed("connection closed before it was used: ...")`,
+  once. In v0.6 it was reported as `Connected`;
+- `connect` starts a new dial when the last one failed or its connection has
+  closed, whether or not anyone asked how it went;
+- a connection that nobody asks about with `connection_state`, or sends on, is
+  closed once 30 s have passed, or the connect timeout if that is longer, as it
+  is on Tor and Nym, where it is 120 s and 300 s by default. A failure is
+  forgotten after the same time. There is no timer: the next call to the
+  transport does it. `has_connection` does not count as asking;
+- a send on a connection that is being torn down answers `NotConnected`. In v0.6
+  it could answer `SendFailed` with "connection writer gone", and was counted in
+  `send_errors`;
+- `connection_state` answers `Connecting` only while a dial runs. In v0.6 it could
+  also mean that the transport was in use at that moment;
+- `TcpStats`, `TorStats` and `NymStats` count a connection in
+  `connections_established`, and the first two in `pool_outbound`, when it opens,
+  not when it is first asked about.
+
+**What to do.** Nothing, if your program follows a `connect` with
+`connection_state`, as above. One that only watches `has_connection` has to
+ask `connection_state` once, or send, within that time.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Library surface
+entry on when a TCP, Tor or Nym connection counts as open.
+
 ## `fips::nostr::classify_datagram` is gone
 
 **What changed.** The library no longer exports this function, which told a

@@ -65,6 +65,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [docs/how-to/migrate-an-embedder-to-v0.7.md](docs/how-to/migrate-an-embedder-to-v0.7.md),
   shows how. The daemon already worked this way, so a node behaves as before.
 
+- **Changed for consumers of the library crate**: a TCP, Tor or Nym connection
+  counts as open from the moment it opens. `TransportHandle::has_connection`
+  reports it then, a send uses it, a frame from the far end is delivered and
+  `close_connection` closes it, without a call to `connection_state` first. A
+  connection that nobody asks about with `connection_state` or sends on is
+  closed after 30 s, or after the connect timeout if that is longer (by default
+  120 s on Tor and 300 s on Nym), by the next call to the transport, and a
+  failure nobody asks about is forgotten then. A send on a connection that is
+  being torn down answers `NotConnected`. The embedder migration guide has the
+  details.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a
@@ -291,6 +302,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connections open, and then refused every new inbound TCP connection until
   it was restarted.
 
+- A TCP, Tor or Nym connection that has just opened is no longer thrown away
+  when the node is busy. Before, the node could close it unused and go on as
+  if it were open, or log `no connection attempt found`, and the peer was
+  reached only by a later attempt.
+
 - A TCP connection that opens after the node has given up on it is no longer
   kept for good. It is closed after 30 s, or after
   `transports.tcp.connect_timeout_ms` if that is longer, the next time the
@@ -302,6 +318,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Transport connect failed` with
   `reason=connection closed before it was used: remote-closed`, and the
   retry starts from there. Before, the node waited for a handshake on it.
+
+- The same now holds for a Tor or Nym connection. One that opens after the node
+  has given up on it is closed after `transports.tor.connect_timeout_ms` or
+  `transports.nym.connect_timeout_ms` (120 s and 300 s by default, never less
+  than 30 s), the next time the node uses the transport. Before, it stayed until
+  the daemon was stopped and stood in for the node's next attempt at that
+  address. A connection the far end closes before the node has used it is logged
+  at once as `Transport connect failed`.
 
 - The Bluetooth transport no longer stops accepting inbound links after one
   failed accept, which lasted until the next restart. It logs the failure

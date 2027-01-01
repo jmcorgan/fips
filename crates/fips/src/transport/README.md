@@ -69,8 +69,7 @@ second channel.
 
 ## Files
 
-- `mod.rs`: everything listed above, plus `take_finished_connect` for the
-  background connects of Tor and Nym, and the module declarations with their
+- `mod.rs`: everything listed above, and the module declarations with their
   platform gates. It declares `conformance`, `error_tests`, `exit_tests` and
   the `test_dial` helpers from `tests/`, and still carries an inline
   `mod tests` block.
@@ -85,12 +84,11 @@ second channel.
 - `stream.rs`: lifecycle rules for the stream transports' per-connection
   writer and receive loops: process-wide connection ids
   (`next_conn_id`), `remove_own` (remove a pool entry only if it is this
-  connection's), which TCP leaves to its table of connections; and
-  `DrainingWriters`, which lets a closed connection's writer finish its queue
-  for up to `WRITER_DRAIN_TIMEOUT` (5 s, from `fips-core`) and lets stopping
-  the transport abort it, for all but TCP, whose table holds its closing
-  connections too. `finished_connect` reads what a
-  background connect's task came to, one that panicked included.
+  connection's); and `DrainingWriters`, which lets a closed connection's writer
+  finish its queue for up to `WRITER_DRAIN_TIMEOUT` (5 s, from `fips-core`) and
+  lets stopping the transport abort it. BLE uses these, and they are compiled only
+  where it is; TCP, Tor and Nym leave all of it to their table of connections. `finished_connect` reads what a background
+  connect's task came to, one that panicked included, for `pool.rs`.
 - `pool.rs`: `Pool`, what a stream transport holds beside its table of
   connections (`fips_core::transport::stream::table`), and the one lock around
   both, `Shared` being what it covers: the table; a `Connection` for each
@@ -106,9 +104,9 @@ second channel.
   each loop of a connection holds, which takes the connection out if the loop ends
   without having said why. `stop_writers` ends the writers of closed connections at
   a stop. It logs nothing, since a line's target names the transport it comes from:
-  whoever calls is given what to log. TCP uses it.
-- `stats_common.rs`: `PoolCounters`, inbound and outbound pool counts
-  shared by TCP and Tor.
+  whoever calls is given what to log. TCP, Tor and Nym use it.
+- `stats_common.rs`: `PoolCounters`, the inbound and outbound pool counts of TCP
+  and Tor, which `pool.rs` sets.
 - `sockbuf.rs` (Unix): `set_buffer`, socket buffer sizing that tries
   `SO_RCVBUFFORCE` / `SO_SNDBUFFORCE` first (past `net.core.rmem_max`,
   allowed with `CAP_NET_ADMIN`, which a node running its TUN device has)
@@ -140,7 +138,7 @@ second channel.
   send queue that is full.
 - `udp/`, `tcp/`, `ethernet/`, `ble/`, `tor/`, `nym/`: one directory per
   transport, each with a README.
-- `socks5/`: the dialer, pool and loops Tor and Nym share. Not a transport
+- `socks5/`: the dialer and the loops Tor and Nym share. Not a transport
   itself.
 - `tests/`: unit tests for the files at this level and the conformance
   suite every connection-oriented transport is run against. Its README

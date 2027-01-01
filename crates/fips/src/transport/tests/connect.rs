@@ -1,6 +1,6 @@
 //! How a connection comes to be, on the three transports that dial in the
-//! background: TCP, Tor and Nym. Only a connect opens one, never a send, and on
-//! TCP it is there to use from the moment it opens.
+//! background: TCP, Tor and Nym. Only a connect opens one, never a send, and it is
+//! there to use from the moment it opens.
 //!
 //! The first two tests call `finished_connect` itself. The others drive
 //! each transport through its handle, as the node does, and see a connect only
@@ -168,6 +168,25 @@ async fn refused(kind: Kind) -> (TransportHandle, TransportAddr) {
     (handle, TransportAddr::from_socket_addr(REFUSED))
 }
 
+/// As [`settled`], asked each time by a task that has spent its budget.
+async fn settled_on_a_spent_budget(
+    handle: &TransportHandle,
+    to: &TransportAddr,
+) -> ConnectionState {
+    let asking = async {
+        loop {
+            spend_budget().await;
+            match handle.connection_state(to) {
+                ConnectionState::Connecting => tokio::time::sleep(Duration::from_millis(1)).await,
+                other => return other,
+            }
+        }
+    };
+    tokio::time::timeout(LIMIT, asking)
+        .await
+        .expect("precondition: the connect ended")
+}
+
 /// How long a connection that must not be opened is given to reach the far
 /// end. One that is opened takes a few milliseconds.
 const QUIET: Duration = Duration::from_millis(200);
@@ -210,6 +229,22 @@ async fn a_connect_is_pooled_by_the_answer_that_reports_it(kind: Kind) {
 
     handle.connect(&to).await.unwrap();
     assert_eq!(settled(&handle, &to).await, ConnectionState::Connected);
+    assert!(
+        handle.has_connection(&to).await,
+        "{kind:?}: not in the pool"
+    );
+    handle.stop().await.unwrap();
+}
+
+/// The same, asked by a task that has spent its budget.
+async fn a_connect_asked_for_on_a_spent_budget_is_not_lost(kind: Kind) {
+    let (mut handle, to) = reachable(kind).await;
+    handle.connect(&to).await.unwrap();
+    assert_eq!(
+        settled_on_a_spent_budget(&handle, &to).await,
+        ConnectionState::Connected,
+        "defect: {kind:?} threw a finished connect away"
+    );
     assert!(
         handle.has_connection(&to).await,
         "{kind:?}: not in the pool"
@@ -349,6 +384,11 @@ macro_rules! on_each {
             #[tokio::test]
             async fn a_connect_is_pooled_by_the_answer_that_reports_it() {
                 super::a_connect_is_pooled_by_the_answer_that_reports_it(Kind::$variant).await;
+            }
+
+            #[tokio::test]
+            async fn a_connect_asked_for_on_a_spent_budget_is_not_lost() {
+                super::a_connect_asked_for_on_a_spent_budget_is_not_lost(Kind::$variant).await;
             }
 
             #[tokio::test]
@@ -624,7 +664,7 @@ async fn a_connection_asked_about_or_sent_on_in_time_is_kept(kind: Kind) {
     }
 }
 
-/// Each rule about a connection that has opened, on TCP.
+/// Each rule about a connection that has opened, on each of the three transports.
 macro_rules! once_opened {
     ($($kind:ident: $variant:ident),+) => {
         mod opened {
@@ -680,4 +720,4 @@ macro_rules! once_opened {
     };
 }
 
-once_opened!(tcp: Tcp);
+once_opened!(tcp: Tcp, tor: Tor, nym: Nym);

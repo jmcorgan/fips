@@ -2,10 +2,10 @@
 
 What a transport over byte streams decides: one that keeps a connection for
 each peer, with a writer and a reader of its own. The limits and names it works
-by, and the table of its connections. TCP in fips-mesh uses all of it, Tor and
-Nym the queue depths and the deadlines. The sockets, the tasks and the timers are
-the host's; it asks here how many, how long and which, so each host answers
-alike.
+by, and the table of its connections. TCP, Tor and Nym in fips-mesh use all of
+it, Nym with nobody let in, since it only dials. The sockets, the tasks and the
+timers are the host's; it asks here how many, how long and which, so each host
+answers alike.
 
 Hidden from the docs, and outside the crate's semver promise.
 

@@ -14,18 +14,17 @@ The module is `transport::tcp`. The node builds one `TcpTransport` per
 it the node-wide `node.limits.max_connections` and an inbound idle
 deadline derived from its link-liveness timers, and drives it through
 `TransportHandle::Tcp` in `../mod.rs`. `TcpConfig` is in
-`crates/fips/src/config/transport.rs`. The Tor transport (`../tor/`) follows the same
-accept and deadline pattern.
+`crates/fips/src/config/transport.rs`. The Tor transport (`../tor/`) accepts in the
+same way.
 
 What it decides is in `fips_core::transport::stream`
 (`crates/fips-core/src/transport/stream/`), with no socket, task or clock: the
-limits and names it works by, connection keys, queue depths, which cap applies,
-the deadlines and what counts as one source, which Tor and Nym share in part;
-and in its `table`, which connections there are, who may join, which one an
-address stands for, how long each may stay silent, how long one that nobody asks
-for is kept and which frame each writes next. The table, the tasks of its connections
-and the lock around both are in the pool (`../pool.rs`). The code here asks and
-acts.
+limits and names it works by, connection keys, queue depths, which cap applies, the
+deadlines and what counts as one source; and in its `table`, which Tor and Nym use
+too, which connections there are, who may join, which one an address stands for, how
+long each may stay silent, how long one that nobody asks for is kept and which frame
+each writes next. The table, the tasks of its connections and the lock around both
+are in the pool (`../pool.rs`). The code here asks and acts.
 
 ## Files
 

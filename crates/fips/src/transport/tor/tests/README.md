@@ -60,14 +60,16 @@ can reach its private items.
   first-frame and the idle deadline, that the second runs from the delivery of the
   last frame, and what a connection closed at one logs. A peer address that is
   used again while the last connection from it is still in the pool, whose two
-  tasks are stopped. That no order of accepting and ending leaves a slot taken,
-  and that a closed connection's slot is free while its writer is still stuck. A
-  plain socket connects where the Tor daemon would.
+  tasks are stopped. That a receive loop which ends at once does so after its
+  connection has joined, and that a closed connection's slot is free while its
+  writer is still stuck. A plain socket connects where the Tor daemon would.
 
 - `connect.rs`, declared from `mod.rs` as `mod connect_tests`: the background
-  connect through the mock SOCKS5 proxy in `../../socks5/mock.rs`. How a finished
-  one gets into the pool, and which counter a timeout, a refusal and any other
-  SOCKS failure each go to.
+  connect through the mock SOCKS5 proxy in `../../socks5/mock.rs`. That its
+  connection is there to use as it opens, whoever has asked, that a question asked
+  while the pool is in use waits for it, and which counter a timeout, a refusal and
+  any other SOCKS failure each go to. What becomes of a connection nobody asks
+  about is tested for each transport together in `../../tests/connect.rs`.
 
 - `send.rs`, declared from `mod.rs` as `mod send_tests`: a frame through the
   proxy, and `NotConnected`, with nothing dialled, when there is no connection.

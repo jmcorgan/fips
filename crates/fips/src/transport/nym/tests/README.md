@@ -11,9 +11,10 @@ fixed target, a TCP transport or a plain listener.
   a transport has by default, and the plain facts it gives about itself.
 - `addr.rs`, declared as `mod addr_tests`: which peer addresses can be dialled
   and which proxy addresses the start takes.
-- `connect.rs`, declared as `mod connect_tests`: the background connect. How a
-  finished one gets into the pool, and that a timeout and a SOCKS error are each
-  counted.
+- `connect.rs`, declared as `mod connect_tests`: the background connect. Its
+  connection is reported as soon as it has opened and carries the first send, with
+  nobody having asked; asking while the pool is in use waits for it; and a timeout
+  and a SOCKS error are each counted.
 - `send.rs`, declared as `mod send_tests`: a frame through the proxy;
   `NotConnected`, with nothing dialled, when there is no connection; and the
   refusal of a frame above the configured `mtu`.

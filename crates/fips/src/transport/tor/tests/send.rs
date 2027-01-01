@@ -78,7 +78,7 @@ async fn send_existing_without_connection_fails_fast_and_dials_nothing() {
         "expected NotConnected, got {result:?}"
     );
     assert!(
-        t.connecting.lock().await.is_empty(),
+        t.pool.lock().table().dial(&target).is_none(),
         "a connect was started"
     );
     assert_eq!(t.stats().snapshot().connections_established, 0);

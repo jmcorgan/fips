@@ -2,8 +2,8 @@
 
 The machinery the two SOCKS5-proxied transports, Tor (`../tor/`) and Nym
 (`../nym/`), share: the dialer that opens a connection through a local
-SOCKS5 proxy, the connection pool and pending-connect pool, the
-per-connection writer and receive loops, and the counters both carry. It
+SOCKS5 proxy, the per-connection writer and receive loops, and the counters
+both carry. Both keep their connections in the pool TCP uses (`../pool.rs`). It
 is not a transport of its own; nothing here is configured, and there is
 no `TransportHandle` arm for it. The module is `transport::socks5`; the
 dialer types are `pub`, everything else `pub(crate)`.
@@ -24,26 +24,21 @@ dialer types are `pub`, everything else `pub(crate)`.
   logs nothing; the calling transport does both. Only the CONNECT is under
   the timeout, not the socket setup. It carries an inline `mod tests`
   block.
-- `pool.rs`: `ProxiedConnection<M>`, one pooled connection: a data queue
-  (`SEND_QUEUE_DEPTH`, 64) and a path-message queue (`PATH_QUEUE_DEPTH`,
-  8), the writer and receive task handles, the MTU, the time established,
-  a connection id, and per-transport metadata `M` (Tor's direction for its
-  inbound and outbound counts, `()` for Nym). `ProxiedPool` maps a
-  transport address to a connection; `ConnectingPool` holds background
-  connects. `poll_connecting` reports a connection's state without
-  blocking (it uses `try_lock` and reports `Connecting` when it cannot
-  tell), and promotes a finished connect through a callback the transport
-  supplies. `existing_sender` finds the queue for a lane, promoting a
-  finished connect but never dialing; `is_pooled` only reads.
-  `proxied_send_loop` is the only place a write to a proxied stream is
-  awaited, and `proxied_receive_loop` reads whole FMP frames with
-  `crate::transport::framing` and delivers them to the node. Both take the
-  transport's statistics through the `ProxiedStats` trait. It carries an
-  inline `mod tests` block.
+- `conn.rs`: the connections of one such transport, which are in `../pool.rs`.
+  `Proxied` is what they have in common: the transport's name in the
+  log, its pool, its counters and where its frames go. Its `start` starts the two
+  loops of a connection, for one that was accepted and one that was dialled, and
+  its `dialled` reports what a dial came to: a connection joins the pool in the same
+  use of the lock, and a failure is kept there for whoever asks. `send_loop` is the
+  only place a write is awaited; it asks the table for one frame at a time.
+  `receive_loop` reads whole FMP frames, tells the table of each and is told how
+  long the next may take. `send` queues a frame and wakes the writer. It declares
+  `conn_tests` from `tests/`.
 - `stats.rs`: `ProxiedStatsBase`, the ten send, receive and connect
   counters both transports keep, embedded as `base` in `TorStats` and
-  `NymStats`. Each transport keeps its own flat snapshot type, so the JSON
-  it emits does not change with this sharing.
+  `NymStats`, and `ProxiedStats`, through which the shared code counts. Each
+  transport keeps its own flat snapshot type, so the JSON it emits does not
+  change with this sharing.
 - `mock.rs` (test only): `MockSocks5Server`, enough of SOCKS5 (RFC 1928,
   with RFC 1929 username and password) to accept a CONNECT and proxy
   bytes to a fixed target. Each connection is handled on its own task, so
@@ -53,7 +48,8 @@ dialer types are `pub`, everything else `pub(crate)`.
   suite in `../tests/conformance/` use it.
 - `tests/`: unit tests of the shared code kept out of the source files: the
   path-lane tests and those of a connection's bounds and end, run through each
-  transport. Its README names each file.
+  transport, and the tests of the two loops.
+  Its README names each file.
 
 ## Rules for this level
 
@@ -66,18 +62,16 @@ dialer types are `pub`, everything else `pub(crate)`.
   probe waits behind at most the frame being written. The path queue is
   bounded too, so a connection that has stopped draining still fails its
   path.
-- Teardown removes a pool entry only when it carries the loop's own
-  connection id (`crate::transport::stream::remove_own`), and runs the
-  transport's `on_remove` only when that removal returned the entry. A
-  loop that outlives its connection therefore cannot remove a newer
-  connection at the same address, and a concurrent close or stop cannot
-  count a removal twice.
+- Teardown takes out only the loop's own connection, by its id. A loop that
+  outlives its connection therefore cannot remove a newer connection at the same
+  address, and a concurrent close or stop cannot count a removal twice. However a
+  loop ends, its connection does not stay in the pool without it.
 - The receive loop bounds a frame by `framing::RECV_CEILING`, not the
   local `mtu`: nothing tells a sender its peer's `mtu`, so a peer
   configured higher would otherwise lose its connection on its first
   large frame.
-- The shared receive loop logs nothing when it stops; each transport's
-  wrapper logs the stop line, with whatever fields it carries.
+- The shared receive loops do not log that they stopped; each transport does, with
+  whatever fields it carries and under its own target.
 - The two queue depths are those of `fips_core::transport::stream`, which the
   TCP transport uses as well. Their comments give the reasoning for the values.
 - New unit tests go in `tests/`, not in a source file's inline block.

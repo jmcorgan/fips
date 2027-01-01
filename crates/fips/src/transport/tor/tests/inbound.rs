@@ -1,7 +1,7 @@
 //! Connections an onion service accepts: the inbound cap, the first-frame and
 //! idle deadlines, and a peer address that is used again.
 
-use super::test_common::{join_by_hand, onion_service};
+use super::test_common::{join_by_hand, make_config, onion_service};
 use super::*;
 use crate::config::DirectoryServiceConfig;
 use crate::testutil::{until_stopped, wait_until};
@@ -38,27 +38,22 @@ async fn test_directory_mode_accept_inbound() {
 }
 
 /// Drives `tor_accept_loop` directly: the only production path to it is
-/// `start_directory_mode`, which needs a Tor-managed hostname file and a
-/// running daemon, so it is not reachable from a unit test.
+/// `start_directory_mode`, which needs a Tor-managed hostname file.
 fn spawn_onion_accept_loop(
     listener: TcpListener,
     packet_tx: PacketTx,
     first_frame: Duration,
     idle: Duration,
-) -> (ProxiedPool<Direction>, Arc<TorStats>, JoinHandle<()>) {
-    let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-    let stats = Arc::new(TorStats::new());
-    let handle = tokio::spawn(tor_accept_loop(
-        listener,
-        TransportId::new(1),
-        packet_tx,
-        pool.clone(),
-        1400,
-        64,
-        InboundDeadline { first_frame, idle },
-        stats.clone(),
-    ));
-    (pool, stats, handle)
+) -> (Arc<Pool>, Arc<TorStats>, JoinHandle<()>) {
+    let t = TorTransport::new(TransportId::new(1), None, make_config(), packet_tx);
+    t.pool.lock().set_limits(Limits {
+        inbound: 64,
+        deadline: InboundDeadline { first_frame, idle },
+        ..Limits::default()
+    });
+    let listen = listener.local_addr().unwrap();
+    let handle = tokio::spawn(tor_accept_loop(listener, listen, 1400, t.proxied()));
+    (t.pool, t.stats, handle)
 }
 
 /// The deadline covers a *complete* first frame, not merely the first
@@ -137,7 +132,7 @@ async fn onion_connection_that_goes_silent_after_one_frame_releases_its_slot() {
         wait_until(|| stats.pool_inbound_count() == 0, Duration::from_secs(2)).await,
         "an onion connection silent after its first frame should lose its slot at the idle deadline"
     );
-    assert!(pool.lock().await.is_empty());
+    assert_eq!(pool.lock().table().total(), 0);
 
     drop(squatter);
     accept.abort();
@@ -173,160 +168,51 @@ async fn onion_connection_sending_a_frame_every_interval_below_the_idle_deadline
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    assert!(!pool.lock().await.is_empty());
+    assert_eq!(pool.lock().table().total(), 1);
 
     drop(peer);
     accept.abort();
 }
 
-/// The accept loop can be torn down between the pool insert and the
-/// `ready_tx.send()`: the sender is dropped, so `ready_rx.await` returns
-/// `Err`. The receive loop must still fall through to its cleanup, or the
-/// pooled entry and its inbound-counter increment are stranded with no
-/// task left to undo them. A bare `return` on the error path fails both
-/// assertions below.
-#[tokio::test]
-async fn onion_receive_loop_cleans_up_when_readiness_signal_is_dropped() {
-    let (tx, _rx) = packet_channel(10);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let listen = listener.local_addr().unwrap();
-    let client = TcpStream::connect(listen).await.unwrap();
-    let (server, peer_addr) = listener.accept().await.unwrap();
-    let remote = TransportAddr::from_string(&peer_addr.to_string());
-    let (read_half, _write_half) = server.into_split();
-
-    let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-    let stats = Arc::new(TorStats::new());
-    let id = next_conn_id();
-    pool.lock().await.insert(
-        remote.clone(),
-        ProxiedConnection {
-            send_tx: tokio::sync::mpsc::channel(1).0,
-            path_tx: tokio::sync::mpsc::channel(1).0,
-            send_task: tokio::spawn(async {}),
-            recv_task: tokio::spawn(async {}),
-            mtu: 1400,
-            established_at: Instant::now(),
-            meta: Direction::Inbound,
-            id,
-        },
-    );
-    stats.record_pool_inbound_added();
-    assert_eq!(stats.pool_inbound_count(), 1);
-
-    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
-    drop(ready_tx);
-
-    tor_receive_loop(
-        read_half,
-        TransportId::new(1),
-        remote.clone(),
-        id,
-        tx,
-        pool.clone(),
-        stats.clone(),
-        Direction::Inbound,
-        Some(InboundDeadline {
-            first_frame: Duration::from_millis(50),
-            idle: Duration::from_millis(50),
-        }),
-        Some(ready_rx),
-    )
-    .await;
-
-    assert!(
-        pool.lock().await.is_empty(),
-        "an aborted accept must not strand a pool entry"
-    );
-    assert_eq!(
-        stats.pool_inbound_count(),
-        0,
-        "an aborted accept must not strand an inbound-counter increment"
-    );
-    drop(client);
-}
-
-/// The losing interleaving, constructed rather than raced for: the peer is
-/// already gone when the receive task starts, so without the barrier the
-/// task runs its cleanup against an empty pool, removes nothing, and the
-/// accept loop's increment lands afterwards and is never undone.
+/// A connection's loop may have nothing to wait for: here the peer has closed
+/// before the loop starts. It still ends after its connection has joined, and
+/// takes it out. One that ended before would leave behind an entry and a slot
+/// that no task is left to give back.
 ///
-/// Break-check: pass `None` for `ready_rx`, or delete the `.await` on the
-/// barrier in the shared loop, and the spawned task completes immediately.
-/// The first assertion to go red is the "still parked" timeout below;
-/// the pool-empty and count-zero assertions red after it.
-#[tokio::test]
-async fn inbound_slot_is_released_when_the_peer_dies_before_the_pool_insert() {
+/// The loop runs on another thread while this one is still joining, and is
+/// given time to end too soon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loop_that_ends_at_once_cleans_up_after_its_connection_has_joined() {
     let (tx, _rx) = packet_channel(10);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let listen = listener.local_addr().unwrap();
-    let client = TcpStream::connect(listen).await.unwrap();
+    drop(TcpStream::connect(listen).await.unwrap());
     let (server, peer_addr) = listener.accept().await.unwrap();
-    let remote = TransportAddr::from_string(&peer_addr.to_string());
-    drop(client);
-    let (read_half, _write_half) = server.into_split();
 
-    let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-    let stats = Arc::new(TorStats::new());
-    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
-
-    let recv_pool = pool.clone();
-    let recv_stats = stats.clone();
-    let recv_addr = remote.clone();
-    let id = next_conn_id();
-    let mut handle = tokio::spawn(async move {
-        tor_receive_loop(
-            read_half,
-            TransportId::new(1),
-            recv_addr,
-            id,
-            tx,
-            recv_pool,
-            recv_stats,
-            Direction::Inbound,
-            Some(InboundDeadline {
-                first_frame: Duration::from_secs(5),
-                idle: Duration::from_secs(5),
-            }),
-            Some(ready_rx),
-        )
-        .await;
+    let t = TorTransport::new(TransportId::new(1), None, make_config(), tx);
+    let (of, stats) = (t.proxied(), t.stats());
+    let key = PoolKey::inbound(TransportAddr::from_socket_addr(peer_addr), listen);
+    t.pool.lock().join(key.clone(), Some(peer_addr.ip()), |id| {
+        let conn = of.start(server, &key, id, 1400);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !conn.recv_task.is_finished(),
+            "defect: the loop ended before its connection had joined"
+        );
+        conn
     });
-
     assert!(
-        tokio::time::timeout(Duration::from_millis(100), &mut handle)
-            .await
-            .is_err(),
-        "the receive loop must stay parked on the barrier until the accept tail runs"
-    );
-
-    // The accept loop's tail, in order: insert, count, release.
-    pool.lock().await.insert(
-        remote.clone(),
-        ProxiedConnection {
-            send_tx: tokio::sync::mpsc::channel(1).0,
-            path_tx: tokio::sync::mpsc::channel(1).0,
-            send_task: tokio::spawn(async {}),
-            recv_task: tokio::spawn(async {}),
-            mtu: 1400,
-            established_at: Instant::now(),
-            meta: Direction::Inbound,
-            id,
-        },
-    );
-    stats.record_pool_inbound_added();
-    let _ = ready_tx.send(());
-
-    handle.await.unwrap();
-
-    assert!(
-        pool.lock().await.is_empty(),
-        "the receive loop must remove the entry the accept loop inserted"
+        wait_until(
+            || t.pool.lock().table().total() == 0,
+            Duration::from_secs(3)
+        )
+        .await,
+        "defect: the connection was left in the pool with no loop"
     );
     assert_eq!(
-        stats.pool_inbound_count(),
-        0,
-        "a peer that dies before the pool insert must not leak its inbound slot"
+        (stats.pool_inbound_count(), stats.snapshot().recv_errors),
+        (0, 1),
+        "defect: (inbound slots held, connections read to their end)"
     );
 }
 
@@ -355,39 +241,13 @@ async fn colliding_pool_key_releases_the_slot_of_the_entry_it_evicts() {
     let client_addr = sock.local_addr().unwrap().as_socket().unwrap();
     let remote = TransportAddr::from_string(&client_addr.to_string());
 
-    let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-    let stats = Arc::new(TorStats::new());
+    let (pool, stats, accept) =
+        spawn_onion_accept_loop(listener, tx, Duration::from_secs(5), Duration::from_secs(5));
 
     // The stale entry: a receive task that never finishes, so nothing
     // removes it before the colliding accept arrives.
-    pool.lock().await.insert(
-        remote.clone(),
-        ProxiedConnection {
-            send_tx: tokio::sync::mpsc::channel(1).0,
-            path_tx: tokio::sync::mpsc::channel(1).0,
-            send_task: tokio::spawn(async {}),
-            recv_task: tokio::spawn(std::future::pending::<()>()),
-            mtu: 1400,
-            established_at: Instant::now(),
-            meta: Direction::Inbound,
-            id: next_conn_id(),
-        },
-    );
-    stats.record_pool_inbound_added();
-
-    let accept = tokio::spawn(tor_accept_loop(
-        listener,
-        TransportId::new(1),
-        tx,
-        pool.clone(),
-        1400,
-        64,
-        InboundDeadline {
-            first_frame: Duration::from_secs(5),
-            idle: Duration::from_secs(5),
-        },
-        stats.clone(),
-    ));
+    let tasks = [tokio::spawn(async {}), tokio::spawn(std::future::pending())];
+    join_by_hand(&pool, &remote, Some(listen), tasks);
 
     sock.connect(&listen.into()).unwrap();
 
@@ -405,7 +265,7 @@ async fn colliding_pool_key_releases_the_slot_of_the_entry_it_evicts() {
         1,
         "evicting a stale entry must release its slot, not stack a second one"
     );
-    assert_eq!(pool.lock().await.len(), 1);
+    assert_eq!(pool.lock().table().total(), 1);
 
     accept.abort();
     drop(sock);
@@ -441,7 +301,7 @@ async fn onion_accept_teardown_removes_its_own_entry() {
         .expect("timeout waiting for the frame")
         .expect("packet channel closed");
     assert_eq!(packet.remote_addr, remote);
-    assert!(pool.lock().await.contains_key(&remote));
+    assert!(pool.lock().find(&remote).is_some());
     assert_eq!(stats.pool_inbound_count(), 1);
 
     drop(client);
@@ -450,7 +310,7 @@ async fn onion_accept_teardown_removes_its_own_entry() {
         "the receive loop should release the inbound slot"
     );
     assert!(
-        !pool.lock().await.contains_key(&remote),
+        pool.lock().find(&remote).is_none(),
         "the receive loop should remove its own entry"
     );
 
@@ -477,40 +337,15 @@ async fn evicting_a_colliding_onion_entry_stops_its_writer() {
     let client_addr = sock.local_addr().unwrap().as_socket().unwrap();
     let remote = TransportAddr::from_string(&client_addr.to_string());
 
-    let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-    let stats = Arc::new(TorStats::new());
+    let (pool, stats, accept) =
+        spawn_onion_accept_loop(listener, tx, Duration::from_secs(5), Duration::from_secs(5));
     let (guard_tx, guard_rx) = tokio::sync::oneshot::channel::<()>();
-    pool.lock().await.insert(
-        remote.clone(),
-        ProxiedConnection {
-            send_tx: tokio::sync::mpsc::channel(1).0,
-            path_tx: tokio::sync::mpsc::channel(1).0,
-            send_task: tokio::spawn(async move {
-                let _guard = guard_tx;
-                std::future::pending::<()>().await
-            }),
-            recv_task: tokio::spawn(std::future::pending::<()>()),
-            mtu: 1400,
-            established_at: Instant::now(),
-            meta: Direction::Inbound,
-            id: next_conn_id(),
-        },
-    );
-    stats.record_pool_inbound_added();
-
-    let accept = tokio::spawn(tor_accept_loop(
-        listener,
-        TransportId::new(1),
-        tx,
-        pool.clone(),
-        1400,
-        64,
-        InboundDeadline {
-            first_frame: Duration::from_secs(5),
-            idle: Duration::from_secs(5),
-        },
-        stats.clone(),
-    ));
+    let writer = tokio::spawn(async move {
+        let _guard = guard_tx;
+        std::future::pending::<()>().await
+    });
+    let reader = tokio::spawn(std::future::pending());
+    join_by_hand(&pool, &remote, Some(listen), [writer, reader]);
 
     sock.connect(&listen.into()).unwrap();
     assert!(
@@ -769,7 +604,7 @@ async fn evicting_a_colliding_onion_entry_stops_its_receive_loop() {
         move || ended.store(true, Ordering::Relaxed)
     });
     let writer = tokio::spawn(std::future::pending());
-    join_by_hand(&t.pool, &t.stats, &remote, Some(listen), [writer, reader]);
+    join_by_hand(&t.pool, &remote, Some(listen), [writer, reader]);
     // It has to run once before it can be stopped.
     tokio::time::sleep(Duration::from_millis(10)).await;
     assert!(!ended.load(Ordering::Relaxed), "precondition: it runs");

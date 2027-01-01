@@ -10,13 +10,14 @@ use crate::transport::test_dial::connected;
 /// A connection displaced from the pool by a newer one at the same address
 /// must not remove the newer one when its own receive loop ends.
 ///
-/// Both are built by `promote_connection`, and the MTU marks which entry
+/// Both join as one that a dial opened does, and the MTU marks which entry
 /// is pooled. The last step checks the newer connection still removes its
 /// own entry.
 #[tokio::test]
 async fn nym_displaced_connection_cannot_remove_its_successor() {
     let (tx, _rx) = packet_channel(32);
-    let nym = NymTransport::new(TransportId::new(1), None, make_config(), tx);
+    let mut nym = NymTransport::new(TransportId::new(1), None, make_config(), tx);
+    nym.start_async().await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let listen = listener.local_addr().unwrap();
     let remote = TransportAddr::from_string(&listen.to_string());
@@ -26,12 +27,15 @@ async fn nym_displaced_connection_cannot_remove_its_successor() {
     let b = TcpStream::connect(listen).await.unwrap();
     let (sb, _) = listener.accept().await.unwrap();
 
-    nym.promote_connection(&remote, a, 1400);
-    nym.promote_connection(&remote, b, 1300);
+    let of = nym.proxied();
+    of.join_dialled(&mut nym.pool.lock(), &remote, a, 1400);
+    // Let its loop start and wait for a frame, before it is displaced.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    of.join_dialled(&mut nym.pool.lock(), &remote, b, 1300);
     {
-        let pool = nym.pool.lock().await;
-        assert_eq!(pool.len(), 1);
-        assert_eq!(pool.get(&remote).map(|c| c.mtu), Some(1300));
+        let shared = nym.pool.lock();
+        assert_eq!(shared.table().total(), 1);
+        assert_eq!(shared.find(&remote).map(|c| c.mtu), Some(1300));
     }
 
     drop(sa);
@@ -45,7 +49,7 @@ async fn nym_displaced_connection_cannot_remove_its_successor() {
     );
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
-        nym.pool.lock().await.get(&remote).map(|c| c.mtu),
+        nym.pool.lock().find(&remote).map(|c| c.mtu),
         Some(1300),
         "the displaced connection's teardown removed its successor"
     );
@@ -61,7 +65,7 @@ async fn nym_displaced_connection_cannot_remove_its_successor() {
     );
     assert!(
         wait_until(
-            || nym.pool.try_lock().map(|p| p.is_empty()).unwrap_or(false),
+            || nym.pool.lock().table().total() == 0,
             Duration::from_secs(2)
         )
         .await,
@@ -82,12 +86,12 @@ async fn nym_connect_teardown_removes_its_own_entry() {
         .expect("timeout waiting for packet")
         .expect("channel closed");
     assert_eq!(received.data, frame);
-    assert_eq!(nym.pool.lock().await.len(), 1);
+    assert_eq!(nym.pool.lock().table().total(), 1);
 
     dest.stop_async().await.unwrap();
     assert!(
         wait_until(
-            || nym.pool.try_lock().map(|p| p.is_empty()).unwrap_or(false),
+            || nym.pool.lock().table().total() == 0,
             Duration::from_secs(5)
         )
         .await,

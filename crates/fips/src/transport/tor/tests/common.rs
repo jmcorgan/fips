@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::config::{DirectoryServiceConfig, TcpConfig};
-use crate::testutil::until_stopped;
+use crate::testutil::{until_stopped, wait_until};
 use crate::transport::packet_channel;
+use crate::transport::pool::Left;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::tcp::TcpTransport;
 
@@ -47,34 +48,23 @@ pub(super) async fn tor_behind_mock_proxy() -> (
 }
 
 /// Put a connection with these two tasks into `pool`: one that the listener at
-/// `accepted_on` took in, or one this end opened.
+/// `accepted_on` took in, or one this end opened. Returns the one it replaced.
 pub(super) fn join_by_hand(
-    pool: &ProxiedPool<Direction>,
-    stats: &TorStats,
+    pool: &Pool,
     remote: &TransportAddr,
     accepted_on: Option<SocketAddr>,
     [writer, reader]: [JoinHandle<()>; 2],
-) {
-    let meta = match accepted_on {
-        Some(_) => Direction::Inbound,
-        None => Direction::Outbound,
+) -> Option<Left> {
+    let key = PoolKey {
+        remote: remote.clone(),
+        local: accepted_on,
     };
-    let conn = ProxiedConnection {
-        send_tx: tokio::sync::mpsc::channel(1).0,
-        path_tx: tokio::sync::mpsc::channel(1).0,
+    pool.lock().join(key, None, |_| Connection {
+        wake: Arc::default(),
         send_task: writer,
         recv_task: reader,
         mtu: 1400,
-        established_at: Instant::now(),
-        meta,
-        id: next_conn_id(),
-    };
-    let mut pool = pool.try_lock().expect("precondition: the pool is free");
-    pool.insert(remote.clone(), conn);
-    match meta {
-        Direction::Inbound => stats.record_pool_inbound_added(),
-        Direction::Outbound => stats.record_pool_outbound_added(),
-    }
+    })
 }
 
 /// Give `t` a dial to `remote` that runs until it is stopped, and calls `then` as
@@ -84,9 +74,18 @@ pub(super) fn dial_by_hand(
     remote: &TransportAddr,
     then: impl FnOnce() + Send + 'static,
 ) {
-    let task = until_stopped(then);
-    let mut dials = t.connecting.try_lock().expect("precondition: nobody dials");
-    dials.insert(remote.clone(), ConnectingEntry { task });
+    t.pool.lock().dial(remote, |_| until_stopped(then));
+}
+
+/// Wait until the background connect to `target` has ended, without asking what it
+/// came to.
+pub(super) async fn wait_connect_finished(t: &TorTransport, target: &TransportAddr) {
+    let finished = wait_until(
+        || t.pool.lock().table().dial(target).is_none(),
+        Duration::from_secs(3),
+    )
+    .await;
+    assert!(finished, "background connect to {target} never finished");
 }
 
 /// A started transport in `directory` mode that hands its frames to `tx`, and

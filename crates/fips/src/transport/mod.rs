@@ -906,42 +906,6 @@ pub struct TransportCongestion {
 }
 
 // ============================================================================
-// Background Connects
-// ============================================================================
-
-/// Take the background connect for `addr` out of `connecting` if its task
-/// has finished, and return what it produced.
-///
-/// Returns `None`, leaving the map untouched, when there is no attempt for
-/// the address or it is still running.
-pub(crate) fn take_finished_connect<E>(
-    connecting: &mut std::collections::HashMap<TransportAddr, E>,
-    addr: &TransportAddr,
-) -> Option<stream::ConnectOutcome>
-where
-    E: AsMut<tokio::task::JoinHandle<stream::ConnectOutcome>>,
-{
-    use futures::FutureExt;
-
-    let task = connecting.get_mut(addr)?.as_mut();
-    if !task.is_finished() {
-        return None;
-    }
-    // Polling a JoinHandle spends the caller's cooperative budget, and with
-    // none left it reads pending even though the task has finished. Poll it
-    // unconstrained, and remove the entry only once its output is in hand,
-    // so a connected stream is never dropped unread.
-    let joined = tokio::task::unconstrained(task).now_or_never()?;
-    connecting.remove(addr);
-    match joined {
-        Ok(outcome) => Some(outcome),
-        Err(e) => Some(Err(TransportError::LinkFailed(format!(
-            "connect task failed: {e}"
-        )))),
-    }
-}
-
-// ============================================================================
 // Transport Handle
 // ============================================================================
 
@@ -1024,11 +988,10 @@ impl TransportHandle {
 
     /// Send data only over a connection that already exists.
     ///
-    /// On TCP, a connection is there to use from the moment a background connect
-    /// has opened it. On Tor and Nym, a connect that has finished is taken into
-    /// the pool here and used. With no connection the call fails at once with
-    /// [`TransportError::NotConnected`] and opens nothing. BLE answers the same
-    /// when it holds no connection, but also starts a connect in the
+    /// On TCP, Tor and Nym, a connection is there to use from the moment a
+    /// background connect has opened it. With no connection the call fails at once
+    /// with [`TransportError::NotConnected`] and opens nothing. BLE answers the
+    /// same when it holds no connection, but also starts a connect in the
     /// background, so a later send can find one. Connectionless transports
     /// have no connection to look up and just send.
     ///
@@ -1067,15 +1030,12 @@ impl TransportHandle {
     /// Whether a connection to `addr` is already pooled: true exactly when
     /// [`send_existing`](Self::send_existing) would find one there.
     ///
-    /// Starts nothing and takes nothing. On TCP a connection is pooled as soon
-    /// as a background connect has opened it, and is reported from then on. On
-    /// Tor and Nym a finished connect is pooled by the first
-    /// [`connection_state`](Self::connection_state) or send that finds it, not
-    /// by this: until then it is reported false, although `send_existing` would
-    /// promote it and send. Unlike `connection_state` on those two, this never
-    /// reports a connection absent because the pool lock was busy.
-    /// Connectionless transports have no connection to look up and report true,
-    /// as `connection_state` does.
+    /// Starts nothing. On TCP, Tor and Nym a connection is pooled as soon as a
+    /// background connect has opened it, and is reported from then on. This does
+    /// not count as asking about it, as
+    /// [`connection_state`](Self::connection_state) does: see
+    /// [`connect`](Self::connect). Connectionless transports have no connection to
+    /// look up and report true, as `connection_state` does.
     pub async fn has_connection(&self, addr: &TransportAddr) -> bool {
         match self {
             TransportHandle::Udp(_) => true,
@@ -1487,9 +1447,9 @@ impl TransportHandle {
     /// (UDP, Ethernet), this is a no-op that returns Ok immediately.
     ///
     /// A caller that no longer wants the connection closes it, once it has
-    /// opened, with [`close_connection`](Self::close_connection). On TCP one that
-    /// nobody asks about or sends on is also closed by a later call to the
-    /// transport, after 30 s, or the connect timeout if that is longer.
+    /// opened, with [`close_connection`](Self::close_connection). On TCP, Tor and
+    /// Nym one that nobody asks about or sends on is also closed by a later call
+    /// to the transport, after 30 s, or the connect timeout if that is longer.
     ///
     /// Poll `connection_state()` to check when the connection is ready.
     pub async fn connect(&self, addr: &TransportAddr) -> Result<(), TransportError> {
@@ -1512,12 +1472,9 @@ impl TransportHandle {
     /// For connectionless transports, always returns `ConnectionState::Connected`
     /// (they are always "connected"). For connection-oriented transports, returns
     /// the current state of the background connection attempt. A failed one is
-    /// reported once. On TCP that includes a connection that has opened and was
-    /// closed by the far end before anyone asked.
-    ///
-    /// On Tor and Nym, `Connecting` can also mean that the pool was in use and
-    /// the question has to be asked again. TCP waits for the moment that takes,
-    /// so there it always means that a connect is running.
+    /// reported once. On TCP, Tor and Nym that includes a connection that has
+    /// opened and was closed by the far end before anyone asked, and `Connecting`
+    /// always means that a connect is running.
     pub fn connection_state(&self, addr: &TransportAddr) -> ConnectionState {
         match self {
             TransportHandle::Udp(_) => ConnectionState::Connected,
@@ -1837,49 +1794,7 @@ mod exit_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::stream::ConnectOutcome;
     use super::*;
-
-    /// A connecting-pool entry holding only its connect task.
-    struct TaskEntry(tokio::task::JoinHandle<ConnectOutcome>);
-
-    impl AsMut<tokio::task::JoinHandle<ConnectOutcome>> for TaskEntry {
-        /// The background connect task.
-        fn as_mut(&mut self) -> &mut tokio::task::JoinHandle<ConnectOutcome> {
-            &mut self.0
-        }
-    }
-
-    /// A finished connect is handed back even when the calling task has
-    /// spent its cooperative budget, which makes a plain poll of the task
-    /// read pending. Losing it there would close a connected stream unseen.
-    #[tokio::test]
-    async fn take_finished_connect_returns_the_outcome_when_the_caller_budget_is_spent() {
-        let addr = TransportAddr::from_socket_addr("192.0.2.1:2121".parse().unwrap());
-        let task = tokio::spawn(async { Err(TransportError::ConnectionRefused) });
-        while !task.is_finished() {
-            tokio::task::yield_now().await;
-        }
-        let mut connecting = std::collections::HashMap::from([(addr.clone(), TaskEntry(task))]);
-
-        for _ in 0..10_000 {
-            if !tokio::task::coop::has_budget_remaining() {
-                break;
-            }
-            tokio::task::consume_budget().await;
-        }
-        assert!(
-            !tokio::task::coop::has_budget_remaining(),
-            "the test runtime must budget this task, or the case is not exercised"
-        );
-
-        let outcome = take_finished_connect(&mut connecting, &addr);
-        assert!(
-            matches!(outcome, Some(Err(TransportError::ConnectionRefused))),
-            "finished connect not returned: {outcome:?}"
-        );
-        assert!(connecting.is_empty());
-    }
 
     /// The resolver's order is not ours: a DNS64 answer sorts the synthesized
     /// AAAA first. A bound socket gets an answer of its own family when there

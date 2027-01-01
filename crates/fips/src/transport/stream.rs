@@ -4,17 +4,24 @@
 //! pooled connection its own writer task and receive loop, and either loop
 //! can outlive the pool entry it was created with. The rules for when such a
 //! loop may touch the pool, and for how a closed connection's writer ends, are
-//! written once here for all but TCP, whose table of connections holds them.
-//! What the task of a background connect on TCP came to is here too.
+//! held by the table of connections TCP, Tor and Nym use, and are written here
+//! for BLE, and compiled only where that is. What a background connect's task came
+//! to is here for the other three.
 
+#[cfg(ble_available)]
 use std::collections::HashMap;
+#[cfg(any(test, ble_available))]
 use std::time::Duration;
 
+#[cfg(ble_available)]
 pub(crate) use fips_core::transport::stream::WRITER_DRAIN_TIMEOUT;
 use futures::FutureExt;
+#[cfg(ble_available)]
 use portable_atomic::{AtomicU64, Ordering};
 use tokio::net::TcpStream;
-use tokio::task::{AbortHandle, JoinHandle};
+#[cfg(ble_available)]
+use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 
 use super::TransportError;
 
@@ -23,19 +30,23 @@ use super::TransportError;
 /// The pool is keyed by address, and a newer connection can take an address
 /// while an older connection's writer or receive loop is still running. The
 /// id tells the two apart.
+#[cfg(ble_available)]
 pub(crate) type ConnId = u64;
 
 /// Source of connection ids. Process-wide rather than per transport, because
 /// the accept loops that build connections are free functions with no
 /// transport instance to hold a counter.
+#[cfg(ble_available)]
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Hand out an id no other connection in this process has had.
+#[cfg(ble_available)]
 pub(crate) fn next_conn_id() -> ConnId {
     NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// A pooled stream connection that knows its own [`ConnId`].
+#[cfg(ble_available)]
 pub(crate) trait PooledConn {
     /// The id this connection's writer and receive loop were given.
     fn conn_id(&self) -> ConnId;
@@ -52,6 +63,7 @@ pub(crate) trait PooledConn {
 /// key. The identity check is the same either way, and it stays necessary
 /// after a key is made more specific, because a peer can still reconnect on
 /// the same four-tuple.
+#[cfg(ble_available)]
 pub(crate) fn remove_own<K, C>(pool: &mut HashMap<K, C>, key: &K, id: ConnId) -> Option<C>
 where
     K: std::hash::Hash + Eq,
@@ -87,6 +99,7 @@ pub(crate) fn finished_connect<T>(task: &mut JoinHandle<T>) -> Option<Result<T, 
 /// which ends as soon as the writer does; the returned handle is that task's.
 /// A writer stopped at the bound has ended, and dropped its write half, by the
 /// time that task does.
+#[cfg(ble_available)]
 fn drain_writer(send_task: JoinHandle<()>, bound: Duration) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut send_task = send_task;
@@ -102,12 +115,14 @@ fn drain_writer(send_task: JoinHandle<()>, bound: Duration) -> JoinHandle<()> {
 ///
 /// A closed connection is out of the pool, so the pool's own teardown on stop
 /// cannot reach its writer.
+#[cfg(ble_available)]
 #[derive(Default)]
 pub(crate) struct DrainingWriters {
     /// Each draining writer's abort handle, beside the drain timer awaiting it.
     entries: std::sync::Mutex<Vec<(AbortHandle, JoinHandle<()>)>>,
 }
 
+#[cfg(ble_available)]
 impl DrainingWriters {
     /// Let `send_task` finish what is queued, within `bound`, and keep it
     /// where [`stop`](Self::stop) can reach it.
@@ -241,6 +256,7 @@ mod tests {
     ///
     /// The writer holds a oneshot sender and never finishes, so the sender is
     /// dropped only if the task is aborted.
+    #[cfg(ble_available)]
     #[tokio::test]
     async fn drain_writer_aborts_a_writer_that_outlives_the_bound() {
         let (guard_tx, guard_rx) = tokio::sync::oneshot::channel::<()>();
@@ -264,6 +280,7 @@ mod tests {
     }
 
     /// The wait ends when the writer does, not when the bound expires.
+    #[cfg(ble_available)]
     #[tokio::test]
     async fn drain_writer_ends_as_soon_as_the_writer_does() {
         let writer = tokio::spawn(async {});
@@ -276,6 +293,7 @@ mod tests {
 
     /// A writer that never finishes, holding a oneshot sender so that the
     /// sender is dropped only once the task has been aborted.
+    #[cfg(ble_available)]
     fn guard_writer() -> (JoinHandle<()>, tokio::sync::oneshot::Receiver<()>) {
         let (guard_tx, guard_rx) = tokio::sync::oneshot::channel::<()>();
         let writer = tokio::spawn(async move {
@@ -286,6 +304,7 @@ mod tests {
     }
 
     /// Whether a guard writer's sender has been dropped.
+    #[cfg(ble_available)]
     fn guard_dropped(guard_rx: &mut tokio::sync::oneshot::Receiver<()>) -> bool {
         matches!(
             guard_rx.try_recv(),
@@ -295,6 +314,7 @@ mod tests {
 
     /// Stopping the drains ends a writer still inside its bound, and the
     /// writer has ended by the time `stop` returns.
+    #[cfg(ble_available)]
     #[tokio::test]
     async fn stopping_the_drains_ends_a_writer_still_draining() {
         let draining = DrainingWriters::default();
@@ -315,6 +335,7 @@ mod tests {
     /// is added, so a long-lived transport does not accumulate them. A stop
     /// on an empty registry returns at once, and the registry still works
     /// after a stop.
+    #[cfg(ble_available)]
     #[tokio::test]
     async fn a_finished_drain_leaves_no_entry() {
         let draining = DrainingWriters::default();

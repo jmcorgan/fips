@@ -292,8 +292,8 @@ faults! {
     /// The Tor and Nym receive loop bounds frames by the connection's own
     /// `mtu` instead of the receive ceiling.
     ProxiedRecvBoundedByMtu,
-    /// A connect on TCP to an address that is already being connected to dials
-    /// it again, beside the first.
+    /// A connect on TCP, Tor or Nym to an address that is already being
+    /// connected to dials it again, beside the first.
     SecondDialStarts,
     /// Stopping the TCP, Tor or Nym transport leaves its running connects to
     /// finish.
