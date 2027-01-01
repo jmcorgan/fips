@@ -11,6 +11,7 @@ use crate::node::session::effect::{
 use crate::proto::fsp::wire::{FSP_COMMON_PREFIX_SIZE, FSP_HEADER_SIZE, parse_encrypted_coords};
 use crate::proto::fsp::{SessionAck, SessionSetup};
 use crate::proto::stp::TreeCoordinate;
+use fips_core::noise::{HANDSHAKE_MSG2_SIZE, HANDSHAKE_MSG3_SIZE};
 use fips_core::proto::rekey::{MsgKind, NodeKeys, Role};
 use fips_core::utils::verdict::{Cause, Verdict};
 
@@ -460,22 +461,52 @@ fn a_rekey_moves_both_sides_to_new_keys_and_brings_no_session_up() {
     assert!(!seen.iter().any(up), "defect: a rekey brings it up again");
 }
 
+/// Whether a handshake is a session's first, and when: one that starts at 1 s
+/// and the rekey that `end`'s settings make due after it.
+fn first_and_rekey(end: &End) -> [(bool, SessionInstant); 2] {
+    let start = session_at(1_000);
+    let secs = end.node.rekey.after_secs + crate::node::REKEY_JITTER_SECS as u64 + 1;
+    [(true, start), (false, session_after(start, secs * 1_000))]
+}
+
+/// The msg1 of the attempt `a` starts at `now` toward `b`: its first, or the
+/// rekey that is due.
+fn attempt(a: &mut End, b: &mut End, opening: bool, now: SessionInstant) -> Vec<u8> {
+    if opening {
+        return a.dial(b, now);
+    }
+    let _ = b.poll(a.addr(), now);
+    noise(&a.poll(b.addr(), now), MsgKind::Setup)
+}
+
+/// The two ends of a session negotiate once, in its first handshake.
+#[test]
+fn only_the_ack_and_msg3_of_a_first_handshake_carry_a_negotiation_payload() {
+    let (mut a, mut b) = (end(), end());
+    for (opening, now) in first_and_rekey(&a) {
+        let msg1 = attempt(&mut a, &mut b, opening, now);
+        let msg2 = noise(&b.setup(&a, msg1, now), MsgKind::Ack);
+        let msg3 = noise(&a.ack(b.addr(), msg2.clone(), now), MsgKind::Msg3);
+        assert_eq!(
+            (
+                msg2.len() > HANDSHAKE_MSG2_SIZE,
+                msg3.len() > HANDSHAKE_MSG3_SIZE
+            ),
+            (opening, opening),
+            "defect: the ack and the msg3, opening {opening}"
+        );
+        let _ = b.msg3(a.addr(), msg3, now);
+    }
+}
+
 /// Somebody else answers this node's setups, under the peer's address. That is
 /// told from an ack that does not read, and the peer's own ack still completes
 /// each attempt.
 #[test]
 fn an_ack_under_another_key_is_counted_apart_and_leaves_the_attempt_to_the_peers_own() {
     let (mut a, mut b) = (end(), end());
-    let start = session_at(1_000);
-    let secs = a.node.rekey.after_secs + crate::node::REKEY_JITTER_SECS as u64 + 1;
-    let late = session_after(start, secs * 1_000);
-    for (opening, now) in [(true, start), (false, late)] {
-        let msg1 = if opening {
-            a.dial(&b, now)
-        } else {
-            let _ = b.poll(a.addr(), now);
-            noise(&a.poll(b.addr(), now), MsgKind::Setup)
-        };
+    for (opening, now) in first_and_rekey(&a) {
+        let msg1 = attempt(&mut a, &mut b, opening, now);
         let foreign = noise(&end().setup(&a, msg1.clone(), now), MsgKind::Ack);
         let src = b.addr();
         assert_eq!(
