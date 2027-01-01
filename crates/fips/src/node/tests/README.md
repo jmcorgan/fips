@@ -223,8 +223,9 @@ it holds the node to. In outline:
   that it is up and is told of as gone), `session_packets.rs`
   (what a data message allocates each way, and what one sent from the hold does,
   that a frame moves its session to new
-  keys before it is delivered, the size a session's own message is known by, and
-  the counters a message that cannot leave spends and records),
+  keys before it is delivered, the size a session's own message is known by, the
+  flags of the link's frame around data a worker seals, and the counters a message
+  that cannot leave spends and records),
   `session_idle_floor.rs` (an idle session held for at
   least 90 s, whatever is configured), `nested_signal.rs` (no routing signal
   answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host packets

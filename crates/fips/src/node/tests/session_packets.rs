@@ -1,8 +1,9 @@
 //! What each packet of a session costs and leaves behind: how much a data
 //! message allocates on its way out, from the hold too, and in, that a frame's
 //! keys are moved to before what it carries is delivered, that what a session
-//! sends of itself shows its size as its data does, and which counters are spent,
-//! and recorded as sent on nothing, when a message cannot leave.
+//! sends of itself shows its size as its data does, which flags the link's frame
+//! has around data that a worker seals, and which counters are spent, and recorded
+//! as sent on nothing, when a message cannot leave.
 
 use super::connected_udp::peer_behind_the_encrypt_workers;
 use super::paths::loopback;
@@ -17,6 +18,7 @@ use crate::native::registry::FlowKey;
 use crate::node::session::effect::WarmupFor;
 use crate::node::session::{SessionEntry, session_at};
 use crate::node::unsent::Unsent;
+use crate::proto::fmp::wire::{CommonPrefix, FLAG_KEY_EPOCH, PHASE_ESTABLISHED};
 use crate::proto::fsp::SessionMessageType;
 use crate::proto::fsp::wire::{FSP_PORT_IPV6_SHIM, build_fsp_encrypted, build_fsp_header};
 use crate::testutil::{allocations, capture_logs_acting};
@@ -269,6 +271,35 @@ async fn a_frame_that_moves_the_session_to_new_keys_does_so_before_it_is_deliver
         Some(before),
         "defect: it was delivered before the line"
     );
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// The flags are set where the frame is laid out for the worker, and not where the
+/// link's other frames get theirs. The key-epoch bit is the link's own, whichever
+/// it is, and session data sets no other.
+#[tokio::test]
+async fn the_link_frame_of_session_data_a_worker_seals_has_the_links_key_epoch_and_no_other_flag() {
+    let mut nodes = pair(true).await;
+    let peer = *nodes[1].node.node_addr();
+    for (k, flags) in [(false, 0), (true, FLAG_KEY_EPOCH)] {
+        let link = nodes[0].node.get_peer_mut(&peer).expect("the peer");
+        link.force_kbit(k);
+        let before = nodes[0].node.frames_to_encrypt();
+        let sent = nodes[0]
+            .node
+            .send_session_data(&peer, 7, 9, b"sealed later");
+        sent.await.expect("send session data");
+        assert_eq!(
+            nodes[0].node.frames_to_encrypt() - before,
+            1,
+            "precondition: the worker took it"
+        );
+        let frame = tokio::time::timeout(Duration::from_secs(5), nodes[1].packet_rx.recv());
+        let frame = frame.await.expect("it arrives in time").expect("a frame");
+        let prefix = CommonPrefix::parse(&frame.data).expect("a link frame");
+        assert_eq!(prefix.phase, PHASE_ESTABLISHED, "precondition");
+        assert_eq!(prefix.flags, flags, "defect: the flags at key epoch {k}");
+    }
     cleanup_nodes(&mut nodes).await;
 }
 
